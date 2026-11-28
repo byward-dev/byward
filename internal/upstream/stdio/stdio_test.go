@@ -1057,6 +1057,53 @@ func TestKillEndsEveryProcessAtOnce(t *testing.T) {
 	waitDone(t, b)
 }
 
+// A process whose spawn is still under way when Kill runs, its exec already started, is killed too,
+// and no Get starts another after it: none outlives the proxy (#710).
+func TestKillEndsAProcessStillSpawningAndRefusesNewOnes(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
+	started, release := make(chan int, 1), make(chan struct{})
+	h.m.start = func(c *exec.Cmd) error {
+		err := c.Start()
+		if err == nil {
+			started <- c.Process.Pid
+		}
+		<-release // the spawn is not done yet when Kill runs
+		return err
+	}
+	got := make(chan *Process, 1)
+	go func() {
+		p, _, err := h.m.Get(context.Background(), "s1", alice)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- p
+	}()
+	var pid int
+	select {
+	case pid = <-started:
+	case <-time.After(guard):
+		t.Fatal("the spawn never started its process")
+	}
+	killed := make(chan struct{})
+	go func() { h.m.Kill(); close(killed) }()
+	time.Sleep(50 * time.Millisecond) // Kill is waiting for the spawn
+	close(release)
+	select {
+	case <-killed:
+	case <-time.After(guard):
+		t.Fatal("Kill did not return after the spawn finished")
+	}
+	if p := <-got; p != nil {
+		waitDone(t, p)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		t.Fatalf("process %d, spawning when Kill ran, still runs", pid)
+	}
+	if _, _, err := h.m.Get(context.Background(), "s2", bob); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Get after Kill = %v, want ErrClosed", err)
+	}
+}
+
 // syncClock fires every timer at once on another goroutine. AfterFunc gives it 50 ms to finish
 // before returning; that only makes a firing during start likely enough for the d6eb42d bug to
 // show, and no outcome depends on it. Like a real timer that has fired, a timer that is Reset fires

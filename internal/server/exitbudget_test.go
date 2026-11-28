@@ -8,21 +8,21 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/health"
+	"github.com/byward-dev/byward/internal/testutil/silentport"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
 // The exit has one budget, ShutdownTimeout, from the stop signal to the process's exit (#710): Run's
 // shutdown, then FlushReserve for the tracing flush. Every step Run waits for has its own bound,
-// and each fits inside Run's part; the callback's and the revocation's are pinned beside
-// (callbackbound_test.go).
+// and each fits inside Run's part, while the store is still open.
 func TestEveryShutdownStepFitsInsideTheExitBudget(t *testing.T) {
 	if stopBudget+FlushReserve != ShutdownTimeout || FlushReserve <= 0 {
 		t.Fatalf("Run's budget %s + FlushReserve %s, want ShutdownTimeout %s with a reserve above 0", stopBudget, FlushReserve, ShutdownTimeout)
@@ -31,7 +31,15 @@ func TestEveryShutdownStepFitsInsideTheExitBudget(t *testing.T) {
 		name  string
 		bound time.Duration
 	}{
-		{"a stdio process's stop: stdin closed, SIGTERM, SIGKILL (2 × stdio.DefaultKillGrace)", 2 * stdio.DefaultKillGrace},
+		// A callback that has spent its login finishes on its own, detached from its request, and the
+		// shutdown waits for it (ADR-0018 §9, #672).
+		{"a callback past its login (broker.CallbackTimeout)", broker.CallbackTimeout},
+		// A revocation finishes detached, each call with its own bound: a /revoke by a client refused at
+		// lookup makes three in a row, the client's lookup, the token's, then its revocation (#693).
+		{"three detached store calls (3 × broker.DetachedTimeout)", 3 * broker.DetachedTimeout},
+		// stdin closed, then SIGTERM, then SIGKILL, a grace apart; then the pipes a process outside its
+		// group holds are closed a grace later (Process.wait).
+		{"a stdio process's stop (3 × stdio.DefaultKillGrace)", 3 * stdio.DefaultKillGrace},
 	} {
 		if step.bound >= stopBudget {
 			t.Errorf("%s takes up to %s, not inside Run's shutdown budget %s", step.name, step.bound, stopBudget)
@@ -70,7 +78,7 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 			step("upstream stopping")
 			upstreamCtx <- ctx
 			<-ctx.Done()
-			time.Sleep(200 * time.Millisecond) // killing what is left takes a moment
+			time.Sleep(20 * time.Millisecond) // killing what is left takes a moment
 			step("upstream given up")
 			return ctx.Err()
 		},
@@ -126,22 +134,8 @@ func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
 // A stop while the store opens ends the startup at once (#710): a PostgreSQL server that accepts
 // and never answers held it for the store's 30 s, signal or not.
 func TestAStopWhileTheStoreOpensEndsTheStartup(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() { // accepts, reads nothing, answers nothing
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			t.Cleanup(func() { _ = c.Close() })
-		}
-	}()
-	port := ln.Addr().(*net.TCPAddr).Port
-	env := postgresEnv(t, "host=127.0.0.1 port="+strconv.Itoa(port)+" user=byward sslmode=disable", "http://u/mcp")
+	_, port, _ := net.SplitHostPort(silentport.Addr(t)) // a PostgreSQL server that never answers
+	env := postgresEnv(t, "host=127.0.0.1 port="+port+" user=byward sslmode=disable", "http://u/mcp")
 	cfg, _, err := config.Load([]string{"--dev"}, env, os.ReadFile)
 	if err != nil {
 		t.Fatal(err)
@@ -163,9 +157,9 @@ func TestAStopWhileTheStoreOpensEndsTheStartup(t *testing.T) {
 	}
 }
 
-// A stop while the startup looks up the upstream's address ends the startup at once (#710); the
-// lookup, which only decides a warning, once held it for its own 2 s.
-func TestAStopWhileTheUpstreamIsLookedUpEndsTheStartup(t *testing.T) {
+// A stop while the startup looks up the upstream's address cuts the lookup short (#710): it only
+// decides a warning, so the startup goes on at once, where it once waited out the lookup's 2 s.
+func TestAStopCutsTheStartupsUpstreamLookupShort(t *testing.T) {
 	old := lookupNetIP
 	t.Cleanup(func() { lookupNetIP = old })
 	looked := make(chan struct{})
@@ -190,4 +184,10 @@ func TestAStopWhileTheUpstreamIsLookedUpEndsTheStartup(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("New returned %s after the start, want soon after the stop at 100ms", took)
 	}
+}
+
+// Kill with an HTTP upstream, which runs no process, does nothing: a second stop signal then ends the
+// proxy by its default action, never by a panic.
+func TestKillWithAnHTTPUpstreamDoesNothing(t *testing.T) {
+	(&Servers{}).Kill()
 }

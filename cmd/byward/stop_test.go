@@ -3,9 +3,9 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -19,12 +19,18 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/server"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
+	"github.com/byward-dev/byward/internal/testutil/silentport"
+	"github.com/go-logr/logr"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // asMain, set to 1, makes the test binary run main instead of the tests (TestMain).
 const asMain = "TEST_RUN_AS_BYWARD" // not BYWARD_: byward refuses a setting it does not know
 
+// publicListenLine is internal/server's listenLine (server_test.go), which this package cannot import.
 var publicListenLine = regexp.MustCompile(`"msg":"listening","listen":"([^"]+)"`)
 
 // After the first stop signal, a second ends the process at once, by that signal's default action
@@ -36,29 +42,19 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", `echo $$ > "$0"; trap '' TERM; exec sleep 1000`, pidFile) //nolint:gosec // G204: this test binary, run as byward
 	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
 		without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	listening := make(chan struct{})
+	logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
+	cmd.Stderr = logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	public := make(chan string, 1)
-	go func() {
-		sc := bufio.NewScanner(stderr)
-		for sc.Scan() {
-			if m := publicListenLine.FindStringSubmatch(sc.Text()); m != nil {
-				public <- m[1]
-			}
-		}
-	}()
-	var addr string
 	select {
-	case addr = <-public:
+	case <-listening:
 	case <-time.After(10 * time.Second):
-		t.Fatal("byward did not log its public listener")
+		t.Fatalf("byward did not log its public listener:\n%s", logs.String())
 	}
+	addr := publicListenLine.FindStringSubmatch(logs.String())[1]
 	go func() { // starts the upstream process; never answered, ended by the shutdown
 		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
 		req.Host = "127.0.0.1:8080"
@@ -82,7 +78,11 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond) // the first signal's shutdown is under way
+	time.Sleep(300 * time.Millisecond)                                   // the first signal's shutdown is under way
+	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil { // it closed the public listener
+		_ = c.Close()
+		t.Fatal("byward still accepts connections after the first signal")
+	}
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
@@ -116,22 +116,8 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 // answers.
 func TestAStopDuringStartupExits0(t *testing.T) {
 	pgtest.ClearEnv(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() { // a silent server, as internal/server's TestAStopWhileTheStoreOpensEndsTheStartup has
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			t.Cleanup(func() { _ = c.Close() })
-		}
-	}()
 	dsn := filepath.Join(t.TempDir(), "dsn")
-	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	_, port, _ := net.SplitHostPort(silentport.Addr(t)) // a PostgreSQL server that never answers
 	if err := os.WriteFile(dsn, []byte("host=127.0.0.1 port="+port+" user=byward sslmode=verify-full"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -150,14 +136,53 @@ func TestAStopDuringStartupExits0(t *testing.T) {
 	}
 }
 
-// The tracing flush after a stop takes only what is left of the exit's budget (#710).
-func TestTheTracingFlushAfterAStopFitsInsideTheExitBudget(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	if got := tracingFlushFor(ctx); got != 5*time.Second {
-		t.Errorf("after a failure the flush gets %s, want 5s", got)
+// After a stop, the tracing flush takes only what is left of the exit's budget (#710): with a
+// collector that never answers, the proxy exits FlushReserve after its shutdown, not the 5 s a
+// flush after a failure gets.
+func TestAfterAStopAHangingTracingFlushTakesOnlyTheBudgetsReserve(t *testing.T) {
+	blankOTELEnv(t)
+	for _, kv := range os.Environ() { // the exporter reads the process environment: a developer's proxy too
+		if k, _, _ := strings.Cut(kv, "="); strings.HasSuffix(strings.ToUpper(k), "_PROXY") {
+			t.Setenv(k, "")
+		}
 	}
+	t.Setenv("OTEL_TRACES_EXPORTER", "otlp")
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+silentport.Addr(t))
+	t.Cleanup(func() {
+		otel.SetTracerProvider(noop.NewTracerProvider())
+		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {}))
+		otel.SetLogger(logr.Discard())
+	})
+	listening := make(chan struct{})
+	logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// run decides from env whether tracing is on; the exporter reads its endpoint from the process.
+	env := append([]string{"BYWARD_INSECURE_NO_AUTH=true", "OTEL_TRACES_EXPORTER=otlp"}, serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0")...)
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, nil, env, io.Discard, logs) }()
+	select {
+	case <-listening:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the proxy did not listen:\n%s", logs.String())
+	}
+	req, _ := http.NewRequest(http.MethodGet, "http://"+publicListenLine.FindStringSubmatch(logs.String())[1]+"/mcp", nil)
+	req.Host = "127.0.0.1:8080"
+	if res, err := http.DefaultClient.Do(req); err == nil { // a span for the flush to send
+		_ = res.Body.Close()
+	}
+	stopped := time.Now()
 	cancel()
-	if got := tracingFlushFor(ctx); got != server.FlushReserve {
-		t.Errorf("after a stop the flush gets %s, want server.FlushReserve, %s", got, server.FlushReserve)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not return after the stop")
+	}
+	if !strings.Contains(logs.String(), `"msg":"tracing on"`) {
+		t.Fatalf("tracing never started, so this test proves nothing:\n%s", logs.String())
+	}
+	if took := time.Since(stopped); took > server.FlushReserve+time.Second {
+		t.Errorf("run returned %s after the stop, want within FlushReserve (%s) and a second for the shutdown", took, server.FlushReserve)
 	}
 }

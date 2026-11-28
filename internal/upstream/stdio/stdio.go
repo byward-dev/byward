@@ -489,14 +489,23 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 }
 
 // Kill ends every process group at once (SIGKILL), without waiting for the exits: for a stop that
-// cannot wait, such as a second stop signal (#710).
+// cannot wait, such as a second stop signal (#710). Get fails afterwards, and a spawn under way, which
+// may already have its process, is waited for, up to the spawn timeout, so it is killed too.
 func (m *Manager) Kill() {
 	m.mu.Lock()
+	m.closed = true
 	entries := make([]*entry, 0, len(m.live))
 	for e := range m.live {
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
+	spawned := time.After(m.cfg.SpawnTimeout)
+	for _, e := range entries {
+		select {
+		case <-e.ready:
+		case <-spawned:
+		}
+	}
 	kill(entries)
 }
 

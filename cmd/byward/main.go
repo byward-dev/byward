@@ -60,6 +60,7 @@ func main() {
 		// A second ends the process at once (#710): the upstream's processes are killed, as they would
 		// outlive it in their own process groups, then the signal takes its default action.
 		sig := <-signals
+		ending.Store(true) // main must not exit 0 first, once the kill lets Run return
 		if s := running.Load(); s != nil {
 			s.Kill()
 		}
@@ -67,11 +68,20 @@ func main() {
 		if s, ok := sig.(syscall.Signal); ok {
 			_ = syscall.Kill(os.Getpid(), s)
 		}
+		// A signal ignored when byward started (SIGINT under nohup or &) stays ignored after Reset.
+		time.Sleep(time.Second)
+		os.Exit(exitRuntime)
 	}()
 	code := run(ctx, os.Args[1:], os.Environ(), os.Stdout, os.Stderr)
+	if ending.Load() {
+		select {} // the signal goroutine ends the process
+	}
 	stop()
 	os.Exit(code)
 }
+
+// ending is set once a second stop signal is ending the process.
+var ending atomic.Bool
 
 func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
@@ -136,8 +146,8 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 	return exitOK
 }
 
-// tracingFlushFor bounds the tracing flush at the exit: after a stop, what is left of
-// server.ShutdownTimeout once Run's shutdown is done; after a failure, 5 s.
+// tracingFlushFor bounds the tracing flush at the exit: after a stop, server.FlushReserve, the part
+// of server.ShutdownTimeout kept for it; after a failure, 5 s.
 func tracingFlushFor(ctx context.Context) time.Duration {
 	if ctx.Err() != nil {
 		return server.FlushReserve
