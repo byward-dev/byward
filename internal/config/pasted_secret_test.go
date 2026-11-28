@@ -109,12 +109,24 @@ func TestARefusedSettingNeverShowsASecretPastedIntoIt(t *testing.T) {
 }
 
 // A secret's file is read at the path as given, by its _FILE variable or its -file flag, absolute or
-// relative (os.ReadFile reads a relative one from the working directory). A path that cannot be read
-// is refused by its length, never shown, and a relative one is also named as relative; the refusal
-// names the variable or the flag, whichever was given. Each readable path holds its own secret, so a
-// row passes only if its path is the one read.
+// relative (os.ReadFile reads a relative one from the working directory). A path that does not exist
+// is refused by its length, never shown, and a relative one is also named as relative; a file on the
+// disk that is denied, a directory, empty or only whitespace is refused by what is wrong with it
+// (#719), never by its path. The refusal names the variable or the flag, whichever was given. Each
+// readable path holds its own secret, so a row passes only if its path is the one read.
 func TestASecretFileIsReadWhereItIsGivenAndARefusalNamesHowItWasGiven(t *testing.T) {
 	secrets := map[string]string{"secrets/entra": "relative-secret", "/run/secrets/given": "absolute-secret"}
+	dir := t.TempDir() // its name, in every path below, must never be shown
+	denied, empty, blank := dir+"/denied", dir+"/empty", dir+"/blank"
+	for p, content := range map[string]string{denied: "a-secret-no-one-may-read", empty: "\n", blank: " \t\n"} {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(denied, 0); err != nil {
+		t.Fatal(err)
+	}
+	const wantPath = ": want the path of a file holding the secret, such as /run/secrets/entra-client-secret; got a value "
 	readSecrets := func(p string) ([]byte, error) {
 		if v, ok := secrets[p]; ok {
 			return []byte(v + "\n"), nil
@@ -148,13 +160,24 @@ func TestASecretFileIsReadWhereItIsGivenAndARefusalNamesHowItWasGiven(t *testing
 			})
 		}
 		for _, tc := range []struct{ name, path, why string }{
-			{"an unreadable relative path", pasted, "(18 characters, not shown): it cannot be read: no such file or directory; it is a relative path, read from the working directory"},
-			{"an unreadable absolute path", "/nonexistent/" + pasted, "(31 characters, not shown): it cannot be read: no such file or directory"},
+			{"an unreadable relative path", pasted, wantPath + "(18 characters, not shown): it cannot be read: no such file or directory; it is a relative path, read from the working directory"},
+			{"an unreadable absolute path", "/nonexistent/" + pasted, wantPath + "(31 characters, not shown): it cannot be read: no such file or directory"},
+			{"a file this process may not read", denied, ": the file cannot be read by this process: permission denied; run byward as the file's owner (docker run --user), or chown it to the proxy's user, uid 65532 in the image (see docs/how-to/run-byward.md)"},
+			{"a directory", dir, ": the path names a directory, not a file; with docker run -v, a missing host file is created as a directory (see docs/how-to/run-byward.md)"},
+			{"an empty file", empty, ": the file is empty"},
+			{"a file of only whitespace", blank, ": the file holds only whitespace"},
 		} {
 			t.Run(by.name+", "+tc.name, func(t *testing.T) {
-				want := by.as + ": want the path of a file holding the secret, such as /run/secrets/entra-client-secret; got a value " + tc.why
-				if _, err := by.load(tc.path); !isConfigError(err) || err.Error() != want {
+				if tc.path == denied && os.Geteuid() == 0 {
+					t.Skip("root reads a file of mode 0000")
+				}
+				want := by.as + tc.why
+				_, err := by.load(tc.path)
+				if !isConfigError(err) || err.Error() != want {
 					t.Fatalf("err = %v\nwant %s", err, want)
+				}
+				if strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), "a-secret-no-one-may-read") {
+					t.Fatalf("the refusal shows the path or the file: %v", err)
 				}
 			})
 		}

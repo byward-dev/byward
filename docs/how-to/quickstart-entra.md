@@ -224,6 +224,10 @@ docker run --rm --network byward -p 8080:8080 --user "$(id -u):$(id -g)" \
   ghcr.io/byward-dev/byward:v0.4.1
 ```
 
+Without `--user`, uid 65532 cannot read the files from steps 1.4 and 2, and startup stops with
+`BYWARD_ENTRA_CLIENT_SECRET_FILE: the file cannot be read by this process: permission denied`
+([run byward](run-byward.md) has the fixes).
+
 Or with the binary: export the same five settings plus `BYWARD_DATA_DIR="$PWD/byward-data"` and run
 `byward`. A missing or empty key directory stops startup with a message naming the setting that
 moves it and the cause, never the path. The clients file is optional while CIMD or DCR is on, as it is by default;

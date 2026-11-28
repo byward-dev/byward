@@ -147,6 +147,19 @@ uid 65532 instead. To reach the probes from the host, add `-e BYWARD_INTERNAL_LI
 -p 127.0.0.1:9090:9090`; `127.0.0.1` inside a container is the container itself, which also applies
 to `BYWARD_UPSTREAM_URL`.
 
+Two refusals at startup come from the container's user and mounts, each naming the setting, never
+the path:
+
+- `BYWARD_ENTRA_CLIENT_SECRET_FILE: the file cannot be read by this process: permission denied`:
+  the file is yours with mode 0600 and the proxy runs as uid 65532. Run with `--user` as above, or
+  `chown 65532` the file and keep its mode 0600 (a file others can read is refused unless it is
+  mounted read-only).
+- `BYWARD_ENTRA_CLIENT_SECRET_FILE: the path names a directory, not a file`: the host file named in
+  `-v` did not exist, so Docker created a directory in its place. Remove that directory, create the
+  file, and start again.
+
+The same holds for every `_FILE` setting and its `--<name>-file` flag.
+
 **As a binary.** Download and unpack the release archive, `byward_<version>_<os>_<arch>.tar.gz` (the
 version without its `v`; the darwin archives are for development only), and check it against
 `checksums.txt` ([verifying a release](../reference/packaging.md#verifying-a-release)). For

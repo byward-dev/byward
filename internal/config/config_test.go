@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -565,18 +567,34 @@ func TestSecretFileNeedsAFileReader(t *testing.T) {
 
 // A secret file that cannot be read is named as it was given, the _FILE variable or the
 // --<name>-file flag, for every secret setting: never by the other form, which the operator did not set.
-func TestASecretFileThatCannotBeReadIsNamedAsGiven(t *testing.T) {
-	missing := func(string) ([]byte, error) { return nil, os.ErrNotExist }
-	for _, s := range registry {
-		if !s.Secret() {
-			continue
-		}
-		for _, f := range secretFileForms(s, "/run/secrets/x") {
-			_, err := resolve(registry, f.args, f.env, missing, nil)
-			want := f.from + ": want the path of a file holding the secret, such as /run/secrets/" + s.Name +
-				"; got a value (14 characters, not shown): it cannot be read: file does not exist"
-			if !isConfigError(err) || err.Error() != want {
-				t.Errorf("%s: err = %v, want %q", f.from, err, want)
+// A path that does not exist may be a secret pasted in its place, so it is refused as a value, by its
+// length; one that exists but is denied or is a directory is a path, so its refusal says what is wrong
+// with the file and how to fix it (#719). None shows the path.
+func TestASecretFileThatCannotBeReadIsNamedAsGivenAndSaysWhy(t *testing.T) {
+	const path = "/run/secrets/x"
+	for _, tc := range []struct {
+		name string
+		err  error  // the read's error, as os.ReadFile wraps it
+		why  string // the refusal after the setting's name; %s is the setting
+	}{
+		{"missing", &fs.PathError{Op: "open", Path: path, Err: syscall.ENOENT},
+			": want the path of a file holding the secret, such as /run/secrets/%s; got a value (14 characters, not shown): it cannot be read: no such file or directory"},
+		{"permission denied", &fs.PathError{Op: "open", Path: path, Err: syscall.EACCES},
+			": the file cannot be read by this process: permission denied; run byward as the file's owner (docker run --user), or chown it to the proxy's user, uid 65532 in the image (see docs/how-to/run-byward.md)"},
+		{"a directory", &fs.PathError{Op: "read", Path: path, Err: syscall.EISDIR},
+			": the path names a directory, not a file; with docker run -v, a missing host file is created as a directory (see docs/how-to/run-byward.md)"},
+	} {
+		read := func(string) ([]byte, error) { return nil, tc.err }
+		for _, s := range registry {
+			if !s.Secret() {
+				continue
+			}
+			for _, f := range secretFileForms(s, path) {
+				_, err := resolve(registry, f.args, f.env, read, nil)
+				want := f.from + strings.ReplaceAll(tc.why, "%s", s.Name)
+				if !isConfigError(err) || err.Error() != want {
+					t.Errorf("%s, %s: err = %v\nwant %s", tc.name, f.from, err, want)
+				}
 			}
 		}
 	}
