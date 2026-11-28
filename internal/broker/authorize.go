@@ -400,8 +400,10 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	// The login is spent, and the IdP's code is spent once sent: no request can finish this sign-in
 	// but this one. It finishes on its own context, bounded by CallbackTimeout, whether or not its
-	// request ends, so a shutdown loses no sign-in (#672). A browser that went away is sent nothing
-	// and gets no grant: gone checks the request it came with.
+	// request ends, so a shutdown loses no sign-in (#672). A browser that went away before the IdP
+	// exchange returns is sent nothing and gets no grant: gone checks the request it came with, once.
+	// One that goes away after it gets its sign-in finished, and the code, which reaches no one,
+	// expires unredeemed (#714).
 	r0 := r
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), CallbackTimeout)
 	defer cancel()

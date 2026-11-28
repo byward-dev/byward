@@ -20,7 +20,6 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/clientdocs"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
-	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // brokerCell is what one lifecycle cell of the broker pins.
@@ -54,18 +53,8 @@ func (e *env) pinned(t *testing.T, w *httptest.ResponseRecorder, logMark, auditM
 	if w.Code != want.status || !strings.Contains(w.Body.String(), want.body) {
 		t.Errorf("answered %d %q; want %d with %q", w.Code, w.Body, want.status, want.body)
 	}
-	var warns []string
-	for _, rec := range logsink.Records[map[string]any](t, e.logs.String()[logMark:]) {
-		if rec["level"] == "WARN" || rec["level"] == "ERROR" {
-			warns = append(warns, rec["msg"].(string))
-		}
-	}
-	var events []string
-	for _, rec := range logsink.Records[map[string]any](t, e.audit.String()[auditMark:]) {
-		events = append(events, fmt.Sprint(rec["event"], " ", rec["outcome"]))
-	}
-	if !slices.Equal(warns, want.warns) || !slices.Equal(events, want.audit) {
-		t.Errorf("logged %q and audited %q; want %q and %q", warns, events, want.warns, want.audit)
+	if got := e.answered(t, w, logMark, auditMark); !slices.Equal(got.warns, want.warns) || !slices.Equal(got.audit, want.audit) {
+		t.Errorf("logged %q and audited %q; want %q and %q", got.warns, got.audit, want.warns, want.audit)
 	}
 }
 
@@ -232,6 +221,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 			// silentCallback is a prompt=none sign-in's callback, with its login cookie.
 			silentCallback := func(t *testing.T) (*env, *http.Request) {
 				e := newEnv(t, withRemember(t, nil))
+				e.fake.Set(fakeidp.WithSilentSession()) // the IdP signs the user in silently, so a live callback finishes
 				login, cb := e.toCallback(t, e.authorizeWith(t, silent(nil), e.remember(t, nil)))
 				r := httptest.NewRequest(http.MethodGet, issuer+"/callback/entra?"+cb.RawQuery, nil)
 				r.AddCookie(login)
@@ -245,21 +235,43 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					e := newEnv(t)
 					return e, formRequest("/token", strings.NewReader(refreshForm(e.offline(t)["refresh_token"].(string), clientID).Encode()))
 				},
-				"/token, a client assertion's replay check": func(t *testing.T) (*env, *http.Request) {
-					e := newEnv(t)
-					rt := e.offline(t)["refresh_token"].(string)
-					e.b.cfg.Clients = replayCheckedClients{e.b.cfg.Clients, nil} // its authentication is a store call
-					e.st.AfterCall("RefreshToken", func(context.Context) { t.Error("the refresh token was looked up: the replay check did not answer") })
-					return e, formRequest("/token", strings.NewReader(refreshForm(rt, clientID).Encode()))
-				},
 				"/token, a code": func(t *testing.T) (*env, *http.Request) {
 					e := newEnv(t)
 					return e, formRequest("/token", strings.NewReader(redeemForm(e.signIn(t, nil).Query().Get("code"), nil).Encode()))
+				},
+				"/token, a reused code": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t)
+					code := e.signIn(t, nil).Query().Get("code")
+					if res, body := e.redeem(t, code, nil); res.StatusCode != http.StatusOK {
+						t.Fatalf("redeem: %d %v", res.StatusCode, body)
+					}
+					return e, formRequest("/token", strings.NewReader(redeemForm(code, nil).Encode()))
 				},
 				"/token, a DCR client's lookup": func(t *testing.T) (*env, *http.Request) {
 					e := newEnv(t, withDCR(nil))
 					c := dcrSignInTo(t, e, "https://app.example/cb")
 					return e, formRequest("/token", strings.NewReader(refreshForm(c.tokens["refresh_token"].(string), c.clientID).Encode()))
+				},
+				"/token, a DCR client's code with offline_access": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, withDCR(nil))
+					id := registerDCR(t, e, "https://app.example/cb")
+					back := e.signIn(t, url.Values{"client_id": {id}, "redirect_uri": {"https://app.example/cb"}, "scope": {"mcp offline_access"}})
+					f := redeemForm(back.Query().Get("code"), url.Values{"client_id": {id}, "redirect_uri": {"https://app.example/cb"}})
+					return e, formRequest("/token", strings.NewReader(f.Encode()))
+				},
+				"/token, a refresh reused past the grace": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, func(c *Config) { c.RefreshGrace = grace })
+					rt := e.offline(t)["refresh_token"].(string)
+					if res, body := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
+						t.Fatalf("refresh: %d %v", res.StatusCode, body)
+					}
+					e.now = e.now.Add(grace)
+					return e, formRequest("/token", strings.NewReader(refreshForm(rt, clientID).Encode()))
+				},
+				"/revoke, a DCR client's refresh token": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, withDCR(nil))
+					c := dcrSignInTo(t, e, "https://app.example/cb")
+					return e, formRequest("/revoke", strings.NewReader(url.Values{"token": {c.tokens["refresh_token"].(string)}, "client_id": {c.clientID}}.Encode()))
 				},
 				"/authorize, a DCR client's lookup": func(t *testing.T) (*env, *http.Request) {
 					e := newEnv(t, withDCR(nil))
@@ -295,36 +307,58 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					return e, r
 				},
 			}
+			// Every store call on each path, in order (#714): the request ends right before it, and is
+			// answered by how it ended, unless the call runs detached from it; a detached call's rule says
+			// how its request answers then. A detached call with no rule fails the walk, and so does a
+			// rule the walk never meets.
+			walk := storeWalk{end: end, met: map[detachedCall]bool{}, rules: map[detachedCall]detachedRule{},
+				landed: map[string]func(*testing.T, *env){
+					"/revoke, a DCR client's refresh token": func(t *testing.T, e *env) {
+						if !e.grantGone(t, lastGrant(e.st)) {
+							t.Error("the revocation did not reach the store")
+						}
+					},
+				}}
+			for _, ending := range []lifecycle.Ending{lifecycle.ClientGone, lifecycle.Shutdown} {
+				for k, rule := range map[detachedCall]detachedRule{
+					{path: "/token, a reused code", method: "RevokeGrant"}:                         answersAsLive,
+					{path: "/token, a refresh reused past the grace", method: "RevokeGrant"}:       answersAsLive,
+					{path: "/token, a DCR client's lookup", method: "UseClient"}:                   answersAsLive,
+					{path: "/token, a DCR client's code with offline_access", method: "UseClient"}: answersAsLive,
+					{path: "/revoke, a DCR client's refresh token", method: "Client"}:              landsThenEnded,
+					{path: "/revoke, a DCR client's refresh token", method: "RefreshToken"}:        landsThenEnded,
+					{path: "/revoke, a DCR client's refresh token", method: "RevokeGrant"}:         landsThenEnded,
+				} {
+					k.ending = ending
+					walk.rules[k] = rule
+				}
+			}
+			// The callback past its spent login finishes at a shutdown, so no sign-in is lost. A browser
+			// that went away before the IdP exchange returned is answered then, before any store write
+			// (gone), which the walk sees as ended; one that went away after it gets its sign-in
+			// finished, and its code reaches no one. A silent sign-in reads its remembered consent again
+			// once the IdP has signed the user in.
+			for _, path := range []string{"/callback, its login", "/callback prompt=none, its login"} {
+				for _, k := range []detachedCall{{method: "CreateGrant", ending: lifecycle.Shutdown}, {method: "PutCode", ending: lifecycle.Shutdown}, {method: "PutCode", ending: lifecycle.ClientGone}} {
+					k.path = path
+					walk.rules[k] = answersAsLive
+				}
+			}
+			walk.rules[detachedCall{"/callback prompt=none, its login", "Consent", lifecycle.Shutdown}] = answersAsLive
 			for name, ready := range readies {
-				t.Run(name, func(t *testing.T) {
-					e, r := ready(t)
-					lm, am := e.marks()
-					e.endedAnswer(t, end, e.serveIn(endedCtx(end), r), lm, am)
-				})
+				t.Run(name, func(t *testing.T) { walk.walk(t, name, ready) })
 			}
-			// A request that ends between its store calls: the next call fails with the ending's error,
-			// and its sink answers by the ending too. Each case ends after the call before the sink's own.
-			for name, tc := range map[string]struct {
-				after string // the store call after which the request ends
-				code  bool   // a code redemption with offline_access, else a refresh
-			}{
-				"/token, a code's grant update":    {"ConsumeCode", true},
-				"/token, a code's refresh token":   {"UpdateGrant", true},
-				"/token, a code's identity claims": {"PutRefreshToken", true},
-				"/token, a refresh's grant lookup": {"RefreshToken", false},
-			} {
-				t.Run(name, func(t *testing.T) {
-					e := newEnv(t)
-					var f url.Values
-					if tc.code {
-						f = redeemForm(e.signIn(t, url.Values{"scope": {"mcp offline_access"}}).Query().Get("code"), nil)
-					} else {
-						f = refreshForm(e.offline(t)["refresh_token"].(string), clientID)
-					}
-					lm, am := e.marks()
-					e.endedAnswer(t, end, e.serveIn(e.endingAfter(t, end, tc.after), formRequest("/token", strings.NewReader(f.Encode()))), lm, am)
-				})
-			}
+			walk.stale(t)
+			// A client assertion's replay check is no memstore call: it fails on the ended request, which
+			// is answered by the ending before the refresh token is looked up.
+			t.Run("/token, a client assertion's replay check", func(t *testing.T) {
+				e := newEnv(t)
+				rt := e.offline(t)["refresh_token"].(string)
+				e.b.cfg.Clients = replayCheckedClients{e.b.cfg.Clients, nil} // its authentication is a store call
+				e.st.AfterCall("RefreshToken", func(context.Context) { t.Error("the refresh token was looked up: the replay check did not answer") })
+				lm, am := e.marks()
+				e.endedAnswer(t, end, e.serveIn(endedCtx(end), formRequest("/token", strings.NewReader(refreshForm(rt, clientID).Encode()))), lm, am)
+			})
 			// A refresh whose request ends as the IdP refresh returns: the rotation after it fails with the
 			// ending's error and is answered by the ending. The IdP's new tokens are kept, so the
 			// client's retry with the same refresh token still refreshes, though the IdP's refresh

@@ -140,6 +140,31 @@ func TestEveryMethodFailsUnderAnEndedContextAndRunsItsAfterCall(t *testing.T) {
 	}
 }
 
+// OnCall sees every method by its name and the call's context, under AfterCall's conditions (not
+// when Fail fails the call first), and runs before the method's own AfterCall hook, which still runs.
+func TestOnCallSeesEveryMethodBeforeItsAfterCallHook(t *testing.T) {
+	type key struct{}
+	iface := reflect.TypeFor[store.Store]()
+	for i := range iface.NumMethod() {
+		name := iface.Method(i).Name
+		t.Run(name, func(t *testing.T) {
+			s := New()
+			var seen []string
+			s.OnCall(func(method string, ctx context.Context) {
+				seen = append(seen, "OnCall "+method+" "+ctx.Value(key{}).(string))
+			})
+			s.AfterCall(name, func(context.Context) { seen = append(seen, "AfterCall") })
+			s.Fail(errBoom, name)
+			_ = callIn(s, context.WithValue(context.Background(), key{}, "failed"), name)
+			s.Fail(nil, name)
+			_ = callIn(s, context.WithValue(context.Background(), key{}, "live"), name)
+			if want := []string{"OnCall " + name + " live", "AfterCall"}; !reflect.DeepEqual(seen, want) {
+				t.Errorf("hooks ran %q, want %q", seen, want)
+			}
+		})
+	}
+}
+
 // The store keeps every contract of store.Store, the one for an ended context included (storetest):
 // the broker tests that use it see what a SQL store would do.
 func TestTheStoreKeepsEveryStoreContract(t *testing.T) {
