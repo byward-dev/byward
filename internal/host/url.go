@@ -10,7 +10,8 @@ import (
 
 // URLReason says why raw is not an absolute http(s) URL as byward follows one, or "" when it is
 // one, with url.Parse's result. It is the one URL rule (#651): every URL setting (config's
-// parseHTTPURL) and every endpoint an IdP's discovery document names (oidc's checkURL) take it. The
+// parseHTTPURL), every endpoint an IdP's discovery document names (oidc's checkURL) and a registered
+// redirect URI (registration's parseRedirect, #707) take it. The
 // reason is fixed text completing "it …", never url.Parse's error, which quotes the value. White
 // space, control and invisible formatting characters are refused first: url.Parse accepts a space or a
 // non-ASCII control character in a path (#422), which no URL holds (RFC 3986 §2). Then: a scheme,
