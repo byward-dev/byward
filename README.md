@@ -11,9 +11,10 @@ OpenID Connect IdP, with guides for [Okta](docs/how-to/okta.md), [Keycloak](docs
 One Go binary, configured by environment variables.
 
 > **Latest release: [v0.4.1](https://github.com/byward-dev/byward/releases/tag/v0.4.1)**, the
-> `latest` image tag: Microsoft Entra ID and the OIDC IdPs, On-Behalf-Of and app-only tokens, TLS
-> at the proxy and the PostgreSQL store. These docs follow `main`; a feature in no release yet
-> says "on `main`". The docs for a release are at its tag, for example
+> `latest` image tag: configuration refusals that never print the refused value, a browser's and a
+> dialer's rules for every host and URL setting, a secret-shaped value refused by its kind, and
+> v0.4.1's fix for a revocation lost when its request ended. These docs follow `main`; a feature
+> in no release yet says "on `main`". The docs for a release are at its tag, for example
 > [v0.4.1](https://github.com/byward-dev/byward/tree/v0.4.1/docs).
 >
 > byward is pre-1.0 and has not had an independent security audit. Read the
