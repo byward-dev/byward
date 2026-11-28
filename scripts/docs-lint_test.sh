@@ -1,20 +1,13 @@
 #!/bin/sh
 # Table test for docs-lint.sh against fixture repositories (no network).
 set -eu
-# Run in an empty environment (PATH and TMPDIR only), as scripts/fuzz/run_test.sh does: a git hook
-# sets GIT_DIR and GIT_INDEX_FILE, which would point the fixtures' git at the developer's own
-# repository and tag it; CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
-[ "${DOCS_LINT_TEST_CLEAN_ENV:-}" = 1 ] ||
-  exec env -i DOCS_LINT_TEST_CLEAN_ENV=1 PATH="$PATH" ${TMPDIR+TMPDIR="$TMPDIR"} sh "$0" "$@"
+# shellcheck disable=SC1091 # clean-env.sh is linted on its own
+. "$(dirname "$0")/clean-env.sh" # an empty environment and no git config: a hook's GIT_DIR would tag the developer's repository
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/docs-lint.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failures=0
-
-# The fixtures' git must not read the developer's config (signing, hooks, a default branch name).
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
 # commit REPO TAG...: one more commit in REPO, then each TAG on it (lightweight). The message
 # holds the tags: two empty commits on one parent in the same second would be the same commit.
@@ -155,6 +148,8 @@ no_git() { rm -rf "$1/.git"; }
 SETUP=no_git
 check "not a git checkout" 2 docs/a.md "x" 'is not a git checkout'
 unset SETUP
+
+clean_env_git_dir_row || failures=$((failures + 1))
 
 if [ "$failures" -ne 0 ]; then
   echo "docs-lint_test: $failures failure(s)"

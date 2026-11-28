@@ -5,16 +5,11 @@
 # testdata/fuzz/<Target>/ unless the case says it writes none. Each case runs in its own git
 # repository, so git ls-files finds new inputs as run.sh would.
 set -eu
-# Run in an empty environment (PATH and TMPDIR only): git, the shell and grep read many variables
-# (GIT_DIR, GIT_ATTR_SOURCE, CDPATH, ...) that a developer or a git hook may have set.
-[ "${FUZZ_RUN_TEST_CLEAN_ENV:-}" = 1 ] ||
-  exec env -i FUZZ_RUN_TEST_CLEAN_ENV=1 PATH="$PATH" ${TMPDIR+TMPDIR="$TMPDIR"} sh "$0" "$@"
+# shellcheck disable=SC1091 # clean-env.sh is linted on its own
+. "$(dirname "$0")/../clean-env.sh" # an empty environment and no git config (GIT_DIR, GIT_ATTR_SOURCE, CDPATH, ...)
 script="$(cd "$(dirname "$0")" && pwd)/run.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-# Nor may the developer's git config files (hooks, excludes, signing): the default excludes file
-# sits under XDG_CONFIG_HOME or HOME even without a global config.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 HOME="$tmp" XDG_CONFIG_HOME="$tmp"
 failures=0
 
 mkdir -p "$tmp/bin"
@@ -141,6 +136,8 @@ if [ "$code" -ne 1 ] || ! printf '%s\n' "$out" | grep -q 'FAIL: run from the rep
   echo "FAIL outside-the-repository-root-it-refuses: exit $code (want 1), output: $out"
   failures=$((failures + 1))
 fi
+
+clean_env_git_dir_row || failures=$((failures + 1))
 
 if [ "$failures" -ne 0 ]; then
   echo "fuzz run.sh: $failures failure(s)"
