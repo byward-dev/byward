@@ -1,8 +1,11 @@
 #!/bin/sh
 # Table test for docs-lint.sh against fixture repositories (no network).
 set -eu
-# A developer's CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
-unset CDPATH
+# Run in an empty environment (PATH and TMPDIR only), as scripts/fuzz/run_test.sh does: a git hook
+# sets GIT_DIR and GIT_INDEX_FILE, which would point the fixtures' git at the developer's own
+# repository and tag it; CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
+[ "${DOCS_LINT_TEST_CLEAN_ENV:-}" = 1 ] ||
+  exec env -i DOCS_LINT_TEST_CLEAN_ENV=1 PATH="$PATH" ${TMPDIR+TMPDIR="$TMPDIR"} sh "$0" "$@"
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/docs-lint.sh"
 tmp=$(mktemp -d)
@@ -94,7 +97,11 @@ check "a release candidate never counts" 0 docs/a.md "ghcr.io/byward-dev/byward:
 check "a release candidate's image tag" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.3.0-rc.1" 'image tag v1.3.0-rc.1: bump it to v1.2.3'
 TAGS='v1.2.9 v1.2.10'
 check "v1.2.10 is newer than v1.2.9" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.2.9" 'bump it to v1.2.10'
-TAGS='v1.2.3 v1.2.3.1 v1.2.3x release-v9.0.0'
+TAGS='v1.2.3 v1.3.0'
+check "the newest release line in HEAD" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.2.3" 'image tag v1.2.3: bump it to v1.3.0'
+TAGS='v1.9.0 v1.10.0'
+check "v1.10 is newer than v1.9" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.9.0" 'bump it to v1.10.0'
+TAGS='v1.2.3 v1.2.3.1 v1.2.3x v9.0.0-x'
 check "only vX.Y.Z is a release" 0 docs/a.md "ghcr.io/byward-dev/byward:v1.2.3"
 TAGS=''
 check "no tag" 2 docs/a.md "x" 'no release tag \(vX\.Y\.Z\) in HEAD.s history; fetch the tags'
@@ -127,6 +134,8 @@ unset SETUP
 
 check "the latest release named" 0 README.md "> **Latest release: [v1.2.3](https://x/releases/tag/v1.2.3)**, the"
 check "another release named latest" 1 README.md "> **Latest release: [v1.2.2](https://x/releases/tag/v1.2.2)**" 'README.md:1: names v1.2.2 beside "latest": bump it to v1.2.3'
+check "a half-bumped latest line" 1 README.md "> **Latest release: [v1.2.3](https://x/releases/tag/v1.2.2)**" 'README.md:1: names v1.2.2 beside "latest"'
+check "latest at a line's start" 1 docs/a.md "latest release is v1.2.2." 'names v1.2.2 beside'
 check "latest after the version" 1 docs/security-posture.md "the v1.2 line (v1.2.2 is the latest" 'names v1.2.2 beside "latest"'
 check "a release candidate named latest" 1 docs/a.md "The latest is v1.2.3-rc.1." 'names v1.2.3-rc.1 beside'
 check "the latest at a sentence's end" 0 docs/a.md "Pull v1.2.3, the latest."
@@ -141,16 +150,11 @@ ROOT_SUFFIX=//
 check "a root with two trailing slashes" 0 docs/adr/0001-x.md "in v0.1"
 unset ROOT_SUFFIX
 
-repo="$tmp/repo"
-rm -rf "$repo" && mkdir -p "$repo/docs"
-set +e
-out=$(sh "$script" "$repo" 2>&1)
-code=$?
-set -e
-if [ "$code" -ne 2 ] || ! printf '%s\n' "$out" | grep -q 'is not a git checkout'; then
-  echo "FAIL not a git checkout: exit $code (want 2), output: $out"
-  failures=$((failures + 1))
-fi
+# Not a git checkout: the fixture's repository loses its .git.
+no_git() { rm -rf "$1/.git"; }
+SETUP=no_git
+check "not a git checkout" 2 docs/a.md "x" 'is not a git checkout'
+unset SETUP
 
 if [ "$failures" -ne 0 ]; then
   echo "docs-lint_test: $failures failure(s)"
