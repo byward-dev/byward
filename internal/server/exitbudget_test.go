@@ -191,3 +191,38 @@ func TestAStopCutsTheStartupsUpstreamLookupShort(t *testing.T) {
 func TestKillWithAnHTTPUpstreamDoesNothing(t *testing.T) {
 	(&Servers{}).Kill()
 }
+
+// A request that ignores its end holds the public listener's shutdown only until the deadline
+// (#710): Run returns by then, reporting the cut, and the exit stays inside its budget.
+func TestARequestThatIgnoresTheShutdownHoldsItOnlyUntilTheDeadline(t *testing.T) {
+	const budget = 800 * time.Millisecond
+	old := stopBudget
+	stopBudget = budget
+	t.Cleanup(func() { stopBudget = old })
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) }) // after Run has returned: cleanups run last first
+	inRequest := make(chan struct{})
+	s := &Servers{
+		Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			close(inRequest)
+			<-release // ignores its request's end
+		})},
+		Health: health.New(discard),
+	}
+	p := startRun(t, s, newTLSLog())
+	go func() { _, _ = http.Post("http://"+p.addr+"/", "text/plain", nil) }() // ended by the shutdown
+	<-inRequest
+	start := time.Now()
+	p.cancel()
+	select {
+	case err := <-p.done:
+		if err == nil || !strings.Contains(err.Error(), "shutdown") {
+			t.Errorf("Run = %v, want the public listener's shutdown cut by the deadline", err)
+		}
+	case <-time.After(budget + 3*time.Second):
+		t.Fatal("Run did not return by the deadline")
+	}
+	if took := time.Since(start); took > budget+500*time.Millisecond {
+		t.Errorf("Run returned %s after the stop, want within its budget %s", took, budget)
+	}
+}

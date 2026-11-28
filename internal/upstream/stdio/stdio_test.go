@@ -1057,6 +1057,33 @@ func TestKillEndsEveryProcessAtOnce(t *testing.T) {
 	waitDone(t, b)
 }
 
+// Shutdown gives up at its context's end even while a spawn is still under way: it does not wait for
+// a process that has none yet, so the shutdown keeps its deadline (#710).
+func TestShutdownKeepsItsDeadlineWhileASpawnIsUnderWay(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
+	inStart, release := make(chan struct{}), make(chan struct{})
+	h.m.start = func(c *exec.Cmd) error {
+		close(inStart)
+		<-release // the spawn is held until the test ends
+		return c.Start()
+	}
+	t.Cleanup(func() { close(release) })
+	go func() { _, _, _ = h.m.Get(context.Background(), "s1", alice) }()
+	<-inStart
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- h.m.Shutdown(ctx) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Shutdown = %v, want its deadline", err)
+		}
+	case <-time.After(guard):
+		t.Fatal("Shutdown waited for a spawn past its deadline")
+	}
+}
+
 // A process whose spawn is still under way when Kill runs, its exec already started, is killed too,
 // and no Get starts another after it: none outlives the proxy (#710).
 func TestKillEndsAProcessStillSpawningAndRefusesNewOnes(t *testing.T) {
