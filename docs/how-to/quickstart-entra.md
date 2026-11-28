@@ -249,8 +249,8 @@ claude mcp add --transport http my-mcp https://mcp.example.com/mcp
 
 Then sign in: run `/mcp` inside Claude Code, or `claude mcp login my-mcp` from a shell. The browser
 shows the proxy's consent page, then Entra's sign-in. With the reference server behind the proxy,
-ask Claude Code to call its `echo` tool to see a request go all the way through. This was verified
-against Entra on 2026-11-06.
+ask Claude Code to call its `echo` tool to see a request go all the way through. This was last
+verified against Entra on 2026-11-28, with Claude Code 2.1.311 and a build of `main` at 394659d.
 
 Claude Code registers the `refresh_token` grant, so it receives a refresh token and the consent page
 says "up to 30 days". It renews its access token before the hour is up, without opening the browser (checked

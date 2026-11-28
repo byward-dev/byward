@@ -44,16 +44,16 @@ MCP client ──OAuth 2.1──▶ byward ──sign-in──▶ your IdP (Entr
 
 ## Verified clients
 
-Signed in through byward against a real Entra tenant and called a tool (last run 2026-11-13, on
-the v0.2 code):
+Signed in through byward against a real Entra tenant and called a tool (last run 2026-11-28, on
+`main` at 394659d, after v0.4.1):
 
 | Client | How it registers |
 |---|---|
-| Claude Code 2.1.311 | CIMD (or a static client) |
-| claude.ai | CIMD |
-| ChatGPT (developer mode) | CIMD |
+| Claude Code 2.1.311 | CIMD (a static client also works; last run on the v0.2 code) |
+| claude.ai (web, 2026-11-28) | CIMD |
+| ChatGPT developer mode (web, 2026-11-28) | CIMD |
 | VS Code 1.142.0 | CIMD |
-| Cursor 3.29.9 (2.6.22 does not work) | DCR |
+| Cursor 3.30.8 (2.6.22 does not work) | DCR |
 
 The TypeScript, Python and Go MCP SDK clients and MCP Inspector run against byward in CI.
 
