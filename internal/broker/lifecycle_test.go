@@ -254,9 +254,8 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				},
 				"/token, a DCR client's code with offline_access": func(t *testing.T) (*env, *http.Request) {
 					e := newEnv(t, withDCR(nil))
-					id := registerDCR(t, e, "https://app.example/cb")
-					back := e.signIn(t, url.Values{"client_id": {id}, "redirect_uri": {"https://app.example/cb"}, "scope": {"mcp offline_access"}})
-					f := redeemForm(back.Query().Get("code"), url.Values{"client_id": {id}, "redirect_uri": {"https://app.example/cb"}})
+					id, code := dcrCode(t, e, "https://app.example/cb")
+					f := redeemForm(code, url.Values{"client_id": {id}, "redirect_uri": {"https://app.example/cb"}})
 					return e, formRequest("/token", strings.NewReader(f.Encode()))
 				},
 				"/token, a refresh reused past the grace": func(t *testing.T) (*env, *http.Request) {
@@ -312,6 +311,14 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 			// how its request answers then. A detached call with no rule fails the walk, and so does a
 			// rule the walk never meets.
 			walk := storeWalk{end: end, met: map[detachedCall]bool{}, rules: map[detachedCall]detachedRule{},
+				live: map[string]int{ // each path's live answer, so a live run that fails early cannot drop rows
+					"/token, a refresh": http.StatusOK, "/token, a code": http.StatusOK, "/token, a DCR client's lookup": http.StatusOK,
+					"/token, a DCR client's code with offline_access": http.StatusOK, "/token, a reused code": http.StatusBadRequest,
+					"/token, a refresh reused past the grace": http.StatusBadRequest, "/revoke, a DCR client's refresh token": http.StatusOK,
+					"/authorize, a DCR client's lookup": http.StatusOK, "/authorize, a remembered consent": http.StatusSeeOther,
+					"/authorize prompt=none, a remembered consent": http.StatusSeeOther, "/callback, its login": http.StatusFound,
+					"/callback prompt=none, its login": http.StatusFound, "/register": http.StatusCreated,
+				},
 				landed: map[string]func(*testing.T, *env){
 					"/revoke, a DCR client's refresh token": func(t *testing.T, e *env) {
 						if !e.grantGone(t, lastGrant(e.st)) {

@@ -117,8 +117,7 @@ func TestADCRClientWhoseRedemptionEndsIsStillMarkedUsed(t *testing.T) {
 	for _, end := range lifecycle.ContextEndings {
 		t.Run(end.Ending.String(), func(t *testing.T) {
 			e := newEnv(t, withDCR(nil))
-			id := registerDCR(t, e, cb)
-			code := e.signIn(t, url.Values{"client_id": {id}, "redirect_uri": {cb}, "scope": {"mcp offline_access"}}).Query().Get("code")
+			id, code := dcrCode(t, e, cb)
 			ctx := e.endingAfter(t, end, "Grant") // the grant's identity claims: the last store call before recordUse
 			e.st.AfterCall("UseClient", func(call context.Context) { wantBounded(t, call) })
 			f := redeemForm(code, url.Values{"client_id": {id}, "redirect_uri": {cb}})

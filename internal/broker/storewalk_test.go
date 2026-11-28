@@ -2,10 +2,14 @@ package broker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
@@ -36,6 +40,7 @@ type detachedCall struct {
 // calls the walk may meet, each with how its request answers; met records the ones it met.
 type storeWalk struct {
 	end    lifecycle.Ended
+	live   map[string]int // by path: the status its live run answers
 	rules  map[detachedCall]detachedRule
 	landed map[string]func(t *testing.T, e *env) // by path: what a landsThenEnded call leaves in the store
 	met    map[detachedCall]bool
@@ -55,6 +60,9 @@ func (w *storeWalk) walk(t *testing.T, path string, ready func(*testing.T) (*env
 	liveW := e.serveIn(context.Background(), r)
 	e.st.OnCall(nil)
 	live := e.answered(t, liveW, lm, am)
+	if want, ok := w.live[path]; !ok || live.status != want {
+		t.Fatalf("%s answered %d live, want %d (0: the walk has no live status for it)", path, live.status, want)
+	}
 	if len(calls) == 0 {
 		t.Fatalf("%s made no store call", path)
 	}
@@ -94,6 +102,9 @@ func (w *storeWalk) walk(t *testing.T, path string, ready func(*testing.T) (*env
 			switch w.rules[key] {
 			case answersAsLive:
 				e.pinned(t, got, lm, am, live)
+				if g, l := shapeOf(t, got), shapeOf(t, liveW); g != l {
+					t.Errorf("answered %s; the live run answered %s", g, l)
+				}
 			case landsThenEnded:
 				w.end.Answered(t, got)
 				e.pinned(t, got, lm, am, brokerCell{status: w.end.Status, body: w.end.Body, audit: live.audit})
@@ -115,6 +126,24 @@ func (w *storeWalk) stale(t *testing.T) {
 	}
 }
 
+// shapeOf is what w answers, without the values that differ each run (codes, tokens, references): a
+// redirect's target and its query's keys, or a JSON body's keys.
+func shapeOf(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	if loc := w.Header().Get("Location"); loc != "" {
+		u, err := url.Parse(loc)
+		if err != nil {
+			t.Fatalf("Location %q: %v", loc, err)
+		}
+		return "a redirect to " + u.Scheme + "://" + u.Host + u.Path + " with " + strings.Join(slices.Sorted(maps.Keys(u.Query())), ", ")
+	}
+	var body map[string]any
+	if json.Unmarshal(w.Body.Bytes(), &body) == nil {
+		return "a JSON body with " + strings.Join(slices.Sorted(maps.Keys(body)), ", ")
+	}
+	return "a body that is no JSON object"
+}
+
 // answered is w's answer as a brokerCell: its status, and the failure logs and audit events since
 // the marks.
 func (e *env) answered(t *testing.T, w *httptest.ResponseRecorder, logMark, auditMark int) brokerCell {
@@ -128,6 +157,5 @@ func (e *env) answered(t *testing.T, w *httptest.ResponseRecorder, logMark, audi
 	for _, rec := range logsink.Records[map[string]any](t, e.audit.String()[auditMark:]) {
 		c.audit = append(c.audit, fmt.Sprint(rec["event"], " ", rec["outcome"]))
 	}
-	c.warns, c.audit = slices.Clip(c.warns), slices.Clip(c.audit)
 	return c
 }
