@@ -6,7 +6,7 @@ which ports are public, and how secrets reach the proxy. Start from a working fi
 the checklist behind each choice is [harden a deployment](harden-a-deployment.md).
 
 Items about a feature in no release yet say "(on `main`)". The examples use the image
-`ghcr.io/byward-dev/byward:v0.3.1`.
+`ghcr.io/byward-dev/byward:v0.4.1`.
 
 ## 1. Choose one replica or several
 
@@ -145,6 +145,76 @@ This is the whole list. Each relaxation applies only with `--dev`, for trying by
 3. Verify the image signature and provenance before you deploy
    ([verifying a release](../reference/packaging.md#verifying-a-release)).
 
+## 10. Give it time to stop
+
+On SIGTERM or SIGINT byward stops at once:
+1. readiness fails;
+2. every open request is ended and answered;
+3. the listeners close;
+4. stdio upstream processes are stopped (stdin closed, then SIGTERM, then SIGKILL, 5 s apart);
+5. the store is closed.
+
+Each step is bounded by 25 s (`ShutdownTimeout`). In measured runs of v0.4.1, the exit took at most
+about 10 s, a stdio upstream that ignores SIGTERM included. A runtime that kills the process
+earlier can cut short:
+- a sign-in callback still talking to the IdP (bounded at 20 s);
+- a token revocation still being written (5 s).
+
+Give it 30 s:
+
+| Runtime | Set | The runtime's default |
+|---|---|---|
+| Docker | `docker run --stop-timeout 30`, or `docker stop -t 30` | 10 s on Linux |
+| Docker Compose | `stop_grace_period: 30s` on the service | 10 s |
+| Kubernetes | `terminationGracePeriodSeconds: 35` with a `preStop` `sleep` of 5 s (below) | 30 s |
+| Amazon ECS | `stopTimeout` of 30 or more in the container definition | 30 s; Fargate allows 2–120 s |
+| Azure Container Apps | `terminationGracePeriodSeconds` of 30 or more | 30 s |
+| Fly.io | `kill_timeout = 30` in `fly.toml` (at most 300; Fly.io calls it best-effort) | 5 s |
+| systemd | `KillMode=mixed`, and `TimeoutStopSec` of 30 s or more | `control-group`; 90 s |
+| Google Cloud Run | nothing to set: 10 s from SIGTERM, fixed | 10 s |
+
+- **Kubernetes.** byward closes its listener as soon as it gets SIGTERM. A `preStop` hook runs before
+  the signal and its time counts against `terminationGracePeriodSeconds`. So 5 s of sleep plus
+  byward's 30 s makes 35 s. The image is distroless and has no `sleep` binary, so use the
+  kubelet's own `sleep` handler (stable in Kubernetes 1.34, on by default since 1.30), not an `exec`
+  hook:
+
+  ```yaml
+  lifecycle:
+    preStop:
+      sleep: {seconds: 5}
+  ```
+
+- **systemd.** Its default `KillMode=control-group` sends SIGTERM to every process in the unit at
+  once, stdio upstreams included, before byward has closed their stdin. `KillMode=mixed` sends
+  SIGTERM to byward only, and SIGKILL to what is left once byward exits or `TimeoutStopSec` runs
+  out.
+- **Fly.io** sends SIGINT by default (`kill_signal`). byward handles it as it handles SIGTERM.
+- **Cloud Run** gives 10 s and has no setting for it. Requests are answered at once, but a callback
+  or a revocation in flight, or a stdio upstream that ignores SIGTERM, can be cut off.
+- **Amazon ECS** sends the image's `STOPSIGNAL`. byward's image sets none, so it is SIGTERM.
+
+### A stdio upstream that leaves processes behind
+
+In a container, byward is PID 1 (the image's `ENTRYPOINT`), and it does not reap processes it did
+not start. When a stdio upstream starts a child and exits without waiting for it, the child is
+handed to PID 1, and once it exits it stays a zombie until the container stops. A test with byward
+v0.4.1 had an upstream that started 5 such children: 3 sessions left 15 zombies, and none with
+`--init`.
+
+A zombie holds almost no memory, but it keeps its process ID until the container stops. If your stdio
+server starts children this way (a shell script that backgrounds a command, for example), run an
+init as PID 1. It forwards the stop signal to byward and reaps the zombies:
+
+| Runtime | Set |
+|---|---|
+| Docker | `docker run --init` |
+| Docker Compose | `init: true` on the service |
+| Amazon ECS | `linuxParameters.initProcessEnabled: true` in the container definition |
+| Kubernetes | No such setting: start byward under an init in your image's `ENTRYPOINT`. Docker's `--init` is [tini](https://github.com/krallin/tini). |
+
+An HTTP upstream runs in its own container, so this does not apply to it.
+
 ## Example: Docker Compose
 
 One replica on SQLite, behind a reverse proxy on the same host. Create the keys in `byward-data`
@@ -159,8 +229,9 @@ sudo chown 65532:65532 entra-client-secret && sudo chmod 0600 entra-client-secre
 ```yaml
 services:
   byward:
-    image: ghcr.io/byward-dev/byward:v0.3.1
+    image: ghcr.io/byward-dev/byward:v0.4.1
     restart: unless-stopped
+    stop_grace_period: 30s    # Compose's default is 10 s (section 10)
     ports:
       - "127.0.0.1:8080:8080"   # only the reverse proxy on this host reaches it
     environment:
@@ -216,6 +287,7 @@ spec:
   template:
     metadata: {labels: {app: byward}}
     spec:
+      terminationGracePeriodSeconds: 35   # the preStop sleep, then byward's 30 s (section 10)
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -224,7 +296,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: byward
-          image: ghcr.io/byward-dev/byward:v0.3.1
+          image: ghcr.io/byward-dev/byward:v0.4.1
           env:
             - {name: BYWARD_PUBLIC_URL, value: "https://mcp.example.com/mcp"}
             - {name: BYWARD_UPSTREAM_URL, value: "http://upstream.mcp.svc:3001/mcp"}
@@ -245,6 +317,9 @@ spec:
           readinessProbe:
             httpGet: {path: /readyz, port: internal}
             timeoutSeconds: 3      # each readiness check may take up to 2 s
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}  # routing stops before byward closes its listener
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}

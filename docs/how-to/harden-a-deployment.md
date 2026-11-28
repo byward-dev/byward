@@ -272,6 +272,18 @@ by /64. The budgets per endpoint: [rate limits](../reference/rate-limits.md#budg
       ([packaging](../reference/packaging.md#verifying-a-release)).
 - [ ] Track releases: security fixes go into the latest minor only ([SECURITY.md](../../SECURITY.md)).
 
+## Stopping
+
+- [ ] Give byward 30 s to stop: the runtime's default is often shorter (10 s for Docker and
+      Compose, 5 s for Fly.io). The setting for each runtime is in
+      [deploy: give it time to stop](deploy.md#10-give-it-time-to-stop). Cut short, a sign-in or a
+      token revocation in flight can be lost.
+- [ ] Under systemd, set `KillMode=mixed`, so stdio upstreams are stopped by byward, not signalled
+      all at once.
+- [ ] With a stdio upstream that starts children it does not wait for, run an init as PID 1
+      (`docker run --init`, Compose `init: true`), or its exited children stay as zombies
+      ([deploy](deploy.md#a-stdio-upstream-that-leaves-processes-behind)).
+
 ## Isolate stdio upstream processes
 
 Every stdio upstream process runs as byward's own uid, whichever user it serves. Separate processes
