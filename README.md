@@ -6,20 +6,13 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17230/badge)](https://www.bestpractices.dev/projects/17230)
 
 **A sign-in gate for MCP servers.** byward puts any [MCP](https://modelcontextprotocol.io) server,
-HTTP or stdio, behind OAuth 2.1 and your identity provider: Microsoft Entra ID first-class, and any
-OpenID Connect IdP, with guides for [Okta](docs/how-to/okta.md), [Keycloak](docs/how-to/keycloak.md),
-[Google](docs/how-to/google.md) and [Auth0](docs/how-to/auth0.md), and the rest through the [generic OIDC guide](docs/how-to/oidc.md).
-One Go binary, configured by environment variables.
+HTTP or stdio, behind OAuth 2.1 and your identity provider: Microsoft Entra ID first-class, Okta,
+Keycloak, Google, Auth0, or any OpenID Connect provider. One Go binary, configured by environment
+variables.
 
-> **Latest release: [v0.4.1](https://github.com/byward-dev/byward/releases/tag/v0.4.1)**, the
-> `latest` image tag: configuration refusals that never print the refused value, a browser's and a
-> dialer's rules for every host and URL setting, a secret-shaped value refused by its kind, and
-> v0.4.1's fix for a revocation lost when its request ended. These docs follow `main`; a feature
-> in no release yet says "on `main`". The docs for a release are at its tag, for example
-> [v0.4.1](https://github.com/byward-dev/byward/tree/v0.4.1/docs).
->
-> byward is pre-1.0 and has not had an independent security audit. Read the
-> [security posture](docs/security-posture.md) before deploying it.
+> **Latest release: [v0.4.1](https://github.com/byward-dev/byward/releases/tag/v0.4.1).**
+> These docs follow `main`; the docs for a release are at its tag ([v0.4.1](https://github.com/byward-dev/byward/tree/v0.4.1/docs)).
+> Pre-1.0, with no independent security audit yet: read the [security posture](docs/security-posture.md).
 
 ## How it works
 
@@ -39,8 +32,12 @@ MCP client ──OAuth 2.1──▶ byward ──sign-in──▶ your IdP (Entr
   domain, as the IdP provides them ([access gate](docs/how-to/access-gate.md)). Refresh tokens rotate with reuse
   detection, and operators can revoke a user or everyone.
 - **Built to run:** SQLite state for one replica, or PostgreSQL for several
-  ([postgres](docs/how-to/postgres.md), since v0.3.0), rate limits on the OAuth endpoints, a structured
+  ([postgres](docs/how-to/postgres.md)), rate limits on the OAuth endpoints, a structured
   audit stream, Prometheus metrics, and `byward doctor` to check a deployment.
+
+Not a gateway: no routing or aggregation of several servers, and no policy language. byward
+authenticates and gates access; your MCP server decides what each user may do
+([scope and non-goals](docs/adr/0001-scope-auth-only-proxy-entra-first-class.md)).
 
 ## Verified clients
 
@@ -53,7 +50,7 @@ Signed in through byward against a real Entra tenant and called a tool (last run
 | claude.ai (web, 2026-11-28) | CIMD |
 | ChatGPT developer mode (web, 2026-11-28) | CIMD |
 | VS Code 1.142.0 | CIMD |
-| Cursor 3.30.8 (2.6.22 does not work) | DCR |
+| Cursor 3.30.8 | DCR |
 
 The TypeScript, Python and Go MCP SDK clients and MCP Inspector run against byward in CI.
 
@@ -90,7 +87,7 @@ docker run --rm -p 8080:8080 --user "$(id -u):$(id -g)" \
 Docker network).
 
 TLS usually ends at your ingress or reverse proxy; byward can also serve it with your certificate
-([TLS](docs/how-to/tls.md), since v0.3.0). Then work through the
+([TLS](docs/how-to/tls.md)). Then work through the
 [hardening checklist](docs/how-to/harden-a-deployment.md).
 
 Images and archives are signed with cosign and carry build provenance; how to verify them:
@@ -98,31 +95,22 @@ Images and archives are signed with cosign and carry build provenance; how to ve
 
 ## Documentation
 
-Every page, grouped by reader: [the docs index](docs/README.md).
+| I want to… | Read |
+|---|---|
+| Try it on my machine | [Try it](#try-it) above, or [Keycloak on your machine](docs/how-to/keycloak.md#try-it-on-your-machine) |
+| Connect my identity provider | [Entra quickstart](docs/how-to/quickstart-entra.md) · [Okta](docs/how-to/okta.md) · [Keycloak](docs/how-to/keycloak.md) · [Google](docs/how-to/google.md) · [Auth0](docs/how-to/auth0.md) · [several identity providers](docs/how-to/several-identity-providers.md) |
+| Deploy it | [deploy](docs/how-to/deploy.md) · [hardening checklist](docs/how-to/harden-a-deployment.md) |
+| Put a stdio MCP server behind it | [stdio upstreams](docs/how-to/stdio-upstream.md) |
+| Control who gets in, and revoke access | [access gate](docs/how-to/access-gate.md) · [revoke access](docs/how-to/revoke-access.md) |
+| Call downstream APIs as the user | [downstream APIs (On-Behalf-Of)](docs/how-to/downstream-apis.md) |
+| Look up a setting, command or metric | [settings](docs/reference/settings.md) · [commands](docs/reference/commands.md) · [observability](docs/reference/observability.md) |
+| Understand the security model | [security posture](docs/security-posture.md) · [decisions](docs/adr/) |
 
-- **How-to guides:** [stdio upstreams](docs/how-to/stdio-upstream.md),
-  [access gate](docs/how-to/access-gate.md), [CIMD](docs/how-to/cimd.md), [DCR](docs/how-to/dcr.md),
-  [state and backups](docs/how-to/state.md), [downstream APIs (On-Behalf-Of)](docs/how-to/downstream-apis.md),
-  [TLS](docs/how-to/tls.md), [deploy](docs/how-to/deploy.md), [hardening](docs/how-to/harden-a-deployment.md),
-  [revoke access](docs/how-to/revoke-access.md), [sealing keys](docs/how-to/sealing-keys.md),
-  [several identity providers](docs/how-to/several-identity-providers.md)
-- **Reference:** [settings](docs/reference/settings.md), [commands](docs/reference/commands.md),
-  [observability](docs/reference/observability.md), [identity assertion](docs/reference/identity-assertion.md),
-  [rate limits](docs/reference/rate-limits.md), [static clients](docs/reference/static-clients.md),
-  [packaging](docs/reference/packaging.md)
-- **Design:** [security posture](docs/security-posture.md),
-  [scope and non-goals](docs/adr/0001-scope-auth-only-proxy-entra-first-class.md),
-  [all decisions](docs/adr/), [glossary](CONTEXT.md), [landscape research](docs/archive/research.md)
+Everything else: [the docs index](docs/README.md).
 
 ## Development
 
-Requires [mise](https://mise.jdx.dev) and the tools CI's `check` job uses, listed in
-[CONTRIBUTING.md](CONTRIBUTING.md#making-a-change), which also says why `azure-cli` is not needed here.
-Then run the checks:
-
-```sh
-mise run check
-```
+`mise run check` runs everything CI runs; setup is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing
 
