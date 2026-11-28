@@ -357,6 +357,11 @@ Proxy-token cryptography is the Go standard library only: `crypto/aes`, `crypto/
 Verification commands are in [packaging](reference/packaging.md#verifying-a-release); releases
 are on [GitHub](https://github.com/byward-dev/byward/releases).
 
+The project's own practices (access control, the build and release pipeline, documentation and
+vulnerability handling) are self-assessed against the OSPS Baseline, levels 1 and 2, in
+[OSPS Baseline self-assessment](security/osps-baseline.md). The machine-readable summary is
+[security-insights.yml](../security-insights.yml).
+
 ## Reporting a vulnerability
 
 Report privately through GitHub's

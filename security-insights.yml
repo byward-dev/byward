@@ -1,0 +1,126 @@
+# OpenSSF Security Insights, spec v2.2.0 (https://github.com/ossf/security-insights/tree/v2.2.0/spec).
+# Facts only: a field the project cannot back with a file, setting or release is left out (#723).
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-11-28'
+  last-reviewed: '2026-11-28'
+  url: https://raw.githubusercontent.com/byward-dev/byward/main/security-insights.yml
+
+project:
+  name: byward
+  homepage: https://byward.dev
+  administrators:
+    - name: corker
+      social: https://github.com/corker
+      primary: true
+  repositories:
+    - name: byward
+      url: https://github.com/byward-dev/byward
+      comment: |
+        The proxy: source, documentation, and the build and release pipeline. The project's only
+        codebase compiled into a release.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/byward-dev/byward/blob/main/SECURITY.md
+    comment: |
+      Report privately through GitHub private vulnerability reporting
+      (https://github.com/byward-dev/byward/security/advisories/new). First response within 14 days.
+  documentation:
+    quickstart-guide: https://github.com/byward-dev/byward/blob/main/docs/how-to/quickstart-entra.md
+    detailed-guide: https://github.com/byward-dev/byward/blob/main/docs/README.md
+    code-of-conduct: https://github.com/byward-dev/byward/blob/main/CODE_OF_CONDUCT.md
+    release-process: https://github.com/byward-dev/byward/blob/main/docs/maintainers/release.md
+    support-policy: https://github.com/byward-dev/byward/blob/main/SECURITY.md#supported-versions
+    signature-verification: https://github.com/byward-dev/byward/blob/main/docs/reference/packaging.md#verifying-a-release
+
+repository:
+  url: https://github.com/byward-dev/byward
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  core-team:
+    - name: corker
+      social: https://github.com/corker
+      primary: true
+  license:
+    url: https://github.com/byward-dev/byward/blob/main/LICENSE
+    expression: Apache-2.0
+  documentation:
+    contributing-guide: https://github.com/byward-dev/byward/blob/main/CONTRIBUTING.md
+    governance: https://github.com/byward-dev/byward/blob/main/docs/adr/0023-project-governance.md
+    review-policy: https://github.com/byward-dev/byward/blob/main/CONTRIBUTING.md#review-and-merging
+    security-policy: https://github.com/byward-dev/byward/blob/main/SECURITY.md
+  release:
+    automated-pipeline: true
+    distribution-points:
+      - uri: https://github.com/byward-dev/byward/releases
+        comment: Archives with per-archive SBOMs, and checksums.txt signed with cosign (keyless).
+      - uri: ghcr.io/byward-dev/byward
+        comment: The container image, signed with cosign by digest, with an SBOM and provenance.
+    changelog: https://github.com/byward-dev/byward/releases
+    license:
+      url: https://github.com/byward-dev/byward/blob/main/LICENSE
+      expression: Apache-2.0
+    attestations:
+      - name: Build provenance
+        location: https://github.com/byward-dev/byward/attestations
+        predicate-uri: https://slsa.dev/provenance/v1
+        comment: |
+          actions/attest in .github/workflows/release.yml, for the archives (by checksums.txt) and the
+          image. Verify with `gh attestation verify`.
+  security:
+    assessments:
+      self:
+        name: OSPS Baseline v2026.08.28, levels 1 and 2
+        comment: |
+          Self-assessed against the OSPS Baseline, not certified. Also: the threat model, security
+          invariants and known gaps in docs/security-posture.md.
+        evidence: https://github.com/byward-dev/byward/blob/main/docs/security/osps-baseline.md
+        date: '2026-11-28'
+    tools:
+      - name: govulncheck
+        type: SCA
+        comment: Go vulnerability database check, in `mise run check`.
+        rulesets: [default]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: golangci-lint (gosec)
+        type: SAST
+        comment: The linters in .golangci.yml, gosec among them, in `mise run check`.
+        rulesets: [default]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: Go native fuzzing
+        type: fuzzing
+        comment: The fuzz targets, run on a schedule by .github/workflows/fuzz.yml.
+        rulesets: [default]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: OpenSSF Scorecard
+        type: other
+        comment: .github/workflows/scorecard.yml, results published to the OpenSSF API.
+        rulesets: [default]
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+      - name: zizmor
+        type: other
+        comment: GitHub Actions workflow lint (.github/zizmor.yml), in `mise run check`.
+        rulesets: [default]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}

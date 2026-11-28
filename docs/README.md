@@ -8,6 +8,8 @@ Find your role below. Each page appears once, under the reader who needs it firs
 - [Try it on your machine with Keycloak](how-to/keycloak.md#try-it-on-your-machine): a local IdP, the
   reference MCP server and a short client, over http with `--dev`.
 - [Security posture](security-posture.md): guarantees, threat model, security invariants, known gaps.
+- [OSPS Baseline self-assessment](security/osps-baseline.md): levels 1 and 2, each requirement with its
+  evidence; also as [security-insights.yml](../security-insights.yml).
 - [Scope and non-goals](adr/0001-scope-auth-only-proxy-entra-first-class.md): what byward will not do.
 - [Packaging](reference/packaging.md): images, archives, signatures and build provenance.
 
