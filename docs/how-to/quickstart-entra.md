@@ -224,7 +224,7 @@ docker run --rm --network byward -p 8080:8080 --user "$(id -u):$(id -g)" \
   ghcr.io/byward-dev/byward:v0.4.1
 ```
 
-Without `--user`, uid 65532 cannot read the files from steps 1.4 and 2, and startup stops with
+On a Linux host without `--user`, uid 65532 cannot read the files from steps 1.4 and 2, and startup stops with
 `BYWARD_ENTRA_CLIENT_SECRET_FILE: the file cannot be read by this process: permission denied`
 ([run byward](run-byward.md) has the fixes).
 
