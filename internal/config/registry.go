@@ -8,11 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/byward-dev/byward/internal/logging"
 )
@@ -571,13 +573,20 @@ func (b *boolValue) Set(s string) error { *b = boolValue(s); return nil }
 func (b *boolValue) IsBoolFlag() bool   { return true }
 
 // readSecret reads the secret setting s from the file at path, given as from: its _FILE
-// variable or its -file flag.
+// variable or its -file flag. A path that exists but cannot be read, for its permissions or as a
+// directory, is a path, not a secret pasted in its place, so its refusal says why without the
+// "want the path" form (#719); it names the setting, never the path.
 func readSecret(readFile readFileFunc, s Setting, path, from string) (string, error) {
 	if readFile == nil {
 		return "", errorf("%s: secret files are not available", from)
 	}
 	b, err := readFile(path)
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrPermission): // the hint is secretfile.Check's, the second copy of it
+		return "", errorf("%s: the file cannot be read by this process: permission denied; run byward as the file's owner (docker run --user), or chown it to the proxy's user, uid 65532 in the image (see docs/how-to/run-byward.md)", from)
+	case errors.Is(err, syscall.EISDIR):
+		return "", errorf("%s: the path names a directory, not a file; with docker run -v, a missing host file is created as a directory (see docs/how-to/run-byward.md)", from)
+	case err != nil:
 		// The path is not shown: a secret pasted where its file's path belongs would be (#461). A
 		// relative one is read from the working directory, which a secret pasted there always is.
 		reason := fmt.Sprintf("it cannot be read: %v", logging.FileError(err))
