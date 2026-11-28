@@ -1,8 +1,7 @@
 # Security posture
 
 For security reviewers. What byward guarantees, what it does not, and where each claim is
-enforced and tested. This page describes `main` as of 2026-11-14, which became the v0.3 line (v0.3.1 is the latest
-release, the PostgreSQL store included). Items marked
+enforced and tested. This page describes `main`; v0.4.1 is the latest release. Items marked
 **planned** are not built yet. Terms follow [CONTEXT.md](../CONTEXT.md). To deploy it, see
 [Harden a deployment](how-to/harden-a-deployment.md).
 

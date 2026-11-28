@@ -61,7 +61,7 @@ run = "go test -race ./..."
 extends = "go-test"
 
 [tasks."lint:docs"]
-description = "Docs lint: no wording that goes stale, the one image tag of scripts/docs-image-tag (scripts/docs-lint.sh), and no test name in the security posture's invariants that does not exist (scripts/posture-tests-check.sh)"
+description = "Docs lint: no wording that goes stale, every image tag and line saying latest naming the latest release, read from the git tags (scripts/docs-lint.sh), and no test name in the security posture's invariants that does not exist (scripts/posture-tests-check.sh)"
 run = ["sh scripts/docs-lint.sh", "sh scripts/posture-tests-check.sh"]
 
 [tasks."test:scripts"]

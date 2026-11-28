@@ -1,6 +1,6 @@
 #!/bin/sh
-# Docs lint (part of `mise run check`): fails on wording that goes stale, and on a byward image tag
-# other than the one in scripts/docs-image-tag, in the repository's Markdown.
+# Docs lint (part of `mise run check`): fails on wording that goes stale, and on a byward release
+# other than the current one, in the repository's Markdown.
 #
 # Stale wording, outside docs/adr/ and docs/archive/ (dated records, where it is history):
 #   "not supported yet", "not yet supported"  say what is supported, or link the issue
@@ -8,8 +8,14 @@
 #   "slice 1.x"                               an internal delivery label
 #   "as of YYYY-MM-DD" without a version      name the release the statement is about
 #   "byward:latest"                           pin the image tag
-# Image tag, everywhere but docs/archive/: every ghcr.io/byward-dev/byward:<tag> names the tag in
-# scripts/docs-image-tag; vX.Y.Z (a placeholder) and snapshot-* (a local build) are allowed.
+#   "latest" with another vX.Y.Z on the line  the latest release is the current one
+# Image tag, everywhere but docs/archive/: every ghcr.io/byward-dev/byward:<tag> names the current
+# release; vX.Y.Z (a placeholder) and snapshot-* (a local build) are allowed.
+#
+# The current release comes from git, so no release needs an edit here: take the newest final tag
+# (vX.Y.Z, no -suffix: a prerelease never counts) that HEAD contains, then the newest final tag of
+# that minor anywhere. On main that is the latest release, a patch cut from a release/X.Y branch
+# included; on a release/X.Y branch it is that line's latest patch. It needs the tags fetched.
 #
 # A line holding "docs-lint: allow" (e.g. <!-- docs-lint: allow: the reason -->) is not checked.
 # Usage: sh scripts/docs-lint.sh [repository root]
@@ -17,10 +23,11 @@ set -eu
 root=${1:-.}
 # Drop every trailing slash (so rel below is relative); "/" stays as it is.
 case $root in (*[!/]*) root=${root%"${root##*[!/]}"} ;; esac
-tag_file="$root/scripts/docs-image-tag"
-[ -f "$tag_file" ] || { echo "docs-lint: $tag_file is missing" >&2; exit 2; }
-tag=$(grep -v '^#' "$tag_file" | tr -d '[:space:]')
-[ -n "$tag" ] || { echo "docs-lint: $tag_file holds no tag" >&2; exit 2; }
+newest_final() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1; }
+git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || { echo "docs-lint: $root is not a git checkout; the current release comes from its tags" >&2; exit 2; }
+here=$(git -C "$root" tag -l 'v*' --merged HEAD --sort=-v:refname | newest_final)
+[ -n "$here" ] || { echo "docs-lint: no release tag (vX.Y.Z) in HEAD's history; fetch the tags (git fetch --tags, or actions/checkout with fetch-depth: 0)" >&2; exit 2; }
+tag=$(git -C "$root" tag -l "${here%.*}.*" --sort=-v:refname | newest_final)
 
 found=$(find "$root" \( -name .git -o -name .claude -o -name build -o -name dist -o -name node_modules -o -name testdata \) -prune -o -name '*.md' -type f -print | sort |
   while IFS= read -r f; do
@@ -38,11 +45,19 @@ found=$(find "$root" \( -name .git -o -name .claude -o -name build -o -name dist
           if (line ~ /slice[ -]1\.[0-9]/) print file ":" NR ": \"slice 1.x\": an internal delivery label"
           if (line ~ /as of [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ && line !~ /v[0-9]+\.[0-9]+/) print file ":" NR ": \"as of <date>\" without a version: name the release"
           if (line ~ /byward:latest/) print file ":" NR ": \"byward:latest\": pin the image tag"
+          if (line ~ /(^|[^a-z0-9_:-])latest([^a-z0-9_-]|$)/) {
+            rest = $0
+            while (match(rest, /v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]*[A-Za-z0-9])?/)) {
+              t = substr(rest, RSTART, RLENGTH)
+              if (t != want) print file ":" NR ": names " t " beside \"latest\": bump it to " want ", the latest release"
+              rest = substr(rest, RSTART + RLENGTH)
+            }
+          }
         }
         rest = $0
         while (match(rest, /ghcr\.io\/byward-dev\/byward:[A-Za-z0-9][A-Za-z0-9._-]*/)) {
           t = substr(rest, RSTART + 26, RLENGTH - 26)
-          if (t != want && t != "vX.Y.Z" && t !~ /^snapshot-/) print file ":" NR ": image tag " t ", want " want " (scripts/docs-image-tag)"
+          if (t != want && t != "vX.Y.Z" && t !~ /^snapshot-/) print file ":" NR ": image tag " t ": bump it to " want ", the latest release"
           rest = substr(rest, RSTART + RLENGTH)
         }
       }' "$f"
@@ -50,6 +65,6 @@ found=$(find "$root" \( -name .git -o -name .claude -o -name build -o -name dist
 
 if [ -n "$found" ]; then
   printf '%s\n' "$found"
-  echo "docs-lint: fix the lines above, or mark one that is right with <!-- docs-lint: allow: the reason -->" >&2
+  echo "docs-lint: fix the lines above, or mark one that is right with <!-- docs-lint: allow: the reason -->; the latest release, $tag, is the newest vX.Y.Z git tag of the newest release line in HEAD" >&2
   exit 1
 fi

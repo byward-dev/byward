@@ -69,9 +69,13 @@ Security fixes go into the latest minor only (SECURITY.md).
    the checksums, `gh attestation verify` for the image and an archive).
 8. **Publish the draft release** with the notes from step 4. For a security release, publish the
    advisory at the same time (SECURITY.md).
-9. **Point the docs at the new image** in a pull request: put the tag in `scripts/docs-image-tag`,
-   then run `sh scripts/docs-lint.sh`, which lists every `ghcr.io/byward-dev/byward:<tag>` in the
-   docs that still names the old one.
+9. **Point the docs at the new release, right after the tag**, in the first pull request you
+   enqueue. From the moment a final tag is pushed, `sh scripts/docs-lint.sh` (in every pull
+   request's check) reads it as the latest release, and lists each
+   `ghcr.io/byward-dev/byward:<tag>` and each line naming another version beside "latest" that
+   still names the old one: the check stays red until this pull request merges. Also bump the
+   binary download example in [run-byward.md](../how-to/run-byward.md) (`V=`), which the lint does
+   not read. A release candidate's tag never counts.
 
 ## Release candidates and patches
 

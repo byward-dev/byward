@@ -9,15 +9,32 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failures=0
 
-# check NAME WANT_EXIT FILE CONTENT [WANT_OUTPUT]: a fresh repository whose tag file holds TAGFILE
-# (default: a comment and v1.2.3) and whose FILE holds CONTENT; the lint, given ROOT_SUFFIX after
-# the repository path, must exit WANT_EXIT, and its output match WANT_OUTPUT (grep -E) when given.
+# The fixtures' git must not read the developer's config (signing, hooks, a default branch name).
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+
+# commit REPO TAG...: one more commit in REPO, then each TAG on it (lightweight). The message
+# holds the tags: two empty commits on one parent in the same second would be the same commit.
+commit() {
+  r=$1
+  shift
+  git -C "$r" commit -q --allow-empty -m "c $*"
+  for t in "$@"; do git -C "$r" tag "$t"; done
+}
+
+# check NAME WANT_EXIT FILE CONTENT [WANT_OUTPUT]: a fresh repository whose one commit carries the
+# tags in TAGS (default: v1.2.3), then SETUP (a function run in it, if set), and whose FILE holds
+# CONTENT; the lint, given ROOT_SUFFIX after the repository path, must exit WANT_EXIT, and its
+# output match WANT_OUTPUT (grep -E) when given.
 check() {
   name=$1 want_code=$2 file=$3 content=$4 want=${5:-}
   repo="$tmp/repo"
   rm -rf "$repo"
-  mkdir -p "$repo/scripts" "$repo/$(dirname "$file")"
-  printf '%b' "${TAGFILE:-# a comment\nv1.2.3\n}" >"$repo/scripts/docs-image-tag"
+  mkdir -p "$repo/$(dirname "$file")"
+  git init -q -b main "$repo"
+  # shellcheck disable=SC2086 # TAGS is a list of tags
+  commit "$repo" ${TAGS-v1.2.3}
+  if [ -n "${SETUP:-}" ]; then "$SETUP" "$repo"; fi
   printf '%s\n' "$content" >"$repo/$file"
   set +e
   out=$(sh "$script" "$repo${ROOT_SUFFIX:-}" 2>&1)
@@ -47,7 +64,8 @@ check "an ADR keeps its history" 0 docs/adr/0001-x.md "# ADR-0001: broker only i
 check "the archive keeps its history" 0 docs/archive/research.md "As of 2026-11-05, in v0.1."
 check "the allow marker" 0 docs/how-to/a.md "Not supported yet. <!-- docs-lint: allow: quoting an error message -->"
 check "the docs' image tag" 0 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:v1.2.3"
-check "another image tag" 1 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:v1.2.2" 'image tag v1.2.2, want v1.2.3'
+check "another image tag" 1 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:v1.2.2" 'docs/how-to/a.md:1: image tag v1.2.2: bump it to v1.2.3, the latest release'
+check "the summary names the latest release" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.2.2" 'the latest release, v1.2.3, is the newest vX.Y.Z git tag'
 check "the second tag on a line" 1 docs/how-to/a.md "ghcr.io/byward-dev/byward:v1.2.3 and ghcr.io/byward-dev/byward:v0.9.0" 'image tag v0.9.0'
 check "the placeholder" 0 docs/reference/a.md "Tags: ghcr.io/byward-dev/byward:vX.Y.Z"
 check "a local snapshot" 0 docs/reference/a.md "Loaded as ghcr.io/byward-dev/byward:snapshot-amd64"
@@ -71,11 +89,52 @@ check "snapshot inside a tag" 1 docs/a.md "ghcr.io/byward-dev/byward:v1-snapshot
 check "snapshot without its dash" 1 docs/a.md "ghcr.io/byward-dev/byward:snapshotx" 'image tag snapshotx'
 check "docs/agents is not an ADR" 1 docs/agents/x.md "Not supported yet." '"not supported yet"'
 # A VAR=value prefix on a function call may outlive the call in sh, so these set and unset it.
-TAGFILE='  v1.2.3  \r\n'
-check "a tag file with spaces and CRLF" 0 docs/a.md "ghcr.io/byward-dev/byward:v1.2.3"
-TAGFILE='# only a comment\n'
-check "a tag file with no tag" 2 docs/a.md "x" 'holds no tag'
-unset TAGFILE
+TAGS='v1.2.3 v1.3.0-rc.1'
+check "a release candidate never counts" 0 docs/a.md "ghcr.io/byward-dev/byward:v1.2.3"
+check "a release candidate's image tag" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.3.0-rc.1" 'image tag v1.3.0-rc.1: bump it to v1.2.3'
+TAGS='v1.2.9 v1.2.10'
+check "v1.2.10 is newer than v1.2.9" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.2.9" 'bump it to v1.2.10'
+TAGS='v1.2.3 v1.2.3.1 v1.2.3x release-v9.0.0'
+check "only vX.Y.Z is a release" 0 docs/a.md "ghcr.io/byward-dev/byward:v1.2.3"
+TAGS=''
+check "no tag" 2 docs/a.md "x" 'no release tag \(vX\.Y\.Z\) in HEAD.s history; fetch the tags'
+TAGS='v1.3.0-rc.1'
+check "only a release candidate" 2 docs/a.md "x" 'no release tag'
+unset TAGS
+
+# A patch cut on a release branch counts on main, though main does not contain it.
+patch_elsewhere() {
+  git -C "$1" switch -q -c release/1.2
+  commit "$1" v1.2.4
+  git -C "$1" switch -q main
+  commit "$1" v1.3.0-rc.1
+}
+SETUP=patch_elsewhere
+check "a patch on a release branch" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.2.3" 'image tag v1.2.3: bump it to v1.2.4'
+check "a patch on a release branch, named" 0 docs/a.md "ghcr.io/byward-dev/byward:v1.2.4"
+# On a release branch the latest is that line's, not a newer minor on main.
+on_release_branch() {
+  git -C "$1" switch -q -c release/1.2
+  commit "$1" v1.2.4
+  git -C "$1" switch -q main
+  commit "$1" v1.3.0
+  git -C "$1" switch -q release/1.2
+}
+SETUP=on_release_branch
+check "a release branch's line" 0 docs/a.md "ghcr.io/byward-dev/byward:v1.2.4"
+check "a release branch, a newer minor" 1 docs/a.md "ghcr.io/byward-dev/byward:v1.3.0" 'image tag v1.3.0: bump it to v1.2.4'
+unset SETUP
+
+check "the latest release named" 0 README.md "> **Latest release: [v1.2.3](https://x/releases/tag/v1.2.3)**, the"
+check "another release named latest" 1 README.md "> **Latest release: [v1.2.2](https://x/releases/tag/v1.2.2)**" 'README.md:1: names v1.2.2 beside "latest": bump it to v1.2.3'
+check "latest after the version" 1 docs/security-posture.md "the v1.2 line (v1.2.2 is the latest" 'names v1.2.2 beside "latest"'
+check "a release candidate named latest" 1 docs/a.md "The latest is v1.2.3-rc.1." 'names v1.2.3-rc.1 beside'
+check "the latest at a sentence's end" 0 docs/a.md "Pull v1.2.3, the latest."
+check "a minor beside latest" 0 docs/a.md "the latest v1.2 line"
+check "later is not latest" 0 docs/a.md "Needs v1.0.0 or later."
+check "latest inside a word" 0 docs/a.md "the latestness of v1.0.0, and runs-on ubuntu-latest with v1.0.0"
+check "an ADR's latest" 0 docs/adr/0001-x.md "v1.0.0 was the latest release then."
+check "latest, marked allowed" 0 docs/a.md "mcp-x's latest is v0.7.0. <!-- docs-lint: allow: another project -->"
 ROOT_SUFFIX=/
 check "a root with a trailing slash" 0 docs/adr/0001-x.md "in v0.1"
 ROOT_SUFFIX=//
@@ -88,8 +147,8 @@ set +e
 out=$(sh "$script" "$repo" 2>&1)
 code=$?
 set -e
-if [ "$code" -ne 2 ] || ! printf '%s\n' "$out" | grep -q 'docs-image-tag is missing'; then
-  echo "FAIL missing tag file: exit $code (want 2), output: $out"
+if [ "$code" -ne 2 ] || ! printf '%s\n' "$out" | grep -q 'is not a git checkout'; then
+  echo "FAIL not a git checkout: exit $code (want 2), output: $out"
   failures=$((failures + 1))
 fi
 
