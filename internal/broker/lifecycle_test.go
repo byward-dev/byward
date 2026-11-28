@@ -162,6 +162,23 @@ func (e *env) shutDownIn(t *testing.T, r *http.Request, body *lifecycle.CutBody)
 	return w
 }
 
+// endingAfter is a request context that ends as end does once the store's named method returns:
+// the request was live for every store call before it, as one that ends while it waits on the IdP
+// after its lookups (#693: a store fails a call on an ended context). It fails t if the request
+// never made that call, so a cell whose answer matches a live one cannot pass untested.
+func (e *env) endingAfter(t *testing.T, end lifecycle.Ended, method string) context.Context {
+	t.Helper()
+	ctx, stop := end.Start(context.Background())
+	t.Cleanup(func() {
+		if ctx.Err() == nil {
+			t.Errorf("the request never ended: no %s call", method)
+		}
+		stop()
+	})
+	e.st.AfterCall(method, func(context.Context) { stop() })
+	return ctx
+}
+
 // endedCtx is a request context that ended as e does.
 func endedCtx(e lifecycle.Ended) context.Context {
 	ctx, stop := e.Start(context.Background())
@@ -187,7 +204,6 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 		whole       = "the broker writes whole answers: no interim response, stream, trailer or upgrade"
 		noOutbound  = "nothing goes outbound before the broker reads a body or looks a client up"
 		noPreBound  = "the broker sets no bound on its work before a body read or lookup"
-		storeCalls  = "a request that ended with its body read runs to completion; its store calls under the ended context are #693, which memstore cannot show (a callback's calls after its spent login are detached, so only its spendLogin is)"
 		readBound   = "the server's ReadTimeout bounds a stalled body, not the broker; a shutdown ends it (shutdown.CutsBodyReads)"
 		inFlightOut = "nothing goes outbound while the broker reads a body"
 	)
@@ -199,8 +215,6 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 		}
 	}
 	m[at(lifecycle.Completes, lifecycle.NotStarted)] = lifecycle.Unreachable("a request that completes got past its body read or lookup")
-	m[at(lifecycle.ClientGone, lifecycle.NotStarted)] = lifecycle.NotRun(storeCalls)
-	m[at(lifecycle.Shutdown, lifecycle.NotStarted)] = lifecycle.NotRun(storeCalls)
 	m[at(lifecycle.UpstreamGone, lifecycle.NotStarted)] = lifecycle.Unreachable(noOutbound)
 	m[at(lifecycle.Timeout, lifecycle.NotStarted)] = lifecycle.Unreachable(noPreBound)
 	m[at(lifecycle.Completes, lifecycle.BodyInFlight)] = lifecycle.NotRun("TestTokenAndRevokeReadAFormOfUpTo64KiB and the registration tests pin a body read whole")
@@ -211,6 +225,202 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 	m[at(lifecycle.Timeout, lifecycle.AwaitingHeaders)] = lifecycle.NotRun("a fetch that times out is a transient failure, answered as upstream gone; TestTheCIMDFetchLifecycleMatrix pins the timeout")
 
 	for _, end := range lifecycle.ContextEndings {
+		// A request that ended before its store calls: each fails with the ending's error, as on a SQL
+		// store (memstore fails a call on an ended context), and the request is answered by how it
+		// ended, with nothing logged as a failure or audited (endedStoreCall, #693).
+		m[at(end.Ending, lifecycle.NotStarted)] = lifecycle.Pinned(func(t *testing.T) {
+			// silentCallback is a prompt=none sign-in's callback, with its login cookie.
+			silentCallback := func(t *testing.T) (*env, *http.Request) {
+				e := newEnv(t, withRemember(t, nil))
+				login, cb := e.toCallback(t, e.authorizeWith(t, silent(nil), e.remember(t, nil)))
+				r := httptest.NewRequest(http.MethodGet, issuer+"/callback/entra?"+cb.RawQuery, nil)
+				r.AddCookie(login)
+				return e, r
+			}
+			authorize := func(extra url.Values) *http.Request {
+				return httptest.NewRequest(http.MethodGet, issuer+"/authorize?"+authorizeQuery(extra).Encode(), nil)
+			}
+			readies := map[string]func(t *testing.T) (*env, *http.Request){
+				"/token, a refresh": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t)
+					return e, formRequest("/token", strings.NewReader(refreshForm(e.offline(t)["refresh_token"].(string), clientID).Encode()))
+				},
+				"/token, a client assertion's replay check": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t)
+					rt := e.offline(t)["refresh_token"].(string)
+					e.b.cfg.Clients = replayCheckedClients{e.b.cfg.Clients, nil} // its authentication is a store call
+					e.st.AfterCall("RefreshToken", func(context.Context) { t.Error("the refresh token was looked up: the replay check did not answer") })
+					return e, formRequest("/token", strings.NewReader(refreshForm(rt, clientID).Encode()))
+				},
+				"/token, a code": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t)
+					return e, formRequest("/token", strings.NewReader(redeemForm(e.signIn(t, nil).Query().Get("code"), nil).Encode()))
+				},
+				"/token, a DCR client's lookup": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, withDCR(nil))
+					c := dcrSignInTo(t, e, "https://app.example/cb")
+					return e, formRequest("/token", strings.NewReader(refreshForm(c.tokens["refresh_token"].(string), c.clientID).Encode()))
+				},
+				"/authorize, a DCR client's lookup": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, withDCR(nil))
+					id := registerDCR(t, e, "https://app.example/cb")
+					return e, authorize(url.Values{"client_id": {id}, "redirect_uri": {"https://app.example/cb"}})
+				},
+				"/authorize, a remembered consent": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, withRemember(t, nil))
+					h := e.remember(t, nil)
+					r := authorize(nil)
+					r.AddCookie(h)
+					return e, r
+				},
+				"/authorize prompt=none, a remembered consent": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, withRemember(t, nil))
+					h := e.remember(t, nil)
+					r := authorize(silent(nil))
+					r.AddCookie(h)
+					return e, r
+				},
+				"/callback, its login": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t)
+					cookie, cb := e.startLogin(t, nil)
+					r := httptest.NewRequest(http.MethodGet, issuer+"/callback/entra?"+cb.RawQuery, nil)
+					r.AddCookie(cookie)
+					return e, r
+				},
+				"/callback prompt=none, its login": silentCallback,
+				"/register": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t, withDCR(nil))
+					r := httptest.NewRequest(http.MethodPost, issuer+"/register", strings.NewReader(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`))
+					r.Header.Set("Content-Type", "application/json")
+					return e, r
+				},
+			}
+			for name, ready := range readies {
+				t.Run(name, func(t *testing.T) {
+					e, r := ready(t)
+					lm, am := e.marks()
+					e.endedAnswer(t, end, e.serveIn(endedCtx(end), r), lm, am)
+				})
+			}
+			// A request that ends between its store calls: the next call fails with the ending's error,
+			// and its sink answers by the ending too. Each case ends after the call before the sink's own.
+			for name, tc := range map[string]struct {
+				after string // the store call after which the request ends
+				code  bool   // a code redemption with offline_access, else a refresh
+			}{
+				"/token, a code's grant update":    {"ConsumeCode", true},
+				"/token, a code's refresh token":   {"UpdateGrant", true},
+				"/token, a code's identity claims": {"PutRefreshToken", true},
+				"/token, a refresh's grant lookup": {"RefreshToken", false},
+			} {
+				t.Run(name, func(t *testing.T) {
+					e := newEnv(t)
+					var f url.Values
+					if tc.code {
+						f = redeemForm(e.signIn(t, url.Values{"scope": {"mcp offline_access"}}).Query().Get("code"), nil)
+					} else {
+						f = refreshForm(e.offline(t)["refresh_token"].(string), clientID)
+					}
+					lm, am := e.marks()
+					e.endedAnswer(t, end, e.serveIn(e.endingAfter(t, end, tc.after), formRequest("/token", strings.NewReader(f.Encode()))), lm, am)
+				})
+			}
+			// A refresh whose request ends as the IdP refresh returns: the rotation after it fails with the
+			// ending's error and is answered by the ending. The IdP's new tokens are kept, so the
+			// client's retry with the same refresh token still refreshes, though the IdP's refresh
+			// tokens are single use (#92).
+			t.Run("/token, a refresh's rotation", func(t *testing.T) {
+				e := newEnv(t)
+				e.fake.Set(fakeidp.WithSingleUseRefreshTokens(true))
+				rt := e.offline(t)["refresh_token"].(string)
+				ctx, stop := end.Start(context.Background())
+				t.Cleanup(stop)
+				inner := e.b.cfg.IdP
+				e.b.cfg.IdP = refresherFunc{IdP: inner, refresh: func(c context.Context, rt string) (*idp.Identity, idp.Tokens, error) {
+					defer stop() // the IdP answered; the request ends before the rotation
+					return inner.Refresh(c, rt)
+				}}
+				rotated := false
+				e.st.AfterCall("RotateRefreshToken", func(call context.Context) {
+					rotated = true
+					if call.Err() == nil {
+						t.Error("the rotation ran on a live context: the request had not ended")
+					}
+				})
+				lm, am := e.marks()
+				e.endedAnswer(t, end, e.serveIn(ctx, formRequest("/token", strings.NewReader(refreshForm(rt, clientID).Encode()))), lm, am)
+				if !rotated {
+					t.Error("the rotation never ran on the ended request")
+				}
+				e.b.cfg.IdP = inner
+				e.st.AfterCall("RotateRefreshToken", func(context.Context) {}) // the retry rotates on a live request
+				if res, body := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
+					t.Errorf("the client's retry: %d %v; want 200 without a new sign-in", res.StatusCode, body)
+				}
+			})
+			// A rate-limited callback still spends a silent login (#150): the limit is audited, as it is
+			// decided before any store call, and the spend that fails is answered by the ending.
+			t.Run("/callback prompt=none, a rate-limited login", func(t *testing.T) {
+				e, r := silentCallback(t)
+				e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"callback": true}}
+				lm, am := e.marks()
+				w := e.serveIn(endedCtx(end), r)
+				end.Answered(t, w)
+				e.pinned(t, w, lm, am, brokerCell{status: end.Status, body: end.Body, audit: []string{"rate_limited failure"}})
+			})
+			// At each site that checks endedStoreCall itself, a real outage on a request that also ended
+			// keeps its own answer and its failure signal: only the ending's error is answered by the ending.
+			for _, tc := range []struct {
+				site, fail string
+				limited    bool // the callback is rate limited
+				want       brokerCell
+			}{
+				{site: "/register", fail: "CreateClient", want: brokerCell{status: http.StatusServiceUnavailable, body: "could not store the registration",
+					warns: []string{"registering a client failed"}, audit: []string{"client_registered failure"}}},
+				{site: "/authorize, a DCR client's lookup", fail: "Client", want: brokerCell{status: http.StatusServiceUnavailable, body: "could not load this app",
+					warns: []string{"loading a client registration failed"}}},
+				{site: "/authorize, a remembered consent", fail: "Consent", want: brokerCell{status: http.StatusOK, body: "wants to use", // asks instead
+					warns: []string{"checking remembered consent failed; asking"}, audit: []string{"consent_shown success"}}},
+				{site: "/authorize prompt=none, a remembered consent", fail: "Consent", want: brokerCell{status: http.StatusFound, body: "temporarily_unavailable",
+					warns: []string{"checking remembered consent failed"}, audit: []string{"consent_silent failure"}}},
+				{site: "/callback, its login", fail: "SpendLogin", want: brokerCell{status: http.StatusInternalServerError, body: "Something went wrong",
+					warns: []string{"broker error"}}},
+				{site: "/callback prompt=none, its login", fail: "SpendLogin", want: brokerCell{status: http.StatusFound, body: "could+not+record+the+sign-in",
+					warns: []string{"recording a used login failed"}, audit: []string{"consent_silent failure"}}},
+				{site: "/callback prompt=none, its login", fail: "SpendLogin", limited: true, want: brokerCell{status: http.StatusFound, body: "too+many+sign-in+attempts",
+					warns: []string{"recording a used login failed"}, audit: []string{"rate_limited failure", "consent_silent failure"}}},
+			} {
+				name := tc.site + ", a store that is down"
+				if tc.limited {
+					name = "/callback prompt=none, a rate-limited login, a store that is down"
+				}
+				t.Run(name, func(t *testing.T) {
+					e, r := readies[tc.site](t)
+					if tc.limited {
+						e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"callback": true}}
+					}
+					e.st.Fail(errStoreDown, tc.fail) // memstore returns it before it looks at the context
+					lm, am := e.marks()
+					e.pinned(t, e.serveIn(endedCtx(end), r), lm, am, tc.want)
+				})
+			}
+			// Only the ending's own error is answered by the ending: a store that fails for real, or a
+			// call that runs out its own time, on a request that also ended, is still logged and
+			// answered as a store outage, so a lost write is never silenced (endedStoreCall).
+			for name, err := range map[string]error{
+				"/token, a refresh whose store is down":        errStoreDown,
+				"/token, a refresh whose store call timed out": fmt.Errorf("querying: %w", context.DeadlineExceeded),
+			} {
+				t.Run(name, func(t *testing.T) {
+					e := newEnv(t)
+					r := formRequest("/token", strings.NewReader(refreshForm(e.offline(t)["refresh_token"].(string), clientID).Encode()))
+					e.st.Fail(err, "RefreshToken") // memstore returns it before it looks at the context
+					lm, am := e.marks()
+					e.pinned(t, e.serveIn(endedCtx(end), r), lm, am, brokerCell{status: http.StatusServiceUnavailable, warns: []string{"looking up a refresh token failed"}, audit: []string{"token_rejected failure"}})
+				})
+			}
+		})
+
 		m[at(end.Ending, lifecycle.BodyInFlight)] = lifecycle.Pinned(func(t *testing.T) {
 			t.Run("/register", func(t *testing.T) {
 				e := newEnv(t, withDCR(nil))
@@ -281,7 +491,11 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					lm, am := e.marks()
 					ops := len(e.idpOps)
 					f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "token": {tokens["refresh_token"].(string)}, "client_id": {d.ClientID}}
-					e.endedAnswer(t, end, e.serveIn(endedCtx(end), formRequest(tc.path, strings.NewReader(f.Encode()))), lm, am)
+					ctx := endedCtx(end) // the lookup waits: it ends before any store call
+					if tc.mode == modeOK {
+						ctx = e.endingAfter(t, end, "Grant") // the client resolves; the request ends once the grant is read, as the refresh waits on the IdP
+					}
+					e.endedAnswer(t, end, e.serveIn(ctx, formRequest(tc.path, strings.NewReader(f.Encode()))), lm, am)
 					if tc.mode == modeOK && !slices.Contains(e.idpOps[ops:], OpRefresh+" unavailable") {
 						t.Errorf("IdP calls %q; want the refresh to have reached the IdP", e.idpOps[ops:])
 					}
@@ -344,15 +558,22 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					e := newEnv(t, withRemember(t, counted))
 					h := e.remember(t, nil) // its own sign-in discovers; the next AuthCodeURL fails
 					cfg := e.cfg
-					cfg.IdP = &failOnceIdP{IdP: cfg.IdP, err: tc.err}
+					failing := &failOnceIdP{IdP: cfg.IdP, err: tc.err}
+					cfg.IdP = failing
 					e.start(t, cfg)
 					lm, am := e.marks()
 					before := len(counted.list())
 					r := httptest.NewRequest(http.MethodGet, issuer+"/authorize?"+authorizeQuery(silent(nil)).Encode(), nil)
 					r.AddCookie(h)
-					w := e.serveIn(endedCtx(end), r)
+					w := e.serveIn(e.endingAfter(t, end, "Consent"), r) // ends once the remembered consent is read, before the IdP
 					end.Answered(t, w)
 					e.pinned(t, w, lm, am, brokerCell{status: end.Status, body: end.Body, warns: tc.warns, audit: tc.audit})
+					failing.mu.Lock()
+					reached := failing.failed
+					failing.mu.Unlock()
+					if !reached {
+						t.Error("the sign-in never reached the IdP: the request ended before it")
+					}
 					if got := counted.list()[before:]; !slices.Equal(got, tc.counted) {
 						t.Errorf("consent outcomes %q; want %q", got, tc.counted)
 					}
@@ -366,7 +587,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				lm, am := e.marks()
 				r := httptest.NewRequest(http.MethodGet, issuer+"/authorize?"+authorizeQuery(silent(nil)).Encode(), nil)
 				r.AddCookie(h)
-				w := e.serveIn(endedCtx(end), r)
+				w := e.serveIn(e.endingAfter(t, end, "Consent"), r)
 				e.pinned(t, w, lm, am, brokerCell{status: http.StatusSeeOther})
 				if loc := w.Header().Get("Location"); !strings.Contains(loc, "/oauth2/v2.0/authorize") {
 					t.Errorf("redirected to %q; want the IdP's sign-in", loc)
@@ -385,7 +606,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					}}
 					lm, am := e.marks()
 					f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {d.ClientID}}
-					w := e.serveIn(endedCtx(end), formRequest("/token", strings.NewReader(f.Encode())))
+					w := e.serveIn(e.endingAfter(t, end, "Grant"), formRequest("/token", strings.NewReader(f.Encode())))
 					end.Answered(t, w)
 					e.pinned(t, w, lm, am, brokerCell{status: end.Status, body: end.Body, warns: []string{"IdP refresh failed"}, audit: []string{"token_rejected failure"}})
 				})
@@ -397,9 +618,13 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				e, d, _ := cimdEnv(t)
 				cookie, cb := e.startLogin(t, url.Values{"client_id": {d.ClientID}, "redirect_uri": {d.Redirect}, "scope": {"mcp offline_access"}})
 				lm, am := e.marks()
+				ops := len(e.idpOps)
 				r := httptest.NewRequest(http.MethodGet, issuer+"/callback/entra?"+cb.RawQuery, nil)
 				r.AddCookie(cookie)
-				e.callbackFinished(t, end, e.serveIn(endedCtx(end), r), lm, am)
+				e.callbackFinished(t, end, e.serveIn(e.endingAfter(t, end, "SpendLogin"), r), lm, am) // ends once the login is spent
+				if !slices.ContainsFunc(e.idpOps[ops:], func(op string) bool { return strings.HasPrefix(op, OpCallback+" ") }) {
+					t.Errorf("IdP calls %q; want the code exchange to have reached the IdP", e.idpOps[ops:])
+				}
 			})
 			// The IdP refuses the code exchange: a browser that went away is still sent nothing, and
 			// no failure is logged or audited for it; a shutdown's browser, still there, is told the
@@ -410,9 +635,13 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				f := fakeidp.CodeExpired
 				e.fake.Set(fakeidp.FailToken(fakeidp.GrantAuthorizationCode, &f))
 				lm, am := e.marks()
+				ops := len(e.idpOps)
 				r := httptest.NewRequest(http.MethodGet, issuer+"/callback/entra?"+cb.RawQuery, nil)
 				r.AddCookie(cookie)
-				w := e.serveIn(endedCtx(end), r)
+				w := e.serveIn(e.endingAfter(t, end, "SpendLogin"), r)
+				if !slices.ContainsFunc(e.idpOps[ops:], func(op string) bool { return strings.HasPrefix(op, OpCallback+" ") }) {
+					t.Errorf("IdP calls %q; want the failed code exchange to have reached the IdP", e.idpOps[ops:])
+				}
 				if end.Ending == lifecycle.ClientGone {
 					e.endedAnswer(t, end, w, lm, am)
 					return
@@ -542,7 +771,6 @@ func TestARefusedClientWhoseRequestEndedStillLosesItsGrant(t *testing.T) {
 					path, f := ready(t, c)
 					grantID := c.onlyGrant(t)
 					c.refuse()
-					c.e.st.SQLContext()
 					for _, m := range []string{"Grant", "RefreshToken", "RevokeGrant"} { // the revocation and the lookup before it
 						c.e.st.AfterCall(m, func(call context.Context) { wantBounded(t, call) })
 					}

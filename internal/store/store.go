@@ -60,7 +60,9 @@ const RevocationRetention = time.Hour + time.Minute
 //
 // Values passed in and returned are copies: changing a slice after a call never changes what is
 // stored. Codes and refresh tokens belong to a grant that must exist (ErrNotFound otherwise) and go
-// when it goes.
+// when it goes. A call under an ended context fails with an error errors.Is matches to the
+// context's, context.Canceled for a request that ended, and changes nothing (storetest's
+// CallsUnderAnEndedContextFailAndChangeNothing holds every implementation to it).
 type Store interface {
 	Grants
 	Codes
