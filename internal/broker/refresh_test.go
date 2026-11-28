@@ -108,7 +108,7 @@ func wantOAuthError(t *testing.T, res *http.Response, body map[string]any, statu
 
 // A client that registered the refresh_token grant gets a refresh token, with or without
 // offline_access (the MCP SDKs that send only the challenge's scope never add it), and its grant lives
-// GrantLifetime (#287, ADR-0006 as amended). The response's scope reports what was granted (RFC 6749
+// DefaultGrantLifetime (#287, ADR-0006 as amended). The response's scope reports what was granted (RFC 6749
 // §5.1). A client without the grant: TestRefreshNeedsTheRefreshTokenGrant, with a real document.
 func TestARefreshTokenGoesToEveryClientThatRegisteredTheRefreshGrant(t *testing.T) {
 	for _, scope := range []string{"mcp offline_access", "mcp"} {
@@ -120,8 +120,8 @@ func TestARefreshTokenGoesToEveryClientThatRegisteredTheRefreshGrant(t *testing.
 			if res.StatusCode != http.StatusOK || !strings.HasPrefix(rt, token.RefreshPrefix) || !sameScopes(granted, "mcp offline_access") {
 				t.Fatalf("token: %d %v; want a refresh token and the scope mcp offline_access", res.StatusCode, body)
 			}
-			if g, err := e.st.Grant(context.Background(), firstGrant(e.st)); err != nil || !g.ExpiresAt.Equal(e.now.Add(GrantLifetime)) {
-				t.Fatalf("grant %+v, %v: want it to live GrantLifetime after redemption", g, err)
+			if g, err := e.st.Grant(context.Background(), firstGrant(e.st)); err != nil || !g.ExpiresAt.Equal(e.now.Add(DefaultGrantLifetime)) {
+				t.Fatalf("grant %+v, %v: want it to live DefaultGrantLifetime after redemption", g, err)
 			}
 			// It refreshes, rather than signing in again when the access token expires.
 			if res, r := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK || r["refresh_token"] == nil || r["refresh_token"] == rt {
@@ -249,23 +249,23 @@ func TestRefreshChecksItsInput(t *testing.T) {
 }
 
 func TestIdleExpiryOfRefreshTokens(t *testing.T) {
-	t.Run("expires after RefreshIdleLifetime unused", func(t *testing.T) {
+	t.Run("expires after DefaultRefreshIdleLifetime unused", func(t *testing.T) {
 		e := newEnv(t)
 		rt := e.offline(t)["refresh_token"].(string)
-		e.now = e.now.Add(RefreshIdleLifetime)
+		e.now = e.now.Add(DefaultRefreshIdleLifetime)
 		res, body := e.refresh(t, rt, "")
 		wantOAuthError(t, res, body, http.StatusBadRequest, "invalid_grant")
 	})
 	t.Run("use just inside the window starts a fresh one", func(t *testing.T) {
 		e := newEnv(t)
 		rt := e.offline(t)["refresh_token"].(string)
-		e.now = e.now.Add(RefreshIdleLifetime - time.Second)
+		e.now = e.now.Add(DefaultRefreshIdleLifetime - time.Second)
 		res, body := e.refresh(t, rt, "")
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("refresh inside the window: %d %v", res.StatusCode, body)
 		}
 		next := body["refresh_token"].(string)
-		e.now = e.now.Add(RefreshIdleLifetime - time.Second) // a whole new window, used just in time
+		e.now = e.now.Add(DefaultRefreshIdleLifetime - time.Second) // a whole new window, used just in time
 		if res, body := e.refresh(t, next, ""); res.StatusCode != http.StatusOK {
 			t.Fatalf("the rotated token did not get a fresh window: %d %v", res.StatusCode, body)
 		}
@@ -556,7 +556,7 @@ func TestRevokeEitherTokenEndsTheGrant(t *testing.T) {
 	}{
 		{"refresh_token", "refresh_token", 0},
 		{"access_token", "access_token", 0},
-		{"expired access_token", "access_token", AccessLifetime + token.Leeway + time.Second},
+		{"expired access_token", "access_token", DefaultAccessLifetime + token.Leeway + time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -569,7 +569,7 @@ func TestRevokeEitherTokenEndsTheGrant(t *testing.T) {
 			if !e.grantGone(t, firstGrant(e.st)) {
 				t.Fatal("grant survived revocation")
 			}
-			if tc.after < AccessLifetime && e.validNow(t, body["access_token"].(string)) {
+			if tc.after < DefaultAccessLifetime && e.validNow(t, body["access_token"].(string)) {
 				t.Fatal("the access token still validates on this replica before any sync")
 			}
 			e.oneAuditEvent(t, "grant_revoked", map[string]any{"outcome": "success", "client_id": clientID, "grant_id": firstGrant(e.st),
@@ -615,7 +615,7 @@ func TestRevokeAnswers200ForAMalformedTokenEvenWithTheStoreDown(t *testing.T) {
 	}
 }
 
-// A refresh token unused for RefreshIdleLifetime names no grant: /revoke revokes nothing for it,
+// A refresh token unused for DefaultRefreshIdleLifetime names no grant: /revoke revokes nothing for it,
 // whether the client is found (200) or refused at lookup (401).
 func TestAnIdleExpiredRefreshTokenAtRevokeRevokesNothing(t *testing.T) {
 	found := func(t *testing.T) (e *env, rt, client string, status int) {
@@ -634,7 +634,7 @@ func TestAnIdleExpiredRefreshTokenAtRevokeRevokesNothing(t *testing.T) {
 	for name, setUp := range cases {
 		t.Run(name, func(t *testing.T) {
 			e, rt, client, status := setUp(t)
-			e.now = e.now.Add(RefreshIdleLifetime)
+			e.now = e.now.Add(DefaultRefreshIdleLifetime)
 			if res := e.revokeToken(t, rt, client); res.StatusCode != status {
 				t.Fatalf("revoking an idle-expired refresh token: %d, want %d", res.StatusCode, status)
 			}
@@ -712,7 +712,7 @@ func TestMetadataAdvertisesRefreshAndRevocation(t *testing.T) {
 
 // Another replica learns of a grant revocation through the store, and keeps refusing the grant's
 // access tokens for as long as they can be used: its deny list refuses a token after its next sync,
-// and still does at the token's last valid instant (AccessLifetime plus the validator's leeway),
+// and still does at the token's last valid instant (DefaultAccessLifetime plus the validator's leeway),
 // after the store's expired rows are collected, while a token of an unrevoked grant issued at the
 // same instant still passes. Collect keeps a revocation for store.RevocationRetention after its
 // stored time, so this holds only if the revocation is stored at about the time it is made, not
@@ -773,7 +773,7 @@ func TestRevocationReachesAnotherReplicaThroughTheStore(t *testing.T) {
 			// A token of a grant nobody revoked, issued at the same instant: it shows a refusal below
 			// is the revoked grant's, not a stale or otherwise failing deny list.
 			control, err := e.sealer.Seal(token.Access, token.Claims{GrantID: "unrevoked", Subject: "someone", ClientID: clientID,
-				IssuedAt: e.now, ExpiresAt: e.now.Add(AccessLifetime)})
+				IssuedAt: e.now, ExpiresAt: e.now.Add(DefaultAccessLifetime)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -788,7 +788,7 @@ func TestRevocationReachesAnotherReplicaThroughTheStore(t *testing.T) {
 			if _, err := v.Validate(context.Background(), access); !errors.Is(err, resource.ErrInvalid) {
 				t.Fatalf("after its sync the other replica: %v, want resource.ErrInvalid (the revoked grant's token refused)", err)
 			}
-			e.now = e.now.Add(AccessLifetime + token.Leeway) // the tokens' last valid instant
+			e.now = e.now.Add(DefaultAccessLifetime + token.Leeway) // the tokens' last valid instant
 			if err := e.st.Collect(context.Background(), e.now); err != nil {
 				t.Fatal(err)
 			}
@@ -810,12 +810,12 @@ func TestRevocationReachesAnotherReplicaThroughTheStore(t *testing.T) {
 func afterTwoRefreshes(t *testing.T, e *env, syncOther func(), act func(first map[string]any)) string {
 	t.Helper()
 	first := e.offline(t)
-	e.now = e.now.Add(AccessLifetime / 4)
+	e.now = e.now.Add(DefaultAccessLifetime / 4)
 	res, next := e.refresh(t, first["refresh_token"].(string), "")
 	if res.StatusCode != http.StatusOK || next["refresh_token"] == nil {
 		t.Fatalf("refreshing: %d %v, want 200 with a refresh token", res.StatusCode, next)
 	}
-	e.now = e.now.Add(AccessLifetime / 4)
+	e.now = e.now.Add(DefaultAccessLifetime / 4)
 	res, tokens := e.refresh(t, next["refresh_token"].(string), "")
 	if res.StatusCode != http.StatusOK || tokens["access_token"] == nil {
 		t.Fatalf("refreshing again: %d %v, want 200 with an access token", res.StatusCode, tokens)
@@ -987,7 +987,7 @@ func (e *env) wantIdleExpiryAfterRemovingK1(t *testing.T, rt string) {
 }
 
 // The key-retirement rule (docs/how-to/sealing-keys.md): every refresh re-seals a grant's IdP tokens
-// with the current signing key, and a refresh token unused for RefreshIdleLifetime expires. So once
+// with the current signing key, and a refresh token unused for DefaultRefreshIdleLifetime expires. So once
 // the new key has sealed for keyRetirement, every grant that can still refresh is sealed with it,
 // and removing the old key costs no sign-in.
 func TestAnOldKeyCanGoOnceItHasNotSealedForTheDocumentedPeriod(t *testing.T) {
@@ -995,7 +995,7 @@ func TestAnOldKeyCanGoOnceItHasNotSealedForTheDocumentedPeriod(t *testing.T) {
 		e := newEnv(t)
 		rt := e.offline(t)["refresh_token"].(string) // IdP tokens sealed with k1
 		e.rotateKeys(t, []string{"k2"}, nil)         // k2 seals from now on
-		e.now = e.now.Add(RefreshIdleLifetime - time.Hour)
+		e.now = e.now.Add(DefaultRefreshIdleLifetime - time.Hour)
 		res, body := e.refresh(t, rt, "")
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("refresh under k2 before k1 goes: %d %v", res.StatusCode, body)
@@ -1013,7 +1013,7 @@ func TestAnOldKeyCanGoOnceItHasNotSealedForTheDocumentedPeriod(t *testing.T) {
 		e := newEnv(t)
 		rt := e.offline(t)["refresh_token"].(string)
 		e.rotateKeys(t, []string{"k2"}, nil)
-		e.now = e.now.Add(RefreshIdleLifetime) // its refresh token idle-expires now, whatever the keys
+		e.now = e.now.Add(DefaultRefreshIdleLifetime) // its refresh token idle-expires now, whatever the keys
 		e.wantIdleExpiryAfterRemovingK1(t, rt)
 	})
 	t.Run("a refresh token rotated just before the restart idle-expires in time", func(t *testing.T) {
@@ -1023,7 +1023,7 @@ func TestAnOldKeyCanGoOnceItHasNotSealedForTheDocumentedPeriod(t *testing.T) {
 			t.Fatalf("refresh under k1: %d %v", res.StatusCode, body)
 		}
 		e.rotateKeys(t, []string{"k2"}, nil)
-		e.now = e.now.Add(RefreshIdleLifetime) // the rotated token's idle window ends now
+		e.now = e.now.Add(DefaultRefreshIdleLifetime) // the rotated token's idle window ends now
 		e.wantIdleExpiryAfterRemovingK1(t, body["refresh_token"].(string))
 	})
 	t.Run("a sign-in redeemed just after the restart is covered by the documented period", func(t *testing.T) {
@@ -1056,10 +1056,10 @@ func TestAnOldKeyCanGoOnceItHasNotSealedForTheDocumentedPeriod(t *testing.T) {
 const keyRetirement = 15 * 24 * time.Hour
 
 // The documented period covers the longest a refreshable grant can keep IdP tokens sealed with the
-// old key: a code redeemed up to CodeLifetime after its callback, then RefreshIdleLifetime unused.
+// old key: a code redeemed up to CodeLifetime after its callback, then DefaultRefreshIdleLifetime unused.
 func TestTheDocumentedKeyRetirementPeriodCoversEveryRefreshableGrant(t *testing.T) {
-	if keyRetirement < CodeLifetime+RefreshIdleLifetime {
-		t.Fatalf("key retirement %v is shorter than CodeLifetime + RefreshIdleLifetime (%v)", keyRetirement, CodeLifetime+RefreshIdleLifetime)
+	if keyRetirement < CodeLifetime+DefaultRefreshIdleLifetime {
+		t.Fatalf("key retirement %v is shorter than CodeLifetime + DefaultRefreshIdleLifetime (%v)", keyRetirement, CodeLifetime+DefaultRefreshIdleLifetime)
 	}
 	days := fmt.Sprintf("%d days", int(keyRetirement/(24*time.Hour)))
 	keys, err := os.ReadFile("../../docs/how-to/sealing-keys.md")
@@ -1136,11 +1136,11 @@ func TestAccessTokensAreCappedAtTheIdPTokenWhenOnBehalfOfIsOn(t *testing.T) {
 		warning string // the not-capped warning's values at the code exchange (L159); "" for none
 	}{
 		{"on", true, 20 * time.Minute, 20*time.Minute - IdPTokenMargin, ""},
-		{"off", false, 20 * time.Minute, AccessLifetime, ""},
+		{"off", false, 20 * time.Minute, DefaultAccessLifetime, ""},
 		// Capping at or before now would fail a request whose code or refresh token is spent.
-		{"on, IdP token within the margin", true, 30 * time.Second, AccessLifetime, `"idp_token_expires_in":"30s","margin":"1m0s"`},
+		{"on, IdP token within the margin", true, 30 * time.Second, DefaultAccessLifetime, `"idp_token_expires_in":"30s","margin":"1m0s"`},
 		// A cap leaving almost no life would hand out expires_in 0.
-		{"on, IdP token just past the margin", true, IdPTokenMargin + time.Second, AccessLifetime, `"idp_token_expires_in":"1m1s","margin":"1m0s"`},
+		{"on, IdP token just past the margin", true, IdPTokenMargin + time.Second, DefaultAccessLifetime, `"idp_token_expires_in":"1m1s","margin":"1m0s"`},
 		{"on, the shortest cap", true, IdPTokenMargin + MinCappedLifetime, MinCappedLifetime, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1300,7 +1300,7 @@ func TestAClientThatDropsTheRefreshGrantBeforeRedemptionGetsNoRefreshToken(t *te
 	code := e.signIn(t, url.Values{"scope": {"mcp"}}).Query().Get("code")
 	grants.Store(false)
 	e.redeemWithoutRefresh(t, code)
-	if g, err := e.st.Grant(context.Background(), firstGrant(e.st)); err != nil || !g.ExpiresAt.Equal(e.now.Add(AccessLifetime)) {
+	if g, err := e.st.Grant(context.Background(), firstGrant(e.st)); err != nil || !g.ExpiresAt.Equal(e.now.Add(DefaultAccessLifetime)) {
 		t.Fatalf("grant %+v, %v: want it to end with the access token", g, err)
 	}
 }

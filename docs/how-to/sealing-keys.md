@@ -55,19 +55,22 @@ sorts before `k9`, and a new `k10` would never seal.
    updated secret volume) before restarting any of them. A replica that seals with a key the others
    do not have yet issues tokens they reject.
 3. Restart. New tokens use the new key; tokens sealed with the old key keep working.
-4. Remove the old file and restart **15 days after the restart in step 3**. Count from the
+4. Remove the old file and restart **15 days after the restart in step 3**, with the default
+   `BYWARD_REFRESH_TOKEN_IDLE_LIFETIME` of 14 days; in general, the idle lifetime plus a day. Count from the
    restart that made the new key the one sorting last, so the one that seals, not from when you
    added the file; with several replicas, from the restart of the last one, since a replica not yet
    restarted still seals with the old key. By then nothing sealed with the old key is still needed:
    - access tokens live at most 1 h;
    - the IdP tokens kept in each grant are sealed too. Every refresh re-seals them with the current
-     key, and a refresh token unused for 14 days expires (ADR-0006 §5). A sign-in can redeem its
-     code up to a minute after its IdP tokens were sealed, so 14 days and a minute after the new
-     key started sealing, every grant that can still refresh is sealed with it; 15 days leaves a
-     margin;
+     key, and a refresh token unused for its idle lifetime (14 days by default) expires (ADR-0006
+     §5). A sign-in can redeem its code up to a minute after its IdP tokens were sealed, so the idle
+     lifetime and a minute after the new key started sealing, every grant that can still refresh is
+     sealed with it; a day more leaves a margin. If you raised the idle lifetime since the new key
+     started sealing, count the old value or the new one, whichever is longer;
    - refresh tokens rotate on every refresh, but no key seals them: they are random and stored as
      SHA-256 hashes, so removing a key never affects them;
-   - legacy MCP session IDs are sealed for 30 days; one sealed with a removed key gets 404, and
+   - legacy MCP session IDs are sealed for the refresh-token lifetime (30 days by default); one
+     sealed with a removed key gets 404, and
      the client starts a new session (MCP Session Management), without signing in again.
 
    Removing the old key earlier ends the grants not refreshed since step 3: their IdP tokens no

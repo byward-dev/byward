@@ -157,7 +157,7 @@ func TestAnOperatorRevocationOutlivesTheTokensItCutOff(t *testing.T) {
 				if !valid(t, cfg, uncovered) {
 					t.Fatal("a replica synced after the revocation refuses a token it does not cover")
 				}
-				time.Sleep(broker.AccessLifetime + token.Leeway - time.Second) // the revoked token's last valid instant
+				time.Sleep(broker.DefaultAccessLifetime + token.Leeway - time.Second) // the revoked token's last valid instant
 				withStore(t, cfg, func(st *sqlite.Store) {
 					if err := st.Collect(context.Background(), time.Now()); err != nil {
 						t.Fatal(err)

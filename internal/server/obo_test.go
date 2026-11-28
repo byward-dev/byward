@@ -565,8 +565,8 @@ func TestDownstreamHeaderIsStrippedAndTokensUncappedWhenOnBehalfOfIsOff(t *testi
 		t.Run(c.name, func(t *testing.T) {
 			e := newOBOEnvWith(t, "", c.env, fakeidp.WithTokenLifetime(20*time.Minute))
 			tokens := e.signIn(t)
-			if got := tokens["expires_in"].(float64); got != broker.AccessLifetime.Seconds() {
-				t.Fatalf("expires_in %v, want the usual %v: the access token is capped at the IdP token only with On-Behalf-Of", got, broker.AccessLifetime.Seconds())
+			if got := tokens["expires_in"].(float64); got != broker.DefaultAccessLifetime.Seconds() {
+				t.Fatalf("expires_in %v, want the usual %v: the access token is capped at the IdP token only with On-Behalf-Of", got, broker.DefaultAccessLifetime.Seconds())
 			}
 			h := http.Header{"X-Byward-Downstream-Token": {"Bearer forged"}}
 			for k, v := range c.forged {

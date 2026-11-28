@@ -1,6 +1,6 @@
 # ADR-0010: Consent screen — before the IdP, per client, remembered only for trusted clients
 
-- Status: Accepted; clarified 2026-11-06 (#90), 2026-11-07 (#126), 2026-11-14 (#287, #363); amended 2026-11-06 (slices 1.4, 2.1)
+- Status: Accepted; clarified 2026-11-06 (#90), 2026-11-07 (#126), 2026-11-14 (#287, #363), 2026-11-28 (#722); amended 2026-11-06 (slices 1.4, 2.1)
 - Date: 2026-11-05
 - Issue: #8 (F7)
 
@@ -77,6 +77,9 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    (ADR-0006 §5). _Clarified 2026-11-14 (#287):_ up to 30 days for a client that registered the
    `refresh_token` grant when the login started (`/authorize`), which gets refresh tokens with or
    without `offline_access` (ADR-0006, amendment 2026-11-14); otherwise 1 hour.
+   _Clarified 2026-11-28 (#722):_ both are the configured lifetimes, worded as ADR-0006's amendment
+   2026-11-28 says. A consent remembered under a shorter grant lifetime still covers a longer one
+   after an operator raises it, for at most its own 30 days (that amendment's Consequences).
    _Amended 2026-11-06 (slice 2.1):_ "differs from the CIMD host" means **a different registrable
    domain** (eTLD+1, the public suffix list via `golang.org/x/net/publicsuffix`). Comparing exact
    hosts would warn on ordinary setups such as a document on `app.example.com` returning to

@@ -230,9 +230,9 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 	// A refresh token needs offline_access in the grant (grantScopes: a client that registered the
 	// refresh_token grant, and an IdP refresh token) and a client that still allows refresh.
 	offline := slices.Contains(pc.Scopes, offlineAccess) && client.AllowsRefresh()
-	expires := now.Add(AccessLifetime)
+	expires := now.Add(b.cfg.AccessLifetime)
 	if offline {
-		expires = now.Add(GrantLifetime)
+		expires = now.Add(b.cfg.GrantLifetime)
 	}
 	if err := b.cfg.Store.UpdateGrant(ctx, claims.GrantID, expires); err != nil {
 		b.storeFailed(w, r, "extending a grant failed", err, cannotIssue)
@@ -243,7 +243,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		var hash [sha256.Size]byte
 		refresh, hash = token.NewRefreshToken()
 		if err := b.cfg.Store.PutRefreshToken(ctx, store.RefreshToken{Hash: hash, GrantID: claims.GrantID, ClientID: client.ID(),
-			CreatedAt: now, IdleExpiresAt: minTime(now.Add(RefreshIdleLifetime), expires)}); err != nil {
+			CreatedAt: now, IdleExpiresAt: minTime(now.Add(b.cfg.RefreshIdleLifetime), expires)}); err != nil {
 			b.storeFailed(w, r, "storing a refresh token failed", err, cannotIssue)
 			return
 		}
@@ -280,7 +280,7 @@ func (b *Broker) grantClaims(ctx context.Context, grantID string) (assertedClaim
 // response.
 func (b *Broker) issue(w http.ResponseWriter, r *http.Request, clientID, grantID, subject string, asserted assertedClaims, idpExpiry, now, grantExpires time.Time, scopes []string, refresh string) {
 	ctx := r.Context()
-	exp := minTime(now.Add(AccessLifetime), grantExpires)
+	exp := minTime(now.Add(b.cfg.AccessLifetime), grantExpires)
 	if b.cfg.CapAccessToIdPToken && !idpExpiry.IsZero() {
 		// On-Behalf-Of presents the stored IdP token; an access token that outlived it would reach
 		// the upstream without a downstream token (ADR-0017 amendment 2026-11-07).

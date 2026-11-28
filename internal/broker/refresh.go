@@ -104,7 +104,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 	next, nextHash := token.NewRefreshToken()
 	err = b.cfg.Store.RotateRefreshToken(ctx, store.RotateRequest{Old: hash, Now: now, Grace: b.cfg.RefreshGrace, IdPTokens: sealed,
 		Next: store.RefreshToken{Hash: nextHash, GrantID: g.ID, ClientID: client.ID(), CreatedAt: now,
-			IdleExpiresAt: minTime(now.Add(RefreshIdleLifetime), g.ExpiresAt)}})
+			IdleExpiresAt: minTime(now.Add(b.cfg.RefreshIdleLifetime), g.ExpiresAt)}})
 	switch {
 	case errors.Is(err, store.ErrReused):
 		b.revoked(r, client.ID(), g.ID, reasonRefreshReused) // the store revoked it in the same step

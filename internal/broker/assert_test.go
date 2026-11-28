@@ -162,7 +162,7 @@ func (e *env) resealBlob(t *testing.T, rewrite func(plain []byte) []byte) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sealed, err := e.idpBox.Seal(rewrite(plain), e.now.Add(GrantLifetime))
+		sealed, err := e.idpBox.Seal(rewrite(plain), e.now.Add(DefaultGrantLifetime))
 		if err != nil {
 			t.Fatal(err)
 		}
