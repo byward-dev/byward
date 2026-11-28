@@ -8,7 +8,7 @@
 **A sign-in gate for MCP servers.** byward puts any [MCP](https://modelcontextprotocol.io) server,
 HTTP or stdio, behind OAuth 2.1 and your identity provider: Microsoft Entra ID first-class, and any
 OpenID Connect IdP, with guides for [Okta](docs/how-to/okta.md), [Keycloak](docs/how-to/keycloak.md),
-[Google](docs/how-to/google.md), and Auth0 and the rest through the [generic OIDC guide](docs/how-to/oidc.md).
+[Google](docs/how-to/google.md) and [Auth0](docs/how-to/auth0.md), and the rest through the [generic OIDC guide](docs/how-to/oidc.md).
 One Go binary, configured by environment variables.
 
 > **Latest release: [v0.4.1](https://github.com/byward-dev/byward/releases/tag/v0.4.1)**, the
@@ -70,7 +70,7 @@ byward --insecure-no-auth --public-url http://127.0.0.1:8080/mcp --upstream-url 
 **With Entra:** the [Entra quickstart](docs/how-to/quickstart-entra.md) registers the app (or
 `byward init entra` prints the commands for you) and then runs byward in front of your MCP server.
 For another IdP, start with its guide ([Okta](docs/how-to/okta.md), [Keycloak](docs/how-to/keycloak.md),
-[Google](docs/how-to/google.md), [Auth0 or any OIDC IdP](docs/how-to/oidc.md)); the settings below
+[Google](docs/how-to/google.md), [Auth0](docs/how-to/auth0.md), [any OIDC IdP](docs/how-to/oidc.md)); the settings below
 then use `BYWARD_IDP` and `BYWARD_OIDC_*` instead of `BYWARD_ENTRA_*`.
 
 ```sh
@@ -103,7 +103,9 @@ Every page, grouped by reader: [the docs index](docs/README.md).
 - **How-to guides:** [stdio upstreams](docs/how-to/stdio-upstream.md),
   [access gate](docs/how-to/access-gate.md), [CIMD](docs/how-to/cimd.md), [DCR](docs/how-to/dcr.md),
   [state and backups](docs/how-to/state.md), [downstream APIs (On-Behalf-Of)](docs/how-to/downstream-apis.md),
-  [TLS](docs/how-to/tls.md)
+  [TLS](docs/how-to/tls.md), [deploy](docs/how-to/deploy.md), [hardening](docs/how-to/harden-a-deployment.md),
+  [revoke access](docs/how-to/revoke-access.md), [sealing keys](docs/how-to/sealing-keys.md),
+  [several identity providers](docs/how-to/several-identity-providers.md)
 - **Reference:** [settings](docs/reference/settings.md), [commands](docs/reference/commands.md),
   [observability](docs/reference/observability.md), [identity assertion](docs/reference/identity-assertion.md),
   [rate limits](docs/reference/rate-limits.md), [static clients](docs/reference/static-clients.md),
