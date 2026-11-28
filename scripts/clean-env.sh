@@ -26,7 +26,9 @@ clean_env_git_dir_row() {
   [ -z "${CLEAN_ENV_NESTED:-}" ] || return 0
   clean_env_d=$(mktemp -d)
   # Outside any repository, git reads only the system and global config files: there must be none.
-  clean_env_cfg=$(cd "$clean_env_d" && git config --list --show-origin)
+  # The ceiling keeps git from finding a repository the temp directory sits in (a TMPDIR inside a
+  # checkout), whose own config is no fixture's concern.
+  clean_env_cfg=$(cd "$clean_env_d" && GIT_CEILING_DIRECTORIES=$(dirname "$clean_env_d") git config --list --show-origin)
   if [ -n "$clean_env_cfg" ]; then
     echo "FAIL git-dir: the fixtures' git reads config files:"
     echo "$clean_env_cfg"
