@@ -33,3 +33,9 @@ func JSONRPC(method string, id json.RawMessage, msg string, data any) []byte {
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
+
+// Timeout answers the request with method and id whose upstream did not answer in time
+// (ADR-0018 §7): the same answer from the HTTP relay and the stdio bridge.
+func Timeout(method string, id json.RawMessage) []byte {
+	return JSONRPC(method, id, TimeoutMessage, map[string]bool{"upstreamTimeout": true})
+}

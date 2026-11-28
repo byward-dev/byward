@@ -29,8 +29,10 @@ type Config struct {
 	StdioMaxProcesses, StdioMaxPerUser int
 	// StdioStreamIdleTimeout lets the stdio caps evict a process held only by quiet streams; 0 never.
 	StdioStreamIdleTimeout time.Duration
-	Listen                 string
-	InternalListen         string // "" when the internal listener is off
+	// StdioRequestTimeout bounds the wait for a stdio upstream's first answer to a request.
+	StdioRequestTimeout time.Duration
+	Listen              string
+	InternalListen      string // "" when the internal listener is off
 	// AllowedOrigins are origins as browsers serialize them (browserOrigin, host.Origin), the form
 	// origin.Origins compares a browser's Origin header in once folded the same way (ADR-0032 A3).
 	AllowedOrigins []string

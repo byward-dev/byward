@@ -12,7 +12,8 @@
 //	pause         print "paused", then read no stdin until SIGUSR1
 //	crash         exit with status 3
 //
-// Flag -modern makes it a 2026-07-28 server (see serveModern). Flag -mcp makes it a 2025-11-25
+// Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
+// progress notification and is then held, like "hold", until a "release". Flag -mcp makes it a 2025-11-25
 // JSON-RPC server instead (see serveMCP); with -stubborn as well, it then
 // keeps running after stdin closes, ignoring SIGTERM. Flag -init=error, -init=exit or -init=hold
 // makes initialize fail with a JSON-RPC error, exit the process, or be answered only on SIGUSR1 (writing
@@ -613,6 +614,11 @@ func serveModern() {
 						`{"progressToken":%s,"progress":%d,"message":%q}`, p.Meta.ProgressToken, i+1, p.Tag))})
 				}
 				result(id, map[string]string{"tag": p.Tag})
+			case "progresshold": // one progress notification, then held until a "release": a first answer in time, the last one late
+				write(message{Method: "notifications/progress", Params: json.RawMessage(fmt.Sprintf(`{"progressToken":%s,"progress":1}`, p.Meta.ProgressToken))})
+				cmu.Lock()
+				held = append(held, id)
+				cmu.Unlock()
 			case "log":
 				if p.Meta.LogLevel != "" {
 					write(message{Method: "notifications/message", Params: json.RawMessage(fmt.Sprintf(`{"level":"info","data":%q}`, p.Tag))})

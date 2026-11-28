@@ -63,7 +63,7 @@ func answerTimeout(ctx context.Context, w http.ResponseWriter, method string) ou
 		w.WriteHeader(http.StatusAccepted)
 	case outcomeSynthesized:
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(answer.JSONRPC(req.method, req.id, answer.TimeoutMessage, map[string]bool{"upstreamTimeout": true}))
+		_, _ = w.Write(answer.Timeout(req.method, req.id))
 	default:
 		panic("relay: unhandled outcome " + string(out))
 	}

@@ -1,0 +1,45 @@
+//go:build linux || darwin
+
+package stdio
+
+import "time"
+
+// A request to a stdio upstream waits at most the request timeout (stdio-request-timeout,
+// ADR-0018 §7) for the upstream's first answer: its response, or the first message on its stream.
+// Once that arrives, the answer is not limited, as the relay's header timeout does not limit a
+// stream. A request that waits longer gets the relay's timeout answer, as the last message on its
+// stream; its process is not stopped and keeps serving its other requests.
+
+// untimed lists the requests whose first answer is not timed. A subscriptions/listen may stay quiet
+// for as long as nothing happens, and the keep-alives on its stream are byward's own, so a quiet
+// subscription is no slow answer. The legacy GET stream is no request, so it is not timed either.
+var untimed = map[string]bool{"subscriptions/listen": true}
+
+// firstAnswer times the wait for one request's first answer.
+type firstAnswer struct {
+	timer   Timer
+	expired chan struct{}
+}
+
+// awaitFirstAnswer starts timing the request with method on clock, for d; d of 0, or an untimed
+// method, times nothing.
+func awaitFirstAnswer(clock Clock, d time.Duration, method string) *firstAnswer {
+	if d <= 0 || untimed[method] {
+		return &firstAnswer{}
+	}
+	f := &firstAnswer{expired: make(chan struct{})}
+	f.timer = clock.AfterFunc(d, func() { close(f.expired) })
+	return f
+}
+
+// elapsed is closed when the wait outlasted the timeout; it is nil, never ready, once the first
+// answer arrived or when nothing is timed.
+func (f *firstAnswer) elapsed() <-chan struct{} { return f.expired }
+
+// arrived ends the timing: the first answer came.
+func (f *firstAnswer) arrived() {
+	if f.timer != nil {
+		f.timer.Stop()
+		f.timer, f.expired = nil, nil
+	}
+}

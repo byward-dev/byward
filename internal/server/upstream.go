@@ -56,7 +56,7 @@ func newUpstream(cfg *config.Config, log *slog.Logger, o Observability, minter *
 		return nil, err
 	}
 	o.Metrics.StdioProcesses(m.Len)
-	b := stdio.NewBridge(stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log.With("upstream", name)})
+	b := stdio.NewBridge(stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log.With("upstream", name), RequestTimeout: cfg.StdioRequestTimeout})
 	var h http.Handler = b
 	if down != nil {
 		// The same check as for an HTTP upstream: a request whose user has no downstream token is
