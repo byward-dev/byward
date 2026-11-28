@@ -321,8 +321,7 @@ func WantNoAuthLoop(t testing.TB, p Profile, res *http.Response) {
 
 func mcpRequest(e Env, p Profile, body string) *http.Request {
 	if body == "" {
-		body = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + p.ProtocolVersion +
-			`","capabilities":{},"clientInfo":{"name":` + quote(p.Client) + `,"version":` + quote(p.Version) + `}}}`
+		body = initialize(p)
 	}
 	r, _ := http.NewRequest(http.MethodPost, e.Public+e.MCPPath, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
@@ -392,8 +391,24 @@ func (e Env) onProxy(t *testing.T, v any) string {
 	return u.Path
 }
 
-func quote(s string) string {
-	b, _ := json.Marshal(s)
+// initialize is p's MCP initialize request, encoded by json.Marshal so that no profile value can
+// break out of its JSON string.
+func initialize(p Profile) string {
+	type clientInfo struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	type params struct {
+		ProtocolVersion string     `json:"protocolVersion"`
+		Capabilities    struct{}   `json:"capabilities"`
+		ClientInfo      clientInfo `json:"clientInfo"`
+	}
+	b, _ := json.Marshal(struct {
+		JSONRPC string `json:"jsonrpc"`
+		ID      int    `json:"id"`
+		Method  string `json:"method"`
+		Params  params `json:"params"`
+	}{"2.0", 1, "initialize", params{ProtocolVersion: p.ProtocolVersion, ClientInfo: clientInfo{p.Client, p.Version}}})
 	return string(b)
 }
 
