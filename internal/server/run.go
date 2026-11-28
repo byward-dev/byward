@@ -27,8 +27,18 @@ type Servers struct {
 	// drainUpstream ends the upstream's open subscriptions with a completion result before the
 	// public listener cancels its requests; nil for HTTP.
 	drainUpstream func()
-	// closeUpstream stops the upstream's processes once the public listener is closed; nil for HTTP.
+	// closeUpstream stops the upstream's processes once the requests are ended; nil for HTTP.
 	closeUpstream func(context.Context) error
+	killUpstream  func() // ends the upstream's processes at once; nil for HTTP
+}
+
+// Kill ends the upstream's processes at once (SIGKILL), for an exit that cannot wait for Run's
+// shutdown: a second stop signal (#710). Without it a stdio process that ignores both its stdin
+// closing and SIGTERM, in its own process group, would outlive the proxy on a host.
+func (s *Servers) Kill() {
+	if s.killUpstream != nil {
+		s.killUpstream()
+	}
 }
 
 func hardened(addr string, h http.Handler, log *slog.Logger) *http.Server {

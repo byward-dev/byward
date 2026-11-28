@@ -462,15 +462,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 	giveUp := func() error {
-		for _, e := range entries {
-			select {
-			case <-e.ready:
-				if e.p != nil {
-					e.p.kill()
-				}
-			default: // still starting: there is no process to kill yet
-			}
-		}
+		kill(entries)
 		return ctx.Err()
 	}
 	for _, e := range entries {
@@ -494,6 +486,31 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Kill ends every process group at once (SIGKILL), without waiting for the exits: for a stop that
+// cannot wait, such as a second stop signal (#710).
+func (m *Manager) Kill() {
+	m.mu.Lock()
+	entries := make([]*entry, 0, len(m.live))
+	for e := range m.live {
+		entries = append(entries, e)
+	}
+	m.mu.Unlock()
+	kill(entries)
+}
+
+// kill kills the process group of every entry that has started.
+func kill(entries []*entry) {
+	for _, e := range entries {
+		select {
+		case <-e.ready:
+			if e.p != nil {
+				e.p.kill()
+			}
+		default: // still starting: there is no process to kill yet
+		}
+	}
 }
 
 // openTokenSocket opens the token socket of a process started for id in dir; it answers for the

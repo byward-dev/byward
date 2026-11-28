@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,17 +25,17 @@ import (
 // asMain, set to 1, makes the test binary run main instead of the tests (TestMain).
 const asMain = "TEST_RUN_AS_BYWARD" // not BYWARD_: byward refuses a setting it does not know
 
-// internalListenLine is internal/server's of the same name (exitbudget_test.go), which this package
-// cannot import.
-var internalListenLine = regexp.MustCompile(`"msg":"internal listener","listen":"([^"]+)"`)
+var publicListenLine = regexp.MustCompile(`"msg":"listening","listen":"([^"]+)"`)
 
 // After the first stop signal, a second ends the process at once, by that signal's default action
-// (#710): an operator who sends it means "now". An internal connection that never finishes its
-// headers holds the shutdown for seconds, so only the second signal can end it this soon.
-func TestASecondSignalEndsTheProcessAtOnce(t *testing.T) {
-	cmd := exec.Command(os.Args[0]) //nolint:gosec // G204: this test binary, run as byward
+// (#710): an operator who sends it means "now". The stdio upstream ignores SIGTERM and never reads
+// stdin, so the first signal's shutdown waits out its stop for seconds; the second kills it with
+// byward, in its own process group, so it does not outlive byward.
+func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "upstream.pid")
+	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", `echo $$ > "$0"; trap '' TERM; exec sleep 1000`, pidFile) //nolint:gosec // G204: this test binary, run as byward
 	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
-		serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0")...)
+		without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -43,30 +44,41 @@ func TestASecondSignalEndsTheProcessAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	internal := make(chan string, 1)
+	public := make(chan string, 1)
 	go func() {
 		sc := bufio.NewScanner(stderr)
 		for sc.Scan() {
-			if m := internalListenLine.FindStringSubmatch(sc.Text()); m != nil {
-				internal <- m[1]
+			if m := publicListenLine.FindStringSubmatch(sc.Text()); m != nil {
+				public <- m[1]
 			}
 		}
 	}()
 	var addr string
 	select {
-	case addr = <-internal:
+	case addr = <-public:
 	case <-time.After(10 * time.Second):
-		t.Fatal("byward did not log its internal listener")
+		t.Fatal("byward did not log its public listener")
 	}
-	stalled, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
+	go func() { // starts the upstream process; never answered, ended by the shutdown
+		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			_ = res.Body.Close()
+		}
+	}()
+	upstream := 0
+	for deadline := time.Now().Add(10 * time.Second); upstream == 0; time.Sleep(20 * time.Millisecond) {
+		if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
+			upstream, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the upstream process never started")
+		}
 	}
-	t.Cleanup(func() { _ = stalled.Close() })
-	if _, err := stalled.Write([]byte("GET /metrics HTTP/1.1\r\nHost: x\r\n")); err != nil { // headers never finished
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond) // the connection is the server's before the shutdown starts
+	t.Cleanup(func() { _ = syscall.Kill(upstream, syscall.SIGKILL) })
+	time.Sleep(200 * time.Millisecond) // it has exec'd sleep, which keeps SIGTERM ignored
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +103,11 @@ func TestASecondSignalEndsTheProcessAtOnce(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("byward was still running 10 s after the second signal")
+	}
+	for deadline := time.Now().Add(2 * time.Second); syscall.Kill(upstream, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the upstream process %d outlived byward", upstream)
+		}
 	}
 }
 

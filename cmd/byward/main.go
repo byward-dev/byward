@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -46,10 +47,27 @@ func reportConfigError(stderr io.Writer, err error) int {
 	return exitConfig
 }
 
+// running is the proxy once it has started, for a second stop signal to kill its upstream.
+var running atomic.Pointer[server.Servers]
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	// After the first signal, a second takes its default action and ends the process at once (#710).
-	go func() { <-ctx.Done(); stop() }()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		<-signals
+		stop() // the first signal: shut down within server.ShutdownTimeout
+		// A second ends the process at once (#710): the upstream's processes are killed, as they would
+		// outlive it in their own process groups, then the signal takes its default action.
+		sig := <-signals
+		if s := running.Load(); s != nil {
+			s.Kill()
+		}
+		signal.Reset(os.Interrupt, syscall.SIGTERM)
+		if s, ok := sig.(syscall.Signal); ok {
+			_ = syscall.Kill(os.Getpid(), s)
+		}
+	}()
 	code := run(ctx, os.Args[1:], os.Environ(), os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -110,6 +128,7 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return reportConfigError(stderr, err)
 	}
+	running.Store(srv)
 	if err := server.Run(ctx, srv, log); err != nil {
 		log.Error("stopped", "error", err)
 		return exitRuntime

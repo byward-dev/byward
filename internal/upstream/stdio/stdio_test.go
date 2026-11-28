@@ -1047,6 +1047,16 @@ func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 	}
 }
 
+// Kill ends every process at once, one that ignores the stop included, without waiting for a
+// stop's grace periods (#710: a second stop signal).
+func TestKillEndsEveryProcessAtOnce(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
+	a, b := h.get(t, "a", alice), h.get(t, "b", bob)
+	h.m.Kill()
+	waitDone(t, a)
+	waitDone(t, b)
+}
+
 // syncClock fires every timer at once on another goroutine. AfterFunc gives it 50 ms to finish
 // before returning; that only makes a firing during start likely enough for the d6eb42d bug to
 // show, and no outcome depends on it. Like a real timer that has fired, a timer that is Reset fires

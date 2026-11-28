@@ -173,7 +173,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 		background, closeStore = a.background, a.closeStore
 	}
 	s := &Servers{Public: hardened(cfg.Listen, h, log), Health: health.New(log, checks...), background: background,
-		closeStore: closeStore, drainUpstream: up.drain, closeUpstream: up.shutdown}
+		closeStore: closeStore, drainUpstream: up.drain, closeUpstream: up.shutdown, killUpstream: up.kill}
 	s.Public.TLSConfig = tlsConfig
 	if cfg.InternalListen != "" {
 		mux := http.NewServeMux()
