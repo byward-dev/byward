@@ -3,6 +3,8 @@ package relay
 import (
 	"io"
 	"net/http"
+
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // Answer answers r in the proxy's name, without the upstream, the way an upstream refusal is
@@ -31,7 +33,7 @@ func Answer(w http.ResponseWriter, r *http.Request, msg string, data any, fallba
 		w.WriteHeader(http.StatusAccepted)
 	case outcomeSynthesized:
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(rpcAnswer(req, msg, data))
+		_, _ = w.Write(answer.JSONRPC(req.method, req.id, msg, data))
 	default:
 		panic("relay: unhandled outcome " + string(out))
 	}

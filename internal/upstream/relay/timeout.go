@@ -7,14 +7,14 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"sync/atomic"
+
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // An upstream that never sends its response headers would hold its in-flight slot until the
 // client gives up, and some clients never do. After the response-header timeout (ADR-0018 §7) the
 // request is answered the way a refusal is (ADR-0025): every non-2xx status breaks some client.
 // A streamed response is not limited once its headers have arrived.
-
-const msgTimeout = "The upstream MCP server did not answer in time; try again later, or ask your operator."
 
 type wroteKey struct{}
 
@@ -63,7 +63,7 @@ func answerTimeout(ctx context.Context, w http.ResponseWriter, method string) ou
 		w.WriteHeader(http.StatusAccepted)
 	case outcomeSynthesized:
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(rpcAnswer(req, msgTimeout, map[string]bool{"upstreamTimeout": true}))
+		_, _ = w.Write(answer.JSONRPC(req.method, req.id, answer.TimeoutMessage, map[string]bool{"upstreamTimeout": true}))
 	default:
 		panic("relay: unhandled outcome " + string(out))
 	}
