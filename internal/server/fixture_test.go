@@ -227,7 +227,7 @@ func signedInServer(t *testing.T, cfg *config.Config) (s *Servers, wired *broker
 	t.Helper()
 	wired = captureBroker(t, func(c broker.Config) broker.Config { c.IdP = refreshingIdP{c.IdP}; return c })
 	logs = new(bytes.Buffer)
-	s, err := New(cfg, logging.New(logs, "json"))
+	s, err := New(context.Background(), cfg, logging.New(logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

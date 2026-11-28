@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -106,8 +107,14 @@ func TestAPathSettingThatCannotBeUsedIsNamedAsGiven(t *testing.T) {
 	servable := func(cfg *config.Config) error { _, err := servableCert(cfg, time.Now()); return err }
 	keys := func(cfg *config.Config) error { _, err := assertionKeys(cfg); return err }
 	check := func(cfg *config.Config) error { _, err := checkStore(cfg); return err }
-	open := func(cfg *config.Config) error { _, err := openStoreFor(cfg, discard, nil, false); return err }
-	openExisting := func(cfg *config.Config) error { _, err := openExistingStore(cfg, discard, nil); return err }
+	open := func(cfg *config.Config) error {
+		_, err := openStoreFor(context.Background(), cfg, discard, nil, false)
+		return err
+	}
+	openExisting := func(cfg *config.Config) error {
+		_, err := openExistingStore(context.Background(), cfg, discard, nil)
+		return err
+	}
 	warns := func(cfg *config.Config) error { // the first startup warning, as "Setting: Message"
 		p, err := diskCert(cfg)
 		if err != nil {
@@ -251,7 +258,10 @@ func TestAServerRefusalNamesEachSettingAsGiven(t *testing.T) {
 	oboServed := func(t *testing.T) []string {
 		return append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL="+oboPublic+"/mcp", `BYWARD_UPSTREAM_COMMAND=["`+bin+`","-mcp"]`)
 	}
-	start := func(cfg *config.Config) error { _, err := New(cfg, logging.New(io.Discard, "json")); return err }
+	start := func(cfg *config.Config) error {
+		_, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
+		return err
+	}
 	upstream := func(cfg *config.Config) error { return checkUpstream(cfg) }
 	for _, tc := range []struct {
 		name   string

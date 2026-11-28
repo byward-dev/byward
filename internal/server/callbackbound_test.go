@@ -9,8 +9,8 @@ import (
 // A callback that has spent its login finishes on its own, detached from its request; the shutdown
 // waits for it, so it must end inside the grace, while the store is still open (ADR-0018 §9, #672).
 func TestACallbackPastItsLoginFinishesInsideTheShutdownGrace(t *testing.T) {
-	if broker.CallbackTimeout >= ShutdownTimeout {
-		t.Fatalf("broker.CallbackTimeout %s, ShutdownTimeout %s: a callback in flight at shutdown would outlive the grace", broker.CallbackTimeout, ShutdownTimeout)
+	if broker.CallbackTimeout >= stopBudget {
+		t.Fatalf("broker.CallbackTimeout %s, Run's shutdown budget %s: a callback in flight at shutdown would outlive the grace", broker.CallbackTimeout, stopBudget)
 	}
 }
 
@@ -19,7 +19,7 @@ func TestACallbackPastItsLoginFinishesInsideTheShutdownGrace(t *testing.T) {
 // its revocation). The shutdown waits for them, so they must end inside the grace, while the store
 // is still open (#693).
 func TestARevocationOnARequestThatEndsFinishesInsideTheShutdownGrace(t *testing.T) {
-	if 3*broker.DetachedTimeout >= ShutdownTimeout {
-		t.Fatalf("broker.DetachedTimeout %s, ShutdownTimeout %s: three detached store calls in flight at shutdown would outlive the grace", broker.DetachedTimeout, ShutdownTimeout)
+	if 3*broker.DetachedTimeout >= stopBudget {
+		t.Fatalf("broker.DetachedTimeout %s, Run's shutdown budget %s: three detached store calls in flight at shutdown would outlive the grace", broker.DetachedTimeout, stopBudget)
 	}
 }

@@ -115,20 +115,20 @@ func collect(ctx context.Context, st store.Collector, log *slog.Logger) {
 // SQLite, which reports what it found (ADR-0007 §9): a database behind its counter file was restored
 // from an older copy, so the store started a new epoch and refresh tokens from before the restore no
 // longer work; users sign in again.
-func openStore(cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
-	return openStoreFor(cfg, log, rec, false)
+func openStore(ctx context.Context, cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
+	return openStoreFor(ctx, cfg, log, rec, false)
 }
 
 // openExistingStore is openStore for an operator command: the store must already be there with
 // this binary's schema (L152), so a mistyped setting fails with store.ErrNoStore, naming the setting
 // (and, for PostgreSQL, the database), before anything is created, instead of acting on a new empty
 // store. It never migrates.
-func openExistingStore(cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
-	return openStoreFor(cfg, log, rec, true)
+func openExistingStore(ctx context.Context, cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
+	return openStoreFor(ctx, cfg, log, rec, true)
 }
 
-func openStoreFor(cfg *config.Config, log *slog.Logger, rec *audit.Log, mustExist bool) (openedStore, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func openStoreFor(ctx context.Context, cfg *config.Config, log *slog.Logger, rec *audit.Log, mustExist bool) (openedStore, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if cfg.StorePostgresDSN != "" {
 		return openPostgres(ctx, cfg, log, mustExist)

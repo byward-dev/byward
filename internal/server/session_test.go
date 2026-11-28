@@ -115,7 +115,7 @@ func withBearer(r *http.Request, tok string) *http.Request {
 func bindingProxy(t *testing.T, upstreamURL string, users twoUsers) (*config.Config, *httptest.Server) {
 	t.Helper()
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+upstreamURL+"/mcp")
-	a, err := buildAuth(cfg, discard, Observability{})
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}

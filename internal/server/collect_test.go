@@ -25,13 +25,13 @@ func TestTheServerRemovesExpiredRowsWhileItRuns(t *testing.T) {
 		var st openedStore
 		orig := wireStore
 		t.Cleanup(func() { wireStore = orig })
-		wireStore = func(cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
-			s, err := orig(cfg, log, rec)
+		wireStore = func(ctx context.Context, cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
+			s, err := orig(ctx, cfg, log, rec)
 			st = s
 			return s, err
 		}
 		cfg := loadConfig(t, "https://mcp.example.com/mcp")
-		a, err := buildAuth(cfg, discard, Observability{})
+		a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 		if err != nil {
 			t.Fatal(err)
 		}

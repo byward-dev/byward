@@ -1022,13 +1022,28 @@ func TestPipesHeldByAProcessOutsideTheGroupAreClosedAfterTheGrace(t *testing.T) 
 	}
 }
 
-func TestShutdownGivesUpWhenItsContextEnds(t *testing.T) {
+// A process that ignores the stop is killed when Shutdown's context ends, its group too, so none
+// outlives the proxy on a host (#710). The harness's clock never fires the stop's own SIGTERM and
+// SIGKILL, so only Shutdown's kill can end it.
+func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
-	h.get(t, "s1", alice)
+	p := h.get(t, "s1", alice)
+	child, err := strconv.Atoi(call(t, p, "child"))
+	if err != nil {
+		t.Fatalf("fake did not start a grandchild: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := h.m.Shutdown(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Shutdown = %v, want context.Canceled while a process ignores the stop", err)
+	}
+	waitDone(t, p)
+	deadline := time.Now().Add(guard)
+	for syscall.Kill(child, 0) == nil { // reaped by its group's kill, or by init
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild %d still runs after Shutdown gave up", child)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

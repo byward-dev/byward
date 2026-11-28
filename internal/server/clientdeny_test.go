@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -59,7 +60,7 @@ func TestADenylistEntryNamingAStaticClientStopsTheProxyStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_STATIC_CLIENTS_FILE="+clients, "BYWARD_CLIENT_DENYLIST="+id)
-	if _, err := New(cfg, logging.New(io.Discard, "json")); err == nil || !strings.Contains(err.Error(), "BYWARD_CLIENT_DENYLIST") || !strings.Contains(err.Error(), "static client") {
+	if _, err := New(context.Background(), cfg, logging.New(io.Discard, "json")); err == nil || !strings.Contains(err.Error(), "BYWARD_CLIENT_DENYLIST") || !strings.Contains(err.Error(), "static client") {
 		t.Fatalf("New with a denylist entry naming a static client: %v, want an error naming BYWARD_CLIENT_DENYLIST and the static client", err)
 	}
 }

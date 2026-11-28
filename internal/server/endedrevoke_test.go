@@ -37,7 +37,7 @@ func TestARevocationOnARequestThatEndedStillEndsTheGrantInTheSQLiteStore(t *test
 					t.Fatal(err)
 				}
 			})
-			a, err := buildAuth(cfg, discard, Observability{})
+			a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 			if err != nil {
 				t.Fatal(err)
 			}

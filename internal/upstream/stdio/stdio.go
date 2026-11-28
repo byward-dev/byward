@@ -450,7 +450,9 @@ func (m *Manager) Len() int {
 	return len(m.live)
 }
 
-// Shutdown stops every process and waits for them, or for ctx. Get fails afterwards.
+// Shutdown stops every process and waits for them, or for ctx. Get fails afterwards. When ctx
+// ends first, every process group still there is killed (SIGKILL), so none outlives the proxy on a
+// host; their exits are not waited for.
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true
@@ -459,11 +461,23 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
+	giveUp := func() error {
+		for _, e := range entries {
+			select {
+			case <-e.ready:
+				if e.p != nil {
+					e.p.kill()
+				}
+			default: // still starting: there is no process to kill yet
+			}
+		}
+		return ctx.Err()
+	}
 	for _, e := range entries {
 		select {
 		case <-e.ready:
 		case <-ctx.Done():
-			return ctx.Err()
+			return giveUp()
 		}
 		if e.p != nil {
 			e.p.retire(stopShutdown)
@@ -476,7 +490,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		select {
 		case <-e.p.Done():
 		case <-ctx.Done():
-			return ctx.Err()
+			return giveUp()
 		}
 	}
 	return nil

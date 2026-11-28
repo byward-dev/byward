@@ -47,7 +47,10 @@ const (
 	IdleTimeout       = 120 * time.Second
 	MaxHeaderBytes    = 64 << 10
 	MaxMCPBody        = 8 << 20
-	ShutdownTimeout   = 25 * time.Second
+	// ShutdownTimeout bounds the whole exit, from the stop signal to the process's exit: Run's
+	// shutdown, then FlushReserve for what main does after it (#710).
+	ShutdownTimeout = 25 * time.Second
+	FlushReserve    = 2 * time.Second
 	// MaxInFlight and MaxStreams cap concurrent requests to the upstream (ADR-0018 §7). Long-lived
 	// GET streams have their own cap so idle legacy-era streams can never use up tool-call slots.
 	MaxInFlight = 64
@@ -109,7 +112,7 @@ const startupResolveTimeout = 2 * time.Second
 // New wires the proxy and returns the hardened servers. WriteTimeout stays 0 so streams can run;
 // per-request deadlines are set where needed through http.ResponseController. Errors are
 // configuration problems (a key directory, a clients file, IdP settings).
-func New(cfg *config.Config, log *slog.Logger) (*Servers, error) {
+func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, error) {
 	m := metrics.New()
 	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m}
 	var h http.Handler
@@ -119,7 +122,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Servers, error) {
 	var a *auth
 	if !cfg.NoAuth {
 		var err error
-		if a, err = buildAuth(cfg, log, o); err != nil {
+		if a, err = buildAuth(ctx, cfg, log, o); err != nil {
 			return nil, err
 		}
 	} else if err := errors.Join(looseSecretFiles(cfg)...); err != nil {
@@ -146,7 +149,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Servers, error) {
 		}
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), startupResolveTimeout)
+	ctx, cancel := context.WithTimeout(ctx, startupResolveTimeout)
 	if w, ok := plainHTTPUpstream(ctx, cfg, lookupNetIP); ok {
 		w.log(log)
 	}

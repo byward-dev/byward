@@ -38,6 +38,9 @@ func (refusing) RoundTrip(*http.Request) (*http.Response, error) {
 // that forgets useFakes fails instead of reaching Entra or anything else on the network, and at no
 // HTTP proxy, so the developer's HTTP_PROXY never changes the upstream line.
 func TestMain(m *testing.M) {
+	if os.Getenv(asMain) == "1" { // the test binary run as byward itself (stop_test.go)
+		main()
+	}
 	doctorOptions = server.DoctorOptions{IdP: &http.Client{Transport: refusing{}}, Proxy: &http.Client{Transport: refusing{}},
 		Resolve: func(context.Context, string) ([]netip.Addr, error) {
 			return nil, errors.New("the tests resolve no names")

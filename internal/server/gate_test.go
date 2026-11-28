@@ -31,7 +31,7 @@ func TestInvalidGateRefusesToStartNamingTheSetting(t *testing.T) {
 		name, _, _ := strings.Cut(setting, "=")
 		t.Run(name, func(t *testing.T) {
 			cfg := loadConfig(t, "https://m.example/mcp", setting)
-			if _, err := New(cfg, logging.New(io.Discard, "json")); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
+			if _, err := New(context.Background(), cfg, logging.New(io.Discard, "json")); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
 				t.Fatalf("err = %v, want it to start with %s", err, name)
 			}
 		})
@@ -47,7 +47,7 @@ func TestAnInvalidGateListGivenByFlagIsNamedByItsFlag(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := New(cfg, logging.New(io.Discard, "json")); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
+			if _, err := New(context.Background(), cfg, logging.New(io.Discard, "json")); err == nil || !strings.HasPrefix(err.Error(), name+": ") {
 				t.Fatalf("err = %v, want it to start with %s", err, name)
 			}
 		})
@@ -76,7 +76,7 @@ func TestAGateErrorNamesTheSettingOfEachList(t *testing.T) {
 
 func TestEveryInvalidGateListIsReported(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_GATE_EMAIL_DOMAINS=contoso.example", "BYWARD_GATE_HOSTED_DOMAINS=contoso.example")
-	_, err := New(cfg, logging.New(io.Discard, "json"))
+	_, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
 	if err == nil || !strings.Contains(err.Error(), "BYWARD_GATE_EMAIL_DOMAINS: ") || !strings.Contains(err.Error(), "; BYWARD_GATE_HOSTED_DOMAINS: ") {
 		t.Fatalf("err = %v, want both settings named", err)
 	}
@@ -95,7 +95,7 @@ func TestOnlyAnEmptyGateWarnsAtStartup(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := loadConfig(t, "https://m.example/mcp", tc.extra...)
 			var buf bytes.Buffer
-			if _, err := New(cfg, logging.New(&buf, "json")); err != nil {
+			if _, err := New(context.Background(), cfg, logging.New(&buf, "json")); err != nil {
 				t.Fatal(err)
 			}
 			warnings := 0
@@ -116,7 +116,7 @@ func TestOnlyAnEmptyGateWarnsAtStartup(t *testing.T) {
 func TestWiredBrokerGetsTheConfiguredGateAndObservability(t *testing.T) {
 	got := captureBroker(t, nil)
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_GATE_ROLES=MCP.User")
-	srv, err := New(cfg, logging.New(io.Discard, "json"))
+	srv, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

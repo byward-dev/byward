@@ -178,7 +178,7 @@ func loadProxy(t *testing.T, upstream string, extra time.Duration) (*httptest.Se
 	})}
 	t.Cleanup(func() { idpHTTPClient = orig })
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+upstream+"/mcp")
-	s, err := New(cfg, discard)
+	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
 	}

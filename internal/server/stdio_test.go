@@ -90,7 +90,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 		defer cancel()
 		_ = up.shutdown(ctx)
 	})
-	a, err := buildAuth(cfg, log, o)
+	a, err := buildAuth(context.Background(), cfg, log, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestMissingStdioCommandFailsStartupNamingTheImagePattern(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", "/nonexistent")
-	_, err = New(cfg, slog.New(slog.DiscardHandler))
+	_, err = New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err == nil || !strings.HasPrefix(err.Error(), "stdio upstream (the command after --): ") || !strings.Contains(err.Error(), "COPY --from=ghcr.io/byward-dev/byward") {
 		t.Fatalf("New = %v, want an error naming the command as given and the COPY --from pattern", err)
 	}
@@ -257,7 +257,7 @@ func TestStdioUpstreamWithoutAuthenticationRunsAsTheAnonymousUserAndStopsWithRun
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, discard)
+	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestLooseUpstreamEnvFileRefusesToStartInEveryMode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := New(cfg, discard); err == nil || !strings.Contains(err.Error(), "BYWARD_UPSTREAM_ENV_FILE") {
+			if _, err := New(context.Background(), cfg, discard); err == nil || !strings.Contains(err.Error(), "BYWARD_UPSTREAM_ENV_FILE") {
 				t.Fatalf("New = %v, want a refusal naming BYWARD_UPSTREAM_ENV_FILE", err)
 			}
 		})
@@ -394,7 +394,7 @@ func runStdio(t *testing.T, internalListen string, args ...string) runningProxy 
 		t.Fatal(err)
 	}
 	logs := newTLSLog()
-	s, err := New(cfg, logging.New(logs, "json"))
+	s, err := New(context.Background(), cfg, logging.New(logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestCookiesAreSecureOnlyOverAnHTTPSPublicURL(t *testing.T) {
 			}
 			cfg := loadConfig(t, tc.publicURL, extra...)
 			got := captureBroker(t, nil)
-			a, err := buildAuth(cfg, discard, Observability{})
+			a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 			if err != nil {
 				t.Fatal(err)
 			}

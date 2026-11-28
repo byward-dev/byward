@@ -287,7 +287,7 @@ func TestOnlyStreamableHTTPMethodsReachTheUpstream(t *testing.T) {
 
 func TestNewConfiguresHardenedLimitsAndLoopbackBind(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp")
-	s, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestRunShutsDownOnCancel(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	srv, err := New(cfg, log)
+	srv, err := New(context.Background(), cfg, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestStaticClientsAreOptionalOnlyWhenAppsCanRegister(t *testing.T) {
 				t.Fatal(err)
 			}
 			var logs bytes.Buffer
-			a, err := buildAuth(cfg, logging.New(&logs, "text"), Observability{}) // the proxy's logger, with its key allowlist
+			a, err := buildAuth(context.Background(), cfg, logging.New(&logs, "text"), Observability{}) // the proxy's logger, with its key allowlist
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), "BYWARD_STATIC_CLIENTS_FILE") || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want a startup error naming BYWARD_STATIC_CLIENTS_FILE: %s", err, tc.wantErr)
@@ -603,7 +603,7 @@ func TestNewNamesTheSettingAtFault(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			_, err = New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			if err == nil || err.Error() != c.want {
 				t.Fatalf("err = %v, want %q", err, c.want)
 			}
@@ -616,7 +616,7 @@ func TestNewNamesTheSettingAtFault(t *testing.T) {
 // startup.
 func TestNewInAuthModeHandsTheRevocationSyncToRun(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp")
-	s, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,7 +627,7 @@ func TestNewInAuthModeHandsTheRevocationSyncToRun(t *testing.T) {
 
 func TestNewServesTheBrokerRoutes(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp")
-	s, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +671,7 @@ func getBody(t *testing.T, h http.Handler, host, path string) (int, string) {
 // names get 421 and are counted as host_rejected.
 func TestInternalListenerAcceptsListedHostsAndAuditsRejections(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_ALLOWED_HOSTS=byward-metrics.monitoring.svc")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,7 +691,7 @@ func TestInternalListenerAcceptsListedHostsAndAuditsRejections(t *testing.T) {
 // which always brackets the address; before, the public listener compared it unbracketed (421).
 func TestABareIPv6AllowedHostMatchesItsBracketedHostHeaderOnThePublicListener(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_ALLOWED_HOSTS=::1,2001:db8::1")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -707,7 +707,7 @@ func TestABareIPv6AllowedHostMatchesItsBracketedHostHeaderOnThePublicListener(t 
 // client sends what it was given and a browser the canonical form.
 func TestAnIPv6PublicURLMatchesAnySpellingOfItsAddressAndNoOtherHostOnThePublicListener(t *testing.T) {
 	cfg := loadConfig(t, "https://[2001:db8::1]/mcp")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +732,7 @@ func TestStalledUpstreamIsAnsweredAfterTheConfiguredHeaderTimeout(t *testing.T) 
 		}
 	}
 	cfg := loadNoAuthConfig(t, up.URL+"/mcp", "BYWARD_PUBLIC_URL=http://localhost:8080/mcp", "BYWARD_UPSTREAM_HEADER_TIMEOUT=1s")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,7 +756,7 @@ func TestStalledUpstreamIsAnsweredAfterTheConfiguredHeaderTimeout(t *testing.T) 
 // ADR-0018 §10, ADR-0021 §8 and §10: metrics and probes only on the internal listener.
 func TestInternalListenerServesProbesAndMetricsAndThePublicOneDoesNot(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -786,7 +786,7 @@ func TestInternalListenerServesProbesAndMetricsAndThePublicOneDoesNot(t *testing
 
 func TestEmptyInternalListenTurnsTheInternalListenerOff(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_INTERNAL_LISTEN=")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil || s.Internal != nil {
 		t.Fatalf("internal server = %v, err %v; want none", s.Internal, err)
 	}
@@ -795,7 +795,7 @@ func TestEmptyInternalListenTurnsTheInternalListenerOff(t *testing.T) {
 func TestStartupAuditsKeysAndStaticClients(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp")
 	var logs bytes.Buffer
-	if _, err := New(cfg, logging.New(&logs, "json")); err != nil {
+	if _, err := New(context.Background(), cfg, logging.New(&logs, "json")); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`"event":"key_loaded","outcome":"success","reason":"signing","key_id":"2026-11-06"`, `"event":"client_registered","outcome":"success","reason":"static","client_id":"test-app"`} {
@@ -829,7 +829,7 @@ func TestRunDrainsReadinessBeforeShutdownAndClosesTheInternalListenerLast(t *tes
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_LISTEN=127.0.0.1:0", "BYWARD_INTERNAL_LISTEN=127.0.0.1:0")
 	logs := &listenWatcher{listening: make(chan struct{})}
 	log := logging.New(logs, "json")
-	s, err := New(cfg, log)
+	s, err := New(context.Background(), cfg, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +902,7 @@ func TestRunDrainsReadinessBeforeShutdownAndClosesTheInternalListenerLast(t *tes
 func TestRejectionsFromOneSourceAreRateLimitedButStillCounted(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp")
 	var logs bytes.Buffer
-	s, err := New(cfg, logging.New(&logs, "json"))
+	s, err := New(context.Background(), cfg, logging.New(&logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,7 +922,7 @@ func TestRejectionsFromOneSourceAreRateLimitedButStillCounted(t *testing.T) {
 // ADR-0021 §8: label values come from the route table, never from the request.
 func TestRouteLabelsNeverCarryRequestDetails(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,7 +973,7 @@ func TestReadinessIsKeysAndStoreOnly(t *testing.T) {
 func TestTheServerShowsTheOperatorsConsentPageAndDenyReturnsToTheApp(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp",
 		"BYWARD_OPERATOR_NAME=Contoso IT", "BYWARD_SCOPE_DESCRIPTION=Read your dashboards.", "BYWARD_RESOURCE_NAME=Team dashboards")
-	s, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1038,7 +1038,7 @@ func TestNewWarnsAboutGenericWordingOnlyWithoutAScopeDescription(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			cfg := loadConfig(t, "https://mcp.example.com/mcp", c.extra...)
 			logs := &logsink.Buffer{}
-			if _, err := New(cfg, slog.New(slog.NewJSONHandler(logs, nil))); err != nil {
+			if _, err := New(context.Background(), cfg, slog.New(slog.NewJSONHandler(logs, nil))); err != nil {
 				t.Fatal(err)
 			}
 			if got := strings.Contains(logs.String(), `"setting":"BYWARD_SCOPE_DESCRIPTION"`); got != c.warn {
@@ -1053,7 +1053,7 @@ func TestNewWarnsAboutGenericWordingOnlyWithoutAScopeDescription(t *testing.T) {
 func TestOAuthRateLimitsKeyOnTheResolvedClientAddress(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_TRUSTED_PROXIES=10.0.0.0/8", "BYWARD_OAUTH_RATE_LIMITS=authorize=2")
 	logs := &logsink.Buffer{}
-	s, err := New(cfg, logging.New(logs, "json"))
+	s, err := New(context.Background(), cfg, logging.New(logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

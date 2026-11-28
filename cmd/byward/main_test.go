@@ -38,14 +38,33 @@ func runWith(args []string, env ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-// runDone is runWith with a context that is already done, so a command that waits on it returns at
-// once: startup stops right after it has started, and serves nothing.
+// runDone is runWith with a context that ends once the proxy listens, so a startup that succeeds
+// stops right away: the whole startup runs, as a stop during it ends it (#710), and nothing is
+// served. A command gets a context that is already done, so one that waits on it (doctor) returns at once.
 func runDone(args []string, env ...string) (int, string, string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	var out, errb bytes.Buffer
-	code := run(ctx, args, env, &out, &errb)
+	defer cancel()
+	if _, ok := commands[first(args)]; ok {
+		cancel()
+	}
+	var out bytes.Buffer
+	errb := &cancelOnListen{cancel: cancel}
+	code := run(ctx, args, env, &out, errb)
 	return code, out.String(), errb.String()
+}
+
+// cancelOnListen is a log that cancels a context once the proxy listens; the same shape as
+// internal/server's cancelOnOpen (revoke_test.go).
+type cancelOnListen struct {
+	bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (l *cancelOnListen) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(`"msg":"listening"`)) || bytes.Contains(p, []byte(" msg=listening ")) { // json or text
+		l.cancel()
+	}
+	return l.Buffer.Write(p)
 }
 
 // entraSecret is the Entra client secret authEnv writes; no output may ever hold it.
@@ -792,4 +811,12 @@ func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 			}
 		})
 	}
+}
+
+// first is args' first element, or "".
+func first(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return args[0]
 }

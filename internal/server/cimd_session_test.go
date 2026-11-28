@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -35,7 +36,7 @@ func TestACIMDClientSignsInAndUsesALegacySession(t *testing.T) {
 	}
 	t.Cleanup(up.Close)
 	cfg := loadConfig(t, public+"/mcp", "BYWARD_UPSTREAM_URL="+up.URL+"/mcp")
-	a, err := buildAuth(cfg, discard, Observability{})
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}

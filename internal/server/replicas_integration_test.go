@@ -193,7 +193,7 @@ func startReplica(t *testing.T, cfg *config.Config) *replica {
 		*r.wired = c
 		return orig(c)
 	}
-	s, err := New(cfg, logging.New(r.logs, "json"))
+	s, err := New(context.Background(), cfg, logging.New(r.logs, "json"))
 	newBroker = orig
 	if err != nil {
 		t.Fatal(err)

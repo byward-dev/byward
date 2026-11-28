@@ -78,7 +78,7 @@ func TestWithoutAuthenticationTheUpstreamGetsOnlyTheOperatorCredential(t *testin
 	t.Cleanup(up.Close)
 	cfg := loadNoAuthConfig(t, up.URL+"/mcp", "BYWARD_UPSTREAM_CREDENTIAL_FILE="+credentialFile(t, 0o600))
 	var logs bytes.Buffer
-	s, err := New(cfg, logging.New(&logs, "text"))
+	s, err := New(context.Background(), cfg, logging.New(&logs, "text"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestALooseUpstreamCredentialFileRefusesToStart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = New(cfg, slog.New(slog.DiscardHandler))
+			_, err = New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 			if err == nil || !strings.Contains(err.Error(), "BYWARD_UPSTREAM_CREDENTIAL_FILE: secret file") || !strings.Contains(err.Error(), "has mode 0644, so other users can access it") {
 				t.Fatalf("New = %v, want the loose credential file refused", err)
 			}

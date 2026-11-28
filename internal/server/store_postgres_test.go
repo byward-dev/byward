@@ -178,7 +178,7 @@ func TestAPlaintextPostgreSQLStoreStopsStartupOutsideDevelopmentMode(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = openStore(cfg, discard, nil)
+			_, err = openStore(context.Background(), cfg, discard, nil)
 			if err == nil || !strings.Contains(err.Error(), "BYWARD_STORE_POSTGRES_DSN_FILE") || !strings.Contains(err.Error(), tc.inErr) {
 				t.Fatalf("err = %v, want one naming BYWARD_STORE_POSTGRES_DSN_FILE and %q", err, tc.inErr)
 			}

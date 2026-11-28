@@ -158,7 +158,7 @@ func TestALooseFederatedTokenFileRefusesToStartOutsideDevAndAMissingOneAlways(t 
 			f := newFederated(t, githubSubject)
 			f.cfg.Dev = tc.dev
 			tc.prepare(t, f.token)
-			s, err := New(f.cfg, discard)
+			s, err := New(context.Background(), f.cfg, discard)
 			if tc.inErr == "" {
 				if err != nil {
 					t.Fatalf("New = %v, want it to start", err)

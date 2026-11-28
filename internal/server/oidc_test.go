@@ -55,7 +55,7 @@ func TestTheWiredServerSignsInThroughAnOIDCIdP(t *testing.T) {
 	// The fake serves http on loopback, which only development mode accepts for an issuer.
 	cfg := loadOIDC(t, "oidc", fake.Issuer(), app.ID, "BYWARD_OIDC_SCOPES=groups")
 	var logs logsink.Buffer
-	srv, err := New(cfg, slog.New(slog.NewJSONHandler(&logs, nil)))
+	srv, err := New(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestAnHTTPIssuerNeedsDevelopmentMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(cfg, discard); err == nil || !strings.Contains(err.Error(), "BYWARD_OIDC_*") || !strings.Contains(err.Error(), "must use https") {
+	if _, err := New(context.Background(), cfg, discard); err == nil || !strings.Contains(err.Error(), "BYWARD_OIDC_*") || !strings.Contains(err.Error(), "must use https") {
 		t.Fatalf("New with an http issuer outside development mode: %v", err)
 	}
 }
@@ -226,7 +226,7 @@ func signInOIDC(t *testing.T, idp []fakeidp.Option, settings ...string) *oidcSes
 		"BYWARD_PUBLIC_URL="+public+"/mcp", "BYWARD_UPSTREAM_URL="+s.up.URL+"/mcp"), os.ReadFile); err != nil {
 		t.Fatal(err)
 	}
-	if s.srv, err = New(s.cfg, discard); err != nil {
+	if s.srv, err = New(context.Background(), s.cfg, discard); err != nil {
 		t.Fatal(err)
 	}
 	s.h = httptest.NewServer(s.srv.Public.Handler)

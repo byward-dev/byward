@@ -133,7 +133,7 @@ func runProxy(t *testing.T, extra ...string) running {
 	srv := httptest.NewUnstartedServer(nil)
 	publicURL := "http://" + srv.Listener.Addr().String() + "/mcp"
 	cfg := loadConfig(t, publicURL, append([]string{"BYWARD_DEV=true"}, extra...)...)
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestDoctorListsEveryRelaxationAsAWarning(t *testing.T) {
 func TestStartupLogsAnExpiredSecret(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_ENTRA_CLIENT_SECRET_EXPIRES_AT=2020-01-01")
 	var logs strings.Builder
-	s, err := New(cfg, slog.New(slog.NewJSONHandler(&logs, nil)))
+	s, err := New(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

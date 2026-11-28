@@ -61,7 +61,7 @@ func TestIntegrationKeycloakSignsAUserInAndRefreshes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, discard)
+	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
 	}

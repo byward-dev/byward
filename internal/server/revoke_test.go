@@ -44,7 +44,7 @@ func revokeEnv(t *testing.T) (cfg *config.Config, tokens map[string]string) {
 			tokens[id] = sealAccessFor(t, cfg, id, subject, created)
 		}
 	})
-	running, err := buildAuth(cfg, discard, Observability{})
+	running, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func revokeEnv(t *testing.T) (cfg *config.Config, tokens map[string]string) {
 // valid reports whether a fresh replica (the next deny-list sync) accepts the access token.
 func valid(t *testing.T, cfg *config.Config, tok string) bool {
 	t.Helper()
-	replica, err := buildAuth(cfg, discard, Observability{})
+	replica, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,9 +220,9 @@ func TestRevocationNeedsAuthentication(t *testing.T) {
 func TestAFailedRevocationIsNotAudited(t *testing.T) {
 	cfg, _ := revokeEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // the store still opens (on its own deadline); the revocation's write then fails
-	var logs bytes.Buffer
-	if _, err := RevokeAll(ctx, cfg, slog.New(slog.NewJSONHandler(&logs, nil))); err == nil {
+	defer cancel()
+	logs := &cancelOnOpen{cancel: cancel} // the store opens; the revocation's write then fails
+	if _, err := RevokeAll(ctx, cfg, slog.New(slog.NewJSONHandler(logs, nil))); err == nil {
 		t.Fatal("RevokeAll with a cancelled context succeeded")
 	}
 	if strings.Contains(logs.String(), `"event":"grant_revoked"`) {
@@ -231,6 +231,19 @@ func TestAFailedRevocationIsNotAudited(t *testing.T) {
 	if !strings.Contains(logs.String(), `"msg":"store open"`) {
 		t.Fatalf("the store never opened, so this test proves nothing: %s", logs.String())
 	}
+}
+
+// cancelOnOpen is a log that cancels a context once the store has opened.
+type cancelOnOpen struct {
+	bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (l *cancelOnOpen) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(`"msg":"store open"`)) {
+		l.cancel()
+	}
+	return l.Buffer.Write(p)
 }
 
 // With an oidc IdP the user key is the subject claim's value, matched exactly (sub is

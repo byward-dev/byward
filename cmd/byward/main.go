@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -47,6 +48,8 @@ func reportConfigError(stderr io.Writer, err error) int {
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// After the first signal, a second takes its default action and ends the process at once (#710).
+	go func() { <-ctx.Done(); stop() }()
 	code := run(ctx, os.Args[1:], os.Environ(), os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -92,14 +95,18 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 		return reportConfigError(stderr, fmt.Errorf("OTEL_* tracing settings: %w", err))
 	}
 	defer func() {
-		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tracingFlushFor(ctx))
 		defer cancel()
 		_ = stopTracing(flushCtx)
 	}()
 	if tracingOn {
 		log.Info("tracing on", "reason", "OTEL_TRACES_EXPORTER is set")
 	}
-	srv, err := server.New(cfg, log)
+	srv, err := server.New(ctx, cfg, log)
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil { // stopped while it started, as asked: no configuration error
+		log.Info("stopped during startup", "reason", "signal")
+		return exitOK
+	}
 	if err != nil {
 		return reportConfigError(stderr, err)
 	}
@@ -108,6 +115,15 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 		return exitRuntime
 	}
 	return exitOK
+}
+
+// tracingFlushFor bounds the tracing flush at the exit: after a stop, what is left of
+// server.ShutdownTimeout once Run's shutdown is done; after a failure, 5 s.
+func tracingFlushFor(ctx context.Context) time.Duration {
+	if ctx.Err() != nil {
+		return server.FlushReserve
+	}
+	return 5 * time.Second
 }
 
 type version struct {

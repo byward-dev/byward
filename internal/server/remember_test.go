@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,7 +20,7 @@ func TestTheWiredServerRemembersAStaticClientsConsent(t *testing.T) {
 	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app))
 	useFakeEntra(t, fake, app)
 	cfg := loadConfig(t, public+"/mcp")
-	srv, err := New(cfg, discard)
+	srv, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
 	}

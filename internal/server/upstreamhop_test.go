@@ -168,7 +168,7 @@ func TestThePlainHTTPWarningIsLoggedAtStartup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			withResolver(t, resolvesTo("mcp.example.com", "203.0.113.7"))
 			var logs bytes.Buffer
-			if _, err := New(noAuthHopConfig(t, tc.upstream), logging.New(&logs, "text")); err != nil {
+			if _, err := New(context.Background(), noAuthHopConfig(t, tc.upstream), logging.New(&logs, "text")); err != nil {
 				t.Fatal(err)
 			}
 			line := regexp.MustCompile(`level=WARN msg="[^"]*travel in clear: the upstream credential" setting=BYWARD_UPSTREAM_URL reason=`)
@@ -324,7 +324,7 @@ func TestStartupBoundsTheLookupOfTheUpstreamsHost(t *testing.T) {
 		left = time.Until(d)
 		return nil, errors.New("timed out")
 	})
-	if _, err := New(noAuthHopConfig(t, "http://mcp.example.com:9/mcp"), slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := New(context.Background(), noAuthHopConfig(t, "http://mcp.example.com:9/mcp"), slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	if left <= 0 || left > startupResolveTimeout || startupResolveTimeout >= probeTimeout {

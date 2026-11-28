@@ -24,7 +24,7 @@ import (
 func TestRevocationListStaysFreshWhileTheServerRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadConfig(t, "https://mcp.example.com/mcp")
-		a, err := buildAuth(cfg, discard, Observability{})
+		a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 		if err != nil {
 			t.Fatal(err)
 		}
