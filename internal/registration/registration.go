@@ -17,7 +17,9 @@ var ErrUnknownClient = errors.New("registration: unknown client")
 
 // ErrStoreUnavailable means the store could not read or write a client registration (a DCR
 // client's). It is no verdict on the client: the broker answers it as any store failure (ADR-0007
-// §7), not as metadata that could not be fetched.
+// §7), not as metadata that could not be fetched. It wraps the store's own error, so errors.Is
+// also reaches a request context's context.Canceled, which the broker answers by how the request
+// ended (#693).
 var ErrStoreUnavailable = errors.New("registration: the store is unavailable")
 
 // ErrReplayCheckUnavailable means the replay cache could not answer whether a client assertion was

@@ -390,12 +390,7 @@ func (e *env) startLogin(t *testing.T, extra url.Values) (*http.Cookie, *url.URL
 	if !strings.HasPrefix(c.Name, "__Host-byw_login_") || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
 		t.Fatalf("login cookie %+v: want __Host- prefix, HttpOnly, Secure, SameSite=Lax, Path=/", c)
 	}
-	idpRes, err := e.fake.HTTPClient().Get(res.Header.Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = idpRes.Body.Close()
-	cb, _ := url.Parse(idpRes.Header.Get("Location"))
+	_, cb := e.toCallback(t, res)
 	if !strings.HasPrefix(cb.String(), issuer+"/callback/entra") {
 		t.Fatalf("IdP redirected to %s", cb)
 	}

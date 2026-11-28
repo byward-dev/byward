@@ -329,21 +329,7 @@ func TestPromptNoneWhoseCallbackIsRateLimitedIsTemporarilyUnavailableAndSpendsIt
 	e.fake.Set(fakeidp.WithSilentSession())
 	res := e.authorizeWith(t, silent(nil), h)
 	e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"callback": true}}
-	var login *http.Cookie
-	for _, c := range res.Cookies() {
-		if strings.Contains(c.Name, "byw_login_") {
-			login = c
-		}
-	}
-	if login == nil {
-		t.Fatal("authorize set no login cookie")
-	}
-	idpRes, err := e.fake.HTTPClient().Get(res.Header.Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = idpRes.Body.Close()
-	cb, _ := url.Parse(idpRes.Header.Get("Location"))
+	login, cb := e.toCallback(t, res)
 	throttled := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login})
 	if got := answerOf(t, throttled); got != refused(e, "temporarily_unavailable") {
 		t.Fatalf("answer %+v, want temporarily_unavailable", got)

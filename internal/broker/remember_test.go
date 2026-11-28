@@ -93,19 +93,33 @@ func skipped(res *http.Response) bool {
 // finish completes a login that /authorize sent straight to the IdP, returning the callback's answer.
 func (e *env) finish(t *testing.T, res *http.Response) *http.Response {
 	t.Helper()
+	login, cb := e.toCallback(t, res)
+	return e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login})
+}
+
+// toCallback follows a login that /authorize sent straight to the IdP back to the callback,
+// returning the login cookie /authorize set and the callback URL the IdP redirects to.
+func (e *env) toCallback(t *testing.T, res *http.Response) (*http.Cookie, *url.URL) {
+	t.Helper()
 	var login *http.Cookie
 	for _, c := range res.Cookies() {
 		if strings.Contains(c.Name, "byw_login_") {
 			login = c
 		}
 	}
+	if login == nil {
+		t.Fatal("authorize set no login cookie")
+	}
 	idpRes, err := e.fake.HTTPClient().Get(res.Header.Get("Location"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = idpRes.Body.Close()
-	cb, _ := url.Parse(idpRes.Header.Get("Location"))
-	return e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login})
+	cb, err := url.Parse(idpRes.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return login, cb
 }
 
 // A static client is asked once: the page says so, and the next sign-in of the same user for the
