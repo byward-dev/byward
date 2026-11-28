@@ -582,7 +582,7 @@ func readSecret(readFile readFileFunc, s Setting, path, from string) (string, er
 	}
 	b, err := readFile(path)
 	switch {
-	case errors.Is(err, fs.ErrPermission):
+	case errors.Is(err, fs.ErrPermission): // the hint is secretfile.Check's, the second copy of it
 		return "", errorf("%s: the file cannot be read by this process: permission denied; run byward as the file's owner (docker run --user), or chown it to the proxy's user, uid 65532 in the image (see docs/how-to/run-byward.md)", from)
 	case errors.Is(err, syscall.EISDIR):
 		return "", errorf("%s: the path names a directory, not a file; with docker run -v, a missing host file is created as a directory (see docs/how-to/run-byward.md)", from)
