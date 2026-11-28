@@ -120,7 +120,7 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 					t.Fatalf("byward exited with %v, want exit %d", err, exitRuntime)
 				}
 				if took := time.Since(second); took > tc.within {
-					t.Errorf("byward exited %s after the second signal, want at once", took)
+					t.Errorf("byward exited %s after the second signal, want within %s", took, tc.within)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("byward was still running 10 s after the second signal")

@@ -19,10 +19,12 @@ func Addr(t testing.TB) string {
 	}
 	var mu sync.Mutex
 	var conns []net.Conn
+	ended := false     // as fakeenvproxy's: a connection accepted as the test ends is closed at once
 	t.Cleanup(func() { // the accept goroutine never touches t, which may have ended by then
 		_ = ln.Close()
 		mu.Lock()
 		defer mu.Unlock()
+		ended = true
 		for _, c := range conns {
 			_ = c.Close()
 		}
@@ -34,7 +36,11 @@ func Addr(t testing.TB) string {
 				return
 			}
 			mu.Lock()
-			conns = append(conns, c)
+			if ended {
+				_ = c.Close()
+			} else {
+				conns = append(conns, c)
+			}
 			mu.Unlock()
 		}
 	}()
