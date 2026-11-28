@@ -2,6 +2,8 @@
 # Table test for ci-docs-only.sh: which changes count as docs-only (no network, no git for the
 # table; one git repository for the diff mode).
 set -eu
+# shellcheck disable=SC1091 # clean-env.sh is linted on its own
+. "$(dirname "$0")/clean-env.sh" # an empty environment and no git config: a hook's GIT_DIR would commit in the developer's repository
 script="$(cd "$(dirname "$0")" && pwd)/ci-docs-only.sh"
 failures=0
 
@@ -43,8 +45,6 @@ trap 'rm -rf "$tmp"' EXIT
 (
   cd "$tmp"
   git init -q
-  git config user.email t@example.com
-  git config user.name t
   echo a > a.go && git add a.go && git commit -qm base
   git checkout -qb docs && echo b > b.md && git add b.md && git commit -qm docs
   git checkout -q - && git checkout -qb code && echo c > c.go && git add c.go && git commit -qm code
@@ -70,6 +70,8 @@ diff_case delete-code-with-docs "$base" "$(cd "$tmp" && git rev-parse delete)" f
 diff_case no-base     ""      "$(cd "$tmp" && git rev-parse docs)" false
 diff_case no-head     "$base" ""                                   false
 diff_case unknown-sha "$base" 0000000000000000000000000000000000000000 false
+
+clean_env_git_dir_row || failures=$((failures + 1))
 
 [ "$failures" -eq 0 ] || { echo "ci-docs-only_test: $failures case(s) failed" >&2; exit 1; }
 echo "ci-docs-only_test: ok"
