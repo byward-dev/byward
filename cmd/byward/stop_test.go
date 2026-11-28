@@ -24,6 +24,8 @@ import (
 // asMain, set to 1, makes the test binary run main instead of the tests (TestMain).
 const asMain = "TEST_RUN_AS_BYWARD" // not BYWARD_: byward refuses a setting it does not know
 
+// internalListenLine is internal/server's of the same name (exitbudget_test.go), which this package
+// cannot import.
 var internalListenLine = regexp.MustCompile(`"msg":"internal listener","listen":"([^"]+)"`)
 
 // After the first stop signal, a second ends the process at once, by that signal's default action
@@ -102,7 +104,7 @@ func TestAStopDuringStartupExits0(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
+	go func() { // a silent server, as internal/server's TestAStopWhileTheStoreOpensEndsTheStartup has
 		for {
 			c, err := ln.Accept()
 			if err != nil {

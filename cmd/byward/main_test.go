@@ -20,6 +20,7 @@ import (
 	"github.com/byward-dev/byward/internal/store/sqlite"
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/closedport"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 	"github.com/byward-dev/byward/internal/testutil/sealingkey"
 	"github.com/byward-dev/byward/internal/tracing"
@@ -48,23 +49,11 @@ func runDone(args []string, env ...string) (int, string, string) {
 		cancel()
 	}
 	var out bytes.Buffer
-	errb := &cancelOnListen{cancel: cancel}
+	errb := logsink.NewWatch(func(p []byte) bool { // json or text
+		return bytes.Contains(p, []byte(`"msg":"listening"`)) || bytes.Contains(p, []byte(" msg=listening "))
+	}, cancel)
 	code := run(ctx, args, env, &out, errb)
 	return code, out.String(), errb.String()
-}
-
-// cancelOnListen is a log that cancels a context once the proxy listens; the same shape as
-// internal/server's cancelOnOpen (revoke_test.go).
-type cancelOnListen struct {
-	bytes.Buffer
-	cancel context.CancelFunc
-}
-
-func (l *cancelOnListen) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte(`"msg":"listening"`)) || bytes.Contains(p, []byte(" msg=listening ")) { // json or text
-		l.cancel()
-	}
-	return l.Buffer.Write(p)
 }
 
 // entraSecret is the Entra client secret authEnv writes; no output may ever hold it.

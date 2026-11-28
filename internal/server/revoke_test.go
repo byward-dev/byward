@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/sqlite"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -221,7 +222,8 @@ func TestAFailedRevocationIsNotAudited(t *testing.T) {
 	cfg, _ := revokeEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	logs := &cancelOnOpen{cancel: cancel} // the store opens; the revocation's write then fails
+	// The store opens; the revocation's write then fails.
+	logs := logsink.NewWatch(func(p []byte) bool { return bytes.Contains(p, []byte(`"msg":"store open"`)) }, cancel)
 	if _, err := RevokeAll(ctx, cfg, slog.New(slog.NewJSONHandler(logs, nil))); err == nil {
 		t.Fatal("RevokeAll with a cancelled context succeeded")
 	}
@@ -231,19 +233,6 @@ func TestAFailedRevocationIsNotAudited(t *testing.T) {
 	if !strings.Contains(logs.String(), `"msg":"store open"`) {
 		t.Fatalf("the store never opened, so this test proves nothing: %s", logs.String())
 	}
-}
-
-// cancelOnOpen is a log that cancels a context once the store has opened.
-type cancelOnOpen struct {
-	bytes.Buffer
-	cancel context.CancelFunc
-}
-
-func (l *cancelOnOpen) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte(`"msg":"store open"`)) {
-		l.cancel()
-	}
-	return l.Buffer.Write(p)
 }
 
 // With an oidc IdP the user key is the subject claim's value, matched exactly (sub is

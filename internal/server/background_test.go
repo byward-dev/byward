@@ -114,7 +114,7 @@ func TestRunStartsTheBackgroundWorkAndStopsItWithRun(t *testing.T) {
 // so a handler can tell the proxy stopping, while its client is still there, from the client going
 // away (#527: the relay answers the first 503 and records the second as 499).
 func TestShutdownEndsEachRequestInFlightAsTheProxyShuttingDown(t *testing.T) {
-	logs := &listenWatcher{listening: make(chan struct{})}
+	logs := newListenWatcher()
 	inFlight, shuttingDown := make(chan struct{}), make(chan bool, 1)
 	s := &Servers{Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

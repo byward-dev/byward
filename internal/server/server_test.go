@@ -809,17 +809,13 @@ var listenLine = regexp.MustCompile(`"msg":"listening","listen":"([^"]+)"`)
 
 // listenWatcher is a log sink that closes listening when the public listener's address is logged.
 type listenWatcher struct {
-	logsink.Buffer
+	*logsink.Watch
 	listening chan struct{}
-	once      sync.Once
 }
 
-func (w *listenWatcher) Write(p []byte) (int, error) {
-	n, err := w.Buffer.Write(p)
-	if listenLine.Match(p) {
-		w.once.Do(func() { close(w.listening) })
-	}
-	return n, err
+func newListenWatcher() *listenWatcher {
+	listening := make(chan struct{})
+	return &listenWatcher{logsink.NewWatch(listenLine.Match, func() { close(listening) }), listening}
 }
 
 // ADR-0021 §10: on shutdown /readyz fails before the public listener closes, and the internal
@@ -827,7 +823,7 @@ func (w *listenWatcher) Write(p []byte) (int, error) {
 // Shutdown runs RegisterOnShutdown callbacks in goroutines, so each asserts the state it sees.
 func TestRunDrainsReadinessBeforeShutdownAndClosesTheInternalListenerLast(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_LISTEN=127.0.0.1:0", "BYWARD_INTERNAL_LISTEN=127.0.0.1:0")
-	logs := &listenWatcher{listening: make(chan struct{})}
+	logs := newListenWatcher()
 	log := logging.New(logs, "json")
 	s, err := New(context.Background(), cfg, log)
 	if err != nil {
