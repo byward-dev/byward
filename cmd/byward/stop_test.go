@@ -33,81 +33,104 @@ const asMain = "TEST_RUN_AS_BYWARD" // not BYWARD_: byward refuses a setting it 
 // publicListenLine is internal/server's listenLine (server_test.go), which this package cannot import.
 var publicListenLine = regexp.MustCompile(`"msg":"listening","listen":"([^"]+)"`)
 
-// After the first stop signal, a second ends the process at once, by that signal's default action
-// (#710): an operator who sends it means "now". The stdio upstream ignores SIGTERM and never reads
-// stdin, so the first signal's shutdown waits out its stop for seconds; the second kills it with
-// byward, in its own process group, so it does not outlive byward.
+// After the first stop signal, a second ends the process at once (#710): an operator who sends it
+// means "now". The stdio upstream ignores SIGTERM and never reads stdin, so the first signal's
+// shutdown waits out its stop for seconds; the second kills it with byward, in its own process
+// group, so it does not outlive byward. byward ends by that signal; when SIGINT was ignored as byward
+// started (nohup, or & in a script), the re-raised SIGINT does nothing, so byward exits 1, never 0
+// and never hanging.
 func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "upstream.pid")
-	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", `echo $$ > "$0"; trap '' TERM; exec sleep 1000`, pidFile) //nolint:gosec // G204: this test binary, run as byward
-	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
-		without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
-	listening := make(chan struct{})
-	logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
-	cmd.Stderr = logs
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	select {
-	case <-listening:
-	case <-time.After(10 * time.Second):
-		t.Fatalf("byward did not log its public listener:\n%s", logs.String())
-	}
-	addr := publicListenLine.FindStringSubmatch(logs.String())[1]
-	go func() { // starts the upstream process; never answered, ended by the shutdown
-		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
-		req.Host = "127.0.0.1:8080"
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		if res, err := http.DefaultClient.Do(req); err == nil {
-			_ = res.Body.Close()
-		}
-	}()
-	upstream := 0
-	for deadline := time.Now().Add(10 * time.Second); upstream == 0; time.Sleep(20 * time.Millisecond) {
-		if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
-			upstream, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the upstream process never started")
-		}
-	}
-	t.Cleanup(func() { _ = syscall.Kill(upstream, syscall.SIGKILL) })
-	time.Sleep(200 * time.Millisecond) // it has exec'd sleep, which keeps SIGTERM ignored
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond)                                   // the first signal's shutdown is under way
-	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil { // it closed the public listener
-		_ = c.Close()
-		t.Fatal("byward still accepts connections after the first signal")
-	}
-	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	second := time.Now()
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	select {
-	case err := <-exited:
-		var ee *exec.ExitError
-		if !errors.As(err, &ee) {
-			t.Fatalf("byward exited with %v, want ended by SIGINT", err)
-		}
-		if ws, ok := ee.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGINT {
-			t.Fatalf("byward exited with %v, want ended by SIGINT", err)
-		}
-		if took := time.Since(second); took > 2*time.Second {
-			t.Errorf("byward exited %s after the second signal, want at once", took)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("byward was still running 10 s after the second signal")
-	}
-	for deadline := time.Now().Add(2 * time.Second); syscall.Kill(upstream, 0) == nil; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the upstream process %d outlived byward", upstream)
-		}
+	for _, tc := range []struct {
+		name       string
+		intIgnored bool
+		within     time.Duration // from the second signal to the exit
+	}{
+		{"ended by the signal", false, 2 * time.Second},
+		{"SIGINT ignored at start: exit 1 after a second", true, 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "upstream.pid")
+			args := []string{os.Args[0], "--", "/bin/sh", "-c", `echo $$ > "$0"; trap '' TERM; exec sleep 1000`, pidFile}
+			if tc.intIgnored { // a shell ignores SIGINT, then execs byward, which inherits the ignore
+				args = append([]string{"/bin/sh", "-c", `trap '' INT; exec "$0" "$@"`}, args...)
+			}
+			cmd := exec.Command(args[0], args[1:]...) //nolint:gosec // G204: this test binary, run as byward
+			cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
+				without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
+			listening := make(chan struct{})
+			logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
+			cmd.Stderr = logs
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			select {
+			case <-listening:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("byward did not log its public listener:\n%s", logs.String())
+			}
+			addr := publicListenLine.FindStringSubmatch(logs.String())[1]
+			go func() { // starts the upstream process; never answered, ended by the shutdown
+				req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+				req.Host = "127.0.0.1:8080"
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				if res, err := http.DefaultClient.Do(req); err == nil {
+					_ = res.Body.Close()
+				}
+			}()
+			upstream := 0
+			for deadline := time.Now().Add(10 * time.Second); upstream == 0; time.Sleep(20 * time.Millisecond) {
+				if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
+					upstream, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the upstream process never started")
+				}
+			}
+			t.Cleanup(func() { _ = syscall.Kill(upstream, syscall.SIGKILL) })
+			time.Sleep(200 * time.Millisecond) // it has exec'd sleep, which keeps SIGTERM ignored
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(300 * time.Millisecond)                                   // the first signal's shutdown is under way
+			if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil { // it closed the public listener
+				_ = c.Close()
+				t.Fatal("byward still accepts connections after the first signal")
+			}
+			if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+				t.Fatal(err)
+			}
+			second := time.Now()
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			select {
+			case err := <-exited:
+				var ee *exec.ExitError
+				if !errors.As(err, &ee) {
+					t.Fatalf("byward exited with %v, want ended by SIGINT or exit %d", err, exitRuntime)
+				}
+				ws, ok := ee.Sys().(syscall.WaitStatus)
+				switch {
+				case !ok:
+					t.Fatalf("byward exited with %v, want a wait status", err)
+				case !tc.intIgnored && (!ws.Signaled() || ws.Signal() != syscall.SIGINT):
+					t.Fatalf("byward exited with %v, want ended by SIGINT", err)
+				case tc.intIgnored && (ws.Signaled() || ws.ExitStatus() != exitRuntime):
+					t.Fatalf("byward exited with %v, want exit %d", err, exitRuntime)
+				}
+				if took := time.Since(second); took > tc.within {
+					t.Errorf("byward exited %s after the second signal, want at once", took)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("byward was still running 10 s after the second signal")
+			}
+			for deadline := time.Now().Add(2 * time.Second); syscall.Kill(upstream, 0) == nil; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("the upstream process %d outlived byward", upstream)
+				}
+			}
+		})
 	}
 }
 
@@ -140,6 +163,8 @@ func TestAStopDuringStartupExits0(t *testing.T) {
 // collector that never answers, the proxy exits FlushReserve after its shutdown, not the 5 s a
 // flush after a failure gets.
 func TestAfterAStopAHangingTracingFlushTakesOnlyTheBudgetsReserve(t *testing.T) {
+	// The tracing setup of TestATracingErrorReachesTheLogAtWarnLevel (main_test.go), to a collector
+	// that never answers.
 	blankOTELEnv(t)
 	for _, kv := range os.Environ() { // the exporter reads the process environment: a developer's proxy too
 		if k, _, _ := strings.Cut(kv, "="); strings.HasSuffix(strings.ToUpper(k), "_PROXY") {
@@ -184,5 +209,12 @@ func TestAfterAStopAHangingTracingFlushTakesOnlyTheBudgetsReserve(t *testing.T) 
 	}
 	if took := time.Since(stopped); took > server.FlushReserve+time.Second {
 		t.Errorf("run returned %s after the stop, want within FlushReserve (%s) and a second for the shutdown", took, server.FlushReserve)
+	}
+}
+
+// After a failure rather than a stop, the tracing flush keeps its 5 s: no exit budget is running.
+func TestAfterAFailureTheTracingFlushGets5s(t *testing.T) {
+	if got := tracingFlushFor(context.Background()); got != 5*time.Second {
+		t.Errorf("after a failure the flush gets %s, want 5s", got)
 	}
 }

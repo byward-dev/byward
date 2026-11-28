@@ -1114,6 +1114,11 @@ func TestKillEndsAProcessStillSpawningAndRefusesNewOnes(t *testing.T) {
 	killed := make(chan struct{})
 	go func() { h.m.Kill(); close(killed) }()
 	time.Sleep(50 * time.Millisecond) // Kill is waiting for the spawn
+	select {
+	case <-killed:
+		t.Fatal("Kill returned while a spawn was under way, so this test proves nothing")
+	default:
+	}
 	close(release)
 	select {
 	case <-killed:

@@ -32,7 +32,7 @@ var (
 	// ErrUserMismatch is returned when a key already has a process serving another user: an
 	// upstream process never serves more than one user (ADR-0003 §2).
 	ErrUserMismatch = errors.New("stdio: key is bound to another user")
-	// ErrClosed is returned by Get after Shutdown.
+	// ErrClosed is returned by Get after Shutdown or Kill.
 	ErrClosed = errors.New("stdio: manager is shut down")
 	// errNotFound is returned by leaseKey when the key has no live process.
 	errNotFound = errors.New("stdio: no process for key")
@@ -490,7 +490,8 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 
 // Kill ends every process group at once (SIGKILL), without waiting for the exits: for a stop that
 // cannot wait, such as a second stop signal (#710). Get fails afterwards, and a spawn under way, which
-// may already have its process, is waited for, up to the spawn timeout, so it is killed too.
+// may already have its process, is waited for, up to the spawn timeout, so it is killed too. It
+// closes the Manager and waits for each start as Shutdown does, without the stop's grace periods.
 func (m *Manager) Kill() {
 	m.mu.Lock()
 	m.closed = true
