@@ -86,7 +86,7 @@ func NameCharReason(name string) string {
 	switch {
 	case place == 0:
 		return ""
-	case strings.ContainsFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }): // told its xn-- form, wherever its first bad character is
+	case NotASCII(name): // told its xn-- form, wherever its first bad character is
 		return ReasonNotASCII
 	}
 	return fmt.Sprintf("has a character no host name holds at position %d; a host name has only letters, digits, - . and _", place)
@@ -97,6 +97,11 @@ func NameCharReason(name string) string {
 // (WHATWG URL "domain to ASCII", RFC 6454 §7.3), so a Unicode host could never match them. A byte
 // that is not UTF-8 reads as U+FFFD, so it is refused as not ASCII too.
 const ReasonNotASCII = "holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send"
+
+// NotASCII reports whether s holds a character that is not ASCII, a byte that is not UTF-8 included.
+func NotASCII(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf })
+}
 
 // HasEmptyLabel reports whether name has an empty label: it starts or ends with a dot, or holds two
 // in a row. A trailing dot names the root, so example.com. is not example.com (WHATWG URL §3.1).
@@ -144,7 +149,7 @@ func Parse(hostport, scheme string) (Host, error) {
 	// An ASCII domain is only lower-cased, even with xn-- labels; IDNA maps and checks the rest
 	// (WHATWG URL §3.3).
 	name := strings.ToLower(h)
-	if strings.ContainsFunc(h, func(r rune) bool { return r >= 0x80 }) {
+	if NotASCII(h) {
 		ascii, err := browserIDNA.ToASCII(h)
 		if err != nil || ascii == "" {
 			return Host{}, ErrName
@@ -245,7 +250,7 @@ func (h Host) Loopback() bool {
 // reach loopback), so only the form they all read alike counts. h has no port, and an IPv6 address
 // no brackets: a host with either is not loopback.
 func LoopbackAsWritten(h string) bool {
-	if strings.HasPrefix(h, "[") || strings.ContainsFunc(h, func(r rune) bool { return r >= 0x80 }) {
+	if strings.HasPrefix(h, "[") || NotASCII(h) {
 		return false
 	}
 	p, err := Parse(h, "")

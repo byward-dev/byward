@@ -59,7 +59,7 @@ func TestDocumentedClientRedirectsAreValidAndMatch(t *testing.T) {
 // only ASCII letters, digits, - . and _ (an internationalized name in its xn-- form), and its port,
 // if any, is 1 to 65535 with no sign or leading zero. The loopback set is unchanged (ADR-0032 §5):
 // the exact literals, over http, on any such port. An empty label and an edge hyphen are the host
-// lists' own rule (#630), so they pass here. Each refusal names its reason, never the URI's host.
+// lists' own rule (#630), so they pass here. Each refusal names its reason.
 func TestARedirectURIFollowsTheURLSettingsHostRule(t *testing.T) {
 	for _, tc := range []struct {
 		uri  string
@@ -82,6 +82,7 @@ func TestARedirectURIFollowsTheURLSettingsHostRule(t *testing.T) {
 		{"https://my_app.example/cb", ""},
 		{"https://xn--bcher-kva.example/cb", ""},
 		{"https://app.example./cb", ""}, // a trailing dot: the host lists' rule, not this one
+		{"https://a..example/cb", ""},   // an empty label: likewise
 		{"https://-app.example/cb", ""}, // an edge hyphen: likewise
 		{"https://app.example:0/cb", ReasonPort},
 		{"https://app.example:65536/cb", ReasonPort},

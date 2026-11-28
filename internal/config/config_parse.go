@@ -328,9 +328,6 @@ func parseOrigin(o string) (*url.URL, string) {
 	return u, ""
 }
 
-// notASCII reports whether s holds a character that is not ASCII.
-func notASCII(s string) bool { return strings.ContainsFunc(s, func(r rune) bool { return r >= 0x80 }) }
-
 // reasonEmptyLabel is why a host name with an empty label is refused, completing "it …" or "its
 // host:port …": a trailing dot names the root, a different host to a browser (WHATWG URL §3.1).
 const reasonEmptyLabel = "has an empty label (a leading, double or trailing dot); drop the extra dot"
@@ -368,7 +365,7 @@ const hostPortForms = "give host, host:port, an IPv6 address, [IPv6] or [IPv6]:p
 // address taken whole (never as IPv6:port); a port from 1 to 65535 without a sign or leading zero,
 // and no IPv6 zone.
 func hostPort(h string) (stored, reason string) {
-	if notASCII(h) {
+	if host.NotASCII(h) {
 		return "", host.ReasonNotASCII
 	}
 	if strings.ContainsAny(h, "/ ") {

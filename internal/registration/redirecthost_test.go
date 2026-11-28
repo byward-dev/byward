@@ -14,7 +14,8 @@ import (
 )
 
 // Each way a client gets its redirect URIs applies the host rule (#707) as ADR-0009 says for that
-// way: a new DCR registration keeps the URIs that pass (its 2026-11-06 amendment); a stored DCR
+// way: a new DCR registration keeps the URIs that pass, and is refused when none does (its
+// 2026-11-06 amendment); a stored DCR
 // registration is checked again on every lookup, so one holding a URI the rule now refuses is an
 // unknown client, which registers again; a CIMD document, which the proxy does not own, is refused
 // whole; and a static client stops the configuration from loading, naming the URI as logs may and
@@ -22,7 +23,13 @@ import (
 func TestEachRegistrationPathAppliesTheRedirectHostRule(t *testing.T) {
 	const refusedHost, refusedPort = "https://bücher.example/cb", "http://127.0.0.1:0/cb"
 	const shownHost = "https://b%C3%BCcher.example/cb" // as logs may show it (logging.URL)
-	hostText, portText := reasonText[ReasonHost], reasonText[ReasonPort]
+	// The text a client or operator reads, pinned as written: reasonText is what production reads.
+	const hostText = "its host must hold only ASCII letters, digits, - . and _ (an internationalized name in its xn-- form), and no IPv6 zone"
+	const portText = "its port must be a number from 1 to 65535 without a sign or leading zero"
+	refusals := map[string]string{ // each refused URI, and how its refusal names it
+		refusedHost: "redirect URI " + shownHost + " rejected: " + hostText,
+		refusedPort: "redirect URI " + refusedPort + " rejected: " + portText,
+	}
 
 	t.Run("a new DCR registration keeps the URIs that pass", func(t *testing.T) {
 		body, err := json.Marshal(map[string]any{"client_name": "App", "redirect_uris": []string{refusedHost, refusedPort, "https://app.example/cb"}})
@@ -53,7 +60,7 @@ func TestEachRegistrationPathAppliesTheRedirectHostRule(t *testing.T) {
 
 	t.Run("a stored DCR registration holding a refused URI is an unknown client", func(t *testing.T) {
 		c := newClock()
-		for uri, want := range map[string]string{refusedHost: "redirect URI " + shownHost + " rejected: " + hostText, refusedPort: "redirect URI " + refusedPort + " rejected: " + portText} {
+		for uri, want := range refusals {
 			meta, err := json.Marshal(map[string]any{"client_name": "App", "redirect_uris": []string{"https://app.example/cb", uri}})
 			if err != nil {
 				t.Fatal(err)
@@ -71,7 +78,7 @@ func TestEachRegistrationPathAppliesTheRedirectHostRule(t *testing.T) {
 	})
 
 	t.Run("a CIMD document with one refused URI is refused whole", func(t *testing.T) {
-		for uri, want := range map[string]string{refusedHost: "redirect URI " + shownHost + " rejected: " + hostText, refusedPort: "redirect URI " + refusedPort + " rejected: " + portText} {
+		for uri, want := range refusals {
 			m, err := parseCIMD(cimdID, doc(map[string]any{"redirect_uris": []string{"https://app.example/cb", uri}}))
 			if m != nil || err == nil || !strings.Contains(err.Error(), "redirect_uris[1]: "+want) {
 				t.Errorf("%s: %v, %v; want the document refused, naming %q", uri, m, err, want)
@@ -80,7 +87,7 @@ func TestEachRegistrationPathAppliesTheRedirectHostRule(t *testing.T) {
 	})
 
 	t.Run("a static client with a refused URI stops the configuration loading", func(t *testing.T) {
-		for uri, want := range map[string]string{refusedHost: "redirect URI " + shownHost + " rejected: " + hostText, refusedPort: "redirect URI " + refusedPort + " rejected: " + portText} {
+		for uri, want := range refusals {
 			_, err := load(t, files{"/etc/mcp/clients.json": `{"clients":[{"client_id":"a","token_endpoint_auth_method":"none","redirect_uris":["https://app.example/cb","` + uri + `"]}]}`})
 			if err == nil || !strings.Contains(err.Error(), "redirect_uris[1]: "+want) {
 				t.Errorf("%s: %v, want it refused, naming %q", uri, err, want)

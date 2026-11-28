@@ -112,7 +112,9 @@ A redirect URI's host and port follow the URL settings' host rule (ADR-0032 §3)
   (#630), not the URL settings'.
 
 The rule applies wherever rules 1–3 do:
-- **A new DCR registration** keeps the URIs that pass (the 2026-11-06 amendment).
+- **A new DCR registration** keeps the URIs that pass (the 2026-11-06 amendment). A dropped URI
+  is not asked of the denylist, so one that names a denied host no longer refuses the whole
+  registration; the app still cannot return to that host.
 - **A stored DCR registration** is checked again on every lookup. One that holds a URI this rule
   refuses is an unknown client, and the client registers again.
 - **A CIMD document** with one refused URI is refused whole.
