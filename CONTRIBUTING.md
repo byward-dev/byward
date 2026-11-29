@@ -29,7 +29,7 @@ Only submit work you have the right to contribute under Apache-2.0.
 
 1. Create a feature branch (in a fork, unless you are a maintainer). Never commit to `main`.
 2. Install [mise](https://mise.jdx.dev), then the tools CI's `check` job uses:
-   `mise install go golangci-lint go:golang.org/x/tools/cmd/goimports actionlint zizmor shellcheck jq go:github.com/google/go-licenses/v2 go:golang.org/x/vuln/cmd/govulncheck`.
+   `mise install go golangci-lint go:golang.org/x/tools/cmd/goimports actionlint zizmor shellcheck cue jq go:github.com/google/go-licenses/v2 go:golang.org/x/vuln/cmd/govulncheck`.
    `mise run check` needs network access: `govulncheck` queries vuln.go.dev. The `azure-cli` pinned in
    `mise.toml` is an operator tool for Entra setup and real-tenant tests; `mise run check` does not
    need it.

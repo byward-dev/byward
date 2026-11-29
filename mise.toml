@@ -15,6 +15,9 @@ jq = "1.8.2"
 actionlint = "1.7.12"
 zizmor = "1.31.1"
 shellcheck = "0.11.0"
+# security-insights.yml against the Security Insights schema, fetched at a pinned commit and sha256
+# (scripts/security-insights-lint.sh; `lint:security-insights`, part of `check`).
+cue = "0.18.0"
 # Operator/dev tool (Entra app setup, real-tenant tests); not needed by `mise run check`, not installed in CI.
 # azure-cli 2.92.0 pins a pre-release dependency (azure-appconfiguration 1.10.0b1); uv needs this to resolve it.
 "pipx:azure-cli" = { version = "2.92.0", uvx_args = "--prerelease=allow" }
@@ -59,6 +62,11 @@ env = { HTTP_PROXY = "", HTTPS_PROXY = "", NO_PROXY = "", http_proxy = "", https
 description = "Unit tests (with the race detector)"
 run = "go test -race ./..."
 extends = "go-test"
+
+[tasks."lint:security-insights"]
+description = "security-insights.yml against the OpenSSF Security Insights schema it names: spec v2.2.0's schema.cue, fetched once from a pinned commit and checked against its sha256 (scripts/security-insights-lint.sh)"
+# The schema's source, commit, sha256 and licence (CSL-1.0) are named in the script.
+run = "sh scripts/security-insights-lint.sh"
 
 [tasks."lint:docs"]
 description = "Docs lint: no wording that goes stale, every image tag and line saying latest naming the latest release, read from the git tags (scripts/docs-lint.sh), and no test name in the security posture's invariants that does not exist (scripts/posture-tests-check.sh)"
@@ -125,7 +133,7 @@ run = "mise run test:integration:go"
 description = "Everything CI runs without Docker, except the integration-tagged Go tests (`test:integration:go`)"
 # CI runs these tasks as parallel jobs that the required `check` job waits on (.github/workflows/ci.yml):
 # a task added here goes into one of those jobs too.
-depends = ["fmt:check", "vet", "lint", "lint:workflows", "lint:docs", "vuln", "licenses:check", "test", "test:scripts"]
+depends = ["fmt:check", "vet", "lint", "lint:workflows", "lint:docs", "lint:security-insights", "vuln", "licenses:check", "test", "test:scripts"]
 
 [tasks."licenses:check"]
 description = "Fail on a dependency licence outside the allowlist (linux and darwin build constraints)"

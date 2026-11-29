@@ -177,11 +177,14 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
         with:
-          install_args: go jq actionlint zizmor shellcheck
+          install_args: go jq actionlint zizmor shellcheck cue
       - run: mise run test:scripts
         env:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
       - run: mise run lint:docs
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+      - run: mise run lint:security-insights
         env:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
       - run: mise run lint:workflows
