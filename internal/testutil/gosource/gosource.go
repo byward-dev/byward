@@ -1,12 +1,17 @@
-// Package gosource lists a package's Go source for the tests that scan it.
+// Package gosource lists the proxy's Go source for the tests that scan it.
 package gosource
 
 import (
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// SkippedDirs hold no source of the proxy: test data, and dependency or build output. Tree skips
+// them, and dot directories.
+var SkippedDirs = []string{"testdata", "vendor", "node_modules", "bin", "dist", "build"}
 
 // Files are the non-test .go files in dir, as paths joined to dir, sorted. Build constraints are not
 // applied: a scan reads every file it could build.
@@ -19,4 +24,36 @@ func Files(t testing.TB, dir string) []string {
 	files = slices.DeleteFunc(files, func(f string) bool { return strings.HasSuffix(f, "_test.go") })
 	slices.Sort(files)
 	return files
+}
+
+// Tree is every non-test .go file under root, but in dot directories and SkippedDirs, as paths
+// relative to root and slash-separated, in walk order (lexical, directory by directory). Build
+// constraints are not applied.
+func Tree(t testing.TB, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != root && (strings.HasPrefix(d.Name(), ".") || slices.Contains(SkippedDirs, d.Name())) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

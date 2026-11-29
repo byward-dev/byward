@@ -4,17 +4,14 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
-// skippedDirs hold no source of the proxy: test data, and dependency or build output.
-var skippedDirs = []string{"testdata", "vendor", "node_modules", "bin", "dist", "build"}
+// skippedDirs hold no source of the proxy (gosource.SkippedDirs).
+var skippedDirs = gosource.SkippedDirs
 
 // packageGoFiles are this package's non-test .go files, which the package's own source scans read.
 func packageGoFiles(t *testing.T) []string { t.Helper(); return gosource.Files(t, ".") }
@@ -30,28 +27,11 @@ func eachProductionGoFile(t *testing.T, visit func(rel string, fset *token.FileS
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	for _, rel := range gosource.Tree(t, root) {
+		f, err := parser.ParseFile(fset, filepath.Join(root, filepath.FromSlash(rel)), nil, parser.SkipObjectResolution)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		if d.IsDir() {
-			if path != root && (strings.HasPrefix(d.Name(), ".") || slices.Contains(skippedDirs, d.Name())) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		visit(filepath.ToSlash(rel), fset, f)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		visit(rel, fset, f)
 	}
 }
