@@ -4,8 +4,8 @@ package stdio
 
 import (
 	"context"
-	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -130,14 +130,17 @@ func TestAnAnswerThatStartsInTimeIsNotCutByTheRequestTimeout(t *testing.T) {
 }
 
 func TestAQuietSubscriptionOutlivesTheRequestTimeout(t *testing.T) {
+	// The upstream holds the subscription without even acknowledging it: nothing comes, and still a
+	// subscription is no slow answer, so it is not timed.
 	b := timed(newModernBridge(t, nil))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ev := b.listenModern(t, ctx, `"L"`)
+	ev := eventsOf(t, b.modern(t, "alice", modernBody(`"L"`, "subscriptions/listen", "", `"tag":"holdack","notifications":{"toolsListChanged":true}`)))
+	b.saidOnStderr(t, "holding listen")
+	// A whole request after the listen was sent: a timer the listen armed would be armed by now.
+	readEvents(t, b.modern(t, "alice", modernBody(`1`, "echo", "", "")))
 	b.clk.Advance(2 * requestTimeout)
-	readEvents(t, b.modern(t, "alice", modernBody(`1`, "notify", "", "")))
-	if got, _ := ev.next(); !strings.Contains(got, "notifications/tools/list_changed") {
-		t.Fatalf("after the timeout passed, the subscription got %s, want its notification", got)
+	readEvents(t, b.modern(t, "alice", modernBody(`2`, "release", "", "")))
+	if got := ev.all(); len(got) != 1 || !strings.Contains(got[0], `"released"`) {
+		t.Fatalf("after the timeout passed, the subscription got %q, want only the upstream's own answer", got)
 	}
 	if n := b.loggedTimeouts(); n != 0 {
 		t.Fatalf("%d timeouts logged, want none", n)
@@ -160,30 +163,11 @@ func TestASubscriptionsFirstAnswerIsNeverTimed(t *testing.T) {
 
 func TestALegacyInitializeThatTimesOutGetsPlainJSONAndNoSession(t *testing.T) {
 	b := timed(newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp", "-init=hold"} }))
-	type answered struct {
-		res *http.Response
-		err error
-	}
-	done := make(chan answered, 1)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, b.srv.URL, strings.NewReader(initialize))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	setHeaders(req.Header, "alice", "")
-	go func() { res, err := b.srv.Client().Do(req); done <- answered{res, err} }()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- b.serve(context.Background(), http.MethodPost, "alice", "", initialize) }()
 	b.expire(t)
-	a := <-done
-	if a.err != nil {
-		t.Fatal(a.err)
-	}
-	res := a.res
-	defer func() { _ = res.Body.Close() }()
-	raw, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(raw)
+	rec := <-done
+	res, body := rec.Result(), rec.Body.String()
 	const want = `{"error":{"code":-32603,"data":{"upstreamTimeout":true},"message":"The upstream MCP server did not answer in time; try again later, or ask your operator."},"id":0,"jsonrpc":"2.0"}`
 	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/json" || body != want {
 		t.Fatalf("status %d, Content-Type %q, body %s; want 200, JSON, the timeout answer", res.StatusCode, res.Header.Get("Content-Type"), body)
@@ -193,4 +177,35 @@ func TestALegacyInitializeThatTimesOutGetsPlainJSONAndNoSession(t *testing.T) {
 	}
 	// It never initialized, so it has no session to serve: stopped as any initialize that failed.
 	eventually(t, "the process to stop", func() bool { return b.stops("initialize_failed") == 1 })
+}
+
+func TestATimedOutToolCallGetsAToolResultWithIsError(t *testing.T) {
+	b := timed(newBridge(t, nil))
+	sid := b.initialize(t, "alice")
+	ev := eventsOf(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"slow","arguments":{}}}`))
+	b.expire(t)
+	const want = `{"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"The upstream MCP server did not answer in time; try again later, or ask your operator.","type":"text"}],"isError":true}}`
+	if got := ev.all(); len(got) != 1 || got[0] != want {
+		t.Fatalf("events %q, want the relay's tool result with isError: the model reads it", got)
+	}
+}
+
+// firedClock's timer has fired already: Stop reports false, and its callback runs when the test
+// says, as a real timer's runs on its own goroutine, possibly after the first answer arrived.
+type firedClock struct{ callback func() }
+
+func (c *firedClock) Now() time.Time { return time.Time{} }
+func (c *firedClock) AfterFunc(_ time.Duration, f func()) Timer {
+	c.callback = f
+	return firedTimer{f} // stdio_test.go's: Stop reports false
+}
+
+func TestATimeoutFiringAsTheFirstAnswerArrivesNeitherPanicsNorAnswers(t *testing.T) {
+	c := &firedClock{}
+	f := awaitFirstAnswer(c, requestTimeout, "tools/call")
+	f.arrived()
+	c.callback() // the timer's own goroutine, late: it must not close what arrived cleared
+	if f.elapsed() != nil {
+		t.Fatal("the request still waits for its timeout after its first answer arrived")
+	}
 }

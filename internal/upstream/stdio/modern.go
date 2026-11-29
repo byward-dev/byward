@@ -286,7 +286,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 	}
 	key := userProcessKey(id)
 	// A subscriptions/listen is a stream lease: its process can be evicted once it has been quiet.
-	listen := env.kind() == kindRequest && env.Method == "subscriptions/listen"
+	listen := env.kind() == kindRequest && env.Method == listenMethod
 	kind := requestLease
 	if listen {
 		kind = streamLease

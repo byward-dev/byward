@@ -551,6 +551,24 @@ func TestModernEraRequestsRunInTheUsersOwnUpstreamProcessWithNoToken(t *testing.
 	}
 }
 
+func TestTheStdioBridgeGetsTheRequestTimeout(t *testing.T) {
+	for given, want := range map[string]time.Duration{"": 5 * time.Minute, "2m": 2 * time.Minute} {
+		t.Run("given "+given, func(t *testing.T) {
+			env := append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp")
+			if given != "" {
+				env = append(env, "BYWARD_STDIO_REQUEST_TIMEOUT="+given)
+			}
+			cfg, _, err := config.Load([]string{"--", "/bin/server"}, env, os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := stdioBridgeConfig(cfg, nil, slog.New(slog.DiscardHandler)).RequestTimeout; got != want {
+				t.Fatalf("request timeout %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestTheStdioUpstreamGetsTheStreamIdleTimeoutAndEachEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
 	cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp",
 		"BYWARD_STDIO_STREAM_IDLE_TIMEOUT=15m"), os.ReadFile)

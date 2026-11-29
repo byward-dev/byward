@@ -43,8 +43,9 @@ func TestStdioCommandIsReadFromAfterDoubleDashOrTheEnvironmentWithDefaultCapsAnd
 			if !slices.Equal(c.UpstreamCommand, []string{"/usr/bin/server", "--flag", "-x"}) || c.UpstreamURL != nil {
 				t.Fatalf("command %q, URL %v", c.UpstreamCommand, c.UpstreamURL)
 			}
-			if c.StdioMaxProcesses != 64 || c.StdioMaxPerUser != 8 || c.StdioStreamIdleTimeout != 10*time.Minute {
-				t.Fatalf("caps %d/%d, stream idle %s; want the defaults 64/8 and 10m", c.StdioMaxProcesses, c.StdioMaxPerUser, c.StdioStreamIdleTimeout)
+			if c.StdioMaxProcesses != 64 || c.StdioMaxPerUser != 8 || c.StdioStreamIdleTimeout != 10*time.Minute || c.StdioRequestTimeout != 5*time.Minute {
+				t.Fatalf("caps %d/%d, stream idle %s, request timeout %s; want the defaults 64/8, 10m and 5m",
+					c.StdioMaxProcesses, c.StdioMaxPerUser, c.StdioStreamIdleTimeout, c.StdioRequestTimeout)
 			}
 		})
 	}
@@ -194,6 +195,28 @@ func TestACommandAfterDoubleDashWithoutAProgramIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, _, err := Load(tc.args, stdioBase(), baseFiles); !isConfigError(err) || err.Error() != tc.want {
 				t.Fatalf("got %v, want the config error %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestStdioRequestTimeoutAcceptsDurationsFromASecondToAnHour(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"1s": time.Second, "90s": 90 * time.Second, "1h": time.Hour} {
+		t.Run(raw, func(t *testing.T) {
+			c, _, err := Load([]string{"--", "/bin/x"}, stdioBase("BYWARD_STDIO_REQUEST_TIMEOUT="+raw), baseFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.StdioRequestTimeout != want {
+				t.Fatalf("got %s, want %s", c.StdioRequestTimeout, want)
+			}
+		})
+	}
+	for _, raw := range []string{"0s", "999ms", "61m", "soon"} {
+		t.Run("refused "+raw, func(t *testing.T) {
+			_, _, err := Load([]string{"--", "/bin/x"}, stdioBase("BYWARD_STDIO_REQUEST_TIMEOUT="+raw), baseFiles)
+			if err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_REQUEST_TIMEOUT") || !strings.Contains(err.Error(), "from 1s to 1h") {
+				t.Fatalf("err = %v, want a refusal of BYWARD_STDIO_REQUEST_TIMEOUT naming its bounds", err)
 			}
 		})
 	}

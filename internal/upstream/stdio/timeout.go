@@ -13,7 +13,10 @@ import "time"
 // untimed lists the requests whose first answer is not timed. A subscriptions/listen may stay quiet
 // for as long as nothing happens, and the keep-alives on its stream are byward's own, so a quiet
 // subscription is no slow answer. The legacy GET stream is no request, so it is not timed either.
-var untimed = map[string]bool{"subscriptions/listen": true}
+var untimed = map[string]bool{listenMethod: true}
+
+// listenMethod is the 2026-07-28 subscription request (2026-07-28 subscriptions).
+const listenMethod = "subscriptions/listen"
 
 // firstAnswer times the wait for one request's first answer.
 type firstAnswer struct {
@@ -27,8 +30,11 @@ func awaitFirstAnswer(clock Clock, d time.Duration, method string) *firstAnswer 
 	if d <= 0 || untimed[method] {
 		return &firstAnswer{}
 	}
-	f := &firstAnswer{expired: make(chan struct{})}
-	f.timer = clock.AfterFunc(d, func() { close(f.expired) })
+	// The callback closes the channel it was made with, never the field: a real timer fires on its own
+	// goroutine, and arrived may have cleared the field by then (Stop returns false once it has fired).
+	expired := make(chan struct{})
+	f := &firstAnswer{expired: expired}
+	f.timer = clock.AfterFunc(d, func() { close(expired) })
 	return f
 }
 
