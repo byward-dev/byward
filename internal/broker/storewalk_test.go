@@ -15,6 +15,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/token"
 )
 
 // detachedRule is how a request answers when it ends right before a store call that runs detached
@@ -128,8 +129,8 @@ func (w *storeWalk) stale(t *testing.T) {
 }
 
 // shapeOf is what w answers, with the values that differ each run masked: a redirect's target and its
-// query, or a JSON body. A code or a token is shown by its kind (byw_at_…), and an error's request
-// reference is left out.
+// query, or a JSON body. A code or a token is shown by its kind (its token prefix), and an error's
+// request reference is left out.
 func shapeOf(t *testing.T, w *httptest.ResponseRecorder) string {
 	t.Helper()
 	if loc := w.Header().Get("Location"); loc != "" {
@@ -151,11 +152,8 @@ func shapeOf(t *testing.T, w *httptest.ResponseRecorder) string {
 }
 
 // variesEachRun are the answer fields whose values are new on each run: a code or a token, shown by
-// its kind, the prefix every byward code and token starts with.
+// its kind, the token package's prefix it starts with.
 var variesEachRun = map[string]bool{"code": true, "access_token": true, "refresh_token": true}
-
-// tokenKind is the prefix of a byward code or token: byw_ac_, byw_at_, byw_rt_.
-var tokenKind = regexp.MustCompile(`^byw_[a-z]+_`)
 
 // reference is the request reference an error description ends with.
 var reference = regexp.MustCompile(` ?\(reference [^)]*\)`)
@@ -167,7 +165,13 @@ func stableValues(m map[string]any) string {
 		v := fmt.Sprint(m[k])
 		switch {
 		case variesEachRun[k]:
-			v = tokenKind.FindString(v) + "…"
+			kind := ""
+			for _, p := range []string{token.AccessPrefix, token.CodePrefix, token.RefreshPrefix} {
+				if strings.HasPrefix(v, p) {
+					kind = p
+				}
+			}
+			v = kind + "…"
 		case k == "error_description":
 			v = reference.ReplaceAllString(v, "")
 		}
