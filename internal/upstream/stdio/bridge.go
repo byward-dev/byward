@@ -16,6 +16,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // sessionHeader is the MCP session header (2025-11-25 transports, Session Management).
@@ -44,6 +45,9 @@ type BridgeConfig struct {
 	// Identity is the signed-in user of a request; false when there is none.
 	Identity func(*http.Request) (Identity, bool)
 	Log      *slog.Logger
+	// RequestTimeout bounds the wait for the upstream's first answer to a request
+	// (stdio-request-timeout); 0 never times one.
+	RequestTimeout time.Duration
 }
 
 // Bridge serves a stdio upstream as an MCP Streamable HTTP endpoint for the legacy era (2025-11-25):
@@ -160,7 +164,7 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 	defer release()
 	switch env.kind() {
 	case kindRequest:
-		s.request(w, r, msg, env.ID, key == "")
+		s.request(w, r, msg, env.ID, env.Method, key == "")
 	case kindNotification, kindResponse:
 		if err := s.p.Send(r.Context(), msg); err != nil {
 			s.sendFailed(w, r, err)
@@ -249,7 +253,7 @@ func (b *Bridge) start(w http.ResponseWriter, r *http.Request, id Identity) (*se
 		b.startFailed(w, r, id, err)
 		return nil, nil
 	}
-	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}}
+	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, timeout: b.c.RequestTimeout}
 	b.mu.Lock()
 	b.sessions[key] = s
 	b.mu.Unlock()
@@ -337,9 +341,10 @@ func (s *session) recordVersion(result json.RawMessage) {
 
 // session is one MCP session: its process and the HTTP streams its messages go out on.
 type session struct {
-	key string
-	p   *Process
-	log *slog.Logger
+	key     string
+	p       *Process
+	log     *slog.Logger
+	timeout time.Duration // the request timeout: how long a request waits for its first answer
 
 	mu        sync.Mutex
 	posts     []*stream          // in-flight requests' streams, oldest first
@@ -381,7 +386,7 @@ const requestEnded = "request_ended"
 // upstream sent other messages first, the stream has already started with the ID; it is not held
 // back, since an upstream may wait for a ping to be answered. Either way, an initialize that ends
 // without a result stops the process, so the ID leads nowhere: the client gets 404 and starts again.
-func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id json.RawMessage, initialize bool) {
+func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id json.RawMessage, method string, initialize bool) {
 	// For initialize, every way out but a written result stops the process, unless the process is
 	// already ending or Send has armed its stop (stop says so), which keeps a crash logged as a crash.
 	succeeded, stop, reason := false, true, "client_disconnected"
@@ -456,9 +461,12 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		}
 		return true
 	}
+	first := awaitFirstAnswer(s.p.clock, s.timeout, method)
+	defer first.arrived()
 	for {
 		select {
 		case m := <-st.out:
+			first.arrived()
 			if !send(m) {
 				s.dropPost(st)
 				return
@@ -491,6 +499,20 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 				}
 			}
 			succeeded = ok && send(m) && answered
+			return
+		case <-first.elapsed():
+			// The upstream sent nothing in time: the relay's timeout answer is the stream's last
+			// message, and the stream ends. The request leaves the session, so its late answer is one
+			// for no waiting request. The process keeps serving the session.
+			s.dropPost(st)
+			s.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+s.timeout.String())
+			if initialize { // nothing was sent yet: a plain JSON answer, without a session ID, and no session
+				reason = "upstream_timeout"
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(answer.Timeout(method, id))
+				return
+			}
+			_ = send(answer.Timeout(method, id))
 			return
 		case <-st.done:
 			// The session ended: stdout closed (Process stops a process that does not exit by

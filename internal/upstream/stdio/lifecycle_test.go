@@ -21,6 +21,10 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 )
 
+// rigRequestTimeout is the request timeout of every lifecycle cell: the longest allowed, so no cell's
+// own clock moves reach it.
+const rigRequestTimeout = time.Hour
+
 // stdioCell is what one lifecycle cell of the stdio bridge pins.
 type stdioCell struct {
 	status int      // the request line's status
@@ -62,6 +66,9 @@ func newRig(t *testing.T, edit func(*Config), modern bool, flags ...string) *std
 			edit(c)
 		}
 	})
+	// Every cell runs with the request timeout armed and never reached, as in production: within it, a
+	// request keeps the answer its cell pins (stdio-request-timeout, #721).
+	b.bridge.c.RequestTimeout = rigRequestTimeout
 	return &stdioRig{bridgeHarness: b, h: shutdown.CutsBodyReads(logging.Middleware(slog.New(b.log), b.bridge)), modernEra: modern, bound: guard}
 }
 

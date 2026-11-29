@@ -319,6 +319,19 @@ func (c *fakeClock) due(d time.Duration) bool {
 	return false
 }
 
+// armedAt reports whether an active timer fires exactly d from now: a test waits for its timer to be
+// armed before moving time past it.
+func (c *fakeClock) armedAt(d time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.timers {
+		if t.active && t.at.Equal(c.now.Add(d)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Advance moves time forward by d, firing due timers in order, including ones they create.
 func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Lock()

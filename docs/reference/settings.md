@@ -120,6 +120,7 @@ the cause, never by its path.
 | `--stdio-max-processes` | `BYWARD_STDIO_MAX_PROCESSES` | 64 | stdio upstream: most upstream processes alive at once; when full, the least recently used idle one is stopped (ADR-0003 §5) |
 | `--stdio-max-processes-per-user` | `BYWARD_STDIO_MAX_PROCESSES_PER_USER` | 8 | stdio upstream: most upstream processes one user has alive at once; when full, that user's least recently used idle one is stopped |
 | `--stdio-stream-idle-timeout` | `BYWARD_STDIO_STREAM_IDLE_TIMEOUT` | 10m | stdio upstream: a process kept busy only by open streams (a legacy GET stream, a subscriptions/listen) that has had no traffic for this long can be stopped when a process cap is full; 0 keeps such processes however long they are quiet, otherwise at least 1m |
+| `--stdio-request-timeout` | `BYWARD_STDIO_REQUEST_TIMEOUT` | 5m | stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7) |
 
 ## Identity to the upstream
 

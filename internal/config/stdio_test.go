@@ -43,8 +43,9 @@ func TestStdioCommandIsReadFromAfterDoubleDashOrTheEnvironmentWithDefaultCapsAnd
 			if !slices.Equal(c.UpstreamCommand, []string{"/usr/bin/server", "--flag", "-x"}) || c.UpstreamURL != nil {
 				t.Fatalf("command %q, URL %v", c.UpstreamCommand, c.UpstreamURL)
 			}
-			if c.StdioMaxProcesses != 64 || c.StdioMaxPerUser != 8 || c.StdioStreamIdleTimeout != 10*time.Minute {
-				t.Fatalf("caps %d/%d, stream idle %s; want the defaults 64/8 and 10m", c.StdioMaxProcesses, c.StdioMaxPerUser, c.StdioStreamIdleTimeout)
+			if c.StdioMaxProcesses != 64 || c.StdioMaxPerUser != 8 || c.StdioStreamIdleTimeout != 10*time.Minute || c.StdioRequestTimeout != 5*time.Minute {
+				t.Fatalf("caps %d/%d, stream idle %s, request timeout %s; want the defaults 64/8, 10m and 5m",
+					c.StdioMaxProcesses, c.StdioMaxPerUser, c.StdioStreamIdleTimeout, c.StdioRequestTimeout)
 			}
 		})
 	}

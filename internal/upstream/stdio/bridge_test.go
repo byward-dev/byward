@@ -781,7 +781,7 @@ func TestARequestOnASessionWhoseProcessHasAlreadyEndedIs502ForInitializeAnd404Ot
 		s := &session{key: "session-id", log: slog.New(log), byID: map[string]*stream{}} // a key, so a leaked header would show
 		s.end()
 		rec := httptest.NewRecorder()
-		s.request(rec, httptest.NewRequest(http.MethodPost, "/", nil), []byte(tc.body), json.RawMessage(`0`), tc.initialize)
+		s.request(rec, httptest.NewRequest(http.MethodPost, "/", nil), []byte(tc.body), json.RawMessage(`0`), "ping", tc.initialize)
 		if rec.Code != tc.want || rec.Header().Get(sessionHeader) != "" {
 			t.Errorf("initialize %v: status %d, session %q; want %d and no session ID", tc.initialize, rec.Code, rec.Header().Get(sessionHeader), tc.want)
 		}
@@ -862,7 +862,7 @@ func TestAnInitializeWhoseRequestPassedItsDeadlineBeforeItIsSentStopsItsProcessA
 	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
 	defer cancel()
 	rec := httptest.NewRecorder()
-	s.request(rec, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx), []byte(initialize), json.RawMessage(`0`), true)
+	s.request(rec, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx), []byte(initialize), json.RawMessage(`0`), "initialize", true)
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status %d, want %d", rec.Code, http.StatusBadGateway)
 	}

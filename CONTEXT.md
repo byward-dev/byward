@@ -154,6 +154,10 @@ _Avoid_: IdP error (alone), outage
 An **upstream**'s 401 or 403, which refuses the proxy (its **upstream credential** or **identity assertion**), not the **MCP client**: answered as a JSON-RPC response, never as a sign-in challenge (ADR-0025).
 _Avoid_: upstream 403 (alone), auth error
 
+**Proxy answer**:
+The JSON-RPC response the proxy sends in its own name when the **upstream**'s answer cannot or did not come: after an **upstream refusal**, or when the upstream did not answer in time. A `tools/call` gets a tool result with `isError`; any other request a JSON-RPC error `-32603` with `data` saying why (ADR-0025, ADR-0018 §7).
+_Avoid_: synthetic response, fake answer
+
 **Token socket**:
 The Unix socket the proxy gives a stdio **upstream process** (`BYWARD_DOWNSTREAM_TOKEN_SOCKET`) to ask for its **user**'s **downstream token**; only that process and its descendants are answered (ADR-0017, #141).
 _Avoid_: token file, credential endpoint

@@ -1,0 +1,41 @@
+// Package answer writes a proxy answer: the JSON-RPC response the proxy sends in its own name when
+// the upstream's answer cannot or did not come (an upstream refusal, ADR-0025; an upstream timeout,
+// ADR-0018 §7). The HTTP relay and the stdio bridge both answer this way, so a client and its model
+// see the same message whichever upstream timed out.
+package answer
+
+import (
+	"bytes"
+	"encoding/json"
+)
+
+// TimeoutMessage is the message of an upstream that did not answer in time (ADR-0018 §7).
+const TimeoutMessage = "The upstream MCP server did not answer in time; try again later, or ask your operator."
+
+// JSONRPC answers the request with method and id with msg: a tools/call gets a tool result with
+// isError (the spec's tool execution error, which reaches the model in every client); anything else
+// a JSON-RPC error -32603 carrying data.
+func JSONRPC(method string, id json.RawMessage, msg string, data any) []byte {
+	var v any
+	if method == "tools/call" {
+		v = map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
+			"content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}}
+	} else {
+		v = map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+			"code": -32603, "message": msg, "data": data}}
+	}
+	// No HTML escaping: the id must come back byte for byte, and `<`, `>`, `&` are valid in it.
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		panic(err) // only maps of strings, ints, bools and a validated raw id
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
+
+// Timeout answers the request with method and id whose upstream did not answer in time
+// (ADR-0018 §7): the same answer from the HTTP relay and the stdio bridge.
+func Timeout(method string, id json.RawMessage) []byte {
+	return JSONRPC(method, id, TimeoutMessage, map[string]bool{"upstreamTimeout": true})
+}

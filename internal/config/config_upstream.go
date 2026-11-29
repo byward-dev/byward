@@ -70,6 +70,11 @@ func (c *Config) upstream(v *Values, dashes bool) []error {
 		errs = append(errs, err)
 	}
 	c.StdioStreamIdleTimeout = d
+	if d, err := parseHeaderTimeout(v.value("stdio-request-timeout")); err != nil {
+		errs = append(errs, err)
+	} else {
+		c.StdioRequestTimeout = d
+	}
 	if c.StdioMaxPerUser > c.StdioMaxProcesses && c.StdioMaxProcesses > 0 {
 		errs = append(errs, errorf("%s (%d) must not exceed %s (%d)", v.NameAsGiven("stdio-max-processes-per-user"), c.StdioMaxPerUser,
 			v.NameAsGiven("stdio-max-processes"), c.StdioMaxProcesses))

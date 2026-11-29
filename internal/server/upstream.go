@@ -57,7 +57,7 @@ func newUpstream(cfg *config.Config, log *slog.Logger, o Observability, minter *
 		return nil, err
 	}
 	o.Metrics.StdioProcesses(m.Len)
-	b := stdio.NewBridge(stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log.With("upstream", name)})
+	b := stdio.NewBridge(stdioBridgeConfig(cfg, m, log.With("upstream", name)))
 	var h http.Handler = b
 	if down != nil {
 		// The same check as for an HTTP upstream: a request whose user has no downstream token is
@@ -76,6 +76,12 @@ func stdioConfig(cfg *config.Config, name string, log *slog.Logger, o Observabil
 			o.Audit.Record(nil, audit.Event{Name: audit.ProcessEvicted, Outcome: audit.Success, Reason: ev.Reason, UserKey: ev.ID.Subject,
 				OpenStreams: ev.OpenStreams})
 		}}
+}
+
+// stdioBridgeConfig is the bridge that serves m's processes over MCP, with the request timeout
+// (stdio-request-timeout).
+func stdioBridgeConfig(cfg *config.Config, m *stdio.Manager, log *slog.Logger) stdio.BridgeConfig {
+	return stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log, RequestTimeout: cfg.StdioRequestTimeout}
 }
 
 // newStdioManager is stdio.New with the settings named in its error. It finds the command and

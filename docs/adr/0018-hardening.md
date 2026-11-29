@@ -84,6 +84,14 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   with `isError`, another request a JSON-RPC error `-32603` with `data.upstreamTimeout`, a notification 202, a
   non-`POST` 405, and a request whose `id` is unknown 504. Its in-flight slot is freed and the upstream request
   is dropped.
+- **§7 stdio request timeout (#721):** `BYWARD_STDIO_REQUEST_TIMEOUT`, with the same default and bounds, bounds the
+  wait for a stdio upstream's first message on a request; once one arrives, the answer is not limited. A request
+  that waits longer gets the relay's answer above (`internal/upstream/answer`), as the last event of its stream,
+  which then ends. A 2026-07-28 upstream is told with `notifications/cancelled`, as when the client leaves; a
+  2025-11-25 upstream's late answer is dropped as one for no waiting request. The process is not stopped. A
+  `subscriptions/listen` is not timed: it may stay quiet for as long as nothing happens. A 2025-11-25 `initialize`
+  that times out gets the answer as plain JSON, without a session, and its process stops like any failed
+  `initialize`: it has no session to serve.
 - **§2 on the internal listener:** `Host` is checked there too. Kubelet probes and Prometheus address a pod by its
   IP, which changes, so the internal listener accepts any IP literal, `localhost`, and the `BYWARD_ALLOWED_HOSTS`
   names (port ignored); other names get 421. A DNS rebinding attack always carries the attacker's own host name.

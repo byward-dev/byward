@@ -18,6 +18,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // The modern era (2026-07-28): no sessions, every request carries its own metadata, and one
@@ -224,8 +225,9 @@ func (c *capability) set(modern bool) {
 
 // userConn is a user's modern-era upstream process and the requests in flight on it.
 type userConn struct {
-	p   *Process
-	log *slog.Logger
+	p       *Process
+	log     *slog.Logger
+	timeout time.Duration // the request timeout: how long a request waits for its first answer
 
 	ids      *atomic.Uint64  // the Bridge's: proxy ids never repeat across userConns
 	draining <-chan struct{} // the Bridge's: closed when byward starts shutting down (a request may see shutdown first, as its context's cause)
@@ -284,7 +286,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 	}
 	key := userProcessKey(id)
 	// A subscriptions/listen is a stream lease: its process can be evicted once it has been quiet.
-	listen := env.kind() == kindRequest && env.Method == "subscriptions/listen"
+	listen := env.kind() == kindRequest && env.Method == listenMethod
 	kind := requestLease
 	if listen {
 		kind = streamLease
@@ -313,7 +315,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	c.request(w, r, msg, listen, meta)
+	c.request(w, r, msg, env.Method, listen, meta)
 }
 
 // userProcessKey is the Manager key of a user's modern-era upstream process: one per user.
@@ -339,7 +341,7 @@ func (b *Bridge) connFor(key string, p *Process, id Identity) *userConn {
 	if c := b.users[key]; c != nil && c.p == p {
 		return c
 	}
-	c := &userConn{p: p, ids: &b.next, draining: b.draining, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject),
+	c := &userConn{p: p, ids: &b.next, draining: b.draining, timeout: b.c.RequestTimeout, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject),
 		byID: map[string]*modernRequest{}, byToken: map[string]*modernRequest{}, probe: make(chan []byte, 1), ended: make(chan struct{})}
 	b.users[key] = c
 	go func() {
@@ -439,7 +441,7 @@ func (c *userConn) awaitProbe(deadline <-chan struct{}) (bool, error) {
 
 // request relays one modern-era request under proxy-chosen ids; listen marks a
 // subscriptions/listen.
-func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, listen bool, meta requestMeta) {
+func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, method string, listen bool, meta requestMeta) {
 	var token []byte
 	if meta.token != nil {
 		token = meta.token.value(msg)
@@ -471,9 +473,12 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, l
 	finish := func(m []byte) { drain(); _ = out.write(m) }
 	// endListen ends a listen byward chose to end with its completion result and cancels it upstream.
 	endListen := func() { finish(exitAnswer(q, true)); c.cancel(q) }
+	first := awaitFirstAnswer(c.p.clock, c.timeout, method)
+	defer first.arrived()
 	for {
 		select {
 		case m := <-q.out:
+			first.arrived()
 			silence.writing()
 			if out.write(m) != nil {
 				c.cancel(q)
@@ -487,6 +492,14 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, l
 			}
 		case m := <-q.final:
 			finish(m)
+			return
+		case <-first.elapsed():
+			// The upstream sent nothing in time: it is told the request is cancelled, as when the
+			// client leaves, and the relay's timeout answer is the stream's last message. The process
+			// keeps serving its other requests.
+			c.cancel(q)
+			c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+c.timeout.String())
+			_ = out.write(answer.Timeout(method, q.id))
 			return
 		case <-c.ended:
 			finish(exitAnswer(q, c.p.endedByChoice()))

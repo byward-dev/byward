@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"sync"
+
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // An upstream 401 or 403 means it refused the proxy's credential or identity assertion: the
@@ -115,29 +117,7 @@ func synthesize(req rpcRequest, upstreamStatus int) []byte {
 	if upstreamStatus == http.StatusUnauthorized {
 		msg = msgUnauthorized
 	}
-	return rpcAnswer(req, msg, map[string]int{"upstreamStatus": upstreamStatus})
-}
-
-// rpcAnswer answers req with msg: a tools/call gets a tool result with isError (the spec's tool
-// execution error, which reaches the model in every client); anything else a JSON-RPC error
-// -32603 carrying data.
-func rpcAnswer(req rpcRequest, msg string, data any) []byte {
-	var v any
-	if req.method == "tools/call" {
-		v = map[string]any{"jsonrpc": "2.0", "id": req.id, "result": map[string]any{
-			"content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}}
-	} else {
-		v = map[string]any{"jsonrpc": "2.0", "id": req.id, "error": map[string]any{
-			"code": -32603, "message": msg, "data": data}}
-	}
-	// No HTML escaping: the id must come back byte for byte, and `<`, `>`, `&` are valid in it.
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		panic(err) // only maps of strings, ints, bools and a validated raw id
-	}
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+	return answer.JSONRPC(req.method, req.id, msg, map[string]int{"upstreamStatus": upstreamStatus})
 }
 
 // outcome is what the proxy did with a request it answers in its own name: decide's verdict, refined
