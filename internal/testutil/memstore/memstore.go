@@ -21,7 +21,8 @@ type Store struct {
 	mu            sync.Mutex
 	fail          map[string]error                 // by method name
 	after         map[string]func(context.Context) // by method name, run once the call returns
-	down          error                            // every method
+	onCall        func(method string, ctx context.Context)
+	down          error // every method
 	onCreateGrant func(*store.Grant)
 	grantIDs      []string
 }
@@ -75,11 +76,23 @@ func (s *Store) AfterCall(name string, f func(context.Context)) {
 	s.after[name] = f
 }
 
-// ran runs the AfterCall hook of method, if any, with the call's context.
+// OnCall runs f with the method's name and the call's context each time any method returns from the
+// store, under AfterCall's conditions and just before the method's own AfterCall hook, which still
+// runs: a test walks every store call a request makes, in order, beside the hooks its setup set.
+func (s *Store) OnCall(f func(method string, ctx context.Context)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onCall = f
+}
+
+// ran runs the OnCall hook, then the AfterCall hook of method, if any, with the call's context.
 func (s *Store) ran(method string, ctx context.Context) {
 	s.mu.Lock()
-	f := s.after[method]
+	all, f := s.onCall, s.after[method]
 	s.mu.Unlock()
+	if all != nil {
+		all(method, ctx)
+	}
 	if f != nil {
 		f(ctx)
 	}

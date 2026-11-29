@@ -130,14 +130,20 @@ func dcrSignedIn(t *testing.T) signedInClient {
 	return dcrSignInTo(t, newEnv(t, withDCR(nil)), "https://app.example/cb")
 }
 
+// dcrCode registers a DCR client with the refresh_token grant and one redirect URI in e, and signs a
+// user in with it and offline_access: the client's ID and its code, not yet redeemed.
+func dcrCode(t *testing.T, e *env, redirect string) (id, code string) {
+	t.Helper()
+	id = registerDCR(t, e, redirect)
+	return id, e.signIn(t, url.Values{"client_id": {id}, "redirect_uri": {redirect}, "scope": {"mcp offline_access"}}).Query().Get("code")
+}
+
 // dcrSignInTo registers a DCR client with the refresh_token grant and one redirect URI in e, and signs
 // a user in with it.
 func dcrSignInTo(t *testing.T, e *env, redirect string) signedInClient {
 	t.Helper()
-	_, reg := e.register(t, `{"client_name":"App","redirect_uris":["`+redirect+`"],"grant_types":["authorization_code","refresh_token"]}`)
-	id := reg["client_id"].(string)
-	as := url.Values{"client_id": {id}, "redirect_uri": {redirect}, "scope": {"mcp offline_access"}}
-	res, body := e.redeem(t, e.signIn(t, as).Query().Get("code"), url.Values{"client_id": {id}, "redirect_uri": {redirect}})
+	id, code := dcrCode(t, e, redirect)
+	res, body := e.redeem(t, code, url.Values{"client_id": {id}, "redirect_uri": {redirect}})
 	if res.StatusCode != http.StatusOK || body["refresh_token"] == nil {
 		t.Fatalf("redeem: %d %v", res.StatusCode, body)
 	}

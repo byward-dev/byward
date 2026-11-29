@@ -28,12 +28,10 @@ func TestAMisuseDetectedOnARequestThatThenEndsRevokesItsGrantInTheStore(t *testi
 		}
 		return e.signIn(t, q).Query().Get("code")
 	}
-	// deniedDCR registers a DCR client returning to bad.example and signs it in, stopping at its code
-	// (dcrSignInTo redeems it), and returns its ID, its code, and the call that puts bad.example on
-	// the operator's denylist.
+	// deniedDCR registers a DCR client returning to bad.example and signs it in, and returns its ID,
+	// its code, and the call that puts bad.example on the operator's denylist.
 	deniedDCR := func(t *testing.T, e *env) (id, code string, deny func()) {
-		id = registerDCR(t, e, badCB)
-		code = offlineCode(t, e, url.Values{"client_id": {id}, "redirect_uri": {badCB}})
+		id, code = dcrCode(t, e, badCB)
 		return id, code, func() { e.b.cfg.Clients = registration.Chain{e.reg, newDCRFor(e.st, e.cfg.Now, "bad.example")} }
 	}
 	for name, tc := range map[string]struct {
@@ -117,8 +115,7 @@ func TestADCRClientWhoseRedemptionEndsIsStillMarkedUsed(t *testing.T) {
 	for _, end := range lifecycle.ContextEndings {
 		t.Run(end.Ending.String(), func(t *testing.T) {
 			e := newEnv(t, withDCR(nil))
-			id := registerDCR(t, e, cb)
-			code := e.signIn(t, url.Values{"client_id": {id}, "redirect_uri": {cb}, "scope": {"mcp offline_access"}}).Query().Get("code")
+			id, code := dcrCode(t, e, cb)
 			ctx := e.endingAfter(t, end, "Grant") // the grant's identity claims: the last store call before recordUse
 			e.st.AfterCall("UseClient", func(call context.Context) { wantBounded(t, call) })
 			f := redeemForm(code, url.Values{"client_id": {id}, "redirect_uri": {cb}})
