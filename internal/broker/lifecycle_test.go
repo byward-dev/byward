@@ -341,10 +341,10 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				}
 			}
 			// The callback past its spent login finishes at a shutdown, so no sign-in is lost. A browser
-			// that went away before the IdP exchange returned is answered then, before any store write
-			// (gone), which the walk sees as ended; one that went away after it gets its sign-in
-			// finished, and its code reaches no one. A silent sign-in reads its remembered consent again
-			// once the IdP has signed the user in.
+			// that went away by the time the IdP exchange returned, or before the grant is created, is
+			// answered then (gone checks both times), which the walk sees as ended; one that went away
+			// after that gets its sign-in finished, and its code reaches no one. A silent sign-in reads
+			// its remembered consent again between the two checks, once the IdP has signed the user in.
 			for _, path := range []string{"/callback, its login", "/callback prompt=none, its login"} {
 				for _, k := range []detachedCall{{method: "CreateGrant", ending: lifecycle.Shutdown}, {method: "PutCode", ending: lifecycle.Shutdown}, {method: "PutCode", ending: lifecycle.ClientGone}} {
 					k.path = path
