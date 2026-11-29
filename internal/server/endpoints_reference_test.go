@@ -53,6 +53,7 @@ func registeredRoutes(t *testing.T) []string {
 	t.Helper()
 	seen := map[string]bool{}
 	calls := map[string]int{}
+	literals := map[string]int{}
 	for _, rel := range gosource.Tree(t, repoRoot) {
 		if strings.HasPrefix(rel, "internal/testutil/") {
 			continue
@@ -86,6 +87,7 @@ func registeredRoutes(t *testing.T) []string {
 					t.Fatal(err)
 				}
 				seen[p] = true
+				literals[p]++
 				return true
 			}
 			expr := rel + ": " + string(src[fset.Position(arg.Pos()).Offset:fset.Position(arg.End()).Offset])
@@ -100,6 +102,13 @@ func registeredRoutes(t *testing.T) []string {
 			}
 			return true
 		})
+	}
+	// A literal registered twice is most likely the same route on the other listener behind a
+	// setting the probe leaves off; servedOn cannot see that, so it fails here (none is, today).
+	for p, n := range literals {
+		if n > 1 {
+			t.Errorf("the route %s is registered %d times: if it is on purpose, register it through a named expression with its count in patternRoutes, and say on its row where each is served", p, n)
+		}
 	}
 	for expr, pr := range patternRoutes {
 		if calls[expr] != pr.calls {
@@ -132,17 +141,25 @@ func routePath(route string) string {
 // with its own 404 page.
 func servedOn(t *testing.T, s *Servers, route string) string {
 	t.Helper()
-	method, path, ok := strings.Cut(route, " ")
-	if !ok {
-		method, path = http.MethodGet, route
+	// The request uses the route's own method (getBody sends only GET). The mux's own answers, its
+	// 404 page for a path it has no route for, or its 405 when the path is held only for another
+	// method on this listener, mean not served here; handlers write their own 405 in lower case.
+	path := strings.NewReplacer("{path}", "/mcp", "{idp}", "entra").Replace(routePath(route))
+	method := http.MethodGet
+	if m, _, ok := strings.Cut(route, " "); ok {
+		method = m
 	}
-	path = strings.NewReplacer("{path}", "/mcp", "{idp}", "entra").Replace(path)
 	served := func(h http.Handler, host string) bool {
 		r := httptest.NewRequest(method, path, nil)
 		r.Host = host
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		return w.Code != http.StatusNotFound || w.Body.String() != "404 page not found\n"
+		if w.Code == http.StatusMisdirectedRequest {
+			t.Fatalf("%s on %s: the listener refused the probe's Host (421), so the probe cannot tell where it is served", route, host)
+		}
+		muxAnswer := (w.Code == http.StatusNotFound && w.Body.String() == "404 page not found\n") ||
+			(w.Code == http.StatusMethodNotAllowed && w.Body.String() == "Method Not Allowed\n")
+		return !muxAnswer
 	}
 	public, internal := served(s.Public.Handler, "mcp.example.com"), served(s.Internal.Handler, "127.0.0.1:9090")
 	switch {
@@ -170,6 +187,7 @@ func TestTheEndpointsReferenceListsEveryRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = s.closeStore() })
 	table := reftable.Table{Path: "../../docs/reference/endpoints.md", Heading: "## Routes", Package: "./internal/server/"}
 	table.Sync(t, routes, func(route string, old []string) []string {
 		row := []string{"`" + route + "`", servedOn(t, s, route), reftable.Todo, reftable.Todo, reftable.Todo}
