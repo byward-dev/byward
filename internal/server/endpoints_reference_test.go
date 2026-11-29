@@ -53,7 +53,7 @@ func registeredRoutes(t *testing.T) []string {
 	t.Helper()
 	seen := map[string]bool{}
 	calls := map[string]int{}
-	literals := map[string]int{}
+	registrations := map[string]int{} // every registration of a route, literal or not
 	for _, rel := range gosource.Tree(t, repoRoot) {
 		if strings.HasPrefix(rel, "internal/testutil/") {
 			continue
@@ -87,7 +87,7 @@ func registeredRoutes(t *testing.T) []string {
 					t.Fatal(err)
 				}
 				seen[p] = true
-				literals[p]++
+				registrations[p]++
 				return true
 			}
 			expr := rel + ": " + string(src[fset.Position(arg.Pos()).Offset:fset.Position(arg.End()).Offset])
@@ -99,15 +99,23 @@ func registeredRoutes(t *testing.T) []string {
 			calls[expr]++
 			for _, r := range pr.routes {
 				seen[r] = true
+				registrations[r]++
 			}
 			return true
 		})
 	}
-	// A literal registered twice is most likely the same route on the other listener behind a
-	// setting the probe leaves off; servedOn cannot see that, so it fails here (none is, today).
-	for p, n := range literals {
-		if n > 1 {
-			t.Errorf("the route %s is registered %d times: if it is on purpose, register it through a named expression with its count in patternRoutes, and say on its row where each is served", p, n)
+	// A route registered more often than patternRoutes declares (once, for a literal) is most likely
+	// the same route on the other listener behind a setting the probe leaves off; servedOn cannot see
+	// that, so it fails here. Today only the JWKS is registered twice, as declared.
+	for r, n := range registrations {
+		allowed := 0
+		for _, pr := range patternRoutes {
+			if slices.Contains(pr.routes, r) {
+				allowed += pr.calls
+			}
+		}
+		if n > max(allowed, 1) {
+			t.Errorf("the route %s is registered %d times, %d declared: if it is on purpose, register it through a named expression with its count in patternRoutes, and say on its row where each is served", r, n, max(allowed, 1))
 		}
 	}
 	for expr, pr := range patternRoutes {
