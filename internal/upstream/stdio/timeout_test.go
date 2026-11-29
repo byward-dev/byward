@@ -177,6 +177,10 @@ func TestALegacyInitializeThatTimesOutGetsPlainJSONAndNoSession(t *testing.T) {
 	}
 	// It never initialized, so it has no session to serve: stopped as any initialize that failed.
 	eventually(t, "the process to stop", func() bool { return b.stops("initialize_failed") == 1 })
+	// Logged with its cause, never as a client that went away.
+	if failed := b.log.with("initialize failed: no MCP session"); len(failed) != 1 || failed[0].attrs["reason"] != "upstream_timeout" {
+		t.Fatalf("initialize failures logged %v, want one, with reason upstream_timeout", failed)
+	}
 }
 
 func TestATimedOutToolCallGetsAToolResultWithIsError(t *testing.T) {
