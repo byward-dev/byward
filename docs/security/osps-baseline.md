@@ -5,14 +5,15 @@ release [v2026.08.28](https://github.com/ossf/security-baseline/releases/tag/v20
 levels 1 and 2. **This is self-assessed: no one has audited or certified it.** Independent
 assurance is tracked in [#268](https://github.com/byward-dev/byward/issues/268).
 
-- **Assessed:** 2026-11-28, on `main` at release v0.4.1.
+- **Assessed:** 2026-11-28, on `main` at release v0.4.1. SA-02.01 updated 2026-11-29, when the
+  [HTTP endpoints](../reference/endpoints.md) page was added (#733).
 - **GitHub settings:** read through the GitHub API on that date. Repository rules are public at
   [byward-dev/byward/rules](https://github.com/byward-dev/byward/rules); the organization and
   repository security settings are visible to admins only.
 - **Machine-readable summary:** [security-insights.yml](../../security-insights.yml) (Security
   Insights spec v2.2.0).
 
-**Result:** of the 44 requirements at levels 1 and 2, 39 are met, 3 are not met, and 2 do not apply
+**Result:** of the 44 requirements at levels 1 and 2, 40 are met, 2 are not met, and 2 do not apply
 (one retired, one for multi-repository projects). Every requirement that is not met is a documented
 choice or a documentation gap, not a security gap in the proxy.
 
@@ -64,7 +65,7 @@ choice or a documentation gap, not a security gap in the proxy.
 | **QA-03.01** Status checks pass before a merge | Met | `protect-main` requires the `check` and `postgres` checks, strict, through the merge queue. |
 | **QA-06.01** Automated tests in CI before a change is accepted | Met | The required `check` job runs `mise run check`, which includes the unit tests ([ci.yml](../../.github/workflows/ci.yml)). |
 | **SA-01.01** Design documentation of actors and actions | Met | The [ADRs](../adr/README.md), the [domain glossary](../../CONTEXT.md), and the [security posture](../security-posture.md#what-it-is). |
-| **SA-02.01** Descriptions of all external interfaces | Not met | Documented: the [settings](../reference/settings.md), the [commands](../reference/commands.md), the [image contract](../reference/packaging.md#image-contract-public-interface), the [metrics, health and audit events](../reference/observability.md), and the [identity assertion](../reference/identity-assertion.md). No page lists the OAuth endpoints byward serves (`/authorize`, `/token`, `/register`, `/revoke`) beyond their RFC 8414 metadata. |
+| **SA-02.01** Descriptions of all external interfaces | Met | Every HTTP route byward serves, with its listener, methods, purpose and the setting it needs, in [HTTP endpoints](../reference/endpoints.md), kept in step with the code by `TestTheEndpointsReferenceListsEveryRoute`; also the [settings](../reference/settings.md), the [commands](../reference/commands.md), the [image contract](../reference/packaging.md#image-contract-public-interface), the [metrics, health and audit events](../reference/observability.md), and the [identity assertion](../reference/identity-assertion.md). |
 | **SA-03.01** A project security assessment | Met | The [threat model](../security-posture.md#threat-model), [security invariants](../security-posture.md#security-invariants) and [known gaps](../security-posture.md#known-gaps). |
 | **VM-01.01** CVD policy with a response time | Met | [SECURITY.md](../../SECURITY.md#what-happens-next): a first response within 14 days, the fix released with the advisory. |
 | **VM-03.01** Private vulnerability reporting | Met | GitHub private vulnerability reporting is on ([SECURITY.md](../../SECURITY.md#reporting-a-vulnerability)). |
@@ -74,7 +75,6 @@ choice or a documentation gap, not a security gap in the proxy.
 
 - **DO-06.01:** write down how a new dependency is chosen, next to how dependencies are tracked.
 - **LE-01.01:** kept by choice (ADR-0023); a DCO may come later, for human contributors.
-- **SA-02.01:** list the HTTP endpoints byward serves, with their methods and what each answers.
 
 ## Level 3
 

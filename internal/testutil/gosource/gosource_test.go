@@ -1,0 +1,28 @@
+package gosource
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// Tree lists the non-test .go files under a root, relative and slash-separated, and skips dot
+// directories and SkippedDirs at any depth.
+func TestTreeIsTheNonTestGoFilesOutsideSkippedDirs(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"a.go", "a_test.go", "p/b.go", "p/notes.md", "p/testdata/x.go", ".hidden/y.go",
+		"q/build/z.go", "q/vendor/v.go", "q/node_modules/n.go", "q/r/c.go"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("package p\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"a.go", "p/b.go", "q/r/c.go"}
+	if got := Tree(t, root); !slices.Equal(got, want) {
+		t.Errorf("Tree = %q, want %q", got, want)
+	}
+}
