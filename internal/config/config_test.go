@@ -801,37 +801,56 @@ func TestSecretFilesNameTheFileEachSecretCameFrom(t *testing.T) {
 	}
 }
 
-func TestUpstreamHeaderTimeoutDefaultsToFiveMinutesWithinBounds(t *testing.T) {
-	const refused = "BYWARD_UPSTREAM_HEADER_TIMEOUT: want a duration from 1s to 1h, such as 5m; got "
-	cases := []struct {
-		env  string
-		want time.Duration
-		err  string // the whole refusal, when refused
+// The relay's header timeout and the stdio bridge's request timeout share their default and bounds
+// (ADR-0018 §7, #721); each is read from its own setting.
+func TestTheUpstreamTimeoutsDefaultToFiveMinutesWithinBounds(t *testing.T) {
+	for _, setting := range []struct {
+		name string
+		load func(env ...string) (*Config, error)
+		got  func(*Config) time.Duration
 	}{
-		{"", 5 * time.Minute, ""},
-		{"BYWARD_UPSTREAM_HEADER_TIMEOUT=1s", time.Second, ""},
-		{"BYWARD_UPSTREAM_HEADER_TIMEOUT=1h", time.Hour, ""},
-		{"BYWARD_UPSTREAM_HEADER_TIMEOUT=999ms", 0, refused + "999ms: it is out of range"},
-		{"BYWARD_UPSTREAM_HEADER_TIMEOUT=61m", 0, refused + "1h1m0s: it is out of range"},
-		{"BYWARD_UPSTREAM_HEADER_TIMEOUT=0s", 0, refused + "0s: it is out of range"},
-		{"BYWARD_UPSTREAM_HEADER_TIMEOUT=3600001ms", 0, refused + "1h0m0.001s: it is out of range"}, // shown as parsed
-	}
-	for _, c := range cases {
-		t.Run(c.env, func(t *testing.T) {
-			var env []string
-			if c.env != "" {
-				env = []string{c.env}
-			}
-			cfg, _, err := Load(nil, noAuthEnv(env...), nil)
-			switch {
-			case c.err != "" && (!isConfigError(err) || err.Error() != c.err):
-				t.Errorf("got %v, want %q", err, c.err)
-			case c.err == "" && err != nil:
-				t.Errorf("%v", err)
-			case c.err == "" && cfg.UpstreamHeaderTimeout != c.want:
-				t.Errorf("timeout %s, want %s", cfg.UpstreamHeaderTimeout, c.want)
-			}
-		})
+		{"BYWARD_UPSTREAM_HEADER_TIMEOUT",
+			func(env ...string) (*Config, error) { c, _, err := Load(nil, noAuthEnv(env...), nil); return c, err },
+			func(c *Config) time.Duration { return c.UpstreamHeaderTimeout }},
+		{"BYWARD_STDIO_REQUEST_TIMEOUT",
+			func(env ...string) (*Config, error) {
+				c, _, err := Load([]string{"--", "/bin/x"}, stdioBase(env...), baseFiles)
+				return c, err
+			},
+			func(c *Config) time.Duration { return c.StdioRequestTimeout }},
+	} {
+		refused := setting.name + ": want a duration from 1s to 1h, such as 5m; got "
+		cases := []struct {
+			value string // "" leaves the setting unset
+			want  time.Duration
+			err   string // the whole refusal, when refused
+		}{
+			{"", 5 * time.Minute, ""},
+			{"1s", time.Second, ""},
+			{"90s", 90 * time.Second, ""},
+			{"1h", time.Hour, ""},
+			{"999ms", 0, refused + "999ms: it is out of range"},
+			{"61m", 0, refused + "1h1m0s: it is out of range"},
+			{"0s", 0, refused + "0s: it is out of range"},
+			{"3600001ms", 0, refused + "1h0m0.001s: it is out of range"}, // shown as parsed
+		}
+		for _, c := range cases {
+			t.Run(setting.name+"="+c.value, func(t *testing.T) {
+				var env []string
+				if c.value != "" {
+					env = []string{setting.name + "=" + c.value}
+				}
+				cfg, err := setting.load(env...)
+				switch {
+				case c.err != "" && (!isConfigError(err) || err.Error() != c.err):
+					t.Errorf("got %v, want %q", err, c.err)
+				case c.err == "" && err != nil:
+					t.Errorf("%v", err)
+				case c.err == "" && setting.got(cfg) != c.want:
+					t.Errorf("timeout %s, want %s", setting.got(cfg), c.want)
+				}
+			})
+		}
 	}
 }
 

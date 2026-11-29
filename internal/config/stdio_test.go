@@ -200,28 +200,6 @@ func TestACommandAfterDoubleDashWithoutAProgramIsRefused(t *testing.T) {
 	}
 }
 
-func TestStdioRequestTimeoutAcceptsDurationsFromASecondToAnHour(t *testing.T) {
-	for raw, want := range map[string]time.Duration{"1s": time.Second, "90s": 90 * time.Second, "1h": time.Hour} {
-		t.Run(raw, func(t *testing.T) {
-			c, _, err := Load([]string{"--", "/bin/x"}, stdioBase("BYWARD_STDIO_REQUEST_TIMEOUT="+raw), baseFiles)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if c.StdioRequestTimeout != want {
-				t.Fatalf("got %s, want %s", c.StdioRequestTimeout, want)
-			}
-		})
-	}
-	for _, raw := range []string{"0s", "999ms", "61m", "soon"} {
-		t.Run("refused "+raw, func(t *testing.T) {
-			_, _, err := Load([]string{"--", "/bin/x"}, stdioBase("BYWARD_STDIO_REQUEST_TIMEOUT="+raw), baseFiles)
-			if err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_REQUEST_TIMEOUT") || !strings.Contains(err.Error(), "from 1s to 1h") {
-				t.Fatalf("err = %v, want a refusal of BYWARD_STDIO_REQUEST_TIMEOUT naming its bounds", err)
-			}
-		})
-	}
-}
-
 func TestStreamIdleTimeoutAcceptsZeroAndDurationsOfAMinuteOrMore(t *testing.T) {
 	for raw, want := range map[string]time.Duration{"0": 0, "0s": 0, "1m": time.Minute, "2h": 2 * time.Hour} {
 		t.Run(raw, func(t *testing.T) {
