@@ -1476,6 +1476,43 @@ func TestRevocationsOutliveTheTokensAndLoginsTheyCover(t *testing.T) {
 // A login is used once on the server (#150): replaying a callback with a kept copy of the login
 // cookie after it signed in, at any time the cookie still opens, gets the expired-sign-in page, not
 // a second answer, and never reaches the IdP.
+// The IdP's redirect is a GET: any other method at the callback gets 405 with Allow, and the login it
+// carries stays unused, so the user's GET still finishes the sign-in (#734).
+func TestACallbackWithAMethodOtherThanGetOrHeadIs405AndLeavesTheLoginUnused(t *testing.T) {
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		t.Run(method, func(t *testing.T) {
+			e := newEnv(t)
+			c, cb := e.startLogin(t, nil)
+			before, logins := len(e.idpOps), len(e.auditEvents(t, "login"))
+			res := e.do(t, method, "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})
+			if res.StatusCode != http.StatusMethodNotAllowed || res.Header.Get("Allow") != "GET, HEAD" {
+				t.Fatalf("%s callback = %d, Allow %q; want 405 with Allow: GET, HEAD", method, res.StatusCode, res.Header.Get("Allow"))
+			}
+			if body, _ := io.ReadAll(res.Body); string(body) != "method not allowed\n" || res.Header.Get("Location") != "" {
+				t.Errorf("405 body %q, Location %q; want only the 405's own text and no redirect", body, res.Header.Get("Location"))
+			}
+			if len(res.Cookies()) != 0 {
+				t.Errorf("the 405 set cookies: %v", res.Header.Values("Set-Cookie"))
+			}
+			if len(e.idpOps) != before || firstGrant(e.st) != "" || len(e.auditEvents(t, "login")) != logins {
+				t.Fatalf("the 405 reached the IdP (%v), created a grant (%q) or recorded a login", e.idpOps[before:], firstGrant(e.st))
+			}
+			if get := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}); get.StatusCode != http.StatusFound || !strings.Contains(get.Header.Get("Location"), "code=") {
+				t.Fatalf("the GET after the 405: %d to %q, want a code", get.StatusCode, get.Header.Get("Location"))
+			}
+		})
+	}
+}
+
+// HEAD is answered as GET, as before #734: the sign-in finishes with a code.
+func TestACallbackByHeadFinishesTheSignInAsAGetDoes(t *testing.T) {
+	e := newEnv(t)
+	c, cb := e.startLogin(t, nil)
+	if res := e.do(t, "HEAD", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}); res.StatusCode != http.StatusFound || !strings.Contains(res.Header.Get("Location"), "code=") {
+		t.Fatalf("HEAD callback: %d to %q, want a code", res.StatusCode, res.Header.Get("Location"))
+	}
+}
+
 func TestACallbackReplayedWithAKeptLoginCookieGetsTheExpiredPageAndNeverReachesTheIdP(t *testing.T) {
 	e := newEnv(t)
 	c, cb := e.startLogin(t, nil)

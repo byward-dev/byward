@@ -346,6 +346,10 @@ func (b *Broker) scopes(raw string) ([]string, bool) {
 // callback receives the IdP's redirect, creates the grant and its single-use code, and returns the
 // user to the MCP client.
 func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w, "GET, HEAD")
+		return
+	}
 	if retry, limited := b.throttled(w, r, ratelimit.Callback); limited {
 		// A silent sign-in's sealed login names a validated redirect URI: answer there, never a page.
 		// Its login is spent as at any other callback: the browser is told to drop it, so it cannot
