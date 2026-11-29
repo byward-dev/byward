@@ -1494,8 +1494,8 @@ func TestACallbackWithAMethodOtherThanGetOrHeadIs405AndLeavesTheLoginUnused(t *t
 			if len(e.idpOps) != before || firstGrant(e.st) != "" || len(e.auditEvents(t, "login")) != logins {
 				t.Fatalf("the 405 reached the IdP (%v), created a grant (%q) or recorded a login", e.idpOps[before:], firstGrant(e.st))
 			}
-			if get := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}); get.StatusCode != http.StatusFound || !strings.Contains(get.Header.Get("Location"), "code=") {
-				t.Fatalf("the GET after the 405: %d to %q, want a code", get.StatusCode, get.Header.Get("Location"))
+			if got := answerOf(t, e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})); got.error != "" || got.code == "" {
+				t.Fatalf("the GET after the 405: %+v, want a code", got)
 			}
 		})
 	}
@@ -1505,8 +1505,8 @@ func TestACallbackWithAMethodOtherThanGetOrHeadIs405AndLeavesTheLoginUnused(t *t
 func TestACallbackByHeadFinishesTheSignInAsAGetDoes(t *testing.T) {
 	e := newEnv(t)
 	c, cb := e.startLogin(t, nil)
-	if res := e.do(t, "HEAD", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}); res.StatusCode != http.StatusFound || !strings.Contains(res.Header.Get("Location"), "code=") {
-		t.Fatalf("HEAD callback: %d to %q, want a code", res.StatusCode, res.Header.Get("Location"))
+	if got := answerOf(t, e.do(t, "HEAD", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})); got.error != "" || got.code == "" {
+		t.Fatalf("HEAD callback: %+v, want a code", got)
 	}
 }
 

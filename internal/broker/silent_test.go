@@ -364,8 +364,8 @@ func TestPromptNoneCallbackByPostWhileRateLimitedIs405AndKeepsItsLogin(t *testin
 		t.Fatalf("the 405 touched the login cookie: %+v", c)
 	}
 	e.b.cfg.Limiter = nil
-	if get := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login}); get.StatusCode != http.StatusFound || !strings.Contains(get.Header.Get("Location"), "code=") {
-		t.Fatalf("the GET once the limit lifted: %d to %q, want a code", get.StatusCode, get.Header.Get("Location"))
+	if got := answerOf(t, e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login})); got.error != "" || got.code == "" {
+		t.Fatalf("the GET once the limit lifted: %+v, want a code", got)
 	}
 }
 
