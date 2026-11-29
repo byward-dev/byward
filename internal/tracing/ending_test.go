@@ -11,6 +11,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/testutil/silentport"
 	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 // exporting reports whether a goroutine is inside the OTLP exporter's upload.
@@ -40,9 +41,50 @@ func TestAShutdownThatRunsOutLeavesNoExportRunning(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	_ = shutdown(ctx) // the flush runs out: the collector never answers
-	for deadline := time.Now().Add(time.Second); exporting(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("an OTLP export still runs a second after the shutdown returned")
-		}
+	if exporting() {  // shutdown waited for the export it ended: none is left the moment it returns
+		t.Fatal("an OTLP export still runs after the shutdown returned")
+	}
+}
+
+// stuckExporter is an exporter whose export ignores its context: it returns only when released.
+type stuckExporter struct {
+	sdktrace.SpanExporter
+	in      chan struct{}
+	release chan struct{}
+}
+
+func (s *stuckExporter) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error {
+	select {
+	case s.in <- struct{}{}:
+	default:
+	}
+	<-s.release
+	return nil
+}
+
+func (s *stuckExporter) Shutdown(context.Context) error { return nil }
+
+// The whole shutdown fits inside its deadline, the wait for exports it ends included (#710: the
+// flush has FlushReserve, inside ShutdownTimeout): even an export that ignores its context holds the
+// shutdown only until the deadline, never a wait added after it.
+func TestTheShutdownFitsInsideItsDeadlineWithAStuckExport(t *testing.T) {
+	stuck := &stuckExporter{in: make(chan struct{}, 1), release: make(chan struct{})}
+	t.Cleanup(func() { close(stuck.release) })
+	ending := newEndingExporter(stuck)
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(ending))
+	_, span := tp.Tracer("test").Start(context.Background(), "span")
+	span.End()
+	const budget = 400 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	start := time.Now()
+	_ = flushThenEnd(tp, ending)(ctx)
+	select {
+	case <-stuck.in:
+	default:
+		t.Fatal("the export never started, so this test proves nothing")
+	}
+	if took := time.Since(start); took > budget+100*time.Millisecond {
+		t.Errorf("shutdown took %s with a stuck export, want within its deadline %s", took, budget)
 	}
 }
