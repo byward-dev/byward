@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,7 +44,7 @@ var patternRoutes = map[string]patternRoute{
 	"internal/server/server.go: cfg.PublicURL.Path": {1, []string{"{path}"}},
 	`internal/server/server.go: "GET "+jwksPath`:    {2, []string{"GET " + jwksPath}}, // the public and the internal listener
 	// The loop over resource.Metadata.Paths(): path-inserted, then the root.
-	"internal/server/server.go: p": {1, []string{resource.WellKnownPath + "{path}", resource.WellKnownPath}},
+	"internal/server/server.go: p": {1, resource.Metadata{Resource: &url.URL{Path: "{path}"}}.Paths()},
 }
 
 // registeredRoutes is every route pattern the production sources register with a Handle or
@@ -53,7 +54,7 @@ func registeredRoutes(t *testing.T) []string {
 	t.Helper()
 	seen := map[string]bool{}
 	calls := map[string]int{}
-	registrations := map[string]int{} // every registration of a route, literal or not
+	registrations := map[string]int{} // every registration of a route's path, literal or not
 	for _, rel := range gosource.Tree(t, repoRoot) {
 		if strings.HasPrefix(rel, "internal/testutil/") {
 			continue
@@ -87,7 +88,7 @@ func registeredRoutes(t *testing.T) []string {
 					t.Fatal(err)
 				}
 				seen[p] = true
-				registrations[p]++
+				registrations[routePath(p)]++
 				return true
 			}
 			expr := rel + ": " + string(src[fset.Position(arg.Pos()).Offset:fset.Position(arg.End()).Offset])
@@ -99,23 +100,24 @@ func registeredRoutes(t *testing.T) []string {
 			calls[expr]++
 			for _, r := range pr.routes {
 				seen[r] = true
-				registrations[r]++
+				registrations[routePath(r)]++
 			}
 			return true
 		})
 	}
-	// A route registered more often than patternRoutes declares (once, for a literal) is most likely
-	// the same route on the other listener behind a setting the probe leaves off; servedOn cannot see
-	// that, so it fails here. Today only the JWKS is registered twice, as declared.
+	// A path registered more often than patternRoutes declares (once, for a literal), under any
+	// method or none, is most likely the same route on the other listener behind a setting the probe
+	// leaves off; servedOn cannot see that, so it fails here. Today only the JWKS's path is registered
+	// twice, as declared.
 	for r, n := range registrations {
 		allowed := 0
 		for _, pr := range patternRoutes {
-			if slices.Contains(pr.routes, r) {
+			if slices.ContainsFunc(pr.routes, func(route string) bool { return routePath(route) == r }) {
 				allowed += pr.calls
 			}
 		}
 		if n > max(allowed, 1) {
-			t.Errorf("the route %s is registered %d times, %d declared: if it is on purpose, register it through a named expression with its count in patternRoutes, and say on its row where each is served", r, n, max(allowed, 1))
+			t.Errorf("the path %s is registered %d times, %d declared: if it is on purpose, register it through a named expression with its count in patternRoutes, and say on its row where each is served", r, n, max(allowed, 1))
 		}
 	}
 	for expr, pr := range patternRoutes {
