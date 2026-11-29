@@ -64,7 +64,7 @@ Then, for every deployment:
 
 ### Reference
 
-- [Settings](reference/settings.md), [commands](reference/commands.md) (including `check` and `doctor`),
+- [Settings](reference/settings.md), [HTTP endpoints](reference/endpoints.md), [commands](reference/commands.md) (including `check` and `doctor`),
   [observability](reference/observability.md) (logs, audit events, metrics),
   [identity assertion](reference/identity-assertion.md), [rate limits](reference/rate-limits.md).
 
