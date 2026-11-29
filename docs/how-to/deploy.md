@@ -150,13 +150,15 @@ This is the whole list. Each relaxation applies only with `--dev`, for trying by
 On SIGTERM or SIGINT byward stops at once:
 1. readiness fails;
 2. every open request is ended and answered;
-3. the listeners close;
-4. stdio upstream processes are stopped (stdin closed, then SIGTERM, then SIGKILL, 5 s apart);
-5. the store is closed.
+3. the listeners close, while the stdio upstream processes are stopped (stdin closed, then SIGTERM,
+   then SIGKILL, 5 s apart);
+4. the store is closed.
 
-Each step is bounded by 25 s (`ShutdownTimeout`). In measured runs of v0.4.1, the exit took at most
-about 10 s, a stdio upstream that ignores SIGTERM included. A runtime that kills the process
-earlier can cut short:
+The whole exit fits in 25 s (`ShutdownTimeout`; on `main`): 23 s for the steps above, then 2 s to
+flush traces. A stdio process still running at 23 s is killed with its process group. A second
+SIGINT or SIGTERM ends byward at once, its stdio processes killed first. (v0.4.1 gives each step
+its own 25 s, one after another, and ignores a second signal; its measured exits took at most about
+10 s.) A runtime that kills the process earlier can cut short:
 - a sign-in callback still talking to the IdP (bounded at 20 s);
 - a token revocation still being written (5 s).
 
