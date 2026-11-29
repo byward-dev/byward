@@ -2,9 +2,13 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,10 +33,10 @@ type patternRoute struct {
 	routes []string
 }
 
-// patternRoutes names each registration whose pattern is not a string literal, keyed by its file (relative
-// to the repository root) and its expression as written there. A registration that is neither a literal nor listed here, or
-// a listed one found a different number of times, fails the reference test: a new route cannot hide
-// behind a name another route already uses.
+// patternRoutes names each registration whose pattern is not a string literal, keyed by its file
+// (relative to the repository root) and its expression as written there. A registration that is
+// neither a literal nor listed here, or a listed one found a different number of times, fails the
+// reference test: a new route cannot hide behind a name another route already uses.
 var patternRoutes = map[string]patternRoute{
 	"internal/broker/broker.go: StylesheetPath":     {1, []string{broker.StylesheetPath}},
 	"internal/broker/broker.go: b.callbackPath()":   {1, []string{"/callback/{idp}"}},
@@ -42,23 +46,12 @@ var patternRoutes = map[string]patternRoute{
 	"internal/server/server.go: p": {1, []string{resource.WellKnownPath + "{path}", resource.WellKnownPath}},
 }
 
-// listenerOf is the listener whose mux each function that registers routes fills, keyed by its file (relative to the
-// repository root) and function; "New, a function literal" is the register closure New hands to Handler. A route
-// registered anywhere else fails the reference test until it is named here.
-var listenerOf = map[string]string{
-	"internal/server/server.go: Handler":                 "public",
-	"internal/server/server.go: New, a function literal": "public",
-	"internal/server/server.go: New":                     "internal",
-	"internal/broker/broker.go: Register":                "public",
-	"internal/health/health.go: Register":                "internal",
-}
-
 // registeredRoutes is every route pattern the production sources register with a Handle or
-// HandleFunc call, resolved through patternRoutes, mapped to the listeners that serve it (through
-// listenerOf). It fails t on a pattern or a registering function it cannot resolve.
-func registeredRoutes(t *testing.T) map[string]map[string]bool {
+// HandleFunc call anywhere in a file (a function, a function literal, a package-level value),
+// resolved through patternRoutes. It fails t on a pattern it cannot resolve.
+func registeredRoutes(t *testing.T) []string {
 	t.Helper()
-	routes := map[string]map[string]bool{}
+	seen := map[string]bool{}
 	calls := map[string]int{}
 	for _, rel := range gosource.Tree(t, repoRoot) {
 		if strings.HasPrefix(rel, "internal/testutil/") {
@@ -74,70 +67,54 @@ func registeredRoutes(t *testing.T) map[string]map[string]bool {
 		if err != nil {
 			t.Fatal(err)
 		}
-		file := rel
-		// scan visits the registrations in body, made by the function named site; a function
-		// literal in a declared function is a site of its own (New's register closure).
-		var scan func(site string, top bool, body ast.Node)
-		scan = func(site string, top bool, body ast.Node) {
-			ast.Inspect(body, func(n ast.Node) bool {
-				if lit, ok := n.(*ast.FuncLit); ok && top {
-					scan(site+", a function literal", false, lit.Body)
-					return false
-				}
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) != 2 {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
-					return true
-				}
-				arg := call.Args[0]
-				if id, ok := arg.(*ast.Ident); ok && id.Name == "ctx" { // slog.Handler.Handle(ctx, record)
-					return true
-				}
-				listener, ok := listenerOf[file+": "+site]
-				if !ok {
-					t.Errorf("%s: a route registered in %s, which listenerOf does not name: add it there with the listener it serves", fset.Position(arg.Pos()), site)
-					return true
-				}
-				var pats []string
-				if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					p, err := strconv.Unquote(lit.Value)
-					if err != nil {
-						t.Fatal(err)
-					}
-					pats = []string{p}
-				} else {
-					expr := file + ": " + string(src[fset.Position(arg.Pos()).Offset:fset.Position(arg.End()).Offset])
-					pr, ok := patternRoutes[expr]
-					if !ok {
-						t.Errorf("%s: a route registered as %s, which patternRoutes does not name: add it there and to docs/reference/endpoints.md", fset.Position(arg.Pos()), expr)
-						return true
-					}
-					calls[expr]++
-					pats = pr.routes
-				}
-				for _, p := range pats {
-					if routes[p] == nil {
-						routes[p] = map[string]bool{}
-					}
-					routes[p][listener] = true
-				}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 2 {
 				return true
-			})
-		}
-		for _, decl := range f.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-				scan(fn.Name.Name, true, fn.Body)
 			}
-		}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
+				return true
+			}
+			arg := call.Args[0]
+			if id, ok := arg.(*ast.Ident); ok && id.Name == "ctx" { // slog.Handler.Handle(ctx, record)
+				return true
+			}
+			if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				p, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				seen[p] = true
+				return true
+			}
+			expr := rel + ": " + string(src[fset.Position(arg.Pos()).Offset:fset.Position(arg.End()).Offset])
+			pr, ok := patternRoutes[expr]
+			if !ok {
+				t.Errorf("%s: a route registered as %s, which patternRoutes does not name: add it there and to docs/reference/endpoints.md", fset.Position(arg.Pos()), expr)
+				return true
+			}
+			calls[expr]++
+			for _, r := range pr.routes {
+				seen[r] = true
+			}
+			return true
+		})
 	}
 	for expr, pr := range patternRoutes {
 		if calls[expr] != pr.calls {
 			t.Errorf("patternRoutes expects %d registration(s) as %s, the source has %d: a new route needs its own entry and a row in docs/reference/endpoints.md", pr.calls, expr, calls[expr])
 		}
 	}
+	routes := make([]string, 0, len(seen))
+	for r := range seen {
+		routes = append(routes, r)
+	}
+	// By path, so a method prefix ("GET /livez") sorts with its path; then by the whole pattern, so
+	// two methods on one path keep one order.
+	slices.SortFunc(routes, func(a, b string) int {
+		return cmp.Or(strings.Compare(routePath(a), routePath(b)), strings.Compare(a, b))
+	})
 	return routes
 }
 
@@ -149,35 +126,53 @@ func routePath(route string) string {
 	return route
 }
 
-// The endpoints reference lists every route byward registers, one row each, in the same order;
-// the other cells are written by hand (OSPS SA-02.01, #733). A new route fails here until it has
-// a row.
+// servedOn names the listeners that serve route, asked over HTTP: a server built from a config that
+// turns every route on (authentication, an HTTP upstream, DCR and the internal listener), and a
+// request for the route on each listener. A route is served unless its listener's mux answers it
+// with its own 404 page.
+func servedOn(t *testing.T, s *Servers, route string) string {
+	t.Helper()
+	method, path, ok := strings.Cut(route, " ")
+	if !ok {
+		method, path = http.MethodGet, route
+	}
+	path = strings.NewReplacer("{path}", "/mcp", "{idp}", "entra").Replace(path)
+	served := func(h http.Handler, host string) bool {
+		r := httptest.NewRequest(method, path, nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code != http.StatusNotFound || w.Body.String() != "404 page not found\n"
+	}
+	public, internal := served(s.Public.Handler, "mcp.example.com"), served(s.Internal.Handler, "127.0.0.1:9090")
+	switch {
+	case public && internal:
+		return "public and internal"
+	case public:
+		return "public"
+	case internal:
+		return "internal"
+	}
+	t.Errorf("%s is registered but served on no listener under the test config: turn on the setting it needs in servedOn's config", route)
+	return reftable.Todo
+}
+
+// The endpoints reference lists every route byward registers, one row each, in the same order, with
+// the listeners that serve it; the other cells are written by hand (OSPS SA-02.01, #733). A new
+// route fails here until it has a row, and a route moved to, or also served on, the other listener
+// changes the page.
 func TestTheEndpointsReferenceListsEveryRoute(t *testing.T) {
-	served := registeredRoutes(t)
-	if len(served) < 15 {
-		t.Fatalf("found %d routes, want every one: %v", len(served), served)
+	routes := registeredRoutes(t)
+	if len(routes) < 15 {
+		t.Fatalf("found %d routes, want every one: %q", len(routes), routes)
 	}
-	routes := make([]string, 0, len(served))
-	for r := range served {
-		routes = append(routes, r)
+	s, err := New(context.Background(), loadConfig(t, "https://mcp.example.com/mcp"), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
 	}
-	// By path, so a method prefix ("GET /livez") sorts with its path; then by the whole pattern, so
-	// two methods on one path keep one order.
-	slices.SortFunc(routes, func(a, b string) int {
-		return cmp.Or(strings.Compare(routePath(a), routePath(b)), strings.Compare(a, b))
-	})
 	table := reftable.Table{Path: "../../docs/reference/endpoints.md", Heading: "## Routes", Package: "./internal/server/"}
 	table.Sync(t, routes, func(route string, old []string) []string {
-		// The listener comes from the code too: a route moved to, or added on, the other listener
-		// changes the page.
-		listener := "public and internal"
-		switch {
-		case !served[route]["internal"]:
-			listener = "public"
-		case !served[route]["public"]:
-			listener = "internal"
-		}
-		row := []string{"`" + route + "`", listener, reftable.Todo, reftable.Todo, reftable.Todo}
+		row := []string{"`" + route + "`", servedOn(t, s, route), reftable.Todo, reftable.Todo, reftable.Todo}
 		if len(old) == len(row) {
 			copy(row[2:], old[2:])
 		}
