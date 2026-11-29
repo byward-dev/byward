@@ -1473,9 +1473,6 @@ func TestRevocationsOutliveTheTokensAndLoginsTheyCover(t *testing.T) {
 	}
 }
 
-// A login is used once on the server (#150): replaying a callback with a kept copy of the login
-// cookie after it signed in, at any time the cookie still opens, gets the expired-sign-in page, not
-// a second answer, and never reaches the IdP.
 // The IdP's redirect is a GET: any other method at the callback gets 405 with Allow, and the login it
 // carries stays unused, so the user's GET still finishes the sign-in (#734).
 func TestACallbackWithAMethodOtherThanGetOrHeadIs405AndLeavesTheLoginUnused(t *testing.T) {
@@ -1513,6 +1510,9 @@ func TestACallbackByHeadFinishesTheSignInAsAGetDoes(t *testing.T) {
 	}
 }
 
+// A login is used once on the server (#150): replaying a callback with a kept copy of the login
+// cookie after it signed in, at any time the cookie still opens, gets the expired-sign-in page, not
+// a second answer, and never reaches the IdP.
 func TestACallbackReplayedWithAKeptLoginCookieGetsTheExpiredPageAndNeverReachesTheIdP(t *testing.T) {
 	e := newEnv(t)
 	c, cb := e.startLogin(t, nil)

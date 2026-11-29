@@ -346,6 +346,29 @@ func TestPromptNoneWhoseCallbackIsRateLimitedIsTemporarilyUnavailableAndSpendsIt
 	}
 }
 
+// The method is checked before the rate limit (#734): a silent sign-in's callback by POST while the
+// limit holds gets 405, not the temporarily_unavailable answer that would spend its login, so the
+// GET once the limit lifts still finishes the sign-in.
+func TestPromptNoneCallbackByPostWhileRateLimitedIs405AndKeepsItsLogin(t *testing.T) {
+	e := newEnv(t, withRemember(t, nil))
+	h := e.remember(t, nil)
+	e.fake.Set(fakeidp.WithSilentSession())
+	res := e.authorizeWith(t, silent(nil), h)
+	e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"callback": true}}
+	login, cb := e.toCallback(t, res)
+	post := e.do(t, "POST", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login})
+	if post.StatusCode != http.StatusMethodNotAllowed || post.Header.Get("Allow") != "GET, HEAD" || post.Header.Get("Location") != "" {
+		t.Fatalf("POST callback under the limit: %d, Allow %q, Location %q; want 405 with Allow: GET, HEAD and no redirect", post.StatusCode, post.Header.Get("Allow"), post.Header.Get("Location"))
+	}
+	if c := cookieNamed(post, login.Name); c != nil {
+		t.Fatalf("the 405 touched the login cookie: %+v", c)
+	}
+	e.b.cfg.Limiter = nil
+	if get := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login}); get.StatusCode != http.StatusFound || !strings.Contains(get.Header.Get("Location"), "code=") {
+		t.Fatalf("the GET once the limit lifted: %d to %q, want a code", get.StatusCode, get.Header.Get("Location"))
+	}
+}
+
 func cookieNamed(res *http.Response, name string) *http.Cookie {
 	for _, c := range res.Cookies() {
 		if c.Name == name {
