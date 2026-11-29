@@ -74,10 +74,7 @@ func TestAuthorizeShowsTheConsentPageBeforeTheIdP(t *testing.T) {
 // refresh_token grant, which gets refresh tokens with or without offline_access (#287), otherwise
 // one access token's (a client without the grant: TestRefreshNeedsTheRefreshTokenGrant).
 func TestConsentPageLifetimeFollowsWhatTheGrantWillLast(t *testing.T) {
-	if AccessLifetime != time.Hour {
-		t.Fatalf("AccessLifetime is %v: update lifetimeText's \"up to 1 hour\"", AccessLifetime)
-	}
-	days := "up to " + strconv.Itoa(int(GrantLifetime/(24*time.Hour))) + " days"
+	days := "up to 30 days" // the default; configured ones: TestTheConsentPageShowsTheConfiguredLifetime
 	for _, scope := range []string{"mcp offline_access", "mcp"} {
 		t.Run(scope, func(t *testing.T) {
 			text := visibleText(newEnv(t).showConsent(t, url.Values{"scope": {scope}}).body)

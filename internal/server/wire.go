@@ -111,7 +111,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		Audit: o.Audit, Limiter: ratelimit.New(cfg.OAuthRateLimits, maxRateLimitKeys, time.Now, o.Metrics.RateLimited),
 		ObserveIdP:      func(op, outcome string, d time.Duration) { o.Metrics.IdP(ip.name, op, outcome, d) },
 		ObserveIdPAlert: func(op, reason string) { o.Metrics.IdPAlert(ip.name, op, reason) },
-		RefreshGrace:    cfg.RefreshGrace, Assert: assertedClaims(cfg), JWKSURI: assertionJWKSURI(cfg, parts)})
+		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, Assert: assertedClaims(cfg), JWKSURI: assertionJWKSURI(cfg, parts)})
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	a := &auth{register: b.Register, validator: v, checks: readiness(ring, st), background: func(ctx context.Context) { runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit)) }, closeStore: st.Close,
 		sessions: func(next http.Handler) http.Handler {
 			return mcpsession.Bind(mcpsession.Config{Box: parts.sessionBox, Upstream: upstreamID(cfg), User: signedInUser,
-				Lifetime: broker.GrantLifetime, Audit: o.Audit, Log: log}, next)
+				Lifetime: b.GrantLifetime(), Audit: o.Audit, Log: log}, next)
 		}}
 	w.broker = b
 	for _, feature := range authFeatures {

@@ -68,12 +68,12 @@ func TestALegacySessionIsBoundToTheUserWhoStartedIt(t *testing.T) {
 		b, _ := token.NewBox(ring, "mcp-session", func() time.Time { return at })
 		return b.Open(strings.TrimPrefix(id, mcpsession.Prefix))
 	}
-	plain, err := opensAt(time.Now().Add(broker.GrantLifetime - time.Hour))
+	plain, err := opensAt(time.Now().Add(broker.DefaultGrantLifetime - time.Hour))
 	var bound struct{ S, U, X string }
 	if err != nil || json.Unmarshal(plain, &bound) != nil || bound.U != "tid:alice" || bound.X != cfg.UpstreamURL.String() {
 		t.Fatalf("the session ID opens as %s (%v); want alice and %s with the mcp-session purpose", plain, err, cfg.UpstreamURL)
 	}
-	if _, err := opensAt(time.Now().Add(broker.GrantLifetime + time.Hour)); err == nil {
+	if _, err := opensAt(time.Now().Add(broker.DefaultGrantLifetime + time.Hour)); err == nil {
 		t.Fatal("the session ID outlives the grant lifetime")
 	}
 	res = post("tok-alice", id)
@@ -112,9 +112,9 @@ func withBearer(r *http.Request, tok string) *http.Request {
 
 // bindingProxy wires the proxy (Guard, the session binding and the relay) in front of the upstream at
 // upstreamURL for users, and returns its configuration and server.
-func bindingProxy(t *testing.T, upstreamURL string, users twoUsers) (*config.Config, *httptest.Server) {
+func bindingProxy(t *testing.T, upstreamURL string, users twoUsers, extra ...string) (*config.Config, *httptest.Server) {
 	t.Helper()
-	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+upstreamURL+"/mcp")
+	cfg := loadConfig(t, "https://mcp.example.com/mcp", append([]string{"BYWARD_UPSTREAM_URL=" + upstreamURL + "/mcp"}, extra...)...)
 	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)

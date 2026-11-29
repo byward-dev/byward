@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, and 2026-11-14 (#287)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287) and 2026-11-28 (#722)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -129,3 +129,49 @@ metadata — rejected: the spec advises servers against both, and the challenge'
 tell clients that the resource requires long-lived access (the protected resource metadata would not
 even reach clients that take the challenge's scope). A setting to keep the old rule — rejected, as in
 decision 5.
+
+## Amendment 2026-11-28 (configurable lifetimes, #722)
+
+**Context.** §5 decided that the lifetimes are configurable, with bounds checked at startup, but they
+were constants. Two other rules bound them. The deny list (§3) keeps a revocation for one access-token
+lifetime. A dynamically registered client's registration must outlive the absolute refresh lifetime
+(Consequences, constraint on F6), and it is renewed on use only when that gains at least a day
+(`registration.DCRRenewal`), so after a redeem or a refresh it may have as little as 90 days less a
+day left (ADR-0008 §3).
+
+**Decision.**
+
+1. Three settings, in whole minutes, checked at startup:
+
+   | Setting | Default | Bounds |
+   |---|---|---|
+   | `BYWARD_ACCESS_TOKEN_LIFETIME` | 1 h | 5 min to 1 h |
+   | `BYWARD_REFRESH_TOKEN_LIFETIME` (absolute, the grant's) | 30 days | 1 h to 89 days |
+   | `BYWARD_REFRESH_TOKEN_IDLE_LIFETIME` | 14 days | from the access-token lifetime to the absolute one |
+
+   89 days is `DCRLifetime` less `DCRRenewal`, so a grant always ends inside its client's
+   registration. Startup refuses an idle lifetime outside its range, naming both settings and the
+   value each would need; it never adjusts one silently.
+2. **Revocations are kept for the longest access token, 1 h, whatever the setting**
+   (`store.RevocationRetention`). A token minted before a restart that lowered the lifetime keeps
+   its own `exp`, and its revocation must outlive it.
+3. **A grant keeps the end it was given.** A new absolute lifetime applies to new grants, and a new
+   idle lifetime from a grant's next rotation, never past the grant's end. The IdP tokens sealed for a
+   grant and an MCP session's binding last the absolute lifetime as configured when they are sealed.
+4. **The consent page shows the configured lifetime** (amendment 2026-11-14, decision 4, and
+   ADR-0010 §4): whole days when the value is a multiple of a day, otherwise whole hours, or minutes
+   under an hour, rounded up so it never understates ("up to 7 days", "up to 36 hours", "up to
+   5 minutes").
+5. The code, login and remembered-consent lifetimes stay constants.
+
+**Consequences.** A consent records that the page showed the grant's lifetime, not which one. After a
+raise, a consent remembered under the shorter lifetime covers the longer grants without the page,
+for at most its own 30 days (ADR-0010 §3), and only for clients whose consent is remembered. Lowering
+is always safe. `byward revoke-all` forgets every remembered consent with the grants, for an operator
+who wants every user to see the page again. Recording the shown lifetime with the consent closes this
+(#727). Raising the idle lifetime lengthens the key retirement period of the
+sealing-keys runbook, which counts the idle lifetime plus a day.
+
+**Considered.** A 90-day ceiling — rejected: a refresh in the registration's last day would find it
+expired. Lowering the idle lifetime silently to the absolute one when only the absolute one is set —
+rejected: a setting that does not take the value given hides a mistake.

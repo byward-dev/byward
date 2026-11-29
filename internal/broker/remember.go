@@ -170,9 +170,9 @@ func (b *Broker) afterGrant(w http.ResponseWriter, r *http.Request, l login, id 
 }
 
 // consentScopes are what the user approves on the page: the requested scopes but offline_access, and
-// offline_access exactly when the page says "up to 30 days" (allowsRefresh: a client that registered
+// offline_access exactly when the page shows the grant's lifetime (allowsRefresh: a client that registered
 // the refresh_token grant), whether or not it was requested (#287). A consent given while the page
-// said "up to 1 hour" so never covers a grant that refreshes.
+// showed one access token's lifetime so never covers a grant that refreshes.
 func consentScopes(scopes []string, allowsRefresh bool) []string {
 	out := withoutOffline(scopes)
 	if allowsRefresh {

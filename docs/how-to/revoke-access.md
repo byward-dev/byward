@@ -7,10 +7,10 @@ commands are in the [commands reference](../reference/commands.md); the token mo
 
 ## What the proxy hands out
 
-- **Access tokens** live at most 1 hour. They are sealed, and the proxy checks them against its
+- **Access tokens** live at most 1 hour (`BYWARD_ACCESS_TOKEN_LIFETIME`, 5 minutes to 1 hour). They are sealed, and the proxy checks them against its
   revocation list on every MCP request, not against the IdP.
-- **Refresh tokens** rotate on every use and end with the grant: 30 days at most, or 14 days
-  unused. Each refresh asks the IdP again and checks the [access gate](access-gate.md) again.
+- **Refresh tokens** rotate on every use and end with the grant: by default 30 days at most, or 14 days
+  unused (`BYWARD_REFRESH_TOKEN_LIFETIME`, `BYWARD_REFRESH_TOKEN_IDLE_LIFETIME`). Each refresh asks the IdP again and checks the [access gate](access-gate.md) again.
 - **The revocation list** is held in memory and rebuilt from the store every 5 seconds. A proxy
   whose list is more than 30 seconds old refuses every token until it syncs again.
 

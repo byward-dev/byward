@@ -158,6 +158,9 @@ the cause, never by its path.
 | `--oauth-rate-limits` | `BYWARD_OAUTH_RATE_LIMITS` | — | per-minute limits per client address on OAuth endpoints, e.g. authorize=60,token=120 (ADR-0018 §8); unset endpoints keep their defaults |
 | `--internal-listen` | `BYWARD_INTERNAL_LISTEN` | 127.0.0.1:9090 | address of the internal listener for /metrics, /livez and /readyz (ADR-0018 §10), as host:port, a host name of letters, digits, - . and _ only; empty turns it off |
 | `--refresh-grace` | `BYWARD_REFRESH_GRACE` | 30s | how long a just-rotated refresh token is still accepted, for a client retrying a lost response; 0s to 60s (ADR-0006 §4) |
+| `--access-token-lifetime` | `BYWARD_ACCESS_TOKEN_LIFETIME` | 1h | how long an access token lasts; 5m to 1h, in whole minutes; a token issued before a change keeps its own expiry, and a revocation refuses it until then (ADR-0006 §3, §5) |
+| `--refresh-token-lifetime` | `BYWARD_REFRESH_TOKEN_LIFETIME` | 720h | how long a grant, and so its refresh tokens, lasts at most; 1h to 2136h (89 days, so it ends inside a dynamically registered client's registration), in whole minutes; the consent page shows it; an existing grant keeps the lifetime it was given (ADR-0006 §5) |
+| `--refresh-token-idle-lifetime` | `BYWARD_REFRESH_TOKEN_IDLE_LIFETIME` | 336h | how long a refresh token lasts unused; from the access-token lifetime to the refresh-token lifetime, in whole minutes; an existing refresh token keeps its expiry, and a new value applies from its next rotation (ADR-0006 §5) |
 
 ## Consent page
 

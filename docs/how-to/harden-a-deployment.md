@@ -85,8 +85,9 @@ Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) §1�
 - [ ] Keep keys out of backups of the state directory, and out of images and repositories. The
       store never holds them ([ADR-0007](../adr/0007-state-and-storage.md) §5).
 - [ ] Rotate by adding a file whose name sorts last (date names), restarting, and removing the old
-      file 15 days after that restart, so no user has to sign in again
-      ([sealing keys](sealing-keys.md#rotating) explains the 15 days and the several-replica case).
+      file 15 days after that restart (the refresh-token idle lifetime plus a day), so no user has to
+      sign in again ([sealing keys](sealing-keys.md#rotating) explains the 15 days and the
+      several-replica case).
 - [ ] Know how to cut access off before you need to: one user, everyone, one app, an app-only caller,
       or everyone after a leaked sealing key ([revoke access](revoke-access.md)). The commands read
       the proxy's settings and work while it runs.

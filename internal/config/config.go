@@ -126,6 +126,9 @@ type Config struct {
 	// string, read from its secret file. It holds a password: never log it.
 	StorePostgresDSN string
 	RefreshGrace     time.Duration
+	// Token lifetimes (ADR-0006 §5): the access token's, the grant's absolute one (its refresh
+	// tokens') and a refresh token's idle one.
+	AccessTokenLifetime, RefreshTokenLifetime, RefreshTokenIdleLifetime time.Duration
 	// Client ID Metadata Documents (slice 2.1, ADR-0008 §4, §8).
 	CIMD                               bool
 	CIMDTrustedHosts, CIMDAllowedHosts []string
@@ -194,6 +197,7 @@ var authSettings = []func(*Config, *Values) []error{
 	(*Config).paths,
 	(*Config).storeBackend,
 	(*Config).refreshGrace,
+	(*Config).lifetimes,
 	(*Config).assertion,
 	(*Config).clientSources,
 }

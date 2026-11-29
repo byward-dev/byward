@@ -91,8 +91,8 @@ type login struct {
 	// Silent is a prompt=none sign-in: the IdP is asked with prompt=none too, and anything that
 	// would need the user ends in an error at the redirect URI instead of a page (#126).
 	Silent bool `json:"x,omitempty"`
-	// Refresh is what the page says, or would say, about the lifetime when the login starts: "up to
-	// 30 days" for a client that registered the refresh_token grant. The callback grants refresh
+	// Refresh is what the page says, or would say, about the lifetime when the login starts: the grant's
+	// lifetime ("up to 30 days" by default) for a client that registered the refresh_token grant. The callback grants refresh
 	// tokens and remembers the consent by it, not by the registration it reads later (#287).
 	Refresh bool `json:"rt,omitempty"`
 }
@@ -467,7 +467,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		remembered = c
 	}
 	now := b.cfg.Now()
-	sealedTokens, err := b.cfg.IdPTokenBox.Seal(marshalSecrets(toks, b.cfg.Assert.claimsOf(id)), now.Add(GrantLifetime))
+	sealedTokens, err := b.cfg.IdPTokenBox.Seal(marshalSecrets(toks, b.cfg.Assert.claimsOf(id)), now.Add(b.cfg.GrantLifetime))
 	if err != nil {
 		failed(err)
 		return
@@ -654,7 +654,7 @@ func (b *Broker) clientLookupFailed(ctx context.Context, clientID string, found 
 
 // grantScopes are the scopes a new grant gets: the approved ones but offline_access, which stands for
 // the grant's refresh tokens and is added, whether or not it was asked for, only when the page
-// said "up to 30 days" (l.Refresh) and the client still registers the refresh_token grant (ADR-0006
+// showed the grant's lifetime (l.Refresh) and the client still registers the refresh_token grant (ADR-0006
 // §4, amended for #287). A grant whose IdP returned no refresh token gets none either, since a proxy
 // refresh token could then only revoke the grant at its first use: an IdP adapter that stops asking
 // for refresh tokens shows up here, as a warning for a client that may refresh, not as hourly

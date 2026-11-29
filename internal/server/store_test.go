@@ -221,6 +221,25 @@ func TestRefreshGraceSettingReachesTheBroker(t *testing.T) {
 	}
 }
 
+// Each lifetime setting reaches its own broker field (#722): three different values, so a swapped
+// or dropped one shows.
+func TestTheLifetimeSettingsReachTheBroker(t *testing.T) {
+	env, _ := storeEnv(t)
+	cfg, _, err := config.Load(nil, append(env, "BYWARD_ACCESS_TOKEN_LIFETIME=10m", "BYWARD_REFRESH_TOKEN_LIFETIME=48h", "BYWARD_REFRESH_TOKEN_IDLE_LIFETIME=2h"), os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := captureBroker(t, nil)
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop(t, a)
+	if got.AccessLifetime != 10*time.Minute || got.GrantLifetime != 48*time.Hour || got.RefreshIdleLifetime != 2*time.Hour {
+		t.Fatalf("broker lifetimes %v, %v, %v; want the configured 10m, 48h, 2h", got.AccessLifetime, got.GrantLifetime, got.RefreshIdleLifetime)
+	}
+}
+
 // A startup that fails after the store opened closes it again. SQLite deletes the -wal file when its
 // last connection closes (sqlite.org/wal.html), so a leftover -wal file means the store leaked.
 func TestFailedStartupAfterTheStoreOpenedClosesIt(t *testing.T) {

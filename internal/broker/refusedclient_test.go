@@ -168,7 +168,7 @@ func TestARefusedClientRevokingItsOwnTokenEndsItsGrant(t *testing.T) {
 		}{
 			{"its refresh token", "refresh_token", 0},
 			{"its access token", "access_token", 0},
-			{"its expired access token", "access_token", AccessLifetime + token.Leeway + time.Second},
+			{"its expired access token", "access_token", DefaultAccessLifetime + token.Leeway + time.Second},
 		} {
 			t.Run(name+", "+tc.name, func(t *testing.T) {
 				c := newRefusable(t)
@@ -179,7 +179,7 @@ func TestARefusedClientRevokingItsOwnTokenEndsItsGrant(t *testing.T) {
 				res, body := c.revoke(t, tokens[tc.field])
 				wantInvalidClient(t, "/revoke while refused", res, body)
 				c.wantOneRevocation(t, grantID)
-				if tc.after < AccessLifetime && c.e.valid(t, tokens["access_token"].(string)) {
+				if tc.after < DefaultAccessLifetime && c.e.valid(t, tokens["access_token"].(string)) {
 					t.Fatal("the access token still passes after the revocation")
 				}
 				c.lift()

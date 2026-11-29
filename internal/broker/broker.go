@@ -28,23 +28,20 @@ import (
 	"github.com/byward-dev/byward/internal/token"
 )
 
-// Lifetimes (ADR-0006 §5).
+// Lifetimes (ADR-0006 §5). The access-token, grant and refresh-idle lifetimes are settings: see
+// Config and lifetime.go for their defaults and bounds.
 const (
-	CodeLifetime   = 60 * time.Second
-	AccessLifetime = time.Hour
+	CodeLifetime = 60 * time.Second
 	// IdPTokenMargin: with CapAccessToIdPToken, an access token expires this long before the IdP
 	// access token it rides on (the downstream cache's margin, ADR-0017 §4).
 	IdPTokenMargin = 60 * time.Second
 	// MinCappedLifetime: a cap that would leave an access token less than this is not applied; a
 	// client given expires_in 0 would refresh in a loop.
 	MinCappedLifetime = 30 * time.Second
-	GrantLifetime     = 30 * 24 * time.Hour
 	LoginLifetime     = 10 * time.Minute
 	// ConsentLifetime is how long a remembered consent counts, from its Allow (ADR-0010 §3); it does
 	// not slide with use.
 	ConsentLifetime = 30 * 24 * time.Hour
-	// RefreshIdleLifetime: a refresh token unused for this long expires (ADR-0006 §5).
-	RefreshIdleLifetime = 14 * 24 * time.Hour
 	// MaxRefreshGrace bounds the reuse grace window (ADR-0006 §4); its default is the
 	// refresh-grace setting's.
 	MaxRefreshGrace = 60 * time.Second
@@ -122,6 +119,14 @@ type Config struct {
 	// RefreshGrace is how long the previous refresh token may be presented again after a rotation
 	// (a lost response); 0 disables it. At most MaxRefreshGrace.
 	RefreshGrace time.Duration
+	// AccessLifetime, GrantLifetime and RefreshIdleLifetime are the access token's lifetime, the
+	// grant's absolute lifetime (its refresh tokens') and a refresh token's idle lifetime (ADR-0006
+	// §5). Zero takes the default; New refuses one out of bounds (lifetime.go). A grant keeps the
+	// expiry it was given: a new setting applies to new grants, and the idle lifetime to the next
+	// rotation, never past the grant's expiry.
+	AccessLifetime      time.Duration
+	GrantLifetime       time.Duration
+	RefreshIdleLifetime time.Duration
 	// CapAccessToIdPToken caps every access token at the grant's IdP access token expiry minus
 	// IdPTokenMargin, so the token On-Behalf-Of presents is valid while the access token is
 	// (ADR-0017 amendment 2026-11-07). The server sets it when On-Behalf-Of is on.
@@ -194,6 +199,9 @@ func New(cfg Config) (*Broker, error) {
 	}
 	if cfg.RefreshGrace < 0 || cfg.RefreshGrace > MaxRefreshGrace {
 		return nil, errors.New("broker: the refresh grace window must be between 0 and 60 s")
+	}
+	if err := withLifetimes(&cfg); err != nil {
+		return nil, err
 	}
 	return &Broker{cfg: cfg, deny: denylist.New(cfg.Store, cfg.Now), answers: newAnswers()}, nil
 }
