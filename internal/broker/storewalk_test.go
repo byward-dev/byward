@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -126,8 +127,8 @@ func (w *storeWalk) stale(t *testing.T) {
 	}
 }
 
-// shapeOf is what w answers, without the values that differ each run (codes, tokens, references): a
-// redirect's target and its query's keys, or a JSON body's keys.
+// shapeOf is what w answers, with the values that differ each run masked: a redirect's target and its
+// query, or a JSON body. A code or a token is shown as "…", and an error's request reference is left out.
 func shapeOf(t *testing.T, w *httptest.ResponseRecorder) string {
 	t.Helper()
 	if loc := w.Header().Get("Location"); loc != "" {
@@ -135,13 +136,39 @@ func shapeOf(t *testing.T, w *httptest.ResponseRecorder) string {
 		if err != nil {
 			t.Fatalf("Location %q: %v", loc, err)
 		}
-		return "a redirect to " + u.Scheme + "://" + u.Host + u.Path + " with " + strings.Join(slices.Sorted(maps.Keys(u.Query())), ", ")
+		q := map[string]any{}
+		for k := range u.Query() {
+			q[k] = u.Query().Get(k)
+		}
+		return "a redirect to " + u.Scheme + "://" + u.Host + u.Path + " with " + stableValues(q)
 	}
 	var body map[string]any
 	if json.Unmarshal(w.Body.Bytes(), &body) == nil {
-		return "a JSON body with " + strings.Join(slices.Sorted(maps.Keys(body)), ", ")
+		return "a JSON body with " + stableValues(body)
 	}
 	return "a body that is no JSON object"
+}
+
+// variesEachRun are the answer fields whose values are new on each run.
+var variesEachRun = map[string]bool{"code": true, "access_token": true, "refresh_token": true, "id_token": true}
+
+// reference is the request reference an error description ends with.
+var reference = regexp.MustCompile(` ?\(reference [^)]*\)`)
+
+// stableValues lists m's fields in order, each with its value, but a value that varies each run.
+func stableValues(m map[string]any) string {
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		v := fmt.Sprint(m[k])
+		switch {
+		case variesEachRun[k]:
+			v = "…"
+		case k == "error_description":
+			v = reference.ReplaceAllString(v, "")
+		}
+		out = append(out, k+"="+v)
+	}
+	return strings.Join(out, ", ")
 }
 
 // answered is w's answer as a brokerCell: its status, and the failure logs and audit events since
