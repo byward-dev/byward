@@ -16,7 +16,8 @@ is added or removed fails the test until this page changes.
   rate-limited, only capped in flight. Metadata, the JWKS, the stylesheet and the internal routes are
   not limited.
 - **Every public route** sits behind the Host check, so a request for any other host is refused
-  ([ADR-0018](../adr/0018-hardening.md) §1–2). A method a route does not take gets `405` with `Allow`.
+  ([ADR-0018](../adr/0018-hardening.md) §1–2). A method a route does not take gets `405` with `Allow`, but
+  for `/callback/{idp}`, which does not check the method.
 
 ## Routes
 
@@ -29,12 +30,12 @@ is added or removed fails the test until this page changes.
 | `/.well-known/openid-configuration` | public | GET, HEAD, OPTIONS | The authorization server metadata again, at the OpenID discovery path | OpenID Connect Discovery 1.0, for clients that look there. As above |
 | `/assets/page.css` | public | GET, HEAD | The stylesheet of byward's own pages (consent, errors) | No authentication. [ADR-0010](../adr/0010-consent-screen.md) |
 | `/authorize` | public | GET | Starts a sign-in: checks the client and its redirect URI, shows the consent page or goes straight to the IdP | OAuth 2.1 authorization endpoint, PKCE required. Rate-limited. [ADR-0009](../adr/0009-redirect-uri-policy.md), [ADR-0010](../adr/0010-consent-screen.md) |
-| `/callback/{idp}` | public | GET | The IdP's redirect back: redeems the IdP's code and gives the MCP client its authorization code | Rate-limited. [ADR-0011](../adr/0011-idp-adapters.md) |
+| `/callback/{idp}` | public | any (not checked; the IdP's redirect is a GET) | The IdP's redirect back: redeems the IdP's code and gives the MCP client its authorization code | Rate-limited. [ADR-0011](../adr/0011-idp-adapters.md) |
 | `/consent` | public | POST | The consent page's answer (allow or deny) | Body up to 16 KiB; only from byward's own page. Rate-limited. [ADR-0010](../adr/0010-consent-screen.md) |
 | `GET /livez` | internal | GET, HEAD | Liveness: 200 while the process serves | [ADR-0021](../adr/0021-observability.md); [observability](observability.md) |
 | `GET /metrics` | internal | GET, HEAD | Prometheus metrics | [ADR-0021](../adr/0021-observability.md); [metrics](observability.md#metrics) |
-| `GET /readyz` | internal | GET, HEAD | Readiness: 503 while the store or another check fails | [ADR-0021](../adr/0021-observability.md); [observability](observability.md) |
+| `GET /readyz` | internal | GET, HEAD | Readiness: 503 while the store or another check fails, and while byward drains at shutdown | [ADR-0021](../adr/0021-observability.md); [observability](observability.md) |
 | `/register` | public | POST, OPTIONS | Dynamic Client Registration | RFC 7591. Only with `BYWARD_DCR` (on by default). Body up to 64 KiB; CORS. Rate-limited. [ADR-0008](../adr/0008-client-registration.md); [DCR](../how-to/dcr.md) |
 | `/revoke` | public | POST, OPTIONS | Token revocation: ends the grant behind a refresh or access token | RFC 7009. Client authentication as the client registered. Body up to 64 KiB; CORS. Rate-limited. [ADR-0006](../adr/0006-token-model.md) |
 | `/token` | public | POST, OPTIONS | Issues access and refresh tokens: an authorization code, or a refresh token, for tokens | OAuth 2.1 token endpoint. Client authentication as the client registered. Body up to 64 KiB; CORS. Rate-limited. [ADR-0006](../adr/0006-token-model.md) |
-| `{path}` | public | GET, POST, DELETE | The MCP endpoint: each request is relayed to the upstream, HTTP or stdio, without the client's token | Needs a byward access token (`Authorization: Bearer`), else 401 with the challenge (RFC 9728 §5.1). Origin check, a body cap and in-flight caps; never rate-limited. [ADR-0003](../adr/0003-upstream-kinds.md), [ADR-0004](../adr/0004-spec-revisions-pass-through.md) |
+| `{path}` | public | GET, POST, DELETE; OPTIONS as a CORS preflight from an allowed origin (`BYWARD_ALLOWED_ORIGINS`) | The MCP endpoint: each request is relayed to the upstream, HTTP or stdio, without the client's token | Needs a byward access token (`Authorization: Bearer`), else 401 with the challenge (RFC 9728 §5.1). Origin check, a body cap and in-flight caps; never rate-limited. [ADR-0003](../adr/0003-upstream-kinds.md), [ADR-0004](../adr/0004-spec-revisions-pass-through.md) |

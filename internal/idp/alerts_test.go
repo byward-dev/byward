@@ -4,25 +4,18 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // #204: Alerts lists every Alert constant of the package, so metrics export each reason at 0 from
 // the start; a reason declared without joining Alerts would appear only at its first alert.
 func TestEveryAlertReasonIsExportedFromTheStart(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var declared []string
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, name := range gosource.Files(t, ".") {
 		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
 		if err != nil {
 			t.Fatal(err)
