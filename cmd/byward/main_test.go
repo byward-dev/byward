@@ -837,7 +837,7 @@ func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 		hidden     string // the key as the line names it; "" when it is shown in full
 	}{
 		{"sub", "eyJohn.Smith", "(12 characters, not shown)"},
-		{"sub", "eyJohn.\u202eSmith", "(13 characters, not shown)"},
+		{"email", "eyJohn.\u202eSmith", "(13 characters, not shown)"},
 		{"sub", "eyJohn.Smith ", "(12 characters, not shown)"}, // judged trimmed: untrimmed, it no longer looks like one
 		{"sub", "eyJhbGciOiJSUzI1NiJ9." + canary + ".c2ln", "(35 characters, not shown)"},
 		{"sub", "f47ac10b-58cc-4372-a567-0e02b2c3d479", ""},
