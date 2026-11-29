@@ -174,7 +174,7 @@ func newRealClientEnv(t *testing.T) *realClientEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, discard)
+	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,7 +55,7 @@ func TestAnOperatorRevocationReachesTheRunningProxysAuditStream(t *testing.T) {
 				cfg, tokens := revokeEnv(t)
 				proxyLog := &logsink.Buffer{}
 				logger := slog.New(slog.NewJSONHandler(proxyLog, nil))
-				proxy, err := buildAuth(cfg, discard, Observability{Audit: audit.New(logger, nil, time.Now)})
+				proxy, err := buildAuth(context.Background(), cfg, discard, Observability{Audit: audit.New(logger, nil, time.Now)})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -20,6 +20,7 @@ import (
 	"github.com/byward-dev/byward/internal/store/sqlite"
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/closedport"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 	"github.com/byward-dev/byward/internal/testutil/sealingkey"
 	"github.com/byward-dev/byward/internal/tracing"
@@ -38,13 +39,20 @@ func runWith(args []string, env ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-// runDone is runWith with a context that is already done, so a command that waits on it returns at
-// once: startup stops right after it has started, and serves nothing.
+// runDone is runWith with a context that ends once the proxy listens, so a startup that succeeds
+// stops right away: the whole startup runs, as a stop during it ends it (#710), and nothing is
+// served. A command gets a context that is already done, so one that waits on it (doctor) returns at once.
 func runDone(args []string, env ...string) (int, string, string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	var out, errb bytes.Buffer
-	code := run(ctx, args, env, &out, &errb)
+	defer cancel()
+	if _, ok := commands[first(args)]; ok {
+		cancel()
+	}
+	var out bytes.Buffer
+	errb := logsink.NewWatch(func(p []byte) bool { // json or text
+		return bytes.Contains(p, []byte(`"msg":"listening"`)) || bytes.Contains(p, []byte(" msg=listening "))
+	}, cancel)
+	code := run(ctx, args, env, &out, errb)
 	return code, out.String(), errb.String()
 }
 
@@ -792,4 +800,12 @@ func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 			}
 		})
 	}
+}
+
+// first is args' first element, or "".
+func first(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return args[0]
 }

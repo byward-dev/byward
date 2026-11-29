@@ -30,6 +30,27 @@ func (b *Buffer) String() string {
 	return b.buf.String()
 }
 
+// Watch is a Buffer that calls do once, after the first write that match accepts: a test waits for
+// a log line, or acts on it (a context cancelled once the store opens or the proxy listens).
+type Watch struct {
+	Buffer
+	match func([]byte) bool
+	do    func()
+	once  sync.Once
+}
+
+// NewWatch returns a Watch that calls do after the first write match accepts.
+func NewWatch(match func([]byte) bool, do func()) *Watch { return &Watch{match: match, do: do} }
+
+// Write appends p, then calls do if this is the first write that match accepts.
+func (w *Watch) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	if w.match(p) {
+		w.once.Do(w.do)
+	}
+	return n, err
+}
+
 // Records decodes each non-blank line of log, a JSON log, into a T, in order; a line that is not
 // JSON fails the test. Callers filter the records and pick the first or last match themselves.
 func Records[T any](t testing.TB, log string) []T {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/shutdown"
@@ -26,8 +27,18 @@ type Servers struct {
 	// drainUpstream ends the upstream's open subscriptions with a completion result before the
 	// public listener cancels its requests; nil for HTTP.
 	drainUpstream func()
-	// closeUpstream stops the upstream's processes once the public listener is closed; nil for HTTP.
+	// closeUpstream stops the upstream's processes once the requests are ended; nil for HTTP.
 	closeUpstream func(context.Context) error
+	killUpstream  func() // ends the upstream's processes at once; nil for HTTP
+}
+
+// Kill ends the upstream's processes at once (SIGKILL), for an exit that cannot wait for Run's
+// shutdown: a second stop signal (#710). Without it a stdio process that ignores both its stdin
+// closing and SIGTERM, in its own process group, would outlive the proxy on a host.
+func (s *Servers) Kill() {
+	if s.killUpstream != nil {
+		s.killUpstream()
+	}
 }
 
 func hardened(addr string, h http.Handler, log *slog.Logger) *http.Server {
@@ -55,11 +66,38 @@ func (e serverErrors) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Run serves until ctx is done, then shuts down within ShutdownTimeout: readiness fails first and
-// the upstream's subscriptions end with a completion result, the public listener closes (open
-// streams are cancelled through their request contexts), and the internal listener goes last so
-// probes and scrapes see the drain.
+// stopBudget bounds Run's shutdown, from ctx's end to Run's return: ShutdownTimeout less what the
+// process keeps for after Run (FlushReserve). A variable, so a test can shorten it.
+var stopBudget = ShutdownTimeout - FlushReserve
+
+// exitClock is a shutdown's one deadline, stopBudget from when it starts; every step after shares it.
+type exitClock struct {
+	parent context.Context
+	once   sync.Once
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// context starts the clock on its first call and returns the deadline's context.
+func (c *exitClock) context() context.Context {
+	c.once.Do(func() { c.ctx, c.cancel = context.WithTimeout(context.WithoutCancel(c.parent), stopBudget) })
+	return c.ctx
+}
+
+func (c *exitClock) stop() {
+	if c.cancel != nil {
+		c.cancel()
+	}
+}
+
+// Run serves until ctx is done, then shuts down within stopBudget, every step under one deadline:
+// readiness fails first and the upstream's subscriptions end with a completion result, the requests
+// are ended, the upstream's processes stop while the public listener closes (no request needs them
+// any more), the internal listener goes last so probes and scrapes see the drain, and the store is
+// closed once both listeners are, so a callback or revocation finishing detached still has it.
 func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
+	exit := &exitClock{parent: ctx}
+	defer exit.stop()
 	if s.closeStore != nil { // deferred first, so it runs after the background work has stopped
 		defer func() {
 			if err := s.closeStore(); err != nil {
@@ -67,14 +105,21 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 			}
 		}()
 	}
-	if s.closeUpstream != nil { // runs before closeStore and after the listeners have shut down
-		defer func() {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout)
-			defer cancel()
-			if err := s.closeUpstream(ctx); err != nil {
-				log.Warn("stopping the upstream processes timed out", "error", err)
-			}
-		}()
+	stopUpstream := func() {}
+	if s.closeUpstream != nil {
+		var once sync.Once
+		stopped := make(chan struct{})
+		stopUpstream = func() { // starts the stop once; waiting for it is the deferred call's
+			once.Do(func() {
+				go func() {
+					defer close(stopped)
+					if err := s.closeUpstream(exit.context()); err != nil {
+						log.Warn("stopping the upstream processes timed out", "error", err)
+					}
+				}()
+			})
+		}
+		defer func() { stopUpstream(); <-stopped }() // runs before closeStore
 	}
 	listening := func() {}
 	if s.background != nil {
@@ -94,7 +139,7 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 		drain = func() { s.Health.Drain(); s.drainUpstream() }
 	}
 	if s.Internal == nil {
-		return serve(ctx, s.Public, log, drain, listening)
+		return serve(ctx, s.Public, log, exit, drain, listening, stopUpstream)
 	}
 	ln, err := net.Listen("tcp", s.Internal.Addr)
 	if err != nil {
@@ -103,10 +148,8 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 	log.Info("internal listener", "listen", ln.Addr().String())
 	internalErr := make(chan error, 1)
 	go func() { internalErr <- s.Internal.Serve(ln) }()
-	err = serve(ctx, s.Public, log, drain, listening)
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout)
-	defer cancel()
-	if serr := s.Internal.Shutdown(shutdownCtx); serr != nil && err == nil {
+	err = serve(ctx, s.Public, log, exit, drain, listening, stopUpstream)
+	if serr := s.Internal.Shutdown(exit.context()); serr != nil && err == nil {
 		err = fmt.Errorf("internal shutdown: %w", serr)
 	}
 	if ierr := <-internalErr; !errors.Is(ierr, http.ErrServerClosed) && err == nil {
@@ -116,8 +159,8 @@ func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 }
 
 // serve runs srv until ctx is done; listening is called once it listens, drain before shutdown
-// starts.
-func serve(ctx context.Context, srv *http.Server, log *slog.Logger, drain, listening func()) error {
+// starts, and stopping once the requests are ended, as srv closes under exit's deadline.
+func serve(ctx context.Context, srv *http.Server, log *slog.Logger, exit *exitClock, drain, listening, stopping func()) error {
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -143,10 +186,10 @@ func serve(ctx context.Context, srv *http.Server, log *slog.Logger, drain, liste
 		return err
 	case <-ctx.Done():
 	}
+	shutdownCtx := exit.context()
 	drain()
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout)
-	defer cancel()
 	shutDown() // ends long-lived streams so Shutdown does not wait for them
+	stopping()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}

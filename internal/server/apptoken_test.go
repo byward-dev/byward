@@ -76,7 +76,7 @@ func newAppProxy(t *testing.T, settings func(*appProxy) []string) *appProxy {
 		t.Fatal(err)
 	}
 	p.cfg = cfg
-	s, err := New(cfg, slog.New(slog.NewJSONHandler(p.logs, nil)))
+	s, err := New(context.Background(), cfg, slog.New(slog.NewJSONHandler(p.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestAnAppTokenIsRefusedWhileAppOnlyTokensAreOff(t *testing.T) {
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+up.URL+"/mcp")
-	s, err := New(cfg, discard)
+	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestRevokeUserCutsAnAppOffAtOnce(t *testing.T) {
 	p.fake.Set(fakeidp.WithClock(func() time.Time { return time.Now().Add(-2 * time.Second) }))
 	before := p.token(t, p.withRole)
 	replica := func() *auth {
-		a, err := buildAuth(p.cfg, discard, Observability{})
+		a, err := buildAuth(context.Background(), p.cfg, discard, Observability{})
 		if err != nil {
 			t.Fatal(err)
 		}

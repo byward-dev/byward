@@ -77,7 +77,7 @@ func newOBOEnvWith(t *testing.T, scopes string, env []string, opts ...fakeidp.Op
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, logging.New(e.logs, "json"))
+	s, err := New(context.Background(), cfg, logging.New(e.logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

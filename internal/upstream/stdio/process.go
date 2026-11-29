@@ -315,6 +315,13 @@ func (p *Process) signalLocked(sig syscall.Signal) {
 	}
 }
 
+// kill ends the process group at once (SIGKILL), without the stop's grace periods.
+func (p *Process) kill() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.signalLocked(syscall.SIGKILL)
+}
+
 func (p *Process) closeStdin() { p.stdinOnce.Do(func() { _ = p.stdin.Close() }) }
 
 func (p *Process) giveUp() { p.abandonOnce.Do(func() { close(p.abandon) }) }

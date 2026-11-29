@@ -1,0 +1,228 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/byward-dev/byward/internal/broker"
+	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/health"
+	"github.com/byward-dev/byward/internal/testutil/silentport"
+	"github.com/byward-dev/byward/internal/upstream/stdio"
+)
+
+// The exit has one budget, ShutdownTimeout, from the stop signal to the process's exit (#710): Run's
+// shutdown, then FlushReserve for the tracing flush. Every step Run waits for has its own bound,
+// and each fits inside Run's part, while the store is still open.
+func TestEveryShutdownStepFitsInsideTheExitBudget(t *testing.T) {
+	if stopBudget+FlushReserve != ShutdownTimeout || FlushReserve <= 0 {
+		t.Fatalf("Run's budget %s + FlushReserve %s, want ShutdownTimeout %s with a reserve above 0", stopBudget, FlushReserve, ShutdownTimeout)
+	}
+	for _, step := range []struct {
+		name  string
+		bound time.Duration
+	}{
+		// A callback that has spent its login finishes on its own, detached from its request, and the
+		// shutdown waits for it (ADR-0018 §9, #672).
+		{"a callback past its login (broker.CallbackTimeout)", broker.CallbackTimeout},
+		// A revocation finishes detached, each call with its own bound: a /revoke by a client refused at
+		// lookup makes three in a row, the client's lookup, the token's, then its revocation (#693).
+		{"three detached store calls (3 × broker.DetachedTimeout)", 3 * broker.DetachedTimeout},
+		// stdin closed, then SIGTERM, then SIGKILL, a grace apart; then the pipes a process outside its
+		// group holds are closed a grace later (Process.wait).
+		{"a stdio process's stop (3 × stdio.DefaultKillGrace)", 3 * stdio.DefaultKillGrace},
+	} {
+		if step.bound >= stopBudget {
+			t.Errorf("%s takes up to %s, not inside Run's shutdown budget %s", step.name, step.bound, stopBudget)
+		}
+	}
+}
+
+var internalListenLine = regexp.MustCompile(`"msg":"internal listener","listen":"([^"]+)"`)
+
+// Every step of a shutdown shares one deadline (#710): a request that finishes late, an internal
+// connection that never sends its headers and an upstream that never stops all end by it, and Run
+// returns within it, where each step once had a fresh ShutdownTimeout of its own. The upstream's
+// stop starts while the request is still finishing, once requests are ended, and the store closes
+// only after the listeners and the upstream are done, as a request finishing detached still uses it.
+func TestOneDeadlineEndsEveryStepOfAShutdown(t *testing.T) {
+	const budget, late = 1500 * time.Millisecond, 1000 * time.Millisecond
+	old := stopBudget
+	stopBudget = budget
+	t.Cleanup(func() { stopBudget = old })
+
+	var mu sync.Mutex
+	var steps []string
+	step := func(s string) { mu.Lock(); steps = append(steps, s); mu.Unlock() }
+	inRequest := make(chan struct{})
+	upstreamCtx := make(chan context.Context, 1)
+	s := &Servers{
+		Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			close(inRequest)
+			<-r.Context().Done() // ended at the shutdown's start
+			time.Sleep(late)     // then finishes detached, as a callback past its login does
+			step("request finished")
+		})},
+		Internal: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.NotFoundHandler()}, // longer than the test
+		Health:   health.New(discard),
+		closeUpstream: func(ctx context.Context) error { // an upstream that ignores the stop
+			step("upstream stopping")
+			upstreamCtx <- ctx
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond) // killing what is left takes a moment
+			step("upstream given up")
+			return ctx.Err()
+		},
+		closeStore: func() error { step("store closed"); return nil },
+	}
+	logs := newTLSLog()
+	p := startRun(t, s, logs)
+	go func() { _, _ = http.Post("http://"+p.addr+"/", "text/plain", nil) }() // ended by the shutdown
+	<-inRequest
+	internal := internalListenLine.FindStringSubmatch(logs.String())
+	if internal == nil {
+		t.Fatalf("no internal listener line:\n%s", logs.String())
+	}
+	stalled, err := net.Dial("tcp", internal[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stalled.Close() })
+	if _, err := stalled.Write([]byte("GET /metrics HTTP/1.1\r\nHost: x\r\n")); err != nil { // headers never finished
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	p.cancel()
+	select {
+	case err := <-p.done: // the internal listener's shutdown ran out of time: Run reports it
+		if err == nil || !strings.Contains(err.Error(), "internal shutdown") {
+			t.Errorf("Run = %v, want the internal listener's shutdown cut by the deadline", err)
+		}
+	case <-time.After(budget + 2*time.Second):
+		t.Fatal("Run did not return")
+	}
+	if took := time.Since(start); took > budget+700*time.Millisecond {
+		t.Errorf("Run returned %s after the stop, want within its budget %s", took, budget)
+	}
+	ctx := <-upstreamCtx
+	if d, ok := ctx.Deadline(); !ok || d.After(start.Add(budget+100*time.Millisecond)) {
+		t.Errorf("the upstream's stop has deadline %v (set %v), want the shutdown's, by %v", d, ok, start.Add(budget))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"upstream stopping", "request finished", "upstream given up", "store closed"}
+	if len(steps) != len(want) {
+		t.Fatalf("steps %q, want %q", steps, want)
+	}
+	for i := range want {
+		if steps[i] != want[i] {
+			t.Fatalf("steps %q, want %q", steps, want)
+		}
+	}
+}
+
+// A stop while the store opens ends the startup at once (#710): a PostgreSQL server that accepts
+// and never answers held it for the store's 30 s, signal or not.
+func TestAStopWhileTheStoreOpensEndsTheStartup(t *testing.T) {
+	_, port, _ := net.SplitHostPort(silentport.Addr(t)) // a PostgreSQL server that never answers
+	env := postgresEnv(t, "host=127.0.0.1 port="+port+" user=byward sslmode=disable", "http://u/mcp")
+	cfg, _, err := config.Load([]string{"--dev"}, env, os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(200*time.Millisecond, cancel)
+	start := time.Now()
+	s, err := New(ctx, cfg, discard)
+	if err == nil {
+		_ = s.closeStore()
+		t.Fatal("New succeeded against a server that never answers")
+	}
+	if !errors.Is(err, context.Canceled) { // what main tells apart from a configuration error
+		t.Errorf("New = %v, want an error that is context.Canceled", err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("New returned %s after the start, want soon after the stop at 200ms", took)
+	}
+}
+
+// A stop while the startup looks up the upstream's address cuts the lookup short (#710): it only
+// decides a warning, so the startup goes on at once, where it once waited out the lookup's 2 s.
+func TestAStopCutsTheStartupsUpstreamLookupShort(t *testing.T) {
+	old := lookupNetIP
+	t.Cleanup(func() { lookupNetIP = old })
+	looked := make(chan struct{})
+	lookupNetIP = func(ctx context.Context, _ string) ([]netip.Addr, error) {
+		close(looked)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	cfg := noAuthHopConfig(t, "http://upstream.example/mcp") // a credential in clear: the lookup runs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	if _, err := New(ctx, cfg, discard); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-looked:
+	default:
+		t.Fatal("the startup never looked the upstream up, so this test proves nothing")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("New returned %s after the start, want soon after the stop at 100ms", took)
+	}
+}
+
+// Kill with an HTTP upstream, which runs no process, does nothing: a second stop signal then ends the
+// proxy by its default action, never by a panic.
+func TestKillWithAnHTTPUpstreamDoesNothing(t *testing.T) {
+	(&Servers{}).Kill()
+}
+
+// A request that ignores its end holds the public listener's shutdown only until the deadline
+// (#710): Run returns by then, reporting the cut, and the exit stays inside its budget.
+func TestARequestThatIgnoresTheShutdownHoldsItOnlyUntilTheDeadline(t *testing.T) {
+	const budget = 800 * time.Millisecond
+	old := stopBudget
+	stopBudget = budget
+	t.Cleanup(func() { stopBudget = old })
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) }) // after Run has returned: cleanups run last first
+	inRequest := make(chan struct{})
+	s := &Servers{
+		Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			close(inRequest)
+			<-release // ignores its request's end
+		})},
+		Health: health.New(discard),
+	}
+	p := startRun(t, s, newTLSLog())
+	go func() { _, _ = http.Post("http://"+p.addr+"/", "text/plain", nil) }() // ended by the shutdown
+	<-inRequest
+	start := time.Now()
+	p.cancel()
+	select {
+	case err := <-p.done:
+		if err == nil || !strings.Contains(err.Error(), "shutdown") {
+			t.Errorf("Run = %v, want the public listener's shutdown cut by the deadline", err)
+		}
+	case <-time.After(budget + 3*time.Second):
+		t.Fatal("Run did not return by the deadline")
+	}
+	if took := time.Since(start); took > budget+500*time.Millisecond {
+		t.Errorf("Run returned %s after the stop, want within its budget %s", took, budget)
+	}
+}

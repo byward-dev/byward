@@ -53,7 +53,7 @@ func newAsserting(t *testing.T, extra ...string) asserting {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	s, err := New(cfg, logging.New(&logs, "text")) // the proxy's logger, with its key allowlist
+	s, err := New(context.Background(), cfg, logging.New(&logs, "text")) // the proxy's logger, with its key allowlist
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestAnHTTPUpstreamWithoutAnAssertionKeyRefusesToStart(t *testing.T) {
 	noKey := func(err error) bool {
 		return err != nil && strings.Contains(err.Error(), "BYWARD_ASSERTION_KEYS_DIR") && strings.Contains(err.Error(), "has no key files")
 	}
-	if _, err := New(cfg, slog.New(slog.DiscardHandler)); !noKey(err) {
+	if _, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler)); !noKey(err) {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := checkOffline(cfg); !noKey(err) {
@@ -308,7 +308,7 @@ func TestTheStartupLogWarnsAboutEmailsForTheIdPInUse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := &logsink.Buffer{}
-			s, err := New(tc.cfg(t), slog.New(slog.NewJSONHandler(logs, nil)))
+			s, err := New(context.Background(), tc.cfg(t), slog.New(slog.NewJSONHandler(logs, nil)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -339,7 +339,7 @@ func TestAStdioUpstreamStartsWithoutAssertionKeysAndServesNoJWKS(t *testing.T) {
 	if err != nil {
 		t.Skip("no sh")
 	}
-	s, err := New(stdioAuthConfig(t, sh), slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), stdioAuthConfig(t, sh), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,12 +358,12 @@ func TestAnUpstreamThatFailsToStartClosesTheStore(t *testing.T) {
 	var st openedStore
 	orig := wireStore
 	t.Cleanup(func() { wireStore = orig })
-	wireStore = func(cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
-		s, err := orig(cfg, log, rec)
+	wireStore = func(ctx context.Context, cfg *config.Config, log *slog.Logger, rec *audit.Log) (openedStore, error) {
+		s, err := orig(ctx, cfg, log, rec)
 		st = s
 		return s, err
 	}
-	if _, err := New(stdioAuthConfig(t, "byward-no-such-command"), slog.New(slog.DiscardHandler)); err == nil || !strings.HasPrefix(err.Error(), "stdio upstream (the command after --): ") {
+	if _, err := New(context.Background(), stdioAuthConfig(t, "byward-no-such-command"), slog.New(slog.DiscardHandler)); err == nil || !strings.HasPrefix(err.Error(), "stdio upstream (the command after --): ") {
 		t.Fatalf("New = %v, want the missing command", err)
 	}
 	if st == nil {
@@ -406,7 +406,7 @@ func TestAStdioUpstreamAdvertisesNoAssertionKeys(t *testing.T) {
 	if err != nil {
 		t.Skip("no sh")
 	}
-	s, err := New(stdioAuthConfig(t, sh), slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), stdioAuthConfig(t, sh), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

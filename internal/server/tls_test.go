@@ -215,7 +215,7 @@ func TestASignInAndMCPCallsWorkOverTheProxysTLS(t *testing.T) {
 				t.Fatal(err)
 			}
 			logs := newTLSLog()
-			s, err := New(cfg, logging.New(logs, "json"))
+			s, err := New(context.Background(), cfg, logging.New(logs, "json"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -311,10 +311,10 @@ func TestASignInAndMCPCallsWorkOverTheProxysTLS(t *testing.T) {
 	}
 }
 
-// started is New(cfg) that closes its store when the test ends.
+// started is New(context.Background(), cfg) that closes its store when the test ends.
 func started(t *testing.T, cfg *config.Config, log *slog.Logger) *Servers {
 	t.Helper()
-	s, err := New(cfg, log)
+	s, err := New(context.Background(), cfg, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +537,7 @@ func TestTLSFilesThatCannotBeServedFailStartupCheckAndDoctorAndDevRelaxesOnlyThe
 					settings = append(settings, "BYWARD_DEV=true")
 				}
 				cfg := mode.load(t, settings...)
-				s, startErr := New(cfg, discard)
+				s, startErr := New(context.Background(), cfg, discard)
 				if s != nil && s.closeStore != nil {
 					t.Cleanup(func() { _ = s.closeStore() })
 				}

@@ -4,12 +4,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,12 +47,41 @@ func reportConfigError(stderr io.Writer, err error) int {
 	return exitConfig
 }
 
+// running is the proxy once it has started, for a second stop signal to kill its upstream.
+var running atomic.Pointer[server.Servers]
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		<-signals
+		stop() // the first signal: shut down within server.ShutdownTimeout
+		// A second ends the process at once (#710): the upstream's processes are killed, as they would
+		// outlive it in their own process groups, then the signal takes its default action.
+		sig := <-signals
+		ending.Store(true) // main must not exit 0 first, once the kill lets Run return
+		if s := running.Load(); s != nil {
+			s.Kill()
+		}
+		signal.Reset(os.Interrupt, syscall.SIGTERM)
+		if s, ok := sig.(syscall.Signal); ok {
+			_ = syscall.Kill(os.Getpid(), s)
+		}
+		// A signal ignored when byward started (SIGINT under nohup or &) stays ignored after Reset.
+		time.Sleep(time.Second)
+		os.Exit(exitRuntime)
+	}()
 	code := run(ctx, os.Args[1:], os.Environ(), os.Stdout, os.Stderr)
+	if ending.Load() {
+		select {} // the signal goroutine ends the process
+	}
 	stop()
 	os.Exit(code)
 }
+
+// ending is set once a second stop signal is ending the process.
+var ending atomic.Bool
 
 func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
@@ -92,22 +123,36 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 		return reportConfigError(stderr, fmt.Errorf("OTEL_* tracing settings: %w", err))
 	}
 	defer func() {
-		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tracingFlushFor(ctx))
 		defer cancel()
 		_ = stopTracing(flushCtx)
 	}()
 	if tracingOn {
 		log.Info("tracing on", "reason", "OTEL_TRACES_EXPORTER is set")
 	}
-	srv, err := server.New(cfg, log)
+	srv, err := server.New(ctx, cfg, log)
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil { // stopped while it started, as asked: no configuration error
+		log.Info("stopped during startup", "reason", "signal")
+		return exitOK
+	}
 	if err != nil {
 		return reportConfigError(stderr, err)
 	}
+	running.Store(srv)
 	if err := server.Run(ctx, srv, log); err != nil {
 		log.Error("stopped", "error", err)
 		return exitRuntime
 	}
 	return exitOK
+}
+
+// tracingFlushFor bounds the tracing flush at the exit: after a stop, server.FlushReserve, the part
+// of server.ShutdownTimeout kept for it; after a failure, 5 s.
+func tracingFlushFor(ctx context.Context) time.Duration {
+	if ctx.Err() != nil {
+		return server.FlushReserve
+	}
+	return 5 * time.Second
 }
 
 type version struct {

@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/sqlite"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -44,7 +45,7 @@ func revokeEnv(t *testing.T) (cfg *config.Config, tokens map[string]string) {
 			tokens[id] = sealAccessFor(t, cfg, id, subject, created)
 		}
 	})
-	running, err := buildAuth(cfg, discard, Observability{})
+	running, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func revokeEnv(t *testing.T) (cfg *config.Config, tokens map[string]string) {
 // valid reports whether a fresh replica (the next deny-list sync) accepts the access token.
 func valid(t *testing.T, cfg *config.Config, tok string) bool {
 	t.Helper()
-	replica, err := buildAuth(cfg, discard, Observability{})
+	replica, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,9 +221,10 @@ func TestRevocationNeedsAuthentication(t *testing.T) {
 func TestAFailedRevocationIsNotAudited(t *testing.T) {
 	cfg, _ := revokeEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // the store still opens (on its own deadline); the revocation's write then fails
-	var logs bytes.Buffer
-	if _, err := RevokeAll(ctx, cfg, slog.New(slog.NewJSONHandler(&logs, nil))); err == nil {
+	defer cancel()
+	// The store opens; the revocation's write then fails.
+	logs := logsink.NewWatch(func(p []byte) bool { return bytes.Contains(p, []byte(`"msg":"store open"`)) }, cancel)
+	if _, err := RevokeAll(ctx, cfg, slog.New(slog.NewJSONHandler(logs, nil))); err == nil {
 		t.Fatal("RevokeAll with a cancelled context succeeded")
 	}
 	if strings.Contains(logs.String(), `"event":"grant_revoked"`) {

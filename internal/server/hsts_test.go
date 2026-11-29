@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/tls"
 	"io"
 	"net/http"
@@ -44,7 +45,7 @@ func TestEveryPublicAnswerCarriesHSTSWhenThePublicURLIsHTTPS(t *testing.T) {
 		{"--dev over http", "http://127.0.0.1:8080/mcp", []string{"BYWARD_DEV=true"}, false, "", nil},
 		{"--dev over http, a request claiming https", "http://127.0.0.1:8080/mcp", []string{"BYWARD_DEV=true"}, true, "https", nil},
 	} {
-		srv, err := New(loadConfig(t, mode.publicURL, mode.extra...), logging.New(io.Discard, "json"))
+		srv, err := New(context.Background(), loadConfig(t, mode.publicURL, mode.extra...), logging.New(io.Discard, "json"))
 		if err != nil {
 			t.Fatal(err)
 		}

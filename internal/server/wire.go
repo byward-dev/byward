@@ -48,7 +48,7 @@ type auth struct {
 
 // buildAuth wires the broker: sealing keys, Entra, static clients, the access gate and the SQLite
 // store. Errors name the file or setting at fault.
-func buildAuth(cfg *config.Config, log *slog.Logger, o Observability) (_ *auth, err error) {
+func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Observability) (_ *auth, err error) {
 	logPaths(cfg, log)
 	parts, err := loadAuthParts(cfg, idpHTTPClient)
 	if err != nil {
@@ -72,7 +72,7 @@ func buildAuth(cfg *config.Config, log *slog.Logger, o Observability) (_ *auth, 
 	for _, w := range ip.startWarningsAt(time.Now()) {
 		w.log(log)
 	}
-	st, err := wireStore(cfg, log, o.Audit)
+	st, err := wireStore(ctx, cfg, log, o.Audit)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func buildAuth(cfg *config.Config, log *slog.Logger, o Observability) (_ *auth, 
 		}
 	})
 	// The list refuses every token until its first sync, so sync before serving.
-	syncCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	syncCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := deny.Sync(syncCtx); err != nil {
 		return nil, fmt.Errorf("loading the revocation list: %w", err)

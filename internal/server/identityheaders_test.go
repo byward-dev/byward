@@ -161,7 +161,7 @@ func TestWithPlainIdentityHeadersOffAClientsCopiesAreStillRemoved(t *testing.T) 
 			up := fakeupstream.New()
 			t.Cleanup(up.Close)
 			cfg := loadNoAuthConfig(t, up.URL+"/mcp")
-			s, err := New(cfg, discard)
+			s, err := New(context.Background(), cfg, discard)
 			if err != nil {
 				t.Fatal(err)
 			}

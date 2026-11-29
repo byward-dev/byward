@@ -144,7 +144,7 @@ func newSimProxy(t *testing.T, p clientsim.Profile) (clientsim.Env, clientsim.Cr
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := buildAuth(cfg, discard, Observability{})
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}

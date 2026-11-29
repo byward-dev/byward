@@ -30,7 +30,7 @@ func TestCIMDClientsAreResolvedThroughTheGuardOnlyWhenOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := captureBroker(t, nil)
 			cfg := loadConfig(t, "https://m.example/mcp", tc.env...)
-			srv, err := New(cfg, logging.New(io.Discard, "json"))
+			srv, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +67,7 @@ func TestTheCIMDHostListsReachTheRegistry(t *testing.T) {
 	}
 	t.Cleanup(func() { newCIMDRegistry = origReg })
 	cfg := loadConfig(t, "https://m.example/mcp", "BYWARD_CIMD_ALLOWED_HOSTS=apps.example.com", "BYWARD_CIMD_TRUSTED_HOSTS=trusted.example")
-	srv, err := New(cfg, logging.New(io.Discard, "json"))
+	srv, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

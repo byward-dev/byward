@@ -29,9 +29,10 @@ var noAuthIdentity = stdio.Identity{Subject: "anonymous", Issuer: "urn:byward:no
 type upstream struct {
 	handler http.Handler
 	// drain ends the adapter's open subscriptions before the requests are cancelled; shutdown stops
-	// what the adapter runs. Both nil for an HTTP upstream.
+	// what the adapter runs, and kill ends it at once. All nil for an HTTP upstream.
 	drain    func()
 	shutdown func(context.Context) error
+	kill     func()
 }
 
 // newUpstream builds the HTTP relay, or the stdio bridge when a command is configured. A stdio
@@ -64,7 +65,7 @@ func newUpstream(cfg *config.Config, log *slog.Logger, o Observability, minter *
 		// token it gets is cached for the process to ask for.
 		h = down.middleware(h)
 	}
-	return &upstream{handler: h, drain: b.Drain, shutdown: m.Shutdown}, nil
+	return &upstream{handler: h, drain: b.Drain, shutdown: m.Shutdown, kill: m.Kill}, nil
 }
 
 // stdioConfig is the stdio upstream's settings from cfg, with each eviction audited.

@@ -155,7 +155,7 @@ func TestAnExpiredCertificateRefusesToServeButDoctorAndRevokeUserStillWork(t *te
 	if _, err := checkOffline(cfg); err == nil || err.Error() != want {
 		t.Fatalf("check: %v\nwant %q", err, want)
 	}
-	if _, err := New(cfg, discard); err == nil || err.Error() != want {
+	if _, err := New(context.Background(), cfg, discard); err == nil || err.Error() != want {
 		t.Fatalf("New: %v\nwant %q", err, want)
 	}
 	ip, err := newIdentityProvider(cfg, &http.Client{Transport: refuse{}}) // doctor's online checks reach no IdP (#585)
@@ -213,7 +213,7 @@ func TestAnUnusableCertificateFileRefusesToStartNamingTheSetting(t *testing.T) {
 			if _, err := checkOffline(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("check: %v, want %q", err, tc.want)
 			}
-			if _, err := New(cfg, discard); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := New(context.Background(), cfg, discard); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("New: %v, want %q", err, tc.want)
 			}
 		})

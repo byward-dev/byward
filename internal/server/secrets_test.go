@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -81,7 +82,7 @@ func TestSecretFilesOthersCanReadRefuseToStartOutsideDev(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := New(cfg, slog.New(slog.DiscardHandler))
+			s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 			switch {
 			case dev && err != nil:
 				t.Errorf("%s at 0644 with --dev: %v, want it relaxed", c.name, err)
@@ -114,7 +115,7 @@ func TestAWorldWritableAssertionKeyDirectoryRefusesToStartEvenWithDev(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if s != nil && s.closeStore != nil {
 		_ = s.closeStore()
 	}
@@ -150,7 +151,7 @@ func TestWorldReadableJWKSFileIsNotTreatedAsASecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("a 0644 JWKS file refused the start: %v", err)
 	}

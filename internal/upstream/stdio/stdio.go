@@ -32,7 +32,7 @@ var (
 	// ErrUserMismatch is returned when a key already has a process serving another user: an
 	// upstream process never serves more than one user (ADR-0003 §2).
 	ErrUserMismatch = errors.New("stdio: key is bound to another user")
-	// ErrClosed is returned by Get after Shutdown.
+	// ErrClosed is returned by Get after Shutdown or Kill.
 	ErrClosed = errors.New("stdio: manager is shut down")
 	// errNotFound is returned by leaseKey when the key has no live process.
 	errNotFound = errors.New("stdio: no process for key")
@@ -450,7 +450,9 @@ func (m *Manager) Len() int {
 	return len(m.live)
 }
 
-// Shutdown stops every process and waits for them, or for ctx. Get fails afterwards.
+// Shutdown stops every process and waits for them, or for ctx. Get fails afterwards. When ctx
+// ends first, every process group still there is killed (SIGKILL), so none outlives the proxy on a
+// host; their exits are not waited for.
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true
@@ -459,11 +461,15 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
+	giveUp := func() error {
+		kill(entries)
+		return ctx.Err()
+	}
 	for _, e := range entries {
 		select {
 		case <-e.ready:
 		case <-ctx.Done():
-			return ctx.Err()
+			return giveUp()
 		}
 		if e.p != nil {
 			e.p.retire(stopShutdown)
@@ -476,10 +482,45 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		select {
 		case <-e.p.Done():
 		case <-ctx.Done():
-			return ctx.Err()
+			return giveUp()
 		}
 	}
 	return nil
+}
+
+// Kill ends every process group at once (SIGKILL), without waiting for the exits: for a stop that
+// cannot wait, such as a second stop signal (#710). Get fails afterwards, and a spawn under way, which
+// may already have its process, is waited for, up to the spawn timeout, so it is killed too. It
+// closes the Manager and waits for each start as Shutdown does, without the stop's grace periods.
+func (m *Manager) Kill() {
+	m.mu.Lock()
+	m.closed = true
+	entries := make([]*entry, 0, len(m.live))
+	for e := range m.live {
+		entries = append(entries, e)
+	}
+	m.mu.Unlock()
+	spawned := time.After(m.cfg.SpawnTimeout)
+	for _, e := range entries {
+		select {
+		case <-e.ready:
+		case <-spawned:
+		}
+	}
+	kill(entries)
+}
+
+// kill kills the process group of every entry that has started.
+func kill(entries []*entry) {
+	for _, e := range entries {
+		select {
+		case <-e.ready:
+			if e.p != nil {
+				e.p.kill()
+			}
+		default: // still starting: there is no process to kill yet
+		}
+	}
 }
 
 // openTokenSocket opens the token socket of a process started for id in dir; it answers for the

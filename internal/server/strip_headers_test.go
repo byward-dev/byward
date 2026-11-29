@@ -25,7 +25,7 @@ func TestAListedHeaderNeverReachesTheUpstreamButTheProxysCredentialStillDoes(t *
 	t.Cleanup(up.Close)
 	cfg := loadNoAuthConfig(t, up.URL+"/mcp", "BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Api-Key", "BYWARD_UPSTREAM_CREDENTIAL_FILE="+credentialFile(t, 0o600),
 		"BYWARD_UPSTREAM_STRIP_HEADERS=x-argocd-base-url,authorization,x_api_key")
-	s, err := New(cfg, slog.New(slog.DiscardHandler))
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestTheStartupLogNamesARedundantStripEntry(t *testing.T) {
 				t.Fatal(err)
 			}
 			var logs bytes.Buffer
-			s, err := New(cfg, logging.New(&logs, "text"))
+			s, err := New(context.Background(), cfg, logging.New(&logs, "text"))
 			if err != nil {
 				t.Fatal(err)
 			}

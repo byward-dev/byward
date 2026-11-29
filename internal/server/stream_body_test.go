@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -50,7 +51,7 @@ func TestAStreamTheUpstreamStartsBeforeTheRequestBodyEndsReachesTheMCPClientWhol
 		_, _ = io.WriteString(c, "9\r\ndata: 2\n\n\r\n0\r\n\r\n")
 	}()
 	var logs bytes.Buffer
-	s, err := New(loadNoAuthConfig(t, "http://"+ln.Addr().String()+"/mcp"), logging.New(&logs, "json"))
+	s, err := New(context.Background(), loadNoAuthConfig(t, "http://"+ln.Addr().String()+"/mcp"), logging.New(&logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

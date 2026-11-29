@@ -82,7 +82,7 @@ func TestServerUsesTheSQLiteStoreInTheStateDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	a, err := buildAuth(cfg, discard, Observability{})
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestRestoredStoreIsReportedAtStartup(t *testing.T) {
 	}
 
 	var logs, auditLog bytes.Buffer
-	a, err := buildAuth(cfg, slog.New(slog.NewJSONHandler(&logs, nil)),
+	a, err := buildAuth(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)),
 		Observability{Audit: audit.New(slog.New(slog.NewJSONHandler(&auditLog, nil)), nil, time.Now)})
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestMissingCounterFileIsReportedAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	a, err := buildAuth(cfg, slog.New(slog.NewJSONHandler(&logs, nil)), Observability{})
+	a, err := buildAuth(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestUnusableStateDirectoryStopsStartupNamingTheSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildAuth(cfg, discard, Observability{}); err == nil || !strings.Contains(err.Error(), "BYWARD_STORE_DIR") {
+	if _, err := buildAuth(context.Background(), cfg, discard, Observability{}); err == nil || !strings.Contains(err.Error(), "BYWARD_STORE_DIR") {
 		t.Fatalf("err = %v, want one naming BYWARD_STORE_DIR", err)
 	}
 }
@@ -211,7 +211,7 @@ func TestRefreshGraceSettingReachesTheBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := captureBroker(t, nil)
-	a, err := buildAuth(cfg, discard, Observability{})
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestFailedStartupAfterTheStoreOpenedClosesIt(t *testing.T) {
 	orig := newBroker
 	newBroker = func(broker.Config) (*broker.Broker, error) { return nil, errors.New("broker refused") }
 	t.Cleanup(func() { newBroker = orig })
-	if _, err := buildAuth(cfg, discard, Observability{}); err == nil {
+	if _, err := buildAuth(context.Background(), cfg, discard, Observability{}); err == nil {
 		t.Fatal("buildAuth succeeded with a failing broker")
 	}
 	if _, err := os.Stat(filepath.Join(cfg.StoreDir, "byward.db")); err != nil {
@@ -243,7 +243,7 @@ func TestFailedStartupAfterTheStoreOpenedClosesIt(t *testing.T) {
 // stops answering, here because it was closed.
 func TestReadinessFailsWhenTheStoreIsUnavailable(t *testing.T) {
 	_, cfg := storeEnv(t)
-	a, err := buildAuth(cfg, discard, Observability{})
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestStartupLogsTheResolvedPaths(t *testing.T) {
 		cfg := tc.cfg
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
-			a, err := buildAuth(cfg, slog.New(slog.NewJSONHandler(&logs, nil)), Observability{})
+			a, err := buildAuth(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), Observability{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -312,7 +312,7 @@ func TestAStoreThatCannotBeOpenedPointsAtTheGuide(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfg.StoreDir, "byward.db"), []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	st, err := openStore(cfg, discard, nil)
+	st, err := openStore(context.Background(), cfg, discard, nil)
 	if err == nil {
 		_ = st.Close()
 		t.Fatal("a file that is not a database opened as the store")
@@ -330,7 +330,7 @@ func TestServerClosesTheStoreWhenRunReturns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, discard)
+	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -43,7 +43,7 @@ func Fields() []string { return propagator.Fields() }
 // Setup installs the tracer provider, the W3C trace-context propagator, and an error handler and a
 // logger that send OpenTelemetry's errors (a failed export, an exporter setting it rejects, an SDK
 // setting it rejects) to log, when getenv("OTEL_TRACES_EXPORTER") is set, and returns a
-// shutdown that flushes spans. Otherwise it changes nothing: the global provider and propagator stay
+// shutdown that flushes spans within its context, then ends any export still under way. Otherwise it changes nothing: the global provider and propagator stay
 // no-ops, and an inbound `traceparent` reaches the upstream unchanged. Baggage is never propagated
 // (it can carry user data).
 func Setup(ctx context.Context, getenv func(string) string, version string, log *slog.Logger) (enabled bool, shutdown func(context.Context) error, err error) {
@@ -63,15 +63,16 @@ func Setup(ctx context.Context, getenv func(string) string, version string, log 
 	if exp == nil || autoexport.IsNoneSpanExporter(exp) {
 		return false, noop, nil
 	}
+	ending := newEndingExporter(exp)
 	otel.SetErrorHandler(settingErrors(log))
-	tp, err := provider(exp, version)
+	tp, err := provider(ending, version)
 	otel.SetErrorHandler(handler)
 	if err != nil {
 		return false, noop, err
 	}
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagator)
-	return true, tp.Shutdown, nil
+	return true, flushThenEnd(tp, ending), nil
 }
 
 // NewExporter is the trace exporter Setup installs, built as startup builds it, for Setup and for

@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -131,3 +131,24 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   the 25 s grace (`server.ShutdownTimeout`), which `http.Server.Shutdown` spends waiting for handlers still
   running, so the store is still open when the callback ends. A test pins the order. A browser that went
   away gets nothing and no grant: the callback checks for it after the IdP's answer and before the grant.
+
+## Amendment 2026-11-28 (one budget for the whole exit, #710)
+
+- **§9 failure handling:** the 25 s (`server.ShutdownTimeout`) bounds the whole exit, from the stop signal
+  to the process's exit, with one deadline for every step. Before, each step had a fresh 25 s of its own,
+  one after another: the public listener, then the internal one, then the stdio processes, then a 5 s
+  tracing flush. A runtime's grace period could not be set from the number.
+  - `server.Run` gets 23 s, and the tracing flush the 2 s left (`server.FlushReserve`). A fixed budget,
+    with no setting: the runtime's grace is what an operator sets (30 s, `docs/how-to/deploy.md`).
+  - Once the requests are ended, the stdio processes stop while the public listener closes, as no request
+    needs them any more; their stop (10 s) no longer adds to the listeners' wait. The store still closes
+    last, once both listeners and the processes are done, so a callback or revocation finishing detached
+    has it. `broker.CallbackTimeout` (20 s) and three `broker.DetachedTimeout` (15 s) stay below Run's 23 s;
+    tests pin each bound and the order.
+  - At the deadline, every stdio process group still there is killed (SIGKILL), so none outlives byward on
+    a host.
+- **A second signal** ends the process at once, by its default action: after the first, byward stops
+  handling SIGINT and SIGTERM.
+- **Startup honours the signal.** The store's open (bounded at 30 s), the first revocation-list sync
+  (10 s) and the upstream address lookup (2 s) run under the signal's context. A signal during them ends
+  the startup with exit 0 and the log line `stopped during startup`, not a configuration error (exit 2).

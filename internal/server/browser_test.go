@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -111,7 +112,7 @@ func TestAnAllowBeforeTheDelayIsShownThePageAgainAndAcceptedWhenSentAgain(t *tes
 	const public = "https://mcp.example.com"
 	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/entra"}}
 	useFakeEntra(t, fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app)), app)
-	srv, err := New(loadConfig(t, public+"/mcp"), discard)
+	srv, err := New(context.Background(), loadConfig(t, public+"/mcp"), discard)
 	if err != nil {
 		t.Fatal(err)
 	}

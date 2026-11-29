@@ -38,7 +38,7 @@ func newStdioOBOEnv(t *testing.T, scopes string, opts ...fakeidp.Option) *oboEnv
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, logging.New(e.logs, "json"))
+	s, err := New(context.Background(), cfg, logging.New(e.logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}

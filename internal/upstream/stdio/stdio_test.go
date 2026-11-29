@@ -1022,13 +1022,117 @@ func TestPipesHeldByAProcessOutsideTheGroupAreClosedAfterTheGrace(t *testing.T) 
 	}
 }
 
-func TestShutdownGivesUpWhenItsContextEnds(t *testing.T) {
+// A process that ignores the stop is killed when Shutdown's context ends, its group too, so none
+// outlives the proxy on a host (#710). The harness's clock never fires the stop's own SIGTERM and
+// SIGKILL, so only Shutdown's kill can end it.
+func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
-	h.get(t, "s1", alice)
+	p := h.get(t, "s1", alice)
+	child, err := strconv.Atoi(call(t, p, "child"))
+	if err != nil {
+		t.Fatalf("fake did not start a grandchild: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := h.m.Shutdown(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Shutdown = %v, want context.Canceled while a process ignores the stop", err)
+	}
+	waitDone(t, p)
+	deadline := time.Now().Add(guard)
+	for syscall.Kill(child, 0) == nil { // reaped by its group's kill, or by init
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild %d still runs after Shutdown gave up", child)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Kill ends every process at once, one that ignores the stop included, without waiting for a
+// stop's grace periods (#710: a second stop signal).
+func TestKillEndsEveryProcessAtOnce(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
+	a, b := h.get(t, "a", alice), h.get(t, "b", bob)
+	h.m.Kill()
+	waitDone(t, a)
+	waitDone(t, b)
+}
+
+// Shutdown gives up at its context's end even while a spawn is still under way: it does not wait for
+// a process that has none yet, so the shutdown keeps its deadline (#710).
+func TestShutdownKeepsItsDeadlineWhileASpawnIsUnderWay(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
+	inStart, release := make(chan struct{}), make(chan struct{})
+	h.m.start = func(c *exec.Cmd) error {
+		close(inStart)
+		<-release // the spawn is held until the test ends
+		return c.Start()
+	}
+	t.Cleanup(func() { close(release) })
+	go func() { _, _, _ = h.m.Get(context.Background(), "s1", alice) }()
+	<-inStart
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- h.m.Shutdown(ctx) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Shutdown = %v, want its deadline", err)
+		}
+	case <-time.After(guard):
+		t.Fatal("Shutdown waited for a spawn past its deadline")
+	}
+}
+
+// A process whose spawn is still under way when Kill runs, its exec already started, is killed too,
+// and no Get starts another after it: none outlives the proxy (#710).
+func TestKillEndsAProcessStillSpawningAndRefusesNewOnes(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
+	started, release := make(chan int, 1), make(chan struct{})
+	h.m.start = func(c *exec.Cmd) error {
+		err := c.Start()
+		if err == nil {
+			started <- c.Process.Pid
+		}
+		<-release // the spawn is not done yet when Kill runs
+		return err
+	}
+	got := make(chan *Process, 1)
+	go func() {
+		p, _, err := h.m.Get(context.Background(), "s1", alice)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- p
+	}()
+	var pid int
+	select {
+	case pid = <-started:
+	case <-time.After(guard):
+		t.Fatal("the spawn never started its process")
+	}
+	killed := make(chan struct{})
+	go func() { h.m.Kill(); close(killed) }()
+	time.Sleep(50 * time.Millisecond) // Kill is waiting for the spawn
+	select {
+	case <-killed:
+		t.Fatal("Kill returned while a spawn was under way, so this test proves nothing")
+	default:
+	}
+	close(release)
+	select {
+	case <-killed:
+	case <-time.After(guard):
+		t.Fatal("Kill did not return after the spawn finished")
+	}
+	if p := <-got; p != nil {
+		waitDone(t, p)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		t.Fatalf("process %d, spawning when Kill ran, still runs", pid)
+	}
+	if _, _, err := h.m.Get(context.Background(), "s2", bob); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Get after Kill = %v, want ErrClosed", err)
 	}
 }
 

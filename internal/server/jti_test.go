@@ -59,7 +59,7 @@ func replayIsRefusedAcrossReplicas(t *testing.T, env []string) {
 		orig := newBroker
 		newBroker = func(c broker.Config) (*broker.Broker, error) { got = c; return orig(c) }
 		defer func() { newBroker = orig }()
-		s, err := New(cfg, logging.New(io.Discard, "json"))
+		s, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
 		if err != nil {
 			t.Fatal(err)
 		}
