@@ -5,10 +5,10 @@ Step by step: an Auth0 application for byward, roles in the ID token for the
 every setting is in the [settings reference](../reference/settings.md). The steps to run the proxy
 itself are in [run byward](run-byward.md).
 
-> Verified on 2026-11-28 with a build of `main` at 394659d (after v0.4.1) and an Auth0 Free plan
+> Verified on 2026-12-02 with byward v0.5.0-rc.1 and an Auth0 Free plan
 > tenant: sign-in, the email domain gate (allowed and refused), refresh, revoke, a client secret, and
 > the role gate through `BYWARD_OIDC_ROLES_CLAIM` (a user with the role admitted, one without refused,
-> and the role still there after a refresh). `private_key_jwt` was not tested. Use the image `ghcr.io/byward-dev/byward:v0.4.1` or a later release.
+> and the role still there after a refresh). `private_key_jwt` was not tested. Use the image `ghcr.io/byward-dev/byward:v0.5.0` or a later release.
 
 ## 1. The application
 

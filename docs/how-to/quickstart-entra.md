@@ -21,7 +21,7 @@ Background: [ADR-0012](../adr/0012-entra-specifics.md) (Entra), [ADR-0008](../ad
 - a public HTTPS host for the proxy, called `mcp.example.com` below; the MCP endpoint is
   `https://mcp.example.com/mcp`. TLS can end at a reverse proxy, a load balancer or a tunnel in
   front of byward, or at byward itself with your certificate ([TLS](tls.md), since v0.3.0);
-- the container image `ghcr.io/byward-dev/byward:v0.4.1` or a later release, or the `byward`
+- the container image `ghcr.io/byward-dev/byward:v0.5.0` or a later release, or the `byward`
   binary of that release;
 - the Azure CLI (`az`), signed in to your tenant (`az login --tenant <tenant-id>`) as a user who may
   create app registrations. Granting admin consent (optional, step 1.5) needs an administrator. In a
@@ -221,7 +221,7 @@ docker run --rm --network byward -p 8080:8080 --user "$(id -u):$(id -g)" \
   -e BYWARD_ENTRA_CLIENT_ID="$APP_ID" \
   -e BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra-client-secret \
   -e BYWARD_LISTEN=0.0.0.0:8080 \
-  ghcr.io/byward-dev/byward:v0.4.1
+  ghcr.io/byward-dev/byward:v0.5.0
 ```
 
 On a Linux host without `--user`, uid 65532 cannot read the files from steps 1.4 and 2, and startup stops with
@@ -255,7 +255,9 @@ Then sign in: run `/mcp` inside Claude Code, or `claude mcp login my-mcp` from a
 shows the proxy's consent page, then Entra's sign-in. With the reference server behind the proxy,
 ask Claude Code to call its `echo` tool to see a request go all the way through. Claude Code
 signing in through byward against Entra was last verified on 2026-11-28 (Claude Code 2.1.311,
-`main` at 394659d); this guide's own steps were last run end to end on 2026-11-06.
+`main` at 394659d). Entra itself (two tenant users, refresh, revoke, the On-Behalf-Of Graph token and an
+app-only caller) was last verified on 2026-12-02 with v0.5.0-rc.1. This guide's own steps were last run
+end to end on 2026-11-06.
 
 Claude Code registers the `refresh_token` grant, so it receives a refresh token and the consent page
 says "up to 30 days". It renews its access token before the hour is up, without opening the browser (checked

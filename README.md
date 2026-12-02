@@ -10,8 +10,8 @@ HTTP or stdio, behind OAuth 2.1 and your identity provider: Microsoft Entra ID f
 Keycloak, Google, Auth0, or any OpenID Connect provider. One Go binary, configured by environment
 variables.
 
-> **Latest release: [v0.4.1](https://github.com/byward-dev/byward/releases/tag/v0.4.1).**
-> These docs follow `main`; the docs for a release are at its tag ([v0.4.1](https://github.com/byward-dev/byward/tree/v0.4.1/docs)).
+> **Latest release: [v0.5.0](https://github.com/byward-dev/byward/releases/tag/v0.5.0).**
+> These docs follow `main`; the docs for a release are at its tag ([v0.5.0](https://github.com/byward-dev/byward/tree/v0.5.0/docs)).
 > Pre-1.0, with no independent security audit yet: read the [security posture](docs/security-posture.md).
 
 ## How it works
@@ -80,7 +80,7 @@ docker run --rm -p 8080:8080 --user "$(id -u):$(id -g)" \
   -e BYWARD_ENTRA_CLIENT_ID="$APP_ID" \
   -e BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra-client-secret \
   -e BYWARD_LISTEN=0.0.0.0:8080 \
-  ghcr.io/byward-dev/byward:v0.4.1
+  ghcr.io/byward-dev/byward:v0.5.0
 ```
 
 `upstream` is your MCP server's address as the container sees it (the quickstart runs both on one

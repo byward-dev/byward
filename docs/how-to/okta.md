@@ -5,11 +5,11 @@ Step by step: an Okta app and authorization server for byward, groups for the
 [oidc.md](oidc.md).
 The data directory, the keys and starting the proxy are in [run byward](run-byward.md).
 
-> Verified on 2026-11-28 with a build of `main` at 394659d (after v0.4.1) and an Okta Integrator Free
+> Verified on 2026-12-02 with byward v0.5.0-rc.1 and an Okta Integrator Free
 > Plan org: sign-in, the group gate (allowed and refused), refresh, revoke, and `private_key_jwt` with an
 > EC key and with an RSA key and `BYWARD_OIDC_CLIENT_KEY_ALG=RS256` (section 5). The client secret
 > was last verified on 2026-11-13 with the byward v0.2.0-rc.1 code.
-> Use the image `ghcr.io/byward-dev/byward:v0.4.1` or a later release.
+> Use the image `ghcr.io/byward-dev/byward:v0.5.0` or a later release.
 
 ## 1. The app
 

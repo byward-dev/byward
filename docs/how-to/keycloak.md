@@ -5,10 +5,10 @@ Step by step: a Keycloak realm and client for byward, roles and groups for the
 [oidc.md](oidc.md).
 The data directory, the keys and starting the proxy are in [run byward](run-byward.md).
 
-> Verified on 2026-11-28 with Keycloak 26.8.2 and a build of `main` at 394659d (after v0.4.1) in the
-> v0.4.1 image, over https with a private CA and without `--dev`: sign-in, the role and group gates,
+> Verified on 2026-12-02 with Keycloak 26.8.2 and the byward v0.5.0-rc.1 image, over https with a
+> private CA and without `--dev`: sign-in, the role and group gates,
 > refresh, revoke, and both a client secret and `private_key_jwt` (an RSA key with
-> `BYWARD_OIDC_CLIENT_KEY_ALG=RS256`). Use the image `ghcr.io/byward-dev/byward:v0.4.1` or a later
+> `BYWARD_OIDC_CLIENT_KEY_ALG=RS256`). Use the image `ghcr.io/byward-dev/byward:v0.5.0` or a later
 > release. The local trial below was run on
 > 2026-11-14 with Keycloak 26.8.2 `start-dev`, both with the v0.2.0-rc.1 release binary
 > (darwin/arm64) and with a build of `main`.
