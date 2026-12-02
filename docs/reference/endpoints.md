@@ -2,7 +2,9 @@
 
 Every route byward serves, read from the code. `TestTheEndpointsReferenceListsEveryRoute`
 (`internal/server`) compares the table below with the routes the server registers, so a route that
-is added or removed fails the test until this page changes.
+is added or removed fails the test until this page changes. The Listener and Methods columns are
+generated too: the test asks both listeners for each route, and reads its methods from the `Allow`
+of the `405` a method it does not take gets.
 
 - **Two listeners:** the public one (`BYWARD_LISTEN`, the address users and MCP clients reach) and
   the internal one (`BYWARD_INTERNAL_LISTEN`, default `127.0.0.1:9090`, empty to turn it off), for
@@ -37,4 +39,4 @@ is added or removed fails the test until this page changes.
 | `/register` | public | POST, OPTIONS | Dynamic Client Registration | RFC 7591. Only with `BYWARD_DCR` (on by default). Body up to 64 KiB; CORS. Rate-limited. [ADR-0008](../adr/0008-client-registration.md); [DCR](../how-to/dcr.md) |
 | `/revoke` | public | POST, OPTIONS | Token revocation: ends the grant behind a refresh or access token | RFC 7009. Client authentication as the client registered. Body up to 64 KiB; CORS. Rate-limited. [ADR-0006](../adr/0006-token-model.md) |
 | `/token` | public | POST, OPTIONS | Issues access and refresh tokens: an authorization code, or a refresh token, for tokens | OAuth 2.1 token endpoint. Client authentication as the client registered. Body up to 64 KiB; CORS. Rate-limited. [ADR-0006](../adr/0006-token-model.md) |
-| `{path}` | public | GET, POST, DELETE; OPTIONS as a CORS preflight from an allowed origin (`BYWARD_ALLOWED_ORIGINS`) | The MCP endpoint: each request is relayed to the upstream, HTTP or stdio, without the client's token | Needs a byward access token (`Authorization: Bearer`), else 401 with the challenge (RFC 9728 §5.1). Origin check, a body cap and in-flight caps; never rate-limited. [ADR-0003](../adr/0003-upstream-kinds.md), [ADR-0004](../adr/0004-spec-revisions-pass-through.md) |
+| `{path}` | public | GET, POST, DELETE | The MCP endpoint: each request is relayed to the upstream, HTTP or stdio, without the client's token | Needs a byward access token (`Authorization: Bearer`), else 401 with the challenge (RFC 9728 §5.1). OPTIONS only as a CORS preflight from an allowed origin (`BYWARD_ALLOWED_ORIGINS`). Origin check, a body cap and in-flight caps; never rate-limited. [ADR-0003](../adr/0003-upstream-kinds.md), [ADR-0004](../adr/0004-spec-revisions-pass-through.md) |

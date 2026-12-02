@@ -145,49 +145,95 @@ func routePath(route string) string {
 	return route
 }
 
-// servedOn names the listeners that serve route, asked over HTTP: a server built from a config that
-// turns every route on (authentication, an HTTP upstream, DCR and the internal listener), and a
-// request for the route on each listener. A route is served unless its listener's mux answers it
-// with its own 404 page.
-func servedOn(t *testing.T, s *Servers, route string) string {
+// listener is one of the two servers New builds, with the Host a probe sends it.
+type listener struct {
+	name, host string
+	h          http.Handler
+}
+
+// probe sends route's path to l with method, and returns the answer.
+func probe(t *testing.T, l listener, method, route string) *httptest.ResponseRecorder {
 	t.Helper()
-	// The request uses the route's own method (getBody sends only GET). The mux's own answers, its
-	// 404 page for a path it has no route for, or its 405 when the path is held only for another
-	// method on this listener, mean not served here; handlers write their own 405 in lower case.
+	// The probe keeps its own request code: getBody sends only GET.
 	path := strings.NewReplacer("{path}", "/mcp", "{idp}", "entra").Replace(routePath(route))
+	r := httptest.NewRequest(method, path, nil)
+	r.Host = l.host
+	w := httptest.NewRecorder()
+	l.h.ServeHTTP(w, r)
+	if w.Code == http.StatusMisdirectedRequest {
+		t.Fatalf("%s %s on the %s listener: the listener refused the probe's Host (421), so the probe cannot tell how it is served", method, route, l.name)
+	}
+	return w
+}
+
+// servedOn is the listeners that serve route, asked over HTTP: a server built from a config that
+// turns every route on (authentication, an HTTP upstream, DCR and the internal listener), and a
+// request for the route, with its own method, on each listener. The mux's own answers, its 404 page
+// for a path it has no route for, or its 405 when the path is held only for another method on this
+// listener, mean not served there; handlers write their own 405 in lower case.
+func servedOn(t *testing.T, s *Servers, route string) []listener {
+	t.Helper()
 	method := http.MethodGet
 	if m, _, ok := strings.Cut(route, " "); ok {
 		method = m
 	}
-	served := func(h http.Handler, host string) bool {
-		r := httptest.NewRequest(method, path, nil)
-		r.Host = host
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code == http.StatusMisdirectedRequest {
-			t.Fatalf("%s on %s: the listener refused the probe's Host (421), so the probe cannot tell where it is served", route, host)
-		}
+	var on []listener
+	for _, l := range []listener{{"public", "mcp.example.com", s.Public.Handler}, {"internal", "127.0.0.1:9090", s.Internal.Handler}} {
+		w := probe(t, l, method, route)
 		muxAnswer := (w.Code == http.StatusNotFound && w.Body.String() == "404 page not found\n") ||
 			(w.Code == http.StatusMethodNotAllowed && w.Body.String() == "Method Not Allowed\n")
-		return !muxAnswer
+		if !muxAnswer {
+			on = append(on, l)
+		}
 	}
-	public, internal := served(s.Public.Handler, "mcp.example.com"), served(s.Internal.Handler, "127.0.0.1:9090")
-	switch {
-	case public && internal:
-		return "public and internal"
-	case public:
-		return "public"
-	case internal:
-		return "internal"
+	if len(on) == 0 {
+		t.Errorf("%s is registered but served on no listener under the test config: turn on the setting it needs in the test's config", route)
 	}
-	t.Errorf("%s is registered but served on no listener under the test config: turn on the setting it needs in servedOn's config", route)
-	return reftable.Todo
+	return on
+}
+
+// listenerCell is the Listener cell for the listeners a route is served on.
+func listenerCell(on []listener) string {
+	names := make([]string, 0, len(on))
+	for _, l := range on {
+		names = append(names, l.name)
+	}
+	if len(names) == 0 {
+		return reftable.Todo
+	}
+	return strings.Join(names, " and ")
+}
+
+// methodsOf is the methods route takes, as each listener serving it says: a method no route takes
+// (TRACE) gets 405 with Allow, before authentication, from the handler (the broker's
+// methodNotAllowed, the MCP endpoint's mcpMethods) or from the mux for a method pattern. A route
+// that answers otherwise, or whose listeners disagree, fails the test.
+func methodsOf(t *testing.T, route string, on []listener) string {
+	t.Helper()
+	allow := ""
+	for _, l := range on {
+		w := probe(t, l, http.MethodTrace, route)
+		got := w.Header().Get("Allow")
+		if w.Code != http.StatusMethodNotAllowed || got == "" {
+			t.Errorf("%s on the %s listener: TRACE got %d with Allow %q, want 405 with the methods it takes in Allow", route, l.name, w.Code, got)
+			return reftable.Todo
+		}
+		if allow != "" && got != allow {
+			t.Errorf("%s: the listeners disagree on its methods, Allow %q and %q", route, allow, got)
+			return reftable.Todo
+		}
+		allow = got
+	}
+	if allow == "" {
+		return reftable.Todo
+	}
+	return allow
 }
 
 // The endpoints reference lists every route byward registers, one row each, in the same order, with
-// the listeners that serve it; the other cells are written by hand (OSPS SA-02.01, #733). A new
-// route fails here until it has a row, and a route moved to, or also served on, the other listener
-// changes the page.
+// the listeners that serve it and the methods it takes; the other cells are written by hand (OSPS
+// SA-02.01, #733, #738). A new route fails here until it has a row, and a route moved to, or also
+// served on, the other listener, or one that takes another method, changes the page.
 func TestTheEndpointsReferenceListsEveryRoute(t *testing.T) {
 	routes := registeredRoutes(t)
 	if len(routes) < 15 {
@@ -200,9 +246,10 @@ func TestTheEndpointsReferenceListsEveryRoute(t *testing.T) {
 	t.Cleanup(func() { _ = s.closeStore() })
 	table := reftable.Table{Path: "../../docs/reference/endpoints.md", Heading: "## Routes", Package: "./internal/server/"}
 	table.Sync(t, routes, func(route string, old []string) []string {
-		row := []string{"`" + route + "`", servedOn(t, s, route), reftable.Todo, reftable.Todo, reftable.Todo}
+		on := servedOn(t, s, route)
+		row := []string{"`" + route + "`", listenerCell(on), methodsOf(t, route, on), reftable.Todo, reftable.Todo}
 		if len(old) == len(row) {
-			copy(row[2:], old[2:])
+			copy(row[3:], old[3:])
 		}
 		return row
 	})
