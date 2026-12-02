@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -40,6 +41,33 @@ var walkOnlyForms = []struct{ name, value string }{
 	{"password cut across JSON, text before the scheme", `["dsn=postgres://app:` + "LK7CANARY" + `","x@db"]`},
 	{"password cut across JSON, a percent-encoded @", `["postgres://app:` + "LK7CANARY" + `","x%40db"]`},
 	{"password cut across JSON, a password trimmed away", `["postgres://app:\"","` + "LK7CANARY" + `@db"]`},
+}
+
+// walkInvisibleForms are values holding a default-ignorable rune that strconv.IsPrint accepts, which a
+// terminal shows as nothing (#739): a surface must show such a value escaped, refuse it or keep it
+// out, never show it raw, where "ad\u034fmin" reads as "admin".
+var walkInvisibleForms = []struct {
+	name, value string
+	r           rune
+}{
+	{"U+034F combining grapheme joiner", "ad\u034fmin", 0x034f},
+	{"U+FE0F variation selector-16", "admin\ufe0f", 0xfe0f},
+	{"U+3164 Hangul filler", "\u3164admin", 0x3164},
+}
+
+// invisibleOutcome is what a surface did with a value holding r: shown raw (r is in its output),
+// escaped (its \u escape is), refused (exit 2, neither), or kept out (accepted, and printed without
+// it).
+func invisibleOutcome(code int, out string, r rune) string {
+	switch {
+	case strings.ContainsRune(out, r):
+		return "shown raw"
+	case strings.Contains(out, fmt.Sprintf(`\u%04x`, r)):
+		return "escaped"
+	case code == exitConfig:
+		return "refused"
+	}
+	return "kept out"
 }
 
 // walkSurface is one place byward prints a value it was given: run gives it v and returns the exit
@@ -200,6 +228,14 @@ func TestEveryPrintingSurfaceDecidesEveryKindAsPinned(t *testing.T) {
 			line := s.name + " | " + form.name + " | " + walkOutcome(code, out) + "\n"
 			all.WriteString(line)
 			if walkOutcome(code, out) == "shown" {
+				shown.WriteString(line)
+			}
+		}
+		for _, form := range walkInvisibleForms {
+			code, out := s.run(form.value)
+			line := s.name + " | " + form.name + " | " + invisibleOutcome(code, out, form.r) + "\n"
+			all.WriteString(line)
+			if invisibleOutcome(code, out, form.r) == "shown raw" {
 				shown.WriteString(line)
 			}
 		}

@@ -26,6 +26,10 @@ func TestAFormatCharacterIsLoggedEscapedAndTheValueIsKept(t *testing.T) {
 		{"\ufeffbob", `\ufeff`},               // BYTE ORDER MARK
 		{"jo\u00adhn", `\u00ad`},              // SOFT HYPHEN
 		{"a\u009bb", `\u009b`},                // CONTROL SEQUENCE INTRODUCER: a C1 control, not Cf
+		{"a\u034fb", `\u034f`},                // COMBINING GRAPHEME JOINER: default-ignorable, printable to IsPrint (#739)
+		{"ok\ufe0f", `\ufe0f`},                // VARIATION SELECTOR-16
+		{"\u3164bob", `\u3164`},               // HANGUL FILLER
+		{"a b\u034f", `\u034f`},               // one slog's text handler quotes for its space
 		{"j\u00f6hn@ex\u00e4mple.com", ""},
 		{"Jos\u00e9", ""},
 	} {
@@ -43,7 +47,7 @@ func TestAFormatCharacterIsLoggedEscapedAndTheValueIsKept(t *testing.T) {
 					var buf bytes.Buffer
 					at.log(New(&buf, format), row.value)
 					line := buf.String()
-					if i := strings.IndexFunc(line, func(r rune) bool { return r != '\n' && !strconv.IsPrint(r) }); i >= 0 {
+					if i := strings.IndexFunc(line, func(r rune) bool { return r != '\n' && (!strconv.IsPrint(r) || inIgnorableShownByIsPrint(r)) }); i >= 0 {
 						t.Fatalf("raw %q in %q", []rune(line[i:])[0], line)
 					}
 					shown := at.key != ""
@@ -56,8 +60,9 @@ func TestAFormatCharacterIsLoggedEscapedAndTheValueIsKept(t *testing.T) {
 					if row.escape != "" && shown && !strings.Contains(line, row.escape) {
 						t.Errorf("no visible %s in %q", row.escape, line)
 					}
-					if row.escape != "" && shown && format == "text" && !strings.Contains(line, strconv.Quote(row.value)) {
-						t.Errorf("text line %q does not hold %s quoted", line, strconv.Quote(row.value))
+					raw, _ := strconv.Unquote(`"` + row.escape + `"`)
+					if quoted := `"` + strings.ReplaceAll(row.value, raw, row.escape) + `"`; row.escape != "" && shown && format == "text" && !strings.Contains(line, quoted) {
+						t.Errorf("text line %q does not hold %s", line, quoted)
 					}
 					if format != "json" || !shown {
 						return

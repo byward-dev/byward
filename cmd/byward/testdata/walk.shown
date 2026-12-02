@@ -27,6 +27,9 @@ startup log, a free-text setting | password cut across JSON, a password trimmed 
 init entra --public-url, in its path | password key after an escaped backslash in a JSON line | shown
 init entra --public-url, in its path | DSN with JSON-escaped slashes, outside JSON | shown
 init entra --upstream-url, in its query | DSN with JSON-escaped slashes, outside JSON | shown
+init entra --upstream-url, in its query | U+034F combining grapheme joiner | shown raw
+init entra --upstream-url, in its query | U+FE0F variation selector-16 | shown raw
+init entra --upstream-url, in its query | U+3164 Hangul filler | shown raw
 revoke-user under oidc, the user key | DSN with JSON-escaped slashes, outside JSON | shown
 revoke-user under oidc, the user key | JSON line naming an origin, then an email | shown
 revoke-user under oidc, the user key | password cut across JSON before the : | shown
