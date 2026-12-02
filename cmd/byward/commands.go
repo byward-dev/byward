@@ -136,7 +136,7 @@ func revokeUser(ctx context.Context, args, environ []string, stdout, stderr io.W
 		_, _ = fmt.Fprintln(stdout, "if you pasted a token, it revoked nothing: no user has that key")
 		return exitOK
 	}
-	_, _ = fmt.Fprintf(stdout, "revoked user %s in %s: their grants are gone and their tokens stop working within seconds\n", user, where)
+	_, _ = fmt.Fprintf(stdout, "revoked user %s in %s: their grants are gone and their tokens stop working within seconds\n", logging.AsGiven(user), where)
 	return exitOK
 }
 

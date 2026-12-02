@@ -817,31 +817,42 @@ func blankOTELEnv(t *testing.T) {
 // revoke-user prints a user key that looks like a credential (logging.LooksSecret) only by its length
 // in characters, under any subject claim, and says a pasted token revoked nothing (#594). Such a key
 // is still revoked: a sub such as eyJohn.Smith, or a name such as "Ann Basic Lee", is a real user's.
-// Any other key is printed as given.
+// Any other key is printed as given, quoted when it holds a character that is not printable, such as
+// a bidi override, so a terminal cannot show it reordered or hide a character in it (#654).
 func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 	const hint = "if you pasted a token, it revoked nothing: no user has that key\n"
 	for _, tc := range []struct {
 		claim, key string
 		hidden     string // the key as the line names it; "" when it is shown in full
+		quoted     string // the key as the line shows it, when that is not the key as given
 	}{
-		{"sub", "eyJohn.Smith", "(12 characters, not shown)"},
-		{"sub", "eyJohn.Smith ", "(12 characters, not shown)"}, // judged trimmed: untrimmed, it no longer looks like one
-		{"sub", "eyJhbGciOiJSUzI1NiJ9." + canary + ".c2ln", "(35 characters, not shown)"},
-		{"sub", "f47ac10b-58cc-4372-a567-0e02b2c3d479", ""},
-		{"name", "Ann Basic Lee", "(13 characters, not shown)"},
-		{"name", "Ånn Basic Lee", "(13 characters, not shown)"},
-		{"email", "heyJoe.Smith.Jr@example.com", "(27 characters, not shown)"},
-		{"email", "jöhn@exämple.com", ""},
-		{"name", "José", ""},
-		{"sub", "ghp_" + canary + "Q7Q7Q7", "(19 characters, not shown)"}, // the catalogue's kinds (#657)
-		{"sub", "xoxb-" + canary + "-12345", "(20 characters, not shown)"},
-		{"sub", "postgres://u:" + canary + "@h", "(24 characters, not shown)"},
+		{"sub", "eyJohn.Smith", "(12 characters, not shown)", ""},
+		{"sub", "eyJohn.Smith ", "(12 characters, not shown)", ""}, // judged trimmed: untrimmed, it no longer looks like one
+		{"sub", "eyJhbGciOiJSUzI1NiJ9." + canary + ".c2ln", "(35 characters, not shown)", ""},
+		{"sub", "f47ac10b-58cc-4372-a567-0e02b2c3d479", "", ""},
+		{"name", "Ann Basic Lee", "(13 characters, not shown)", ""},
+		{"name", "Ånn Basic Lee", "(13 characters, not shown)", ""},
+		{"email", "heyJoe.Smith.Jr@example.com", "(27 characters, not shown)", ""},
+		{"email", "jöhn@exämple.com", "", ""},
+		{"name", "José", "", ""},
+		{"email", "al\u202eice@example.com", "", `"al\u202eice@example.com"`}, // RIGHT-TO-LEFT OVERRIDE
+		{"email", "a\u200bb@example.com", "", `"a\u200bb@example.com"`},       // ZERO WIDTH SPACE
+		{"name", "\ufeffbob", "", `"\ufeffbob"`},                              // BYTE ORDER MARK
+		{"name", "Ann Basic Lee\u200b", "(14 characters, not shown)", ""},     // credential-shaped and not printable: named by its length, never quoted
+		{"email", "\u202eeyJohn.Smith", "(13 characters, not shown)", ""},
+		{"sub", "ghp_" + canary + "Q7Q7Q7", "(19 characters, not shown)", ""}, // the catalogue's kinds (#657)
+		{"sub", "xoxb-" + canary + "-12345", "(20 characters, not shown)", ""},
+		{"sub", "postgres://u:" + canary + "@h", "(24 characters, not shown)", ""},
 	} {
 		t.Run(tc.claim+"/"+tc.key, func(t *testing.T) {
 			env, _, _ := operatorEnv(t, proxysStore)
 			env = keycloakOperatorEnv(env, "BYWARD_OIDC_SUBJECT_CLAIM="+tc.claim)
 			code, stdout, stderr := runWith([]string{"revoke-user", tc.key}, env...)
-			want := "revoked user " + tc.key + " in BYWARD_STORE_DIR" + revoked
+			shown := tc.key
+			if tc.quoted != "" {
+				shown = tc.quoted
+			}
+			want := "revoked user " + shown + " in BYWARD_STORE_DIR" + revoked
 			if tc.hidden != "" {
 				want = "revoked user " + tc.hidden + ", a key that looks like a credential, in BYWARD_STORE_DIR" + revoked + hint
 			}
