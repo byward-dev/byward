@@ -44,6 +44,17 @@ func silent(extra url.Values) url.Values {
 	return q
 }
 
+// silentLogin starts a silent sign-in that can finish: an interactive sign-in remembers the
+// consent and sets the hint, the IdP is given a session, and a prompt=none /authorize is sent with
+// that hint. It returns the env and the /authorize response, on its way to the IdP.
+func silentLogin(t *testing.T, counted *consentOutcomes) (*env, *http.Response) {
+	t.Helper()
+	e := newEnv(t, withRemember(t, counted))
+	h := e.remember(t, nil)
+	e.fake.Set(fakeidp.WithSilentSession())
+	return e, e.authorizeWith(t, silent(nil), h)
+}
+
 // prompt=none never shows the consent page: a request that cannot finish silently gets an OAuth
 // error at its validated redirect URI, with state and iss, before anything goes to the IdP.
 // Without a hint the user is unknown before the IdP, so it is login_required (ADR-0010 §1). A
@@ -137,10 +148,7 @@ func TestARepeatedPromptIsAnInvalidRequest(t *testing.T) {
 // On a remembered consent prompt=none signs in without any page: the IdP is asked with its own
 // prompt=none, and an IdP session gives the client a code.
 func TestPromptNoneOnARememberedConsentSignsInSilently(t *testing.T) {
-	e := newEnv(t, withRemember(t, nil))
-	h := e.remember(t, nil)
-	e.fake.Set(fakeidp.WithSilentSession())
-	res := e.authorizeWith(t, silent(nil), h)
+	e, res := silentLogin(t, nil)
 	loc, _ := url.Parse(res.Header.Get("Location"))
 	if !skipped(res) || loc.Query().Get("prompt") != "none" {
 		t.Fatalf("authorize: %d to %s, want the IdP with prompt=none", res.StatusCode, loc)
@@ -260,10 +268,7 @@ func TestPromptNoneWhoseConsentDoesNotHoldAfterTheIdPGetsNoCodeAndNoPage(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			counted := &consentOutcomes{}
-			e := newEnv(t, withRemember(t, counted))
-			h := e.remember(t, nil)
-			e.fake.Set(fakeidp.WithSilentSession())
-			res := e.authorizeWith(t, silent(nil), h)
+			e, res := silentLogin(t, counted)
 			tc.between(t, e)
 			grants, before := len(e.st.GrantIDs()), counted.list()
 			back := e.finish(t, res)
@@ -304,10 +309,7 @@ func TestPromptNoneWhoseSignInFailsInTheBrokerIsAnsweredAtTheRedirect(t *testing
 		{"the code cannot be stored", "server_error", "", func(e *env) { e.st.Fail(errStoreDown, "PutCode") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t, withRemember(t, nil))
-			h := e.remember(t, nil)
-			e.fake.Set(fakeidp.WithSilentSession())
-			res := e.authorizeWith(t, silent(nil), h)
+			e, res := silentLogin(t, nil)
 			tc.breakIt(e) // after the interactive sign-in that set the hint
 			if got := answerOf(t, e.finish(t, res)); got != refused(e, tc.want) {
 				t.Fatalf("answer %+v, want %s", got, tc.want)
@@ -324,10 +326,7 @@ func TestPromptNoneWhoseSignInFailsInTheBrokerIsAnsweredAtTheRedirect(t *testing
 // it, and the server refuses even a kept copy of the cookie (#150). A replay of that spent login
 // gets the 429 page while the limit holds, not a second answer at the redirect.
 func TestPromptNoneWhoseCallbackIsRateLimitedIsTemporarilyUnavailableAndSpendsItsLogin(t *testing.T) {
-	e := newEnv(t, withRemember(t, nil))
-	h := e.remember(t, nil)
-	e.fake.Set(fakeidp.WithSilentSession())
-	res := e.authorizeWith(t, silent(nil), h)
+	e, res := silentLogin(t, nil)
 	e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"callback": true}}
 	login, cb := e.toCallback(t, res)
 	throttled := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login})
@@ -350,10 +349,7 @@ func TestPromptNoneWhoseCallbackIsRateLimitedIsTemporarilyUnavailableAndSpendsIt
 // limit holds gets 405, not the temporarily_unavailable answer that would spend its login, so the
 // GET once the limit lifts still finishes the sign-in.
 func TestPromptNoneCallbackByPostWhileRateLimitedIs405AndKeepsItsLogin(t *testing.T) {
-	e := newEnv(t, withRemember(t, nil))
-	h := e.remember(t, nil)
-	e.fake.Set(fakeidp.WithSilentSession())
-	res := e.authorizeWith(t, silent(nil), h)
+	e, res := silentLogin(t, nil)
 	e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"callback": true}}
 	login, cb := e.toCallback(t, res)
 	post := e.do(t, "POST", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{login})
@@ -382,11 +378,9 @@ func cookieNamed(res *http.Response, name string) *http.Cookie {
 // as every denial is, and the description never names the rule, role or group that refused them
 // (ADR-0015 §2, clarified for #126).
 func TestPromptNoneForAUserTheGateRefusesIsAccessDeniedNamingNoRule(t *testing.T) {
-	e := newEnv(t, withRemember(t, nil))
-	h := e.remember(t, nil)
+	e, res := silentLogin(t, nil)
 	e.b.cfg.Gate = roleGate{role: "mcp-admins"} // only now: from the start it would refuse the sign-in that set the hint
-	e.fake.Set(fakeidp.WithSilentSession())
-	back := e.finish(t, e.authorizeWith(t, silent(nil), h))
+	back := e.finish(t, res)
 	if got := answerOf(t, back); got != refused(e, "access_denied") {
 		t.Fatalf("answer %+v, want access_denied", got)
 	}

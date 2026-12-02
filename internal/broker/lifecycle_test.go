@@ -220,9 +220,8 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 		m[at(end.Ending, lifecycle.NotStarted)] = lifecycle.Pinned(func(t *testing.T) {
 			// silentCallback is a prompt=none sign-in's callback, with its login cookie.
 			silentCallback := func(t *testing.T) (*env, *http.Request) {
-				e := newEnv(t, withRemember(t, nil))
-				e.fake.Set(fakeidp.WithSilentSession()) // the IdP signs the user in silently, so a live callback finishes
-				login, cb := e.toCallback(t, e.authorizeWith(t, silent(nil), e.remember(t, nil)))
+				e, res := silentLogin(t, nil) // the IdP signs the user in silently, so a live callback finishes
+				login, cb := e.toCallback(t, res)
 				r := httptest.NewRequest(http.MethodGet, issuer+"/callback/entra?"+cb.RawQuery, nil)
 				r.AddCookie(login)
 				return e, r
