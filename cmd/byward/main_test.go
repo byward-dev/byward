@@ -838,6 +838,8 @@ func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 		{"email", "al\u202eice@example.com", "", `"al\u202eice@example.com"`}, // RIGHT-TO-LEFT OVERRIDE
 		{"email", "a\u200bb@example.com", "", `"a\u200bb@example.com"`},       // ZERO WIDTH SPACE
 		{"name", "\ufeffbob", "", `"\ufeffbob"`},                              // BYTE ORDER MARK
+		{"name", "Ann Basic Lee\u200b", "(14 characters, not shown)", ""},     // credential-shaped and not printable: named by its length, never quoted
+		{"email", "\u202eeyJohn.Smith", "(13 characters, not shown)", ""},
 		{"sub", "ghp_" + canary + "Q7Q7Q7", "(19 characters, not shown)", ""}, // the catalogue's kinds (#657)
 		{"sub", "xoxb-" + canary + "-12345", "(20 characters, not shown)", ""},
 		{"sub", "postgres://u:" + canary + "@h", "(24 characters, not shown)", ""},
