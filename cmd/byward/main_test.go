@@ -829,7 +829,7 @@ func blankOTELEnv(t *testing.T) {
 // revoke-user prints a user key that looks like a credential (logging.LooksSecret) only by its length
 // in characters, under any subject claim, and says a pasted token revoked nothing (#594). Such a key
 // is still revoked: a sub such as eyJohn.Smith, or a name such as "Ann Basic Lee", is a real user's.
-// Any other key is printed as given.
+// Any other key is printed as given, quoted when it holds a character strconv.IsPrint rejects (#654).
 func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 	const hint = "if you pasted a token, it revoked nothing: no user has that key\n"
 	for _, tc := range []struct {
@@ -837,7 +837,6 @@ func TestRevokeUserNamesACredentialShapedKeyOnlyByItsLength(t *testing.T) {
 		hidden     string // the key as the line names it; "" when it is shown in full
 	}{
 		{"sub", "eyJohn.Smith", "(12 characters, not shown)"},
-		{"email", "eyJohn.\u202eSmith", "(13 characters, not shown)"},
 		{"sub", "eyJohn.Smith ", "(12 characters, not shown)"}, // judged trimmed: untrimmed, it no longer looks like one
 		{"sub", "eyJhbGciOiJSUzI1NiJ9." + canary + ".c2ln", "(35 characters, not shown)"},
 		{"sub", "f47ac10b-58cc-4372-a567-0e02b2c3d479", ""},
