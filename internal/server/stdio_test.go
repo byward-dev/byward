@@ -551,36 +551,86 @@ func TestModernEraRequestsRunInTheUsersOwnUpstreamProcessWithNoToken(t *testing.
 	}
 }
 
-func TestTheStdioBridgeGetsTheRequestTimeout(t *testing.T) {
-	for given, want := range map[string]time.Duration{"": 5 * time.Minute, "2m": 2 * time.Minute} {
-		t.Run("given "+given, func(t *testing.T) {
-			env := append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp")
-			if given != "" {
-				env = append(env, "BYWARD_STDIO_REQUEST_TIMEOUT="+given)
+// Every stdio upstream setting reaches the adapter it configures on the path a running proxy takes,
+// newUpstream (#732). Each is given alone, with a value other than its default, and the stdio.Config
+// or stdio.BridgeConfig that newUpstream builds must carry it. A setting with no row fails the walk,
+// so a new one cannot be left unwired.
+func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
+	type built struct {
+		c stdio.Config
+		b stdio.BridgeConfig
+	}
+	envFile := filepath.Join(t.TempDir(), "upstream-env")
+	if err := os.WriteFile(envFile, []byte("WALK=732\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]struct {
+		value   string
+		observe func(built) any
+		want    any
+	}{
+		"upstream-command":             {`["/bin/sh","-c","exit 0"]`, func(u built) any { return u.c.Command }, []string{"/bin/sh", "-c", "exit 0"}},
+		"upstream-env":                 {envFile, func(u built) any { return u.c.Env["WALK"] }, "732"},
+		"stdio-max-processes":          {"99", func(u built) any { return u.c.MaxProcesses }, 99},
+		"stdio-max-processes-per-user": {"5", func(u built) any { return u.c.MaxPerUser }, 5},
+		"stdio-stream-idle-timeout":    {"15m", func(u built) any { return u.c.StreamIdleTimeout }, 15 * time.Minute},
+		"stdio-request-timeout":        {"2m", func(u built) any { return u.b.RequestTimeout }, 2 * time.Minute},
+	}
+	var seen built
+	origManager, origBridge := newStdio, newStdioBridge
+	newStdio = func(c stdio.Config) (*stdio.Manager, error) { seen.c = c; return origManager(c) }
+	newStdioBridge = func(c stdio.BridgeConfig) *stdio.Bridge { seen.b = c; return origBridge(c) }
+	t.Cleanup(func() { newStdio, newStdioBridge = origManager, origBridge })
+	const command = "BYWARD_UPSTREAM_COMMAND="
+	build := func(t *testing.T, set ...string) built {
+		t.Helper()
+		env := append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp")
+		if !slices.ContainsFunc(set, func(kv string) bool { return strings.HasPrefix(kv, command) }) {
+			env = append(env, command+`["/bin/sh"]`)
+		}
+		cfg, _, err := config.Load(nil, append(env, set...), os.ReadFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = built{}
+		up, err := newUpstream(cfg, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { up.kill() })
+		return seen
+	}
+	walked := map[string]bool{}
+	for _, s := range config.SettingsIn(config.GroupStdioUpstream) {
+		walked[s.Name] = true
+		t.Run(s.Name, func(t *testing.T) {
+			row, ok := rows[s.Name]
+			if !ok {
+				t.Fatalf("no row says where the stdio adapter gets %s: add one", s.Name)
 			}
-			cfg, _, err := config.Load([]string{"--", "/bin/server"}, env, os.ReadFile)
-			if err != nil {
-				t.Fatal(err)
+			if got := row.observe(build(t)); reflect.DeepEqual(got, row.want) {
+				t.Fatalf("without %s the adapter already gets %v: the row's value must not be the default", s.Name, got)
 			}
-			if got := stdioBridgeConfig(cfg, nil, slog.New(slog.DiscardHandler)).RequestTimeout; got != want {
-				t.Fatalf("request timeout %s, want %s", got, want)
+			if got := row.observe(build(t, s.EnvToSet()+"="+row.value)); !reflect.DeepEqual(got, row.want) {
+				t.Fatalf("%s=%s reached the adapter as %v, want %v", s.EnvToSet(), row.value, got, row.want)
 			}
 		})
 	}
+	for name := range rows {
+		if !walked[name] {
+			t.Errorf("the row for %s names no stdio upstream setting", name)
+		}
+	}
 }
 
-func TestTheStdioUpstreamGetsTheStreamIdleTimeoutAndEachEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
-	cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp",
-		"BYWARD_STDIO_STREAM_IDLE_TIMEOUT=15m"), os.ReadFile)
+func TestEachStdioEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
+	cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp"), os.ReadFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	logs := &logsink.Buffer{}
 	log := logging.New(logs, "json") // the production logger: it drops any field it does not allow
 	sc := stdioConfig(cfg, "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
-	if sc.StreamIdleTimeout != 15*time.Minute {
-		t.Fatalf("stream idle timeout %s, want the configured 15m", sc.StreamIdleTimeout)
-	}
 	sc.Evicted(stdio.Eviction{ID: stdio.Identity{Subject: "tid:alice"}, Reason: "upstream_cap", OpenStreams: 2})
 	line, ok := auditRecord(t, logs.String(), "process_evicted")
 	var rec struct {

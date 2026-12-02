@@ -57,7 +57,7 @@ func newUpstream(cfg *config.Config, log *slog.Logger, o Observability, minter *
 		return nil, err
 	}
 	o.Metrics.StdioProcesses(m.Len)
-	b := stdio.NewBridge(stdioBridgeConfig(cfg, m, log.With("upstream", name)))
+	b := newStdioBridge(stdioBridgeConfig(cfg, m, log.With("upstream", name)))
 	var h http.Handler = b
 	if down != nil {
 		// The same check as for an HTTP upstream: a request whose user has no downstream token is
@@ -84,10 +84,17 @@ func stdioBridgeConfig(cfg *config.Config, m *stdio.Manager, log *slog.Logger) s
 	return stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log, RequestTimeout: cfg.StdioRequestTimeout}
 }
 
+// newStdio and newStdioBridge are stdio.New and stdio.NewBridge; tests replace them to see the wired
+// configuration.
+var (
+	newStdio       = stdio.New
+	newStdioBridge = stdio.NewBridge
+)
+
 // newStdioManager is stdio.New with the settings named in its error. It finds the command and
 // starts nothing; processes start per user (ADR-0003).
 func newStdioManager(cfg *config.Config, sc stdio.Config) (*stdio.Manager, error) {
-	m, err := stdio.New(sc)
+	m, err := newStdio(sc)
 	switch {
 	case errors.Is(err, stdio.ErrTempDirTooLong): // its fix is TMPDIR, which it names
 		return nil, fmt.Errorf("stdio upstream (%s): %w", cfg.Values.NameAsGiven("obo-scopes"), err)
