@@ -233,6 +233,9 @@ func TestClientNamesAreSanitisedForDisplay(t *testing.T) {
 		{"bidi overrides go", "abc\u202egnp.exe", "abcgnp.exe"},
 		{"whitespace collapses", "  a \t\n b  ", "a b"},
 		{"a name of only invisible characters falls back", "\u200b", "fallback"},
+		{"a name of only a Hangul filler falls back", "\u3164", "fallback"}, // default-ignorable, printable to strconv (#739)
+		{"a name of only variation selectors falls back", "\ufe0f\U000e0100", "fallback"},
+		{"a grapheme joiner padding a real name goes", "Cla\u034fude Code\u034f", "Claude Code"},
 		{"an empty name falls back", "", "fallback"},
 		{"80 characters at most", strings.Repeat("x", 100), strings.Repeat("x", 79) + "…"},
 	} {
