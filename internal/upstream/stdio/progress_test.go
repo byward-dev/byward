@@ -3,6 +3,7 @@
 package stdio
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -18,12 +19,20 @@ const longBuild = `{"jsonrpc":"2.0","id":2,"method":"hold","params":{"_meta":{"p
 
 // progressFor makes the upstream send one notifications/progress with token as its progressToken
 // (none when token is ""), then answer with id 3.
-func progressFor(token string) string {
-	params := `{}`
+func progressFor(token string) string { return notificationFor(token, "") }
+
+// notificationFor asks the fake upstream for one notification carrying token as its
+// progressToken: method, or notifications/progress when method is "".
+func notificationFor(token, method string) string {
+	params := map[string]json.RawMessage{}
 	if token != "" {
-		params = `{"token":` + token + `}`
+		params["token"] = json.RawMessage(token)
 	}
-	return `{"jsonrpc":"2.0","id":3,"method":"progressfor","params":` + params + `}`
+	if method != "" {
+		params["method"], _ = json.Marshal(method)
+	}
+	b, _ := json.Marshal(params)
+	return `{"jsonrpc":"2.0","id":3,"method":"progressfor","params":` + string(b) + `}`
 }
 
 func TestLegacyProgressGoesToTheStreamOfTheRequestThatSentItsToken(t *testing.T) {
@@ -71,37 +80,39 @@ func TestLegacyProgressIsRoutedByItsTokenOnlyWhenTheTokenNamesAnOpenRequest(t *t
 	for name, tc := range map[string]struct {
 		token  string // the progressToken the upstream writes, as JSON; "" writes none
 		toLong bool   // it reaches the build's stream; otherwise the oldest request's, as before #754
+		method string // the notification's method; "" for notifications/progress
 	}{
-		"the build's token":             {`"build"`, true},
-		"the build's token, re-encoded": {`"\u0062uild"`, true},
-		"a token no request sent":       {`"other"`, false},
-		"the build's id, not its token": {`2`, false},
-		"no token":                      {"", false},
-		"an object token":               {`{"t":"build"}`, false},
+		"the build's token":                               {`"build"`, true, ""},
+		"the build's token, re-encoded":                   {`"\u0062uild"`, true, ""},
+		"a token no request sent":                         {`"other"`, false, ""},
+		"the build's id, not its token":                   {`2`, false, ""},
+		"no token":                                        {"", false, ""},
+		"an object token":                                 {`{"t":"build"}`, false, ""},
+		"another notification carrying the build's token": {token: `"build"`, method: "notifications/message"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBridge(t, nil)
 			sid := b.initialize(t, "alice")
 			quick := eventsOf(t, b.post(t, "alice", sid, quickCall))
 			long := eventsOf(t, b.post(t, "alice", sid, longBuild))
-			readEvents(t, b.post(t, "alice", sid, progressFor(tc.token)))
+			readEvents(t, b.post(t, "alice", sid, notificationFor(tc.token, tc.method)))
 			readEvents(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":4,"method":"release"}`))
 			quickGot, longGot := quick.all(), long.all()
 			want, other := quickGot, longGot
 			if tc.toLong {
 				want, other = longGot, quickGot
 			}
-			if len(want) != 2 || !strings.Contains(want[0], "notifications/progress") {
-				t.Fatalf("the stream it should reach got %q, want the progress, then its result", want)
+			if len(want) != 2 || !strings.Contains(want[0], `"method":"notifications/`) {
+				t.Fatalf("the stream it should reach got %q, want the notification, then its result", want)
 			}
-			if len(other) != 1 || strings.Contains(other[0], "notifications/progress") {
+			if len(other) != 1 || strings.Contains(other[0], `"method":"notifications/`) {
 				t.Fatalf("the other stream got %q, want only its result", other)
 			}
 		})
 	}
 }
 
-func TestLegacyProgressForAnAnsweredRequestGoesToTheOldestOpenOne(t *testing.T) {
+func TestLegacyProgressForAnAnsweredRequestIsNotRoutedByItsOldToken(t *testing.T) {
 	b := newBridge(t, nil)
 	sid := b.initialize(t, "alice")
 	quick := eventsOf(t, b.post(t, "alice", sid, quickCall))
