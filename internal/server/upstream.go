@@ -90,7 +90,7 @@ func newStdioManager(cfg *config.Config, sc stdio.Config) (*stdio.Manager, error
 	m, err := stdio.New(sc)
 	switch {
 	case errors.Is(err, stdio.ErrTempDirTooLong): // its fix is TMPDIR, which it names
-		return nil, fmt.Errorf("stdio upstream (%s): %w", cfg.Values.NameAsGiven("obo-scopes"), err)
+		return nil, fmt.Errorf("stdio upstream (%s): %w", cfg.Values.NameAsGiven(downstreamTokenSetting(cfg)), err)
 	case err != nil:
 		return nil, fmt.Errorf("stdio upstream (%s): %w", stdioSettingNames(cfg), err)
 	}
@@ -115,7 +115,7 @@ func checkUpstream(cfg *config.Config) error {
 		return nil
 	}
 	sc := stdio.Config{Name: stdioName(cfg), Command: cfg.UpstreamCommand, Env: cfg.UpstreamEnv}
-	if len(cfg.OBOScopes) > 0 {
+	if cfg.DownstreamTokens() {
 		sc.DownstreamToken = offlineDownstreamToken
 	}
 	_, err := newStdioManager(cfg, sc)
@@ -158,18 +158,42 @@ func upstreamResult(cfg *config.Config, proxy func(*http.Request) (*url.URL, err
 		if cfg.UpstreamCredential != "" {
 			r.Message += "; the operator's upstream credential is set and sent in " + cfg.UpstreamCredentialHeader
 		}
-		if len(cfg.OBOScopes) > 0 {
-			r.Message += "; and an On-Behalf-Of token for " + strings.Join(cfg.OBOScopes, " ") + " in " + cfg.OBOHeader +
-				" (grant admin consent for these permissions; docs/how-to/downstream-apis.md)"
+		if cfg.DownstreamTokens() {
+			r.Message += "; and " + downstreamTokenDesc(cfg) + " in " + cfg.OBOHeader + " (" + downstreamTokenFix(cfg) + ")"
 		}
 		return r
 	}
 	r.Message = "stdio upstream " + stdioName(cfg) + ": the command was found; doctor does not start it (a process starts per user at their first MCP request)"
-	if len(cfg.OBOScopes) > 0 {
-		r.Message += "; each process can ask its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) for an On-Behalf-Of token for " +
-			strings.Join(cfg.OBOScopes, " ") + " (grant admin consent for these permissions; docs/how-to/downstream-apis.md)"
+	if cfg.DownstreamTokens() {
+		r.Message += "; each process can ask its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) for " + downstreamTokenDesc(cfg) + " (" + downstreamTokenFix(cfg) + ")"
 	}
 	return r
+}
+
+// downstreamTokenSetting is the setting that turns cfg's downstream tokens on: obo-scopes for
+// On-Behalf-Of, obo-audience for a token exchange.
+func downstreamTokenSetting(cfg *config.Config) string {
+	if cfg.OBOAudience == "" {
+		return "obo-scopes"
+	}
+	return "obo-audience"
+}
+
+// downstreamTokenDesc names the downstream token doctor's upstream check reports: On-Behalf-Of for
+// Entra's scopes, or a token exchange for an oidc IdP's audience.
+func downstreamTokenDesc(cfg *config.Config) string {
+	if cfg.OBOAudience == "" {
+		return "an On-Behalf-Of token for " + strings.Join(cfg.OBOScopes, " ")
+	}
+	return "a token-exchange token for " + cfg.OBOAudience
+}
+
+// downstreamTokenFix is what the operator sets up at the IdP for downstreamTokenDesc's token.
+func downstreamTokenFix(cfg *config.Config) string {
+	if cfg.OBOAudience == "" {
+		return "grant admin consent for these permissions; docs/how-to/downstream-apis.md"
+	}
+	return "set up the IdP for the token exchange; docs/how-to/downstream-apis.md"
 }
 
 // upstreamID names the upstream in sealed session IDs, so one cannot be replayed against another.

@@ -45,7 +45,10 @@ func TestAStdioProcessGetsItsUsersDownstreamTokenOrOnlyTheOutcome(t *testing.T) 
 		{name: "a stored token without an expiry", noExpiry: true, wantToken: "graph-token", exchanged: true},
 		{name: "an app-only caller", id: func(i stdio.Identity) stdio.Identity { i.PrincipalType = resource.PrincipalClient; return i }, wantError: "no_user"},
 		{name: "no grant yet", id: func(i stdio.Identity) stdio.Identity { i.Grant = ""; return i }, wantError: "no_user"},
-		{name: "a subject that is not an Entra user key", id: func(i stdio.Identity) stdio.Identity { i.Subject = "no-colon"; return i }, wantError: "no_user"},
+		{name: "no subject", id: func(i stdio.Identity) stdio.Identity { i.Subject = ""; return i }, wantError: "no_user"},
+		// An oidc IdP's user key is its subject claim, such as Keycloak's UUID: no tid:oid (ADR-0033).
+		{name: "an oidc user key", id: func(i stdio.Identity) stdio.Identity { i.Subject = "35dfd16a-44c3-453e-844f-b514d0f386d6"; return i },
+			wantToken: "graph-token", exchanged: true},
 		{name: "a grant revoked or signed out since", idpTokenErr: store.ErrNotFound, wantError: "sign_in_expired"},
 		{name: "a grant that cannot be read", idpTokenErr: errors.New("the store is down"), wantError: "failed", wantAudit: true},
 		{name: "the stored IdP token has expired", expires: now.Add(-time.Second), wantError: "sign_in_expired"},
@@ -62,10 +65,14 @@ func TestAStdioProcessGetsItsUsersDownstreamTokenOrOnlyTheOutcome(t *testing.T) 
 			logs := &logsink.Buffer{}
 			log := logging.New(logs, "json")
 			var exchanges atomic.Int32
-			exchange := func(_ context.Context, tid, idpToken string, _ []string) (downstream.Token, error) {
+			who := alice
+			if tc.id != nil {
+				who = tc.id(alice)
+			}
+			exchange := func(_ context.Context, userKey, idpToken string, _ downstream.Request) (downstream.Token, error) {
 				exchanges.Add(1)
-				if tid != "tid-1" || idpToken != "idp-token-of-grant-a" {
-					t.Errorf("exchange for tenant %q with IdP token %q, want tid-1 and grant-a's stored token", tid, idpToken)
+				if userKey != who.Subject || idpToken != "idp-token-of-grant-a" {
+					t.Errorf("exchange for user %q with IdP token %q, want %s and grant-a's stored token", userKey, idpToken, who.Subject)
 				}
 				return downstream.Token{AccessToken: "graph-token", ExpiresAt: now.Add(time.Hour)}, tc.exchangeErr
 			}
@@ -74,12 +81,12 @@ func TestAStdioProcessGetsItsUsersDownstreamTokenOrOnlyTheOutcome(t *testing.T) 
 				expires = now.Add(time.Hour)
 			}
 			o := Observability{Audit: audit.New(log, nil, time.Now), Metrics: metrics.New()}
-			d := &downstreamTokens{cache: downstream.New(alertingExchange(exchange, "entra", log, o), []string{graphUserRead}, 0, func() time.Time { return now }),
+			d := &downstreamTokens{cache: downstream.New(alertingExchange(exchange, "entra", log, o), downstream.Request{Scopes: []string{graphUserRead}}, 0, func() time.Time { return now }),
 				resource: "https://graph.microsoft.com", idp: "entra", log: log, now: func() time.Time { return now }, o: o,
 				idpToken: func(_ context.Context, grant string) (string, time.Time, error) {
 					return "idp-token-of-" + grant, expires, tc.idpTokenErr
 				},
-				consentURL: func(string) string { return "https://login.example/adminconsent" }}
+				consentRequired: entraConsentRequired, consentURL: func(string) string { return "https://login.example/adminconsent" }}
 			id := alice
 			if tc.id != nil {
 				id = tc.id(alice)

@@ -127,6 +127,8 @@ type TokenResponse struct {
 	TokenType    string `json:"token_type"`
 	Scope        string `json:"scope"`
 	ExpiresIn    int64  `json:"expires_in"`
+	// IssuedTokenType is RFC 8693's issued_token_type, sent only by a token exchange.
+	IssuedTokenType string `json:"issued_token_type"`
 
 	Error            string `json:"error"`
 	ErrorDescription string `json:"error_description"`

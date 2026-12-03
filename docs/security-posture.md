@@ -41,7 +41,10 @@ OpenID Connect IdP ([OIDC how-to](how-to/oidc.md)), one per proxy.
   value from a secret file, in a header the assertion does not use. A client cannot supply it, byward
   never sends it to a client, and it is never logged ([upstream credential](how-to/upstream-credential.md)).
 - With On-Behalf-Of on, an HTTP upstream also gets a token for one configured downstream API, such
-  as Microsoft Graph, exchanged for the user's stored Entra token. It travels in its own header,
+  as Microsoft Graph, exchanged for the user's stored Entra token; with an OIDC IdP such as Keycloak,
+  by an RFC 8693 token exchange of the user's stored access token, never `resource`, the ID token or
+  the client's token, and an answer without a known lifetime is refused
+  (ADR-0033). It travels in its own header,
   which a client can never supply, and is never stored or logged
   ([ADR-0017](adr/0017-delegation-obo.md), [how-to](how-to/downstream-apis.md)). A stdio process
   asks its own token socket for it instead: the socket answers only that process and its

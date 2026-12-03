@@ -207,6 +207,56 @@ public IdPs and upstreams keep working. Details, Kubernetes and the pitfalls are
   a refresh token to every client that registered the `refresh_token` grant, whether or not it asks
   for `offline_access` ([ADR-0006](../adr/0006-token-model.md), amended for #287).
 
+## 6. Downstream API
+
+An upstream that calls another API as the user (a downstream API) can get a token for it from byward:
+byward's client exchanges the user's Keycloak access token for one whose only audience is that API
+(RFC 8693 token exchange, Keycloak's "Standard token exchange", since Keycloak 26.2). byward sends it
+as on the [downstream APIs page](downstream-apis.md#6-keycloak-and-other-oidc-idps-token-exchange).
+The downstream API is a client in the realm; here its client ID is `downstream-api`.
+
+In the admin console, realm `byward`:
+
+1. **byward in its own tokens.** Clients → `byward` → **Client scopes** → `byward-dedicated` →
+   **Configure a new mapper** → **Audience**: Name `aud-byward`, Included Client Audience `byward`,
+   Add to access token **On** → Save. Keycloak's documented rule is that the exchanging client is in
+   the token's `aud`. byward's own token also exchanges without this mapper, under the exception for
+   a client's own token (measured on 26.8.2), but the mapper keeps the setup within the rule.
+2. **A client scope that adds the downstream API.** Client scopes → **Create client scope**: Name
+   `downstream-api`, Type **None** → Save. Its **Mappers** → **Configure a new mapper** →
+   **Audience**: Included Client Audience `downstream-api`, Add to access token **On** → Save. Then
+   Clients → `byward` → **Client scopes** → **Add client scope** → `downstream-api` → **Optional**.
+3. **The switch.** Clients → `byward` → **Settings** → Capability config → **Standard Token
+   Exchange** **On** → Save.
+
+Then:
+
+```sh
+BYWARD_OBO_AUDIENCE=downstream-api   # the downstream API's client ID
+BYWARD_OBO_SCOPES=downstream-api     # the client scope from step 2
+```
+
+byward refuses to start with the audience but no scope: without the client scope, Keycloak does not
+add the audience.
+
+**Token lifetime.** Keycloak's access tokens last 5 minutes by default, and while byward hands out
+downstream tokens, its own access tokens last no longer than the user's Keycloak token, less a
+minute: about 4 minutes, so clients refresh often. Raise the lifespan on byward's client alone:
+Clients → `byward` → **Advanced** → Advanced settings → **Access Token Lifespan**, 15 minutes or
+more. The exchanged token never outlives the Keycloak token it came from.
+
+When Keycloak refuses (measured on 26.8.2, the version the integration test runs):
+
+| Keycloak's answer | Cause | byward's reason |
+|---|---|---|
+| 400 `invalid_scope` | the client scope is not on byward's client (step 2) | `consent_required` |
+| 403 `access_denied` | a client other than the one the user's token was issued to, and not in its `aud`, exchanges it | `consent_required` |
+| 400 `invalid_request` | the switch is off (step 3); the client scope has no Audience mapper for `BYWARD_OBO_AUDIENCE`; or the user's Keycloak session ended (a logout, a disabled user) | `failed` |
+| 401 `unauthorized_client` | a wrong client secret (measured); a wrong key is refused with `invalid_client` at sign-in, which byward answers the same way | `failed`, with the `credential_rejected` alert |
+
+byward's error log names the outcome, Keycloak's error code and the steps above. It never logs
+Keycloak's own description, which can name the user.
+
 ## See also
 
 - [Serve users from several identity providers](several-identity-providers.md): federate at the IdP, or run one byward per IdP.

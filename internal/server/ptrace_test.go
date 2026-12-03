@@ -39,8 +39,8 @@ func TestThePtraceWarningIsGivenWhenTheHostLetsProcessesReadEachOther(t *testing
 				}
 				return
 			}
-			if w == nil || !strings.Contains(w.Message, tc.want) || !strings.Contains(w.Fix, "kernel.yama.ptrace_scope=1") {
-				t.Fatalf("warning %+v, want one saying %q with the sysctl fix", w, tc.want)
+			if w == nil || !strings.Contains(w.Message, tc.want) || !strings.Contains(w.Fix, "kernel.yama.ptrace_scope=1") || w.Setting != "BYWARD_OBO_SCOPES" {
+				t.Fatalf("warning %+v, want one saying %q with the sysctl fix, naming BYWARD_OBO_SCOPES", w, tc.want)
 			}
 		})
 	}
@@ -48,15 +48,18 @@ func TestThePtraceWarningIsGivenWhenTheHostLetsProcessesReadEachOther(t *testing
 
 // Only stdio processes holding downstream tokens make the host's ptrace setting matter.
 func TestThePtraceWarningIsGivenOnlyForOnBehalfOfWithAStdioUpstream(t *testing.T) {
-	warn := &Warning{Message: "the host lets processes read each other"}
+	warn := &Warning{Message: "the host lets processes read each other", Setting: "BYWARD_OBO_SCOPES", Fix: "restrict ptrace"} // as ptraceWarning names it
 	for _, tc := range []struct {
 		name      string
 		cfg       config.Config
 		hostWarns bool
-		want      bool
+		setting   string // the setting the warning names, the one that turns downstream tokens on; "" for none
 	}{
-		{name: "On-Behalf-Of with a stdio upstream warns", cfg: config.Config{OBOScopes: []string{graphUserRead}, UpstreamCommand: []string{"/bin/server"}}, hostWarns: true, want: true},
+		{name: "On-Behalf-Of with a stdio upstream warns", cfg: config.Config{OBOScopes: []string{graphUserRead}, UpstreamCommand: []string{"/bin/server"}}, hostWarns: true, setting: "BYWARD_OBO_SCOPES"},
 		{name: "On-Behalf-Of with an HTTP upstream is quiet", cfg: config.Config{OBOScopes: []string{graphUserRead}}, hostWarns: true},
+		{name: "a token exchange with a stdio upstream warns", cfg: config.Config{OBOAudience: "downstream-api", UpstreamCommand: []string{"/bin/server"}}, hostWarns: true, setting: "BYWARD_OBO_AUDIENCE"},
+		{name: "a token exchange with its client scope and a stdio upstream names the audience", cfg: config.Config{OBOAudience: "downstream-api", OBOScopes: []string{"downstream-api"}, UpstreamCommand: []string{"/bin/server"}}, hostWarns: true, setting: "BYWARD_OBO_AUDIENCE"},
+		{name: "a token exchange on a host that restricts ptrace is quiet", cfg: config.Config{OBOAudience: "downstream-api", UpstreamCommand: []string{"/bin/server"}}},
 		{name: "a stdio upstream without On-Behalf-Of is quiet", cfg: config.Config{UpstreamCommand: []string{"/bin/server"}}, hostWarns: true},
 		{name: "a host that restricts ptrace is quiet", cfg: config.Config{OBOScopes: []string{graphUserRead}, UpstreamCommand: []string{"/bin/server"}}},
 	} {
@@ -67,8 +70,12 @@ func TestThePtraceWarningIsGivenOnlyForOnBehalfOfWithAStdioUpstream(t *testing.T
 				}
 				return nil
 			}
-			if got := isolationWarning(&tc.cfg, host); (got != nil) != tc.want {
-				t.Fatalf("warning %v, want one %v", got, tc.want)
+			got := isolationWarning(&tc.cfg, host)
+			if (got != nil) != (tc.setting != "") || got != nil && (got.Setting != tc.setting || got.Message != warn.Message || got.Fix != warn.Fix) {
+				t.Fatalf("warning %+v, want the host's, naming %q", got, tc.setting)
+			}
+			if warn.Setting != "BYWARD_OBO_SCOPES" {
+				t.Fatalf("the host's warning was changed to name %q", warn.Setting)
 			}
 		})
 	}

@@ -99,14 +99,14 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		}
 	}
 	ops := broker.IdPOperations
-	if len(cfg.OBOScopes) > 0 {
+	if cfg.DownstreamTokens() {
 		ops = append(slices.Clone(ops), opOnBehalfOf)
 	}
 	o.Metrics.SeedIdPAlerts(ip.name, ops, alertReasons())
 	b, err := newBroker(broker.Config{Issuer: cfg.Issuer(), Origin: cfg.Origin(), Resource: cfg.PublicURL, Scope: cfg.Scope,
 		IdPName: ip.name, IdPLabel: ip.label, IdPScopes: ip.scope, IdP: ip.adapter, Clients: clients, CIMD: cfg.CIMD, Registrar: registrar, ObserveRegistration: o.Metrics.DCRRegistration,
 		Store: st, Sealer: sealer, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, Gate: g,
-		UpstreamName: cfg.ResourceName, ScopeText: cfg.ScopeDescription, OperatorName: cfg.OperatorName, CapAccessToIdPToken: len(cfg.OBOScopes) > 0,
+		UpstreamName: cfg.ResourceName, ScopeText: cfg.ScopeDescription, OperatorName: cfg.OperatorName, CapAccessToIdPToken: cfg.DownstreamTokens(),
 		SecureCookies: cfg.PublicURL.Scheme == "https", Log: log,
 		Audit: o.Audit, Limiter: ratelimit.New(cfg.OAuthRateLimits, maxRateLimitKeys, time.Now, o.Metrics.RateLimited),
 		ObserveIdP:      func(op, outcome string, d time.Duration) { o.Metrics.IdP(ip.name, op, outcome, d) },

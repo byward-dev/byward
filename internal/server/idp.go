@@ -28,6 +28,7 @@ type identityProvider struct {
 	label    string // for the consent page ("You'll sign in with <label> next")
 	adapter  broker.IdP
 	entra    *entra.Provider // the Entra adapter, for On-Behalf-Of (ADR-0017); nil for any other IdP
+	oidc     *oidc.Provider  // the oidc adapter, for the token exchange (ADR-0033); nil for Entra
 	scope    string          // the scope sent to the IdP, for the consent page's technical details
 	gateIdP  string          // gate.Entra, gate.Google or gate.Generic
 	// warnings are logged at every start and reported by check and doctor.
@@ -158,10 +159,10 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 		refused = &Warning{Message: "the client key signs with " + info.SigningAlgorithm() + ", which " + oidc.Presets[preset].Label +
 			" refuses for client assertions", Setting: keyAlgSetting, Fix: oidc.RefusedAssertionAdvice(info.SigningAlgorithm(), oidc.Presets[preset])}
 	}
-	ip := &identityProvider{name: cfg.IdP, redirect: redirect, label: oidcLabel(cfg), adapter: p, scope: p.Scope(), gateIdP: gate.Generic, userKey: p.UserKey,
+	ip := &identityProvider{name: cfg.IdP, redirect: redirect, label: oidcLabel(cfg), adapter: p, oidc: p, scope: p.Scope(), gateIdP: gate.Generic, userKey: p.UserKey,
 		credentialDesc: credentialDesc,
 		diagnose: func(ctx context.Context, _ time.Time) []doctor.Result {
-			return append(diagnoseDiscovery(ctx, p, cfg.ShownIssuer(), loopbackHTTP), withCredential(p.DiagnoseClient(ctx, oidcDiagnosis(cfg)), credentialDesc, refused))
+			return append(diagnoseExchangeDiscovery(ctx, cfg, p, diagnoseDiscovery(ctx, p, cfg.ShownIssuer(), loopbackHTTP)), withCredential(p.DiagnoseClient(ctx, oidcDiagnosis(cfg)), credentialDesc, refused))
 		}}
 	if oidc.Presets[preset].HostedDomains {
 		ip.gateIdP = gate.Google // the gate's kind for an IdP with hosted domains
@@ -277,6 +278,21 @@ func describeClientAssertion(info idp.AssertionInfo) string {
 		d += ", key ID " + info.KeyID()
 	}
 	return d
+}
+
+// diagnoseExchangeDiscovery adds to a passing discovery result, with the token exchange on, a warning
+// when the document does not list its grant (ADR-0033 §4): a finding, never a refusal.
+func diagnoseExchangeDiscovery(ctx context.Context, cfg *config.Config, p *oidc.Provider, results []doctor.Result) []doctor.Result {
+	if cfg.OBOAudience == "" || len(results) != 1 || results[0].Status != doctor.Pass {
+		return results
+	}
+	if listed, err := p.AdvertisesTokenExchange(ctx); err == nil && !listed {
+		r := &results[0]
+		r.Status = doctor.Warn
+		r.Message += "; it does not list the token-exchange grant BYWARD_OBO_AUDIENCE needs"
+		r.Fix = unadvertisedExchangeFix
+	}
+	return results
 }
 
 // diagnoseDiscovery is doctor's check of an oidc IdP: discovery, and that config's issuer matches

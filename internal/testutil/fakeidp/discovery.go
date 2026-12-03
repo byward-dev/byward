@@ -19,7 +19,7 @@ func (p *IdP) discovery(w http.ResponseWriter, r *http.Request) {
 			"id_token_signing_alg_values_supported":          []string{"RS256"},
 			"scopes_supported":                               oidcScopes,
 			"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post", "private_key_jwt"},
-			"grant_types_supported":                          []string{GrantAuthorizationCode, GrantRefreshToken},
+			"grant_types_supported":                          p.genericGrants(),
 			"code_challenge_methods_supported":               []string{"S256"},
 			"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "nonce", "name", "email", "email_verified", "groups", "hd"},
 			"authorization_response_iss_parameter_supported": p.cfg.issParam,
@@ -105,4 +105,14 @@ func (p *IdP) discoveryIssuer(tenant string) string {
 		return p.issuerFor("{tenantid}")
 	}
 	return p.issuerFor(tenant)
+}
+
+// genericGrants is the generic discovery document's grant_types_supported: the token-exchange grant
+// too, unless WithTokenExchangeUnadvertised. Caller holds p.mu.
+func (p *IdP) genericGrants() []string {
+	grants := []string{GrantAuthorizationCode, GrantRefreshToken}
+	if !p.cfg.exchangeUnadvertised {
+		grants = append(grants, GrantTokenExchange)
+	}
+	return grants
 }

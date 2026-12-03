@@ -1,4 +1,4 @@
-# Call a downstream API as the user: On-Behalf-Of
+# Call a downstream API as the user: On-Behalf-Of and token exchange
 
 An upstream MCP server that calls an API such as Microsoft Graph for the signed-in user can get a
 token for that API from byward. byward exchanges the user's sign-in for it with Entra's
@@ -6,7 +6,9 @@ On-Behalf-Of flow and sends it with every request to the upstream, in a header o
 ([ADR-0017](../adr/0017-delegation-obo.md)). The upstream never needs Entra credentials, and never
 sees the user's sign-in token.
 
-Supported: Microsoft Entra (`BYWARD_IDP=entra`, the default), with an HTTP upstream or a stdio
+Supported: Microsoft Entra (`BYWARD_IDP=entra`, the default), and, by RFC 8693 token exchange,
+Keycloak and other OIDC IdPs that let byward's sign-in client exchange the user's token
+([section 6](#6-keycloak-and-other-oidc-idps-token-exchange)), with an HTTP upstream or a stdio
 one. A stdio upstream asks its token socket for the token instead of reading a header
 ([section 5](#5-a-stdio-upstream)). An app-only caller ([app-only tokens](app-tokens.md)) acts for no user, so its requests
 reach the upstream without a downstream token; the assertion's `principal_type` says so.
@@ -212,3 +214,48 @@ curl -H "Authorization: Bearer $TOKEN" https://graph.microsoft.com/v1.0/me
 | 2 | `BYWARD_DOWNSTREAM_TOKEN_SOCKET` is not set, or the arguments are wrong |
 
 It reads no other setting and logs nothing; the token is only ever on standard output.
+
+## 6. Keycloak and other OIDC IdPs: token exchange
+
+With an OIDC IdP (`BYWARD_IDP=keycloak`, `okta` or `oidc`), byward gets the downstream token by an
+RFC 8693 token exchange (ADR-0033): byward's sign-in client presents the user's stored access token
+and asks for a token for one audience. The token reaches the upstream exactly as above: in
+`BYWARD_OBO_HEADER`, or on the token socket for a stdio upstream.
+
+```sh
+BYWARD_OBO_AUDIENCE=downstream-api   # the downstream API, as the IdP names it
+BYWARD_OBO_SCOPES=downstream-api     # plain scope names; Keycloak: the client scope that adds the audience
+```
+
+- `BYWARD_OBO_AUDIENCE` turns the exchange on. It names the downstream API as the IdP does: a
+  Keycloak client ID, or an Okta authorization server's audience.
+- `BYWARD_OBO_SCOPES` holds plain scope names here, never sign-in scopes. Keycloak needs it, and
+  byward refuses to start with Keycloak and an audience but no scope.
+- byward sends the audience and the scopes, never `resource` (which Keycloak ignores), the ID token
+  or the client's token, authenticated as its sign-in client with the secret or key it signs in
+  with. An answer without a Bearer access token of a known lifetime (`expires_in`) is refused.
+- **Keycloak:** three console steps and the token lifetime advice are in
+  [Keycloak: Downstream API](keycloak.md#6-downstream-api). Set byward's client's Access Token
+  Lifespan to 15 minutes or more, or byward's own access tokens last about 4 minutes.
+- **Okta:** the exchange needs the Token Exchange grant and an access policy rule for byward's client
+  on the custom authorization server. Okta documents it for a separate API Services app, which
+  byward does not support yet (#747), so whether byward's own sign-in app can exchange is
+  unverified.
+- **Not supported:** Google has no user token exchange, and Auth0 exchanges only for a separate
+  Custom API client (#747). byward refuses to start with `BYWARD_OBO_AUDIENCE` and either.
+- **Discovery:** an IdP whose discovery document does not list the token-exchange grant gets a
+  warning at the first exchange and in `byward doctor`'s discovery check, never a refusal: Okta's
+  custom authorization server supports the grant without listing it.
+
+Refusals reach the client as in section 4, with the same reasons. Which IdP answer gives which:
+
+| IdP answer | Reason |
+|---|---|
+| 403 `access_denied`, `invalid_target`, `invalid_scope` | `consent_required`: the IdP does not let byward's client get a token for the audience; no admin-consent URL |
+| 401 `invalid_client`, `unauthorized_client` | `failed`, with the `credential_rejected` alert: the IdP refuses byward's credential |
+| no answer, 5xx, 429 | `unavailable` |
+| anything else, `invalid_request` and `invalid_grant` included | `failed` |
+
+The error log carries the reason, the IdP's error code and a fixed hint that names every cause the
+IdP reports with that code. It never carries the IdP's description, which can name the user. For
+Keycloak, the causes behind each answer are in [its table](keycloak.md#6-downstream-api).

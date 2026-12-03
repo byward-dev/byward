@@ -33,6 +33,9 @@ type Preset struct {
 	// its probe passed; the fix of a refused client assertion signed with one leads with what to use
 	// instead.
 	RefusedAssertionAlgs []string
+	// ExchangeSetup is what the operator configures at the IdP for an RFC 8693 token exchange by
+	// byward's client (ADR-0033): the fix named when the IdP refuses one. "" is the generic advice.
+	ExchangeSetup string
 }
 
 // Presets by name; "" is plain OIDC.
@@ -70,6 +73,7 @@ var Presets = map[string]Preset{
 	"okta": {
 		Label:              "Okta",
 		ClientCheckedFirst: true,
+		ExchangeSetup:      "on the custom authorization server, add an access policy rule for byward's client that allows the Token Exchange grant and the scopes in BYWARD_OBO_SCOPES, and give the client the Token Exchange grant (Okta documents the exchange for an API Services app; a separate exchange client is #747)",
 		Scopes:             []string{"profile", "email", "offline_access"},
 		// Okta refuses PS256 ("The client_assertion JWT signature algorithm is invalid.") and its
 		// discovery lists no client assertion algorithms (measured 2026-11-13, #306).
@@ -102,7 +106,9 @@ var Presets = map[string]Preset{
 	"keycloak": {
 		Label:              "Keycloak",
 		ClientCheckedFirst: true,
-		Scopes:             []string{"profile", "email"},
+		// The three console steps of docs/how-to/keycloak.md, measured on Keycloak 26.8.2 (#430).
+		ExchangeSetup: "on byward's client, turn on Standard token exchange (Settings, Capability config); add the client scope whose Audience mapper adds BYWARD_OBO_AUDIENCE to the client as an optional client scope, and name that scope in BYWARD_OBO_SCOPES; and, as Keycloak documents, an Audience mapper that puts byward's own client ID in its access tokens (docs/how-to/keycloak.md)",
+		Scopes:        []string{"profile", "email"},
 		CheckIssuer: func(iss string) error {
 			if !strings.Contains(iss, "/realms/") {
 				return errors.New("keycloak: the issuer is {base}/realms/{realm}")

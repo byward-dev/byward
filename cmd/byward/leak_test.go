@@ -249,6 +249,7 @@ var contextOf = map[string]string{
 	"entra-federated-token-file": "entra, no secret",
 	"oidc-client-key-alg":        "oidc, a key",
 	"oidc-client-key-id":         "oidc, a key",
+	"obo-audience":               "oidc", // the token exchange's, refused with Entra
 }
 
 // leakContext is the context a setting is tried in: one where it applies, so config refuses a value

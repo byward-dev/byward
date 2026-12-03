@@ -51,11 +51,7 @@ func rebuild(t *testing.T, e *env, change func(*Config)) {
 }
 
 func withClient(change func(*fakeidp.Client)) func(*testing.T, *env) {
-	return func(_ *testing.T, e *env) {
-		c, _ := e.fake.Client(e.client.ID)
-		change(&c)
-		e.fake.Set(fakeidp.WithClient(c))
-	}
+	return func(_ *testing.T, e *env) { e.fake.ChangeClient(e.client.ID, change) }
 }
 
 type refusingTransport struct{}

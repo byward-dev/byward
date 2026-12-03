@@ -26,17 +26,24 @@ func scopeSlash(s string) int {
 	return -1
 }
 
-// onBehalfOf reads the On-Behalf-Of settings (ADR-0017): full scope URIs of one downstream API, and
-// a header of its own for an HTTP upstream. A stdio upstream asks a socket for its token instead,
-// so a header set for it would have no effect: its StdioHint refuses it.
+// onBehalfOf reads the downstream token settings: Entra's On-Behalf-Of (ADR-0017), full scope URIs of
+// one downstream API, or an oidc IdP's token exchange (ADR-0033), an audience and plain scope names;
+// and a header of its own for an HTTP upstream. A stdio upstream asks a socket for its token
+// instead, so a header set for it would have no effect: its StdioHint refuses it.
 func (c *Config) onBehalfOf(v *Values) []error {
-	scopesName, oboHeaderName := v.NameAsGiven("obo-scopes"), v.NameAsGiven("obo-header")
+	oboHeaderName := v.NameAsGiven("obo-header")
 	var errs []error
-	var scopeErrs []error
-	c.OBOScopes, scopeErrs = parseOBOScopes(v.value("obo-scopes"))
-	errs = append(errs, scopeErrs...)
-	if len(c.OBOScopes) > 0 && c.IdP != "" && c.IdP != "entra" { // a refused IdP has its own error
-		errs = append(errs, errorf("%s: On-Behalf-Of is Entra's; it needs %s=entra, got %s", scopesName, v.NameAsGiven("idp"), c.IdP))
+	switch c.IdP {
+	case "", "entra": // a refused IdP has its own error, and its scopes are read as Entra's
+		var scopeErrs []error
+		c.OBOScopes, scopeErrs = parseOBOScopes(v.value("obo-scopes"))
+		errs = append(errs, scopeErrs...)
+		if c.IdP == "entra" && v.given("obo-audience") {
+			errs = append(errs, errorf("%s is set, but Entra addresses the downstream API by its scope URIs in %s, not an audience: leave %s unset (ADR-0033 §4)",
+				v.NameAsGiven("obo-audience"), v.NameAsGiven("obo-scopes"), v.NameAsGiven("obo-audience")))
+		}
+	default:
+		errs = append(errs, c.tokenExchange(v)...)
 	}
 	h, err := parseHeaderName(v.value("obo-header"))
 	if err != nil {
@@ -53,6 +60,67 @@ func (c *Config) onBehalfOf(v *Values) []error {
 		errs = append(errs, errorf("%s names the header that already carries the operator's upstream credential (%s); use a header of its own%s", oboHeaderName, v.NameAsGiven("upstream-credential-header"), suchAs("obo-header", h)))
 	}
 	return errs
+}
+
+// tokenExchange reads an oidc IdP's token exchange settings (ADR-0033 §4): the audience that turns it
+// on, and the scopes, plain names. Each IdP that cannot exchange with the sign-in client, or not
+// without a scope, is refused with the fix.
+func (c *Config) tokenExchange(v *Values) []error {
+	audienceName, scopesName, idpName := v.NameAsGiven("obo-audience"), v.NameAsGiven("obo-scopes"), v.NameAsGiven("idp")
+	var errs []error
+	c.OBOScopes, errs = parseExchangeScopes(v.value("obo-scopes"))
+	var err error
+	if c.OBOAudience, err = parseAudience(v.value("obo-audience")); err != nil {
+		return append(errs, err)
+	}
+	switch {
+	case c.OBOAudience == "" && len(c.OBOScopes) > 0:
+		errs = append(errs, errorf("%s is set without %s: with %s=%s, the downstream API's scopes go with its audience; set %s too, or leave %s unset (ADR-0033 §4)",
+			scopesName, audienceName, idpName, c.IdP, audienceName, scopesName))
+	case c.OBOAudience == "":
+	case c.IdP == "google":
+		errs = append(errs, errorf("%s is set, but Google has no user token exchange: leave %s unset (ADR-0033 §1)", audienceName, audienceName))
+	case c.IdP == "auth0":
+		errs = append(errs, errorf("%s is set, but Auth0's On-Behalf-Of token exchange needs a separate Custom API client, which byward does not support yet (#747): leave %s unset",
+			audienceName, audienceName))
+	case c.IdP == "keycloak" && len(c.OBOScopes) == 0:
+		errs = append(errs, errorf("%s is set without %s: Keycloak answers \"Requested audience not available\" unless the client scope that adds the audience is requested; set %s to that client scope (docs/how-to/keycloak.md)",
+			audienceName, scopesName, scopesName))
+	}
+	return errs
+}
+
+// parseAudience reads BYWARD_OBO_AUDIENCE: one audience as the IdP names it, a client ID or a URI,
+// with no white space.
+func parseAudience(val Value) (string, error) {
+	raw := val.Given.raw()
+	if raw != "" && (strings.TrimSpace(raw) != raw || len(strings.Fields(raw)) != 1) {
+		return "", refusedForm(val, whole, raw, "one audience, such as a Keycloak client ID", "it has white space")
+	}
+	return raw, nil
+}
+
+// parseExchangeScopes reads BYWARD_OBO_SCOPES for a token exchange: space-separated plain scope names
+// (RFC 6749 §3.3 scope-tokens), never a sign-in scope. It is parseOBOScopes's skeleton for another
+// form of scope, kept apart at two callers (AGENTS.md).
+func parseExchangeScopes(val Value) ([]string, []error) {
+	raw := val.Given.raw()
+	const want = "space-separated scope names of the downstream API, such as a Keycloak client scope"
+	scopes := strings.Fields(raw)
+	if raw != "" && len(scopes) == 0 {
+		return nil, []error{listsNothing(val)}
+	}
+	var errs []error
+	for i, sc := range scopes {
+		at := entry{i, len(scopes)}
+		switch {
+		case oidcScopes[strings.ToLower(sc)]:
+			errs = append(errs, refusedMeaning(val, at, strings.ToLower(sc), want, "it is a sign-in scope, not a downstream API's"))
+		case !isScopeToken(sc):
+			errs = append(errs, refusedForm(val, at, sc, want, scopeCharsReason))
+		}
+	}
+	return scopes, errs
 }
 
 // parseOBOScopes reads BYWARD_OBO_SCOPES: space-separated full scope URIs of one downstream API. A

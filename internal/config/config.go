@@ -99,8 +99,12 @@ type Config struct {
 	IdentityHeaders bool
 	// AssertionUnverifiedEmail asserts an opted-in email the IdP does not vouch for, too.
 	AssertionUnverifiedEmail bool
-	// OBOScopes are the downstream API's scopes for On-Behalf-Of (ADR-0017); empty means off.
+	// OBOScopes are the downstream API's scopes: Entra's On-Behalf-Of (ADR-0017), where empty means
+	// off, or the token exchange's (ADR-0033).
 	OBOScopes []string
+	// OBOAudience is the token exchange's audience (ADR-0033); set only with an oidc IdP, where it
+	// turns the exchange on.
+	OBOAudience string
 	// OBOHeader carries the downstream token to the HTTP upstream.
 	OBOHeader         string
 	StaticClientsFile string
@@ -342,3 +346,7 @@ func (c *Config) ShownIssuer() string {
 
 // Issuer is the broker's issuer, derived once from the public URL: its scheme, host and port.
 func (c *Config) Issuer() string { return c.PublicURL.Scheme + "://" + c.PublicURL.Host }
+
+// DownstreamTokens reports whether the upstream gets a downstream token: Entra's On-Behalf-Of
+// (scopes) or an oidc IdP's token exchange (an audience).
+func (c *Config) DownstreamTokens() bool { return len(c.OBOScopes) > 0 || c.OBOAudience != "" }

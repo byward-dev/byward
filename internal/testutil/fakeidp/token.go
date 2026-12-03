@@ -34,12 +34,19 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.correlation(w, r) // Entra echoes the correlation headers on success too.
+	grant := r.PostForm.Get("grant_type")
+	if grant == GrantTokenExchange && p.profile == Generic {
+		p.exchanges = append(p.exchanges, r.PostForm.Clone())
+	}
 	c, method, f := p.authenticateClient(r, tenant)
+	if _, _, basic := r.BasicAuth(); f != nil && grant == GrantTokenExchange && p.profile == Generic && f.Status == http.StatusUnauthorized &&
+		(basic || r.PostForm.Has("client_secret")) {
+		f = failure(ExchangeInvalidClient) // Keycloak's answer to a wrong secret on an exchange (measured); a key's refusal stays the fake's own
+	}
 	if f != nil {
 		p.tokenError(w, r, *f)
 		return
 	}
-	grant := r.PostForm.Get("grant_type")
 	if !p.supportsGrant(grant) {
 		p.tokenError(w, r, UnsupportedGrantType)
 		return
@@ -58,6 +65,8 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 		resp, f = p.clientCredentials(r.PostForm, c, method)
 	case GrantJWTBearer:
 		resp, f = p.onBehalfOf(r.PostForm, c, method)
+	case GrantTokenExchange:
+		resp, f = p.tokenExchange(r.PostForm, c)
 	}
 	if f != nil {
 		p.tokenError(w, r, *f)
@@ -82,6 +91,8 @@ func (p *IdP) supportsGrant(grant string) bool {
 		return true
 	case GrantClientCredentials, GrantJWTBearer:
 		return p.profile == Entra
+	case GrantTokenExchange:
+		return p.profile == Generic
 	}
 	return false
 }

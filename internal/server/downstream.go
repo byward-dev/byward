@@ -19,8 +19,9 @@ import (
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
-// downstreamTokens is On-Behalf-Of (ADR-0017): a token for the downstream API, exchanged for the
-// signed-in user's stored IdP token and cached. Every request to an HTTP upstream carries it in
+// downstreamTokens is a token for the downstream API, exchanged for the signed-in user's stored IdP
+// token, by Entra's On-Behalf-Of (ADR-0017) or an oidc IdP's RFC 8693 token exchange (ADR-0033), and
+// cached. Every request to an HTTP upstream carries it in
 // its own header; a stdio upstream process asks its token socket for it (forProcess), after the
 // same check in front of every request has made sure there is one.
 type downstreamTokens struct {
@@ -29,21 +30,42 @@ type downstreamTokens struct {
 	resource string // the downstream API, for messages
 	// idpToken returns the grant's stored IdP access token and its expiry.
 	idpToken func(ctx context.Context, grantID string) (string, time.Time, error)
-	// consentURL is where an administrator of a tenant grants the scopes.
-	consentURL func(tenantID string) string
-	idp        string
-	log        *slog.Logger
-	o          Observability
-	now        func() time.Time
+	// consentURL is where an administrator of the user's tenant grants the scopes (Entra); nil for an
+	// IdP without one.
+	consentURL func(userKey string) string
+	// consentRequired reports an exchange error that is the IdP's refusal to give the API's
+	// permissions (consent_required), by the exchange's own rule: Entra's AADSTS65001
+	// (entraConsentRequired) or a token exchange's refused audience (oidc.RefusesAudience). Nil
+	// reports none.
+	consentRequired func(error) bool
+	idp             string
+	log             *slog.Logger
+	o               Observability
+	now             func() time.Time
 }
 
-func newDownstreamTokens(scopes []string, header string, provider *entra.Provider, idpName string, idpToken func(context.Context, string) (string, time.Time, error),
-	log *slog.Logger, o Observability) *downstreamTokens {
-	exchange := alertingExchange(provider.OnBehalfOf, idpName, log, o)
-	res := scopes[0][:strings.LastIndex(scopes[0], "/")]
-	return &downstreamTokens{cache: downstream.New(exchange, scopes, 0, time.Now), header: header, resource: res,
-		idpToken: idpToken, consentURL: func(tid string) string { return provider.AdminConsentURL(tid, scopes) },
-		idp: idpName, log: log, o: o, now: time.Now}
+// newDownstreamTokens serves the tokens exchange gets for req, naming the downstream API api in
+// messages; consentRequired is the exchange's consent rule, and consentURL is nil for an IdP without
+// an admin-consent URL.
+func newDownstreamTokens(exchange downstream.Exchange, req downstream.Request, api, header string, consentRequired func(error) bool, consentURL func(userKey string) string,
+	idpName string, idpToken func(context.Context, string) (string, time.Time, error), log *slog.Logger, o Observability) *downstreamTokens {
+	return &downstreamTokens{cache: downstream.New(alertingExchange(exchange, idpName, log, o), req, 0, time.Now), header: header, resource: api,
+		idpToken: idpToken, consentRequired: consentRequired, consentURL: consentURL, idp: idpName, log: log, o: o, now: time.Now}
+}
+
+// entraConsentRequired is Entra's consent rule: AADSTS65001, the downstream API's permissions not
+// consented (ADR-0017 §5).
+func entraConsentRequired(err error) bool {
+	var ie *idp.Error
+	return errors.As(err, &ie) && ie.Code == entra.CodeConsentRequired
+}
+
+// entraConsentURL is the admin-consent URL for the tenant of the user key (tid:oid).
+func entraConsentURL(p *entra.Provider, scopes []string) func(userKey string) string {
+	return func(userKey string) string {
+		tid, _, _ := entra.SplitUserKey(userKey)
+		return p.AdminConsentURL(tid, scopes)
+	}
 }
 
 // downstreamKey carries a request's downstream token from middleware to the relay.
@@ -75,9 +97,8 @@ func (d *downstreamTokens) serve(w http.ResponseWriter, r *http.Request, id reso
 		next.ServeHTTP(w, r)
 		return
 	}
-	tid, oid, keyed := entra.SplitUserKey(id.Subject)
-	if !ok || !keyed || id.GrantID == "" {
-		d.refuse(w, r, id, downstream.Failed, errors.New("no signed-in Entra user for the request"))
+	if !ok || id.Subject == "" || id.GrantID == "" {
+		d.refuse(w, r, id, downstream.Failed, errors.New("no signed-in user for the request"))
 		return
 	}
 	idpToken, expires, err := d.idpToken(ctx, id.GrantID)
@@ -88,12 +109,12 @@ func (d *downstreamTokens) serve(w http.ResponseWriter, r *http.Request, id reso
 		d.refuse(w, r, id, downstream.Failed, err)
 		return
 	}
-	tok, cached, err := d.cache.Token(ctx, downstream.User{TenantID: tid, ObjectID: oid, IdPToken: idpToken, IdPTokenExpiresAt: expires})
+	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, IdPToken: idpToken, IdPTokenExpiresAt: expires})
 	if err != nil && shutdown.AnswerIfEnded(w, r) {
 		return // the request ended while waiting (the client went away, or shutdown): nothing was refused
 	}
 	if err != nil {
-		d.refuse(w, r, id, outcomeOf(err), err)
+		d.refuse(w, r, id, d.outcomeOf(err), err)
 		return
 	}
 	if cached {
@@ -104,12 +125,12 @@ func (d *downstreamTokens) serve(w http.ResponseWriter, r *http.Request, id reso
 	next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, downstreamKey{}, tok.AccessToken)))
 }
 
-// outcomeOf names an exchange error: the two Entra answers ADR-0017 §5 singles out, an IdP that
-// is unavailable, or anything else.
-func outcomeOf(err error) string {
+// outcomeOf names an exchange error: consent by the exchange's own rule (consentRequired), Entra's
+// Conditional Access answer (ADR-0017 §5), an IdP that is unavailable, or anything else.
+func (d *downstreamTokens) outcomeOf(err error) string {
 	var ie *idp.Error
 	switch {
-	case errors.As(err, &ie) && ie.Code == entra.CodeConsentRequired:
+	case d.consentRequired != nil && d.consentRequired(err):
 		return downstream.ConsentRequired
 	case errors.As(err, &ie) && ie.OAuth == entra.OAuthInteractionNeeded:
 		return downstream.InteractionRequired
@@ -124,14 +145,15 @@ func outcomeOf(err error) string {
 // finishes it even when they have gone, so neither a count nor its line depends on a waiter (#204).
 // Each refused waiter's own line still carries the alert.
 func alertingExchange(exchange downstream.Exchange, idpName string, log *slog.Logger, o Observability) downstream.Exchange {
-	return func(ctx context.Context, tid, idpToken string, scopes []string) (downstream.Token, error) {
-		t, err := exchange(ctx, tid, idpToken, scopes)
+	return func(ctx context.Context, userKey, idpToken string, req downstream.Request) (downstream.Token, error) {
+		t, err := exchange(ctx, userKey, idpToken, req)
 		idp.ReportAlert(ctx, log, idpName, opOnBehalfOf, err, func(op, reason string) { o.Metrics.IdPAlert(idpName, op, reason) })
 		return t, err
 	}
 }
 
-// opOnBehalfOf labels the On-Behalf-Of exchange in the IdP alert metric.
+// opOnBehalfOf labels the exchange in the IdP alert metric, On-Behalf-Of and token exchange alike
+// (ADR-0033 §5): Okta and Auth0 name the feature On-Behalf-Of too.
 const opOnBehalfOf = "on_behalf_of"
 
 // refuse answers a request without a downstream token, alerts the operator and records it.
@@ -160,9 +182,8 @@ func (d *downstreamTokens) record(ctx context.Context, r *http.Request, id resou
 			attrs = append(attrs, "alert", string(ie.Alert))
 		}
 	}
-	if outcome == downstream.ConsentRequired {
-		tid, _, _ := entra.SplitUserKey(id.Subject)
-		attrs = append(attrs, "admin_consent_url", d.consentURL(tid))
+	if outcome == downstream.ConsentRequired && d.consentURL != nil {
+		attrs = append(attrs, "admin_consent_url", d.consentURL(id.Subject))
 	}
 	if r == nil {
 		d.log.ErrorContext(ctx, "no downstream token for a stdio process's ask on its token socket", attrs...)
@@ -179,8 +200,7 @@ func (d *downstreamTokens) record(ctx context.Context, r *http.Request, id resou
 // refreshes IdP tokens outside a request.
 func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) stdio.DownstreamToken {
 	id := resource.Identity{Subject: p.Subject, PrincipalType: p.PrincipalType, GrantID: p.Grant, ClientID: p.Client}
-	tid, oid, keyed := entra.SplitUserKey(id.Subject)
-	if id.PrincipalType == resource.PrincipalClient || !keyed || id.GrantID == "" {
+	if id.PrincipalType == resource.PrincipalClient || id.Subject == "" || id.GrantID == "" {
 		d.o.Metrics.Downstream(downstream.NoUser)
 		return stdio.DownstreamToken{Error: downstream.NoUser}
 	}
@@ -199,9 +219,9 @@ func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) std
 		d.o.Metrics.Downstream(downstream.SignInExpired)
 		return stdio.DownstreamToken{Error: downstream.SignInExpired}
 	}
-	tok, cached, err := d.cache.Token(ctx, downstream.User{TenantID: tid, ObjectID: oid, IdPToken: idpToken, IdPTokenExpiresAt: expires})
+	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, IdPToken: idpToken, IdPTokenExpiresAt: expires})
 	if err != nil {
-		outcome := outcomeOf(err)
+		outcome := d.outcomeOf(err)
 		d.record(ctx, nil, id, outcome, err)
 		return stdio.DownstreamToken{Error: outcome}
 	}

@@ -97,8 +97,8 @@ func TestOnBehalfOfSettingsAreRefusedWhenTheyCannotWork(t *testing.T) {
 	}
 	t.Run("an IdP other than Entra", func(t *testing.T) {
 		_, err := loadOIDC(t, with("BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read"))
-		if err == nil || !strings.Contains(err.Error(), "needs BYWARD_IDP=entra") {
-			t.Fatalf("err = %v, want On-Behalf-Of refused with the OIDC IdP", err)
+		if err == nil || !strings.Contains(err.Error(), "BYWARD_OBO_SCOPES is set without BYWARD_OBO_AUDIENCE") {
+			t.Fatalf("err = %v, want scopes without an audience refused with the OIDC IdP", err)
 		}
 	})
 	t.Run("the upstream credential's header", func(t *testing.T) {
@@ -133,5 +133,64 @@ func TestOnBehalfOfLoadsWithAStdioUpstream(t *testing.T) {
 	}
 	if len(c.OBOScopes) != 1 || c.UpstreamCommand == nil {
 		t.Fatalf("scopes %q, command %q; want On-Behalf-Of with the stdio upstream", c.OBOScopes, c.UpstreamCommand)
+	}
+}
+
+// ADR-0033 §4: an oidc IdP's token exchange is on with an audience; its scopes are plain names. Each
+// IdP that cannot exchange with byward's sign-in client, or not without the scope, refuses to start
+// with the fix, and Entra refuses an audience. Every other IdP loads.
+func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
+	const audience, scope = "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api"
+	idpIs := func(name string) func([]string) []string {
+		return func(env []string) []string { return append(without("BYWARD_IDP")(env), "BYWARD_IDP="+name) }
+	}
+	for _, c := range []struct {
+		name   string
+		idp    string // "" for entra
+		env    []string
+		refuse string   // in the error, each part between | ; "" loads
+		scopes []string // loaded
+	}{
+		{name: "keycloak with an audience and its client scope", idp: "keycloak", env: []string{audience, scope}, scopes: []string{"downstream-api"}},
+		{name: "okta with an audience alone", idp: "okta", env: []string{audience}},
+		{name: "plain oidc with an audience and two scopes, kept as given", idp: "oidc", env: []string{audience, "BYWARD_OBO_SCOPES=read:Things write"}, scopes: []string{"read:Things", "write"}},
+		{name: "an oidc IdP without either", idp: "keycloak"},
+		{"keycloak without the client scope", "keycloak", []string{audience}, "BYWARD_OBO_AUDIENCE is set without BYWARD_OBO_SCOPES: Keycloak answers \"Requested audience not available\"", nil},
+		{"scopes without an audience", "okta", []string{scope}, "BYWARD_OBO_SCOPES is set without BYWARD_OBO_AUDIENCE", nil},
+		{"google", "google", []string{audience, scope}, "BYWARD_OBO_AUDIENCE is set, but Google has no user token exchange", nil},
+		{"auth0", "auth0", []string{audience, scope}, "needs a separate Custom API client, which byward does not support yet (#747)", nil},
+		{"entra with an audience", "", []string{audience, "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read"}, "BYWARD_OBO_AUDIENCE is set, but Entra addresses the downstream API by its scope URIs", nil},
+		{"a sign-in scope", "keycloak", []string{audience, "BYWARD_OBO_SCOPES=downstream-api offline_access"}, "BYWARD_OBO_SCOPES: want space-separated scope names of the downstream API, such as a Keycloak client scope; got entry 2 of 2, offline_access: it is a sign-in scope", nil},
+		{"a sign-in scope in another case, named as read", "keycloak", []string{audience, "BYWARD_OBO_SCOPES=downstream-api OpenID"}, "got entry 2 of 2, openid: it is a sign-in scope", nil},
+		{"a scope with a quote", "keycloak", []string{audience, `BYWARD_OBO_SCOPES=a"b`}, scopeCharsRefused, nil},
+		{"an audience with white space", "keycloak", []string{"BYWARD_OBO_AUDIENCE=a b", scope}, "BYWARD_OBO_AUDIENCE: want one audience, such as a Keycloak client ID; got a value", nil},
+		{"an audience with a trailing space", "keycloak", []string{"BYWARD_OBO_AUDIENCE=downstream-api ", scope}, "BYWARD_OBO_AUDIENCE: want one audience", nil},
+		{"white space alone as the scopes", "oidc", []string{audience, "BYWARD_OBO_SCOPES=  "}, "BYWARD_OBO_SCOPES: want at least one entry; got a list of none", nil},
+		{"a bad audience and a bad scope are both named", "keycloak", []string{"BYWARD_OBO_AUDIENCE=a b", `BYWARD_OBO_SCOPES=a"b`},
+			"BYWARD_OBO_AUDIENCE: want one audience|BYWARD_OBO_SCOPES: want space-separated scope names", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var cfg *Config
+			var err error
+			if c.idp == "" {
+				cfg, err = load(t, nil, c.env...)
+			} else {
+				cfg, err = loadOIDC(t, func(env []string) []string { return with(c.env...)(idpIs(c.idp)(env)) })
+			}
+			if c.refuse != "" {
+				for _, want := range strings.Split(c.refuse, "|") {
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("err = %v, want it to contain %q", err, want)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if on := cfg.OBOAudience != ""; cfg.DownstreamTokens() != on || on && cfg.OBOAudience != "downstream-api" || !slices.Equal(cfg.OBOScopes, c.scopes) {
+				t.Fatalf("audience %q, scopes %q, downstream tokens %v; want scopes %q", cfg.OBOAudience, cfg.OBOScopes, cfg.DownstreamTokens(), c.scopes)
+			}
+		})
 	}
 }

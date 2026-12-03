@@ -24,7 +24,8 @@ import (
 
 // doctor checks the proxy's client credential at a real Keycloak without a user (#288): the right
 // secret or key passes, a wrong one fails with a fix naming its setting. Keycloak answers a wrong
-// secret unauthorized_client 401 and a wrong key invalid_client 400 (26.8.0).
+// secret unauthorized_client 401 and a wrong key invalid_client 400 (measured on 26.8.0; the test runs
+// keycloakImage).
 func TestIntegrationKeycloakDoctorChecksTheClientCredential(t *testing.T) {
 	if os.Getenv("BYWARD_REAL_CLIENTS") != "1" {
 		t.Skip("set BYWARD_REAL_CLIENTS=1 to run Keycloak (needs Docker and the network)")
