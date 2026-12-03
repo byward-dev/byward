@@ -146,7 +146,7 @@ func (r *stdioRig) held() held {
 	}
 	for _, s := range sessions {
 		s.mu.Lock()
-		h.inFlight += len(s.posts) + len(s.byID)
+		h.inFlight += len(s.posts) + len(s.byID) + len(s.byToken)
 		if s.getStream != nil {
 			h.inFlight++
 		}

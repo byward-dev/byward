@@ -253,7 +253,7 @@ func (b *Bridge) start(w http.ResponseWriter, r *http.Request, id Identity) (*se
 		b.startFailed(w, r, id, err)
 		return nil, nil
 	}
-	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, timeout: b.c.RequestTimeout}
+	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout}
 	b.mu.Lock()
 	b.sessions[key] = s
 	b.mu.Unlock()
@@ -349,6 +349,7 @@ type session struct {
 	mu        sync.Mutex
 	posts     []*stream          // in-flight requests' streams, oldest first
 	byID      map[string]*stream // the same, by JSON-RPC request id
+	byToken   map[string]*stream // the same, by the progress token the request sent (progressKey)
 	getStream *stream            // the GET stream, if one is open
 	queue     [][]byte           // notifications waiting for a stream
 	ended     bool
@@ -358,6 +359,7 @@ type session struct {
 // stream is one SSE response: a request's (POST) or the session's GET stream.
 type stream struct {
 	id    json.RawMessage // the request's id; nil for the GET stream
+	token string          // the request's progress token (progressKey); "" when it sent none
 	out   chan []byte     // messages to write
 	final chan []byte     // the request's response; nil for the GET stream
 	done  chan struct{}   // closed when the stream must end: the session ended or a newer GET replaced it
@@ -406,6 +408,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		}()
 	}
 	st := newStream(id)
+	st.token = progressKey(msg, pathToken)
 	if !s.addPost(st) {
 		switch {
 		case s.isEnded() && initialize: // the process ended before its initialize could go out
@@ -608,6 +611,9 @@ func (s *session) addPost(st *stream) bool {
 		return false
 	}
 	s.byID[k] = st
+	if st.token != "" && s.byToken[st.token] == nil { // tokens are unique among active requests (MCP progress)
+		s.byToken[st.token] = st
+	}
 	s.posts = append(s.posts, st)
 	return true
 }
@@ -630,6 +636,9 @@ func (s *session) dropPost(st *stream) {
 func (s *session) removePostLocked(st *stream) {
 	if k := idKey(st.id); s.byID[k] == st {
 		delete(s.byID, k)
+	}
+	if st.token != "" && s.byToken[st.token] == st {
+		delete(s.byToken, st.token)
 	}
 	for i, p := range s.posts {
 		if p == st {
@@ -709,7 +718,9 @@ func (s *session) end() {
 }
 
 // route sends one upstream message to its stream: a response to the request waiting for it; a
-// request or notification to the oldest in-flight request, else the GET stream.
+// notifications/progress to the request that sent its token; any other request or notification to
+// the oldest in-flight request, else the GET stream. The tokens are the client's own, and a session
+// is one user's, so a token the upstream invents reaches no other user.
 func (s *session) route(msg []byte) {
 	env, err := parseEnvelope(msg)
 	if err != nil || env.kind() == kindInvalid {
@@ -731,7 +742,11 @@ func (s *session) route(msg []byte) {
 		return
 	}
 	var st *stream
+	if env.kind() == kindNotification && env.Method == "notifications/progress" {
+		st = s.byToken[progressKey(msg, pathProgress)] // nil for "": unknown or no token
+	}
 	switch {
+	case st != nil:
 	case len(s.posts) > 0:
 		st = s.posts[0]
 	case s.getStream != nil && (len(s.queue) == 0 || env.kind() == kindRequest): // queued notifications go first
@@ -777,4 +792,16 @@ func (s *session) undeliverable(msg []byte, reason string) {
 	}
 	s.log.Warn("upstream request answered with an error: no client stream", "reason", reason, "method", env.Method)
 	s.p.sendDetached(rpcError(env.ID, codeInternalError, "client not connected"))
+}
+
+// progressKey is the progress token at path in msg, as the key a request is found by: idKey, so a
+// token the upstream re-encodes still matches (MCP progress tokens are strings or integers, as ids
+// are). It is "" when the token is absent, ambiguous or neither a string nor an integer: such
+// progress keeps the oldest request's stream.
+func progressKey(msg []byte, path jsonPath) string {
+	at, err := locate(msg, path)
+	if err != nil || at[0] == nil || scalarID(at[0].value(msg)) != nil {
+		return ""
+	}
+	return idKey(at[0].value(msg))
 }
