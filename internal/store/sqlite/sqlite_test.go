@@ -821,7 +821,7 @@ func TestEverySchemaVersionHasAFixture(t *testing.T) {
 }
 
 // The schema version that first holds each part of the migration fixture.
-var fixtureSince = storetest.FixtureSince{RevokeAll: 3, RotatedToken: 2, Client: 4, Consent: 5, SpentLogin: 6, SpentAssertion: 7, MarkedConsents: 8}
+var fixtureSince = storetest.FixtureSince{RevokeAll: 3, RotatedToken: 2, Client: 4, Consent: 5, SpentLogin: 6, SpentAssertion: 7, MarkedConsents: 8, ShownLifetimes: 9}
 
 func TestFixturesMigrateToTheCurrentSchemaKeepingTheirData(t *testing.T) {
 	want := schemaOf(t, openTemp(t).db)
@@ -973,6 +973,32 @@ func TestAnOlderBinarysReapprovalUnmarksTheConsent(t *testing.T) {
 		must(t, err)
 		if got, err := s.Consent(ctx, k); err != nil || got.RecordsLifetime || !got.ApprovedAt.Equal(reapproved) {
 			t.Fatalf("consent after an older binary's re-approval %v off = %+v, %v; want it unmarked", skew, got, err)
+		}
+	}
+}
+
+// A replica still on the binary before v9 re-approves a consent with its own statement, which sets
+// approved_at and records_lifetime_at but neither shown_lifetime column. Its page may have shown
+// less than the lifetime the consent recorded before, so that stale lifetime must not survive: the
+// consent reads as one that recorded none (#727).
+func TestAnOlderBinarysReapprovalDropsTheShownLifetime(t *testing.T) {
+	// Later or earlier than the recorded write: a replica's clock may lag, and only equality keeps it.
+	for _, skew := range []time.Duration{time.Second, -time.Second} {
+		dir := t.TempDir()
+		s := open(t, dir, filepath.Join(t.TempDir(), "writes"))
+		k := store.ConsentKey{Issuer: "https://idp.example/v2.0", Subject: "tid:alice", ClientID: "c", Redirect: "https://app.example/cb", Resource: "https://mcp.example.com/mcp"}
+		must(t, s.RememberConsent(ctx, store.Consent{Key: k, Scopes: []string{"mcp", "offline_access"}, ApprovedAt: storetest.FixtureCreated,
+			ExpiresAt: storetest.FixtureExpires, RecordsLifetime: true, Lifetime: 89 * 24 * time.Hour}))
+		reapproved := storetest.FixtureCreated.Add(skew)
+		_, err := rawDB(t, dir).Exec(`INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (issuer, subject, client_id, redirect, resource) DO UPDATE SET
+			scopes = excluded.scopes, approved_at = excluded.approved_at, expires_at = excluded.expires_at,
+			records_lifetime_at = excluded.records_lifetime_at`,
+			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, `["mcp","offline_access"]`, micros(reapproved), micros(storetest.FixtureExpires), micros(reapproved))
+		must(t, err)
+		if got, err := s.Consent(ctx, k); err != nil || got.Lifetime != 30*24*time.Hour || !got.RecordsLifetime || !got.ApprovedAt.Equal(reapproved) {
+			t.Fatalf("consent after an older binary's re-approval %v off = %+v, %v; want Lifetime 720h", skew, got, err)
 		}
 	}
 }

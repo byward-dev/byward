@@ -114,6 +114,11 @@ var migrations = []string{
 	// an older binary that re-approves the consent (setting approved_at but not this column) leaves
 	// it unmarked. NULL on every row from before this version.
 	`ALTER TABLE consents ADD COLUMN records_lifetime_at INTEGER;`,
+	// v9: the lifetime the consent page showed (#727), in microseconds. shown_lifetime_at is the
+	// approved_at of the write that stored it and counts like records_lifetime_at, so a re-approval
+	// by an older binary leaves no stale lifetime. NULL on every row from before this version.
+	`ALTER TABLE consents ADD COLUMN shown_lifetime INTEGER;
+	ALTER TABLE consents ADD COLUMN shown_lifetime_at INTEGER;`,
 }
 
 // schemaVersion is the schema this binary writes.

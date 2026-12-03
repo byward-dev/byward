@@ -742,13 +742,18 @@ func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
 	if c.RecordsLifetime {
 		marked = new(micros(c.ApprovedAt))
 	}
+	var shown, shownAt *int64 // see migration v9
+	if c.Lifetime != 0 {
+		shown, shownAt = new(c.Lifetime.Microseconds()), new(micros(c.ApprovedAt))
+	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at,
+				shown_lifetime, shown_lifetime_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (issuer, subject, client_id, redirect, resource) DO UPDATE SET
 				scopes = excluded.scopes, approved_at = excluded.approved_at, expires_at = excluded.expires_at,
-				records_lifetime_at = excluded.records_lifetime_at`,
-			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, string(scopes), micros(c.ApprovedAt), micros(c.ExpiresAt), marked)
+				records_lifetime_at = excluded.records_lifetime_at, shown_lifetime = excluded.shown_lifetime, shown_lifetime_at = excluded.shown_lifetime_at`,
+			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, string(scopes), micros(c.ApprovedAt), micros(c.ExpiresAt), marked, shown, shownAt)
 		return err
 	})
 }
@@ -758,16 +763,19 @@ func (s *Store) Consent(ctx context.Context, k store.ConsentKey) (store.Consent,
 	var scopes string
 	var approved, expires int64
 	var marked bool
-	err := s.db.QueryRowContext(ctx, `SELECT scopes, approved_at, expires_at, records_lifetime_at IS approved_at FROM consents
+	var shown sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT scopes, approved_at, expires_at, records_lifetime_at IS approved_at,
+			CASE WHEN shown_lifetime_at IS approved_at THEN shown_lifetime END FROM consents
 		WHERE issuer = ? AND subject = ? AND client_id = ? AND redirect = ? AND resource = ?`,
-		k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource).Scan(&scopes, &approved, &expires, &marked)
+		k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource).Scan(&scopes, &approved, &expires, &marked, &shown)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Consent{}, store.ErrNotFound
 	}
 	if err != nil {
 		return store.Consent{}, err
 	}
-	c := store.Consent{Key: k, ApprovedAt: fromMicros(approved), ExpiresAt: fromMicros(expires), RecordsLifetime: marked}
+	c := store.Consent{Key: k, ApprovedAt: fromMicros(approved), ExpiresAt: fromMicros(expires), RecordsLifetime: marked,
+		Lifetime: store.LifetimeRead(time.Duration(shown.Int64) * time.Microsecond)}
 	if err := json.Unmarshal([]byte(scopes), &c.Scopes); err != nil {
 		return store.Consent{}, fmt.Errorf("sqlite store: consent scopes: %w", err)
 	}

@@ -485,6 +485,7 @@ func (s *Store) Consent(ctx context.Context, k store.ConsentKey) (store.Consent,
 		return store.Consent{}, store.ErrNotFound
 	}
 	c.Scopes = slices.Clone(c.Scopes)
+	c.Lifetime = store.LifetimeRead(c.Lifetime)
 	return c, nil
 }
 

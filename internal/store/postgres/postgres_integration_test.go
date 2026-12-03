@@ -69,6 +69,7 @@ func TestIntegrationPostgres(t *testing.T) {
 				{"PingAnswersWhileOpenAndFailsAfterClose", pingAnswersWhileOpenAndFailsAfterClose},
 				{"EmptyIdPTokensReadBackAsNone", emptyIdPTokensReadBackAsNone},
 				{"AnOlderBinarysReapprovalUnmarksTheConsent", anOlderBinarysReapprovalUnmarksTheConsent},
+				{"AnOlderBinarysReapprovalDropsTheShownLifetime", anOlderBinarysReapprovalDropsTheShownLifetime},
 				{"ARestoreStartsOneEpochAcrossReplicas", aRestoreStartsOneEpochAcrossReplicas},
 				{"AReplicasFirstCheckFindsARestore", aReplicasFirstCheckFindsARestore},
 				{"AValueLostInACrashIsNoRestore", aValueLostInACrashIsNoRestore},
@@ -308,7 +309,7 @@ func anOperatorOpenFindsTheSchemaOrCreatesNothing(t *testing.T, srv *server) {
 }
 
 // The schema version that first holds each part of the migration fixture.
-var fixtureSince = storetest.FixtureSince{RevokeAll: 1, RotatedToken: 1, Client: 1, Consent: 1, SpentLogin: 1, SpentAssertion: 2, MarkedConsents: 3}
+var fixtureSince = storetest.FixtureSince{RevokeAll: 1, RotatedToken: 1, Client: 1, Consent: 1, SpentLogin: 1, SpentAssertion: 2, MarkedConsents: 3, ShownLifetimes: 4}
 
 // Migration fixtures (ADR-0024 §11): each released schema version, with data, migrated to the
 // current schema and read back through the store, in UTC.
@@ -498,6 +499,31 @@ func anOlderBinarysReapprovalUnmarksTheConsent(t *testing.T, srv *server) {
 		must(t, err)
 		if got, err := s.Consent(ctx, k); err != nil || got.RecordsLifetime || !got.ApprovedAt.Equal(reapproved) {
 			t.Fatalf("consent after an older binary's re-approval %v off = %+v, %v; want it unmarked", skew, got, err)
+		}
+	}
+}
+
+// A replica still on the binary before v4 re-approves a consent with its own statement, which sets
+// approved_at and records_lifetime_at but neither shown_lifetime column. Its page may have shown
+// less than the lifetime the consent recorded before, so that stale lifetime must not survive: the
+// consent reads as one that recorded none (#727).
+func anOlderBinarysReapprovalDropsTheShownLifetime(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	// Later or earlier than the recorded write: a replica's clock may lag, and only equality keeps it.
+	for i, skew := range []time.Duration{time.Second, -time.Second} {
+		k := store.ConsentKey{Issuer: "https://idp.example/v2.0", Subject: fmt.Sprintf("tid:alice-%d", i), ClientID: "c", Redirect: "https://app.example/cb", Resource: "https://mcp.example.com/mcp"}
+		must(t, s.RememberConsent(ctx, store.Consent{Key: k, Scopes: []string{"mcp", "offline_access"}, ApprovedAt: t0, ExpiresAt: t0.Add(time.Hour),
+			RecordsLifetime: true, Lifetime: 89 * 24 * time.Hour}))
+		reapproved := t0.Add(skew)
+		_, err := srv.conn(t, db).Exec(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (issuer, subject, client_id, redirect, resource) DO UPDATE SET
+			scopes = excluded.scopes, approved_at = excluded.approved_at, expires_at = excluded.expires_at,
+			records_lifetime_at = excluded.records_lifetime_at`,
+			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, []string{"mcp", "offline_access"}, reapproved, t0.Add(time.Hour), reapproved)
+		must(t, err)
+		if got, err := s.Consent(ctx, k); err != nil || got.Lifetime != 30*24*time.Hour || !got.RecordsLifetime || !got.ApprovedAt.Equal(reapproved) {
+			t.Fatalf("consent after an older binary's re-approval %v off = %+v, %v; want Lifetime 720h", skew, got, err)
 		}
 	}
 }

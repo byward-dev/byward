@@ -40,7 +40,8 @@ var (
 	fixtureClient    = store.Client{ID: "fixture-dcr-client", Metadata: []byte(`{"client_name":"Fixture"}`), CreatedAt: FixtureCreated,
 		UsedAt: FixtureCreated.Add(time.Second), ExpiresAt: FixtureExpires}
 	fixtureConsent = store.Consent{Key: store.ConsentKey{Issuer: "https://idp.example/v2.0", Subject: "tid:fixture", ClientID: "fixture-client",
-		Redirect: "http://127.0.0.1/cb", Resource: "https://mcp.example.com/mcp"}, Scopes: []string{"mcp"}, ApprovedAt: FixtureCreated, ExpiresAt: FixtureExpires}
+		Redirect: "http://127.0.0.1/cb", Resource: "https://mcp.example.com/mcp"}, Scopes: []string{"mcp"}, ApprovedAt: FixtureCreated, ExpiresAt: FixtureExpires,
+		Lifetime: 30 * 24 * time.Hour} // recorded no lifetime, so read as 720 h (#727)
 )
 
 // FixtureSince gives, for each part of the fixture that not every version holds, the first schema
@@ -54,6 +55,7 @@ type FixtureSince struct {
 	SpentLogin     int // a spent login
 	SpentAssertion int // a spent client assertion
 	MarkedConsents int // a consent marked under the lifetime rule (#363), and one re-approved after it
+	ShownLifetimes int // a consent that recorded its page's lifetime (#727), and one re-approved after it
 }
 
 // CheckFixture checks that s, migrated from the fixture of schema version v, holds that fixture's
@@ -101,6 +103,23 @@ func CheckFixture(t *testing.T, s store.Store, v int, since FixtureSince) {
 	}
 	if v >= since.MarkedConsents {
 		checkMarkedFixtureConsents(t, s)
+	}
+	if v >= since.ShownLifetimes {
+		checkShownLifetimeFixtureConsents(t, s)
+	}
+}
+
+// checkShownLifetimeFixtureConsents: the fixture holds a consent that recorded a 7-day page (#727),
+// and one that recorded an 89-day page and was then re-approved by an older binary: its stale 89
+// days must not survive, so it reads as a consent that recorded none, 720 h.
+func checkShownLifetimeFixtureConsents(t *testing.T, s store.Store) {
+	t.Helper()
+	for subject, want := range map[string]time.Duration{"tid:fixture": 7 * 24 * time.Hour, "tid:fixture-reapproved": 30 * 24 * time.Hour} {
+		k := store.ConsentKey{Issuer: "https://idp.example/v2.0", Subject: subject, ClientID: "fixture-client",
+			Redirect: "https://app.example/shown", Resource: "https://mcp.example.com/mcp"}
+		if got, err := s.Consent(ctx, k); err != nil || got.Lifetime != want || !got.RecordsLifetime {
+			t.Fatalf("%s's consent = %+v, %v; want Lifetime %v", subject, got, err, want)
+		}
 	}
 }
 
