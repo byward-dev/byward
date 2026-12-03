@@ -102,6 +102,7 @@ func TestTheTextEscaperQuotesAnUnquotedValueAndEscapesAQuotedOne(t *testing.T) {
 		{"msg=x k=\"a b\u034f\"\n", "msg=x k=\"a b\\u034f\"\n"},
 		{"msg=x\u034f k=v\n", "msg=\"x\\u034f\" k=v\n"},
 		{"k=a\\\u034f", "k=\"a\\\\\\u034f\""},
+		{"k=a\u034fb", "k=\"a\\u034fb\""}, // no newline after the value: it runs to the end
 		{"k=\"q\\\"\u034f\" j=v\n", "k=\"q\\\"\\u034f\" j=v\n"},
 		{"k=\"a\\\\\" j=b\ufe0f\n", "k=\"a\\\\\" j=\"b\\ufe0f\"\n"},
 		{"k=\"a=b c\" j=d\u3164e\n", "k=\"a=b c\" j=\"d\\u3164e\"\n"},

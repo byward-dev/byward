@@ -130,7 +130,7 @@ func (e textEscaper) Write(p []byte) (int, error) {
 			continue
 		case c == '"':
 			quoted = !quoted
-		case !quoted && (c == ' ' || c == '\n'):
+		case !quoted && c == ' ': // a newline only ends the record, one per Write
 			token = i + 1
 		}
 		r, size := utf8.DecodeRune(p[i:])

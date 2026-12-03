@@ -199,7 +199,7 @@ func walkOutcome(code int, out string) string {
 // that file: the opaque Bearer credential in each --print-config surface that shows the value it was
 // given (a Known gap, docs/security-posture.md), walkOnlyForms' cells (a Known residual, or
 // allowed by decision, #657), and a default-ignorable rune in init entra's upstream URL, which the URL
-// rule accepts outside the host (a Known gap, #739, #656). walkInvisibleForms' cells record how each
+// rule accepts outside the host (a Known gap, #739, #743). walkInvisibleForms' cells record how each
 // surface shows a value holding a rune that shows as nothing (#739).
 // Regenerate with BYWARD_UPDATE_GOLDEN=1 and review both diffs.
 func TestEveryPrintingSurfaceDecidesEveryKindAsPinned(t *testing.T) {
@@ -221,7 +221,7 @@ func TestEveryPrintingSurfaceDecidesEveryKindAsPinned(t *testing.T) {
 	all.WriteString("# Generated: BYWARD_UPDATE_GOLDEN=1 rewrites it. surface | kind | outcome (#657)\n")
 	shown.WriteString("# Generated: the cells of walk.golden that show a value; each is a Known gap (docs/security-posture.md), a Known residual or allowed by decision (#657)\n")
 	shown.WriteString("# a connection string with a password, cut across two JSON strings, that the list rule does not find (text before the scheme, a percent-encoded @, or a password trimmed away), is allowed by decision (#657)\n")
-	shown.WriteString("# a default-ignorable rune in a URL's query is accepted by the URL rule, and init entra writes the URL into its script as given: a Known gap (#739, #656)\n")
+	shown.WriteString("# a default-ignorable rune in a URL's query is accepted by the URL rule, and init entra writes the URL into its script as given: a Known gap (#739, #743)\n")
 	for _, s := range surfaces {
 		for _, form := range append(slices.Clone(secretForms), walkOnlyForms...) {
 			if !slices.Contains(walkKinds, form.name) && !slices.Contains(walkOnlyForms, form) {
