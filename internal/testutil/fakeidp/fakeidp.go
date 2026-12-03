@@ -96,6 +96,12 @@ type Client struct {
 	// NoIdentifierURI, on a resource, leaves its Application ID URI unset, so api://<id>/ scopes
 	// fail with AADSTS500011 (Entra only).
 	NoIdentifierURI bool
+	// TokenExchange is Keycloak's "Standard token exchange" switch on the client (generic only).
+	TokenExchange bool
+	// ExchangeScopes maps each client scope the client may request in a token exchange to the
+	// audience its Audience mapper adds, "" for one without the mapper (generic only): an exchange's
+	// audience is available only through one of them, requested in scope.
+	ExchangeScopes map[string]string
 }
 
 // FederatedCredential is a federated identity credential on an app registration: a client
@@ -122,6 +128,10 @@ type IdP struct {
 	forger  *signingKey   // signs instead under WithSignatureMismatch; made at first use
 	codes   map[string]*authCode
 	refresh map[string]*refreshGrant
+	// exchanges records every token-exchange request; sessionsEndedAt, when set, refuses subject
+	// tokens issued up to then (EndSessions).
+	exchanges       []url.Values
+	sessionsEndedAt time.Time
 }
 
 type settings struct {
@@ -157,7 +167,9 @@ type settings struct {
 	jwksNotASet   bool
 	badSignature  bool
 	tokenFail     map[string]Failure
-	tls           bool // read at New only
+	// exchangeUnadvertised leaves the token-exchange grant out of the generic discovery document.
+	exchangeUnadvertised bool
+	tls                  bool // read at New only
 }
 
 // Option configures the fake. Options apply at New and at Set.
@@ -204,6 +216,19 @@ func New(t testing.TB, profile Profile, opts ...Option) *IdP {
 	}
 	t.Cleanup(p.srv.Close)
 	return p
+}
+
+// ChangeClient applies change to the registration of the client id, atomically, as a test changes a
+// client's setup between requests; an unknown id starts from an empty Client with that ID.
+func (p *IdP) ChangeClient(id string, change func(c *Client)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c, ok := p.cfg.clients[id]
+	if !ok {
+		c = Client{ID: id}
+	}
+	change(&c)
+	WithClient(c)(&p.cfg)
 }
 
 // Set applies options to a running fake, e.g. to make the next refresh fail.

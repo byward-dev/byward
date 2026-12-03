@@ -37,13 +37,20 @@ func ptraceWarning(goos string, read func(string) ([]byte, error)) *Warning {
 		Fix:     "set kernel.yama.ptrace_scope=1 on the host, or isolate the upstream processes by other means (docs/how-to/harden-a-deployment.md, \"Isolate stdio upstream processes\")"}
 }
 
-// isolationWarning is host's ptrace warning when On-Behalf-Of hands downstream tokens to stdio
-// processes, which then hold them in memory; nil for an HTTP upstream or without On-Behalf-Of.
+// isolationWarning is host's ptrace warning when downstream tokens are handed to stdio processes,
+// which then hold them in memory, naming the setting that turns them on; nil for an HTTP upstream
+// or without downstream tokens.
 func isolationWarning(cfg *config.Config, host func() *Warning) *Warning {
-	if len(cfg.OBOScopes) == 0 || cfg.UpstreamCommand == nil {
+	if !cfg.DownstreamTokens() || cfg.UpstreamCommand == nil {
 		return nil
 	}
-	return host()
+	w := host()
+	if w == nil || cfg.OBOAudience == "" {
+		return w
+	}
+	named := *w
+	named.Setting = "BYWARD_OBO_AUDIENCE"
+	return &named
 }
 
 // hostPtraceWarning is ptraceWarning for this host; tests replace it.

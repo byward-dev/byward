@@ -69,11 +69,12 @@ type Provider struct {
 }
 
 type metadata struct {
-	Issuer                string `json:"issuer"`
-	AuthorizationEndpoint string `json:"authorization_endpoint"`
-	TokenEndpoint         string `json:"token_endpoint"`
-	JWKSURI               string `json:"jwks_uri"`
-	IssParameterSupported bool   `json:"authorization_response_iss_parameter_supported"`
+	Issuer                string   `json:"issuer"`
+	AuthorizationEndpoint string   `json:"authorization_endpoint"`
+	TokenEndpoint         string   `json:"token_endpoint"`
+	JWKSURI               string   `json:"jwks_uri"`
+	IssParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
+	GrantTypesSupported   []string `json:"grant_types_supported"`
 }
 
 var _ interface {
@@ -120,6 +121,17 @@ func New(cfg Config) (*Provider, error) {
 
 // Warnings are startup warnings for the operator log.
 func (p *Provider) Warnings() []string { return p.warnings }
+
+// AdvertisesTokenExchange reports whether the IdP's discovery document lists the RFC 8693 token
+// exchange grant, fetching discovery if needed. A document may leave it out and still support it
+// (RFC 8414 §2: grant_types_supported is optional).
+func (p *Provider) AdvertisesTokenExchange(ctx context.Context) (bool, error) {
+	m, err := p.discover(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(m.GrantTypesSupported, GrantTokenExchange), nil
+}
 
 // Ready fetches discovery if needed and reports whether it succeeded.
 func (p *Provider) Ready(ctx context.Context) error {

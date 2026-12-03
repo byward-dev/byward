@@ -31,6 +31,8 @@ func readContextOf(s Setting) readContext {
 		return readContext{nil, withoutSecret(), baseFiles}
 	case "upstream-credential-header":
 		return readContext{nil, append(slices.Clone(base), "BYWARD_UPSTREAM_CREDENTIAL_FILE="+credFile), credFiles}
+	case "obo-audience": // read with an oidc IdP, which Keycloak's scope requirement met
+		return readContext{nil, append(slices.Clone(oidcBase), "BYWARD_OBO_SCOPES=downstream-api"), oidcFiles}
 	case "oidc-client-key-alg", "oidc-client-key-id":
 		return readContext{nil, withAKey()(slices.Clone(oidcBase)), oidcFiles}
 	}

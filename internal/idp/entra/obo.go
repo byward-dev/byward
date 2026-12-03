@@ -57,6 +57,17 @@ func (p *Provider) OnBehalfOf(ctx context.Context, tid, idpToken string, scopes 
 	return downstream.Token{AccessToken: tr.AccessToken, ExpiresAt: tr.Tokens(p.cfg.Now()).Expiry}, nil
 }
 
+// Exchange is OnBehalfOf as a downstream.Exchange: it takes the user key (tid:oid) and splits the
+// user's tenant out of it itself (ADR-0033 §7). Entra addresses the downstream API by its scopes, so
+// the request's audience is unused (config refuses one with Entra). A key that is not tid:oid has no
+// tenant GUID and is refused as OnBehalfOf refuses it.
+func (p *Provider) Exchange(ctx context.Context, userKey, idpToken string, req downstream.Request) (downstream.Token, error) {
+	tid, _, _ := SplitUserKey(userKey)
+	return p.OnBehalfOf(ctx, tid, idpToken, req.Scopes)
+}
+
+var _ downstream.Exchange = (*Provider)(nil).Exchange
+
 // AdminConsentURL is where an administrator of tenant tid grants our app the downstream scopes
 // (Microsoft identity platform admin consent, v2). The redirect is our registered callback.
 func (p *Provider) AdminConsentURL(tid string, scopes []string) string {

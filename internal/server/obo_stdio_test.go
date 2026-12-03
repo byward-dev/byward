@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,11 +74,20 @@ func TestOfflineChecksRefuseATempDirTooLongForTheTokenSocketOnlyWithOnBehalfOf(t
 		return cfg
 	}
 	obo, plain := load("BYWARD_OBO_SCOPES="+graphUserRead), load()
+	exchangeEnv := slices.DeleteFunc(oidcEnv(t, "oidc", "https://idp.example.com", "byward", "s3cret", "BYWARD_OBO_AUDIENCE=downstream-api"),
+		func(kv string) bool { return strings.HasPrefix(kv, "BYWARD_ASSERTION_KEYS_DIR=") })
+	exchange, _, err := config.Load([]string{"--", bin, "-mcp"}, append(exchangeEnv, "BYWARD_DATA_DIR="+t.TempDir(), "BYWARD_PUBLIC_URL="+oboPublic+"/mcp"), os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("TMPDIR", "/"+strings.Repeat("d", 120)) // after the configs: t.TempDir reads it too
 	err = checkUpstream(obo)
 	if !errors.Is(err, stdio.ErrTempDirTooLong) || !strings.HasPrefix(err.Error(), "stdio upstream (BYWARD_OBO_SCOPES): ") ||
 		!strings.Contains(err.Error(), "TMPDIR") || strings.Contains(err.Error(), "BYWARD_UPSTREAM_COMMAND") {
 		t.Fatalf("with On-Behalf-Of: %v, want the token socket's path refused under BYWARD_OBO_SCOPES, naming TMPDIR and not the command settings", err)
+	}
+	if err := checkUpstream(exchange); !errors.Is(err, stdio.ErrTempDirTooLong) || !strings.HasPrefix(err.Error(), "stdio upstream (BYWARD_OBO_AUDIENCE): ") {
+		t.Fatalf("with a token exchange: %v, want the token socket's path refused under BYWARD_OBO_AUDIENCE", err)
 	}
 	if err := checkUpstream(plain); err != nil {
 		t.Fatalf("without On-Behalf-Of: %v, want none", err)

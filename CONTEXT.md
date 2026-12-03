@@ -91,7 +91,7 @@ An API the **upstream** calls on the **user**'s behalf (e.g. Microsoft Graph); t
 _Avoid_: upstream API, backend
 
 **Downstream token**:
-A token for a **downstream API**, obtained by the proxy On-Behalf-Of the **user** and sent to an HTTP **upstream** in a configured header, or given to a stdio **upstream process** through its **token socket**; never stored or logged (ADR-0017).
+A token for a **downstream API**, obtained by the proxy for the **user** by On-Behalf-Of (Entra) or token exchange (RFC 8693, an OIDC IdP such as Keycloak) and sent to an HTTP **upstream** in a configured header, or given to a stdio **upstream process** through its **token socket**; never stored or logged (ADR-0017, ADR-0033).
 _Avoid_: OBO token, delegated token
 
 **Access gate**:

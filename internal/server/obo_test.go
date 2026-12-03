@@ -23,6 +23,7 @@ import (
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/idp/entra"
+	"github.com/byward-dev/byward/internal/idp/oidc"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
@@ -253,6 +254,9 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 			"temporarily unavailable", `"reason":"unavailable"`, `"reason":"unavailable"`, "", ""},
 		{"any other refusal", &fakeidp.InvalidAssertion, oboToolsCall,
 			"could not get access to https://graph.microsoft.com on your behalf", `"idp_error_code":50013`, `"reason":"failed"`, "", ""},
+		// The token exchange's consent rule (ADR-0033 §6) is not Entra's: an invalid scope stays failed.
+		{"an invalid scope", &fakeidp.InvalidScope, oboToolsCall,
+			"could not get access to https://graph.microsoft.com on your behalf", `"idp_error_code":70011`, `"reason":"failed"`, "", ""},
 		// #204: Entra rejecting the proxy's own credential needs the operator, so it also alerts.
 		{"client secret rejected", &fakeidp.InvalidClientSecret, oboToolsCall,
 			"temporarily unavailable", `"reason":"unavailable: ` + idp.AlertCredentialRejected.Hint() + `"`, `"reason":"unavailable"`, "credential_rejected", idp.AlertCredentialRejected.Hint()},
@@ -365,10 +369,10 @@ func TestEachUserGetsTheirOwnDownstreamToken(t *testing.T) {
 // token, and nothing is exchanged.
 func TestAnAppOnlyCallerIsRelayedWithoutADownstreamToken(t *testing.T) {
 	d := &downstreamTokens{
-		cache: downstream.New(func(context.Context, string, string, []string) (downstream.Token, error) {
+		cache: downstream.New(func(context.Context, string, string, downstream.Request) (downstream.Token, error) {
 			t.Error("an exchange for an app-only caller")
 			return downstream.Token{}, nil
-		}, []string{graphUserRead}, 0, time.Now),
+		}, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now),
 		header: "X-Byward-Downstream-Token", resource: "https://graph.microsoft.com",
 		idpToken: func(context.Context, string) (string, time.Time, error) {
 			t.Error("a stored IdP token looked up for an app-only caller")
@@ -390,7 +394,7 @@ func TestAnAppOnlyCallerIsRelayedWithoutADownstreamToken(t *testing.T) {
 	}
 }
 
-// A request without a signed-in Entra user, or whose grant holds no IdP token, is refused before
+// A request without a signed-in user, or whose grant holds no IdP token, is refused before
 // any exchange, even when the user's token is cached, and never reaches the upstream.
 func TestDownstreamRefusesARequestWithoutAUsableGrant(t *testing.T) {
 	user := resource.Identity{Subject: "tid:oid", GrantID: "g", ClientID: "c"}
@@ -401,7 +405,7 @@ func TestDownstreamRefusesARequestWithoutAUsableGrant(t *testing.T) {
 		idpTokenErr error
 	}{
 		{"no identity", resource.Identity{}, false, nil},
-		{"a subject that is not an Entra user key", resource.Identity{Subject: "nocolon", GrantID: "g"}, true, nil},
+		{"no subject", resource.Identity{GrantID: "g"}, true, nil},
 		{"no grant", resource.Identity{Subject: "tid:oid"}, true, nil},
 		{"no IdP token in the grant", user, true, broker.ErrNoIdPAccessToken},
 	}
@@ -410,10 +414,10 @@ func TestDownstreamRefusesARequestWithoutAUsableGrant(t *testing.T) {
 			exchanges := 0
 			idpTokenErr := error(nil)
 			d := &downstreamTokens{
-				cache: downstream.New(func(context.Context, string, string, []string) (downstream.Token, error) {
+				cache: downstream.New(func(context.Context, string, string, downstream.Request) (downstream.Token, error) {
 					exchanges++
 					return downstream.Token{AccessToken: "t", ExpiresAt: time.Now().Add(time.Hour)}, nil
-				}, []string{graphUserRead}, 0, time.Now),
+				}, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now),
 				header: "X-Byward-Downstream-Token", resource: "https://graph.microsoft.com",
 				idpToken: func(context.Context, string) (string, time.Time, error) {
 					return "idp-token", time.Now().Add(time.Hour), idpTokenErr
@@ -441,56 +445,144 @@ func TestDownstreamRefusesARequestWithoutAUsableGrant(t *testing.T) {
 // A request that ends while its downstream token is being obtained, reading its grant or waiting
 // for the IdP, was not refused: no refusal is logged or answered as one. An MCP client that went
 // away records 499, never sent; at shutdown (shutdown.WithCancel) the MCP client, still there, gets
-// 503 on a connection that closes, and can retry (#529).
+// 503 on a connection that closes, and can retry (#529). Both exchanges run each cell through their
+// real adapter, Entra's On-Behalf-Of and an oidc IdP's token exchange; "while the IdP is asked", the
+// request ends only once its token request is held at the IdP's token endpoint (ADR-0033, #672).
 func TestARequestThatEndsWhileItsDownstreamTokenIsBeingObtainedIsNotARefusal(t *testing.T) {
-	for _, stage := range []struct {
-		name string
-		// idpToken reads the request's grant for its IdP token, as the store does: an ended request
-		// ends the read.
-		idpToken func(ctx context.Context) (string, time.Time, error)
+	for _, kind := range []struct {
+		name    string
+		subject string
+		// exchange is the kind's adapter against a fake IdP whose token endpoint holds every request
+		// until release is closed, signalling arrived as each comes in.
+		exchange func(t *testing.T, release, arrived chan struct{}) (downstream.Exchange, downstream.Request)
 	}{
-		{"while its grant is read", func(ctx context.Context) (string, time.Time, error) { return "", time.Time{}, ctx.Err() }},
-		{"while the IdP is asked", func(context.Context) (string, time.Time, error) { return "idp-token", time.Now().Add(time.Hour), nil }},
+		{"On-Behalf-Of", fakeidp.NewGUID() + ":oid", func(t *testing.T, release, arrived chan struct{}) (downstream.Exchange, downstream.Request) {
+			app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}}
+			fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app))
+			p, err := entra.New(entra.Config{Tenant: fake.TenantID(), ClientID: app.ID, ClientAuth: idp.ClientSecret("s3cret"), RedirectURL: oboPublic + "/callback/entra",
+				HTTPClient: &http.Client{Transport: holdTokenRequests(fake.Transport(), release, arrived)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Ready(context.Background()); err != nil { // so the exchange goes straight to the held token request
+				t.Fatal(err)
+			}
+			return p.Exchange, downstream.Request{Scopes: []string{graphUserRead}}
+		}},
+		{"token exchange", "user-key", func(t *testing.T, release, arrived chan struct{}) (downstream.Exchange, downstream.Request) {
+			app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, TokenExchange: true, ExchangeScopes: map[string]string{"downstream-api": "downstream-api"}}
+			fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(app))
+			p, err := oidc.New(oidc.Config{Issuer: fake.Issuer(), ClientID: app.ID, ClientAuth: idp.ClientSecret("s3cret"), RedirectURL: oboPublic + "/callback/oidc",
+				AllowLoopbackHTTP: true, HTTPClient: &http.Client{Transport: holdTokenRequests(fake.Transport(), release, arrived)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Ready(context.Background()); err != nil { // so the exchange goes straight to the held token request
+				t.Fatal(err)
+			}
+			return p.TokenExchange, downstream.Request{Audience: "downstream-api", Scopes: []string{"downstream-api"}}
+		}},
 	} {
-		for _, c := range []struct {
-			name       string
-			start      func() (context.Context, func())
-			status     int
-			body       string
-			connection string
+		for _, stage := range []struct {
+			name string
+			// idpToken reads the request's grant for its IdP token, as the store does: an ended request
+			// ends the read.
+			idpToken func(ctx context.Context) (string, time.Time, error)
+			held     bool // the request ends once its token request is held at the IdP, not before
 		}{
-			{"the MCP client went away", func() (context.Context, func()) { return context.WithCancel(context.Background()) }, 499, "", ""},
-			{"the proxy shuts down", func() (context.Context, func()) { return shutdown.WithCancel(context.Background()) }, http.StatusServiceUnavailable, "the proxy is shutting down\n", "close"},
+			{"while its grant is read", func(ctx context.Context) (string, time.Time, error) { return "", time.Time{}, ctx.Err() }, false},
+			{"while the IdP is asked", func(context.Context) (string, time.Time, error) { return "idp-token", time.Now().Add(time.Hour), nil }, true},
 		} {
-			t.Run(stage.name+", "+c.name, func(t *testing.T) {
-				release := make(chan struct{})
-				t.Cleanup(func() { close(release) })
-				logs := &logsink.Buffer{}
-				d := &downstreamTokens{
-					cache: downstream.New(func(context.Context, string, string, []string) (downstream.Token, error) {
-						<-release
-						return downstream.Token{AccessToken: "t", ExpiresAt: time.Now().Add(time.Hour)}, nil
-					}, []string{graphUserRead}, 0, time.Now),
-					header: "X-Byward-Downstream-Token", resource: "https://graph.microsoft.com",
-					idpToken: func(ctx context.Context, _ string) (string, time.Time, error) { return stage.idpToken(ctx) },
-					log:      slog.New(slog.NewJSONHandler(logs, nil)),
-				}
-				ctx, end := c.start()
-				end()
-				w := httptest.NewRecorder()
-				r := httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(oboToolsCall))
-				d.serve(w, r, resource.Identity{Subject: "tid:oid", GrantID: "g"}, true, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-					t.Error("a request that ended was relayed")
-				}))
-				if w.Code != c.status || w.Body.String() != c.body || w.Header().Get("Connection") != c.connection {
-					t.Fatalf("answer %d %q, Connection %q; want %d %q, %q", w.Code, w.Body, w.Header().Get("Connection"), c.status, c.body, c.connection)
-				}
-				if got := logs.String(); failureLogged(got) {
-					t.Fatalf("logged %s; want nothing at WARN or above for a request that ended", got)
-				}
-			})
+			for _, c := range []struct {
+				name       string
+				start      func() (context.Context, func())
+				status     int
+				body       string
+				connection string
+			}{
+				{"the MCP client went away", func() (context.Context, func()) { return context.WithCancel(context.Background()) }, 499, "", ""},
+				{"the proxy shuts down", func() (context.Context, func()) { return shutdown.WithCancel(context.Background()) }, http.StatusServiceUnavailable, "the proxy is shutting down\n", "close"},
+			} {
+				t.Run(kind.name+", "+stage.name+", "+c.name, func(t *testing.T) {
+					release, arrived := make(chan struct{}), make(chan struct{}, 1)
+					exchange, req := kind.exchange(t, release, arrived)
+					// After the fake's own cleanup is registered, so it runs first: the held exchange ends
+					// against a live IdP.
+					t.Cleanup(func() { close(release) })
+					logs := &logsink.Buffer{}
+					d := &downstreamTokens{
+						cache:  downstream.New(exchange, req, 0, time.Now),
+						header: "X-Byward-Downstream-Token", resource: "the API",
+						idpToken: func(ctx context.Context, _ string) (string, time.Time, error) { return stage.idpToken(ctx) },
+						log:      slog.New(slog.NewJSONHandler(logs, nil)),
+					}
+					ctx, end := c.start()
+					if !stage.held {
+						end()
+					}
+					w := httptest.NewRecorder()
+					r := httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(oboToolsCall))
+					served := make(chan struct{})
+					go func() {
+						defer close(served)
+						d.serve(w, r, resource.Identity{Subject: kind.subject, GrantID: "g"}, true, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+							t.Error("a request that ended was relayed")
+						}))
+					}()
+					if stage.held {
+						select {
+						case <-arrived:
+						case <-served:
+							t.Fatalf("answered %d %q before the exchange reached the IdP's token endpoint", w.Code, w.Body)
+						case <-time.After(10 * time.Second):
+							end()
+							<-served // serve never outlives the subtest
+							t.Fatal("the exchange never reached the IdP's token endpoint")
+						}
+						end()
+					}
+					select {
+					case <-served:
+					case <-time.After(10 * time.Second):
+						t.Fatal("the request ended, but serve did not return")
+					}
+					if w.Code != c.status || w.Body.String() != c.body || w.Header().Get("Connection") != c.connection {
+						t.Fatalf("answer %d %q, Connection %q; want %d %q, %q", w.Code, w.Body, w.Header().Get("Connection"), c.status, c.body, c.connection)
+					}
+					if got := logs.String(); failureLogged(got) {
+						t.Fatalf("logged %s; want nothing at WARN or above for a request that ended", got)
+					}
+				})
+			}
 		}
 	}
+}
+
+// holdTokenRequests is next with every POST (a token request) held until release is closed or the
+// request ends, signalling arrived (without blocking) as each comes in; discovery and keys pass.
+func holdTokenRequests(next http.RoundTripper, release, arrived chan struct{}) http.RoundTripper {
+	return heldTokenRequests{next, release, arrived}
+}
+
+type heldTokenRequests struct {
+	next    http.RoundTripper
+	release chan struct{}
+	arrived chan struct{}
+}
+
+func (h heldTokenRequests) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPost {
+		select {
+		case h.arrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-h.release:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}
+	return h.next.RoundTrip(r)
 }
 
 // #204: a refusal the IdP's error marks as an alert names the IdP's own fix when it has one, else
@@ -511,9 +603,9 @@ func TestARefusalThatNeedsTheOperatorNamesTheFix(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			logs := &logsink.Buffer{}
 			d := &downstreamTokens{
-				cache: downstream.New(func(context.Context, string, string, []string) (downstream.Token, error) {
+				cache: downstream.New(func(context.Context, string, string, downstream.Request) (downstream.Token, error) {
 					return downstream.Token{}, c.err
-				}, []string{graphUserRead}, 0, time.Now),
+				}, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now),
 				header: "X-Byward-Downstream-Token", resource: "https://graph.microsoft.com",
 				idpToken: func(context.Context, string) (string, time.Time, error) {
 					return "idp-token", time.Now().Add(time.Hour), nil
@@ -637,6 +729,21 @@ func TestDoctorDescribesOnBehalfOfForAStdioUpstream(t *testing.T) {
 	}
 }
 
+// For a token exchange, doctor names the audience and the IdP setup, never Entra's admin consent,
+// for either kind of upstream.
+func TestDoctorDescribesTheTokenExchange(t *testing.T) {
+	for name, cfg := range map[string]*config.Config{
+		"HTTP":  {UpstreamURL: mustURL(t, "https://upstream.example/mcp"), AssertionHeader: "Authorization", OBOAudience: "downstream-api", OBOHeader: "X-Byward-Downstream-Token"},
+		"stdio": {UpstreamCommand: []string{"/usr/bin/server"}, OBOAudience: "downstream-api"},
+	} {
+		msg := upstreamResult(cfg, noProxy).Message
+		if !strings.Contains(msg, "a token-exchange token for downstream-api") || !strings.Contains(msg, "(set up the IdP for the token exchange") ||
+			strings.Contains(msg, "admin consent") || strings.Contains(msg, "On-Behalf-Of") {
+			t.Errorf("%s upstream: doctor says %q", name, msg)
+		}
+	}
+}
+
 func mustURL(t *testing.T, raw string) *url.URL {
 	t.Helper()
 	u, err := url.Parse(raw)
@@ -683,9 +790,9 @@ func TestWithOBOInAuthorizationTheUpstreamGetsTheDownstreamTokenOrNothing(t *tes
 	cfg := &config.Config{UpstreamURL: mustURL(t, up.URL+"/mcp"), AssertionHeader: "X-Byward-Assertion", OBOHeader: "Authorization", UpstreamHeaderTimeout: time.Minute}
 	log := slog.New(slog.DiscardHandler)
 	d := &downstreamTokens{
-		cache: downstream.New(func(context.Context, string, string, []string) (downstream.Token, error) {
+		cache: downstream.New(func(context.Context, string, string, downstream.Request) (downstream.Token, error) {
 			return downstream.Token{AccessToken: "downstream-token", ExpiresAt: time.Now().Add(time.Hour)}, nil
-		}, []string{graphUserRead}, 0, time.Now),
+		}, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now),
 		header: cfg.OBOHeader, resource: "https://graph.microsoft.com", log: log,
 		idpToken: func(context.Context, string) (string, time.Time, error) {
 			return "idp-token", time.Now().Add(time.Hour), nil
@@ -727,25 +834,25 @@ func TestWithOBOInAuthorizationTheUpstreamGetsTheDownstreamTokenOrNothing(t *tes
 }
 
 // #196: a refusal names the downstream API to the user; one addressed by its app ID is named as an
-// application, so the user is not shown a bare GUID.
+// application, so the user is not shown a bare GUID. A token exchange's audience is named as given,
+// as an application when it is a client ID.
 func TestRefusalsNameTheDownstreamAPI(t *testing.T) {
-	for _, c := range []struct{ name, scope, want string }{
-		{"Microsoft Graph", graphUserRead, "access to https://graph.microsoft.com"},
-		{"an API of one's own", "api://00000000-0000-0000-0000-0000000000aa/Files.Read", "access to api://00000000-0000-0000-0000-0000000000aa"},
-		{"an API addressed by its app ID", "6dae42f8-4368-4678-94ff-3960e28e3630/.default", "access to the application 6dae42f8-4368-4678-94ff-3960e28e3630"},
+	for _, c := range []struct{ name, api, want string }{
+		{"Microsoft Graph", entraAPI([]string{graphUserRead}), "access to https://graph.microsoft.com"},
+		{"an API of one's own", entraAPI([]string{"api://00000000-0000-0000-0000-0000000000aa/Files.Read"}), "access to api://00000000-0000-0000-0000-0000000000aa"},
+		{"an API addressed by its app ID", entraAPI([]string{"6dae42f8-4368-4678-94ff-3960e28e3630/.default"}), "access to the application 6dae42f8-4368-4678-94ff-3960e28e3630"},
+		{"a token exchange's client ID audience", "downstream-api", "access to the application downstream-api"},
+		{"a token exchange's URI audience", "https://downstream.example/api", "access to https://downstream.example/api"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			scopes := []string{c.scope}
-			d := newDownstreamTokens(scopes, "X-Byward-Downstream-Token", nil, "entra",
+			// The exchange fails as Entra does without admin consent (AADSTS65001).
+			d := newDownstreamTokens(func(context.Context, string, string, downstream.Request) (downstream.Token, error) {
+				return downstream.Token{}, &idp.Error{Class: idp.SignInAgain, Code: entra.CodeConsentRequired}
+			}, downstream.Request{Scopes: []string{"s"}}, c.api, "X-Byward-Downstream-Token", entraConsentRequired, nil, "entra",
 				func(context.Context, string) (string, time.Time, error) {
 					return "idp-token", time.Now().Add(time.Hour), nil
 				},
 				slog.New(slog.DiscardHandler), Observability{})
-			// The exchange fails as Entra does without admin consent (AADSTS65001).
-			d.cache = downstream.New(func(context.Context, string, string, []string) (downstream.Token, error) {
-				return downstream.Token{}, &idp.Error{Class: idp.SignInAgain, Code: entra.CodeConsentRequired}
-			}, scopes, 0, time.Now)
-			d.consentURL = func(string) string { return "https://login.microsoftonline.com/x/v2.0/adminconsent" }
 			w := httptest.NewRecorder()
 			d.serve(w, httptest.NewRequest("POST", "/mcp", strings.NewReader(oboToolsCall)), resource.Identity{Subject: "tid:oid", GrantID: "g"}, true,
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a refused request was relayed") }))

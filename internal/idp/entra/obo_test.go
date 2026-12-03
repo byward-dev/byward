@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
@@ -39,6 +40,26 @@ func TestOnBehalfOfReturnsADownstreamToken(t *testing.T) {
 	}
 	if want := now().Add(time.Hour); tok.AccessToken == "" || tok.AccessToken == idpToken || !tok.ExpiresAt.Equal(want) {
 		t.Fatalf("downstream token expiring %v: want a new token expiring at %v (now + the IdP's expires_in)", tok.ExpiresAt, want)
+	}
+}
+
+// ADR-0033 §7: as a downstream.Exchange, On-Behalf-Of takes the user key and splits the tenant out
+// of it and asks that tenant (the fake refuses any other tenant); a key that is not tid:oid is
+// refused before anything is sent.
+func TestExchangeSplitsTheTenantOutOfTheUserKey(t *testing.T) {
+	e := newEnv(t, Config{}, fakeidp.WithUnknownTenantsRefused(true))
+	id, tokens, err := callback(t, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := e.p.Exchange(context.Background(), id.Subject, tokens.AccessToken, downstream.Request{Scopes: graphUserRead})
+	if err != nil || tok.AccessToken == "" || tok.AccessToken == tokens.AccessToken {
+		t.Fatalf("Exchange for %s: %v, token %v; want a new downstream token", id.Subject, err, tok.AccessToken != "")
+	}
+	for _, key := range []string{"", "no-colon", "not-a-guid:oid"} {
+		if tok, err := e.p.Exchange(context.Background(), key, tokens.AccessToken, downstream.Request{Scopes: graphUserRead}); idp.ClassOf(err) != idp.Fatal || err == nil || tok.AccessToken != "" {
+			t.Errorf("Exchange for user key %q: %v; want a Fatal refusal and no token", key, err)
+		}
 	}
 }
 

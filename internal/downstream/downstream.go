@@ -1,5 +1,5 @@
 // Package downstream gets the tokens an upstream needs to call a downstream API on the user's
-// behalf (ADR-0017): one exchange per user and scopes, kept in a bounded in-memory cache until
+// behalf (ADR-0017, ADR-0033): one exchange per user, audience and scopes, kept in a bounded in-memory cache until
 // shortly before the token or the IdP token it came from expires. Tokens are never stored or
 // logged.
 package downstream
@@ -47,22 +47,31 @@ type Token struct {
 	ExpiresAt   time.Time
 }
 
-// User is whom a token is for: the user key's tenant and object IDs (ADR-0012), and the user's IdP
-// token the exchange presents (the On-Behalf-Of request's assertion parameter) with its expiry.
+// User is whom a token is for: the user key (BYWARD_OIDC_SUBJECT_CLAIM, or Entra's tid:oid), and the
+// user's IdP token the exchange presents (On-Behalf-Of's assertion, token exchange's subject_token)
+// with its expiry.
 type User struct {
-	TenantID, ObjectID string
-	IdPToken           string
-	IdPTokenExpiresAt  time.Time // zero when the IdP gave none: then only the token's own expiry counts
+	Key               string
+	IdPToken          string
+	IdPTokenExpiresAt time.Time // zero when the IdP gave none: then only the token's own expiry counts
 }
 
-// Exchange obtains a token for the scopes on the user's behalf (Entra On-Behalf-Of).
-type Exchange func(ctx context.Context, tenantID, idpToken string, scopes []string) (Token, error)
+// Request is the downstream API a token is for: the audience (token exchange's audience, "" for
+// Entra, which addresses the API by its scopes) and the scopes.
+type Request struct {
+	Audience string
+	Scopes   []string
+}
 
-// Cache hands out downstream tokens for one set of scopes. It is safe for concurrent use;
+// Exchange obtains a token for req on the user's behalf: Entra On-Behalf-Of (ADR-0017), or RFC 8693
+// token exchange (ADR-0033).
+type Exchange func(ctx context.Context, userKey, idpToken string, req Request) (Token, error)
+
+// Cache hands out downstream tokens for one request. It is safe for concurrent use;
 // concurrent requests for the same user share one exchange, and errors are never cached.
 type Cache struct {
 	exchange Exchange
-	scopes   []string
+	req      Request // its scopes sorted
 	max      int
 	now      func() time.Time
 
@@ -85,14 +94,14 @@ type call struct {
 	err   error
 }
 
-// New returns a cache for scopes. max ≤ 0 means DefaultMaxEntries; now is the clock.
-func New(exchange Exchange, scopes []string, maxEntries int, now func() time.Time) *Cache {
+// New returns a cache for req. max ≤ 0 means DefaultMaxEntries; now is the clock.
+func New(exchange Exchange, req Request, maxEntries int, now func() time.Time) *Cache {
 	if maxEntries <= 0 {
 		maxEntries = DefaultMaxEntries
 	}
-	sorted := slices.Clone(scopes)
-	slices.Sort(sorted)
-	return &Cache{exchange: exchange, scopes: sorted, max: maxEntries, now: now,
+	req.Scopes = slices.Clone(req.Scopes)
+	slices.Sort(req.Scopes)
+	return &Cache{exchange: exchange, req: req, max: maxEntries, now: now,
 		entries: map[string]*list.Element{}, order: list.New(), inFlight: map[string]*call{}}
 }
 
@@ -100,7 +109,9 @@ func New(exchange Exchange, scopes []string, maxEntries int, now func() time.Tim
 // IdP token has not expired, otherwise from a new exchange. It reports whether it came from the
 // cache.
 func (c *Cache) Token(ctx context.Context, u User) (Token, bool, error) {
-	key := u.TenantID + "\x00" + u.ObjectID + "\x00" + strings.Join(c.scopes, " ")
+	// The audience and scopes are this cache's alone (one Request per Cache); they keep the key whole
+	// all the same (ADR-0033 §5).
+	key := u.Key + "\x00" + c.req.Audience + "\x00" + strings.Join(c.req.Scopes, " ")
 	c.mu.Lock()
 	if el, ok := c.entries[key]; ok {
 		e := el.Value.(*entry)
@@ -150,7 +161,7 @@ func (c *Cache) run(ctx context.Context, key string, u User, cl *call) {
 		close(cl.done)
 	}()
 	cl.err = errUnfinished // a return or a panic replaces it; runtime.Goexit leaves it
-	cl.token, cl.err = c.exchange(ctx, u.TenantID, u.IdPToken, c.scopes)
+	cl.token, cl.err = c.exchange(ctx, u.Key, u.IdPToken, c.req)
 	cl.until = cl.token.ExpiresAt.Add(-Margin)
 	if !u.IdPTokenExpiresAt.IsZero() && u.IdPTokenExpiresAt.Before(cl.until) { // zero: the IdP gave no expiry
 		cl.until = u.IdPTokenExpiresAt

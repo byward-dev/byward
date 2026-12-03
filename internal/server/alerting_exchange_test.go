@@ -36,16 +36,16 @@ func TestAnOnBehalfOfAlertIsCountedAndLoggedOncePerExchange(t *testing.T) {
 				logs := &logsink.Buffer{}
 				m := metrics.New()
 				release := make(chan struct{})
-				exchange := alertingExchange(func(context.Context, string, string, []string) (downstream.Token, error) {
+				exchange := alertingExchange(func(context.Context, string, string, downstream.Request) (downstream.Token, error) {
 					<-release
 					return downstream.Token{}, c.fail
 				}, "entra", logging.New(logs, "json"), Observability{Metrics: m})
-				cache := downstream.New(exchange, []string{graphUserRead}, 0, time.Now)
+				cache := downstream.New(exchange, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now)
 				ctx, cancel := context.WithCancel(context.Background())
 				var wg sync.WaitGroup
 				for range c.waiters {
 					wg.Go(func() {
-						_, _, _ = cache.Token(ctx, downstream.User{TenantID: "tid", ObjectID: "oid", IdPToken: "a", IdPTokenExpiresAt: time.Now().Add(time.Hour)})
+						_, _, _ = cache.Token(ctx, downstream.User{Key: "tid:oid", IdPToken: "a", IdPTokenExpiresAt: time.Now().Add(time.Hour)})
 					})
 				}
 				synctest.Wait() // one request in the exchange, the rest waiting on it

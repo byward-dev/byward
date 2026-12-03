@@ -90,9 +90,9 @@ An OIDC IdP usually lets anyone with an account sign in, so an empty
   (`/byward-users`) unless "Full group path" is off.
   Keycloak puts realm roles under `realm_access.roles` by default; add a "User Realm Role" mapper
   with the token claim name `roles` (and a "Group Membership" mapper for `groups`) so the gate sees
-  them. The integration test checks this against Keycloak 26.8.0
-  (`TestIntegrationKeycloakSignsAUserInAndRefreshes`); the manual run in the [Keycloak guide](keycloak.md)
-  used 26.8.2.
+  them. The integration test checks this against Keycloak 26.8.2
+  (`TestIntegrationKeycloakSignsAUserInAndRefreshes`), as did the manual run in the
+  [Keycloak guide](keycloak.md).
 - `BYWARD_OIDC_ROLES_CLAIM` and `BYWARD_OIDC_GROUPS_CLAIM` (since v0.3.0) name another claim for an IdP
   that cannot send `roles` or `groups`, such as Auth0
   ([roles in the ID token](auth0.md#2-roles-in-the-id-token)). Either claim must be an array of

@@ -26,9 +26,10 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 )
 
-// keycloakImage is Keycloak 26.8.0 (quay.io, 2026-10-10), pinned by digest. Dependabot does not
-// see Go constants: keep it at least 14 days old by the registry date when updating (ADR-0024 §5).
-const keycloakImage = "quay.io/keycloak/keycloak:26.8.0@sha256:27b3230fbabb8c9ff3c66c864cf09dcd8a41aca82e5100679d109ef0eeb05741"
+// keycloakImage is Keycloak 26.8.2 (quay.io, 2026-11-19), the version #430's token-exchange spike
+// measured, pinned by digest. Dependabot does not see Go constants: keep it at least 14 days old by
+// the registry date when updating (ADR-0024 §5).
+const keycloakImage = "quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
 
 // keycloakStartup bounds Keycloak's start and realm import.
 const keycloakStartup = 3 * time.Minute
@@ -115,7 +116,9 @@ func startKeycloak(t *testing.T, realm map[string]any) string {
 	name := containerName(t, "byward-keycloak-")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() }) //nolint:gosec // G204: our own container name
 	// Docker picks the host port, so no other process can take it between choosing and binding.
+	// The bootstrap admin lets a test change the realm through the admin API (keycloakAdmin).
 	run := exec.Command("docker", "run", "-d", "--name", name, "-p", "127.0.0.1::8080", //nolint:gosec // G204: a pinned image and our own arguments
+		"-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin", "-e", "KC_BOOTSTRAP_ADMIN_PASSWORD="+keycloakAdminPassword,
 		"-v", dir+":/opt/keycloak/data/import:ro", keycloakImage, "start-dev", "--import-realm")
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("docker run keycloak: %v\n%s", err, out)
@@ -144,14 +147,16 @@ func startKeycloak(t *testing.T, realm map[string]any) string {
 	}
 }
 
+// keycloakUser is a test realm's user name, with the password name-password and the realm roles.
+func keycloakUser(name string, roles ...string) map[string]any {
+	return map[string]any{"username": name, "enabled": true, "email": name + "@example.com", "emailVerified": true,
+		"firstName": name, "lastName": "Test", "credentials": []any{map[string]any{"type": "password", "value": name + "-password", "temporary": false}},
+		"realmRoles": roles, "requiredActions": []any{}}
+}
+
 // keycloakRealm is the test realm: the proxy's confidential client with a realm-role mapper named
 // roles, alice with the mcp-user role and bob without it.
 func keycloakRealm(redirect string) map[string]any {
-	user := func(name string, roles ...string) map[string]any {
-		return map[string]any{"username": name, "enabled": true, "email": name + "@example.com", "emailVerified": true,
-			"firstName": name, "lastName": "Test", "credentials": []any{map[string]any{"type": "password", "value": name + "-password", "temporary": false}},
-			"realmRoles": roles, "requiredActions": []any{}}
-	}
 	return map[string]any{
 		"realm": "byward", "enabled": true,
 		"roles": map[string]any{"realm": []any{map[string]any{"name": "mcp-user"}}},
@@ -164,7 +169,7 @@ func keycloakRealm(redirect string) map[string]any {
 				"config": map[string]any{"claim.name": "roles", "multivalued": "true", "jsonType.label": "String",
 					"id.token.claim": "true", "access.token.claim": "true", "userinfo.token.claim": "true"}}},
 		}},
-		"users": []any{user("alice", "mcp-user"), user("bob")},
+		"users": []any{keycloakUser("alice", "mcp-user"), keycloakUser("bob")},
 	}
 }
 

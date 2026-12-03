@@ -90,6 +90,8 @@ func TestAPlainHTTPUpstreamAtAPublicAddressIsWarnedAbout(t *testing.T) {
 		{"public IPv6 literal", "http://[2001:db8::7]/mcp", nil, nil, "2001:db8::7"},
 		{"every secret", "http://203.0.113.7/mcp", nil, func(c *config.Config) { withCredential(c); c.OBOScopes = []string{"api://x/.default"} },
 			"travel in clear: the identity assertion, the upstream credential, an On-Behalf-Of token for a downstream API"},
+		{"a token exchange", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.OBOAudience = "downstream-api" },
+			"travel in clear: the identity assertion, a token-exchange token for a downstream API"},
 		{"only the credential", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.NoAuth = true; withCredential(c) }, "travel in clear: the upstream credential"},
 		{"private", "http://mcp.internal/mcp", resolvesTo("mcp.internal", "10.0.0.7", "192.168.1.7"), nil, ""},
 		{"loopback", "http://localhost:9000/mcp", resolvesTo("localhost", "127.0.0.1", "::1"), nil, ""},

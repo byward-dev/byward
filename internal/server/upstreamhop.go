@@ -20,7 +20,10 @@ func inClear(cfg *config.Config) []string {
 	if cfg.UpstreamCredential != "" {
 		s = append(s, "the upstream credential")
 	}
-	if len(cfg.OBOScopes) > 0 {
+	switch {
+	case cfg.OBOAudience != "":
+		s = append(s, "a token-exchange token for a downstream API")
+	case len(cfg.OBOScopes) > 0:
 		s = append(s, "an On-Behalf-Of token for a downstream API")
 	}
 	return s

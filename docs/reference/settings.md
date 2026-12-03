@@ -136,7 +136,8 @@ the cause, never by its path.
 
 | Flag | Environment | Default | Description |
 |---|---|---|---|
-| `--obo-scopes` | `BYWARD_OBO_SCOPES` | — | On-Behalf-Of: space-separated scopes of one downstream API, e.g. https://graph.microsoft.com/User.Read; the HTTP upstream then gets a token for them in BYWARD_OBO_HEADER on every request, a stdio upstream on its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET); empty turns it off (ADR-0017, docs/how-to/downstream-apis.md) |
+| `--obo-scopes` | `BYWARD_OBO_SCOPES` | — | On-Behalf-Of: space-separated scopes of one downstream API; with entra, its scope URIs, e.g. https://graph.microsoft.com/User.Read, and setting them turns On-Behalf-Of on; with an oidc IdP, plain scope names for the token exchange BYWARD_OBO_AUDIENCE turns on (Keycloak: the client scope that adds the audience). The HTTP upstream then gets a downstream token in BYWARD_OBO_HEADER on every request, a stdio upstream on its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) (ADR-0017, ADR-0033, docs/how-to/downstream-apis.md) |
+| `--obo-audience` | `BYWARD_OBO_AUDIENCE` | — | with an oidc IdP: the downstream API as the IdP names it (a Keycloak client ID, an Okta authorization server's audience); setting it turns on the RFC 8693 token exchange by byward's sign-in client, for a downstream token delivered as with On-Behalf-Of; refused with entra, google and auth0 (ADR-0033, docs/how-to/downstream-apis.md) |
 | `--obo-header` | `BYWARD_OBO_HEADER` | X-Byward-Downstream-Token | On-Behalf-Of: request header that carries the downstream API token to the HTTP upstream, as Bearer <token>; inbound copies are always removed (ADR-0017 §3); not for a stdio upstream |
 
 ## Sealing keys and store

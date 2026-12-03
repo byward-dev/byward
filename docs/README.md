@@ -47,7 +47,8 @@ Then, for every deployment:
 - [Tell the upstream who the user is](how-to/identity-assertion.md) (the identity assertion), or
   [plain identity headers](how-to/plain-identity-headers.md) for an upstream that cannot verify a JWT.
 - [Give the upstream the proxy's own credential](how-to/upstream-credential.md).
-- [Call a downstream API as the user](how-to/downstream-apis.md) (Entra On-Behalf-Of), and the worked
+- [Call a downstream API as the user](how-to/downstream-apis.md) (Entra On-Behalf-Of, or token
+  exchange with Keycloak and other OIDC IdPs), and the worked
   example [Microsoft 365 data through Graph](how-to/microsoft-365.md).
 - [mcp-grafana behind byward](how-to/behind-byward/mcp-grafana.md): each user is themselves in
   Grafana, with their own role.
