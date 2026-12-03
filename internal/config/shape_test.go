@@ -134,11 +134,17 @@ func TestAValueShownAsGivenIsQuotedWhenItHoldsACharacterThatIsNotPrintableOrAByt
 		{"as given, a bidi override", asGivenShape, "a\u202eb", `"a\u202eb"`},
 		{"as given, a no-break space", asGivenShape, "a\u00a0b", `"a\u00a0b"`},
 		{"as given, a byte that is not UTF-8", asGivenShape, "a\x9bb", `"a\x9bb"`},
+		{"as given, a combining grapheme joiner", asGivenShape, "a\u034fb", `"a\u034fb"`}, // default-ignorable, printable to IsPrint (#739)
+		{"as given, a variation selector", asGivenShape, "ok\ufe0f", `"ok\ufe0f"`},
+		{"as given, a Hangul filler", asGivenShape, "\u3164", `"\u3164"`},
+		{"as given, a variation selector above the BMP", asGivenShape, "x\U000e0100", `"x\U000e0100"`},
+		{"as given, a backslash and a Hangul filler", asGivenShape, `a\` + "\u3164", `"a\\\u3164"`},
 		{"as given, non-ASCII with a newline", asGivenShape, "Café\nx", `"Café\nx"`},
 		{"as given, printable", asGivenShape, "Contoso IT", "Contoso IT"},
 		{"as given, printable non-ASCII", asGivenShape, "Café Zürich", "Café Zürich"},
 		{"URL list, an entry that is not a URL, with a newline", urlListShape, "https://h.example/x?k=1,bad\nBYWARD_DEV=true", `https://h.example/x?…, "bad\nBYWARD_DEV=true"`},
 		{"URL list, a printable entry that is not a URL", urlListShape, "https://h.example/x,bad.example", "https://h.example/x, bad.example"},
+		{"URL list, an entry that is not a URL, with a Hangul filler", urlListShape, "https://h.example/x,b\u3164ad", `https://h.example/x, "b\u3164ad"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := (Value{Setting: Setting{shape: c.shape}, Given: NewOpaque(c.raw)}).Display(); got != c.shown {
@@ -164,20 +170,20 @@ func TestAURLListShowsAnEntryWithASchemeAsAURL(t *testing.T) {
 }
 
 // Every setting shows any value, whatever it holds, on one line of printable characters, so no value
-// can start a line of its own in --print-config (#505). A setting whose shape forgets the rule, such
-// as a new shape, fails here.
+// can start a line of its own in --print-config (#505), nor hold a character that shows as nothing
+// (#739). A setting whose shape forgets the rule, such as a new shape, fails here.
 func TestEverySettingShowsAnyValueOnOneLineOfPrintableCharacters(t *testing.T) {
 	hostile := []string{
 		"x\nBYWARD_DEV=true", "x\r\nBYWARD_DEV=true", "x\x1b[2K", "a\u2028b", "a\x9bb", "a\tb", "a\x7fb",
-		"a\u202eb", "a\u00a0b", "a\u0085b", "Café\nx",
+		"a\u202eb", "a\u00a0b", "a\u0085b", "Café\nx", "a\u034fb", "ok\ufe0f", "\u3164", "x\U000e0100",
 		"https://h.example/a\nb", "https://h.example/a\u2028b?k=v", "https://h.example/x,bad\nc",
-		"https://h.example/a%0Ab", "https://a\u0085b.example/",
-		`["/bin/x\nBYWARD_DEV=true","a"]`, `["/bin/x\u2028y"]`, `{"k":"v\nBYWARD_DEV=true"}`,
+		"https://h.example/a%0Ab", "https://a\u0085b.example/", "https://h.example/a\u034fb", "https://h.example/x,b\u3164",
+		`["/bin/x\nBYWARD_DEV=true","a"]`, `["/bin/x\u2028y"]`, `{"k":"v\nBYWARD_DEV=true"}`, `["/bin/x\u034fy"]`,
 	}
 	for _, s := range registry {
 		for _, raw := range hostile {
 			got := Value{Setting: s, Given: NewOpaque(raw)}.Display()
-			if !utf8.ValidString(got) || strings.ContainsFunc(got, func(r rune) bool { return !strconv.IsPrint(r) }) {
+			if !utf8.ValidString(got) || strings.ContainsFunc(got, func(r rune) bool { return !strconv.IsPrint(r) }) || strings.ContainsAny(got, "\u034f\ufe0f\u3164\U000e0100") {
 				t.Errorf("%s shows %q as %q: not one line of printable characters", s.Name, raw, got)
 			}
 		}

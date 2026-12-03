@@ -82,11 +82,14 @@ func (b *Broker) scopeText() string {
 	return "Use " + b.upstreamName() + " as you, with everything you can do there."
 }
 
-// displayName strips control and format characters (bidi overrides among them) and cuts the name to
-// 80 characters; an empty result falls back.
+// displayName strips control and format characters (bidi overrides among them) and the other
+// default-ignorable ones, which show as nothing (U+3164 HANGUL FILLER, #739), and cuts the name to 80
+// characters; an empty result falls back, so a name of only such characters never shows the page a
+// blank client.
 func displayName(name, fallback string) string {
 	clean := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		// The default-ignorable test is the second copy of logging's defaultIgnorable; extract it at the third.
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
 			return -1
 		}
 		return r

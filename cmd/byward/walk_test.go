@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"maps"
 	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -40,6 +42,33 @@ var walkOnlyForms = []struct{ name, value string }{
 	{"password cut across JSON, text before the scheme", `["dsn=postgres://app:` + "LK7CANARY" + `","x@db"]`},
 	{"password cut across JSON, a percent-encoded @", `["postgres://app:` + "LK7CANARY" + `","x%40db"]`},
 	{"password cut across JSON, a password trimmed away", `["postgres://app:\"","` + "LK7CANARY" + `@db"]`},
+}
+
+// walkInvisibleForms are values holding a default-ignorable rune that strconv.IsPrint accepts, which a
+// terminal shows as nothing (#739): a surface must show such a value escaped, refuse it or keep it
+// out, never show it raw, where "ad\u034fmin" reads as "admin".
+var walkInvisibleForms = []struct {
+	name, value string
+	r           rune
+}{
+	{"U+034F combining grapheme joiner", "ad\u034fmin", 0x034f},
+	{"U+FE0F variation selector-16", "admin\ufe0f", 0xfe0f},
+	{"U+3164 Hangul filler", "\u3164admin", 0x3164},
+}
+
+// invisibleOutcome is what a surface did with a value holding r: shown raw (r is in its output),
+// escaped (its \u escape is, or its percent-encoding in a URL), refused (exit 2, neither), or kept out
+// (accepted, and printed without it).
+func invisibleOutcome(code int, out string, r rune) string {
+	switch {
+	case strings.ContainsRune(out, r):
+		return "shown raw"
+	case strings.Contains(out, fmt.Sprintf(`\u%04x`, r)), strings.Contains(out, url.QueryEscape(string(r))):
+		return "escaped"
+	case code == exitConfig:
+		return "refused"
+	}
+	return "kept out"
 }
 
 // walkSurface is one place byward prints a value it was given: run gives it v and returns the exit
@@ -169,8 +198,10 @@ func walkOutcome(code int, out string) string {
 // testdata/walk.golden records (#657, the decision golden of AGENTS.md's Pinned tier). The cells a
 // surface shows are listed again in testdata/walk.shown, so a cell newly shown is a reviewed diff of
 // that file: the opaque Bearer credential in each --print-config surface that shows the value it was
-// given (a Known gap, docs/security-posture.md), and walkOnlyForms' cells (a Known residual, or
-// allowed by decision, #657).
+// given (a Known gap, docs/security-posture.md), walkOnlyForms' cells (a Known residual, or
+// allowed by decision, #657), and a default-ignorable rune in init entra's upstream URL, which the URL
+// rule accepts outside the host (a Known gap, #739, #743). walkInvisibleForms' cells record how each
+// surface shows a value holding a rune that shows as nothing (#739).
 // Regenerate with BYWARD_UPDATE_GOLDEN=1 and review both diffs.
 func TestEveryPrintingSurfaceDecidesEveryKindAsPinned(t *testing.T) {
 	t.Setenv("PGSSLMODE", "verify-full")
@@ -191,15 +222,30 @@ func TestEveryPrintingSurfaceDecidesEveryKindAsPinned(t *testing.T) {
 	all.WriteString("# Generated: BYWARD_UPDATE_GOLDEN=1 rewrites it. surface | kind | outcome (#657)\n")
 	shown.WriteString("# Generated: the cells of walk.golden that show a value; each is a Known gap (docs/security-posture.md), a Known residual or allowed by decision (#657)\n")
 	shown.WriteString("# a connection string with a password, cut across two JSON strings, that the list rule does not find (text before the scheme, a percent-encoded @, or a password trimmed away), is allowed by decision (#657)\n")
+	shown.WriteString("# a default-ignorable rune in a URL's query is accepted by the URL rule, and init entra writes the URL into its script as given: a Known gap (#739, #743)\n")
+	// Each cell is a form and how its outcome is read: a kind of the catalogue by its canary, a
+	// value holding an invisible rune by that rune. An outcome that shows the value ("shown", "shown
+	// raw") is listed in walk.shown too.
+	type walkCell struct {
+		name, value string
+		outcome     func(code int, out string) string
+	}
+	var cells []walkCell
+	for _, form := range append(slices.Clone(secretForms), walkOnlyForms...) {
+		if slices.Contains(walkKinds, form.name) || slices.Contains(walkOnlyForms, form) {
+			cells = append(cells, walkCell{form.name, form.value, walkOutcome})
+		}
+	}
+	for _, form := range walkInvisibleForms {
+		cells = append(cells, walkCell{form.name, form.value, func(code int, out string) string { return invisibleOutcome(code, out, form.r) }})
+	}
 	for _, s := range surfaces {
-		for _, form := range append(slices.Clone(secretForms), walkOnlyForms...) {
-			if !slices.Contains(walkKinds, form.name) && !slices.Contains(walkOnlyForms, form) {
-				continue
-			}
-			code, out := s.run(form.value)
-			line := s.name + " | " + form.name + " | " + walkOutcome(code, out) + "\n"
+		for _, c := range cells {
+			code, out := s.run(c.value)
+			outcome := c.outcome(code, out)
+			line := s.name + " | " + c.name + " | " + outcome + "\n"
 			all.WriteString(line)
-			if walkOutcome(code, out) == "shown" {
+			if strings.HasPrefix(outcome, "shown") {
 				shown.WriteString(line)
 			}
 		}

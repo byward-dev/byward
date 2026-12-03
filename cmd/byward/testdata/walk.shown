@@ -1,5 +1,6 @@
 # Generated: the cells of walk.golden that show a value; each is a Known gap (docs/security-posture.md), a Known residual or allowed by decision (#657)
 # a connection string with a password, cut across two JSON strings, that the list rule does not find (text before the scheme, a percent-encoded @, or a password trimmed away), is allowed by decision (#657)
+# a default-ignorable rune in a URL's query is accepted by the URL rule, and init entra writes the URL into its script as given: a Known gap (#739, #743)
 startup log, a free-text setting | DSN with JSON-escaped slashes, outside JSON | shown
 startup log, a free-text setting | JSON line naming an origin, then an email | shown
 startup log, a free-text setting | password cut across JSON before the : | shown
@@ -27,6 +28,9 @@ startup log, a free-text setting | password cut across JSON, a password trimmed 
 init entra --public-url, in its path | password key after an escaped backslash in a JSON line | shown
 init entra --public-url, in its path | DSN with JSON-escaped slashes, outside JSON | shown
 init entra --upstream-url, in its query | DSN with JSON-escaped slashes, outside JSON | shown
+init entra --upstream-url, in its query | U+034F combining grapheme joiner | shown raw
+init entra --upstream-url, in its query | U+FE0F variation selector-16 | shown raw
+init entra --upstream-url, in its query | U+3164 Hangul filler | shown raw
 revoke-user under oidc, the user key | DSN with JSON-escaped slashes, outside JSON | shown
 revoke-user under oidc, the user key | JSON line naming an origin, then an email | shown
 revoke-user under oidc, the user key | password cut across JSON before the : | shown

@@ -72,7 +72,7 @@ var allowed = map[string]bool{
 func New(w io.Writer, format string) *slog.Logger {
 	opts := &slog.HandlerOptions{ReplaceAttr: replace}
 	if format == "text" {
-		return slog.New(requestIDHandler{Handler: slog.NewTextHandler(w, opts)})
+		return slog.New(requestIDHandler{Handler: slog.NewTextHandler(textEscaper{w}, opts)})
 	}
 	return slog.New(requestIDHandler{Handler: slog.NewJSONHandler(jsonEscaper{w}, opts)})
 }

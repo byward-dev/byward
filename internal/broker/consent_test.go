@@ -226,6 +226,23 @@ func TestAnInvisibleUpstreamNameFallsBackToThePublicHost(t *testing.T) {
 	}
 }
 
+// A client whose registered name shows as nothing is named on the consent page by its client ID, so
+// the user always sees which app asks (#739): a name of default-ignorable characters only, which
+// strconv.IsPrint accepts, falls back as a name of format characters does.
+func TestAClientWhoseNameShowsAsNothingIsNamedByItsClientID(t *testing.T) {
+	for _, name := range []string{"\u3164", "\u034f\ufe0f \u3164", "\u200b"} {
+		e := newEnv(t)
+		e.reg.rename(clientID, name)
+		text := visibleText(e.showConsent(t, nil).body)
+		if !strings.Contains(text, clientID+" (Not verified)") {
+			t.Errorf("%q: the page does not name the client by its ID: %s", name, text)
+		}
+		if strings.ContainsAny(text, "\u3164\u034f\ufe0f\u200b") {
+			t.Errorf("%q: the name reached the page: %s", name, text)
+		}
+	}
+}
+
 func TestClientNamesAreSanitisedForDisplay(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"a plain name is shown unchanged", "Claude Code", "Claude Code"},
@@ -233,6 +250,9 @@ func TestClientNamesAreSanitisedForDisplay(t *testing.T) {
 		{"bidi overrides go", "abc\u202egnp.exe", "abcgnp.exe"},
 		{"whitespace collapses", "  a \t\n b  ", "a b"},
 		{"a name of only invisible characters falls back", "\u200b", "fallback"},
+		{"a name of only a Hangul filler falls back", "\u3164", "fallback"}, // default-ignorable, printable to strconv (#739)
+		{"a name of only variation selectors falls back", "\ufe0f\U000e0100", "fallback"},
+		{"a grapheme joiner padding a real name goes", "Cla\u034fude Code\u034f", "Claude Code"},
 		{"an empty name falls back", "", "fallback"},
 		{"80 characters at most", strings.Repeat("x", 100), strings.Repeat("x", 79) + "…"},
 	} {
