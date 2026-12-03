@@ -1,6 +1,6 @@
 # ADR-0017: Delegation — proxy-side Entra On-Behalf-Of in v0.1
 
-- Status: Accepted; amended 2026-11-06 (release), 2026-11-07, 2026-11-08 (#195, #141); amended by ADR-0029
+- Status: Accepted; amended 2026-11-06 (release), 2026-11-07, 2026-11-08 (#195, #141); amended by ADR-0029, ADR-0033
 - Date: 2026-11-06
 - Issue: #15 (F14)
 
@@ -30,6 +30,7 @@ tested.
 
 1. **Proxy-side OBO, Entra only (`entra-obo`), in v0.1.** Only our IdP app holds the credential the
    exchange needs. A generic RFC 8693 adapter (Keycloak, Okta) comes later.
+   _Amended by ADR-0033: RFC 8693 token exchange for the `oidc` IdPs but Google, beside Entra's On-Behalf-Of._
 2. **Downstream scopes are configured per upstream;** the assertion is the stored `access_as_user`
    token.
 3. **The downstream token goes in a dedicated header,** stripped from inbound requests (ADR-0016), never
@@ -66,7 +67,8 @@ Decisions 1 and 5 as "v0.2".
   On-Behalf-Of off) and `BYWARD_OBO_HEADER` (default `X-Byward-Downstream-Token`; stripped from inbound
   requests, sent as `Bearer <token>`). HTTP upstreams with Entra only: a stdio upstream gets its
   environment once per user and cannot receive a per-request token, so startup refuses the setting
-  with stdio, with `--insecure-no-auth` and with any `BYWARD_IDP` but `entra`. The header is never the
+  with stdio, with `--insecure-no-auth` and with any `BYWARD_IDP` but `entra` (_amended by ADR-0033:
+  `oidc` and its presets too, `google` still refused_). The header is never the
   assertion's, `Authorization` or the operator credential's (ADR-0016 §7).
 - **Every request to the upstream** carries the header, from the cache first, except an app-only
   caller's (ADR-0022): it acts for no user, so it is relayed without one, and the assertion's
