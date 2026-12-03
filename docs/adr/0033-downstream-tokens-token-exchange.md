@@ -27,7 +27,7 @@ comes later". With the other IdPs, the upstream gets the identity assertion but 
 - **Three things to configure:** an Audience mapper adding byward to its own login token, the client's "Standard token exchange" switch, and a client scope with an Audience mapper for the target.
 - **What byward sends:** `audience` and `scope` together. `resource` is ignored silently (measured).
 - **The answer:** no refresh token, and the exchanged token's `exp` equals the subject token's.
-- **Errors:** every subject-token fault is 400 `invalid_request` "Invalid token", and so is the exchange switch turned off.
+- **Errors:** every subject-token fault is 400 `invalid_request` "Invalid token"; the exchange switch turned off is 400 `invalid_request` too, with its own description.
 - **Errors for byward's real request** (`audience` plus `scope`, measured by an integration test on the same version): a client scope not assigned to byward's client is 400 `invalid_scope`; an assigned client scope without its Audience mapper is 400 `invalid_request` "Requested audience not available".
 - **Client authentication:** client secret and `private_key_jwt` both work.
 - **Lifetime:** the default access token lifetime is 5 minutes; a per-client override works.
@@ -38,7 +38,7 @@ The Okta custom authorization server does not, in either metadata document.
 **Competitors** (their source, read 2026-12-02):
 - **Who exchanges:**
   - agentgateway, ToolHive and ContextForge exchange the client's inbound token or their own.
-  - fastmcp and ToolHive use Entra OBO only.
+  - fastmcp uses Entra OBO only; ToolHive has separate RFC 8693 and Entra OBO paths.
   - babs and oauth2-proxy pass the IdP token through.
 - **Common gaps:**
   - none checks discovery;
