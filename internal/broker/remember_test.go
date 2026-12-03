@@ -362,6 +362,8 @@ func TestARememberedSignInGetsNoCodeUnlessTheCallbackCanConfirmTheClientAndConse
 		"its trust withdrawn":       {func(_ *testing.T, e *env) { e.reg.demote(clientID) }, http.StatusOK},
 		"the consent check failing": {func(_ *testing.T, e *env) { e.st.Fail(errStoreDown, "Consent") }, http.StatusOK},
 		"the registry down":         {func(_ *testing.T, e *env) { e.reg.fail() }, http.StatusInternalServerError},
+		// A replica raised to 89 days answers the callback of a login another, still at 30 days, let skip the page (#727).
+		"the grant lifetime raised": {func(t *testing.T, e *env) { e.restartWith(t, 0, 89*24*time.Hour, 89*24*time.Hour) }, http.StatusOK},
 		"consent forgotten by revoke-user": {func(t *testing.T, e *env) {
 			if err := e.st.RevokeSubject(context.Background(), user(e).Subject, e.now.Add(1), e.now); err != nil {
 				t.Fatal(err)
