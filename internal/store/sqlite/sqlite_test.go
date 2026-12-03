@@ -954,51 +954,41 @@ func copyFile(t *testing.T, from, to string) {
 	}
 }
 
-// A replica still on the binary before v8 re-approves a consent with its own statement, which sets
-// approved_at but not records_lifetime_at; its scopes followed the old rule, so the mark must not
-// survive (#363).
-func TestAnOlderBinarysReapprovalUnmarksTheConsent(t *testing.T) {
-	// Later or earlier than the mark: a replica's clock may lag, and only equality keeps it.
-	for _, skew := range []time.Duration{time.Second, -time.Second} {
-		dir := t.TempDir()
-		s := open(t, dir, filepath.Join(t.TempDir(), "writes"))
-		k := store.ConsentKey{Issuer: "https://idp.example/v2.0", Subject: "tid:alice", ClientID: "c", Redirect: "https://app.example/cb", Resource: "https://mcp.example.com/mcp"}
-		must(t, s.RememberConsent(ctx, store.Consent{Key: k, Scopes: []string{"mcp"}, ApprovedAt: storetest.FixtureCreated, ExpiresAt: storetest.FixtureExpires, RecordsLifetime: true}))
-		reapproved := storetest.FixtureCreated.Add(skew)
-		_, err := rawDB(t, dir).Exec(`INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+// A replica still on an older binary re-approves a consent with its own statement, which sets
+// approved_at but not the columns its binary does not know. What they recorded must not survive:
+// before v8, records_lifetime_at, since that binary's scopes followed the old rule (#363); before v9,
+// the shown_lifetime columns, since its page may have shown less than the stored lifetime (#727).
+func TestAnOlderBinarysReapprovalDropsWhatItDoesNotRecord(t *testing.T) {
+	for _, tc := range []struct {
+		before int    // the first schema version the older binary does not know
+		upsert string // its statement, bound to the key, scopes, approved_at, expires_at and approved_at again
+		want   func(store.Consent) bool
+	}{
+		{8, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 		ON CONFLICT (issuer, subject, client_id, redirect, resource) DO UPDATE SET
 			scopes = excluded.scopes, approved_at = excluded.approved_at, expires_at = excluded.expires_at`,
-			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, `["mcp","offline_access"]`, micros(reapproved), micros(storetest.FixtureExpires))
-		must(t, err)
-		if got, err := s.Consent(ctx, k); err != nil || got.RecordsLifetime || !got.ApprovedAt.Equal(reapproved) {
-			t.Fatalf("consent after an older binary's re-approval %v off = %+v, %v; want it unmarked", skew, got, err)
-		}
-	}
-}
-
-// A replica still on the binary before v9 re-approves a consent with its own statement, which sets
-// approved_at and records_lifetime_at but neither shown_lifetime column. Its page may have shown
-// less than the lifetime the consent recorded before, so that stale lifetime must not survive: the
-// consent reads as one that recorded none (#727).
-func TestAnOlderBinarysReapprovalDropsTheShownLifetime(t *testing.T) {
-	// Later or earlier than the recorded write: a replica's clock may lag, and only equality keeps it.
-	for _, skew := range []time.Duration{time.Second, -time.Second} {
-		dir := t.TempDir()
-		s := open(t, dir, filepath.Join(t.TempDir(), "writes"))
-		k := store.ConsentKey{Issuer: "https://idp.example/v2.0", Subject: "tid:alice", ClientID: "c", Redirect: "https://app.example/cb", Resource: "https://mcp.example.com/mcp"}
-		must(t, s.RememberConsent(ctx, store.Consent{Key: k, Scopes: []string{"mcp", "offline_access"}, ApprovedAt: storetest.FixtureCreated,
-			ExpiresAt: storetest.FixtureExpires, RecordsLifetime: true, Lifetime: 89 * 24 * time.Hour}))
-		reapproved := storetest.FixtureCreated.Add(skew)
-		_, err := rawDB(t, dir).Exec(`INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			func(c store.Consent) bool { return !c.RecordsLifetime }},
+		{9, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?7)
 		ON CONFLICT (issuer, subject, client_id, redirect, resource) DO UPDATE SET
 			scopes = excluded.scopes, approved_at = excluded.approved_at, expires_at = excluded.expires_at,
 			records_lifetime_at = excluded.records_lifetime_at`,
-			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, `["mcp","offline_access"]`, micros(reapproved), micros(storetest.FixtureExpires), micros(reapproved))
-		must(t, err)
-		if got, err := s.Consent(ctx, k); err != nil || got.Lifetime != 30*24*time.Hour || !got.RecordsLifetime || !got.ApprovedAt.Equal(reapproved) {
-			t.Fatalf("consent after an older binary's re-approval %v off = %+v, %v; want Lifetime 720h", skew, got, err)
+			func(c store.Consent) bool { return c.RecordsLifetime && c.Lifetime == 30*24*time.Hour }},
+	} {
+		// Later or earlier than the stored write: a replica's clock may lag, and only equality keeps it.
+		for _, skew := range []time.Duration{time.Second, -time.Second} {
+			dir := t.TempDir()
+			s := open(t, dir, filepath.Join(t.TempDir(), "writes"))
+			k := store.ConsentKey{Issuer: "https://idp.example/v2.0", Subject: "tid:alice", ClientID: "c", Redirect: "https://app.example/cb", Resource: "https://mcp.example.com/mcp"}
+			must(t, s.RememberConsent(ctx, store.Consent{Key: k, Scopes: []string{"mcp"}, ApprovedAt: storetest.FixtureCreated, ExpiresAt: storetest.FixtureExpires,
+				RecordsLifetime: true, Lifetime: 89 * 24 * time.Hour}))
+			reapproved := storetest.FixtureCreated.Add(skew)
+			_, err := rawDB(t, dir).Exec(tc.upsert, k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, `["mcp","offline_access"]`, micros(reapproved), micros(storetest.FixtureExpires))
+			must(t, err)
+			if got, err := s.Consent(ctx, k); err != nil || !tc.want(got) || !got.ApprovedAt.Equal(reapproved) {
+				t.Fatalf("consent after a binary before v%d re-approved it %v off = %+v, %v", tc.before, skew, got, err)
+			}
 		}
 	}
 }

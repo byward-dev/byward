@@ -615,32 +615,40 @@ func TestTheCallbackGrantsRefreshOnlyToAClientThatStillRegistersIt(t *testing.T)
 // A consent remembered before #287's rule may hold offline_access approved on a page that said "up
 // to 1 hour" (a client that asked for it without the refresh_token grant). It does not cover a grant
 // that refreshes: the page returns, or consent_required for prompt=none. The same consent written
-// under the rule does (#363).
+// under the rule does (#363). Written before #727, it recorded no lifetime and reads as 720 h: it
+// covers the default grant lifetime and any shorter one, so an operator who never changes the
+// setting sees no new pages, and not a longer one.
 func TestALegacyConsentsOfflineAccessDoesNotCoverARefreshingGrant(t *testing.T) {
+	shown := func(t *testing.T, _ *env, res *http.Response) {
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("authorize: %d to %q, want the consent page", res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+	covered := func(t *testing.T, _ *env, res *http.Response) {
+		if !skipped(res) {
+			t.Fatalf("authorize: %d to %q, want the IdP without the page", res.StatusCode, res.Header.Get("Location"))
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		marked bool
+		grant  time.Duration // the grant lifetime configured; 0 keeps the default, 30 days
 		extra  url.Values
 		want   func(*testing.T, *env, *http.Response)
 	}{
-		{"legacy, interactive", false, nil, func(t *testing.T, _ *env, res *http.Response) {
-			if res.StatusCode != http.StatusOK {
-				t.Fatalf("authorize: %d to %q, want the consent page", res.StatusCode, res.Header.Get("Location"))
-			}
-		}},
-		{"legacy, silent", false, silent(nil), func(t *testing.T, e *env, res *http.Response) {
+		{"legacy, interactive", false, 0, nil, shown},
+		{"legacy, silent", false, 0, silent(nil), func(t *testing.T, e *env, res *http.Response) {
 			if got := answerOf(t, res); got != refused(e, "consent_required") {
 				t.Fatalf("answer %+v, want consent_required", got)
 			}
 		}},
-		{"written under the rule", true, nil, func(t *testing.T, _ *env, res *http.Response) {
-			if !skipped(res) {
-				t.Fatalf("authorize: %d to %q, want the IdP without the page", res.StatusCode, res.Header.Get("Location"))
-			}
-		}},
+		{"written under the rule", true, 0, nil, covered},
+		{"written under the rule, grant lowered to 7 days", true, 7 * 24 * time.Hour, nil, covered},
+		{"written under the rule, grant raised by a minute", true, 30*24*time.Hour + time.Minute, nil, shown},
+		{"written under the rule, grant raised to 89 days", true, 89 * 24 * time.Hour, nil, shown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t, withRemember(t, nil))
+			e := newEnv(t, withRemember(t, nil), withLifetimesOf(0, tc.grant, tc.grant))
 			h := e.remember(t, url.Values{"scope": {"mcp"}})
 			if h == nil {
 				t.Fatal("no hint cookie")
@@ -681,14 +689,12 @@ func TestALegacyConsentStillCoversAClientThatDoesNotRefresh(t *testing.T) {
 // the refresh_token grant), the page returns, or consent_required for prompt=none; an Allow on it is
 // remembered for the new lifetime. Lowering the lifetime keeps the consent.
 func TestARememberedConsentCoversNoLongerLifetimeThanItsPageShowed(t *testing.T) {
-	grant := func(d time.Duration) func(*Config) {
-		return func(c *Config) { c.GrantLifetime, c.RefreshIdleLifetime = d, d }
-	}
-	access := func(d time.Duration) func(*Config) { return func(c *Config) { c.AccessLifetime = d } }
+	grant := func(d time.Duration) [3]time.Duration { return [3]time.Duration{0, d, d} }
+	access := func(d time.Duration) [3]time.Duration { return [3]time.Duration{d, 0, 0} }
 	for _, tc := range []struct {
 		name          string
-		opts          []func(*Config) // the broker the user allowed on
-		after         func(*Config)   // the operator's change, before the next sign-in
+		opts          []func(*Config)  // the broker the user allowed on
+		after         [3]time.Duration // the operator's restart with new lifetimes, before the next sign-in
 		silent, shown bool
 	}{
 		{"grant raised", nil, grant(89 * 24 * time.Hour), false, true},
@@ -696,9 +702,9 @@ func TestARememberedConsentCoversNoLongerLifetimeThanItsPageShowed(t *testing.T)
 		{"grant raised by a minute", nil, grant(30*24*time.Hour + time.Minute), false, true},
 		{"grant lowered", nil, grant(7 * 24 * time.Hour), false, false},
 		{"grant unchanged, silent", nil, grant(30 * 24 * time.Hour), true, false},
-		{"access raised", []func(*Config){withoutRefreshGrant, access(30 * time.Minute)}, access(time.Hour), false, true},
-		{"access raised, silent", []func(*Config){withoutRefreshGrant, access(30 * time.Minute)}, access(time.Hour), true, true},
-		{"access lowered", []func(*Config){withoutRefreshGrant, access(30 * time.Minute)}, access(5 * time.Minute), false, false},
+		{"access raised", []func(*Config){withoutRefreshGrant, withLifetimesOf(30*time.Minute, 0, 0)}, access(time.Hour), false, true},
+		{"access raised, silent", []func(*Config){withoutRefreshGrant, withLifetimesOf(30*time.Minute, 0, 0)}, access(time.Hour), true, true},
+		{"access lowered", []func(*Config){withoutRefreshGrant, withLifetimesOf(30*time.Minute, 0, 0)}, access(5 * time.Minute), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, append([]func(*Config){withRemember(t, nil)}, tc.opts...)...)
@@ -706,7 +712,7 @@ func TestARememberedConsentCoversNoLongerLifetimeThanItsPageShowed(t *testing.T)
 			if h == nil {
 				t.Fatal("no hint cookie")
 			}
-			tc.after(&e.b.cfg)
+			e.restartWith(t, tc.after[0], tc.after[1], tc.after[2])
 			var extra url.Values
 			if tc.silent {
 				extra = silent(nil)
@@ -728,38 +734,6 @@ func TestARememberedConsentCoversNoLongerLifetimeThanItsPageShowed(t *testing.T)
 				if res := e.authorizeWith(t, nil, h); !skipped(res) {
 					t.Fatalf("after the second Allow: %d to %q, want the IdP without the page", res.StatusCode, res.Header.Get("Location"))
 				}
-			}
-		})
-	}
-}
-
-// A consent remembered before #727 recorded no lifetime and reads as 720 h, what its page showed when
-// the grant's lifetime was fixed at 30 days: it covers the default lifetime and any shorter one, so
-// an operator who never changes the setting sees no new pages, and not a longer one.
-func TestAConsentFromBefore727CoversUpToThirtyDays(t *testing.T) {
-	for _, tc := range []struct {
-		lifetime time.Duration
-		covered  bool
-	}{
-		{30 * 24 * time.Hour, true},
-		{7 * 24 * time.Hour, true},
-		{30*24*time.Hour + time.Minute, false},
-		{89 * 24 * time.Hour, false},
-	} {
-		t.Run(tc.lifetime.String(), func(t *testing.T) {
-			e := newEnv(t, withRemember(t, nil), func(c *Config) { c.GrantLifetime, c.RefreshIdleLifetime = tc.lifetime, tc.lifetime })
-			h := e.remember(t, url.Values{"scope": {"mcp"}})
-			if h == nil {
-				t.Fatal("no hint cookie")
-			}
-			g := user(e)
-			if err := e.st.RememberConsent(context.Background(), store.Consent{Key: store.ConsentKey{Issuer: g.Issuer, Subject: g.Subject,
-				ClientID: clientID, Redirect: registration.RedirectKey(clientCB), Resource: resourceID}, Scopes: []string{"mcp", "offline_access"},
-				RecordsLifetime: true, ApprovedAt: e.now, ExpiresAt: e.now.Add(ConsentLifetime)}); err != nil { // no Lifetime, as before #727
-				t.Fatal(err)
-			}
-			if res := e.authorizeWith(t, nil, h); skipped(res) != tc.covered {
-				t.Fatalf("authorize: %d to %q, want skipped %v", res.StatusCode, res.Header.Get("Location"), tc.covered)
 			}
 		})
 	}

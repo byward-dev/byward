@@ -333,13 +333,15 @@ type Consent struct {
 	// Lifetime is how long the consent page said the access may last when the user allowed it: the
 	// grant's lifetime, or one access token's (#727). Zero when written stores none. A consent whose
 	// last write recorded none (one from before #727, or rewritten by a replica on an older binary)
-	// reads as UnrecordedLifetime.
+	// reads as UnrecordedLifetime. The SQL stores keep whole microseconds; the broker writes whole
+	// minutes.
 	Lifetime time.Duration
 }
 
 // UnrecordedLifetime is the lifetime a consent reads as when its last write recorded none (#727).
-// Until #722 the grant's lifetime was fixed at 30 days and an access token's at 1 hour, so no page
-// showed longer, and every page showed exactly that under the default setting.
+// Before v0.5.0 (#722) the grant's lifetime was fixed at 30 days and an access token's at 1 hour, so
+// no page showed longer; v0.5.0 under the default setting showed the same. A consent v0.5.0 wrote
+// under a lowered lifetime reads longer than its page showed: a known gap in the security posture.
 const UnrecordedLifetime = 30 * 24 * time.Hour
 
 // LifetimeRead is the Lifetime a consent reads as, given the one its last write recorded (0 for
