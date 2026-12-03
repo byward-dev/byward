@@ -147,3 +147,22 @@ func TestAProgressTokenIsKeyedAsAnIDIsAndOnlyWhenItIsAStringOrAnInteger(t *testi
 		t.Fatal("an integer token and the string of its digits share a key")
 	}
 }
+
+// A legacy session is one user's, and so are its tokens (#754): progress for a token that another
+// user's open request also sent never reaches that user's stream.
+func TestLegacyProgressNeverReachesAnotherUsersRequestWithTheSameToken(t *testing.T) {
+	b := newBridge(t, nil)
+	alice, bob := b.initialize(t, "alice"), b.initialize(t, "bob")
+	bobs := eventsOf(t, b.post(t, "bob", bob, longBuild))
+	alices := eventsOf(t, b.post(t, "alice", alice, longBuild))
+	readEvents(t, b.post(t, "alice", alice, progressFor(`"build"`)))
+	release := `{"jsonrpc":"2.0","id":4,"method":"release"}`
+	readEvents(t, b.post(t, "alice", alice, release))
+	readEvents(t, b.post(t, "bob", bob, release))
+	if got := alices.all(); len(got) != 2 || !strings.Contains(got[0], "notifications/progress") {
+		t.Fatalf("alice's build got %q, want her progress, then her result", got)
+	}
+	if got := bobs.all(); len(got) != 1 || strings.Contains(got[0], "notifications/progress") {
+		t.Fatalf("bob's build got %q, want only his result", got)
+	}
+}

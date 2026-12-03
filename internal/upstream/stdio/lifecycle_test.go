@@ -544,7 +544,7 @@ func legacyRequestMatrix() map[lifecycle.Cell]lifecycle.Case {
 			r := newStdioRig(t, nil)
 			sid := r.session(t)
 			ctx, stop := endedAs(end).Start(context.Background())
-			w, done := r.start(ctx, http.MethodPost, sid, strings.NewReader(holdBody))
+			w, done := r.start(ctx, http.MethodPost, sid, strings.NewReader(longBuild)) // its token is routed (byToken) while it is held
 			r.saidOnStderr(t, "holding")
 			eventually(t, "the stream to start", w.hasStarted)
 			r.end(end, stop)
@@ -578,7 +578,7 @@ func legacyRequestMatrix() map[lifecycle.Cell]lifecycle.Case {
 	m[at(lifecycle.Completes, lifecycle.Streaming)] = lifecycle.Pinned(func(t *testing.T) {
 		r := newStdioRig(t, nil)
 		sid := r.session(t)
-		w, done := r.start(context.Background(), http.MethodPost, sid, strings.NewReader(holdBody))
+		w, done := r.start(context.Background(), http.MethodPost, sid, strings.NewReader(longBuild)) // its token is routed (byToken) while it is held
 		r.saidOnStderr(t, "holding")
 		eventually(t, "the stream to start", w.hasStarted)
 		release := r.serve(context.Background(), http.MethodPost, "alice", sid, `{"jsonrpc":"2.0","id":3,"method":"release"}`)
