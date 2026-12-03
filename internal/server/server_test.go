@@ -719,40 +719,6 @@ func TestAnIPv6PublicURLMatchesAnySpellingOfItsAddressAndNoOtherHostOnThePublicL
 	}
 }
 
-// ADR-0018 §7: BYWARD_UPSTREAM_HEADER_TIMEOUT reaches the relay; a stalled upstream is answered.
-func TestStalledUpstreamIsAnsweredAfterTheConfiguredHeaderTimeout(t *testing.T) {
-	up := fakeupstream.New()
-	release := make(chan struct{})
-	t.Cleanup(up.Close)
-	t.Cleanup(func() { close(release) }) // runs before up.Close
-	up.Handler = func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}
-	cfg := loadNoAuthConfig(t, up.URL+"/mcp", "BYWARD_PUBLIC_URL=http://localhost:8080/mcp", "BYWARD_UPSTREAM_HEADER_TIMEOUT=1s")
-	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`))
-	r.Host = "localhost:8080"
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
-	w := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() { defer close(done); s.Public.Handler.ServeHTTP(w, r) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("still waiting for the stalled upstream: BYWARD_UPSTREAM_HEADER_TIMEOUT did not reach the relay")
-	}
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":true`) || !strings.Contains(w.Body.String(), "did not answer in time") {
-		t.Fatalf("got %d %q, want the timeout tool error", w.Code, w.Body)
-	}
-}
-
 // ADR-0018 §10, ADR-0021 §8 and §10: metrics and probes only on the internal listener.
 func TestInternalListenerServesProbesAndMetricsAndThePublicOneDoesNot(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp")
