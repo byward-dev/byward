@@ -21,6 +21,9 @@ func shownAsItself(r rune) bool { return strconv.IsPrint(r) && !defaultIgnorable
 // Other_Default_Ignorable_Code_Point + Cf + Variation_Selector, less White_Space and a few format
 // characters. IsPrint accepts no Cf rune, so among the runes it accepts the property is these two
 // tables: 267 runes in 9 ranges in Unicode 17.0.0, Go 1.27.4's (TestEveryDefaultIgnorableRuneIsEscaped).
+// Every rune escaped beyond what IsPrint rejects goes here, not into shownAsItself alone: quote and
+// textEscaper escape only what this reports, so a rune only shownAsItself refused would stay raw
+// between the quotes.
 func defaultIgnorable(r rune) bool {
 	return unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
@@ -46,8 +49,8 @@ func appendEscapingIgnorable(b, p []byte) []byte {
 		switch {
 		case !defaultIgnorable(r):
 			b = append(b, p[:size]...)
-		case r <= 0xffff:
-			b = append(b, '\\', 'u', hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
+		case r <= 0xffff: // below U+10000, JSON's escape is strconv's
+			b = appendJSONEscape(b, r)
 		default:
 			b = append(b, '\\', 'U', '0', '0', hex[r>>20&0xf], hex[r>>16&0xf], hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
 		}

@@ -2,11 +2,12 @@ package logging
 
 import (
 	"bytes"
-	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -35,10 +36,10 @@ func inIgnorableShownByIsPrint(r rune) bool {
 	return false
 }
 
-// The test's own copy of the Unicode data is what it says it is: 267 code points, each one Go's
-// tables agree is default-ignorable and printable to strconv.IsPrint, so a typo in a range fails here
-// and not as a gap in the rule.
-func TestTheIgnorableRangesAreUnicodeSeventeensWhereIsPrintAccepts(t *testing.T) {
+// The test's own copy of the Unicode data is what it says it is: 267 code points of Go's Unicode
+// version, each printable to strconv.IsPrint, so a typo in a range fails here and not as a gap in
+// the rule. That Go's tables give the same set is TestEveryDefaultIgnorableRuneIsEscaped's to show.
+func TestTheIgnorableListIsUnicode17sWhereIsPrintAccepts(t *testing.T) {
 	if unicode.Version != "17.0.0" {
 		t.Fatalf("Go's Unicode is %s; check ignorableShownByIsPrint against that version's DerivedCoreProperties.txt", unicode.Version)
 	}
@@ -85,41 +86,16 @@ func TestEveryDefaultIgnorableRuneIsEscaped(t *testing.T) {
 		var json, text bytes.Buffer
 		_, _ = jsonEscaper{&json}.Write([]byte(`{"k":"` + v + `"}`))
 		_, _ = textEscaper{&text}.Write([]byte("k=" + v + "\n"))
-		if strings.ContainsRune(json.String(), r) || strings.ContainsRune(text.String(), r) {
-			t.Errorf("U+%04X: logged raw: JSON %q, text %q", r, json.String(), text.String())
+		jsonEscape, textEscape := fmt.Sprintf(`\u%04x`, r), fmt.Sprintf(`\u%04x`, r)
+		if r > 0xffff {
+			hi, lo := utf16.EncodeRune(r)
+			jsonEscape, textEscape = fmt.Sprintf(`\u%04x\u%04x`, hi, lo), fmt.Sprintf(`\U%08x`, r)
 		}
-	}
-}
-
-// textEscaper escapes only the default-ignorable runes, each where slog wrote it: inside a quoted
-// value as its strconv escape, and an unquoted value it is in quoted whole, so a backslash already in
-// that value stays a backslash. A line without one is written through, and either way the whole line
-// is reported written.
-func TestTheTextEscaperQuotesAnUnquotedValueAndEscapesAQuotedOne(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"msg=x k=plain\n", "msg=x k=plain\n"},
-		{"msg=x k=a\u034fb\n", "msg=x k=\"a\\u034fb\"\n"},
-		{"msg=x k=\"a b\u034f\"\n", "msg=x k=\"a b\\u034f\"\n"},
-		{"msg=x\u034f k=v\n", "msg=\"x\\u034f\" k=v\n"},
-		{"k=a\\\u034f", "k=\"a\\\\\\u034f\""},
-		{"k=a\u034fb", "k=\"a\\u034fb\""}, // no newline after the value: it runs to the end
-		{"k=\"q\\\"\u034f\" j=v\n", "k=\"q\\\"\\u034f\" j=v\n"},
-		{"k=\"a\\\\\" j=b\ufe0f\n", "k=\"a\\\\\" j=\"b\\ufe0f\"\n"},
-		{"k=\"a=b c\" j=d\u3164e\n", "k=\"a=b c\" j=\"d\\u3164e\"\n"},
-		{"k=\u3164\u034f x=\"\u034f\"\n", "k=\"\\u3164\\u034f\" x=\"\\u034f\"\n"},
-		{"k=x\U000e0100\n", "k=\"x\\U000e0100\"\n"},
-		{"\u034f\n", "\"\\u034f\"\n"},
-		{"k=a\u202eb\n", "k=a\u202eb\n"}, // slog has quoted a rune IsPrint rejects before it gets here
-	} {
-		var buf bytes.Buffer
-		if n, err := (textEscaper{&buf}).Write([]byte(tc.in)); n != len(tc.in) || err != nil || buf.String() != tc.want {
-			t.Errorf("Write(%q) = %d, %v, wrote %q; want %d, nil, %q", tc.in, n, err, buf.String(), len(tc.in), tc.want)
+		if got, want := json.String(), `{"k":"a`+jsonEscape+`b"}`; got != want {
+			t.Errorf("U+%04X: JSON log %q, want %q", r, got, want)
 		}
-	}
-	broken := errors.New("disk full")
-	for _, v := range []string{"k=plain\n", "k=a\u034fb\n"} {
-		if n, err := (textEscaper{failingWriter{broken}}).Write([]byte(v)); n != 0 || !errors.Is(err, broken) {
-			t.Errorf("%q: Write = %d, %v; want 0, %v", v, n, err, broken)
+		if got, want := text.String(), `k="a`+textEscape+`b"`+"\n"; got != want {
+			t.Errorf("U+%04X: text log %q, want %q", r, got, want)
 		}
 	}
 }

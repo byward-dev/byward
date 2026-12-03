@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -89,22 +90,44 @@ func TestAFormatCharacterAboveTheBMPIsASurrogatePair(t *testing.T) {
 	}
 }
 
-// Write rewrites only the runes it escapes, DEL included, which slog writes raw; a byte that does
-// not decode as UTF-8, such as half of a rune split across two writes, is written through as it is.
-// Either way it reports the whole line written, as io.Writer requires.
+// escapers are the two log formats' writers, by format.
+var escapers = map[string]func(io.Writer) io.Writer{
+	"json": func(w io.Writer) io.Writer { return jsonEscaper{w} },
+	"text": func(w io.Writer) io.Writer { return textEscaper{w} },
+}
+
+// Write rewrites only the runes it escapes, and reports the whole line written, as io.Writer
+// requires. The JSON writer escapes DEL, which slog writes raw, and writes a byte that does not
+// decode as UTF-8, such as half of a rune split across two writes, through as it is. The text writer
+// escapes only default-ignorable runes (#739), each where slog wrote it: inside a quoted value as its
+// strconv escape, and an unquoted value it is in quoted whole, so a backslash already in that value
+// stays a backslash.
 func TestWriteRewritesOnlyWhatItEscapesAndReportsTheWholeLine(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"plain", "plain"},
-		{"a\u202eb", `a\u202eb`},
-		{"a\u202eb\u200bc", `a\u202eb\u200bc`},
-		{"a\x7fb", `a\u007fb`},
-		{"\xe2\x80", "\xe2\x80"},
-		{"a\xffb", "a\xffb"},
-		{"\u00e9\xe2", "\u00e9\xe2"},
+	for _, tc := range []struct{ format, in, want string }{
+		{"json", "plain", "plain"},
+		{"json", "a\u202eb", `a\u202eb`},
+		{"json", "a\u202eb\u200bc", `a\u202eb\u200bc`},
+		{"json", "a\x7fb", `a\u007fb`},
+		{"json", "\xe2\x80", "\xe2\x80"},
+		{"json", "a\xffb", "a\xffb"},
+		{"json", "\u00e9\xe2", "\u00e9\xe2"},
+		{"text", "msg=x k=plain\n", "msg=x k=plain\n"},
+		{"text", "msg=x k=a\u034fb\n", "msg=x k=\"a\\u034fb\"\n"},
+		{"text", "msg=x k=\"a b\u034f\"\n", "msg=x k=\"a b\\u034f\"\n"},
+		{"text", "msg=x\u034f k=v\n", "msg=\"x\\u034f\" k=v\n"},
+		{"text", "k=a\\\u034f", "k=\"a\\\\\\u034f\""},
+		{"text", "k=a\u034fb", "k=\"a\\u034fb\""}, // no newline after the value: it runs to the end
+		{"text", "k=\"q\\\"\u034f\" j=v\n", "k=\"q\\\"\\u034f\" j=v\n"},
+		{"text", "k=\"a\\\\\" j=b\ufe0f\n", "k=\"a\\\\\" j=\"b\\ufe0f\"\n"},
+		{"text", "k=\"a=b c\" j=d\u3164e\n", "k=\"a=b c\" j=\"d\\u3164e\"\n"},
+		{"text", "k=\u3164\u034f x=\"\u034f\"\n", "k=\"\\u3164\\u034f\" x=\"\\u034f\"\n"},
+		{"text", "k=x\U000e0100\n", "k=\"x\\U000e0100\"\n"},
+		{"text", "\u034f\n", "\"\\u034f\"\n"},
+		{"text", "k=a\u202eb\n", "k=a\u202eb\n"}, // slog has quoted a rune IsPrint rejects before it gets here
 	} {
 		var buf bytes.Buffer
-		if n, err := (jsonEscaper{&buf}).Write([]byte(tc.in)); n != len(tc.in) || err != nil || buf.String() != tc.want {
-			t.Errorf("Write(%q) = %d, %v, wrote %q; want %d, nil, %q", tc.in, n, err, buf.String(), len(tc.in), tc.want)
+		if n, err := escapers[tc.format](&buf).Write([]byte(tc.in)); n != len(tc.in) || err != nil || buf.String() != tc.want {
+			t.Errorf("%s: Write(%q) = %d, %v, wrote %q; want %d, nil, %q", tc.format, tc.in, n, err, buf.String(), len(tc.in), tc.want)
 		}
 	}
 }
@@ -115,18 +138,20 @@ type failingWriter struct{ err error }
 
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
-// A line the writer fails to take reports the writer's error, and Write reports that none of it
-// was written, whether or not the line needed escaping.
+// A line the writer fails to take reports the writer's error, in either format, and Write reports
+// that none of it was written, whether or not the line needed escaping.
 func TestAFailedWriteReportsItsError(t *testing.T) {
 	broken := errors.New("disk full")
-	for _, v := range []string{"plain", "al\u202eice"} {
-		r := slog.NewRecord(time.Now(), slog.LevelInfo, "x", 0)
-		r.AddAttrs(slog.String("user_key", v))
-		if err := New(failingWriter{broken}, "json").Handler().Handle(context.Background(), r); !errors.Is(err, broken) {
-			t.Errorf("%q: Handle = %v, want %v", v, err, broken)
-		}
-		if n, err := (jsonEscaper{failingWriter{broken}}).Write([]byte(v)); n != 0 || !errors.Is(err, broken) {
-			t.Errorf("%q: Write = %d, %v; want 0, %v", v, n, err, broken)
+	for format, escaper := range escapers {
+		for _, v := range []string{"plain", "al\u202eice", "ad\u034fmin"} {
+			r := slog.NewRecord(time.Now(), slog.LevelInfo, "x", 0)
+			r.AddAttrs(slog.String("user_key", v))
+			if err := New(failingWriter{broken}, format).Handler().Handle(context.Background(), r); !errors.Is(err, broken) {
+				t.Errorf("%s, %q: Handle = %v, want %v", format, v, err, broken)
+			}
+			if n, err := escaper(failingWriter{broken}).Write([]byte("k=" + v)); n != 0 || !errors.Is(err, broken) {
+				t.Errorf("%s, %q: Write = %d, %v; want 0, %v", format, v, n, err, broken)
+			}
 		}
 	}
 }

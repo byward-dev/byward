@@ -62,9 +62,9 @@ startup log, a free-text setting | U+3164 Hangul filler | escaped
 --print-config, a URL setting's path | password cut across JSON, text before the scheme | kept out
 --print-config, a URL setting's path | password cut across JSON, a percent-encoded @ | kept out
 --print-config, a URL setting's path | password cut across JSON, a password trimmed away | kept out
---print-config, a URL setting's path | U+034F combining grapheme joiner | kept out
---print-config, a URL setting's path | U+FE0F variation selector-16 | kept out
---print-config, a URL setting's path | U+3164 Hangul filler | kept out
+--print-config, a URL setting's path | U+034F combining grapheme joiner | escaped
+--print-config, a URL setting's path | U+FE0F variation selector-16 | escaped
+--print-config, a URL setting's path | U+3164 Hangul filler | escaped
 --print-config, a list setting's entry | userinfo | refused
 --print-config, a list setting's entry | DSN key=value | refused
 --print-config, a list setting's entry | GitHub token | refused
@@ -106,9 +106,9 @@ startup log, a free-text setting | U+3164 Hangul filler | escaped
 --print-config, a URL list setting's entry | password cut across JSON, text before the scheme | refused
 --print-config, a URL list setting's entry | password cut across JSON, a percent-encoded @ | refused
 --print-config, a URL list setting's entry | password cut across JSON, a password trimmed away | refused
---print-config, a URL list setting's entry | U+034F combining grapheme joiner | kept out
---print-config, a URL list setting's entry | U+FE0F variation selector-16 | kept out
---print-config, a URL list setting's entry | U+3164 Hangul filler | kept out
+--print-config, a URL list setting's entry | U+034F combining grapheme joiner | escaped
+--print-config, a URL list setting's entry | U+FE0F variation selector-16 | escaped
+--print-config, a URL list setting's entry | U+3164 Hangul filler | escaped
 --print-config, a path setting | userinfo | refused
 --print-config, a path setting | DSN key=value | refused
 --print-config, a path setting | GitHub token | refused
@@ -238,9 +238,9 @@ init entra --public-url, in its path | password cut across JSON after an all-dig
 init entra --public-url, in its path | password cut across JSON, text before the scheme | refused
 init entra --public-url, in its path | password cut across JSON, a percent-encoded @ | refused
 init entra --public-url, in its path | password cut across JSON, a password trimmed away | refused
-init entra --public-url, in its path | U+034F combining grapheme joiner | kept out
-init entra --public-url, in its path | U+FE0F variation selector-16 | kept out
-init entra --public-url, in its path | U+3164 Hangul filler | kept out
+init entra --public-url, in its path | U+034F combining grapheme joiner | escaped
+init entra --public-url, in its path | U+FE0F variation selector-16 | escaped
+init entra --public-url, in its path | U+3164 Hangul filler | escaped
 init entra --upstream-url, in its query | userinfo | refused
 init entra --upstream-url, in its query | DSN key=value | refused
 init entra --upstream-url, in its query | GitHub token | refused

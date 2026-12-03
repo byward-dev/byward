@@ -116,8 +116,9 @@ type registry struct {
 	mu       sync.Mutex
 	removed  map[string]bool
 	redirect map[string]string
-	demoted  map[string]bool // clients whose trust the operator withdrew: NotVerified
-	down     bool            // every lookup fails, as a store outage would
+	demoted  map[string]bool   // clients whose trust the operator withdrew: NotVerified
+	named    map[string]string // a client's name as it registered it (rename): NotVerified, as a DCR client is
+	down     bool              // every lookup fails, as a store outage would
 }
 
 func (r *registry) Client(_ context.Context, id string) (registration.Client, error) {
@@ -138,6 +139,9 @@ func (r *registry) Client(_ context.Context, id string) (registration.Client, er
 	}
 	if r.demoted[id] {
 		return staticClient{id: id, redirect: cb, name: "Test app", trust: registration.NotVerified}, nil
+	}
+	if name, ok := r.named[id]; ok {
+		return staticClient{id: id, redirect: cb, name: name, trust: registration.NotVerified}, nil
 	}
 	if id == loopbackID {
 		return staticClient{id: id, redirect: loopbackCB, name: "Loopback app", trust: registration.Verified, anyPort: true}, nil
@@ -162,6 +166,16 @@ func (r *registry) demote(id string) {
 		r.demoted = map[string]bool{}
 	}
 	r.demoted[id] = true
+}
+
+// rename gives a client the name it registered, as a DCR client chooses its own.
+func (r *registry) rename(id, name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.named == nil {
+		r.named = map[string]string{}
+	}
+	r.named[id] = name
 }
 
 func (r *registry) remove(id string) {

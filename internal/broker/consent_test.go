@@ -226,6 +226,23 @@ func TestAnInvisibleUpstreamNameFallsBackToThePublicHost(t *testing.T) {
 	}
 }
 
+// A client whose registered name shows as nothing is named on the consent page by its client ID, so
+// the user always sees which app asks (#739): a name of default-ignorable characters only, which
+// strconv.IsPrint accepts, falls back as a name of format characters does.
+func TestAClientWhoseNameShowsAsNothingIsNamedByItsClientID(t *testing.T) {
+	for _, name := range []string{"\u3164", "\u034f\ufe0f \u3164", "\u200b"} {
+		e := newEnv(t)
+		e.reg.rename(clientID, name)
+		text := visibleText(e.showConsent(t, nil).body)
+		if !strings.Contains(text, clientID+" (Not verified)") {
+			t.Errorf("%q: the page does not name the client by its ID: %s", name, text)
+		}
+		if strings.ContainsAny(text, "\u3164\u034f\ufe0f\u200b") {
+			t.Errorf("%q: the name reached the page: %s", name, text)
+		}
+	}
+}
+
 func TestClientNamesAreSanitisedForDisplay(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"a plain name is shown unchanged", "Claude Code", "Claude Code"},
