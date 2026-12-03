@@ -491,13 +491,19 @@ func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
 	if c.RecordsLifetime {
 		marked = new(ts(c.ApprovedAt))
 	}
+	var shown *int64 // see migration v4
+	var shownAt *time.Time
+	if c.Lifetime != 0 {
+		shown, shownAt = new(c.Lifetime.Microseconds()), new(ts(c.ApprovedAt))
+	}
 	return s.write(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		_, err := tx.Exec(ctx, `INSERT INTO consents (issuer, subject, client_id, redirect, resource, scopes, approved_at, expires_at, records_lifetime_at,
+				shown_lifetime, shown_lifetime_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			ON CONFLICT (issuer, subject, client_id, redirect, resource) DO UPDATE SET
 				scopes = excluded.scopes, approved_at = excluded.approved_at, expires_at = excluded.expires_at,
-				records_lifetime_at = excluded.records_lifetime_at`,
-			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, c.Scopes, ts(c.ApprovedAt), ts(c.ExpiresAt), marked)
+				records_lifetime_at = excluded.records_lifetime_at, shown_lifetime = excluded.shown_lifetime, shown_lifetime_at = excluded.shown_lifetime_at`,
+			k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource, c.Scopes, ts(c.ApprovedAt), ts(c.ExpiresAt), marked, shown, shownAt)
 		return err
 	})
 }
@@ -505,9 +511,11 @@ func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
 // Consent implements store.Consents.
 func (s *Store) Consent(ctx context.Context, k store.ConsentKey) (store.Consent, error) {
 	c := store.Consent{Key: k}
-	err := s.pool.QueryRow(ctx, `SELECT scopes, approved_at, expires_at, records_lifetime_at IS NOT DISTINCT FROM approved_at FROM consents
+	var shown *int64
+	err := s.pool.QueryRow(ctx, `SELECT scopes, approved_at, expires_at, records_lifetime_at IS NOT DISTINCT FROM approved_at,
+			CASE WHEN shown_lifetime_at = approved_at THEN shown_lifetime END FROM consents
 		WHERE issuer = $1 AND subject = $2 AND client_id = $3 AND redirect = $4 AND resource = $5`,
-		k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource).Scan(&c.Scopes, &c.ApprovedAt, &c.ExpiresAt, &c.RecordsLifetime)
+		k.Issuer, k.Subject, k.ClientID, k.Redirect, k.Resource).Scan(&c.Scopes, &c.ApprovedAt, &c.ExpiresAt, &c.RecordsLifetime, &shown)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Consent{}, store.ErrNotFound
 	}
@@ -515,6 +523,10 @@ func (s *Store) Consent(ctx context.Context, k store.ConsentKey) (store.Consent,
 		return store.Consent{}, fmt.Errorf("postgres store: consent: %w", err)
 	}
 	c.ApprovedAt, c.ExpiresAt = c.ApprovedAt.UTC(), c.ExpiresAt.UTC()
+	if shown != nil {
+		c.Lifetime = time.Duration(*shown) * time.Microsecond
+	}
+	c.Lifetime = store.LifetimeRead(c.Lifetime)
 	return c, nil
 }
 

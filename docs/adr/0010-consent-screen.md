@@ -66,6 +66,15 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    older binary during a rolling upgrade, carries no mark of it, and its `offline_access` does not
    count: it may have been approved on a page that said "up to 1 hour". The store keeps the mark as
    the `approved_at` it was written with, so an older binary's re-approval unmarks the consent.
+   _Clarified 2026-12-02 (#727):_ a consent also records the lifetime its page showed: the grant's,
+   or one access token's (§4). It covers a request only while that lifetime is at least the one the
+   page would show now, so after an operator raises either lifetime the page is shown again
+   (`consent_required` for `prompt=none`); lowering one keeps the consent. A consent that recorded
+   none (written before #727, or re-approved by a replica on an older binary, kept like the #363
+   mark) reads as 720 hours: before v0.5.0 (#722) no page showed longer, and v0.5.0 under the
+   default setting showed the same, so an operator who never changes the setting sees no new pages.
+   A consent v0.5.0 wrote under a lowered lifetime reads longer than its page showed, until its own
+   30 days end; the security posture lists it as a known gap.
 4. **The page shows:** the client name with its trust level (control characters stripped, 80
    characters), the CIMD host, the redirect host (loopback: "an app on this computer" plus a warning;
    punycode beside Unicode; a warning if it differs from the CIMD host), the upstream, the IdP ("You'll
@@ -80,6 +89,8 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    _Clarified 2026-11-28 (#722):_ both are the configured lifetimes, worded as ADR-0006's amendment
    2026-11-28 says. A consent remembered under a shorter grant lifetime still covers a longer one
    after an operator raises it, for at most its own 30 days (that amendment's Consequences).
+   _Clarified 2026-12-02 (#727):_ no longer: a consent covers no longer lifetime than its page
+   showed (§3).
    _Amended 2026-11-06 (slice 2.1):_ "differs from the CIMD host" means **a different registrable
    domain** (eTLD+1, the public suffix list via `golang.org/x/net/publicsuffix`). Comparing exact
    hosts would warn on ordinary setups such as a document on `app.example.com` returning to

@@ -169,7 +169,7 @@ raise, a consent remembered under the shorter lifetime covers the longer grants 
 for at most its own 30 days (ADR-0010 §3), and only for clients whose consent is remembered. Lowering
 is always safe. `byward revoke-all` forgets every remembered consent with the grants, for an operator
 who wants every user to see the page again. Recording the shown lifetime with the consent closes this
-(#727). Raising the idle lifetime lengthens the key retirement period of the
+(#727, done 2026-12-02: ADR-0010 §3). Raising the idle lifetime lengthens the key retirement period of the
 sealing-keys runbook, which counts the idle lifetime plus a day.
 
 **Considered.** A 90-day ceiling — rejected: a refresh in the registration's last day would find it

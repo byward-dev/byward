@@ -81,6 +81,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		{"CollectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay", collectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay},
 		{"ConsentRoundTripsAsACopyAndIsReplaced", consentRoundTripsAsACopyAndIsReplaced},
 		{"ConsentKeepsItsLifetimeMarkUntilReplaced", consentKeepsItsLifetimeMarkUntilReplaced},
+		{"ConsentKeepsTheLifetimeItsPageShowedUntilReplaced", consentKeepsTheLifetimeItsPageShowedUntilReplaced},
 		{"IncompleteConsentsAreInvalid", incompleteConsentsAreInvalid},
 		{"RevokeGrantForgetsItsUsersConsentsForItsClient", revokeGrantForgetsItsUsersConsentsForItsClient},
 		{"RefreshTokenReuseForgetsItsUsersConsentsForItsClient", refreshTokenReuseForgetsItsUsersConsentsForItsClient},
@@ -1201,6 +1202,30 @@ func consentKeepsItsLifetimeMarkUntilReplaced(t *testing.T, s store.Store) {
 		must(t, err)
 		if got.RecordsLifetime != mark {
 			t.Fatalf("write %d: RecordsLifetime = %v, want %v", i, got.RecordsLifetime, mark)
+		}
+	}
+}
+
+// A consent's Lifetime (#727) is stored with it, and a new Allow for the same key sets it like the
+// other fields, in both directions. A write that records none (zero, as from before #727) reads as
+// 720 h, the longest page a binary before #722 showed, and never as the lifetime it replaced.
+func consentKeepsTheLifetimeItsPageShowedUntilReplaced(t *testing.T, s store.Store) {
+	c := consent("g1", "tid:alice", "https://app.example/cb")
+	for i, w := range []struct{ write, read time.Duration }{
+		{0, 30 * 24 * time.Hour},
+		{89 * 24 * time.Hour, 89 * 24 * time.Hour},
+		{0, 30 * 24 * time.Hour},
+		{5 * time.Minute, 5 * time.Minute},
+		{7 * 24 * time.Hour, 7 * 24 * time.Hour},
+	} {
+		c.Lifetime = w.write
+		at := t0.Add(time.Duration(i)*time.Hour + 123456*time.Microsecond) // sub-second, as a real Allow's time is
+		c.ApprovedAt, c.ExpiresAt = at, at.Add(30*24*time.Hour)
+		must(t, s.RememberConsent(ctx, c))
+		got, err := s.Consent(ctx, c.Key)
+		must(t, err)
+		if got.Lifetime != w.read {
+			t.Fatalf("write %d of %v: Lifetime = %v, want %v", i, w.write, got.Lifetime, w.read)
 		}
 	}
 }

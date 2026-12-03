@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/registration"
@@ -264,6 +265,9 @@ func TestPromptNoneWhoseConsentDoesNotHoldAfterTheIdPGetsNoCodeAndNoPage(t *test
 		}, false},
 		{"a client removed in between gets consent_required", "consent_required", hintNotRemembered, func(t *testing.T, e *env) {
 			e.reg.remove(clientID)
+		}, true},
+		{"a grant lifetime raised in between gets consent_required", "consent_required", hintNotRemembered, func(t *testing.T, e *env) {
+			e.restartWith(t, 0, 89*24*time.Hour, 89*24*time.Hour) // longer than the consent's page showed (#727)
 		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
