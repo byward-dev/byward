@@ -109,6 +109,9 @@ func TestARejectedCredentialIsFailedOnlyOnBehalfOf(t *testing.T) {
 		"7000215 wrong secret":      {&fakeidp.InvalidClientSecret, credential, idp.AlertCredentialRejected},
 		"7000222 expired secret":    {&fakeidp.ExpiredClientSecret, credential, idp.AlertCredentialRejected},
 		"invalid_client with a 503": {&fakeidp.Failure{Status: http.StatusServiceUnavailable, Error: "invalid_client", Code: 7000215}, credential, idp.AlertCredentialRejected},
+		// unauthorized_client is the credential alert whatever its status (classify); a 5xx keeps it
+		// unavailable on sign-in and refresh, and On-Behalf-Of now answers it failed (#755).
+		"unauthorized_client with a 503": {&fakeidp.Failure{Status: http.StatusServiceUnavailable, Error: "unauthorized_client"}, credential, idp.AlertCredentialRejected},
 		"an outage": {&fakeidp.TemporarilyUnavailable,
 			map[string]idp.Class{"sign-in": idp.Unavailable, "refresh": idp.Unavailable, "On-Behalf-Of": idp.Unavailable}, ""},
 	} {
