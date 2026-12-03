@@ -25,7 +25,8 @@ const (
 // assertion parameter, ADR-0012 §3), for a token for the downstream API's scopes, at the user's own
 // tenant (tid), so multi-tenant apps work too. An Entra error comes back as *idp.Error with its
 // AADSTS Code and OAuth error: CodeConsentRequired and OAuthInteractionNeeded carry operator hints;
-// the claims challenge is never kept.
+// the claims challenge is never kept. A refused client credential is Fatal, with
+// idp.AlertCredentialRejected.
 func (p *Provider) OnBehalfOf(ctx context.Context, tid, idpToken string, scopes []string) (downstream.Token, error) {
 	if !idp.IsGUID(tid) || idpToken == "" || len(scopes) == 0 {
 		return downstream.Token{}, &idp.Error{Class: idp.Fatal, Err: errors.New("entra: On-Behalf-Of needs a tenant GUID, an IdP token and scopes")}
@@ -42,6 +43,12 @@ func (p *Provider) OnBehalfOf(ctx context.Context, tid, idpToken string, scopes 
 	if err != nil {
 		var ie *idp.Error
 		if errors.As(err, &ie) {
+			// A refused credential is unavailable on sign-in and refresh, so that it never signs
+			// everyone out (ADR-0012 §6); a downstream token signs no one out, so here it is failed,
+			// with the credential alert, as in oidc.TokenExchange (internal/idp/oidc/exchange.go).
+			if ie.Status != 0 && ie.Alert == idp.AlertCredentialRejected {
+				ie.Class = idp.Fatal
+			}
 			switch {
 			case ie.Code == CodeConsentRequired:
 				ie.OperatorHint = "AADSTS65001: " + downstreamOperatorHint

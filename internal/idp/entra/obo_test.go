@@ -96,6 +96,53 @@ func TestOnBehalfOfErrorsKeepTheirCodeAndHint(t *testing.T) {
 	}
 }
 
+// #755: Entra refusing the proxy's own credential is unavailable on sign-in and refresh (ADR-0012
+// §6: it must never sign everyone out), but failed on On-Behalf-Of, as the oidc token exchange
+// answers it; every operation raises the credential alert. An outage stays unavailable everywhere.
+func TestARejectedCredentialIsFailedOnlyOnBehalfOf(t *testing.T) {
+	credential := map[string]idp.Class{"sign-in": idp.Unavailable, "refresh": idp.Unavailable, "On-Behalf-Of": idp.Fatal}
+	for name, c := range map[string]struct {
+		failure *fakeidp.Failure
+		want    map[string]idp.Class
+		alert   idp.Alert
+	}{
+		"7000215 wrong secret":      {&fakeidp.InvalidClientSecret, credential, idp.AlertCredentialRejected},
+		"7000222 expired secret":    {&fakeidp.ExpiredClientSecret, credential, idp.AlertCredentialRejected},
+		"invalid_client with a 503": {&fakeidp.Failure{Status: http.StatusServiceUnavailable, Error: "invalid_client", Code: 7000215}, credential, idp.AlertCredentialRejected},
+		"an outage": {&fakeidp.TemporarilyUnavailable,
+			map[string]idp.Class{"sign-in": idp.Unavailable, "refresh": idp.Unavailable, "On-Behalf-Of": idp.Unavailable}, ""},
+	} {
+		for op, grant := range map[string]string{"sign-in": fakeidp.GrantAuthorizationCode, "refresh": fakeidp.GrantRefreshToken, "On-Behalf-Of": fakeidp.GrantJWTBearer} {
+			t.Run(name+", "+op, func(t *testing.T) {
+				e := newEnv(t, Config{})
+				var err error
+				if op == "sign-in" {
+					e.fake.Set(fakeidp.FailToken(grant, c.failure))
+					_, _, err = callback(t, e)
+				} else {
+					id, tokens, cbErr := callback(t, e)
+					if cbErr != nil {
+						t.Fatal(cbErr)
+					}
+					e.fake.Set(fakeidp.FailToken(grant, c.failure))
+					if op == "refresh" {
+						_, _, err = e.p.Refresh(context.Background(), tokens.RefreshToken)
+					} else {
+						_, err = e.p.Exchange(context.Background(), id.Subject, tokens.AccessToken, downstream.Request{Scopes: graphUserRead})
+					}
+				}
+				var ie *idp.Error
+				if !errors.As(err, &ie) {
+					t.Fatalf("err = %v, want *idp.Error", err)
+				}
+				if ie.Class != c.want[op] || ie.Alert != c.alert {
+					t.Errorf("class %v alert %q, want %v %q", ie.Class, ie.Alert, c.want[op], c.alert)
+				}
+			})
+		}
+	}
+}
+
 // A token that is not our own access_as_user token is refused by Entra (AADSTS50013), and a bad
 // tenant is refused before any request.
 func TestOnBehalfOfRefusesWrongInput(t *testing.T) {
