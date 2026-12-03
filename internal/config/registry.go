@@ -103,6 +103,18 @@ func PathVariables() []string {
 	return out
 }
 
+// SettingsIn are the settings of group g, in registry order. A test walks the stdio upstream's to the
+// adapter each configures, so a new one cannot be left unwired (#732).
+func SettingsIn(g Group) []Setting {
+	var out []Setting
+	for _, s := range registry {
+		if s.Group == g {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // Env is the setting's environment variable name.
 func (s Setting) Env() string {
 	return envPrefix + strings.ToUpper(strings.ReplaceAll(s.Name, "-", "_"))
