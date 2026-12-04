@@ -271,6 +271,16 @@ by /64. The budgets per endpoint: [rate limits](../reference/rate-limits.md#budg
       - Mount a writable volume at `/var/lib/byward` (the data directory).
       - `readOnlyRootFilesystem: true` is not tested yet: SQLite may need a writable temporary
         directory, so if you set it, also mount an `emptyDir` at `/tmp` and check startup.
+- [ ] Know what byward's non-dumpable process costs you. On Linux, byward makes itself
+      non-dumpable at every start, so no other process of its uid, its stdio upstream processes
+      among them, can read its environment or memory (#786). The same holds for you:
+      - byward writes no core dump;
+      - `docker exec <container> cat /proc/1/environ` gets "Permission denied", and a debugger
+        cannot attach as the same uid. `byward --print-config` with the same settings, or the
+        startup log, shows the settings instead, with secrets hidden.
+      - If the runtime's seccomp profile refuses `prctl`, byward does not start: it exits 1 with
+        `byward: cannot make byward non-dumpable (prctl PR_SET_DUMPABLE): …`. The default
+        profiles of Docker and containerd (Kubernetes `RuntimeDefault`) allow it.
 - [ ] Verify the image signature and provenance before deploying
       ([packaging](../reference/packaging.md#verifying-a-release)).
 - [ ] Track releases: security fixes go into the latest minor only ([SECURITY.md](../../SECURITY.md)).
@@ -293,10 +303,11 @@ Every stdio upstream process runs as byward's own uid, whichever user it serves.
 and `{session_dir}` keep sessions apart by default ([stdio how-to](stdio-upstream.md#3-isolate-state-between-sessions)),
 but not against a server that is compromised or hostile: such a process can read another's
 `{session_dir}` files and its environment, which needs only the same uid (`/proc/<pid>/environ`).
-For the same reason it can read byward's own files and environment: the sealing and assertion
-keys, the store with every user's sealed IdP refresh tokens, and the secret files. With the sealing
-keys and the store, it can mint access tokens for any user of the deployment.
-Its memory is protected only by the host's ptrace restriction. With On-Behalf-Of on, that memory
+For the same reason it can read byward's own files: the sealing and assertion keys, the store with
+every user's sealed IdP refresh tokens, and the secret files. With the sealing keys and the store,
+it can mint access tokens for any user of the deployment. byward's own environment, fds and memory
+are closed to it on Linux, because byward makes itself non-dumpable ([Run as non-root](#run-as-non-root)).
+An upstream process's memory is protected only by the host's ptrace restriction. With On-Behalf-Of on, that memory
 holds the user's downstream token, so byward warns at startup and in `doctor` when
 `kernel.yama.ptrace_scope` is `0` or missing.
 
