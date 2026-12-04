@@ -17,9 +17,13 @@ func TestOnlyTheChildOfARunTakesTheChildsSide(t *testing.T) {
 		fmt.Println("child: Child() =", Child())
 		return
 	}
-	t.Setenv(childVar, "1")
+	// A value left in the environment, such as a Run's own process ID inherited by its child's
+	// children: never this process's parent. A fixed "1" would be the parent under docker run --init,
+	// where the test binary's parent is PID 1 (#800).
+	stray := strconv.Itoa(os.Getpid())
+	t.Setenv(childVar, stray)
 	if Child() {
-		t.Fatalf("%s=1 from the shell made this process a child", childVar)
+		t.Fatalf("%s=%s from the environment made this process a child", childVar, stray)
 	}
 	if out := Run(t, "TestOnlyTheChildOfARunTakesTheChildsSide", "RERUN_SELF_TEST_PARENT="+strconv.Itoa(os.Getpid())); !strings.Contains(out, "child: Child() = true") {
 		t.Fatalf("child output %q; want the child of Run to take the child's side", out)

@@ -1039,12 +1039,28 @@ func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 	}
 	waitDone(t, p)
 	deadline := time.Now().Add(guard)
-	for syscall.Kill(child, 0) == nil { // reaped by its group's kill, or by init
+	for !pidGone(child) { // killed with its group; reaped by init, or a zombie under a PID 1 that does not reap (#800)
 		if time.Now().After(deadline) {
 			t.Fatalf("grandchild %d still runs after Shutdown gave up", child)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// pidGone reports whether the process pid has ended: there is no such process, or it is a zombie
+// (Linux's /proc/<pid>/stat state Z). The grandchild goes to PID 1 when its parent dies, and stays a
+// zombie when PID 1 does not reap it, as when this test binary is PID 1 of a container (#800). A
+// copy of cmd/byward's pidGone (stop_test.go); without /proc (macOS), kill(pid, 0) alone decides.
+func pidGone(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return true
+	}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat") //nolint:gosec // G304: a fixed /proc path
+	if err != nil {
+		return false
+	}
+	i := bytes.LastIndexByte(stat, ')') // the command name, in parentheses, may hold spaces and parentheses
+	return i >= 0 && len(stat) > i+2 && stat[i+2] == 'Z'
 }
 
 // Kill ends every process at once, one that ignores the stop included, without waiting for a
