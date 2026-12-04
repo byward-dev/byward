@@ -3,11 +3,12 @@ package host
 import (
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 const module = "github.com/byward-dev/byward/"
@@ -16,28 +17,20 @@ const module = "github.com/byward-dev/byward/"
 // fails the test when dir holds no such file, so a moved package cannot pass for a leaf.
 func byward(t *testing.T, dir string) []string {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	files := gosource.Package(t, dir)
 	var out []string
-	files := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, e.Name()), nil, parser.ImportsOnly)
+	for _, name := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatal(err)
 		}
-		files++
 		for _, imp := range f.Imports {
 			if p, _ := strconv.Unquote(imp.Path.Value); strings.HasPrefix(p, module) {
 				out = append(out, strings.TrimPrefix(p, module))
 			}
 		}
 	}
-	if files == 0 {
+	if len(files) == 0 {
 		t.Fatalf("%s holds no Go file to scan", dir)
 	}
 	return out

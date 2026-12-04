@@ -44,3 +44,14 @@ func Tree(t testing.TB, root string) []string {
 	}
 	return out
 }
+
+// Package is the non-test .go files of the one package in dir, not its subdirectories', as
+// filepath.Glob writes them (joined to dir, in lexical order). Build constraints are not applied.
+func Package(t testing.TB, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(files, func(f string) bool { return strings.HasSuffix(f, "_test.go") })
+}
