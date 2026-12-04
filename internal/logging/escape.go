@@ -12,10 +12,11 @@ import (
 
 // shownAsItself reports whether r is printed as itself: strconv.IsPrint accepts it, and Unicode does
 // not make it a default-ignorable code point, which renders as nothing (#739).
-func shownAsItself(r rune) bool { return strconv.IsPrint(r) && !defaultIgnorable(r) }
+func shownAsItself(r rune) bool { return strconv.IsPrint(r) && !DefaultIgnorable(r) }
 
-// defaultIgnorable reports whether r is one of the default-ignorable code points that
-// strconv.IsPrint accepts, such as U+034F COMBINING GRAPHEME JOINER, U+FE0F VARIATION SELECTOR-16
+// DefaultIgnorable reports whether r is one of the default-ignorable code points that
+// strconv.IsPrint accepts (the one rule, #743: the URL rule and the consent page's client name take it
+// too, each with unicode.Cf, which it leaves out), such as U+034F COMBINING GRAPHEME JOINER, U+FE0F VARIATION SELECTOR-16
 // and U+3164 HANGUL FILLER: a terminal shows them as nothing, so "a\u034fb" would read as "ab"
 // (#739). Unicode derives Default_Ignorable_Code_Point (DerivedCoreProperties.txt) as
 // Other_Default_Ignorable_Code_Point + Cf + Variation_Selector, less White_Space and a few format
@@ -24,7 +25,7 @@ func shownAsItself(r rune) bool { return strconv.IsPrint(r) && !defaultIgnorable
 // Every rune escaped beyond what IsPrint rejects goes here, not into shownAsItself alone: quote and
 // textEscaper escape only what this reports, so a rune only shownAsItself refused would stay raw
 // between the quotes.
-func defaultIgnorable(r rune) bool {
+func DefaultIgnorable(r rune) bool {
 	return unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
@@ -34,7 +35,7 @@ func defaultIgnorable(r rune) bool {
 // the value back.
 func quote(s string) string {
 	q := strconv.Quote(s)
-	if !strings.ContainsFunc(q, defaultIgnorable) {
+	if !strings.ContainsFunc(q, DefaultIgnorable) {
 		return q
 	}
 	return string(appendEscapingIgnorable(nil, []byte(q)))
@@ -47,7 +48,7 @@ func appendEscapingIgnorable(b, p []byte) []byte {
 	for len(p) > 0 {
 		r, size := utf8.DecodeRune(p)
 		switch {
-		case !defaultIgnorable(r):
+		case !DefaultIgnorable(r):
 			b = append(b, p[:size]...)
 		case r <= 0xffff: // below U+10000, JSON's escape is strconv's
 			b = appendJSONEscape(b, r)
@@ -121,7 +122,7 @@ func appendJSONEscape(b []byte, r rune) []byte {
 type textEscaper struct{ w io.Writer }
 
 func (e textEscaper) Write(p []byte) (int, error) {
-	if !bytes.ContainsFunc(p, defaultIgnorable) {
+	if !bytes.ContainsFunc(p, DefaultIgnorable) {
 		return e.w.Write(p)
 	}
 	var out []byte
@@ -138,7 +139,7 @@ func (e textEscaper) Write(p []byte) (int, error) {
 		}
 		r, size := utf8.DecodeRune(p[i:])
 		switch {
-		case !defaultIgnorable(r):
+		case !DefaultIgnorable(r):
 			i += size
 		case quoted:
 			out = appendEscapingIgnorable(append(out, p[done:i]...), p[i:i+size])

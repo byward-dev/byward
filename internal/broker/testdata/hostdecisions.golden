@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## consent Origin: 1 pass, 21331 refused, of 21332
+## consent Origin: 1 pass, 21349 refused, of 21350
 by family:
   name                     pass     1  refused  2051
   name edge                pass     0  refused  5016
@@ -18,6 +18,7 @@ by family:
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
   url shape                pass     0  refused    18
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass     1  refused  3531
   [h]                      pass     0  refused  3534
@@ -43,6 +44,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass     1  refused  1117
   :                        pass     0  refused  1122
@@ -63,6 +67,6 @@ by port:
   :80:80                   pass     0  refused  1122
   :80:443                  pass     0  refused  1122
   :80]                     pass     0  refused  1122
-  -                        pass     0  refused    18
+  -                        pass     0  refused    36
 refused because:
-  21331  not the public URL's origin
+  21349  not the public URL's origin

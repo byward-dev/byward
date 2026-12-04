@@ -182,9 +182,22 @@ var urlShapes = []struct{ name, url string }{
 	{"backslash", "https:\\\\mcp.example.com"},
 }
 
+// ignorables are default-ignorable code points a terminal shows as nothing, placed after a URL's host
+// (#743): the combining grapheme joiner and the Hangul filler (Other_Default_Ignorable_Code_Point),
+// variation selectors from the BMP, Mongolian and the supplementary block, and a zero-width space
+// (Cf), which the URL rule refused before them.
+var ignorables = []string{"\u034f", "\u3164", "\ufe0f", "\u180b", "\U000e0100", "\u200b"}
+
+// ignorablePlaces put a rune after a URL's host: in its path, its query and its fragment.
+var ignorablePlaces = []struct{ name, before, after string }{
+	{"in a path", "https://mcp.example.com/a", "b"},
+	{"in a query", "https://mcp.example.com?x=a", "b"},
+	{"in a fragment", "https://mcp.example.com#a", "b"},
+}
+
 // URLProbes are every host probe as scheme://host[:port] plus path for each scheme, then every URL
-// shape once, with path appended (path "" for an origin), each input once. A URL shape's scheme is
-// its own.
+// shape once, then each default-ignorable rune in each place after the host, with path appended
+// (path "" for an origin), each input once. A URL shape's scheme is its own.
 func URLProbes(path string, schemes ...string) []Probe {
 	return memo(strconv.Quote(path)+" "+strings.Join(schemes, " "), func() []Probe { return urlProbes(path, schemes) })
 }
@@ -207,6 +220,11 @@ func urlProbes(path string, schemes []string) []Probe {
 	}
 	for _, s := range urlShapes {
 		add(Probe{Family: "url shape", Wrap: s.name, Port: "-", Input: s.url + path})
+	}
+	for _, pl := range ignorablePlaces {
+		for _, r := range ignorables {
+			add(Probe{Family: "default-ignorable", Wrap: pl.name, Port: "-", Input: pl.before + r + pl.after + path})
+		}
 	}
 	return out
 }

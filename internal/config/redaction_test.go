@@ -222,14 +222,14 @@ func TestParseUpstreamURLTakesAnHTTPURLAndRequiresOne(t *testing.T) {
 }
 
 // A URL refused for its form says which part is wrong, by url.Parse's error or by what it holds, and
-// never quotes it. White space, control and invisible formatting characters are refused before
+// never quotes it. White space, control and invisible characters are refused before
 // url.Parse reads the value, which lets a space or a non-ASCII control character through in a path
 // (#422). The rows follow the order the reasons are decided in.
 func TestAURLRefusedForItsFormSaysWhichPartIsWrong(t *testing.T) {
 	const (
 		whiteSpace = "it has white space, which a URL cannot hold; write a space in a path as %20"
 		control    = "it has a control character, which a URL cannot hold"
-		invisible  = "it has an invisible formatting character, such as a zero-width space, which a URL cannot hold"
+		invisible  = "it has an invisible character, such as a zero-width space, which a URL cannot hold"
 		badEscape  = `it has a "%" not followed by two hexadecimal digits`
 		hostEscape = "it has a %-escape in its host, which a host name cannot hold"
 		noScheme   = "it has no scheme such as https://"
@@ -248,6 +248,9 @@ func TestAURLRefusedForItsFormSaysWhichPartIsWrong(t *testing.T) {
 		{"a non-ASCII control character", "http://u:9000/mcp\u0080", control},
 		{"a zero-width space", "http://u:9000/m\u200bcp", invisible},
 		{"a byte order mark", "\ufeffhttp://u:9000/mcp", invisible},
+		{"a combining grapheme joiner in the path", "http://u:9000/m\u034fcp", invisible},
+		{"a Hangul filler in the query", "http://u:9000/mcp?x=\u3164", invisible},
+		{"a variation selector in the fragment", "http://u:9000/mcp#\ufe0f", invisible},
 		// url.Parse's errors.
 		{"a bad escape", "http://u:9000/m%zz", badEscape},
 		{"a bad escape at the end", "http://u:9000/m%4", badEscape},

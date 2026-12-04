@@ -88,8 +88,7 @@ func (b *Broker) scopeText() string {
 // blank client.
 func displayName(name, fallback string) string {
 	clean := strings.Map(func(r rune) rune {
-		// The default-ignorable test is the second copy of logging's defaultIgnorable; extract it at the third.
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || logging.DefaultIgnorable(r) {
 			return -1
 		}
 		return r
