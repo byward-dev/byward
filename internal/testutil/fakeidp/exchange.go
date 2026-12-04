@@ -106,10 +106,9 @@ func (p *IdP) tokenExchange(form url.Values, c Client) (map[string]any, *Failure
 	if err != nil {
 		return nil, failure(InvalidSubjectToken)
 	}
-	key := p.keyByID(j.str("kid"))
 	exp, hasExp := numericDate(j.claims["exp"])
 	iat, _ := numericDate(j.claims["iat"])
-	if key == nil || j.verify(&key.cert.Key.PublicKey, "RS256") != nil || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) ||
+	if !p.signedHere(j) || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) ||
 		(!p.sessionsEndedAt.IsZero() && !iat.After(p.sessionsEndedAt)) {
 		return nil, failure(InvalidSubjectToken)
 	}
@@ -166,7 +165,8 @@ func (p *IdP) tokenExchange(form url.Values, c Client) (map[string]any, *Failure
 // the subject token must be a JWT of this IdP whose aud holds c's API; the audience an API c may get
 // tokens for. The issued token is for the audience, with azp c and an act claim naming c and then the
 // sign-in client, and lives the IdP's token lifetime; a requested scope c does not hold is dropped
-// silently, and scope is answered only when it differs from the request. Caller holds p.mu.
+// silently, and scope is answered only when it differs from the request. Its subject token check is
+// tokenExchange's, with the API's audience in place of the session end. Caller holds p.mu.
 func (p *IdP) auth0Exchange(form url.Values, c Client) (map[string]any, *Failure) {
 	if !c.TokenExchange {
 		return nil, failure(Auth0ExchangeOff)
@@ -179,9 +179,8 @@ func (p *IdP) auth0Exchange(form url.Values, c Client) (map[string]any, *Failure
 	if err != nil {
 		return nil, failure(Auth0OpaqueSubject)
 	}
-	key := p.keyByID(j.str("kid"))
 	exp, hasExp := numericDate(j.claims["exp"])
-	if key == nil || j.verify(&key.cert.Key.PublicKey, "RS256") != nil || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) ||
+	if !p.signedHere(j) || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) ||
 		!audContains(j.claims["aud"], c.ResourceServer) {
 		return nil, failure(Auth0InvalidSubject)
 	}

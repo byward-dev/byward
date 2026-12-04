@@ -598,3 +598,9 @@ func (p *IdP) keyByID(kid string) *signingKey {
 	}
 	return nil
 }
+
+// signedHere reports whether j is signed with one of this IdP's RS256 keys, named by its kid.
+func (p *IdP) signedHere(j *jws) bool {
+	key := p.keyByID(j.str("kid"))
+	return key != nil && j.verify(&key.cert.Key.PublicKey, "RS256") == nil
+}

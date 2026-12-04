@@ -158,8 +158,12 @@ func TestAuth0ExchangesByItsCustomAPIClient(t *testing.T) {
 		exchanges[0].Get("audience") != "downstream-api" {
 		t.Fatalf("exchanges %v: want one by exchange-client with its own secret, for downstream-api", exchanges)
 	}
-	if headers := e.upstreamHeaders(); len(headers) != 1 || !strings.HasPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ey") {
+	headers := e.upstreamHeaders()
+	if len(headers) != 1 || !strings.HasPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ") {
 		t.Fatalf("upstream headers %v: want one request with the exchanged token", headers)
+	}
+	if claims := jwtClaims(t, strings.TrimPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ")); claims["aud"] != "downstream-api" || claims["azp"] != "exchange-client" {
+		t.Fatalf("upstream token aud %v azp %v: want the exchanged token, for downstream-api, issued to exchange-client", claims["aud"], claims["azp"])
 	}
 }
 

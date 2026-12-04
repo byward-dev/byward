@@ -137,8 +137,9 @@ func TestOnBehalfOfLoadsWithAStdioUpstream(t *testing.T) {
 }
 
 // ADR-0033 §4: an oidc IdP's token exchange is on with an audience; its scopes are plain names. Each
-// IdP that cannot exchange with byward's sign-in client, or not without the scope, refuses to start
-// with the fix, and Entra refuses an audience. Every other IdP loads.
+// IdP whose exchange cannot work as configured (without the scope, without an exchange client and a
+// sign-in audience, or not verified yet) refuses to start with the fix, and Entra refuses an audience
+// and an exchange client. Every other IdP loads.
 func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 	const audience, scope = "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api"
 	const client, secret, signIn = "BYWARD_OBO_CLIENT_ID=exchange-client", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/oidc", "BYWARD_OIDC_AUDIENCE=https://byward.example.com/api"
