@@ -340,8 +340,9 @@ func (r *stdioRig) bodyCut(t *testing.T, end lifecycle.Ending, sid, body string,
 }
 
 // stdinFull is a cell whose request is being written to a process that reads none of it (stopped,
-// or never reading), its stdin full, when the request ends as end; then resume lets the process go
-// on. kill ends the process instead of the request.
+// or never reaching it), its stdin full, when the request ends as end; once the end has cut the
+// write and so stopped the process (partial_write), resume lets the process go on. kill ends the
+// process instead of the request.
 func (r *stdioRig) stdinFull(t *testing.T, end lifecycle.Ending, sid, body string, before, resume func(), want stdioCell, header ...string) {
 	t.Helper()
 	ctx, stop := context.Background(), func() {}
@@ -350,11 +351,16 @@ func (r *stdioRig) stdinFull(t *testing.T, end lifecycle.Ending, sid, body strin
 	}
 	before()
 	w, done := r.start(ctx, http.MethodPost, sid, strings.NewReader(body), header...)
-	waitUntilStdinIsNotWritable(t, r.process(t))
+	p := r.process(t)
+	waitUntilStdinIsNotWritable(t, p)
 	if end == lifecycle.UpstreamGone {
 		r.signal(t, syscall.SIGKILL)
 	} else {
 		r.end(end, stop)
+		// The end cuts the write from a callback of its own (Send's context.AfterFunc). Resumed
+		// before that, the process could drain stdin, the whole message go out, and the request be
+		// answered, or the process be stopped in the middle of its answer: not this cell (#769).
+		eventually(t, "the request's end to cut its write", p.isStopping)
 	}
 	resume()
 	r.check(t, w, done, want)
