@@ -143,6 +143,13 @@ check "the release docs at a stale tag" 1 README.md "> the docs for a release ar
 check "a half-bumped release docs link" 1 README.md "the docs for a release are at its tag ([v1.2.3](https://x/tree/v1.2.2/docs))." 'README.md:1: names v1.2.2 beside a release docs link'
 check "release docs at a release candidate" 1 docs/a.md "([v1.2.3-rc.1](https://x/tree/v1.2.3-rc.1/docs))" 'names v1.2.3-rc.1 beside a release docs link'
 check "a tree link outside docs" 0 docs/a.md "the script at https://x/tree/v1.2.2/scripts"
+check "a tree link outside docs, then a docs path" 0 docs/a.md "the script at https://x/tree/v1.2.2/scripts; see https://x/docs"
+check "a blob link is not the release docs link" 0 docs/a.md "see https://x/blob/v1.2.2/docs/a.md"
+check "a file at a tag under another directory" 0 docs/a.md "https://x/tree/v1.2.2/scripts/docs-lint.sh"
+check "the docs on main beside a version" 0 docs/a.md "v1.2.2 changed it; the docs on main: https://x/tree/main/docs"
+check "a release docs link beside latest" 1 README.md "latest docs at https://x/tree/v1.2.2/docs" 'names v1.2.2 beside "latest"'
+check "a trigger holds for its own line only" 0 README.md "> Latest release: v1.2.3.
+Upgrading from v1.2.2: see the notes."
 check "an ADR's release docs link" 0 docs/adr/0001-x.md "the docs then: https://x/tree/v1.0.0/docs"
 check "a release docs link, marked allowed" 0 docs/a.md "https://x/tree/v1.0.0/docs <!-- docs-lint: allow: the old docs -->"
 ROOT_SUFFIX=/
