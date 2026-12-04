@@ -123,16 +123,25 @@ in the issue's Evidence section.
    no code between fork and exec. So byward starts `/proc/self/exe` with a hidden subcommand, the
    ruleset and the upstream command. The launcher:
    - dispatches before anything else in `main`;
+   - locks its goroutine to its OS thread, and runs nothing else from there to the exec;
    - creates a ruleset for the running kernel's ABI and adds the rules;
    - sets `no_new_privs`;
-   - calls `landlock_restrict_self` on every thread (`CGO_ENABLED=0` builds allow
-     `syscall.AllThreadsSyscall`);
-   - `execve`s the upstream command with the environment byward built.
+   - calls `landlock_restrict_self` on that thread;
+   - `execve`s the upstream command from that thread, with the environment byward built.
 
-   Any failure exits with a code of its own and one stderr line, which byward reports as the start
-   error. The launcher never runs the command unconfined. Its only inherited file descriptors are
-   the three stdio pipes (byward opens everything else close-on-exec), so nothing opened before the
-   restriction escapes it.
+   Restricting the one thread is enough. Amended 2026-12-04, in the implementation: the design said
+   every thread, through `syscall.AllThreadsSyscall`.
+   - `execve` ends every other thread, so the command keeps only the calling thread's
+     Landlock domain and `no_new_privs`, which are per thread.
+   - `syscall.AllThreadsSyscall` fails with `ENOTSUP` in a cgo binary, and the race-detector tests
+     are cgo binaries. One thread lets the same code run in the release build and under the tests.
+
+   Any failure exits with a code of its own (121). The launcher writes the failed step and the error
+   number, never a path, to a report pipe that byward passes as descriptor 3. byward reads that pipe
+   until it closes. The launcher marks it close-on-exec, so an `execve` that succeeds closes it with
+   nothing written, and byward reports anything written as the start error. The launcher never runs
+   the command unconfined. The command inherits only the three stdio pipes (byward opens everything
+   else close-on-exec), so nothing opened before the restriction escapes it.
 4. **The rules.** Only these paths are reachable; everything else is denied.
 
    | Paths | Rights |

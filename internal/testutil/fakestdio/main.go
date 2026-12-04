@@ -11,6 +11,10 @@
 //	block         print "blocking", then never read stdin again
 //	pause         print "paused", then read no stdin until SIGUSR1
 //	crash         exit with status 3
+//	open PATH     open PATH for reading, print "ok" or "error <reason>"
+//	write PATH    create PATH and write to it, print "ok" or "error <reason>"
+//	nonewprivs    print the NoNewPrivs line of /proc/self/status
+//	tokenat PATH  ask the token socket at PATH, as "token" asks its own
 //
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
 // progress notification and is then held, like "hold", until a "release"; a subscriptions/listen with
@@ -183,6 +187,18 @@ func main() {
 			signal.Stop(resume)
 		case "crash":
 			os.Exit(3)
+		case "open":
+			f, err := os.Open(arg) //nolint:gosec // G304: the test names the path it probes
+			if err == nil {
+				_ = f.Close()
+			}
+			reply(outcome(err))
+		case "write":
+			reply(outcome(os.WriteFile(arg, []byte("x"), 0o600)))
+		case "tokenat":
+			reply(askTokenAt(arg))
+		case "nonewprivs":
+			reply(noNewPrivs())
 		default:
 			reply(line)
 		}
@@ -791,6 +807,11 @@ func askToken() string {
 	if path == "" {
 		return "error no BYWARD_DOWNSTREAM_TOKEN_SOCKET"
 	}
+	return askTokenAt(path)
+}
+
+// askTokenAt asks the token socket at path for a token.
+func askTokenAt(path string) string {
 	c, err := net.Dial("unix", path) //nolint:gosec // G704: dials the socket the proxy named for this test process
 	if err != nil {
 		return "error " + err.Error()
@@ -814,4 +835,26 @@ func tokenFromChild() string {
 		return "error " + err.Error()
 	}
 	return strings.TrimSuffix(string(out), "\n")
+}
+
+// outcome is "ok", or "error" and why.
+func outcome(err error) string {
+	if err != nil {
+		return "error " + err.Error()
+	}
+	return "ok"
+}
+
+// noNewPrivs is the NoNewPrivs line of /proc/self/status, or "error" and why.
+func noNewPrivs() string {
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return "error " + err.Error()
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if strings.HasPrefix(line, "NoNewPrivs:") {
+			return strings.Join(strings.Fields(line), " ")
+		}
+	}
+	return "error no NoNewPrivs line"
 }

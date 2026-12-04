@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -142,8 +143,9 @@ func (c command) argv(sessionDir string) []string {
 }
 
 // environ builds the upstream process environment: the inherited allowlist, then operator env,
-// then identity. Later entries win; identity cannot be overridden.
-func (c command) environ(proxyEnv func(string) (string, bool), id Identity, sessionDir string) []string {
+// then fixed (the variables isolation sets), then identity. Later entries win; identity cannot be
+// overridden.
+func (c command) environ(proxyEnv func(string) (string, bool), id Identity, sessionDir string, fixed map[string]string) []string {
 	m := map[string]string{}
 	for _, k := range inheritedEnv {
 		if v, ok := proxyEnv(k); ok {
@@ -153,6 +155,7 @@ func (c command) environ(proxyEnv func(string) (string, bool), id Identity, sess
 	for k, v := range c.env {
 		m[k] = strings.ReplaceAll(v, SessionDirPlaceholder, sessionDir)
 	}
+	maps.Copy(m, fixed)
 	m[EnvSubject], m[EnvIssuer] = id.Subject, id.Issuer
 	if id.PrincipalType != "" {
 		m[EnvPrincipalType] = id.PrincipalType

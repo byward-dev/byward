@@ -13,12 +13,17 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/byward-dev/byward/internal/isolation"
 )
 
 // fakeBin is the fake stdio upstream (internal/testutil/fakestdio), built once for the package.
 var fakeBin string
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == isolation.LaunchArg { // this binary is the isolation tests' launcher
+		os.Exit(isolation.Launch(os.Args[2:]))
+	}
 	dir, err := os.MkdirTemp("", "fakestdio-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
