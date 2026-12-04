@@ -29,18 +29,11 @@ func TestTokensIgnoreKeysTheTokenOffers(t *testing.T) {
 			if err := verify(valid); err != nil {
 				t.Fatalf("token signed by the tenant's key: %v", err)
 			}
-			attacker := fakeidp.NewKeyHeaders(t)
-			forged := attacker.Forge(t, valid)
-			for _, header := range []string{"jku", "x5u", "jwk", "x5c"} {
-				t.Run(header, func(t *testing.T) {
-					if err := verify(forged[header]); err == nil {
-						t.Errorf("token signed by the key its %s header offers: accepted", header)
-					}
-				})
-			}
-			if n := attacker.Fetches(); n != 0 {
-				t.Errorf("the attacker's server had %d requests, want none", n)
-			}
+			fakeidp.NewKeyHeaders(t).Refused(t, valid, func(t *testing.T, header, forged string) {
+				if err := verify(forged); err == nil {
+					t.Errorf("token signed by the key its %s header offers: accepted", header)
+				}
+			})
 		})
 	}
 }

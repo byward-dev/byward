@@ -30,6 +30,7 @@ func TestClientAssertionAtTokenAndRevokeIgnoresKeysTheAssertionOffers(t *testing
 		t.Fatal(err)
 	}
 	e := newEnv(t, func(c *Config) { c.Clients = reg })
+	// As registration's authEnv.assertion (clientauth_test.go) signs one.
 	assertion := func(t *testing.T) string {
 		t.Helper()
 		s, err := cert.SignJWT("PS256", map[string]any{"kid": "k0"}, map[string]any{"iss": "jwt", "sub": "jwt", "aud": issuer + "/token",
@@ -57,23 +58,16 @@ func TestClientAssertionAtTokenAndRevokeIgnoresKeysTheAssertionOffers(t *testing
 				_ = res.Body.Close()
 				return res.StatusCode
 			}
-			attacker := fakeidp.NewKeyHeaders(t)
-			// Forged from an assertion never presented, so a forgery that got past the key would not
-			// then be refused as the control's replay.
-			forged := attacker.Forge(t, assertion(t))
 			if got := post(t, assertion(t)); got != tc.authorized {
 				t.Fatalf("assertion signed by the registered key: status %d, want %d", got, tc.authorized)
 			}
-			for _, header := range []string{"jku", "x5u", "jwk", "x5c"} {
-				t.Run(header, func(t *testing.T) {
-					if got := post(t, forged[header]); got != http.StatusUnauthorized {
-						t.Errorf("assertion signed by the key its %s header offers: status %d, want 401", header, got)
-					}
-				})
-			}
-			if n := attacker.Fetches(); n != 0 {
-				t.Errorf("the attacker's server had %d requests, want none", n)
-			}
+			// Forged from an assertion never presented, so a forgery that got past the key would not
+			// then be refused as the control's replay.
+			fakeidp.NewKeyHeaders(t).Refused(t, assertion(t), func(t *testing.T, header, forged string) {
+				if got := post(t, forged); got != http.StatusUnauthorized {
+					t.Errorf("assertion signed by the key its %s header offers: status %d, want 401", header, got)
+				}
+			})
 		})
 	}
 }
