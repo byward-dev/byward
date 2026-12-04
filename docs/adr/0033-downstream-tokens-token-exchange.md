@@ -111,6 +111,7 @@ The Okta custom authorization server does not, in either metadata document.
   - #746: Keycloak and plain OIDC, with the sign-in client, plus `BYWARD_OBO_AUDIENCE`, verified by an integration test pinned to Keycloak 26.8.2.
   - #747: Okta and Auth0, after live runs on both: the exchange client and `BYWARD_OIDC_AUDIENCE`.
   - Until #747 lands, startup refuses Auth0 outright, because the exchange client it needs is not built yet. The refusal for Auth0 without the exchange client or a sign-in audience applies from #747 on.
+  - *2026-12-04 (#747):* Okta's live run found its exchange needs the NHI Authentication Tokens SKU (every exchange answered `400 invalid_grant` without it), so startup refuses Okta with `BYWARD_OBO_AUDIENCE` until #774. Auth0 was verified live, `private_key_jwt` on its exchange client included (#775).
 - **`CONTEXT.md`** changes with the code (#746): "Downstream token" will say "obtained by On-Behalf-Of or token exchange", and **exchange client** becomes a new term.
 
 ## Considered options

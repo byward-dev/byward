@@ -9,6 +9,13 @@ itself are in [run byward](run-byward.md).
 > tenant: sign-in, the email domain gate (allowed and refused), refresh, revoke, a client secret, and
 > the role gate through `BYWARD_OIDC_ROLES_CLAIM` (a user with the role admitted, one without refused,
 > and the role still there after a refresh). `private_key_jwt` was not tested. Use the image `ghcr.io/byward-dev/byward:v0.5.0` or a later release.
+>
+> The downstream API (section 6) was verified on 2026-12-04 with a build of `main` plus #747 (11888836)
+> and the same tenant: a downstream token for the API, with an `act` claim naming the exchange client
+> and then byward's sign-in client, verified by the upstream; a wrong exchange client secret answered
+> `failed` with the `credential_rejected` alert. Every Auth0 answer in the table of section 6 was
+> measured on that tenant. The tenant objects were created through the Management API; the console
+> steps below follow Auth0's documentation.
 
 ## 1. The application
 
@@ -107,7 +114,64 @@ byward signs an RSA key with PS256 by default and an EC key with ES256, so:
 - Replace the secret with `BYWARD_OIDC_CLIENT_KEY_FILE` and `BYWARD_OIDC_CLIENT_KEY_ID` (the `kid`
   Auth0 generates for the credential).
 
-## 6. Check it
+## 6. Downstream API
+
+Since v0.6.0, byward can get the user a token for another API of yours, by Auth0's On-Behalf-Of
+token exchange (RFC 8693, [ADR-0033](../adr/0033-downstream-tokens-token-exchange.md)). It reaches the
+upstream as described in [downstream APIs](downstream-apis.md#6-keycloak-and-other-oidc-idps-token-exchange).
+Auth0 exchanges only a JWT access token for an API, and only by that API's **Custom API client**,
+never byward's sign-in application. So byward needs an API of its own, which the sign-in asks for,
+and a second client, the **exchange client**.
+
+1. **byward's API.** Applications, APIs, **Create API**. Its identifier is any URI of yours, such as
+   `https://byward.example.com/api`; it never needs to resolve.
+2. **The exchange client.** On byward's API, **Add Application**: Auth0 creates a Custom API client
+   of the API. Note its client ID and secret.
+3. **Turn on the exchange.** On the exchange client, **Token Exchange**, turn on **On-Behalf-Of
+   Token Exchange**, and save.
+4. **The downstream API** (the API the upstream calls): turn on **Allow Skipping User Consent for
+   Verifiable First-Party Clients**. Without it, Auth0 refuses every exchange for it.
+5. **Its access policy.** The API the live run created had the user access policy that lets every
+   application get user tokens for it (`allow_all`, the Management API's default). If you require a
+   client grant for user access instead, grant the exchange client
+   user-delegated access to the downstream API (the exchange client, **API Access**, the API,
+   **Edit**, **User-Delegated Access**), with the permissions byward asks for. byward's sign-in
+   application then needs one for byward's own API, too: without it, the sign-in itself fails.
+
+```sh
+BYWARD_OIDC_AUDIENCE=https://byward.example.com/api         # byward's API: the sign-in asks for it
+BYWARD_OBO_AUDIENCE=https://downstream.example.com/api      # the downstream API's identifier
+BYWARD_OBO_SCOPES=read:things                               # optional: its permissions
+BYWARD_OBO_CLIENT_ID=<the exchange client's ID>
+BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/auth0-exchange-secret
+```
+
+- byward refuses to start with `BYWARD_OBO_AUDIENCE` but without the exchange client, or without
+  `BYWARD_OIDC_AUDIENCE`: without it, Auth0 gives the sign-in an opaque access token, which it cannot
+  exchange.
+- The exchanged token lasts the downstream API's token lifetime, and carries an `act` claim naming
+  the exchange client, then byward's sign-in client. Auth0 returns no refresh token.
+- A permission in `BYWARD_OBO_SCOPES` that the user or the client grant does not hold is dropped
+  without an error: the token comes back without it (measured: `200` with an empty `scope`).
+- The exchange client authenticates with its secret, the one method byward offers for it. Auth0 also
+  accepts `private_key_jwt` for it ([#775](https://github.com/byward-dev/byward/issues/775)).
+
+What Auth0 answers, and what byward makes of it:
+
+| Cause | Auth0's answer | Reason in byward's log and audit |
+|---|---|---|
+| A wrong exchange client secret | `401 access_denied` | `failed`, with the `credential_rejected` alert |
+| On-Behalf-Of Token Exchange off on the exchange client | `400 invalid_request` | `failed` |
+| No client grant to a downstream API that requires one | `400 invalid_request` | `failed` |
+| The downstream API does not allow skipping consent | `400 invalid_request` | `failed` |
+| A subject token that is opaque (no `BYWARD_OIDC_AUDIENCE`), expired or invalid | `400 invalid_request` | `failed` |
+| `BYWARD_OBO_AUDIENCE` names no API of the tenant | `400 invalid_target` | `consent_required` |
+| Auth0's rate limit | `429 access_denied` | `unavailable` |
+
+Every `invalid_request` gets one fix in the log, which names each of these causes: Auth0's
+description, which could tell them apart, is never read or logged.
+
+## 7. Check it
 
 - `byward check --offline`, then `byward doctor`: "discovery … matches the configured issuer". Since
   v0.3.0, doctor also checks that Auth0 accepts the client ID and the secret; the doctor in

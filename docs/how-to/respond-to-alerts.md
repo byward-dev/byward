@@ -33,7 +33,8 @@ endpoint's answer, or the proxy's own credential, raises these alerts.
 ### `credential_rejected`
 
 **What it means.** The IdP's token endpoint refused the proxy's own client credential or client ID.
-For an `oidc` IdP or preset, the answer was `invalid_client` or `unauthorized_client`. For Entra,
+For an `oidc` IdP or preset, the answer was `invalid_client` or `unauthorized_client`, or Auth0's
+`access_denied` with `401`. For Entra,
 the same, or one of the codes AADSTS7000215 (invalid secret), 7000222 (expired secret), 700016 (no
 such app in the tenant), 700027 (the certificate is not uploaded) or 5002723.
 
@@ -65,7 +66,10 @@ retrying does not help until the credential is fixed.
      ([rotate it](entra-certificate.md#4-rotate-it), [troubleshooting](entra-certificate.md#troubleshooting));
    - an `oidc` IdP: check `BYWARD_OIDC_CLIENT_ID` and the file named by
      `BYWARD_OIDC_CLIENT_SECRET_FILE`, or the key in `BYWARD_OIDC_CLIENT_KEY_FILE` and its
-     `BYWARD_OIDC_CLIENT_KEY_ID` ([settings](oidc.md#2-configure-the-proxy)).
+     `BYWARD_OIDC_CLIENT_KEY_ID` ([settings](oidc.md#2-configure-the-proxy));
+   - the exchange client (the error log's fix names it, on `operation="on_behalf_of"`): check
+     `BYWARD_OBO_CLIENT_ID` and the file named by `BYWARD_OBO_CLIENT_SECRET_FILE`
+     ([Auth0](auth0.md#6-downstream-api)).
 3. byward reads secret and certificate files at startup: restart every replica after replacing one.
 4. To be warned next time, set `BYWARD_ENTRA_CLIENT_SECRET_EXPIRES_AT`: the proxy warns at startup and
    `byward doctor` from 30 days before. byward reads a certificate's end date itself.
