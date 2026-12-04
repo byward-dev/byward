@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -136,13 +137,29 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("byward was still running 10 s after the second signal")
 			}
-			for deadline := time.Now().Add(2 * time.Second); syscall.Kill(upstream, 0) == nil; time.Sleep(20 * time.Millisecond) {
+			for deadline := time.Now().Add(2 * time.Second); !pidGone(upstream); time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(deadline) {
 					t.Fatalf("the upstream process %d outlived byward", upstream)
 				}
 			}
 		})
 	}
+}
+
+// pidGone reports whether the process pid has ended: there is no such process, or it is a zombie
+// (Linux's /proc/<pid>/stat state Z). A process whose parent died before reaping it goes to PID 1, and
+// stays a zombie when PID 1 does not reap it, as when this test binary is PID 1 of a container
+// (#799); kill(pid, 0) still finds a zombie. Without /proc (macOS), kill(pid, 0) alone decides.
+func pidGone(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return true
+	}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat") //nolint:gosec // G304: a fixed /proc path
+	if err != nil {
+		return false
+	}
+	i := bytes.LastIndexByte(stat, ')') // the command name, in parentheses, may hold spaces and parentheses
+	return i >= 0 && len(stat) > i+2 && stat[i+2] == 'Z'
 }
 
 // A stop signal while the store opens ends the startup with exit 0 and says so: it is what the
