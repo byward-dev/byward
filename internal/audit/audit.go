@@ -7,9 +7,11 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/ratelimit"
 )
 
@@ -42,6 +44,10 @@ const (
 	// DownstreamTokenRefused: Entra refused an On-Behalf-Of exchange for a signed-in user's request
 	// (ADR-0017 §5); the reason is consent_required, interaction_required, unavailable or failed.
 	DownstreamTokenRefused = "downstream_token_refused"
+	// MCPRequestHandled: the proxy answered an MCP request Guard admitted, whatever the answer: who
+	// sent it, the method and name its headers claim, never its body (ADR-0021 §3, amended
+	// 2026-12-04, #773). BYWARD_AUDIT_MCP_METHODS chooses the methods recorded.
+	MCPRequestHandled = "mcp_request_handled"
 )
 
 // Outcomes.
@@ -67,6 +73,15 @@ type Event struct {
 	Epoch       int64 // the store epoch (store_restored); 0 means not set
 	// OpenStreams is how many open streams a process_evicted stop ended; 0 means none.
 	OpenStreams int
+	// PrincipalType is user, or client for an app-only caller (ADR-0022 §5).
+	PrincipalType string
+	// MCP request (mcp_request_handled): the Mcp-Method header, Mcp-Name as MCPName shows it, the jti
+	// of the identity assertion sent with it, the status sent, how long it took in milliseconds,
+	// and why a response was cut off after its headers (logging.CutOff).
+	MCPMethod, MCPName, AssertionID string
+	Status                          int
+	DurationMS                      int64
+	ErrorType                       string
 }
 
 // Observer is told about every event, including suppressed ones (metrics count them all).
@@ -132,7 +147,8 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 	attrs := []slog.Attr{slog.String("log.type", "audit"), slog.Int("schema_version", SchemaVersion),
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
 	for _, f := range []struct{ k, v string }{{"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
-		{"grant_id", e.GrantID}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"remote_ip", ip}} {
+		{"grant_id", e.GrantID}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"principal_type", e.PrincipalType},
+		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {
 			attrs = append(attrs, slog.String(f.k, f.v))
 		}
@@ -143,6 +159,9 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 	if e.OpenStreams > 0 {
 		attrs = append(attrs, slog.Int("open_streams", e.OpenStreams))
 	}
+	if e.Status > 0 {
+		attrs = append(attrs, slog.Int("status", e.Status), slog.Int64("duration_ms", e.DurationMS))
+	}
 	if suppressed > 0 {
 		attrs = append(attrs, slog.Int("suppressed", suppressed))
 	}
@@ -151,4 +170,34 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 		level = slog.LevelWarn
 	}
 	l.log.LogAttrs(ctx, level, "audit "+e.Name, attrs...)
+}
+
+// MCPName is an MCP request's Mcp-Name header as the audit stream shows it, for method, its
+// Mcp-Method: decoded from the Base64 sentinel form (mcpheader.Decode). For tools/call and
+// prompts/get it is the tool's or prompt's name; for resources/read the resource's URI as a log
+// shows a URL (logging.URL: no user information, query, fragment or path parameters). It is "" for
+// any other method, for a value that does not decode, and for a URI logging.URL will not show. The
+// logger redacts a secret-shaped name and escapes what is not printable.
+func MCPName(method, header string) string {
+	name, err := mcpheader.Decode(header)
+	if err != nil {
+		return ""
+	}
+	switch method {
+	case "tools/call", "prompts/get":
+		return name
+	case "resources/read":
+		shown := logging.URL(name)
+		if shown == logging.InvalidURL {
+			return ""
+		}
+		// The shown path is percent-escaped, which can hide a secret's shape from the logger (a
+		// Bearer credential's space as %20), so it is judged decoded, as the request line's path is:
+		// a secret-shaped one is returned decoded, for the logger to redact whole.
+		if decoded, err := url.PathUnescape(shown); err == nil && logging.LooksSecret(decoded) {
+			return decoded
+		}
+		return shown
+	}
+	return ""
 }

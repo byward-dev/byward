@@ -97,6 +97,10 @@ type Config struct {
 	AssertionKeysDir string
 	AssertionHeader  string
 	AssertionClaims  []string
+	// AuditAllMCPMethods records every MCP request as mcp_request_handled; otherwise only those whose
+	// Mcp-Method is in AuditMCPMethods, none when it is empty (BYWARD_AUDIT_MCP_METHODS).
+	AuditAllMCPMethods bool
+	AuditMCPMethods    []string
 	// IdentityHeaders also sends the user in the plain IdentityHeaderNames headers (ADR-0016 §5).
 	IdentityHeaders bool
 	// AssertionUnverifiedEmail asserts an opted-in email the IdP does not vouch for, too.
@@ -289,6 +293,9 @@ func validate(v *Values, container, dashes bool) (*Config, error) {
 	var rateErrs []error
 	c.OAuthRateLimits, rateErrs = parseRateLimits(v.value("oauth-rate-limits"))
 	errs = append(errs, rateErrs...)
+	var auditErrs []error
+	c.AuditAllMCPMethods, c.AuditMCPMethods, auditErrs = parseAuditMCPMethods(v.value("audit-mcp-methods"))
+	errs = append(errs, auditErrs...)
 	var hostErrs []error
 	c.AllowedHosts, hostErrs = parseAllowedHosts(v.value("allowed-hosts"))
 	errs = append(errs, hostErrs...)

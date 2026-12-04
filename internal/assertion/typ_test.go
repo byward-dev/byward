@@ -22,7 +22,7 @@ func TestTheAssertionIsTypAtJWT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := m.Mint(resource.Identity{Subject: "s", ClientID: "c", PrincipalType: resource.PrincipalUser})
+	raw, _, err := m.Mint(resource.Identity{Subject: "s", ClientID: "c", PrincipalType: resource.PrincipalUser})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,6 +45,12 @@ type asserting struct {
 
 func newAsserting(t *testing.T, extra ...string) asserting {
 	t.Helper()
+	return newAssertingLogged(t, "text", extra...)
+}
+
+// newAssertingLogged is newAsserting with the proxy's logs in format, json or text.
+func newAssertingLogged(t *testing.T, format string, extra ...string) asserting {
+	t.Helper()
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
 	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+up.URL+"/mcp", "BYWARD_INTERNAL_LISTEN=127.0.0.1:0")
@@ -53,7 +59,7 @@ func newAsserting(t *testing.T, extra ...string) asserting {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	s, err := New(context.Background(), cfg, logging.New(&logs, "text")) // the proxy's logger, with its key allowlist
+	s, err := New(context.Background(), cfg, logging.New(&logs, format)) // the proxy's logger, with its key allowlist
 	if err != nil {
 		t.Fatal(err)
 	}

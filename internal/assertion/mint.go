@@ -68,23 +68,30 @@ type claims struct {
 
 var errNoIdentity = errors.New("assertion: no subject, client or principal type to assert")
 
-// Mint signs an assertion for id. Claims id does not carry are left out, never sent empty.
-func (m *Minter) Mint(id resource.Identity) (string, error) {
+// Mint signs an assertion for id and returns it with its jti, which the audit stream records
+// (mcp_request_handled's assertion_id) so an upstream that logs the jti can find the request. Claims
+// id does not carry are left out, never sent empty.
+func (m *Minter) Mint(id resource.Identity) (token, jti string, err error) {
 	// Never a default principal type: an app asserted as a user would be a confused deputy.
 	if id.Subject == "" || id.ClientID == "" || (id.PrincipalType != resource.PrincipalUser && id.PrincipalType != resource.PrincipalClient) {
-		return "", errNoIdentity
+		return "", "", errNoIdentity
 	}
-	var jti [16]byte
-	_, _ = rand.Read(jti[:]) // never fails (crypto/rand, Go 1.24+)
+	var random [16]byte
+	_, _ = rand.Read(random[:]) // never fails (crypto/rand, Go 1.24+)
+	jti = base64.RawURLEncoding.EncodeToString(random[:])
 	now := m.now().Truncate(time.Second)
 	var verified *bool
 	if id.Email != "" {
 		verified = &id.EmailVerified
 	}
-	return jwt.Signed(m.signer).Claims(claims{
+	token, err = jwt.Signed(m.signer).Claims(claims{
 		Issuer: m.issuer, Audience: m.audience, Subject: id.Subject, ClientID: id.ClientID,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(Lifetime)),
-		ID: base64.RawURLEncoding.EncodeToString(jti[:]), PrincipalType: id.PrincipalType,
+		ID: jti, PrincipalType: id.PrincipalType,
 		Roles: id.Roles, Groups: id.Groups, Email: id.Email, EmailVerified: verified, Name: id.Name,
 	}).Serialize()
+	if err != nil {
+		return "", "", err
+	}
+	return token, jti, nil
 }

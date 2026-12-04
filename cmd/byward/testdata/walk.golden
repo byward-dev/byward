@@ -395,3 +395,47 @@ a stdio upstream's stderr line, as stdio logs it | password cut across JSON, a p
 a stdio upstream's stderr line, as stdio logs it | U+034F combining grapheme joiner | escaped
 a stdio upstream's stderr line, as stdio logs it | U+FE0F variation selector-16 | escaped
 a stdio upstream's stderr line, as stdio logs it | U+3164 Hangul filler | escaped
+an MCP request's tool name, as the audit stream shows it | userinfo | redacted
+an MCP request's tool name, as the audit stream shows it | DSN key=value | redacted
+an MCP request's tool name, as the audit stream shows it | GitHub token | redacted
+an MCP request's tool name, as the audit stream shows it | Slack token | redacted
+an MCP request's tool name, as the audit stream shows it | JWT | redacted
+an MCP request's tool name, as the audit stream shows it | GitHub token after a line break | redacted
+an MCP request's tool name, as the audit stream shows it | GitHub token percent-escaped | redacted
+an MCP request's tool name, as the audit stream shows it | opaque Bearer credential | redacted
+an MCP request's tool name, as the audit stream shows it | DSN in a JSON line | redacted
+an MCP request's tool name, as the audit stream shows it | password key after a vertical tab | redacted
+an MCP request's tool name, as the audit stream shows it | password key after an escaped backslash in a JSON line | redacted
+an MCP request's tool name, as the audit stream shows it | DSN with JSON-escaped slashes, outside JSON | shown
+an MCP request's tool name, as the audit stream shows it | JSON line naming an origin, then an email | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON before the : | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON at the : | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON after an all-digit part | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON, text before the scheme | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON, a percent-encoded @ | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON, a password trimmed away | shown
+an MCP request's tool name, as the audit stream shows it | U+034F combining grapheme joiner | escaped
+an MCP request's tool name, as the audit stream shows it | U+FE0F variation selector-16 | escaped
+an MCP request's tool name, as the audit stream shows it | U+3164 Hangul filler | escaped
+an MCP request's resource URI, in its path, as the audit stream shows it | userinfo | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | DSN key=value | redacted
+an MCP request's resource URI, in its path, as the audit stream shows it | GitHub token | redacted
+an MCP request's resource URI, in its path, as the audit stream shows it | Slack token | redacted
+an MCP request's resource URI, in its path, as the audit stream shows it | JWT | redacted
+an MCP request's resource URI, in its path, as the audit stream shows it | GitHub token after a line break | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | GitHub token percent-escaped | redacted
+an MCP request's resource URI, in its path, as the audit stream shows it | opaque Bearer credential | redacted
+an MCP request's resource URI, in its path, as the audit stream shows it | DSN in a JSON line | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password key after a vertical tab | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password key after an escaped backslash in a JSON line | redacted
+an MCP request's resource URI, in its path, as the audit stream shows it | DSN with JSON-escaped slashes, outside JSON | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | JSON line naming an origin, then an email | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password cut across JSON before the : | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password cut across JSON at the : | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password cut across JSON after an all-digit part | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password cut across JSON, text before the scheme | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password cut across JSON, a percent-encoded @ | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | password cut across JSON, a password trimmed away | kept out
+an MCP request's resource URI, in its path, as the audit stream shows it | U+034F combining grapheme joiner | escaped
+an MCP request's resource URI, in its path, as the audit stream shows it | U+FE0F variation selector-16 | escaped
+an MCP request's resource URI, in its path, as the audit stream shows it | U+3164 Hangul filler | escaped

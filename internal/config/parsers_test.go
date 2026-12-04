@@ -34,6 +34,7 @@ func TestEveryListSettingRefusesAListOfNone(t *testing.T) {
 		{env: "BYWARD_ASSERTION_CLAIMS"},
 		{env: "BYWARD_UPSTREAM_STRIP_HEADERS"},
 		{env: "BYWARD_OAUTH_RATE_LIMITS"},
+		{env: "BYWARD_AUDIT_MCP_METHODS"},
 		{env: "BYWARD_APP_ROLES", extra: []string{"BYWARD_APP_TOKENS=entra"}},
 		{env: "BYWARD_APP_CLIENT_IDS", extra: []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"}},
 		{env: "BYWARD_OBO_SCOPES", blanks: []string{" ", "\t"}},

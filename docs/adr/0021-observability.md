@@ -49,6 +49,15 @@ Runtime (2026-11-06):
    sink. Events: login success and failure, consent granted and denied, access-gate denial, token
    revoked, client registered, key loaded or rotated, store restore (epoch bump), `Origin`/`Host`
    rejection. The docs map fields to OCSF 3002/3003 and tell operators to ship the stream off the host.
+   _Amended 2026-12-04 (#773):_ every MCP request that authentication admitted is also recorded, when
+   it ends, as `mcp_request_handled` (OCSF 6003 API Activity): who sent it, its `Mcp-Method`, its
+   `Mcp-Name` decoded (a resource URI shown as logs show a URL), the `jti` of the identity assertion
+   sent with it, its status and duration. It is on by default, since a trail turned on after an
+   incident cannot answer for it, and §4 already logs the user key by default;
+   `BYWARD_AUDIT_MCP_METHODS` lists the methods recorded, or `none`. It reads no body, as §1 requires,
+   so a tool's arguments and result are never in it, and the header values are what the client
+   claims (ADR-0004 §3). It is an audit event, not fields on the request line, because that line is
+   written outside authentication.
 4. **Personal data:** logs carry the user key (`tid:oid`) and client IP; email and name only by opt-in;
    no HMAC pseudonyms. The docs hold the log inventory; retention is the operator's.
 5. **Abuse:** events from unauthenticated requests are rate-limited per source and summarised with

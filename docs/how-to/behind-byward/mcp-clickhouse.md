@@ -125,7 +125,10 @@ def setup_middleware(mcp):
 - The override must be request-scoped (`serializable=False`); mcp-clickhouse refuses one stored for
   the session. It takes the role only as `settings.role`, and refuses a top-level `role`.
 - `log_comment` writes byward's `sub` and the role into ClickHouse's `system.query_log`, which
-  records neither itself (see [ClickHouse](#clickhouse)).
+  records neither itself (see [ClickHouse](#clickhouse)). byward records each tool call too, as
+  `mcp_request_handled` in its [audit stream](../../reference/observability.md#audit-stream). To
+  join a query to that record exactly, add the assertion's `jti` (`claims.get("jti")`) to
+  `log_comment`: the record carries it as `assertion_id` (not run).
 - Roles in the assertion can be up to an hour old. To end a user's access at once, use
   [`byward revoke-user`](../revoke-access.md#one-user).
 - With Entra, a headless caller with an [app-only token](../app-tokens.md) carries app roles too.
@@ -180,9 +183,12 @@ CLICKHOUSE_ROLE=ch_viewer
 ```
 
 - Requests without the token get `401`, so only byward can call mcp-clickhouse.
-- ClickHouse sees one identity. byward's [audit stream](../../reference/observability.md#audit-stream)
-  records each user's sign-in and token grants (`login`, `token_issued`, with `user_key`), but
-  not each query, so nothing ties a query to a user.
+- ClickHouse sees one identity, so its `system.query_log` cannot tell users apart. byward's
+  [audit stream](../../reference/observability.md#audit-stream) does: by default it records each
+  MCP request as `mcp_request_handled`, with the user (`user_key`), the client, the tool's name
+  (`mcp_name`, from a client that sends `Mcp-Name`), the status and the time. Match it to
+  `query_log` by time. `BYWARD_AUDIT_MCP_METHODS=tools/call` records tool calls only; `none` turns it
+  off. byward was at `main` 795df9c7 for the run below, before this record existed.
 
 ## How this was verified
 

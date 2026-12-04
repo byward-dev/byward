@@ -27,7 +27,7 @@ var shapesOfSettings = []shapeSettings{
 	{"URL", urlShape, []string{"public-url", "upstream-url", "resource-documentation", "oidc-issuer"}},
 	{"URL list", urlListShape, []string{"client-denylist"}},
 	{"list", listShape, []string{
-		"upstream-strip-headers", "allowed-origins", "allowed-hosts", "trusted-proxies", "oauth-rate-limits",
+		"upstream-strip-headers", "allowed-origins", "allowed-hosts", "trusted-proxies", "oauth-rate-limits", "audit-mcp-methods",
 		"oidc-scopes", "assertion-claims", "gate-tenants", "gate-roles", "gate-groups", "gate-email-domains",
 		"gate-hosted-domains", "cimd-trusted-hosts", "cimd-allowed-hosts", "app-roles", "app-client-ids"}},
 	{"command", commandShape, []string{"upstream-command"}},

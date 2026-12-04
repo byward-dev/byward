@@ -3,18 +3,23 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"maps"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/testutil/golden"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
@@ -112,6 +117,17 @@ func walkSurfaces(t *testing.T) []walkSurface {
 			return args
 		}
 	}
+	// mcpName is an MCP request's Mcp-Name header in the Base64 form, its decoded value prefix+v, as
+	// the mcp_request_handled record shows it for method (#773).
+	mcpName := func(method, prefix string) func(string) (int, string) {
+		return func(v string) (int, string) {
+			var b bytes.Buffer
+			header := "=?base64?" + base64.StdEncoding.EncodeToString([]byte(prefix+v)) + "?="
+			audit.New(logging.New(&b, "json"), nil, time.Now).Record(httptest.NewRequest(http.MethodPost, "/mcp", nil),
+				audit.Event{Name: audit.MCPRequestHandled, Outcome: audit.Success, MCPMethod: method, MCPName: audit.MCPName(method, header), Status: http.StatusOK})
+			return exitOK, b.String()
+		}
+	}
 	attribute := func(format, msg, key string) func(string) (int, string) {
 		return func(v string) (int, string) {
 			var b bytes.Buffer
@@ -150,6 +166,8 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		{"a log attribute, JSON", "", "", attribute("json", "refused", "reason")},
 		{"a log attribute, text", "", "", attribute("text", "refused", "reason")},
 		{"a stdio upstream's stderr line, as stdio logs it", "", "", attribute("json", "upstream stderr", "line")},
+		{"an MCP request's tool name, as the audit stream shows it", "", "", mcpName("tools/call", "")},
+		{"an MCP request's resource URI, in its path, as the audit stream shows it", "", "", mcpName("resources/read", "https://files.example/")},
 	}
 }
 

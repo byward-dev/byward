@@ -58,7 +58,8 @@ const (
 )
 
 // Handler builds every route behind the Host check, request logging, metrics, the server span and
-// panic recovery; up is the upstream adapter. register, when not nil, adds the broker's routes, and
+// panic recovery; up is the upstream adapter. Each MCP request authentication admitted is audited
+// once it ends (auditRequests). register, when not nil, adds the broker's routes, and
 // sessions binds MCP sessions to the user (authenticated mode; both nil without authentication).
 // A middleware that wraps the http.ResponseWriter must give it an Unwrap: flushing a stream and the
 // relay's full duplex (#527) reach the server's writer through it.
@@ -88,7 +89,8 @@ func Handler(cfg *config.Config, log *slog.Logger, up http.Handler, v resource.V
 	// expects it to be accepted.
 	origins := append([]string{cfg.Origin()}, cfg.AllowedOrigins...)
 	mux.Handle(cfg.PublicURL.Path, origin.Origins(o.Audit, origins,
-		mcpMethods(guard(limitBody(MaxMCPBody, admit(MaxInFlight, MaxStreams, o.Metrics, up))))))
+		mcpMethods(guard(auditRequests(o.Audit, cfg.IdP, auditedMethods(cfg),
+			limitBody(MaxMCPBody, admit(MaxInFlight, MaxStreams, o.Metrics, up)))))))
 
 	hosts := append([]string{cfg.PublicURL.Host}, cfg.AllowedHosts...)
 	rt := routeOf(mux)
