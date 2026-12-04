@@ -1,0 +1,80 @@
+package fakeidp
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+)
+
+// KeyHeaders forges tokens that offer a verifier an attacker's key through each JOSE header that can
+// name or carry one (RFC 7515 §4.1.2–4.1.6): jku and x5u point at it by URL, jwk and x5c embed it.
+// byward takes keys only from a configured or discovered JWKS (ASVS 5.0.0 9.1.3), so a verifier
+// must refuse every forgery, and never fetch either URL. The attacker's server serves the key at
+// both URLs, so a verifier that followed one would find a key that verifies.
+type KeyHeaders struct {
+	cert    *Certificate
+	srv     *httptest.Server
+	fetches atomic.Int64
+}
+
+// NewKeyHeaders starts the attacker's server, closed when the test ends.
+func NewKeyHeaders(t testing.TB) *KeyHeaders {
+	t.Helper()
+	k := &KeyHeaders{cert: NewCertificate(t)}
+	k.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k.fetches.Add(1)
+		switch r.URL.Path {
+		case "/jwks.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{k.jwk(r.URL.Query().Get("kid"))}})
+		case "/cert.pem":
+			_ = pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: k.cert.X509.Raw})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(k.srv.Close)
+	return k
+}
+
+// Forge returns valid's header and claims signed with the attacker's key instead, once per key
+// header, by the header's name. alg, kid and typ stay valid's, so only the key differs.
+func (k *KeyHeaders) Forge(t testing.TB, valid string) map[string]string {
+	t.Helper()
+	j, err := parseJWS(valid)
+	if err != nil {
+		t.Fatalf("fakeidp: forge: %v", err)
+	}
+	kid := j.str("kid")
+	forged := map[string]string{}
+	for name, value := range map[string]any{
+		"jku": k.srv.URL + "/jwks.json?kid=" + kid,
+		"x5u": k.srv.URL + "/cert.pem",
+		"jwk": k.jwk(kid),
+		"x5c": []string{base64.StdEncoding.EncodeToString(k.cert.X509.Raw)},
+	} {
+		h := map[string]any{name: value}
+		for hk, hv := range j.header {
+			h[hk] = hv
+		}
+		s, err := signRSA(k.cert.Key, j.str("alg"), h, j.claims)
+		if err != nil {
+			t.Fatalf("fakeidp: forge %s: %v", name, err)
+		}
+		forged[name] = s
+	}
+	return forged
+}
+
+// Fetches is how many requests the attacker's server has had.
+func (k *KeyHeaders) Fetches() int64 { return k.fetches.Load() }
+
+func (k *KeyHeaders) jwk(kid string) map[string]any {
+	pub := &k.cert.Key.PublicKey
+	return map[string]any{"kty": "RSA", "kid": kid, "use": "sig",
+		"n": b64.EncodeToString(pub.N.Bytes()), "e": b64.EncodeToString(big.NewInt(int64(pub.E)).Bytes())}
+}
