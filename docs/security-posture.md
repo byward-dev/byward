@@ -172,8 +172,9 @@ is logged as a warning at every start.
 | IdP tokens | Sealed with the same key ring, purpose `idp-tokens` as associated data | Up to the grant's expiry | Deleted with the grant. Never sent to the client. |
 | Login and consent state | Sealed cookie and sealed form field | 10 min | `state` goes to the IdP only after Allow |
 
-Lifetimes are constants in `internal/broker/broker.go`. ADR-0006 §5 allows configuring them within
-bounds, but there are no settings for that yet.
+The access and refresh token lifetimes and the refresh grace are settings, within the bounds
+ADR-0006 §5 sets ([settings](reference/settings.md)). The code and login lifetimes are constants
+in `internal/broker/broker.go`.
 
 **Revocation:**
 
@@ -329,7 +330,7 @@ deprecates RSA, ECDSA and EdDSA signatures after 2030 and disallows them after 2
 
 | Gap | Effect | Tracking |
 |---|---|---|
-| ASVS 5.0.0 10.7.3 (user review and revocation of granted access) | Not met for users: there is no user-facing page to review or revoke granted access. Operators revoke with `byward revoke-user` or `byward revoke-all` ([revoke access](how-to/revoke-access.md)). | ADR-0010 §11 |
+| ASVS 5.0.0 10.7.3, 10.4.9 and 7.5.2 (user review and revocation of granted access) | Not met for users: there is no user-facing page to review or revoke granted access. Operators revoke with `byward revoke-user` or `byward revoke-all` ([revoke access](how-to/revoke-access.md)). | ADR-0010 §11 |
 | Consent answer table is per replica, in memory, capped at 10,000 | Double-submit protection holds within one process. A full table forgets the newest flow. It matters only with several replicas, on the PostgreSQL store. | No issue (`internal/broker/answers.go`) |
 | The audit log's limit on unauthenticated events tracks at most 10,000 keys per replica | A key is a source (an address, or an IPv6 /64), an event and an outcome. A sender holding a larger block, such as an IPv6 /48 (65,536 /64s), can fill the table within one window and keep it full for as long as it sends from those keys about once a minute; meanwhile records with a new key (a new source, or a known source's new event or outcome) are dropped. Those drops carry no `suppressed=N`, and when a new key finds the table full, every key whose minute has ended is removed, together with its unreported `suppressed` count; only the metric counts these records. | `internal/audit/audit.go`, `internal/logging/limiter.go` |
 | Refresh drops the IdP's new tokens when sealing them fails | Kept when the gate cannot decide or the store fails to rotate (#92); a sealing failure leaves nothing safe to store. Fails closed: an unneeded sign-in with IdPs that revoke rotated refresh tokens. Entra is not affected. | `internal/broker/refresh.go` |
@@ -345,6 +346,16 @@ deprecates RSA, ECDSA and EdDSA signatures after 2030 and disallows them after 2
 | A /revoke whose client's metadata or key fetch outlasts 5 s loses its revocation on an ended request | At /revoke, a CIMD client's lookup waits on its shared metadata fetch, and its authentication on its jwks_uri fetch, for at most the 5 s the detached lookup is given. A fetch that runs to its own 5 s timeout answers after that, so the lookup fails as unavailable (a stale cached copy it would then serve is never reached), and a client that has gone does not retry. Lengthening the wait would break the shutdown bound. Accepted, not fixed: a metadata host slow enough to hit its own timeout, on a request that also ended, is rare, and a longer lookup bound would crowd the 25 s shutdown grace. | Accepted (#693) |
 | One revocation still runs on the request's context | A refresh token reused within the grace that is not the latest one is revoked by the store inside the rotation, which stays on the request's context so that a failed rotation keeps the old token valid. A request that ends there leaves the grant live in the store until the next presentation of its token past the grace, which the broker revokes detached. Accepted, not fixed: running the rotation detached would end the rule that a failed rotation keeps the old token valid for a retry, and the replayer gains nothing, since no answer reaches a request that ended and the next presentation past the grace revokes the grant. | Accepted (#693) |
 | A legacy request whose MCP client left logs its late answer at WARN | The upstream is not told of the cancellation in the legacy era, so its answer arrives with no request waiting, and is logged "upstream response for no waiting request". It is noise, not a failure. | No issue (`internal/upstream/stdio/bridge.go`; #672 lifecycle matrix) |
+| MFA and re-authentication are the IdP's | byward neither requires nor checks MFA: it reads no `acr` or `amr` claim and sends no `acr_values`. It sends no `max_age` and never reads `auth_time`, so the IdP's single sign-on decides how long a user goes without signing in again (ASVS 5.0.0 6.3.3, 7.6.1). Require MFA and a sign-in frequency at the IdP, for example with Entra Conditional Access. | [ASVS self-assessment](security/asvs.md) |
+| A user disabled at the IdP keeps access for one access-token lifetime | byward hears of a disabled user only at the next refresh, when the IdP refuses it. Until then, the user's access tokens keep working: 1 hour at the default `BYWARD_ACCESS_TOKEN_LIFETIME`. `byward revoke-user` ends them at once ([revoke access](how-to/revoke-access.md)) (ASVS 5.0.0 7.4.2). | ADR-0006 |
+| An empty access gate with Entra admits every user of the tenant | With Entra, a gate with no roles and no groups starts with a warning, and every user of the tenant can sign in, guests included unless Entra restricts them. An OIDC IdP refuses an empty gate unless `BYWARD_GATE_ALLOW_EMPTY` is set (ASVS 5.0.0 8.2.1). Set `BYWARD_GATE_ROLES` or `BYWARD_GATE_GROUPS`, or turn on Entra's "Assignment required". | ADR-0015 §3 |
+| Refresh tokens are not sender-constrained | A refresh token is bound to its client ID, not to a key the client holds (there is no DPoP), and a just-rotated one is still accepted for `BYWARD_REFRESH_GRACE` (30 s by default). A stolen refresh token used within the grace is not detected as reuse (ASVS 5.0.0 10.4.5). `BYWARD_REFRESH_GRACE=0s` removes the grace, for clients that don't need it. | ADR-0006 §4 |
+| RSA keys of 2048 bits are accepted | The smallest RSA key byward accepts or signs with is 2048 bits (`internal/idp/clientauth.go`), about 112-bit security, below ASVS 5.0.0 11.2.3's 128 bits. This covers the Entra certificate, the OIDC and token-exchange client keys, and client assertions. The how-tos make 2048-bit keys. Raising the minimum would refuse keys that work today. | [ASVS self-assessment](security/asvs.md) |
+| Static backend credentials are accepted | The IdP client secret, the upstream credential and the PostgreSQL password are static secrets, read from files (ASVS 5.0.0 13.2.1). With Entra, a certificate or a federated credential avoids the client secret; with an OIDC IdP, `private_key_jwt` does. | [ASVS self-assessment](security/asvs.md) |
+| Client-supplied URLs may name any public host | The SSRF guard keeps client metadata and `jwks_uri` fetches off private and loopback addresses, but allows any public `https` host. CIMD documents may come from any host while `BYWARD_CIMD_ALLOWED_HOSTS` is empty, the default; a registered client's `jwks_uri` has no host list (ASVS 5.0.0 13.2.4, 13.2.5). | [ASVS self-assessment](security/asvs.md) |
+| The consent hint cookie outlives a revocation | The sealed consent hint cookie stays in the browser for up to 30 days, and byward sends no `Clear-Site-Data`. After a revocation, it matches no remembered consent, so it only lets `/authorize` look one up (ASVS 5.0.0 14.3.1). | [ASVS self-assessment](security/asvs.md) |
+| MCP answers are not marked `no-store` | byward relays an HTTP upstream's answers with the upstream's own cache headers, and answers a stdio upstream's streams with `Cache-Control: no-cache` (`internal/upstream/stdio/sse.go`). An answer may hold data the user is entitled to (ASVS 5.0.0 14.3.2). The `/token` and registration answers are `no-store`. | [ASVS self-assessment](security/asvs.md) |
+| Refused consent answers leave no audit record | A consent answer refused by the browser and flow checks (a cross-origin or missing `Origin`, a binding cookie from another browser, an expired flow), and an invalid authorization request, appear only in the request log line, as a status code (ASVS 5.0.0 16.3.3). | [ASVS self-assessment](security/asvs.md) |
 
 ## Dependencies and supply chain
 
@@ -387,6 +398,15 @@ The project's own practices (access control, the build and release pipeline, doc
 vulnerability handling) are self-assessed against the OSPS Baseline, levels 1 and 2, in
 [OSPS Baseline self-assessment](security/osps-baseline.md). The machine-readable summary is
 [security-insights.yml](../security-insights.yml).
+
+Three more self-assessments, made on 2026-12-04 at commit `3c2309c9`:
+
+- [OWASP ASVS 5.0.0](security/asvs.md), levels 1 and 2, for the chapters byward implements. It has
+  one row per requirement, and each new gap it found is a [Known gaps](#known-gaps) row.
+- [OpenSSF Best Practices, silver](security/bestpractices-silver.md).
+- [OpenSSF Scorecard](security/scorecard.md): the checks below 10, and whether each is fixable.
+
+No one has audited byward ([#268](https://github.com/byward-dev/byward/issues/268)).
 
 ## Reporting a vulnerability
 
