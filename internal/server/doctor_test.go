@@ -252,9 +252,9 @@ func TestDoctorWithoutAuthListsTheRelaxationsChecksOnlyTheUpstreamAndTheTrustSto
 		}
 	}
 	last := rep.Checks[len(rep.Checks)-1]
-	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "authentication"}) ||
+	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "TLS key exchange", "authentication"}) ||
 		last.Status != doctor.Warn || !strings.Contains(last.Message, "authentication is off") || rep.ExitCode() != 0 {
-		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store and a warning that authentication is off, exit 0", names, rep)
+		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store, TLS key exchange and a warning that authentication is off, exit 0", names, rep)
 	}
 }
 
@@ -459,4 +459,69 @@ func TestTrustSettingsFollowGODEBUGOnAPlatformVerifier(t *testing.T) {
 			t.Errorf("GODEBUG=%q on %s: %+v; want PlatformVerifier %v, SettingsIgnored %v", tc.godebug, runtime.GOOS, s, tc.verifier, tc.ignored)
 		}
 	}
+}
+
+// Doctor warns when GODEBUG turns off a hybrid post-quantum key exchange (#777), read as Go reads
+// it: only "0" turns one off, and the last entry wins. tlsmlkem=0 turns off all three, so its
+// warning comes first.
+func TestDoctorWarnsWhenGODEBUGTurnsOffAHybridPostQuantumKeyExchange(t *testing.T) {
+	const on = "hybrid post-quantum key exchanges on: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024"
+	const all = "GODEBUG tlsmlkem=0 turns off every hybrid post-quantum key exchange (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024): TLS connections agree a classical one only"
+	const secp = "GODEBUG tlssecpmlkem=0 turns off the hybrid post-quantum key exchanges SecP256r1MLKEM768 and SecP384r1MLKEM1024; X25519MLKEM768 stays on"
+	r := runProxy(t)
+	withAuth := func(t *testing.T) doctor.Report {
+		rep, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	withoutAuth := func(t *testing.T) doctor.Report {
+		rep, err := Doctor(context.Background(), loadNoAuthConfig(t, "http://u/mcp"), DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	for _, tc := range []struct {
+		godebug, message, fix string
+	}{
+		{"", on, ""},
+		{"tlsmlkem=1,tlssecpmlkem=1", on, ""},
+		{"tlsmlkem=00", on, ""},
+		{"tlsmlkem=0,tlsmlkem=1", on, ""},
+		{"tlsmlkem=0", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+		{"http2client=0,tlsmlkem=0#pattern", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+		{"tlssecpmlkem=0,tlsmlkem=0", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+		{"tlssecpmlkem=0", secp, "remove tlssecpmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+	} {
+		t.Run(tc.godebug, func(t *testing.T) {
+			t.Setenv("GODEBUG", tc.godebug)
+			want := doctor.Pass
+			if tc.fix != "" {
+				want = doctor.Warn
+			}
+			for mode, rep := range map[string]doctor.Report{"with authentication": withAuth(t), "without authentication": withoutAuth(t)} {
+				c := keyExchangeCheck(t, rep)
+				if c.Status != want || c.Message != tc.message || c.Fix != tc.fix {
+					t.Errorf("GODEBUG=%q %s: %+v; want %s %q, fix %q", tc.godebug, mode, c, want, tc.message, tc.fix)
+				}
+			}
+		})
+	}
+}
+
+// keyExchangeCheck is the report's one TLS key exchange result.
+func keyExchangeCheck(t *testing.T, rep doctor.Report) doctor.Result {
+	t.Helper()
+	var found []doctor.Result
+	for _, c := range rep.Checks {
+		if c.Name == "TLS key exchange" {
+			found = append(found, c)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("TLS key exchange results %+v in %+v; want one", found, rep.Checks)
+	}
+	return found[0]
 }

@@ -308,6 +308,22 @@ returns to a denied host: every sign-in stage refuses it, whichever of its redir
   is a follow-up.
 - Rotation is covered in [sealing keys](how-to/sealing-keys.md).
 
+## Cryptography
+
+What a quantum computer would change, by area (#777). Key exchange matters first: traffic
+recorded today could be decrypted once one exists. A signature can be forged only from then on,
+never after the fact. NIST [IR 8547](https://csrc.nist.gov/pubs/ir/8547/final) (October 2026)
+deprecates RSA, ECDSA and EdDSA signatures after 2030 and disallows them after 2035.
+
+| Area | What byward uses | Post-quantum |
+|---|---|---|
+| TLS key exchange, on the TLS listener and every outbound connection | Go's `crypto/tls` defaults: byward sets no `CurvePreferences` (`internal/server/wire_tls.go`, `internal/ssrfguard`, the relay and the IdP client). The PostgreSQL driver (pgx) and the OTLP exporters set none either | **Hybrid.** Go offers and prefers X25519MLKEM768 ([Go 1.24](https://go.dev/doc/go1.24)) and SecP256r1MLKEM768 and SecP384r1MLKEM1024 ([Go 1.26](https://go.dev/doc/go1.26)), the groups of [RFC 10024](https://datatracker.ietf.org/doc/rfc10024/), with ML-KEM from [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final). A connection is hybrid when its peer supports one of them; otherwise it falls back to a classical group (X25519, P-256, P-384 or P-521). `TestTheTLSListenerAgreesEachHybridPostQuantumKeyExchange` and `TestEveryOutboundClientAgreesEachHybridPostQuantumKeyExchange` pin each group |
+| `GODEBUG` | `tlsmlkem=0` turns off all three hybrid groups; `tlssecpmlkem=0` turns off the two `SecP` ones | `doctor`'s **TLS key exchange** check warns on either |
+| Behind an ingress or load balancer | The ingress ends the client's TLS | **The ingress decides** the client's key exchange. byward's own listener covers only the hop from the ingress, when that hop is TLS |
+| Sealed tokens, codes, stored IdP tokens, login cookies, consent flows | AES-256-GCM (`internal/token`) | **Kept.** IR 8547 lists AES-256 among its block ciphers, in post-quantum security category 5, its highest |
+| Identity assertion to the upstream | ES256 (P-256, `internal/assertion`) | **Classical.** Forgeable once a large quantum computer exists, not before |
+| IdP tokens byward verifies; client assertions it accepts or sends | RS256 for Entra; RS256, PS256 and ES256 for an OIDC IdP and for `private_key_jwt` | **Classical**, as the IdPs sign: byward verifies what they issue. ML-DSA signatures for JOSE ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) are in go-jose v4.1.9, which byward uses, on Go 1.27. byward accepts none yet: an IdP that issued them, or an assertion signed with them, would each need a change in byward, and the second also in every upstream that verifies it |
+
 ## Known gaps
 
 | Gap | Effect | Tracking |

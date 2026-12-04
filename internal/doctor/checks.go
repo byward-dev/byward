@@ -42,6 +42,7 @@ var (
 	CheckTLSCertificateNames          = declare(ClassProxy, "TLS certificate names")
 	CheckUpstream                     = declare(ClassProxy, "upstream")
 	CheckTrustStore                   = declare(ClassProxy, "trust store")
+	CheckTLSKeyExchange               = declare(ClassProxy, "TLS key exchange")
 	CheckUpstreamHop                  = declare(ClassProxy, "upstream hop")
 	CheckIdentityHeaders              = declare(ClassProxy, "identity headers")
 	CheckConfiguration                = declare(ClassProxy, "configuration")
