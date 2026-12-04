@@ -59,9 +59,11 @@ func StreamEnded(ctx context.Context) {
 // sent and the CutOff (empty unless the response was cut off). A handler that aborts the response
 // with http.ErrAbortHandler, as ReverseProxy does when the upstream's body fails mid-copy, is
 // recorded too: as cut off by the proxy's shutdown, by its MCP client going away, or else by its
-// upstream. Any other panic, a bug's, is recorded with the status the server's recoverer answers it
-// with: 500, or the status already sent. Either panic then goes on, so the server still tears the
-// connection down. The request line, the request metric, the server span and the audit stream's
+// upstream. Any other panic, a bug's, is recorded with the status the server's recoverer
+// (server.recoverer) answers it with: 500, or the status already sent. Either panic then goes on:
+// the abort to net/http, which tears the connection down, and a bug's panic to the recoverer. A
+// wrapper above the recoverer sees a bug's panic only from its own chain, which nothing answers. The
+// request line, the request metric, the server span and the audit stream's
 // mcp_request_handled all record through it.
 func Observe(w http.ResponseWriter, r *http.Request, next http.Handler, record func(status int, cut CutOff)) {
 	e, _ := r.Context().Value(endingKey{}).(*ending)

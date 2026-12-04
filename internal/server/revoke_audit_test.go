@@ -20,13 +20,9 @@ import (
 // without the time.
 func grantRevokedRecords(t *testing.T, log string) []map[string]any {
 	t.Helper()
-	var out []map[string]any
-	for _, rec := range logsink.Records[map[string]any](t, log) {
-		if rec["event"] != "grant_revoked" {
-			continue
-		}
+	out := auditRecords(t, log, "grant_revoked")
+	for _, rec := range out {
 		delete(rec, "time")
-		out = append(out, rec)
 	}
 	return out
 }

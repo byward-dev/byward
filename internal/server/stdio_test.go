@@ -328,16 +328,6 @@ func TestUpstreamProcessActsForTheTokensSubjectUnderTheProxysIssuerAndNeedsASubj
 	}
 }
 
-// identities is a token validator that knows each token's whole identity.
-type identities map[string]resource.Identity
-
-func (u identities) Validate(_ context.Context, tok string) (resource.Identity, error) {
-	if id, ok := u[tok]; ok {
-		return id, nil
-	}
-	return resource.Identity{}, resource.ErrInvalid
-}
-
 func TestLooseUpstreamEnvFileRefusesToStartInEveryMode(t *testing.T) {
 	bin, err := fakeStdio()
 	if err != nil {

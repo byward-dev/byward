@@ -176,21 +176,26 @@ func TestTheAuditRecordShowsNoArgumentOrResultOfATool(t *testing.T) {
 	}
 }
 
-// BYWARD_AUDIT_MCP_METHODS reaches the proxy: all records a request without Mcp-Method too, and
-// none leaves the request line alone, as before the event. Which methods a list takes is
+// BYWARD_AUDIT_MCP_METHODS reaches the proxy: all records a request without Mcp-Method too, a list
+// records a method it lists, and none leaves the request line alone, as before the event. Which methods a list takes is
 // auditedMethods' (TestAuditedMethodsAreTheOnesTheSettingNames).
 func TestTheSettingDecidesWhichRequestsTheProxyAudits(t *testing.T) {
 	for _, tc := range []struct {
-		name, setting string
-		recorded      bool
+		name, setting, method string
+		recorded              bool
 	}{
-		{"all, a request with no Mcp-Method", "all", true},
-		{"a list, a request with no Mcp-Method", "tools/call", false},
-		{"none", "none", false},
+		{"all, a request with no Mcp-Method", "all", "", true},
+		{"a list, a method it lists", "tools/call", "tools/call", true},
+		{"a list, a request with no Mcp-Method", "tools/call", "", false},
+		{"none", "none", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newAssertingLogged(t, "json", "BYWARD_AUDIT_MCP_METHODS="+tc.setting)
-			got := a.sendAudited(t, context.Background(), `{"jsonrpc":"2.0","id":1,"method":"ping"}`, nil)
+			var header http.Header
+			if tc.method != "" {
+				header = http.Header{"Mcp-Method": {tc.method}}
+			}
+			got := a.sendAudited(t, context.Background(), `{"jsonrpc":"2.0","id":1,"method":"ping"}`, header)
 			events := got.handled(t)
 			if got.status != http.StatusOK || len(events) != map[bool]int{true: 1, false: 0}[tc.recorded] {
 				t.Fatalf("status %d, records %v; want 200, recorded %v", got.status, events, tc.recorded)
@@ -199,8 +204,8 @@ func TestTheSettingDecidesWhichRequestsTheProxyAudits(t *testing.T) {
 				t.Fatalf("want only the request line: %v", records)
 			}
 			if tc.recorded {
-				if _, ok := events[0]["mcp_method"]; ok {
-					t.Fatalf("mcp_method without the header: %v", events[0])
+				if m, ok := events[0]["mcp_method"]; ok != (tc.method != "") || ok && m != tc.method {
+					t.Fatalf("mcp_method %v, want %q: %v", m, tc.method, events[0])
 				}
 			}
 		})
@@ -321,19 +326,20 @@ func TestEachWayARequestEndsIsAuditedAsItEnded(t *testing.T) {
 		outcome  string
 		cut      any // nil: no error_type
 		panicked bool
+		shutdown bool // the request's context ends as the proxy's shutdown does
 	}{
 		{"answered", func(w http.ResponseWriter, _ *http.Request, _ func()) { w.WriteHeader(http.StatusAccepted) },
-			http.StatusAccepted, audit.Success, nil, false},
+			http.StatusAccepted, audit.Success, nil, false, false},
 		{"the proxy shut down", func(w http.ResponseWriter, r *http.Request, end func()) { end(); shutdown.AnswerIfEnded(w, r) },
-			http.StatusServiceUnavailable, audit.Success, nil, false},
+			http.StatusServiceUnavailable, audit.Success, nil, false, true},
 		{"the client went away", func(w http.ResponseWriter, r *http.Request, end func()) { end(); shutdown.AnswerIfEnded(w, r) },
-			499, audit.Success, nil, false},
+			499, audit.Success, nil, false, false},
 		{"cut off after its headers", func(w http.ResponseWriter, _ *http.Request, _ func()) {
 			_, _ = w.Write([]byte("data: one\n\n"))
 			panic(http.ErrAbortHandler)
-		}, http.StatusOK, audit.Success, string(logging.UpstreamAborted), true},
+		}, http.StatusOK, audit.Success, string(logging.UpstreamAborted), true, false},
 		{"a bug's panic", func(http.ResponseWriter, *http.Request, func()) { panic("boom") },
-			http.StatusInternalServerError, audit.Failure, nil, true},
+			http.StatusInternalServerError, audit.Failure, nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -341,10 +347,10 @@ func TestEachWayARequestEndsIsAuditedAsItEnded(t *testing.T) {
 			parent, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			ctx, end := parent, cancel
-			if tc.status == http.StatusServiceUnavailable {
+			if tc.shutdown {
 				ctx, end = shutdown.WithCancel(parent)
 			}
-			h := resource.Guard(meta, appOnly(app), rec, auditRequests(rec, "entra", all,
+			h := resource.Guard(meta, identities{"tok-app": app}, rec, auditRequests(rec, "entra", all,
 				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { tc.next(w, r, end) })))
 			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(toolCall))
 			r.Header = mcpHeader("tok-app")
@@ -378,14 +384,4 @@ func TestEachWayARequestEndsIsAuditedAsItEnded(t *testing.T) {
 			t.Fatalf("answered %v, logged %q; want the request answered and nothing logged", answered, logs.String())
 		}
 	})
-}
-
-// appOnly admits the token tok-app as the app-only caller it holds.
-type appOnly resource.Identity
-
-func (a appOnly) Validate(_ context.Context, tok string) (resource.Identity, error) {
-	if tok == "tok-app" {
-		return resource.Identity(a), nil
-	}
-	return resource.Identity{}, resource.ErrInvalid
 }

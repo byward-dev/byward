@@ -35,6 +35,16 @@ import (
 // goodToken is distinctive so a leak check cannot match ordinary text.
 const goodToken = "tok-good-7f3a"
 
+// identities is a token validator that knows each token's whole identity.
+type identities map[string]resource.Identity
+
+func (u identities) Validate(_ context.Context, tok string) (resource.Identity, error) {
+	if id, ok := u[tok]; ok {
+		return id, nil
+	}
+	return resource.Identity{}, resource.ErrInvalid
+}
+
 type acceptGood struct{}
 
 func (acceptGood) Validate(_ context.Context, tok string) (resource.Identity, error) {
