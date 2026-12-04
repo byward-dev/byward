@@ -30,3 +30,9 @@ func Decode(v string) (string, error) {
 	}
 	return string(b), nil
 }
+
+// Encode is v in the Base64 sentinel form, as a client sends a value that is not plain ASCII. The
+// proxy never encodes; tests build such headers with it.
+func Encode(v string) string {
+	return "=?base64?" + base64.StdEncoding.EncodeToString([]byte(v)) + "?="
+}

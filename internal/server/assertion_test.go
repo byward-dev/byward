@@ -71,20 +71,7 @@ func newAssertingLogged(t *testing.T, format string, extra ...string) asserting 
 // call sends an MCP request with a proxy token for c and returns the request the upstream got.
 func (a asserting) call(t *testing.T, c token.Claims, header http.Header) fakeupstream.Request {
 	t.Helper()
-	now := time.Now()
-	c.IssuedAt, c.ExpiresAt = now, now.Add(time.Hour)
-	tok, err := a.sealer.Seal(token.Access, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	r.Header = mcpHeader("")
-	for k, v := range header {
-		r.Header[k] = v
-	}
-	r.Header.Set("Authorization", "Bearer "+tok)
-	rec := httptest.NewRecorder()
-	a.public.ServeHTTP(rec, r)
+	rec := a.send(t, context.Background(), c, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, header)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("MCP request: %d %s", rec.Code, rec.Body)
 	}

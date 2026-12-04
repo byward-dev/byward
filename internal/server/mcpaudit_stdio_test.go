@@ -3,12 +3,10 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // A stdio upstream's requests are audited too, in both eras: the user's, with the method its header
@@ -29,13 +27,7 @@ func TestEveryAdmittedRequestToAStdioUpstreamIsAuditedOnceWithItsUser(t *testing
 			if res.StatusCode != http.StatusOK {
 				t.Fatalf("status %d", res.StatusCode)
 			}
-			var handled []map[string]any
-			for _, raw := range logsink.Records[json.RawMessage](t, logs.String()) {
-				var r map[string]any
-				if json.Unmarshal(raw, &r) == nil && r["event"] == audit.MCPRequestHandled {
-					handled = append(handled, r)
-				}
-			}
+			handled := auditRecords(t, logs.String(), audit.MCPRequestHandled)
 			if len(handled) != 1 {
 				t.Fatalf("want one mcp_request_handled:\n%s", logs.String())
 			}

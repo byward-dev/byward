@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/testutil/golden"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 )
@@ -122,7 +122,7 @@ func walkSurfaces(t *testing.T) []walkSurface {
 	mcpName := func(method, prefix string) func(string) (int, string) {
 		return func(v string) (int, string) {
 			var b bytes.Buffer
-			header := "=?base64?" + base64.StdEncoding.EncodeToString([]byte(prefix+v)) + "?="
+			header := mcpheader.Encode(prefix + v)
 			audit.New(logging.New(&b, "json"), nil, time.Now).Record(httptest.NewRequest(http.MethodPost, "/mcp", nil),
 				audit.Event{Name: audit.MCPRequestHandled, Outcome: audit.Success, MCPMethod: method, MCPName: audit.MCPName(method, header), Status: http.StatusOK})
 			return exitOK, b.String()

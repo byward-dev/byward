@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestDecodeReadsTheBase64SentinelAndTakesAnyOtherValueAsItIs(t *testing.T) {
+func TestABase64SentinelIsDecodedABrokenOneRefusedAndAnyOtherValueTakenAsItIs(t *testing.T) {
 	for name, tc := range map[string]struct {
 		in, want string
 		err      error
@@ -26,5 +26,16 @@ func TestDecodeReadsTheBase64SentinelAndTakesAnyOtherValueAsItIs(t *testing.T) {
 				t.Fatalf("Decode(%q) = %q, %v; want %q, %v", tc.in, got, err, tc.want, tc.err)
 			}
 		})
+	}
+}
+
+func TestEncodeIsWhatDecodeReads(t *testing.T) {
+	for _, v := range []string{"", "weather", "météo", "line\nbreak", "=?base64?x?="} {
+		if got, err := Decode(Encode(v)); got != v || err != nil {
+			t.Errorf("Decode(Encode(%q)) = %q, %v", v, got, err)
+		}
+	}
+	if got := Encode("weather"); got != "=?base64?d2VhdGhlcg==?=" { // the form the stdio tests send
+		t.Errorf("Encode(weather) = %q", got)
 	}
 }

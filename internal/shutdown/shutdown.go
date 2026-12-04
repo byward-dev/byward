@@ -35,6 +35,11 @@ func ClientWentAway(ctx context.Context) bool {
 	return errors.Is(context.Cause(ctx), context.Canceled)
 }
 
+// Ended reports whether ctx, a request's context, was ended by the proxy shutting down or by its MCP
+// client going away: the two endings that are no failure of the request, which AnswerIfEnded answers
+// and logging's endedBy tells apart.
+func Ended(ctx context.Context) bool { return ShuttingDown(ctx) || ClientWentAway(ctx) }
+
 // AnswerIfEnded answers r if its context was ended by the proxy shutting down or by its MCP client
 // going away, and reports whether it did; the caller then logs nothing as a failure, whatever error
 // the ending gave it (#527). A request ended by shutdown still has its client: it gets 503 "the

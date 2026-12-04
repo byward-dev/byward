@@ -163,8 +163,7 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, now time.Time) ([]by
 	id, fresh, err := b.cfg.IdP.Refresh(ctx, old.RefreshToken)
 	b.observeIdP(ctx, OpRefresh, start, err)
 	if err != nil {
-		// The two endings are the ones shutdown.AnswerIfEnded and logging's endedBy test.
-		ended := shutdown.ShuttingDown(ctx) || shutdown.ClientWentAway(ctx)
+		ended := shutdown.Ended(ctx)
 		var ie *idp.Error
 		switch {
 		case errors.As(err, &ie) && ie.Class == idp.SignInAgain:

@@ -56,7 +56,8 @@ const (
 	codeHeaderMismatch = -32020
 )
 
-// nameSource is the body field Mcp-Name mirrors, for the methods that require it.
+// nameSource is the body field Mcp-Name mirrors, for the methods that require it. audit.MCPName shows
+// Mcp-Name for the same methods: keep both in step.
 var nameSource = map[string]jsonPath{"tools/call": pathName, "prompts/get": pathName, "resources/read": pathURI}
 
 // probeRequest is the proxy's server/discover: does the upstream speak the modern era?

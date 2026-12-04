@@ -40,7 +40,7 @@ func TestAuditMCPMethodsAreRead(t *testing.T) {
 	}
 }
 
-func TestAuditMCPMethodsRefuseWhatIsNoMethodWithoutShowingIt(t *testing.T) {
+func TestAuditMCPMethodsRefuseABadEntryShowingOnlyItsPlaceOrAFixedWord(t *testing.T) {
 	const want = "BYWARD_AUDIT_MCP_METHODS: want all, none, or MCP methods such as tools/call; got "
 	for env, inErr := range map[string]string{
 		"BYWARD_AUDIT_MCP_METHODS=tools/call,tools call": want + "entry 2 of 2 (10 characters, not shown): an MCP method is letters, digits and / _ - . only, such as tools/call",

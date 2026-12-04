@@ -1,15 +1,15 @@
 package audit
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/mcpheader"
 )
 
-func sentinel(s string) string {
-	return "=?base64?" + base64.StdEncoding.EncodeToString([]byte(s)) + "?="
-}
+// sentinel is v in the Base64 form a client sends.
+var sentinel = mcpheader.Encode
 
 func TestMCPNameIsTheDecodedNameOrAURIWithoutWhatCanHoldASecret(t *testing.T) {
 	for name, tc := range map[string]struct{ method, header, want string }{
@@ -17,6 +17,7 @@ func TestMCPNameIsTheDecodedNameOrAURIWithoutWhatCanHoldASecret(t *testing.T) {
 		"a tool in the Base64 form":          {"tools/call", sentinel("météo"), "météo"},
 		"a prompt":                           {"prompts/get", "summarise", "summarise"},
 		"no header":                          {"tools/call", "", ""},
+		"no resource":                        {"resources/read", "", ""},
 		"a sentinel that does not decode":    {"tools/call", "=?base64?!!?=", ""},
 		"a sentinel without its end":         {"prompts/get", "=?base64?c2VhcmNo", ""},
 		"a resource URL":                     {"resources/read", "https://files.example/r/a.csv", "https://files.example/r/a.csv"},
@@ -39,43 +40,26 @@ func TestMCPNameIsTheDecodedNameOrAURIWithoutWhatCanHoldASecret(t *testing.T) {
 	}
 }
 
-// mcp_name is client-supplied text: the record shows a secret-shaped one redacted and one with a
-// character that is not printable escaped, through the proxy's logger (#690, #657).
+// mcp_name is client-supplied text, shown through the proxy's logger: a secret-shaped one redacted,
+// one with a character that is not printable escaped (#690, #657). A resource URI is judged decoded,
+// as the request line's path is: escaping, which its shown path has, would hide a Bearer credential's
+// space from the redaction (#773).
 func TestARecordShowsASecretShapedNameRedactedAndAnInvisibleOneEscaped(t *testing.T) {
-	for name, tc := range map[string]struct{ header, want, notIn string }{
-		"a Bearer credential":    {sentinel("Bearer abc.def"), "[REDACTED]", "abc.def"},
-		"a JWT":                  {"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln", "[REDACTED]", "eyJ"},
-		"a GitHub token":         {"ghp_0123456789abcdefghijklmnopqrstuvwxyzAB", "[REDACTED]", "ghp_"},
-		"a right-to-left mark":   {sentinel("search\u202etxt.exe"), "search\u202etxt.exe", "search\u202e"},
-		"a line break":           {sentinel("search\nlevel=ERROR"), "search\nlevel=ERROR", "search\n"},
-		"a plain name, as given": {"search", "search", ""},
+	for name, tc := range map[string]struct{ method, header, want, notIn string }{
+		"a Bearer credential":                     {"tools/call", sentinel("Bearer abc.def"), "[REDACTED]", "abc.def"},
+		"a JWT":                                   {"tools/call", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln", "[REDACTED]", "eyJ"},
+		"a GitHub token":                          {"tools/call", "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB", "[REDACTED]", "ghp_"},
+		"a right-to-left mark":                    {"tools/call", sentinel("search\u202etxt.exe"), "search\u202etxt.exe", "search\u202e"},
+		"a line break":                            {"tools/call", sentinel("search\nlevel=ERROR"), "search\nlevel=ERROR", "search\n"},
+		"a plain name, as given":                  {"tools/call", "search", "search", ""},
+		"a Bearer credential in a resource path":  {"resources/read", sentinel("https://files.example/Bearer abcdef"), "[REDACTED]", "abcdef"},
+		"a Bearer credential, escaped, in a path": {"resources/read", "https://files.example/Bearer%20abcdef", "[REDACTED]", "abcdef"},
+		"a resource's password, dropped":          {"resources/read", "https://ann:pw@files.example/r", "https://files.example/r", ":pw"},
+		"a plain resource path, shown escaped":    {"resources/read", sentinel("https://files.example/r a"), "https://files.example/r%20a", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l, buf, _ := stoppedClockLog(nil)
-			l.Record(from("192.0.2.7:1"), Event{Name: MCPRequestHandled, Outcome: Success, MCPMethod: "tools/call", MCPName: MCPName("tools/call", tc.header), Status: 200})
-			var rec map[string]any
-			if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
-				t.Fatal(err)
-			}
-			if rec["mcp_name"] != tc.want || tc.notIn != "" && strings.Contains(buf.String(), tc.notIn) {
-				t.Fatalf("mcp_name %q, want %q, with no %q in the line: %s", rec["mcp_name"], tc.want, tc.notIn, buf)
-			}
-		})
-	}
-}
-
-// A resource URI is judged decoded, as the request line's path is: escaping, which the shown path
-// has, would hide a Bearer credential's space from the redaction (#773).
-func TestARecordRedactsAResourceURIWhosePathIsASecretOnceDecoded(t *testing.T) {
-	for name, tc := range map[string]struct{ header, want, notIn string }{
-		"a Bearer credential in the path":    {sentinel("https://files.example/Bearer abcdef"), "[REDACTED]", "abcdef"},
-		"a Bearer credential, escaped":       {"https://files.example/Bearer%20abcdef", "[REDACTED]", "abcdef"},
-		"a password in the user information": {"https://ann:pw@files.example/r", "https://files.example/r", ":pw"},
-		"a plain path, shown escaped":        {sentinel("https://files.example/r a"), "https://files.example/r%20a", ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			l, buf, _ := stoppedClockLog(nil)
-			l.Record(from("192.0.2.7:1"), Event{Name: MCPRequestHandled, Outcome: Success, MCPMethod: "resources/read", MCPName: MCPName("resources/read", tc.header), Status: 200})
+			l.Record(from("192.0.2.7:1"), Event{Name: MCPRequestHandled, Outcome: Success, MCPMethod: tc.method, MCPName: MCPName(tc.method, tc.header), Status: 200})
 			var rec map[string]any
 			if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
 				t.Fatal(err)

@@ -177,7 +177,8 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 // prompts/get it is the tool's or prompt's name; for resources/read the resource's URI as a log
 // shows a URL (logging.URL: no user information, query, fragment or path parameters). It is "" for
 // any other method, for a value that does not decode, and for a URI logging.URL will not show. The
-// logger redacts a secret-shaped name and escapes what is not printable.
+// logger redacts a secret-shaped name and escapes what is not printable. The methods are those whose
+// Mcp-Name mirrors the body, as the stdio bridge checks them (stdio's nameSource): keep both in step.
 func MCPName(method, header string) string {
 	name, err := mcpheader.Decode(header)
 	if err != nil {

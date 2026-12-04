@@ -159,6 +159,11 @@ func TestAStreamCutOffAfterItsHeadersRecordsTheStatusItSentAndWhyThroughTheWhole
 			if len(lines) != 1 || lines[0]["status"] != float64(http.StatusOK) || lines[0]["error_type"] != string(tc.cut) {
 				t.Fatalf("request lines %v; want one, status 200 with error_type %q; log %s", lines, tc.cut, logs)
 			}
+			// The audit record, written before the request line, says the same (#773).
+			if handled := auditRecords(t, logs.String(), audit.MCPRequestHandled); len(handled) != 1 ||
+				handled[0]["status"] != float64(http.StatusOK) || handled[0]["error_type"] != string(tc.cut) || handled[0]["outcome"] != audit.Success {
+				t.Errorf("mcp_request_handled %v; want one, status 200, success, with error_type %q", handled, tc.cut)
+			}
 
 			counts := requestCounts(scrapeMetrics(t, m))
 			want := `error_type="` + string(tc.cut) + `",route="/mcp",status_class="2xx"`
