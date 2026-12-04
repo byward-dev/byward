@@ -205,7 +205,7 @@ On 2026-12-03, on one machine, all in Docker on one network except the client:
 
 | Part | Version | How it ran |
 |---|---|---|
-| byward | v0.5.0 (`ghcr.io/byward-dev/byward:v0.5.0`) | Docker, public URL through an https tunnel, `BYWARD_ASSERTION_CLAIMS=roles,email`, `BYWARD_GATE_ALLOW_EMPTY=true` (so that a user without Trino rights still reaches Trino; set a [gate](../access-gate.md) in a real deployment) |
+| byward | v0.5.0 (`ghcr.io/byward-dev/byward:v0.5.0`) | Docker, public URL through an https tunnel, `BYWARD_ASSERTION_CLAIMS=roles,email`, `BYWARD_GATE_ALLOW_EMPTY=true` (so that a user without Trino rights still reaches Trino; set a [gate](../access-gate.md) in a real deployment) <!-- docs-lint: allow: the version the verified run used --> |
 | mcp-trino | 4.3.1 (`ghcr.io/tuannvm/mcp-trino:4.3.1`) | Docker, with the settings above, no published port |
 | Trino | 484 (`trinodb/trino:484`) | Docker, TLS from a private CA, password file, the rules above, the `tpch` catalog |
 | Keycloak | 26.8.2 | Docker, as in [Keycloak](../keycloak.md#try-it-on-your-machine) |

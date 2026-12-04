@@ -8,7 +8,7 @@ itself are in [run byward](run-byward.md).
 > Verified on 2026-12-02 with byward v0.5.0-rc.1 and an Auth0 Free plan
 > tenant: sign-in, the email domain gate (allowed and refused), refresh, revoke, a client secret, and
 > the role gate through `BYWARD_OIDC_ROLES_CLAIM` (a user with the role admitted, one without refused,
-> and the role still there after a refresh). `private_key_jwt` was not tested. Use the image `ghcr.io/byward-dev/byward:v0.5.0` or a later release.
+> and the role still there after a refresh). `private_key_jwt` was not tested. Use the image `ghcr.io/byward-dev/byward:v0.6.0` or a later release.
 >
 > The downstream API (section 6) was verified on 2026-12-04 with a build of `main` plus #747 (11888836)
 > and the same tenant: a downstream token for the API, with an `act` claim naming the exchange client
