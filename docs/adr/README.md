@@ -29,7 +29,7 @@ ADR itself, with its issue. The last column lists both.
 | [0019](0019-packaging.md) | Packaging: a signed container image and Linux binaries for servers | F19 | 2026-11-13 (#183, TLS) |
 | [0020](0020-configuration.md) | Configuration: flags and env, secrets from files, one registry | F18 | 2026-11-17 (#458, §6); ADR-0031 (§4, §6); ADR-0032 (§4) |
 | [0021](0021-observability.md) | Observability: redacted logs, an audit stream, one request ID, telemetry off by default | F20 | 2026-11-06 |
-| [0022](0022-machine-to-machine.md) | Machine-to-machine: accept Entra app-only tokens, opt-in (v0.2, amended) | F15 | 2026-11-06 (release); 2026-11-07 (#64) |
+| [0022](0022-machine-to-machine.md) | Machine-to-machine: accept Entra app-only tokens, opt-in (v0.2, amended) | F15 | ADR-0034 (§10); 2026-11-06 (release); 2026-11-07 (#64) |
 | [0023](0023-project-governance.md) | Project governance: 0.y.z with a stability contract, Apache-2.0 §5, disclosed AI help | F22 | — |
 | [0024](0024-testing-strategy.md) | Testing strategy: a Docker-free check, a client simulator, conformance three ways | F21 | ADR-0027; 2026-11-06 (real clients); 2026-11-07 (#164); 2026-11-14 (§7) |
 | [0025](0025-upstream-refusal.md) | Upstream refusals are answered as JSON-RPC responses | F1 | — |
@@ -41,6 +41,7 @@ ADR itself, with its issue. The last column lists both.
 | [0031](0031-setting-shapes.md) | Setting shapes: display and refusal | F18 | — |
 | [0032](0032-one-host-rule.md) | One host rule: one parser, a rule per setting class, one host-name character set | F17, F18 | 2026-11-21 (#521, §6); 2026-11-26 (#524, §2 class S); 2026-11-26 (#644, §2); 2026-11-26 (#656, §2) |
 | [0033](0033-downstream-tokens-token-exchange.md) | Downstream tokens by RFC 8693 token exchange | F14 | — |
+| [0034](0034-enterprise-managed-authorization-id-jag.md) | Enterprise-Managed Authorization: the broker redeems ID-JAGs, built when a mainstream client ships it | F15 | — |
 
 ## Writing a new ADR
 
