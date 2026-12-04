@@ -7,7 +7,7 @@ The data directory, the keys and starting the proxy are in [run byward](run-bywa
 > Verified on 2026-11-28 with a build of `main` at 394659d (after v0.4.1) and a personal Gmail account:
 > sign-in, refresh, revoke, and the email-domain gate (allowed, then refused for the same account). The
 > Workspace domain gate (`BYWARD_GATE_HOSTED_DOMAINS`) was not tested: it needs a Workspace account.
-> Use the image `ghcr.io/byward-dev/byward:v0.5.0` or a later release.
+> Use the image `ghcr.io/byward-dev/byward:v0.6.0` or a later release.
 
 ## 1. The OAuth client
 

@@ -9,7 +9,7 @@ The data directory, the keys and starting the proxy are in [run byward](run-bywa
 > Plan org: sign-in, the group gate (allowed and refused), refresh, revoke, and `private_key_jwt` with an
 > EC key and with an RSA key and `BYWARD_OIDC_CLIENT_KEY_ALG=RS256` (section 5). The client secret
 > was last verified on 2026-11-13 with the byward v0.2.0-rc.1 code.
-> Use the image `ghcr.io/byward-dev/byward:v0.5.0` or a later release.
+> Use the image `ghcr.io/byward-dev/byward:v0.6.0` or a later release.
 
 ## 1. The app
 
