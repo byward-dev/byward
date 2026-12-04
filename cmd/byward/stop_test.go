@@ -34,7 +34,8 @@ const asMain = "TEST_RUN_AS_BYWARD" // not BYWARD_: byward refuses a setting it 
 var publicListenLine = regexp.MustCompile(`"msg":"listening","listen":"([^"]+)"`)
 
 // listenWatch is stderr for a byward that serves; its wait returns the public listener's address once
-// byward logs it, and fails the test with the log if that takes over 10 s.
+// byward logs it, and fails the test with the log if that takes over 10 s. internal/server's
+// newListenWatcher (server_test.go) is the same watch, which this package cannot import.
 func listenWatch() (*logsink.Watch, func(*testing.T) string) {
 	listening := make(chan struct{})
 	logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })

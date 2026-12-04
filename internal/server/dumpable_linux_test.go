@@ -16,9 +16,9 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/rerun"
 )
 
-// dumpableRole tells this test's processes apart: the stand-in for byward ("byward", or
-// "byward-control", which skips NonDumpable) and the stand-in's child ("child-of-<stand-in pid>",
-// so a value from the shell never makes a test take a role). Not a BYWARD_ name.
+// dumpableRole tells this test's re-run processes apart (rerun.Child keeps a value from the shell
+// from making a test take one): the stand-in for byward ("byward", or "byward-control", which skips
+// NonDumpable) and the stand-in's child ("child"). Not a BYWARD_ name.
 const dumpableRole = "DUMPABLE_TEST_ROLE"
 
 // dumpableReads is what the stand-in reports. Each read is "ok", "denied" (EACCES or EPERM) or the
@@ -39,15 +39,16 @@ type dumpableReads struct {
 // root, so a root child still lists the fd numbers. The descendant check's reads are
 // TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy, in internal/upstream/stdio.
 func TestAChildCannotReadBywardOnceItIsNotDumpable(t *testing.T) {
-	switch role := os.Getenv(dumpableRole); {
-	case role == "child-of-"+strconv.Itoa(os.Getppid()):
-		readParent()
+	if rerun.Child() {
+		switch role := os.Getenv(dumpableRole); role {
+		case "child":
+			readParent()
+		case "byward", "byward-control":
+			standIn(t, role == "byward")
+		default:
+			t.Fatalf("a re-run with role %q", role) // never re-run again: a lost role must not recurse
+		}
 		return
-	case rerun.Child() && (role == "byward" || role == "byward-control"):
-		standIn(t, role == "byward")
-		return
-	case rerun.Child():
-		t.Fatalf("a re-run with role %q", role) // never re-run again: a lost role must not recurse
 	}
 	control := dumpableRun(t, "byward-control")
 	if want := (dumpableReads{Dumpable: 1, ChildStartedDumpable: 1, Environ: "ok", Mem: control.Mem, FDLink: "ok", Stat: "ok",
@@ -66,8 +67,9 @@ func TestAChildCannotReadBywardOnceItIsNotDumpable(t *testing.T) {
 func dumpableRun(t *testing.T, role string) dumpableReads {
 	t.Helper()
 	var r dumpableReads
-	if err := json.Unmarshal([]byte(rerun.Start(t, t.Name(), dumpableRole+"="+role).Line(t, "RESULT ")), &r); err != nil {
-		t.Fatalf("%s: %v", role, err)
+	line := rerun.Start(t, t.Name(), dumpableRole+"="+role).Line(t, "RESULT ")
+	if err := json.Unmarshal([]byte(line), &r); err != nil {
+		t.Fatalf("%s: %v in %q", role, err, line)
 	}
 	return r
 }
@@ -80,7 +82,7 @@ func standIn(t *testing.T, call bool) {
 			t.Fatal(err)
 		}
 	}
-	child := rerun.Start(t, t.Name(), dumpableRole+"=child-of-"+strconv.Itoa(os.Getpid()))
+	child := rerun.Start(t, t.Name(), dumpableRole+"=child")
 	var r dumpableReads
 	if err := json.Unmarshal([]byte(child.Line(t, "CHILD ")), &r); err != nil {
 		t.Fatal(err)

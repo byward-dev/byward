@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -95,15 +94,11 @@ func TestAPinnedPeerIsTheSameProcessOnlyWhileItLives(t *testing.T) {
 	}
 }
 
-// askerRole marks the asker of TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy:
-// "asker-of-<test pid>", so a value from the shell never makes a test take the role. Not a BYWARD_ name.
-const askerRole = "DESCENDANT_TEST_ROLE"
-
 // byward is not dumpable (#786), and neither is a byward downstream-token asking the token socket,
 // which clears its own flag as byward does: the descendant check still reads the asker's parent and
 // its pidfd's fdinfo.
 func TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy(t *testing.T) {
-	if os.Getenv(askerRole) == "asker-of-"+strconv.Itoa(os.Getppid()) {
+	if rerun.Child() { // the asker
 		err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
 		d, _ := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0)
 		fmt.Printf("\nASKER dumpable=%d err=%v\n", d, err)
@@ -114,11 +109,11 @@ func TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0) })
-	asker := rerun.Start(t, t.Name(), askerRole+"=asker-of-"+strconv.Itoa(os.Getpid()))
+	asker := rerun.Start(t, t.Name())
 	if got := asker.Line(t, "ASKER "); got != "dumpable=0 err=<nil>" {
 		t.Fatalf("asker: %s, want it not dumpable", got)
 	}
-	if got, err := parentOf(asker.Pid); err != nil || got != os.Getpid() { // the asker itself, not this process
+	if got, err := parentOf(asker.Pid); err != nil || got != os.Getpid() { // the asker's own stat: descends must not pass on pid == root
 		t.Fatalf("parent of %d: %d, %v; want this test process %d", asker.Pid, got, err, os.Getpid())
 	}
 	if err := descends(asker.Pid, os.Getpid(), parentOf); err != nil {
