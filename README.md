@@ -4,6 +4,7 @@
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/byward-dev/byward/badge)](https://scorecard.dev/viewer/?uri=github.com/byward-dev/byward)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17230/badge)](https://www.bestpractices.dev/projects/17230)
+[![byward MCP server](https://glama.ai/mcp/servers/byward-dev/byward/badges/score.svg)](https://glama.ai/mcp/servers/byward-dev/byward)
 
 **A sign-in gate for MCP servers.** byward puts any [MCP](https://modelcontextprotocol.io) server,
 HTTP or stdio, behind OAuth 2.1 and your identity provider: Microsoft Entra ID first-class, Okta,
