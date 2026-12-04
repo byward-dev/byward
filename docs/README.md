@@ -68,6 +68,8 @@ Then, for every deployment:
   only their own rows, through the tool's SQL or a Postgres row-level security policy.
 - [OpenSearch MCP behind byward](how-to/behind-byward/opensearch-mcp.md): OpenSearch enforces
   each signed-in user's own roles on every tool call.
+- [mcpproxy-go behind byward](how-to/behind-byward/mcpproxy.md): many MCP servers and tool search
+  behind one endpoint, which only byward can reach.
 
 ### Your MCP clients
 
