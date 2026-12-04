@@ -60,6 +60,9 @@ Follow [run several replicas on PostgreSQL](postgres.md). In short:
   address it reaches, e.g. `0.0.0.0:8080` in a container: the default `127.0.0.1:8080` is reachable
   only from the same host or pod. The hop from the ingress to byward carries bearer tokens: keep it
   on a private network, or encrypt it as below.
+  The ingress then also decides the client's TLS key exchange: to keep it hybrid post-quantum, as
+  byward's own listener is, use one that offers X25519MLKEM768
+  ([cryptography](../security-posture.md#cryptography)).
 - **At byward itself** (since v0.3.0). Set `BYWARD_TLS_CERT_FILE` and `BYWARD_TLS_KEY_FILE` to a
   certificate you supply; byward obtains none itself. Use it to encrypt the hop from the ingress, or
   to serve clients directly. Steps, renewal and cert-manager: [serve TLS at the proxy](tls.md).

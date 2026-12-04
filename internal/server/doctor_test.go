@@ -145,14 +145,30 @@ func runProxy(t *testing.T, extra ...string) running {
 	return running{cfg: cfg, fake: fake}
 }
 
-func (r running) doctor(t *testing.T) map[string]doctor.Result {
+// report is doctor's report on the running proxy.
+func (r running) report(t *testing.T) doctor.Report {
 	t.Helper()
 	rep, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient()})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rep
+}
+
+// noAuthReport is doctor's report without authentication, where no request leaves the process.
+func noAuthReport(t *testing.T) doctor.Report {
+	t.Helper()
+	rep, err := Doctor(context.Background(), loadNoAuthConfig(t, "http://u/mcp"), DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+func (r running) doctor(t *testing.T) map[string]doctor.Result {
+	t.Helper()
 	out := map[string]doctor.Result{}
-	for _, c := range rep.Checks {
+	for _, c := range r.report(t).Checks {
 		out[c.Name] = c
 	}
 	return out
@@ -169,10 +185,7 @@ func TestDoctorNamesTheAppRolesWhenAppOnlyTokensAreOn(t *testing.T) {
 // The self-probe and the proxy agree: every proxy check passes against the real handler.
 func TestDoctorOfAHealthyDeploymentPasses(t *testing.T) {
 	r := runProxy(t, "BYWARD_SCOPE_DESCRIPTION=Read your dashboards.")
-	rep, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rep := r.report(t)
 	if code := rep.ExitCode(); code != 0 {
 		var b strings.Builder
 		rep.WriteText(&b)
@@ -197,10 +210,7 @@ func TestDoctorOfAHealthyDeploymentPasses(t *testing.T) {
 func TestDoctorExitsWithTheIdPBitWhenEntraRejectsTheSecret(t *testing.T) {
 	r := runProxy(t)
 	r.fake.Set(fakeidp.FailToken(fakeidp.GrantClientCredentials, &fakeidp.InvalidClientSecret))
-	rep, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rep := r.report(t)
 	if code := rep.ExitCode(); code != doctor.ExitIdP {
 		t.Fatalf("exit code %d, want %d", code, doctor.ExitIdP)
 	}
@@ -234,13 +244,12 @@ func TestDoctorNamesTheSettingsInFixes(t *testing.T) {
 	}
 }
 
-// Without authentication, doctor lists the relaxations, checks only the upstream and the trust
-// store, and warns that authentication is off: there is no IdP to check.
-func TestDoctorWithoutAuthListsTheRelaxationsChecksOnlyTheUpstreamAndTheTrustStoreAndWarnsAuthenticationIsOff(t *testing.T) {
-	cfg := loadNoAuthConfig(t, "http://u/mcp")
-	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
-	if err != nil || len(rep.Checks) == 0 {
-		t.Fatalf("report %+v, err %v", rep, err)
+// Without authentication, doctor lists the relaxations, runs the proxy checks but none of the
+// IdP's, and warns that authentication is off: there is no IdP to check.
+func TestDoctorWithoutAuthListsTheRelaxationsSkipsTheIdPChecksAndWarnsAuthenticationIsOff(t *testing.T) {
+	rep := noAuthReport(t)
+	if len(rep.Checks) == 0 {
+		t.Fatalf("report %+v", rep)
 	}
 	var names []string
 	for _, c := range rep.Checks {
@@ -252,9 +261,9 @@ func TestDoctorWithoutAuthListsTheRelaxationsChecksOnlyTheUpstreamAndTheTrustSto
 		}
 	}
 	last := rep.Checks[len(rep.Checks)-1]
-	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "authentication"}) ||
+	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "TLS key exchange", "authentication"}) ||
 		last.Status != doctor.Warn || !strings.Contains(last.Message, "authentication is off") || rep.ExitCode() != 0 {
-		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store and a warning that authentication is off, exit 0", names, rep)
+		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store, TLS key exchange and a warning that authentication is off, exit 0", names, rep)
 	}
 }
 
@@ -262,14 +271,7 @@ func TestDoctorWithoutAuthListsTheRelaxationsChecksOnlyTheUpstreamAndTheTrustSto
 // its JSON is the monitoring view, which otherwise cannot show that a safety check is off.
 func TestDoctorListsEveryRelaxationAsAWarning(t *testing.T) {
 	r := runProxy(t)
-	withAuth, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	noAuth, err := Doctor(context.Background(), loadNoAuthConfig(t, "http://u/mcp"), DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	withAuth, noAuth := r.report(t), noAuthReport(t)
 	// An oidc IdP whose issuer is http on loopback: its relaxation holds colons, in the issuer and
 	// after it, so the warning must carry the whole text, not cut it at the first colon.
 	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}}
@@ -458,5 +460,41 @@ func TestTrustSettingsFollowGODEBUGOnAPlatformVerifier(t *testing.T) {
 		if s := trustSettings(); s.PlatformVerifier != tc.verifier || s.SettingsIgnored != tc.ignored {
 			t.Errorf("GODEBUG=%q on %s: %+v; want PlatformVerifier %v, SettingsIgnored %v", tc.godebug, runtime.GOOS, s, tc.verifier, tc.ignored)
 		}
+	}
+}
+
+// Doctor warns when GODEBUG turns off a hybrid post-quantum key exchange (#777), read as Go reads
+// it: only "0" turns one off, and the last entry wins. tlsmlkem=0 turns off all three, so its
+// warning comes first.
+func TestDoctorWarnsWhenGODEBUGTurnsOffAHybridPostQuantumKeyExchange(t *testing.T) {
+	const on = "hybrid post-quantum key exchanges on: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024"
+	const all = "GODEBUG tlsmlkem=0 turns off every hybrid post-quantum key exchange (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024): TLS connections agree a classical one only"
+	const secp = "GODEBUG tlssecpmlkem=0 turns off the hybrid post-quantum key exchanges SecP256r1MLKEM768 and SecP384r1MLKEM1024; X25519MLKEM768 stays on"
+	r := runProxy(t)
+	for _, tc := range []struct {
+		godebug, message, fix string
+	}{
+		{"", on, ""},
+		{"tlsmlkem=1,tlssecpmlkem=1", on, ""},
+		{"tlsmlkem=00", on, ""},
+		{"tlsmlkem=0,tlsmlkem=1", on, ""},
+		{"tlsmlkem=0", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+		{"http2client=0,tlsmlkem=0#pattern", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+		{"tlssecpmlkem=0,tlsmlkem=0", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+		{"tlssecpmlkem=0", secp, "remove tlssecpmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+	} {
+		t.Run(tc.godebug, func(t *testing.T) {
+			t.Setenv("GODEBUG", tc.godebug)
+			want := doctor.Pass
+			if tc.fix != "" {
+				want = doctor.Warn
+			}
+			for mode, rep := range map[string]doctor.Report{"with authentication": r.report(t), "without authentication": noAuthReport(t)} {
+				c := checkNamed(t, rep, "TLS key exchange")
+				if c.Status != want || c.Message != tc.message || c.Fix != tc.fix {
+					t.Errorf("GODEBUG=%q %s: %+v; want %s %q, fix %q", tc.godebug, mode, c, want, tc.message, tc.fix)
+				}
+			}
+		})
 	}
 }
