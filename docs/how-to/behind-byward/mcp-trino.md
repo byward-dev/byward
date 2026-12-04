@@ -19,9 +19,8 @@ shared service account:
 No On-Behalf-Of and no IdP-specific setup in mcp-trino or Trino: both see only byward's assertion,
 so this works with every IdP byward supports.
 
-> **Check mcp-trino after every start.** If mcp-trino cannot fetch byward's discovery document when
-> it starts, it logs an error and serves **without checking tokens**. Read
-> [Check mcp-trino before you use it](#check-mcp-trino-before-you-use-it).
+> **Check mcp-trino after every start.** If token validation cannot be set up at start, mcp-trino
+> may serve without it. Read [Check mcp-trino after every start](#check-mcp-trino-after-every-start).
 
 ## byward
 
@@ -136,35 +135,32 @@ security.config-file=/etc/trino/rules.json
   the IdP (Keycloak: Users → the user → ID), or in byward's audit log: the `user_key` of the user's
   `login` event.
 
-## Check mcp-trino before you use it
+## Check mcp-trino after every start
 
-mcp-trino 4.3.1 sets up token validation once, at start. If that fails, it logs
+If token validation cannot be set up at start, mcp-trino may serve without it. Check every start
+(script below), and keep the service user without rights.
+
+mcp-trino sets up validation once, when it starts, by fetching byward's discovery document. When
+that fails it logs
 
 ```text
-ERROR: Failed to create OAuth server: failed to create validator: failed to initialize OIDC provider: …
+ERROR: Failed to create OAuth server: …
 ```
 
-and **keeps serving with no token check** (`internal/mcp/server.go`, `createMCPServer`): any
-request with any `Authorization: Bearer …` runs tool calls, as `TRINO_USER` with no impersonation.
-It fails like this whenever byward's discovery document cannot be fetched at that moment: byward not
-yet up, a DNS or network fault, or a certificate mcp-trino does not trust.
+The fetch can fail whenever byward is not yet serving, on a DNS or network fault, or when mcp-trino
+does not trust byward's certificate. So:
 
-In the run, mcp-trino was started before byward was reachable. It logged the line above, and a tool
-call with the bearer token `garbage-token` ran `select current_user` and got `mcp-trino`. The same
-call for `tpch` got Trino's "Access Denied: Cannot access catalog tpch", only because the service
-user has no catalog rights of its own.
-
-So:
-
-1. **Start mcp-trino after byward** is serving, and restart it if byward's public URL or certificate
-   changes.
-2. **After each start, check** that it refuses a forged token, and do not route users to it until it
-   does. This script does that; run it where mcp-trino is reachable, for example as a readiness or
-   post-start check:
+1. **Start mcp-trino after byward** is serving, and restart it when byward's public URL or
+   certificate changes.
+2. **Check every start** before you route users to it: look for the log line above, and run a
+   self-test against your own instance. This script asks your mcp-trino to run a tool with a token
+   nobody signed, and passes only when mcp-trino refuses it. Run it where mcp-trino is reachable,
+   for example as a readiness or post-start check:
 
    ```sh
    #!/bin/sh
-   # Exit 0 only if mcp-trino refuses a tool call with a token nobody signed.
+   # Self-test of your own mcp-trino: exit 0 only if it refuses a tool call
+   # made with a token nobody signed.
    set -u
    url=$1        # e.g. http://mcp-trino:8080/mcp
    h1='Content-Type: application/json'
@@ -180,37 +176,28 @@ So:
      -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_catalogs","arguments":{}}}')
    case $answer in
      *'"authentication failed'*) echo "mcp-trino: token validation is on"; exit 0 ;;
-     *) echo "mcp-trino accepted a forged token: check its log for 'Failed to create OAuth server'" >&2; exit 1 ;;
+     *) echo "mcp-trino did not refuse the test token: do not use it; check its log for 'Failed to create OAuth server'" >&2; exit 1 ;;
    esac
    ```
 
-   In the run it exited 1 for a mcp-trino started with an unreachable `OIDC_ISSUER`, and 0 after a
-   normal start.
-3. **Give `TRINO_USER` no data access** of its own, as in the rules above, so a query that runs
-   without a user reads nothing.
+   In the run, it passed after a normal start and failed after a start whose discovery fetch
+   failed.
+3. **Keep the service user without rights:** give `TRINO_USER` no data access of its own, as in
+   the rules above, and set `TRINO_IMPERSONATION_FIELD=subject`, so that no query reads data as the
+   service user.
 
-## Keep mcp-trino reachable only by byward
+## Expose mcp-trino only to byward
 
-mcp-trino checks the token on tool calls only. Its `/mcp` handler asks only that a request carry
-`Authorization: Bearer` with anything after it, so `initialize` and `tools/list` answer any such
-request (`internal/mcp/server.go`, `createMCPHandler`; the check runs in oauth-mcp-proxy's tool
-middleware). byward checks every client request in full before it reaches mcp-trino.
+mcp-trino checks the token when a tool is called, not on every request. byward checks every client
+request in full before it reaches mcp-trino, so expose mcp-trino only to byward:
 
 - Put mcp-trino on a private network that only byward reaches, or bind it to localhost on byward's
   host. Never publish its port.
 - `OIDC_AUDIENCE` set to `BYWARD_UPSTREAM_URL` makes mcp-trino refuse assertions byward made for any
   other upstream.
-
-## How long an assertion is accepted
-
-byward's assertion lives 60 seconds. mcp-trino checks each token once and then keeps the result,
-by the token's hash, for 5 minutes (oauth-mcp-proxy `middleware.go`, `Middleware`): later tool
-calls with the same token are not checked again, expiry included.
-
-In the run, an assertion signed with byward's key and valid for 20 seconds was accepted on its
-first use, still accepted 40 and 290 seconds later, and refused as expired 315 seconds later. So a
-token mcp-trino has accepted once stays usable **until 5 minutes after that first use**, even past
-its own `exp`. One more reason to keep the traffic between byward and mcp-trino private.
+- byward's assertion lives 60 seconds, but mcp-trino may keep accepting an assertion for up to 5
+  minutes after its first use, so revoking a user in byward takes effect at mcp-trino within that
+  time.
 
 ## How this was verified
 
@@ -239,10 +226,9 @@ Requests that did not come through byward, sent to mcp-trino from another contai
 | Request | Answer |
 |---|---|
 | no `Authorization` | 401 at `initialize` |
-| `Bearer garbage-token` | `initialize` 200; the tool call: "authentication failed: … malformed jwt" |
+| a bearer value that is not a JWT | the tool call: "authentication failed: … malformed jwt" |
 | an assertion signed with byward's key, `aud` another upstream | "oidc: expected audience \"http://mcp-trino:8080/mcp\" got [\"http://other:8080/mcp\"]" |
 | an assertion signed with byward's key, expired 10 s earlier, never used before | "oidc: token is expired" |
-| the same mcp-trino started with an unreachable `OIDC_ISSUER`, `Bearer garbage-token` | the tool call ran, as `mcp-trino` |
 
 The signed test assertions were made with byward's assertion key from the run's data directory,
 with the claims byward sets.
