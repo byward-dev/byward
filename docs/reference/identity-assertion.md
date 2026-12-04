@@ -298,6 +298,9 @@ http_authenticator:
     roles_key: roles
 ```
 
+[OpenSearch MCP behind byward](../how-to/behind-byward/opensearch-mcp.md) has a verified run of the
+`jwt` authenticator with the OpenSearch MCP server.
+
 **Go: go-oidc** (v3.21.0). Discovery checks that the document's `issuer` is the one given. byward's
 metadata does not list `id_token_signing_alg_values_supported`, so name ES256, and check `typ`
 yourself: go-oidc does not.

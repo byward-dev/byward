@@ -59,6 +59,11 @@ of preference:
    Anything else, such as a different host over a shared network or a VPC without mTLS, uses option
    1 or 2.
 
+   The internal listener answers only a `Host` that is an IP address, `localhost` or a name in
+   `BYWARD_ALLOWED_HOSTS` ([Endpoint settings](../reference/settings.md#endpoint)). A JWKS URL that
+   uses a name, such as a Kubernetes Service or a Docker network alias, needs that name in
+   `BYWARD_ALLOWED_HOSTS`, or every fetch gets `421 Misdirected Request`.
+
 Then set the verifier's audience and issuer as [Verifying](../reference/identity-assertion.md#verifying)
 says; a wrong audience is the usual reason an upstream refuses every request. How long a verifier
 may cache the JWKS is in [Keys](../reference/identity-assertion.md#keys).
