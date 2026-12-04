@@ -39,13 +39,14 @@ func TestTheTLSListenerAgreesEachHybridPostQuantumKeyExchange(t *testing.T) {
 	}
 }
 
-// Each outbound HTTP client byward builds agrees each hybrid post-quantum key exchange with a
-// server that allows only that one (#777): the relay to an https upstream, the IdP client, and the
-// guarded fetcher for client metadata (CIMD). No client trusts the server's certificate, so each one
-// ends the handshake with a bad_certificate alert. In TLS 1.3 the certificate arrives encrypted
+// The serving proxy's outbound clients agree each hybrid post-quantum key exchange with a server
+// that allows only that one (#777): the relay to an https upstream, the IdP client as the IdP
+// adapters get it (idp.NewFetcher(nil)), and the SSRF guard, which fetches client metadata
+// documents (CIMD). No client trusts the server's certificate, so each one ends the handshake with
+// a bad_certificate alert. In TLS 1.3 the certificate arrives encrypted
 // under the agreed key, so that alert shows the key exchange was agreed; a client that does not
 // offer the group fails before it, at the key exchange.
-func TestEveryOutboundClientAgreesEachHybridPostQuantumKeyExchange(t *testing.T) {
+func TestTheRelayTheIdPClientAndTheSSRFGuardAgreeEachHybridPostQuantumKeyExchange(t *testing.T) {
 	clients := []struct {
 		name    string
 		connect func(t *testing.T, addr string)
@@ -56,11 +57,11 @@ func TestEveryOutboundClientAgreesEachHybridPostQuantumKeyExchange(t *testing.T)
 			s.Public.Handler.ServeHTTP(w, walkRequest("http://127.0.0.1:8080/mcp", nil))
 		}},
 		{"IdP client", func(t *testing.T, addr string) {
-			if res, err := idp.NewHTTPClient().Get("https://" + addr + "/.well-known/openid-configuration"); err == nil {
+			if res, err := idp.NewFetcher(nil).Client.Get("https://" + addr + "/.well-known/openid-configuration"); err == nil {
 				_ = res.Body.Close()
 			}
 		}},
-		{"client metadata fetcher", func(t *testing.T, addr string) {
+		{"SSRF guard", func(t *testing.T, addr string) {
 			dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, addr)
 			}
@@ -90,6 +91,7 @@ func TestEveryOutboundClientAgreesEachHybridPostQuantumKeyExchange(t *testing.T)
 // and returns its address and the result of its first handshake.
 func onlyKeyExchange(t *testing.T, group tls.CurveID) (string, <-chan error) {
 	t.Helper()
+	// As clientdocs' certificate turns a testcert bundle into a pair (second copy).
 	b := testcert.Issue(t, testcert.Options{Hosts: []string{"127.0.0.1"}, Leaf: testcert.Valid(time.Now(), 90)})
 	pair, err := tls.X509KeyPair(b.Cert, b.Key)
 	if err != nil {

@@ -306,16 +306,19 @@ func TestDoctorWarnsOfThePlainHTTPHop(t *testing.T) {
 	}
 }
 
-// checkNamed is the report's check called name.
+// checkNamed is the report's one check called name: none, or two, fail the test.
 func checkNamed(t *testing.T, rep doctor.Report, name string) doctor.Result {
 	t.Helper()
+	var found []doctor.Result
 	for _, c := range rep.Checks {
 		if c.Name == name {
-			return c
+			found = append(found, c)
 		}
 	}
-	t.Fatalf("no %q check in %+v", name, rep.Checks)
-	return doctor.Result{}
+	if len(found) != 1 {
+		t.Fatalf("%d %q checks in %+v; want one", len(found), name, rep.Checks)
+	}
+	return found[0]
 }
 
 // Startup gives the lookup its own budget, shorter than doctor's.

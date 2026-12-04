@@ -145,14 +145,20 @@ func runProxy(t *testing.T, extra ...string) running {
 	return running{cfg: cfg, fake: fake}
 }
 
-func (r running) doctor(t *testing.T) map[string]doctor.Result {
+// report is doctor's report on the running proxy.
+func (r running) report(t *testing.T) doctor.Report {
 	t.Helper()
 	rep, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient()})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rep
+}
+
+func (r running) doctor(t *testing.T) map[string]doctor.Result {
+	t.Helper()
 	out := map[string]doctor.Result{}
-	for _, c := range rep.Checks {
+	for _, c := range r.report(t).Checks {
 		out[c.Name] = c
 	}
 	return out
@@ -234,9 +240,9 @@ func TestDoctorNamesTheSettingsInFixes(t *testing.T) {
 	}
 }
 
-// Without authentication, doctor lists the relaxations, checks only the upstream and the trust
-// store, and warns that authentication is off: there is no IdP to check.
-func TestDoctorWithoutAuthListsTheRelaxationsChecksOnlyTheUpstreamAndTheTrustStoreAndWarnsAuthenticationIsOff(t *testing.T) {
+// Without authentication, doctor lists the relaxations, runs the proxy checks but none of the
+// IdP's, and warns that authentication is off: there is no IdP to check.
+func TestDoctorWithoutAuthListsTheRelaxationsSkipsTheIdPChecksAndWarnsAuthenticationIsOff(t *testing.T) {
 	cfg := loadNoAuthConfig(t, "http://u/mcp")
 	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
 	if err != nil || len(rep.Checks) == 0 {
@@ -469,13 +475,7 @@ func TestDoctorWarnsWhenGODEBUGTurnsOffAHybridPostQuantumKeyExchange(t *testing.
 	const all = "GODEBUG tlsmlkem=0 turns off every hybrid post-quantum key exchange (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024): TLS connections agree a classical one only"
 	const secp = "GODEBUG tlssecpmlkem=0 turns off the hybrid post-quantum key exchanges SecP256r1MLKEM768 and SecP384r1MLKEM1024; X25519MLKEM768 stays on"
 	r := runProxy(t)
-	withAuth := func(t *testing.T) doctor.Report {
-		rep, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rep
-	}
+	// As TestDoctorListsEveryRelaxationAsAWarning runs doctor without authentication.
 	withoutAuth := func(t *testing.T) doctor.Report {
 		rep, err := Doctor(context.Background(), loadNoAuthConfig(t, "http://u/mcp"), DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
 		if err != nil {
@@ -501,27 +501,12 @@ func TestDoctorWarnsWhenGODEBUGTurnsOffAHybridPostQuantumKeyExchange(t *testing.
 			if tc.fix != "" {
 				want = doctor.Warn
 			}
-			for mode, rep := range map[string]doctor.Report{"with authentication": withAuth(t), "without authentication": withoutAuth(t)} {
-				c := keyExchangeCheck(t, rep)
+			for mode, rep := range map[string]doctor.Report{"with authentication": r.report(t), "without authentication": withoutAuth(t)} {
+				c := checkNamed(t, rep, "TLS key exchange")
 				if c.Status != want || c.Message != tc.message || c.Fix != tc.fix {
 					t.Errorf("GODEBUG=%q %s: %+v; want %s %q, fix %q", tc.godebug, mode, c, want, tc.message, tc.fix)
 				}
 			}
 		})
 	}
-}
-
-// keyExchangeCheck is the report's one TLS key exchange result.
-func keyExchangeCheck(t *testing.T, rep doctor.Report) doctor.Result {
-	t.Helper()
-	var found []doctor.Result
-	for _, c := range rep.Checks {
-		if c.Name == "TLS key exchange" {
-			found = append(found, c)
-		}
-	}
-	if len(found) != 1 {
-		t.Fatalf("TLS key exchange results %+v in %+v; want one", found, rep.Checks)
-	}
-	return found[0]
 }
