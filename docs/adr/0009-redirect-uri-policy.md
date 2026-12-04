@@ -104,8 +104,9 @@ A redirect URI's host and port follow the URL settings' host rule (ADR-0032 §3)
 - **The port**, if any, is a number from 1 to 65535, with no sign and no leading zero. This holds
   for a loopback redirect too: rule 2's "any port" means any TCP port. A ":" with no port after it
   is refused, as it is in every URL setting.
-- **The whole URI** holds no white space, control character or invisible formatting character,
-  in its path as in its host.
+- **The whole URI** holds no white space, control character or invisible character (a format
+  character or another default-ignorable code point, which shows as nothing, #743), in its path as
+  in its host.
 - **The loopback set of rule 2 is unchanged** (ADR-0032 §5): the exact literals `127.0.0.1`,
   `[::1]` and `localhost`, over `http`.
 - **An empty label and a label's edge hyphen stay accepted.** They are the host lists' own rule

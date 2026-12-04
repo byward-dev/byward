@@ -26,3 +26,21 @@ func TestTreeIsTheNonTestGoFilesOutsideSkippedDirs(t *testing.T) {
 		t.Errorf("Tree = %q, want %q", got, want)
 	}
 }
+
+// Package lists one directory's non-test .go files, joined to it, and none of its subdirectories'.
+func TestPackageIsOneDirectorysNonTestGoFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"a.go", "b.go", "a_test.go", "notes.md", "p/c.go"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("package p\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{filepath.Join(root, "a.go"), filepath.Join(root, "b.go")}
+	if got := Package(t, root); !slices.Equal(got, want) {
+		t.Errorf("Package = %q, want %q", got, want)
+	}
+}

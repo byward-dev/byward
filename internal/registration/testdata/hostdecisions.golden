@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## CIMD client ID: 341 pass, 10334 refused, of 10675
+## CIMD client ID: 341 pass, 10352 refused, of 10693
 by family:
   name                     pass    54  refused   972
   name edge                pass    99  refused  2409
@@ -18,6 +18,7 @@ by family:
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
   url shape                pass     2  refused    16
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass   138  refused  1628
   [h]                      pass    35  refused  1732
@@ -43,6 +44,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass   108  refused   451
   :                        pass   108  refused   453
@@ -63,10 +67,10 @@ by port:
   :80:80                   pass     0  refused   561
   :80:443                  pass     0  refused   561
   :80]                     pass    15  refused   546
-  -                        pass     2  refused    16
+  -                        pass     2  refused    34
 refused because:
    6464  client ID metadata document URL: not an absolute URL
-   2830  client ID metadata document URL: must be printable ASCII
+   2848  client ID metadata document URL: must be printable ASCII
     864  client ID metadata document URL: only port 443 is fetched
     111  client ID metadata document URL: must not have a query
      25  client ID metadata document URL: must not contain user information
@@ -75,7 +79,7 @@ refused because:
       6  not an https URL
       2  client ID metadata document URL: must not have a fragment
 
-## CIMD allowed host: 23 pass, 10652 refused, of 10675
+## CIMD allowed host: 23 pass, 10670 refused, of 10693
 by family:
   name                     pass     9  refused  1017
   name edge                pass     9  refused  2499
@@ -90,6 +94,7 @@ by family:
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
   url shape                pass     2  refused    16
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass    21  refused  1745
   [h]                      pass     0  refused  1767
@@ -115,6 +120,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass     7  refused   552
   :                        pass     7  refused   554
@@ -135,10 +143,10 @@ by port:
   :80:80                   pass     0  refused   561
   :80:443                  pass     0  refused   561
   :80]                     pass     0  refused   561
-  -                        pass     2  refused    16
+  -                        pass     2  refused    34
 refused because:
    6464  client ID metadata document URL: not an absolute URL
-   2830  client ID metadata document URL: must be printable ASCII
+   2848  client ID metadata document URL: must be printable ASCII
     864  client ID metadata document URL: only port 443 is fetched
     318  the CIMD host is not allowed
     111  client ID metadata document URL: must not have a query
@@ -148,7 +156,7 @@ refused because:
       6  not an https URL
       2  client ID metadata document URL: must not have a fragment
 
-## CIMD trusted host: 12 pass, 10663 refused, of 10675
+## CIMD trusted host: 12 pass, 10681 refused, of 10693
 by family:
   name                     pass     3  refused  1023
   name edge                pass     6  refused  2502
@@ -163,6 +171,7 @@ by family:
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
   url shape                pass     0  refused    18
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass    12  refused  1754
   [h]                      pass     0  refused  1767
@@ -188,6 +197,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass     4  refused   555
   :                        pass     4  refused   557
@@ -208,12 +220,12 @@ by port:
   :80:80                   pass     0  refused   561
   :80:443                  pass     0  refused   561
   :80]                     pass     0  refused   561
-  -                        pass     0  refused    18
+  -                        pass     0  refused    36
 refused because:
-  10652  no client
+  10670  no client
      11  trust domain
 
-## denylist entry: 677 pass, 20655 refused, of 21332
+## denylist entry: 677 pass, 20673 refused, of 21350
 by family:
   name                     pass    84  refused  1968
   name edge                pass   189  refused  4827
@@ -228,6 +240,7 @@ by family:
   not UTF-8                pass    24  refused   888
   unicode fold             pass    18  refused   894
   url shape                pass     2  refused    16
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass   194  refused  3338
   [h]                      pass    91  refused  3443
@@ -253,6 +266,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass   444  refused   674
   :                        pass   108  refused  1014
@@ -273,11 +289,11 @@ by port:
   :80:80                   pass     0  refused  1122
   :80:443                  pass     0  refused  1122
   :80]                     pass    15  refused  1107
-  -                        pass     2  refused    16
+  -                        pass     2  refused    34
 refused because:
   10327  it is neither a CIMD client ID (https URL) nor a host name
    6464  it is not a client ID metadata document URL: not an absolute URL
-   2830  it is not a client ID metadata document URL: must be printable ASCII
+   2848  it is not a client ID metadata document URL: must be printable ASCII
     864  it is not a client ID metadata document URL: only port 443 is fetched
     111  it is not a client ID metadata document URL: must not have a query
      25  it is not a client ID metadata document URL: must not contain user information
@@ -285,7 +301,7 @@ refused because:
      10  it is not a client ID metadata document URL: must have a host before its port
       2  it is not a client ID metadata document URL: must not have a fragment
 
-## denylist client ID: 10442 pass, 233 refused, of 10675
+## denylist client ID: 10460 pass, 233 refused, of 10693
 by family:
   name                     pass  1004  refused    22
   name edge                pass  2475  refused    33
@@ -300,6 +316,7 @@ by family:
   not UTF-8                pass   456  refused     0
   unicode fold             pass   445  refused    11
   url shape                pass    16  refused     2
+  default-ignorable        pass    18  refused     0
 by wrap:
   bare                     pass  1579  refused   187
   [h]                      pass  1723  refused    44
@@ -325,6 +342,9 @@ by wrap:
   escaped bracket          pass     1  refused     0
   white space              pass     1  refused     0
   backslash                pass     1  refused     0
+  in a path                pass     6  refused     0
+  in a query               pass     6  refused     0
+  in a fragment            pass     6  refused     0
 by port:
   none                     pass   538  refused    21
   :                        pass   540  refused    21
@@ -345,11 +365,11 @@ by port:
   :80:80                   pass   561  refused     0
   :80:443                  pass   561  refused     0
   :80]                     pass   561  refused     0
-  -                        pass    16  refused     2
+  -                        pass    34  refused     2
 refused because:
     233  denied
 
-## denylist redirect: 21292 pass, 40 refused, of 21332
+## denylist redirect: 21310 pass, 40 refused, of 21350
 by family:
   name                     pass  2034  refused    18
   name edge                pass  5004  refused    12
@@ -364,6 +384,7 @@ by family:
   not UTF-8                pass   912  refused     0
   unicode fold             pass   912  refused     0
   url shape                pass    14  refused     4
+  default-ignorable        pass    18  refused     0
 by wrap:
   bare                     pass  3496  refused    36
   [h]                      pass  3534  refused     0
@@ -389,6 +410,9 @@ by wrap:
   escaped bracket          pass     1  refused     0
   white space              pass     1  refused     0
   backslash                pass     1  refused     0
+  in a path                pass     6  refused     0
+  in a query               pass     6  refused     0
+  in a fragment            pass     6  refused     0
 by port:
   none                     pass  1112  refused     6
   :                        pass  1122  refused     0
@@ -409,11 +433,11 @@ by port:
   :80:80                   pass  1122  refused     0
   :80:443                  pass  1122  refused     0
   :80]                     pass  1122  refused     0
-  -                        pass    14  refused     4
+  -                        pass    32  refused     4
 refused because:
      40  denied
 
-## redirect URI: 391 pass, 20941 refused, of 21332
+## redirect URI: 391 pass, 20959 refused, of 21350
 by family:
   name                     pass    60  refused  1992
   name edge                pass   122  refused  4894
@@ -428,6 +452,7 @@ by family:
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
   url shape                pass     4  refused    14
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass   295  refused  3237
   [h]                      pass    66  refused  3468
@@ -453,6 +478,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass    59  refused  1059
   :                        pass     2  refused  1120
@@ -473,17 +501,17 @@ by port:
   :80:80                   pass     2  refused  1120
   :80:443                  pass     2  refused  1120
   :80]                     pass     9  refused  1113
-  -                        pass     4  refused    14
+  -                        pass     4  refused    32
 refused because:
-  17744  malformed
+  17756  malformed
    1562  scheme
     650  port
     480  host
     456  wildcard
      47  userinfo
-      2  fragment
+      8  fragment
 
-## loopback redirect: 6 pass, 21326 refused, of 21332
+## loopback redirect: 6 pass, 21344 refused, of 21350
 by family:
   name                     pass     0  refused  2052
   name edge                pass     0  refused  5016
@@ -498,6 +526,7 @@ by family:
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
   url shape                pass     0  refused    18
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass     6  refused  3526
   [h]                      pass     0  refused  3534
@@ -523,6 +552,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass     1  refused  1117
   :                        pass     0  refused  1122
@@ -543,18 +575,18 @@ by port:
   :80:80                   pass     0  refused  1122
   :80:443                  pass     0  refused  1122
   :80]                     pass     0  refused  1122
-  -                        pass     0  refused    18
+  -                        pass     0  refused    36
 refused because:
-  17744  malformed
+  17756  malformed
    1562  scheme
     650  port
     480  host
     456  wildcard
     385  not_registered
      47  userinfo
-      2  fragment
+      8  fragment
 
-## consent redirect key: 15 pass, 21317 refused, of 21332
+## consent redirect key: 15 pass, 21335 refused, of 21350
 by family:
   name                     pass     5  refused  2047
   name edge                pass     0  refused  5016
@@ -569,6 +601,7 @@ by family:
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
   url shape                pass     0  refused    18
+  default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass    10  refused  3522
   [h]                      pass     5  refused  3529
@@ -594,6 +627,9 @@ by wrap:
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
+  in a path                pass     0  refused     6
+  in a query               pass     0  refused     6
+  in a fragment            pass     0  refused     6
 by port:
   none                     pass     0  refused  1118
   :                        pass     0  refused  1122
@@ -614,6 +650,6 @@ by port:
   :80:80                   pass     0  refused  1122
   :80:443                  pass     0  refused  1122
   :80]                     pass     0  refused  1122
-  -                        pass     0  refused    18
+  -                        pass     0  refused    36
 refused because:
-  21317  compared as written
+  21335  compared as written
