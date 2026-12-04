@@ -45,6 +45,12 @@ type asserting struct {
 
 func newAsserting(t *testing.T, extra ...string) asserting {
 	t.Helper()
+	return newAssertingLogged(t, "text", extra...)
+}
+
+// newAssertingLogged is newAsserting with the proxy's logs in format, json or text.
+func newAssertingLogged(t *testing.T, format string, extra ...string) asserting {
+	t.Helper()
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
 	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+up.URL+"/mcp", "BYWARD_INTERNAL_LISTEN=127.0.0.1:0")
@@ -53,7 +59,7 @@ func newAsserting(t *testing.T, extra ...string) asserting {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	s, err := New(context.Background(), cfg, logging.New(&logs, "text")) // the proxy's logger, with its key allowlist
+	s, err := New(context.Background(), cfg, logging.New(&logs, format)) // the proxy's logger, with its key allowlist
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,20 +71,7 @@ func newAsserting(t *testing.T, extra ...string) asserting {
 // call sends an MCP request with a proxy token for c and returns the request the upstream got.
 func (a asserting) call(t *testing.T, c token.Claims, header http.Header) fakeupstream.Request {
 	t.Helper()
-	now := time.Now()
-	c.IssuedAt, c.ExpiresAt = now, now.Add(time.Hour)
-	tok, err := a.sealer.Seal(token.Access, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	r.Header = mcpHeader("")
-	for k, v := range header {
-		r.Header[k] = v
-	}
-	r.Header.Set("Authorization", "Bearer "+tok)
-	rec := httptest.NewRecorder()
-	a.public.ServeHTTP(rec, r)
+	rec := a.send(t, context.Background(), c, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, header)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("MCP request: %d %s", rec.Code, rec.Body)
 	}

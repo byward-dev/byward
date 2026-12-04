@@ -66,7 +66,8 @@ func write(dir string) error {
 		if err != nil {
 			return "", err
 		}
-		return m.Mint(id)
+		tok, _, err := m.Mint(id)
+		return tok, err
 	}
 	f := fixture{Issuer: issuer, Audience: audience, Subject: subject, ClientID: clientID}
 	now := time.Now()

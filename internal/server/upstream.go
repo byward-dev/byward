@@ -282,16 +282,17 @@ func assertingUpstream(cfg *config.Config, log *slog.Logger, m *assertion.Minter
 func withAssertion(m *assertion.Minter, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := resource.IdentityFrom(r.Context())
-		var tok string
+		var tok, jti string
 		var err error
 		if ok {
-			tok, err = m.Mint(id)
+			tok, jti, err = m.Mint(id)
 		}
 		if !ok || err != nil {
 			log.ErrorContext(r.Context(), "the identity assertion could not be minted; request refused", "error", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		recordMinted(r.Context(), jti)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), assertionKey{}, tok)))
 	})
 }

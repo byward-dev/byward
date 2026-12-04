@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -329,11 +328,8 @@ func TestRevokeUserRevokesAKeyUnderAnySubjectClaimAndAuditsACredentialShapedOneR
 				t.Fatal("the user's grant is still there")
 			}
 			var record map[string]any
-			for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-				var r map[string]any
-				if json.Unmarshal([]byte(line), &r) == nil && r["event"] == "grant_revoked" {
-					record = r
-				}
+			if records := auditRecords(t, logs.String(), "grant_revoked"); len(records) > 0 {
+				record = records[len(records)-1]
 			}
 			want := tc.key
 			if tc.redacted {

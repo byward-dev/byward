@@ -36,6 +36,11 @@ or the IdP's `error_description`.
 | `reason` | A fixed reason; for `token_rejected` the OAuth error code |
 | `epoch` | The store epoch; `store_restored` only |
 | `open_streams` | How many open streams the stopped process had; `process_evicted` only, omitted when none |
+| `principal_type` | `user`, or `client` for an app-only caller ([app-only callers](../how-to/app-tokens.md)); `mcp_request_handled` only |
+| `mcp_method` | The request's `Mcp-Method` header, as the client sent it; `mcp_request_handled` only, absent when the client sent none (a legacy client, a GET stream) |
+| `mcp_name` | The request's `Mcp-Name` header, decoded from its Base64 form (`=?base64?…?=`): the tool's name for `tools/call`, the prompt's for `prompts/get`, and for `resources/read` the resource's URI without user information, query, fragment or path parameters, as the logs show a URL (left out when it is no URL with a scheme). Absent for any other method and for a value that does not decode. Redacted when it looks like a secret, and escaped like every logged value; `mcp_request_handled` only |
+| `assertion_id` | The `jti` of the [identity assertion](identity-assertion.md) sent to an HTTP upstream with the request, never the assertion: an upstream that logs the `jti` can find its own record of the request. Absent for a stdio upstream, without authentication, and when no assertion was sent; `mcp_request_handled` only |
+| `status`, `duration_ms`, `error_type` | The status the proxy sent, how long the request took, and why a response was cut off after its headers, as on the [request line](#logs); `mcp_request_handled` only |
 | `suppressed` | How many records of the same event and outcome from the same source (the `remote_ip`, or its IPv6 /64) were dropped by the rate limit since the previous one |
 
 Events from requests whose sender is not authenticated (marked *limited* below) are rate-limited per source address
@@ -56,7 +61,10 @@ Metrics count every event, logged or not.
 For SIEMs that use [OCSF](https://schema.ocsf.io) 1.9.0. Fields map as follows: `time` → `time`; `request_id` →
 `metadata.correlation_uid`; `user_key` → `user.uid`; `client_id` → `actor.app_uid`; `idp` → `actor.idp.name`;
 `remote_ip` → `src_endpoint.ip`; `grant_id` → `session.uid`; `reason` → `status_detail`; `outcome` → `status_id`
-(1 Success, 2 Failure); `epoch` (the store epoch, `store_restored` only) → `unmapped.epoch`; `open_streams` (`process_evicted` only) → `unmapped.open_streams`. Rows marked *approximate* have no exact OCSF counterpart.
+(1 Success, 2 Failure); `epoch` (the store epoch, `store_restored` only) → `unmapped.epoch`; `open_streams` (`process_evicted` only) → `unmapped.open_streams`; for
+`mcp_request_handled`, `mcp_method` → `api.operation`, `mcp_name` → `resources[].name`, `assertion_id` →
+`api.request.uid`, `status` → `api.response.code`, and `principal_type`, `duration_ms` and `error_type` →
+`unmapped` (OCSF's `duration` is for aggregate events only). Rows marked *approximate* have no exact OCSF counterpart.
 
 | Event | When | Outcomes | Limited | OCSF class / activity |
 |---|---|---|---|---|
@@ -82,6 +90,7 @@ For SIEMs that use [OCSF](https://schema.ocsf.io) 1.9.0. Fields map as follows: 
 | `app_token_accepted` | an app-only caller's Entra token was first used at the MCP endpoint ([app-only callers](../how-to/app-tokens.md)): once per token (its `uti`), with the service principal as `user_key` (`tid:oid`) and its application ID as `client_id`; while 10,000 tokens are tracked, each request with an untracked token is recorded | success | no | 3002 Authentication / 1 Logon (*approximate*) |
 | `app_token_rejected` | an MCP request carried an app-only token that was refused (`reason` = `expired`, `invalid`, `delegated` (a user's token), `keys_unavailable` (the tenant's keys could not be fetched), `revoked` (`revoke-user`), `deny_list_stale`, or `denied_role`, `denied_client`, `denied_tenant` (the app gate, answered with 403)); `user_key` and `client_id` only once the token passed every check of its own (the `denied_*`, `revoked` and `deny_list_stale` reasons) | failure | yes | 3002 Authentication / 1 Logon (*approximate*) |
 | `downstream_token_refused` | The IdP refused the exchange (Entra's On-Behalf-Of, or an OIDC IdP's token exchange, ADR-0033) for a signed-in user's MCP request, or for a stdio process's ask on its token socket, which has no request and so no `request_id` or `remote_ip` (`reason` `consent_required`, `interaction_required`, `unavailable` or `failed`; a refused client credential is `failed`, for Entra since v0.6.0); the client gets an answer it can show, never a 401 or 403, and with `consent_required` the error log carries `admin_consent_url` for Entra (ADR-0017 §5) | failure | no | 3003 Authorize Session / 99 Other (*approximate*) |
+| `mcp_request_handled` | the proxy answered an MCP request that authentication admitted, whatever the answer: relayed, refused by the upstream, timed out, refused by the proxy (a body too large, too many requests at once), or cut off (`status` 499, or `error_type`). One record per request, written when it ends, for the methods `BYWARD_AUDIT_MCP_METHODS` lists (`all` by default; `none` turns it off): who sent it (`user_key`, `client_id`, `principal_type`, `grant_id`, `idp`; none without authentication), what its headers say it asks (`mcp_method`, `mcp_name`), `assertion_id`, `status` and `duration_ms`. The request's body is never read for it, so neither a tool's arguments nor its result is in it, and a JSON-RPC error inside a 200 is a success. `mcp_method` and `mcp_name` are what the client claims: the proxy does not compare them with the body for an HTTP upstream (ADR-0004 §3), which may refuse a mismatch itself, while the stdio bridge refuses a modern-era request whose headers do not match its body. A request refused by authentication is recorded as `access_token_rejected` or `app_token_rejected` instead, never twice | success, failure (`status` 400 or more, but for a request its client left, 499, or the proxy's shutdown ended, 503: as on the [request line](#logs), neither is a failure) | no | 6003 API Activity / 99 Other |
 
 Not emitted: a key rotation as such. Keys are read at startup, and each one loaded is a `key_loaded` record.
 
@@ -234,7 +243,7 @@ line, and each refused token-socket ask's line, also carries `alert`. A log-base
 IdP's callback query never counts: a browser can forge it, so only the token endpoint's answer can say the proxy's
 credential was refused.
 
-Personal data in logs: `user_key` and `remote_ip`. Email and name are never logged.
+Personal data in logs: `user_key` and `remote_ip`, and `mcp_name` can be: a resource URI's path may name a person. Email and name are never logged.
 
 A stdio upstream process logs `upstream process started` when it starts, `stopping upstream process` with a `reason`
 when byward stops it, and `upstream process exited` with `exit_code` (and `signal`, if a signal ended it) once it is

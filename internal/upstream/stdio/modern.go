@@ -4,19 +4,17 @@ package stdio
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -58,7 +56,8 @@ const (
 	codeHeaderMismatch = -32020
 )
 
-// nameSource is the body field Mcp-Name mirrors, for the methods that require it.
+// nameSource is the body field Mcp-Name mirrors, for the methods that require it. audit.MCPName shows
+// Mcp-Name for the same methods: keep both in step.
 var nameSource = map[string]jsonPath{"tools/call": pathName, "prompts/get": pathName, "resources/read": pathURI}
 
 // probeRequest is the proxy's server/discover: does the upstream speak the modern era?
@@ -153,7 +152,7 @@ func checkHeaders(h http.Header, method, version string, msg []byte) error {
 		}
 		if w.base64 { // Mcp-Name, and Mcp-Param-* should they come, only
 			var err error
-			if got, err = headerValue(got); err != nil {
+			if got, err = mcpheader.Decode(got); err != nil {
 				return fmt.Errorf("header %s: %w", w.name, err)
 			}
 		}
@@ -173,24 +172,6 @@ func plainHeaderValue(v string) bool {
 		}
 	}
 	return true
-}
-
-// headerValue decodes the Base64 sentinel form =?base64?…?= that clients use for values that are
-// not plain ASCII; any other value is taken as it is.
-func headerValue(v string) (string, error) {
-	inner, ok := strings.CutPrefix(v, "=?base64?")
-	if !ok {
-		return v, nil
-	}
-	inner, ok = strings.CutSuffix(inner, "?=")
-	if !ok {
-		return "", errors.New("malformed Base64 sentinel")
-	}
-	b, err := base64.StdEncoding.DecodeString(inner)
-	if err != nil {
-		return "", errors.New("malformed Base64 sentinel")
-	}
-	return string(b), nil
 }
 
 // capability is what the proxy has learned about the upstream's era.

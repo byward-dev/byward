@@ -221,7 +221,9 @@ plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops
       `schema_version=1` ([observability](../reference/observability.md#audit-stream)). There is no
       file sink.
 - [ ] Treat `user_key` (`tid:oid` for Entra) and `remote_ip` as personal data (GDPR Recital 26) and
-      set retention accordingly. Email and name are never logged.
+      set retention accordingly. Email and name are never logged. Every MCP request is recorded as
+      `mcp_request_handled`, with its user; its `mcp_name` can name a person in a resource URI.
+      `BYWARD_AUDIT_MCP_METHODS` narrows it to the methods you need, such as `tools/call`.
 - [ ] No token, secret, authorization code or PKCE verifier is logged.
       - Attribute keys are allowlisted.
       - Bearer- and JWT-shaped values are redacted, and so is every kind of secret config refuses in a

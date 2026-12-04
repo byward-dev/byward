@@ -113,13 +113,22 @@ func TestObserveRecordsTheStatusSentAndWhyAResponseWasCutOff(t *testing.T) {
 	}
 }
 
-// Any other panic is not Observe's: it goes on as it was, unrecorded, to the recoverer below the
-// wrappers or the server. A handler that ends with runtime.Goexit (a test's t.FailNow) neither
-// records nor panics.
-func TestObserveLeavesOtherPanicsAndGoexitAlone(t *testing.T) {
-	rec, p := observe(httptest.NewRequest(http.MethodGet, "/", nil), func(http.ResponseWriter, *http.Request) { panic("boom") })
-	if p != "boom" || rec.called != 0 {
-		t.Errorf("panic %v, recorded %d times; want the panic %q, unrecorded", p, rec.called, "boom")
+// Any other panic, a bug's, is recorded once with the status the server's recoverer answers it with
+// (500, or the status already sent), uncut, and goes on as it was: a wrapper inside the recoverer,
+// the audit stream's, still records its request (#773). A handler that ends with runtime.Goexit (a
+// test's t.FailNow) neither records nor panics.
+func TestObserveRecordsOtherPanicsAsTheRecovererAnswersThemAndLeavesGoexitAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		h      http.HandlerFunc
+		status int
+	}{
+		"before the headers": {func(http.ResponseWriter, *http.Request) { panic("boom") }, http.StatusInternalServerError},
+		"after the headers":  {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted); panic("boom") }, http.StatusAccepted},
+	} {
+		rec, p := observe(httptest.NewRequest(http.MethodGet, "/", nil), tc.h)
+		if p != "boom" || rec.called != 1 || rec.status != tc.status || rec.cut != "" {
+			t.Errorf("%s: panic %v, recorded %d times with %d %q; want the panic %q, recorded once with %d", name, p, rec.called, rec.status, rec.cut, "boom", tc.status)
+		}
 	}
 	done := make(chan recorded)
 	go func() {

@@ -83,7 +83,7 @@ func TestGoSDKBearerMiddlewareAcceptsTheAssertion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := m.Mint(id)
+		raw, _, err := m.Mint(id)
 		if err != nil {
 			t.Fatal(err)
 		}

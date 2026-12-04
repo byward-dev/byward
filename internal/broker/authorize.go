@@ -241,7 +241,7 @@ func (b *Broker) startLogin(w http.ResponseWriter, r *http.Request, l login, now
 	start := time.Now()
 	target, err := b.cfg.IdP.AuthCodeURL(ctx, idp.Login{State: l.IdPState, Nonce: l.Nonce, CodeVerifier: l.Verifier, Silent: l.Silent})
 	b.observeIdP(ctx, OpAuthorize, start, err)
-	if err != nil && (shutdown.ShuttingDown(ctx) || shutdown.ClientWentAway(ctx)) { // as refreshIdP's ended
+	if err != nil && shutdown.Ended(ctx) { // as refreshIdP's ended
 		// Discovery, before it is cached, ran under a request that ended: requestEnded's rule (refresh.go).
 		if idp.ClassOf(err) != idp.Unavailable { // err is not nil here
 			b.noteIdPFailure(r, l.ClientID, err)

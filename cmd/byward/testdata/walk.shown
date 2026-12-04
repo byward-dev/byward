@@ -59,3 +59,11 @@ a stdio upstream's stderr line, as stdio logs it | password cut across JSON afte
 a stdio upstream's stderr line, as stdio logs it | password cut across JSON, text before the scheme | shown
 a stdio upstream's stderr line, as stdio logs it | password cut across JSON, a percent-encoded @ | shown
 a stdio upstream's stderr line, as stdio logs it | password cut across JSON, a password trimmed away | shown
+an MCP request's tool name, as the audit stream shows it | DSN with JSON-escaped slashes, outside JSON | shown
+an MCP request's tool name, as the audit stream shows it | JSON line naming an origin, then an email | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON before the : | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON at the : | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON after an all-digit part | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON, text before the scheme | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON, a percent-encoded @ | shown
+an MCP request's tool name, as the audit stream shows it | password cut across JSON, a password trimmed away | shown

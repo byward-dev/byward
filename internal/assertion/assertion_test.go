@@ -234,7 +234,7 @@ func TestAnAssertionVerifiesWithThePublishedJWKS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := m.Mint(resource.Identity{Subject: "tid:oid", ClientID: "claude-code", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"}})
+	raw, jti, err := m.Mint(resource.Identity{Subject: "tid:oid", ClientID: "claude-code", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,12 +245,15 @@ func TestAnAssertionVerifiesWithThePublishedJWKS(t *testing.T) {
 	if c["aud"] != audience || c["iss"] != issuer || c["exp"].(float64)-c["iat"].(float64) != Lifetime.Seconds() {
 		t.Fatalf("claims %v", c)
 	}
+	if c["jti"] != jti || len(jti) != 22 { // 16 random bytes, base64url without padding
+		t.Fatalf("Mint returned jti %q; the assertion carries %v", jti, c["jti"])
+	}
 	for _, absent := range []string{"groups", "email", "name"} {
 		if _, ok := c[absent]; ok {
 			t.Errorf("claim %s is set though the identity has none", absent)
 		}
 	}
-	other, _ := m.Mint(resource.Identity{Subject: "tid:oid", ClientID: "claude-code", PrincipalType: resource.PrincipalUser})
+	other, _, _ := m.Mint(resource.Identity{Subject: "tid:oid", ClientID: "claude-code", PrincipalType: resource.PrincipalUser})
 	if _, c2 := verify(t, k, other); c2["jti"] == c["jti"] {
 		t.Fatal("two assertions share a jti")
 	}
@@ -276,7 +279,7 @@ func TestMintRefusesAnIdentityWithoutSubjectClientOrPrincipalType(t *testing.T) 
 		"an unknown principal type": {resource.Identity{Subject: "s", ClientID: "c", PrincipalType: "admin"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := m.Mint(tc.id); (err == nil) != tc.ok {
+			if _, _, err := m.Mint(tc.id); (err == nil) != tc.ok {
 				t.Fatalf("Mint(%+v) = %v, want ok %v", tc.id, err, tc.ok)
 			}
 		})
@@ -291,7 +294,7 @@ func TestMintRefusesAnIdentityWithoutSubjectClientOrPrincipalType(t *testing.T) 
 func TestAnAssertionCarriesExactlyTheDocumentedHeaderAndClaims(t *testing.T) {
 	k, _ := keys(t)
 	m, _ := NewMinter(k, issuer, audience, func() time.Time { return t0 })
-	raw, err := m.Mint(resource.Identity{Subject: "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111",
+	raw, _, err := m.Mint(resource.Identity{Subject: "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111",
 		ClientID: "https://claude.ai/oauth/claude-code-client-metadata", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"},
 		Groups: []string{"22222222-2222-2222-2222-222222222222"}, Email: "alex@contoso.example", EmailVerified: true, Name: "Alex"})
 	if err != nil {
@@ -328,7 +331,7 @@ func TestAnAssertionSaysWhetherItsEmailIsVerified(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.id.Subject, tc.id.ClientID, tc.id.PrincipalType = "user", "app", resource.PrincipalUser
-			raw, err := m.Mint(tc.id)
+			raw, _, err := m.Mint(tc.id)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -365,7 +368,7 @@ func BenchmarkMint(b *testing.B) {
 	id := resource.Identity{Subject: "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111",
 		ClientID: "https://claude.ai/oauth/claude-code-client-metadata", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"}}
 	for b.Loop() {
-		if _, err := m.Mint(id); err != nil {
+		if _, _, err := m.Mint(id); err != nil {
 			b.Fatal(err)
 		}
 	}
