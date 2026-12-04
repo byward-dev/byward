@@ -1,6 +1,6 @@
 # ADR-0032: One host rule
 
-- Status: Accepted; amended 2026-11-21 (#521), 2026-11-26 (#524), 2026-11-26 (#644), 2026-11-26 (#656)
+- Status: Accepted; amended 2026-11-21 (#521), 2026-11-26 (#524), 2026-11-26 (#644), 2026-11-26 (#656), 2026-12-04 (#743)
 - Date: 2026-11-19
 - Issue: #520 (tracker #486); amends ADR-0018 §1–2, ADR-0020 §4 and ADR-0008 §4, §8–9
 
@@ -106,7 +106,10 @@ model: one normalization at load, applied to both sides.
   `xn--` name, dotted-decimal IPv4, shortest bracketed IPv6), its address, and its port, empty when
   absent or the scheme's default.
 - **It parses only.** It knows nothing about settings and imports nothing from byward (layout rule
-  3). Its errors are fixed reasons that never quote their input (ADR-0031 §1). A refusal may show the
+  3). _Amended 2026-12-04 (#743):_ nothing from byward but leaf packages, which themselves import
+  nothing from byward, so its import graph stays small enough to audit and fuzz. The one leaf is
+  `internal/invisible`, the default-ignorable rune set the URL rule shares with logging and the
+  consent page. `TestHostImportsNothingFromBywardButLeafPackages` keeps this true. Its errors are fixed reasons that never quote their input (ADR-0031 §1). A refusal may show the
   *parsed* address, as in "browsers read it as 127.0.0.1" (#480).
 - **One `Loopback`:** `localhost` after case folding, `127.0.0.0/8` and `::1`. It replaces
   `config.isLoopback` and `oidc.loopback`. `registration.loopbackHosts` stays, as §5 says.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/invisible"
 )
 
 // URLReason says why raw is not an absolute http(s) URL as byward follows one, or "" when it is
@@ -16,7 +16,7 @@ import (
 // redirect URI (registration's parseRedirect, #707) take it. The
 // reason is fixed text completing "it …", never url.Parse's error, which quotes the value. White
 // space, control characters and invisible ones (format characters and the other default-ignorable
-// code points, logging.DefaultIgnorable, which a terminal shows as nothing: #743) are refused first: url.Parse accepts a space or a
+// code points, invisible.DefaultIgnorable, which a terminal shows as nothing: #743) are refused first: url.Parse accepts a space or a
 // non-ASCII control character in a path (#422), which no URL holds (RFC 3986 §2). Then: a scheme,
 // http or https, with "//" and a host; no IPv6 zone (URLZoneReason); no user name or password; a port,
 // if any, as IsPortNumber takes it.
@@ -27,7 +27,7 @@ func URLReason(raw string) (*url.URL, string) {
 		return u, "has white space, which a URL cannot hold; write a space in a path as %20"
 	case strings.ContainsFunc(raw, unicode.IsControl):
 		return u, "has a control character, which a URL cannot hold"
-	case strings.ContainsFunc(raw, func(r rune) bool { return unicode.Is(unicode.Cf, r) || logging.DefaultIgnorable(r) }):
+	case strings.ContainsFunc(raw, func(r rune) bool { return unicode.Is(unicode.Cf, r) || invisible.DefaultIgnorable(r) }):
 		return u, "has an invisible character, such as a zero-width space, which a URL cannot hold"
 	case err != nil:
 		return u, urlParseReason(err)

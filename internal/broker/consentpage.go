@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/byward-dev/byward/internal/host"
+	"github.com/byward-dev/byward/internal/invisible"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/registration"
 	"golang.org/x/net/publicsuffix"
@@ -88,7 +89,7 @@ func (b *Broker) scopeText() string {
 // blank client.
 func displayName(name, fallback string) string {
 	clean := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || logging.DefaultIgnorable(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || invisible.DefaultIgnorable(r) {
 			return -1
 		}
 		return r

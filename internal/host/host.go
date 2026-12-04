@@ -1,7 +1,8 @@
 // Package host is the one parser of a host as byward reads one in a setting or a request header
 // (ADR-0032): the WHATWG URL host parser for a special scheme, and loopback. It parses only: it
-// knows nothing about settings, imports nothing from byward, and its errors are fixed reasons that
-// never quote their input (ADR-0031 §1).
+// knows nothing about settings, imports nothing from byward but leaf packages that import nothing
+// from byward (internal/invisible, ADR-0032 §1 as amended for #743), and its errors are fixed reasons
+// that never quote their input (ADR-0031 §1).
 package host
 
 import (
