@@ -103,9 +103,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 // mcpPost sends one JSON-RPC message and returns the response and its SSE data lines.
 func mcpPost(t *testing.T, srv *httptest.Server, token, session, body string, header ...string) (*http.Response, []string) {
 	t.Helper()
-	r, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(body))
-	r.Host = "mcp.example.com"
-	r.Header = mcpHeader(token)
+	r := mcpRequest(context.Background(), srv, token, body)
 	if session != "" {
 		r.Header.Set(mcpsession.Header, session)
 	}

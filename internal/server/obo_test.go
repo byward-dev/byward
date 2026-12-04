@@ -815,8 +815,7 @@ func TestWithOBOInAuthorizationTheUpstreamGetsTheDownstreamTokenOrNothing(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			r.Header.Set("Authorization", "Bearer the-clients-proxy-token")
-			r.Header.Set("Content-Type", "application/json")
+			r.Header = mcpHeader("the-clients-proxy-token")
 			res, err := http.DefaultClient.Do(r)
 			if err != nil {
 				t.Fatal(err)
