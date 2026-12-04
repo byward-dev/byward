@@ -3,6 +3,8 @@
 package rerun
 
 import (
+	"bufio"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -28,18 +30,73 @@ func Child() bool { return os.Getenv(childVar) == strconv.Itoa(os.Getppid()) }
 // deadline, and a child that fails fails the test.
 func Run(t *testing.T, name string, env ...string) string {
 	t.Helper()
+	out, err := command(t, name, env).CombinedOutput()
+	if err != nil {
+		t.Fatalf("child: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// command is the child process that runs the test named name again, with env added.
+func command(t *testing.T, name string, env []string) *exec.Cmd {
 	args := []string{"-test.run=^" + name + "$", "-test.count=1"}
 	if d, ok := t.Deadline(); ok {
 		args = append(args, "-test.timeout="+time.Until(d).String())
 	}
 	cmd := exec.Command(os.Args[0], args...) //nolint:gosec // G204: this test binary, re-run as its own child
 	cmd.Env = append(append(os.Environ(), childVar+"="+strconv.Itoa(os.Getpid())), env...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("child: %v\n%s", err, out)
-	}
-	return string(out)
+	return cmd
 }
+
+// Started is a child that Start left running.
+type Started struct {
+	Pid   int
+	lines *bufio.Scanner
+	seen  []string
+}
+
+// Start is Run for a test that looks at its child while the child runs: it starts the test named
+// name again with env added, and returns at once. The child's stdin stays open until the test ends,
+// so a child that reads it to the end (Hold) lives until then; the test then waits for it to exit.
+func Start(t *testing.T, name string, env ...string) *Started {
+	t.Helper()
+	cmd := command(t, name, env)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = cmd.Stdout // a failing child's message joins its output, for Line to show
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = cmd.Wait()
+	})
+	return &Started{Pid: cmd.Process.Pid, lines: bufio.NewScanner(stdout)}
+}
+
+// Line reads the child's output up to the first line that starts with prefix and returns the rest
+// of that line. A child whose output ends first fails the test, showing what it printed.
+func (c *Started) Line(t *testing.T, prefix string) string {
+	t.Helper()
+	for c.lines.Scan() {
+		if v, ok := strings.CutPrefix(c.lines.Text(), prefix); ok {
+			return v
+		}
+		c.seen = append(c.seen, c.lines.Text())
+	}
+	t.Fatalf("child %d ended without a %q line:\n%s", c.Pid, prefix, strings.Join(c.seen, "\n"))
+	return ""
+}
+
+// Hold is the child's side of Start: it returns once its parent's test has ended.
+func Hold() { _, _ = io.Copy(io.Discard, os.Stdin) }
 
 // ProxyEnv is the environment for a child whose requests go through setting as the environment
 // proxy, whatever proxy variables this process has.

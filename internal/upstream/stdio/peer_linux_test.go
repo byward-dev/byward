@@ -3,12 +3,16 @@
 package stdio
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/byward-dev/byward/internal/testutil/rerun"
 )
 
 // SO_PEERPIDFD fails both on kernels without it and, on 6.5 and later, for a peer that has already
@@ -88,5 +92,41 @@ func TestAPinnedPeerIsTheSameProcessOnlyWhileItLives(t *testing.T) {
 	}
 	if !(peerCred{pid: 42, pidfd: -1}).stillSame() {
 		t.Fatal("an unpinned peer (a kernel before 6.5) has nothing to check, so it passes")
+	}
+}
+
+// askerRole marks the asker of TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy:
+// "asker-of-<test pid>", so a value from the shell never makes a test take the role. Not a BYWARD_ name.
+const askerRole = "DESCENDANT_TEST_ROLE"
+
+// byward is not dumpable (#786), and neither is a byward downstream-token asking the token socket,
+// which clears its own flag as byward does: the descendant check still reads the asker's parent and
+// its pidfd's fdinfo.
+func TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy(t *testing.T) {
+	if os.Getenv(askerRole) == "asker-of-"+strconv.Itoa(os.Getppid()) {
+		err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
+		d, _ := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0)
+		fmt.Printf("\nASKER dumpable=%d err=%v\n", d, err)
+		rerun.Hold()
+		return
+	}
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0) })
+	asker := rerun.Start(t, t.Name(), askerRole+"=asker-of-"+strconv.Itoa(os.Getpid()))
+	if got := asker.Line(t, "ASKER "); got != "dumpable=0 err=<nil>" {
+		t.Fatalf("asker: %s, want it not dumpable", got)
+	}
+	if err := descends(asker.Pid, os.Getpid(), parentOf); err != nil {
+		t.Fatalf("a non-dumpable child is not a descendant: %v", err)
+	}
+	pidfd, err := unix.PidfdOpen(asker.Pid, 0)
+	if err != nil {
+		t.Skipf("no pidfd_open: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Close(pidfd) })
+	if !(peerCred{pid: asker.Pid, pidfd: pidfd}).stillSame() {
+		t.Fatal("a live non-dumpable asker is not the same process")
 	}
 }

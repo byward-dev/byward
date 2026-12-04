@@ -9,8 +9,9 @@ import (
 )
 
 // NonDumpable makes byward's process non-dumpable (#786), so no other process of its uid, its stdio
-// upstream processes among them, can read its /proc/<pid>/environ or /proc/<pid>/mem, or list its
-// fds: each needs a ptrace check that a non-dumpable target fails. The flag is per process, so it
+// upstream processes among them, can read its /proc/<pid>/environ or /proc/<pid>/mem, or see what
+// its fds are: each needs a ptrace check that a non-dumpable target fails. Its /proc files then
+// belong to root, so only a root process can still list its fd numbers. The flag is per process, so it
 // covers every thread; a child's execve sets its own back, so upstream processes are unaffected.
 // byward's own /proc/self reads and its reads of its children's /proc/<pid>/stat still work. The
 // cost: no core dump, and no `cat /proc/<pid>/environ` or debugger attach by the operator either.
