@@ -62,6 +62,8 @@ Then, for every deployment:
   signed-in user, under their own access rules.
 - [MCP Toolbox for Databases behind byward](how-to/behind-byward/mcp-toolbox.md): each user sees
   only their own rows, through the tool's SQL or a Postgres row-level security policy.
+- [OpenSearch MCP behind byward](how-to/behind-byward/opensearch-mcp.md): OpenSearch enforces
+  each signed-in user's own roles on every tool call.
 
 ### Your MCP clients
 
