@@ -166,8 +166,7 @@ func TestWithPlainIdentityHeadersOffAClientsCopiesAreStillRemoved(t *testing.T) 
 				t.Fatal(err)
 			}
 			r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Accept", "application/json, text/event-stream")
+			r.Header = mcpHeader("")
 			for k, v := range forgedIdentityHeaders() {
 				r.Header[k] = v
 			}

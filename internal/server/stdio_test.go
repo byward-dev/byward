@@ -103,11 +103,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 // mcpPost sends one JSON-RPC message and returns the response and its SSE data lines.
 func mcpPost(t *testing.T, srv *httptest.Server, token, session, body string, header ...string) (*http.Response, []string) {
 	t.Helper()
-	r, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(body))
-	r.Host = "mcp.example.com"
-	r.Header.Set("Authorization", "Bearer "+token)
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
+	r := mcpRequest(context.Background(), srv, token, body)
 	if session != "" {
 		r.Header.Set(mcpsession.Header, session)
 	}
@@ -266,7 +262,7 @@ func TestStdioUpstreamWithoutAuthenticationRunsAsTheAnonymousUserAndStopsWithRun
 	post := func(session, body string) *http.Response {
 		r, _ := http.NewRequest(http.MethodPost, front.URL+"/mcp", strings.NewReader(body))
 		r.Host = "127.0.0.1:8080"
-		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header = mcpHeader("")
 		if session != "" {
 			r.Header.Set(mcpsession.Header, session)
 		}
@@ -408,8 +404,7 @@ func shutdownEndsAnOpenListen(t *testing.T, internalListen string) {
 		`"io.modelcontextprotocol/clientCapabilities":{}},"notifications":{"toolsListChanged":true}}}`
 	r, _ := http.NewRequest(http.MethodPost, "http://"+p.addr+"/mcp", strings.NewReader(body))
 	r.Host = "127.0.0.1:8080"
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header = mcpHeader("")
 	r.Header.Set("MCP-Protocol-Version", "2026-07-28")
 	r.Header.Set("Mcp-Method", "subscriptions/listen")
 	res, err := http.DefaultClient.Do(r)
@@ -478,8 +473,7 @@ func TestShutdownAnswersAStdioRequestStillWaitingForItsUpstreamThroughEveryMiddl
 	body := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
 	r, _ := http.NewRequest(http.MethodPost, "http://"+p.addr+"/mcp", strings.NewReader(body))
 	r.Host = "127.0.0.1:8080"
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header = mcpHeader("")
 	type answer struct {
 		res  *http.Response
 		body string

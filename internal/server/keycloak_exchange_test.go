@@ -154,9 +154,7 @@ func keycloakExchangeRealm(redirect string) map[string]any {
 func keycloakMCP(t *testing.T, public, access string) (int, string) {
 	t.Helper()
 	r, _ := http.NewRequest(http.MethodPost, public+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"}}`))
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
-	r.Header.Set("Authorization", "Bearer "+access)
+	r.Header = mcpHeader(access)
 	res, err := http.DefaultClient.Do(r)
 	if err != nil {
 		t.Fatal(err)

@@ -38,7 +38,7 @@ const walkCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name"
 // walkRequest is the MCP request each walk exchange sends to target, with header.
 func walkRequest(target string, header http.Header) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(walkCall))
-	r.Header = http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
+	r.Header = mcpHeader("")
 	for k, v := range header {
 		r.Header[k] = v
 	}

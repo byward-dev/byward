@@ -156,7 +156,7 @@ func (e *oboEnv) signIn(t *testing.T) map[string]any {
 // mcp sends an MCP request with the access token (and any extra headers) and returns the response.
 func (e *oboEnv) mcp(t *testing.T, access, body string, extra http.Header) (int, string) {
 	t.Helper()
-	h := http.Header{"Authorization": {"Bearer " + access}, "Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
+	h := mcpHeader(access)
 	for k, v := range extra {
 		h[k] = v
 	}
@@ -815,8 +815,7 @@ func TestWithOBOInAuthorizationTheUpstreamGetsTheDownstreamTokenOrNothing(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			r.Header.Set("Authorization", "Bearer the-clients-proxy-token")
-			r.Header.Set("Content-Type", "application/json")
+			r.Header = mcpHeader("the-clients-proxy-token")
 			res, err := http.DefaultClient.Do(r)
 			if err != nil {
 				t.Fatal(err)

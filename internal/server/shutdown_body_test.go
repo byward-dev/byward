@@ -85,8 +85,7 @@ func (p *shutdownProxy) send(t *testing.T, tr shutdownTransport, body io.Reader)
 		t.Fatal(err)
 	}
 	req.Host = strings.TrimPrefix(strings.TrimPrefix(tr.public, "https://"), "http://")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header = mcpHeader("")
 	// The proxy asks for the body only once its handler reads it, so a first write that returns
 	// means the handler is reading.
 	req.Header.Set("Expect", "100-continue")

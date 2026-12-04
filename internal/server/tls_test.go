@@ -273,9 +273,7 @@ func TestASignInAndMCPCallsWorkOverTheProxysTLS(t *testing.T) {
 					t.Fatal(err)
 				}
 				r.Host = "mcp.example.com"
-				r.Header.Set("Content-Type", "application/json")
-				r.Header.Set("Accept", "application/json, text/event-stream")
-				r.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+				r.Header = mcpHeader(tokens.AccessToken)
 				res, err := client.Do(r)
 				if err != nil {
 					t.Fatal(err)
