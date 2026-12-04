@@ -204,8 +204,14 @@ func TestTokenExchangeRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 			}
 			logs := e.logs.String()
 			refusal := regexp.MustCompile(`(?m)^.*"msg":"no downstream token for the upstream request.*$`).FindString(logs)
-			if !strings.Contains(refusal, `"reason":"`+c.reason) || !strings.Contains(logs, `"event":"downstream_token_refused"`) {
-				t.Fatalf("the refusal line lacks reason %q or the audit record:\n%s", c.reason, logs)
+			if !strings.Contains(refusal, `"reason":"`+c.reason) {
+				t.Fatalf("the refusal line lacks reason %q:\n%s", c.reason, logs)
+			}
+			// One audit record per refusal, with the outcome as its reason, as Entra's are
+			// (TestDownstreamRefusalsAreAnsweredInTheProxysName): both exchange kinds answer one cause alike.
+			if audit, ok := auditRecord(t, logs, "downstream_token_refused"); !ok || !strings.Contains(audit, `"reason":"`+c.outcome+`"`) ||
+				strings.Count(logs, `"event":"downstream_token_refused"`) != 1 {
+				t.Fatalf("want one audit record with reason %q, got %q:\n%s", c.outcome, audit, logs)
 			}
 			if strings.Contains(logs, "admin_consent_url") {
 				t.Error("an Entra admin-consent URL for a token exchange")
@@ -229,45 +235,6 @@ func TestTokenExchangeRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 			}
 			if alerted != (c.alert != "") || strings.Contains(refusal, `"alert":`) != (c.alert != "") {
 				t.Errorf("alert %q: counted or logged wrongly\n%s\n%s", c.alert, metrics, refusal)
-			}
-		})
-	}
-}
-
-// #755: the IdP rejecting byward's own client credential gets the same answer from both exchange
-// kinds, Entra's On-Behalf-Of and the oidc token exchange: the outcome failed (only the operator
-// can fix it, so never "try again"), the credential alert, and the audit reason failed.
-func TestARejectedCredentialIsAnsweredAlikeByBothExchangeKinds(t *testing.T) {
-	for _, c := range []struct {
-		name, idp string
-		env       func(*testing.T) *oboEnv
-		reject    func(*oboEnv) // makes the IdP refuse byward's credential on the exchange
-	}{
-		{"Entra On-Behalf-Of", "entra", func(t *testing.T) *oboEnv { return newOBOEnv(t, graphUserRead) },
-			func(e *oboEnv) { e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.InvalidClientSecret)) }},
-		{"Keycloak token exchange", "keycloak", func(t *testing.T) *oboEnv { return newExchangeEnv(t, "keycloak") },
-			func(e *oboEnv) {
-				e.fake.ChangeClient("byward", func(c *fakeidp.Client) { c.Secrets = []string{"rotated"} })
-			}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			e := c.env(t)
-			access := e.signIn(t)["access_token"].(string)
-			c.reject(e)
-			status, body := e.mcp(t, access, oboToolsCall, nil)
-			if status != http.StatusOK || !strings.Contains(body, "could not get access") || strings.Contains(body, "temporarily unavailable") {
-				t.Fatalf("answer %d %s, want 200 with the failed refusal", status, body)
-			}
-			metrics, logs := e.metrics(t), e.logs.String()
-			if want := `byward_downstream_tokens_total{outcome="failed"} 1`; !strings.Contains(metrics, want) {
-				t.Errorf("metrics lack %s", want)
-			}
-			if want := `byward_idp_alerts_total{idp="` + c.idp + `",operation="on_behalf_of",reason="credential_rejected"} 1`; !strings.Contains(metrics, want) {
-				t.Errorf("metrics lack %s", want)
-			}
-			audit := regexp.MustCompile(`(?m)^.*"event":"downstream_token_refused".*$`).FindAllString(logs, -1)
-			if len(audit) != 1 || !strings.Contains(audit[0], `"reason":"failed"`) {
-				t.Errorf("want one audit record with reason failed, got %q", audit)
 			}
 		})
 	}

@@ -276,8 +276,8 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 				t.Fatalf("the upstream got %d requests without a downstream token", reached)
 			}
 			logs := e.logs.String()
-			if !strings.Contains(logs, c.logWant) || !strings.Contains(logs, `"event":"downstream_token_refused"`) || !strings.Contains(logs, c.auditWant) {
-				t.Fatalf("logs lack %s, the audit record or %s:\n%s", c.logWant, c.auditWant, logs)
+			if !strings.Contains(logs, c.logWant) || !strings.Contains(logs, c.auditWant) || strings.Count(logs, `"event":"downstream_token_refused"`) != 1 {
+				t.Fatalf("logs lack %s, exactly one audit record or %s:\n%s", c.logWant, c.auditWant, logs)
 			}
 			// No token in the log: not the proxy's access token, nor any JWT (the identity assertion
 			// and the IdP token included).

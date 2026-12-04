@@ -55,9 +55,10 @@ func TestAStdioProcessGetsItsUsersDownstreamTokenOrOnlyTheOutcome(t *testing.T) 
 		{name: "consent missing", exchangeErr: &idp.Error{Code: entra.CodeConsentRequired, TraceID: "trace-1", CorrelationID: "corr-1", Description: "AADSTS65001: for alice@contoso.example"},
 			wantError: "consent_required", wantAudit: true, exchanged: true, wantIdP: []string{`"idp_error_code":65001`, `"trace_id":"trace-1"`, `"correlation_id":"corr-1"`}},
 		{name: "Conditional Access", exchangeErr: &idp.Error{OAuth: entra.OAuthInteractionNeeded}, wantError: "interaction_required", wantAudit: true, exchanged: true},
-		// #204: the proxy's own credential refused needs the operator, for a process's ask as for a request.
-		{name: "the client secret has expired", exchangeErr: &idp.Error{Class: idp.Unavailable, Alert: idp.AlertCredentialRejected, OperatorHint: "AADSTS7000222: renew the secret"},
-			wantError: "unavailable", wantAudit: true, exchanged: true, wantAlert: "credential_rejected", wantReason: "unavailable: AADSTS7000222: renew the secret"},
+		// #204: the proxy's own credential refused needs the operator, for a process's ask as for a request;
+		// it is failed, as both exchange kinds return it (#755).
+		{name: "the client secret has expired", exchangeErr: &idp.Error{Class: idp.Fatal, Alert: idp.AlertCredentialRejected, OperatorHint: "AADSTS7000222: renew the secret"},
+			wantError: "failed", wantAudit: true, exchanged: true, wantAlert: "credential_rejected", wantReason: "failed: AADSTS7000222: renew the secret"},
 		{name: "a protocol violation", exchangeErr: &idp.Error{Class: idp.Fatal, Alert: idp.AlertProtocol},
 			wantError: "failed", wantAudit: true, exchanged: true, wantAlert: "protocol", wantReason: "failed: " + idp.AlertProtocol.Hint()},
 	} {
