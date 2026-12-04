@@ -313,7 +313,7 @@ func TestTokenErrorsMapToADR0012Classes(t *testing.T) {
 		// Any unauthorized_client alerts, whatever its code, as in the OIDC adapter.
 		"unauthorized_client": {&fakeidp.Failure{Error: "unauthorized_client"}, idp.Fatal, idp.AlertCredentialRejected, 0, false},
 		// With a 5xx it stays unavailable, so a bad credential never signs everyone out (ADR-0012 §6);
-		// On-Behalf-Of answers it failed (TestARejectedCredentialIsFailedOnBehalfOf, #755).
+		// On-Behalf-Of answers it failed (TestOnBehalfOfErrorsKeepTheirClassCodeAndHint, #755).
 		"unauthorized_client 503": {&fakeidp.Failure{Status: 503, Error: "unauthorized_client"}, idp.Unavailable, idp.AlertCredentialRejected, 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {

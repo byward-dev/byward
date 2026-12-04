@@ -276,8 +276,11 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 				t.Fatalf("the upstream got %d requests without a downstream token", reached)
 			}
 			logs := e.logs.String()
-			if !strings.Contains(logs, c.logWant) || !strings.Contains(logs, c.auditWant) || strings.Count(logs, `"event":"downstream_token_refused"`) != 1 {
-				t.Fatalf("logs lack %s, exactly one audit record or %s:\n%s", c.logWant, c.auditWant, logs)
+			// The audit reason is read from the record itself: the refusal line carries the same
+			// "reason":"<outcome>" for a refusal with no hint, as in the token-exchange table.
+			if audit, ok := auditRecord(t, logs, "downstream_token_refused"); !ok || !strings.Contains(logs, c.logWant) || !strings.Contains(audit, c.auditWant) ||
+				strings.Count(logs, `"event":"downstream_token_refused"`) != 1 {
+				t.Fatalf("logs lack %s, or exactly one audit record with %s (got %q):\n%s", c.logWant, c.auditWant, audit, logs)
 			}
 			// No token in the log: not the proxy's access token, nor any JWT (the identity assertion
 			// and the IdP token included).
