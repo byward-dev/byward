@@ -52,7 +52,9 @@ func reportConfigError(stderr io.Writer, err error) int {
 var running atomic.Pointer[server.Servers]
 
 func main() {
-	isolation.LaunchIfAsked(os.Args) // before anything else (ADR-0003 as amended for #182)
+	// byward re-runs itself as the stdio launcher (ADR-0003 as amended for #182): dispatch it before
+	// anything else, so the launcher reads no configuration and opens nothing before it confines itself.
+	isolation.LaunchIfAsked(os.Args)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	ctx, stop := context.WithCancel(context.Background())

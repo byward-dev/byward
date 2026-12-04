@@ -289,7 +289,9 @@ var fakeStdioDir string
 // upstream's host, and a test that needs a name resolved gives its own resolver. It removes
 // fakeStdioDir last.
 func TestMain(m *testing.M) {
-	isolation.LaunchIfAsked(os.Args) // under auto, this binary is the stdio upstream's launcher
+	// Under auto, byward re-runs /proc/self/exe as the stdio launcher, and in tests that is this binary:
+	// without this line, the launcher would run the tests again instead of the upstream command.
+	isolation.LaunchIfAsked(os.Args)
 	lookupNetIP = func(context.Context, string) ([]netip.Addr, error) {
 		return nil, errors.New("the tests resolve no names")
 	}

@@ -39,7 +39,9 @@ func (refusing) RoundTrip(*http.Request) (*http.Response, error) {
 // that forgets useFakes fails instead of reaching Entra or anything else on the network, and at no
 // HTTP proxy, so the developer's HTTP_PROXY never changes the upstream line.
 func TestMain(m *testing.M) {
-	isolation.LaunchIfAsked(os.Args) // under auto, this binary is the stdio upstream's launcher
+	// Under auto, byward re-runs /proc/self/exe as the stdio launcher, and in tests that is this binary:
+	// without this line, the launcher would run the tests again instead of the upstream command.
+	isolation.LaunchIfAsked(os.Args)
 	if os.Getenv(asMain) == "1" {    // the test binary run as byward itself (stop_test.go)
 		main()
 	}
