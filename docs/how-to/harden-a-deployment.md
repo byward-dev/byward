@@ -314,8 +314,8 @@ holds the user's downstream token, so byward warns at startup and in `doctor` wh
       with `CAP_SYS_PTRACE`, and Docker does not grant that capability.
 - [ ] Run an upstream server you do not trust in its own deployment: one byward per such server,
       in its own container or VM, and per tenant or user group where their data must stay apart
-      even if the server is compromised. Its byward's keys and store are then only that
-      deployment's, so a compromised server reaches no other deployment's users. byward does not
+      even if the server is compromised. That deployment's keys and store are then its own, so
+      a compromised server reaches no other deployment's users. byward does not
       sandbox stdio processes from each other or from itself.
 
 ## Protect the upstream hop
