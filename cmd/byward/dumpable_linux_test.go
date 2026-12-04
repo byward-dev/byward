@@ -7,18 +7,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// byward makes its process non-dumpable for every command, and the proxy stays so while it serves
-// (#786): the proxy started and stopped once it listens, an operator's command, downstream-token
-// (run inside an upstream process), and a mistaken flag.
+// byward is not dumpable after any command (#786): the proxy, started and stopped once it listens,
+// an operator's command, downstream-token (run inside an upstream process), and a mistaken flag.
+// While it serves a stdio upstream: TestAStdioUpstreamCannotReadBywardsEnvironmentOrMemory.
 func TestBywardIsNotDumpableAfterAnyCommand(t *testing.T) {
 	t.Cleanup(func() { setDumpable(t, 1) })
 	for _, tc := range []struct {
@@ -26,7 +26,7 @@ func TestBywardIsNotDumpableAfterAnyCommand(t *testing.T) {
 		args []string
 		env  []string
 	}{
-		{"serving", nil, append([]string{"BYWARD_INSECURE_NO_AUTH=true"}, serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0")...)},
+		{"the proxy, stopped once it listens", nil, append([]string{"BYWARD_INSECURE_NO_AUTH=true"}, serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0")...)},
 		{"--version", []string{"--version"}, nil},
 		{"downstream-token", []string{"downstream-token"}, nil},
 		{"a mistaken flag", []string{"--no-such-flag"}, nil},
@@ -50,25 +50,19 @@ func TestAStdioUpstreamCannotReadBywardsEnvironmentOrMemory(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "reads")
 	probe := `p=$PPID
 r() { if "$@" >/dev/null 2>&1; then echo ok; else echo denied; fi; }
-{ echo "environ=$(r cat /proc/$p/environ)"; echo "mem=$(r head -c 1 /proc/$p/mem)"; echo "fd=$(r readlink /proc/$p/fd/0)"
-  echo "stat=$(r cat /proc/$p/stat)"; echo "own=$(r cat /proc/self/environ)"; } > "$0.part" && mv "$0.part" "$0"
+{ echo "environ=$(r cat /proc/$p/environ)"; echo "mem=$(r sh -c ': < "$1"' _ /proc/$p/mem)"; echo "fd=$(r readlink /proc/$p/fd/0)"
+  echo "stat=$(r cat /proc/$p/stat)"; echo "own=$(r cat /proc/self/environ)"; echo "pid=$$"; } > "$0.part" && mv "$0.part" "$0"
 exec sleep 1000`
 	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", probe, out) //nolint:gosec // G204: this test binary, run as byward
 	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
 		without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
-	listening := make(chan struct{})
-	logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
+	logs, listening := listenWatch()
 	cmd.Stderr = logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	select {
-	case <-listening:
-	case <-time.After(10 * time.Second):
-		t.Fatalf("byward did not log its public listener:\n%s", logs.String())
-	}
-	addr := publicListenLine.FindStringSubmatch(logs.String())[1]
+	addr := listening(t)
 	go func() { // starts the upstream process; never answered
 		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
 		req.Host = "127.0.0.1:8080"
@@ -85,8 +79,12 @@ exec sleep 1000`
 			t.Fatalf("the upstream never wrote its reads:\n%s", logs.String())
 		}
 	}
-	if want := "environ=denied\nmem=denied\nfd=denied\nstat=ok\nown=ok\n"; string(got) != want {
-		t.Fatalf("the upstream's reads of byward:\n%s\nwant\n%s", got, want)
+	reads, pid, _ := strings.Cut(string(got), "pid=")
+	if n, err := strconv.Atoi(strings.TrimSpace(pid)); err == nil && n > 1 { // in its own process group: byward's kill misses it
+		t.Cleanup(func() { _ = syscall.Kill(n, syscall.SIGKILL) })
+	}
+	if want := "environ=denied\nmem=denied\nfd=denied\nstat=ok\nown=ok\n"; reads != want {
+		t.Fatalf("the upstream's reads of byward:\n%s\nwant\n%s", reads, want)
 	}
 }
 

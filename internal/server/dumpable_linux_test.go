@@ -39,12 +39,15 @@ type dumpableReads struct {
 // root, so a root child still lists the fd numbers. The descendant check's reads are
 // TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy, in internal/upstream/stdio.
 func TestAChildCannotReadBywardOnceItIsNotDumpable(t *testing.T) {
-	if role := os.Getenv(dumpableRole); role == "child-of-"+strconv.Itoa(os.Getppid()) {
+	switch role := os.Getenv(dumpableRole); {
+	case role == "child-of-"+strconv.Itoa(os.Getppid()):
 		readParent()
 		return
-	} else if rerun.Child() {
+	case rerun.Child() && (role == "byward" || role == "byward-control"):
 		standIn(t, role == "byward")
 		return
+	case rerun.Child():
+		t.Fatalf("a re-run with role %q", role) // never re-run again: a lost role must not recurse
 	}
 	control := dumpableRun(t, "byward-control")
 	if want := (dumpableReads{Dumpable: 1, ChildStartedDumpable: 1, Environ: "ok", Mem: control.Mem, FDLink: "ok", Stat: "ok",
@@ -62,10 +65,9 @@ func TestAChildCannotReadBywardOnceItIsNotDumpable(t *testing.T) {
 // dumpableRun runs the stand-in in role and returns what it reported.
 func dumpableRun(t *testing.T, role string) dumpableReads {
 	t.Helper()
-	out := rerun.Run(t, t.Name(), dumpableRole+"="+role)
 	var r dumpableReads
-	if err := json.Unmarshal([]byte(lineAfter(out, "RESULT ")), &r); err != nil {
-		t.Fatalf("%s: %v\n%s", role, err, out)
+	if err := json.Unmarshal([]byte(rerun.Start(t, t.Name(), dumpableRole+"="+role).Line(t, "RESULT ")), &r); err != nil {
+		t.Fatalf("%s: %v", role, err)
 	}
 	return r
 }
@@ -128,20 +130,12 @@ func dumpable(t *testing.T) int {
 	return v
 }
 
-// lineAfter is the rest of the first line of out that starts with prefix; "" if none does.
-func lineAfter(out, prefix string) string {
-	for line := range strings.SplitSeq(out, "\n") {
-		if v, ok := strings.CutPrefix(line, prefix); ok {
-			return v
-		}
-	}
-	return ""
-}
-
 // NonDumpable makes exactly the call prctl(PR_SET_DUMPABLE, 0): nil when it succeeds, and when it is
 // refused an error that names the call and the fix, wrapping the kernel's error.
 func TestNonDumpableMakesOneCallAndReportsItsRefusal(t *testing.T) {
+	calls := 0
 	err := nonDumpable(func(option int, arg2, _, _, _ uintptr) error {
+		calls++
 		if option != unix.PR_SET_DUMPABLE || arg2 != 0 {
 			t.Fatalf("prctl(%d, %d), want PR_SET_DUMPABLE, 0", option, arg2)
 		}
@@ -149,6 +143,9 @@ func TestNonDumpableMakesOneCallAndReportsItsRefusal(t *testing.T) {
 	})
 	if !errors.Is(err, unix.EPERM) || !strings.Contains(err.Error(), "prctl PR_SET_DUMPABLE") || !strings.Contains(err.Error(), "seccomp profile") {
 		t.Fatalf("err %v, want EPERM naming prctl PR_SET_DUMPABLE and the seccomp profile", err)
+	}
+	if calls != 1 {
+		t.Fatalf("%d prctl calls, want 1", calls)
 	}
 	if err := nonDumpable(func(int, uintptr, uintptr, uintptr, uintptr) error { return nil }); err != nil {
 		t.Fatalf("err %v, want nil", err)

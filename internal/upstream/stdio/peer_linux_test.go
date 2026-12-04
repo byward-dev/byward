@@ -118,6 +118,9 @@ func TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy(t *testin
 	if got := asker.Line(t, "ASKER "); got != "dumpable=0 err=<nil>" {
 		t.Fatalf("asker: %s, want it not dumpable", got)
 	}
+	if got, err := parentOf(asker.Pid); err != nil || got != os.Getpid() { // the asker itself, not this process
+		t.Fatalf("parent of %d: %d, %v; want this test process %d", asker.Pid, got, err, os.Getpid())
+	}
 	if err := descends(asker.Pid, os.Getpid(), parentOf); err != nil {
 		t.Fatalf("a non-dumpable child is not a descendant: %v", err)
 	}
