@@ -52,9 +52,15 @@ func (p *Provider) TokenExchange(ctx context.Context, _, idpToken string, req do
 		var ie *idp.Error
 		if errors.As(err, &ie) && ie.Status != 0 { // the IdP's answer, not a transport failure or the proxy's credential
 			if ie.Alert == idp.AlertCredentialRejected {
-				ie.Class = idp.Fatal // the outcome is failed, with the credential alert; never unavailable
-				if p.cfg.ExchangeClientID != "" && ie.OperatorHint == "" {
+				ie.Class = idp.Fatal              // the outcome is failed, with the credential alert; never unavailable
+				if p.cfg.ExchangeClientID != "" { // over tokenAs's hint, which names the sign-in client's settings
 					ie.OperatorHint = exchangeClientRejected
+					if info, ok := auth.(idp.AssertionInfo); ok {
+						ie.OperatorHint = exchangeKeyRejected
+						if ie.OAuth == "invalid_client" { // as tokenAs gives the assertion hint (#288)
+							ie.OperatorHint = rejectedAssertionHint(info, p.preset, exchangeAssertion)
+						}
+					}
 				}
 			}
 			if ie.OperatorHint == "" && ie.Class != idp.Unavailable {
@@ -86,6 +92,11 @@ func RefusesAudience(err error) bool {
 // exchangeClientRejected is the fix when the IdP refuses the exchange client's credential: the
 // alert's own hint does not say which of byward's two clients it was.
 const exchangeClientRejected = "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, and that BYWARD_OBO_CLIENT_SECRET_FILE holds its current secret" //nolint:gosec // G101: an operator hint, not a credential
+
+// exchangeKeyRejected is exchangeClientRejected for an exchange client with a key, refused other than
+// as invalid_client (whose fix is rejectedAssertionHint's): a grant it may not use, or a credential
+// the IdP does not take from it.
+const exchangeKeyRejected = "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, that the exchange client authenticates with private_key_jwt, and that the public half of the key in BYWARD_OBO_CLIENT_KEY_FILE is registered on it"
 
 // exchangeHint is the operator's fix for a refused exchange: fixed text for the OAuth code and the
 // preset, naming every cause, since the code alone cannot tell them apart and the description is

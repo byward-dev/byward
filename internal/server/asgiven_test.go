@@ -54,6 +54,11 @@ func TestARefusedFileIsNamedAsGiven(t *testing.T) {
 	pgtest.ClearEnv(t) // the DSN is parsed, which reads PG* variables, the service file and ~/.pgpass
 	entraRefuses := func(cfg *config.Config) error { _, _, _, err := entraClientAuth(cfg); return err }
 	oidcRefuses := func(cfg *config.Config) error { _, _, err := oidcClientAuth(cfg); return err }
+	oboRefuses := func(cfg *config.Config) error { _, err := oboClientAuth(cfg); return err }
+	signInSecret := fileOf(t, "s3cret\n", 0o600)
+	oboServed := func() []string {
+		return append(oidcServed(), "BYWARD_OIDC_CLIENT_SECRET_FILE="+signInSecret, "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_CLIENT_ID=exchange-client")
+	}
 	storeRefuses := func(cfg *config.Config) error { _, err := checkStore(cfg); return err }
 	cert, key, dsn := fileOf(t, "not a certificate\n", 0o600), fileOf(t, "not a key\n", 0o600), fileOf(t, "postgres://byward@db.example/byward\n", 0o600)
 	weak := fileOf(t, string(fakeidp.PrivateKeyPEM(t, weakRSAKey(t))), 0o600) // parses, but cannot sign: refused after parsing
@@ -74,6 +79,10 @@ func TestARefusedFileIsNamedAsGiven(t *testing.T) {
 		{"a weak OIDC client key, by flag", []string{"--oidc-client-key-file=" + weak}, oidcServed(), oidcRefuses, "--oidc-client-key-file: idp: a 1024-bit RSA key", "1024-bit RSA key"},
 		{"an OIDC key algorithm the key cannot sign with, by env", nil, append(oidcServed(), "BYWARD_OIDC_CLIENT_KEY_FILE="+rsa, "BYWARD_OIDC_CLIENT_KEY_ALG=ES256"), oidcRefuses, "BYWARD_OIDC_CLIENT_KEY_ALG: ", "cannot sign with that algorithm"},
 		{"an OIDC key algorithm the key cannot sign with, by flag", []string{"--oidc-client-key-alg=ES256"}, append(oidcServed(), "BYWARD_OIDC_CLIENT_KEY_FILE="+rsa), oidcRefuses, "--oidc-client-key-alg: ", "cannot sign with that algorithm"},
+		{"an exchange client key, by env", nil, append(oboServed(), "BYWARD_OBO_CLIENT_KEY_FILE="+key), oboRefuses, "BYWARD_OBO_CLIENT_KEY_FILE: ", "not a PEM private key"},
+		{"an exchange client key, by flag", []string{"--obo-client-key-file=" + key}, oboServed(), oboRefuses, "--obo-client-key-file: ", "not a PEM private key"},
+		{"an exchange key algorithm the key cannot sign with, by env", nil, append(oboServed(), "BYWARD_OBO_CLIENT_KEY_FILE="+rsa, "BYWARD_OBO_CLIENT_KEY_ALG=ES256"), oboRefuses, "BYWARD_OBO_CLIENT_KEY_ALG: ", "cannot sign with that algorithm"},
+		{"an exchange key algorithm the key cannot sign with, by flag", []string{"--obo-client-key-alg=ES256"}, append(oboServed(), "BYWARD_OBO_CLIENT_KEY_FILE="+rsa), oboRefuses, "--obo-client-key-alg: ", "cannot sign with that algorithm"},
 		{"a PostgreSQL DSN, by env", nil, append(servedEnv(t, "BYWARD_STORE_DIR"), "BYWARD_STORE_POSTGRES_DSN_FILE="+dsn), storeRefuses, "BYWARD_STORE_POSTGRES_DSN_FILE: ", "verify-full"},
 		{"a PostgreSQL DSN, by flag", []string{"--store-postgres-dsn-file=" + dsn}, servedEnv(t, "BYWARD_STORE_DIR"), storeRefuses, "--store-postgres-dsn-file: ", "verify-full"},
 	} {

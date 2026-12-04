@@ -142,6 +142,7 @@ func pathLeakScenarios() []pathLeakScenario {
 		missingSecretFile("BYWARD_OIDC_CLIENT_SECRET_FILE", "oidc-client-secret"),
 		missingSecretFile("BYWARD_OIDC_CLIENT_KEY_FILE", "oidc-client-key"),
 		missingSecretFile("BYWARD_OBO_CLIENT_SECRET_FILE", "obo-client-secret"),
+		missingSecretFile("BYWARD_OBO_CLIENT_KEY_FILE", "obo-client-key"),
 		missingSecretFile("BYWARD_STORE_POSTGRES_DSN_FILE", "store-postgres-dsn"),
 	}
 }

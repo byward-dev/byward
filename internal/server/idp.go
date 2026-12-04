@@ -146,9 +146,9 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 	// config's one decision about an http issuer on loopback (#355): the adapter is relaxed by it,
 	// and doctor's discovery fix asks for https only without it.
 	loopbackHTTP := cfg.OIDCLoopbackHTTP
-	var exchangeAuth idp.ClientAuth // the sign-in client's, unless an exchange client is configured (ADR-0033 §4)
-	if cfg.OBOClientID != "" {
-		exchangeAuth = idp.ClientSecret(cfg.OBOClientSecret)
+	exchangeAuth, err := oboClientAuth(cfg) // nil: the sign-in client's, unless an exchange client is configured (ADR-0033 §4)
+	if err != nil {
+		return nil, err
 	}
 	p, err := oidc.New(oidc.Config{Preset: preset, Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientAuth: auth, KeyAlgSetting: keyAlgSetting, RedirectURL: redirect,
 		Scopes: cfg.OIDCScopes, Audience: cfg.OIDCAudience, SubjectClaim: cfg.OIDCSubjectClaim, RolesClaim: cfg.OIDCRolesClaim, GroupsClaim: cfg.OIDCGroupsClaim, HostedDomain: hd,
@@ -258,22 +258,46 @@ func oidcClientAuth(cfg *config.Config) (idp.ClientAuth, string, error) {
 	if cfg.OIDCClientKey == "" {
 		return idp.ClientSecret(cfg.OIDCClientSecret), "a client secret", nil
 	}
-	key, err := idp.ParsePrivateKey([]byte(cfg.OIDCClientKey))
+	auth, err := privateKeyJWT(cfg, cfg.OIDCClientKey, cfg.OIDCClientKeyID, cfg.OIDCClientKeyAlg, "oidc-client-key", "oidc-client-key-alg")
 	if err != nil {
-		return nil, "", fmt.Errorf("%s: %w", cfg.Values.NameAsGiven("oidc-client-key"), err)
-	}
-	auth, err := idp.PrivateKeyJWTWithAlg(key, nil, cfg.OIDCClientKeyID, cfg.OIDCClientKeyAlg)
-	switch {
-	case errors.Is(err, idp.ErrClientKeyAlg):
-		return nil, "", fmt.Errorf("%s: %w", cfg.Values.NameAsGiven("oidc-client-key-alg"), err)
-	case err != nil:
-		return nil, "", fmt.Errorf("%s: %w", cfg.Values.NameAsGiven("oidc-client-key"), err)
+		return nil, "", err
 	}
 	info, ok := auth.(idp.AssertionInfo)
 	if !ok {
 		return auth, "private_key_jwt", nil
 	}
 	return auth, describeClientAssertion(info), nil
+}
+
+// oboClientAuth is the exchange client's credential (BYWARD_OBO_CLIENT_ID), a client secret or
+// private_key_jwt with a PEM key (#775); nil when the sign-in client makes the exchange. Config
+// refuses neither or both with a client ID.
+func oboClientAuth(cfg *config.Config) (idp.ClientAuth, error) {
+	switch {
+	case cfg.OBOClientID == "":
+		return nil, nil
+	case cfg.OBOClientKey == "":
+		return idp.ClientSecret(cfg.OBOClientSecret), nil
+	}
+	return privateKeyJWT(cfg, cfg.OBOClientKey, cfg.OBOClientKeyID, cfg.OBOClientKeyAlg, "obo-client-key", "obo-client-key-alg")
+}
+
+// privateKeyJWT is a private_key_jwt credential from a PEM key, its key ID and algorithm ("" for the
+// key type's default), for the sign-in client and the exchange client alike; an error names
+// keySetting, or algSetting for an algorithm the key cannot sign with.
+func privateKeyJWT(cfg *config.Config, pemKey, keyID, alg, keySetting, algSetting string) (idp.ClientAuth, error) {
+	key, err := idp.ParsePrivateKey([]byte(pemKey))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", cfg.Values.NameAsGiven(keySetting), err)
+	}
+	auth, err := idp.PrivateKeyJWTWithAlg(key, nil, keyID, alg)
+	switch {
+	case errors.Is(err, idp.ErrClientKeyAlg):
+		return nil, fmt.Errorf("%s: %w", cfg.Values.NameAsGiven(algSetting), err)
+	case err != nil:
+		return nil, fmt.Errorf("%s: %w", cfg.Values.NameAsGiven(keySetting), err)
+	}
+	return auth, nil
 }
 
 // describeClientAssertion describes a private_key_jwt credential: its signing algorithm and key ID.

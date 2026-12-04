@@ -395,18 +395,29 @@ func TestTheRefusalFixLeadsWithAnAlgorithmThePresetRefuses(t *testing.T) {
 	const base = "the IdP refused the proxy's client ID or its private_key_jwt client assertion, signed with %s by %s: " +
 		"check the client ID, that the key's public half is registered on the app, and that the IdP accepts %s for client assertions"
 	const okta = "Okta refuses PS256 for client assertions: set BYWARD_OIDC_CLIENT_KEY_ALG=RS256 (or use an EC P-256 key); otherwise check the client ID and that the public half of %s is registered on the app"
+	signIn := signInAssertion("BYWARD_OIDC_CLIENT_KEY_ALG")
 	for _, tc := range []struct {
 		name, preset, alg, kid, want string
+		client                       *assertionClient // nil: the sign-in client
 	}{
-		{"okta, PS256 with a key ID", "okta", "PS256", "k1", fmt.Sprintf(okta, "the client key (key ID k1)")},
-		{"okta, PS256 without a key ID", "okta", "PS256", "", fmt.Sprintf(okta, "the client key")},
-		{"okta, RS256", "okta", "RS256", "k1", fmt.Sprintf(base, "RS256", "the client key (key ID k1)", "RS256")},
-		{"okta, ES256", "okta", "ES256", "", fmt.Sprintf(base, "ES256", "the client key", "ES256")},
-		{"keycloak, PS256", "keycloak", "PS256", "k1", fmt.Sprintf(base, "PS256", "the client key (key ID k1)", "PS256")},
-		{"plain oidc, PS256", "", "PS256", "", fmt.Sprintf(base, "PS256", "the client key", "PS256")},
+		{name: "the exchange client, auth0, RS256 with a key ID", preset: "auth0", alg: "RS256", kid: "x1", client: &exchangeAssertion,
+			want: "the IdP refused the exchange client (BYWARD_OBO_CLIENT_ID) or its private_key_jwt client assertion, signed with RS256 by the key in BYWARD_OBO_CLIENT_KEY_FILE (key ID x1): " +
+				"check BYWARD_OBO_CLIENT_ID, that the key's public half is registered on the exchange client, and that the IdP accepts RS256 for client assertions"},
+		{name: "the exchange client, okta, PS256", preset: "okta", alg: "PS256", client: &exchangeAssertion,
+			want: "Okta refuses PS256 for client assertions: set BYWARD_OBO_CLIENT_KEY_ALG=RS256 (or use an EC P-256 key); otherwise check BYWARD_OBO_CLIENT_ID and that the public half of the key in BYWARD_OBO_CLIENT_KEY_FILE is registered on the exchange client"},
+		{"okta, PS256 with a key ID", "okta", "PS256", "k1", fmt.Sprintf(okta, "the client key (key ID k1)"), nil},
+		{"okta, PS256 without a key ID", "okta", "PS256", "", fmt.Sprintf(okta, "the client key"), nil},
+		{"okta, RS256", "okta", "RS256", "k1", fmt.Sprintf(base, "RS256", "the client key (key ID k1)", "RS256"), nil},
+		{"okta, ES256", "okta", "ES256", "", fmt.Sprintf(base, "ES256", "the client key", "ES256"), nil},
+		{"keycloak, PS256", "keycloak", "PS256", "k1", fmt.Sprintf(base, "PS256", "the client key (key ID k1)", "PS256"), nil},
+		{"plain oidc, PS256", "", "PS256", "", fmt.Sprintf(base, "PS256", "the client key", "PS256"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := rejectedAssertionHint(stubAssertion{tc.alg, tc.kid}, Presets[tc.preset], "BYWARD_OIDC_CLIENT_KEY_ALG"); got != tc.want {
+			client := signIn
+			if tc.client != nil {
+				client = *tc.client
+			}
+			if got := rejectedAssertionHint(stubAssertion{tc.alg, tc.kid}, Presets[tc.preset], client); got != tc.want {
 				t.Fatalf("fix\n %q\nwant\n %q", got, tc.want)
 			}
 		})

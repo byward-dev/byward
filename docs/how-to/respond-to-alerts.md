@@ -68,8 +68,8 @@ retrying does not help until the credential is fixed.
      `BYWARD_OIDC_CLIENT_SECRET_FILE`, or the key in `BYWARD_OIDC_CLIENT_KEY_FILE` and its
      `BYWARD_OIDC_CLIENT_KEY_ID` ([settings](oidc.md#2-configure-the-proxy));
    - the exchange client (the error log's fix names it, on `operation="on_behalf_of"`): check
-     `BYWARD_OBO_CLIENT_ID` and the file named by `BYWARD_OBO_CLIENT_SECRET_FILE`
-     ([Auth0](auth0.md#6-downstream-api)).
+     `BYWARD_OBO_CLIENT_ID` and the file named by `BYWARD_OBO_CLIENT_SECRET_FILE`, or the key in
+     `BYWARD_OBO_CLIENT_KEY_FILE` and its `BYWARD_OBO_CLIENT_KEY_ID` ([Auth0](auth0.md#6-downstream-api)).
 3. byward reads secret and certificate files at startup: restart every replica after replacing one.
 4. To be warned next time, set `BYWARD_ENTRA_CLIENT_SECRET_EXPIRES_AT`: the proxy warns at startup and
    `byward doctor` from 30 days before. byward reads a certificate's end date itself.

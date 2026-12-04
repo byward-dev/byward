@@ -143,6 +143,7 @@ func TestOnBehalfOfLoadsWithAStdioUpstream(t *testing.T) {
 func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 	const audience, scope = "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api"
 	const client, secret, signIn = "BYWARD_OBO_CLIENT_ID=exchange-client", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/oidc", "BYWARD_OIDC_AUDIENCE=https://byward.example.com/api"
+	const key, keyID, keyAlg = "BYWARD_OBO_CLIENT_KEY_FILE=/run/secrets/key.pem", "BYWARD_OBO_CLIENT_KEY_ID=exchange-kid", "BYWARD_OBO_CLIENT_KEY_ALG=RS256"
 	idpIs := func(name string) func([]string) []string {
 		return func(env []string) []string { return append(without("BYWARD_IDP")(env), "BYWARD_IDP="+name) }
 	}
@@ -156,6 +157,8 @@ func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 		{name: "keycloak with an audience and its client scope", idp: "keycloak", env: []string{audience, scope}, scopes: []string{"downstream-api"}},
 		{name: "keycloak with a separate exchange client", idp: "keycloak", env: []string{audience, scope, client, secret}, scopes: []string{"downstream-api"}},
 		{name: "auth0 with its exchange client and sign-in audience", idp: "auth0", env: []string{audience, client, secret, signIn}},
+		{name: "auth0 with its exchange client's key, key ID and algorithm", idp: "auth0", env: []string{audience, client, key, keyID, keyAlg, signIn}},
+		{name: "keycloak with an exchange client's key alone", idp: "keycloak", env: []string{audience, scope, client, key}, scopes: []string{"downstream-api"}},
 		{name: "plain oidc with an audience alone", idp: "oidc", env: []string{audience}},
 		{name: "a sign-in audience alone", idp: "auth0", env: []string{signIn}},
 		{name: "plain oidc with an audience and two scopes, kept as given", idp: "oidc", env: []string{audience, "BYWARD_OBO_SCOPES=read:Things write"}, scopes: []string{"read:Things", "write"}},
@@ -168,7 +171,16 @@ func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 			"BYWARD_OBO_AUDIENCE is set without BYWARD_OBO_CLIENT_ID: Auth0 lets only a Custom API client exchange a token|BYWARD_OBO_AUDIENCE is set without BYWARD_OIDC_AUDIENCE: without it Auth0 gives byward's sign-in an opaque access token", nil},
 		{"auth0 without the sign-in audience", "auth0", []string{audience, client, secret}, "BYWARD_OBO_AUDIENCE is set without BYWARD_OIDC_AUDIENCE", nil},
 		{"auth0 without the exchange client", "auth0", []string{audience, signIn}, "BYWARD_OBO_AUDIENCE is set without BYWARD_OBO_CLIENT_ID", nil},
-		{"an exchange client without its secret", "keycloak", []string{audience, scope, client}, "BYWARD_OBO_CLIENT_ID is set without BYWARD_OBO_CLIENT_SECRET_FILE: the exchange client authenticates with its own secret", nil},
+		{"an exchange client without its secret or key", "keycloak", []string{audience, scope, client}, "BYWARD_OBO_CLIENT_ID is set without BYWARD_OBO_CLIENT_SECRET_FILE or BYWARD_OBO_CLIENT_KEY_FILE: the exchange client authenticates with its own secret or key", nil},
+		{"an exchange client with both a secret and a key", "keycloak", []string{audience, scope, client, secret, key}, "BYWARD_OBO_CLIENT_SECRET_FILE and BYWARD_OBO_CLIENT_KEY_FILE are both set; give one of them", nil},
+		{"an exchange key without its client", "keycloak", []string{audience, scope, key}, "BYWARD_OBO_CLIENT_KEY_FILE is set without BYWARD_OBO_CLIENT_ID", nil},
+		{"an exchange key ID without the key", "keycloak", []string{audience, scope, client, secret, keyID}, "BYWARD_OBO_CLIENT_KEY_ID is set without BYWARD_OBO_CLIENT_KEY_FILE", nil},
+		{"an exchange key algorithm without the key", "keycloak", []string{audience, scope, client, secret, keyAlg}, "BYWARD_OBO_CLIENT_KEY_ALG is set without BYWARD_OBO_CLIENT_KEY_FILE", nil},
+		{"an exchange key algorithm no key signs with", "keycloak", []string{audience, scope, client, key, "BYWARD_OBO_CLIENT_KEY_ALG=HS256"},
+			"BYWARD_OBO_CLIENT_KEY_ALG: want PS256 or RS256 (an RSA key) or ES256 (an EC P-256 key)", nil},
+		{"an exchange key without an audience", "keycloak", []string{client, key}, "BYWARD_OBO_CLIENT_ID and BYWARD_OBO_CLIENT_KEY_FILE are for the token exchange, which BYWARD_OBO_AUDIENCE turns on", nil},
+		{"entra with an exchange client's key", "", []string{client, "BYWARD_OBO_CLIENT_KEY_FILE=/run/secrets/entra", keyID, keyAlg, "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read"},
+			"BYWARD_OBO_CLIENT_KEY_FILE is set, but Entra's On-Behalf-Of is made by the sign-in app|BYWARD_OBO_CLIENT_KEY_ID is set, but Entra's|BYWARD_OBO_CLIENT_KEY_ALG is set, but Entra's", nil},
 		{"an exchange secret without its client", "keycloak", []string{audience, scope, secret}, "BYWARD_OBO_CLIENT_SECRET_FILE is set without BYWARD_OBO_CLIENT_ID", nil},
 		{"an exchange client without an audience", "keycloak", []string{client, secret}, "BYWARD_OBO_CLIENT_ID and BYWARD_OBO_CLIENT_SECRET_FILE are for the token exchange, which BYWARD_OBO_AUDIENCE turns on", nil},
 		{"entra with an exchange client", "", []string{client, "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/entra", "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read"},
@@ -209,7 +221,17 @@ func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 			}
 			wantClient, wantSecret, wantSignIn := "", "", ""
 			if slices.Contains(c.env, client) {
-				wantClient, wantSecret = "exchange-client", "s3cret-oidc"
+				wantClient = "exchange-client"
+			}
+			if slices.Contains(c.env, secret) {
+				wantSecret = "s3cret-oidc"
+			}
+			wantKey, wantKeyID, wantKeyAlg := slices.Contains(c.env, key), "", ""
+			if slices.Contains(c.env, keyID) {
+				wantKeyID, wantKeyAlg = "exchange-kid", "RS256"
+			}
+			if strings.HasPrefix(cfg.OBOClientKey, "-----BEGIN PRIVATE KEY-----") != wantKey || cfg.OBOClientKeyID != wantKeyID || cfg.OBOClientKeyAlg != wantKeyAlg {
+				t.Fatalf("exchange key read: %v, key ID %q, algorithm %q; want %v, %q, %q", cfg.OBOClientKey != "", cfg.OBOClientKeyID, cfg.OBOClientKeyAlg, wantKey, wantKeyID, wantKeyAlg)
 			}
 			if slices.Contains(c.env, signIn) {
 				wantSignIn = "https://byward.example.com/api"

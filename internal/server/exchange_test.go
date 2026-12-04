@@ -33,6 +33,14 @@ import (
 // audience alone. opts configure the fake.
 func newExchangeEnv(t *testing.T, idpName string, opts ...fakeidp.Option) *oboEnv {
 	t.Helper()
+	return newExchangeEnvWithKey(t, idpName, nil, opts...)
+}
+
+// newExchangeEnvWithKey is newExchangeEnv whose auth0 exchange client authenticates with key
+// (BYWARD_OBO_CLIENT_KEY_FILE, RS256 as measured, #775) instead of its secret, which the fake then
+// refuses; nil is newExchangeEnv.
+func newExchangeEnvWithKey(t *testing.T, idpName string, key *fakeidp.Certificate, opts ...fakeidp.Option) *oboEnv {
+	t.Helper()
 	app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, RedirectURIs: []string{oboPublic + "/callback/" + idpName},
 		TokenExchange: true, ExchangeScopes: map[string]string{"downstream-api": "downstream-api"}}
 	e := &oboEnv{fake: fakeidp.New(t, fakeidp.Generic, append([]fakeidp.Option{fakeidp.WithClient(app)}, opts...)...), logs: &logsink.Buffer{}}
@@ -43,13 +51,20 @@ func newExchangeEnv(t *testing.T, idpName string, opts ...fakeidp.Option) *oboEn
 		exchange = append(exchange, "BYWARD_OBO_SCOPES=downstream-api")
 	case "auth0":
 		const api = "https://byward.example.com/api"
-		e.fake.Set(fakeidp.WithIssuer(e.fake.URL()+"/"), fakeidp.WithClient(fakeidp.Client{ID: "exchange-client", Secrets: []string{"exchange-s3cret"}, ResourceServer: api,
-			TokenExchange: true, ExchangeAudiences: map[string]bool{"downstream-api": true}}))
-		secret := filepath.Join(t.TempDir(), "exchange-secret")
-		if err := os.WriteFile(secret, []byte("exchange-s3cret"), 0o600); err != nil {
+		client := fakeidp.Client{ID: "exchange-client", Secrets: []string{"exchange-s3cret"}, ResourceServer: api,
+			TokenExchange: true, ExchangeAudiences: map[string]bool{"downstream-api": true}}
+		credential, file := "BYWARD_OBO_CLIENT_SECRET_FILE", []byte("exchange-s3cret")
+		if key != nil {
+			client.Secrets, client.Certificates = nil, []*fakeidp.Certificate{key}
+			credential, file = "BYWARD_OBO_CLIENT_KEY_FILE", fakeidp.PrivateKeyPEM(t, key.Key)
+			exchange = append(exchange, "BYWARD_OBO_CLIENT_KEY_ID="+key.ThumbprintSHA256(), "BYWARD_OBO_CLIENT_KEY_ALG=RS256")
+		}
+		e.fake.Set(fakeidp.WithIssuer(e.fake.URL()+"/"), fakeidp.WithClient(client))
+		path := filepath.Join(t.TempDir(), "exchange-credential")
+		if err := os.WriteFile(path, file, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		exchange = append(exchange, "BYWARD_OBO_CLIENT_ID=exchange-client", "BYWARD_OBO_CLIENT_SECRET_FILE="+secret, "BYWARD_OIDC_AUDIENCE="+api)
+		exchange = append(exchange, "BYWARD_OBO_CLIENT_ID=exchange-client", credential+"="+path, "BYWARD_OIDC_AUDIENCE="+api)
 	}
 	e.up = fakeupstream.New()
 	e.up.Handler = func(w http.ResponseWriter, _ *http.Request) {
@@ -148,22 +163,33 @@ func TestUpstreamGetsATokenExchangedForTheUser(t *testing.T) {
 // never the sign-in client's; the upstream gets the exchanged token. The fake exchanges only a subject
 // token for byward's API, so the token's audience is shown too.
 func TestAuth0ExchangesByItsCustomAPIClient(t *testing.T) {
-	e := newExchangeEnv(t, "auth0")
-	access := e.signIn(t)["access_token"].(string)
-	if status, body := e.mcp(t, access, oboToolsCall, nil); status != http.StatusOK || strings.Contains(body, `"isError":true`) {
-		t.Fatalf("MCP request: %d %s", status, body)
-	}
-	exchanges := e.fake.Exchanges()
-	if len(exchanges) != 1 || exchanges[0].Get("client_id") != "exchange-client" || exchanges[0].Get("client_secret") != "exchange-s3cret" ||
-		exchanges[0].Get("audience") != "downstream-api" {
-		t.Fatalf("exchanges %v: want one by exchange-client with its own secret, for downstream-api", exchanges)
-	}
-	headers := e.upstreamHeaders()
-	if len(headers) != 1 || !strings.HasPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ") {
-		t.Fatalf("upstream headers %v: want one request with the exchanged token", headers)
-	}
-	if claims := jwtClaims(t, strings.TrimPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ")); claims["aud"] != "downstream-api" || claims["azp"] != "exchange-client" {
-		t.Fatalf("upstream token aud %v azp %v: want the exchanged token, for downstream-api, issued to exchange-client", claims["aud"], claims["azp"])
+	for _, tc := range []struct {
+		name string
+		key  *fakeidp.Certificate
+	}{{"with its secret", nil}, {"with its key", fakeidp.NewCertificate(t)}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newExchangeEnvWithKey(t, "auth0", tc.key)
+			access := e.signIn(t)["access_token"].(string)
+			if status, body := e.mcp(t, access, oboToolsCall, nil); status != http.StatusOK || strings.Contains(body, `"isError":true`) {
+				t.Fatalf("MCP request: %d %s", status, body)
+			}
+			exchanges := e.fake.Exchanges()
+			if len(exchanges) != 1 || exchanges[0].Get("client_id") != "exchange-client" || exchanges[0].Get("audience") != "downstream-api" {
+				t.Fatalf("exchanges %v: want one by exchange-client, for downstream-api", exchanges)
+			}
+			// The fake verified the credential; this pins which one was sent.
+			if secret, assertion := exchanges[0].Get("client_secret"), exchanges[0].Get("client_assertion"); tc.key == nil && (secret != "exchange-s3cret" || assertion != "") ||
+				tc.key != nil && (secret != "" || jwtClaims(t, assertion)["sub"] != "exchange-client") {
+				t.Fatalf("the exchange sent a secret %v and an assertion %v: want only the exchange client's own credential", secret != "", assertion != "")
+			}
+			headers := e.upstreamHeaders()
+			if len(headers) != 1 || !strings.HasPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ") {
+				t.Fatalf("upstream headers %v: want one request with the exchanged token", headers)
+			}
+			if claims := jwtClaims(t, strings.TrimPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ")); claims["aud"] != "downstream-api" || claims["azp"] != "exchange-client" {
+				t.Fatalf("upstream token aud %v azp %v: want the exchanged token, for downstream-api, issued to exchange-client", claims["aud"], claims["azp"])
+			}
+		})
 	}
 }
 

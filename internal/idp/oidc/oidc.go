@@ -364,7 +364,7 @@ func (p *Provider) tokenAs(ctx context.Context, m *metadata, form url.Values, cl
 			// client may not use (RFC 6749 §5.2), and the IdP measured to answer a wrong credential
 			// with it, Keycloak, does so for a secret, refusing a wrong key with invalid_client (#288).
 			if info, ok := auth.(idp.AssertionInfo); ok && tr.Error == "invalid_client" {
-				e.OperatorHint = rejectedAssertionHint(info, p.preset, p.cfg.KeyAlgSetting)
+				e.OperatorHint = rejectedAssertionHint(info, p.preset, signInAssertion(p.cfg.KeyAlgSetting))
 			}
 		}
 		return nil, e
@@ -438,20 +438,35 @@ func (p *Provider) emailVerified(v any) bool {
 	return false
 }
 
+// assertionClient names, in a fix, the client whose private_key_jwt assertion the IdP refused: the
+// sign-in client or the exchange client (#775).
+type assertionClient struct {
+	refused, clientID, key, app, keyAlgSetting string
+}
+
+// signInAssertion is the sign-in client, whose key's algorithm keyAlgSetting picks.
+func signInAssertion(keyAlgSetting string) assertionClient {
+	return assertionClient{refused: "the proxy's client ID or its", clientID: "the client ID", key: "the client key", app: "the app", keyAlgSetting: keyAlgSetting}
+}
+
+// exchangeAssertion is the exchange client (BYWARD_OBO_CLIENT_ID and its key settings).
+var exchangeAssertion = assertionClient{refused: "the exchange client (BYWARD_OBO_CLIENT_ID) or its", clientID: "BYWARD_OBO_CLIENT_ID",
+	key: "the key in BYWARD_OBO_CLIENT_KEY_FILE", app: "the exchange client", keyAlgSetting: "BYWARD_OBO_CLIENT_KEY_ALG"}
+
 // rejectedAssertionHint is the operator's fix when the IdP refuses a private_key_jwt client: the
 // client ID, the registered public key, or the signing algorithm, which some IdPs refuse; when the
 // preset's IdP is known to refuse it, the fix leads with that refusal (refusedAlgLead, #306).
-func rejectedAssertionHint(info idp.AssertionInfo, preset Preset, keyAlgSetting string) string {
-	key := "the client key"
+func rejectedAssertionHint(info idp.AssertionInfo, preset Preset, c assertionClient) string {
+	key := c.key
 	if info.KeyID() != "" {
 		key += " (key ID " + info.KeyID() + ")"
 	}
 	alg := info.SigningAlgorithm()
 	if slices.Contains(preset.RefusedAssertionAlgs, alg) { // the likely cause first (#306)
-		return refusedAlgLead(alg, preset, keyAlgSetting) + "; otherwise check the client ID and that the public half of " + key + " is registered on the app"
+		return refusedAlgLead(alg, preset, c.keyAlgSetting) + "; otherwise check " + c.clientID + " and that the public half of " + key + " is registered on " + c.app
 	}
-	return "the IdP refused the proxy's client ID or its private_key_jwt client assertion, signed with " + alg + " by " + key +
-		": check the client ID, that the key's public half is registered on the app, and that the IdP accepts " + alg + " for client assertions"
+	return "the IdP refused " + c.refused + " private_key_jwt client assertion, signed with " + alg + " by " + key +
+		": check " + c.clientID + ", that the key's public half is registered on " + c.app + ", and that the IdP accepts " + alg + " for client assertions"
 }
 
 // refusedAlgLead says that preset's IdP refuses alg for client assertions and what to do instead:

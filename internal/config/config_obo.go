@@ -42,7 +42,7 @@ func (c *Config) onBehalfOf(v *Values) []error {
 			errs = append(errs, errorf("%s is set, but Entra addresses the downstream API by its scope URIs in %s, not an audience: leave %s unset (ADR-0033 §4)",
 				v.NameAsGiven("obo-audience"), v.NameAsGiven("obo-scopes"), v.NameAsGiven("obo-audience")))
 		}
-		for _, name := range []string{"obo-client-id", "obo-client-secret"} {
+		for _, name := range []string{"obo-client-id", "obo-client-secret", "obo-client-key", "obo-client-key-id", "obo-client-key-alg"} {
 			if c.IdP == "entra" && v.given(name) {
 				errs = append(errs, errorf("%s is set, but Entra's On-Behalf-Of is made by the sign-in app, with its own credential: leave %s unset (ADR-0033 §4)",
 					v.NameAsGiven(name), v.NameAsGiven(name)))
@@ -73,27 +73,45 @@ func (c *Config) onBehalfOf(v *Values) []error {
 // that cannot exchange as configured is refused with the fix.
 func (c *Config) tokenExchange(v *Values) []error {
 	audienceName, scopesName, idpName := v.NameAsGiven("obo-audience"), v.NameAsGiven("obo-scopes"), v.NameAsGiven("idp")
-	clientIDName, secretName := v.NameAsGiven("obo-client-id"), v.NameAsGiven("obo-client-secret")
+	clientIDName, secretName, keyName := v.NameAsGiven("obo-client-id"), v.NameAsGiven("obo-client-secret"), v.NameAsGiven("obo-client-key")
 	var errs []error
 	c.OBOScopes, errs = parseExchangeScopes(v.value("obo-scopes"))
 	c.OBOClientID, c.OBOClientSecret = parseText(v.value("obo-client-id")), parseText(v.value("obo-client-secret"))
-	if err := v.emptySecretFile("obo-client-secret"); err != nil {
-		errs = append(errs, err)
+	c.OBOClientKey, c.OBOClientKeyID = parseText(v.value("obo-client-key")), parseText(v.value("obo-client-key-id"))
+	for _, name := range []string{"obo-client-secret", "obo-client-key"} {
+		if err := v.emptySecretFile(name); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	hasClientID, hasSecret := v.given("obo-client-id"), v.given("obo-client-secret")
+	hasClientID, hasSecret, hasKey := v.given("obo-client-id"), v.given("obo-client-secret"), v.given("obo-client-key")
+	credentialName := secretName // the exchange client's credential, as given
+	if hasKey && !hasSecret {
+		credentialName = keyName
+	}
 	switch {
-	case hasClientID && !hasSecret:
-		errs = append(errs, errorf("%s is set without %s: the exchange client authenticates with its own secret", clientIDName, secretName))
-	case hasSecret && !hasClientID:
-		errs = append(errs, errorf("%s is set without %s", secretName, clientIDName))
+	case hasClientID && !hasSecret && !hasKey:
+		errs = append(errs, errorf("%s is set without %s or %s: the exchange client authenticates with its own secret or key", clientIDName, secretName, keyName))
+	case hasSecret && hasKey:
+		errs = append(errs, bothSet(secretName, keyName))
+	case !hasClientID && (hasSecret || hasKey):
+		errs = append(errs, errorf("%s is set without %s", credentialName, clientIDName))
+	}
+	// The key's ID and algorithm are read as the sign-in key's are (oidcIdP), kept apart at two callers (AGENTS.md).
+	if c.OBOClientKeyID != "" && !hasKey {
+		errs = append(errs, errorf("%s is set without %s", v.NameAsGiven("obo-client-key-id"), keyName))
 	}
 	var err error
+	if !v.empty("obo-client-key-alg") && !hasKey {
+		errs = append(errs, errorf("%s is set without %s", v.NameAsGiven("obo-client-key-alg"), keyName))
+	} else if c.OBOClientKeyAlg, err = parseKeyAlg(v.value("obo-client-key-alg")); err != nil {
+		errs = append(errs, err)
+	}
 	if c.OBOAudience, err = parseAudience(v.value("obo-audience"), "one audience, such as a Keycloak client ID"); err != nil {
 		return append(errs, err)
 	}
-	if c.OBOAudience == "" && (hasClientID || hasSecret) {
+	if c.OBOAudience == "" && (hasClientID || hasSecret || hasKey) {
 		errs = append(errs, errorf("%s and %s are for the token exchange, which %s turns on: set %s too, or leave them unset (ADR-0033 §4)",
-			clientIDName, secretName, audienceName, audienceName))
+			clientIDName, credentialName, audienceName, audienceName))
 	}
 	switch {
 	case c.OBOAudience == "" && len(c.OBOScopes) > 0:

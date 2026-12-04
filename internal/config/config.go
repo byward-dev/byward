@@ -108,8 +108,11 @@ type Config struct {
 	// turns the exchange on.
 	OBOAudience string
 	// OBOClientID and OBOClientSecret are the exchange client, when it is not the sign-in client
-	// (ADR-0033 §4); set together, and only with OBOAudience.
-	OBOClientID, OBOClientSecret string
+	// (ADR-0033 §4); set together, and only with OBOAudience. OBOClientKey (PEM), with OBOClientKeyID
+	// and OBOClientKeyAlg, is its private_key_jwt credential instead of the secret (#775), read as
+	// OIDCClientKey is.
+	OBOClientID, OBOClientSecret                  string
+	OBOClientKey, OBOClientKeyID, OBOClientKeyAlg string
 	// OBOHeader carries the downstream token to the HTTP upstream.
 	OBOHeader         string
 	StaticClientsFile string
