@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025
+- Status: Accepted; amended by ADR-0025, and 2026-12-04 (#182)
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -89,3 +89,237 @@ entities.
 - **Defer the modern era for stdio to v1.x** — rejected: claude.ai chat would fall back to
   2025-11-25 and spawn a process per tool call.
 - **Legacy SSE upstream** — rejected: deprecated; no evidence of demand.
+
+## Amendment 2026-12-04 (isolating stdio upstream processes with Landlock, #182)
+
+**Context.** Every stdio upstream process runs as byward's own uid, whichever user it serves (§2
+keeps users apart by process, not by permission). So one user's process can read:
+
+- another user's `{session_dir}` files;
+- another process's `/proc/<pid>/environ` and `/proc/<pid>/fd`: these need only a ptrace READ check,
+  which Yama does not gate;
+- another process's memory, where `kernel.yama.ptrace_scope` is 0 (Debian's kernel default) or the
+  kernel has no Yama;
+- byward's own files (the sealing and assertion keys, the store, the secret files) and byward's
+  `/proc/<pid>/environ`: measured in #779 (`docs/security-posture.md`, threat model).
+
+With the sealing keys and the store, one user's hostile or compromised upstream can mint access tokens
+for any user and decrypt every user's IdP refresh token. With On-Behalf-Of (#141), each process
+also holds its own user's downstream token.
+
+The decisions below were grilled on 2026-12-04 and are recorded in #182. Research and measurements are
+in the issue's Evidence section.
+
+**Decision.**
+
+1. **Threat model.** An upstream process must not read another upstream process's files,
+   environment, file descriptors or memory, nor byward's own files and environment. Signals and
+   Unix sockets are covered as far as the kernel allows (decision 6). The network is not.
+2. **Mechanism: Landlock**, one domain per upstream process. It is the one mechanism that works in
+   the shipped container unchanged: uid 65532, all capabilities dropped, the runtime's default
+   seccomp profile. Docker (≥ 23.0, and 20.10.18 and later), containerd, CRI-O and Podman allow the
+   three Landlock system calls in their default profiles.
+3. **A re-exec launcher applies it.** Landlock restricts the calling process, and Go's `os/exec` runs
+   no code between fork and exec. So byward starts `/proc/self/exe` with a hidden subcommand, the
+   ruleset and the upstream command. The launcher:
+   - dispatches before anything else in `main`;
+   - creates a ruleset for the running kernel's ABI and adds the rules;
+   - sets `no_new_privs`;
+   - calls `landlock_restrict_self` on every thread (`CGO_ENABLED=0` builds allow
+     `syscall.AllThreadsSyscall`);
+   - `execve`s the upstream command with the environment byward built.
+
+   Any failure exits with a code of its own and one stderr line, which byward reports as the start
+   error. The launcher never runs the command unconfined. Its only inherited file descriptors are
+   the three stdio pipes (byward opens everything else close-on-exec), so nothing opened before the
+   restriction escapes it.
+4. **The rules.** Only these paths are reachable; everything else is denied.
+
+   | Paths | Rights |
+   |---|---|
+   | `/usr`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/bin`, `/sbin`, `/etc`, `/proc`, `/opt` | read and execute (`READ_FILE`, `READ_DIR`, `EXECUTE`) |
+   | `{session_dir}` | every right the ruleset handles, `RESOLVE_UNIX` included (ABI ≥ 9) |
+   | `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | read and write |
+   | `BYWARD_STDIO_ISOLATION_PATHS`, each entry | read and execute; with a `:rw` suffix, read and write; both with `RESOLVE_UNIX` |
+
+   - A default path that does not exist (`/lib32` on most images) is skipped.
+   - An extra path must exist at startup, or startup refuses, naming the entry.
+   - `HOME` and `TMPDIR` are `{session_dir}/home` and `{session_dir}/tmp`. With isolation on, the
+     operator's env file may not set them: startup refuses it, naming the variable. A `HOME` outside
+     the rules would fail at a server's first write, in a way that names no cause.
+   - With isolation, every process gets a `{session_dir}`, whether or not its command names one.
+   - Extra paths carry `RESOLVE_UNIX` so that naming a directory reaches a local database's socket
+     in it.
+5. **byward's own paths are never reachable.** At startup, with isolation in effect, byward resolves
+   symbolic links on each of its own paths and on each allowed path (default and extra) and compares
+   them. If either contains the other, startup refuses, naming both the setting and the allowed path.
+   - byward's own paths are the sealing keys and assertion keys directories, the store directory
+     and counter file, every secret file (`_FILE` settings), the static clients file, the TLS key,
+     and the temporary directory that holds every `{session_dir}`.
+   - One rule covers both cases: an extra path such as `/var/lib`, and a secret placed under a
+     default path, such as `/etc/byward/client-secret`.
+   - Landlock rules only allow access, so the only way to keep such a file unreachable is to refuse
+     the configuration. The docs keep public CA certificates under `/etc/byward`; they are not
+     secret, and are not checked.
+6. **ABI.** Landlock ABI 1 (Linux 5.13) is the minimum. The ruleset handles every filesystem right
+   the running kernel's ABI has, and from ABI 6 both scopes (`LANDLOCK_SCOPE_SIGNAL`,
+   `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`). go-landlock's BestEffort mode is not used: it succeeds
+   without error even when the kernel has no Landlock.
+7. **One setting, three modes**, `BYWARD_STDIO_ISOLATION`, default `auto`, plus
+   `BYWARD_STDIO_ISOLATION_PATHS` (a comma-separated list of absolute paths, each optionally
+   suffixed `:rw`). Like the other `BYWARD_STDIO_*` settings, they apply to a stdio upstream only.
+
+   | Mode | Landlock available | Landlock unavailable |
+   |---|---|---|
+   | `auto` | isolates; startup and `doctor` report the ABI (decision 8) | starts without isolation: a WARN on every start, naming the cause and the fix, and a `doctor` failure |
+   | `on` | as `auto` | refuses to start, naming the cause |
+   | `off` | no isolation; startup logs one WARN line and `doctor` reports a warning | the same |
+
+   `auto` is the default rather than `on`, because Landlock is missing on hosts operators run today
+   (see Hosts without Landlock below). It never degrades silently. Availability is decided once at
+   startup. After that, a process that cannot be confined fails its own start, in every mode.
+8. **What startup and `doctor` report.**
+   - **Availability.** byward calls `landlock_create_ruleset` with `LANDLOCK_CREATE_RULESET_VERSION`
+     and names the cause from the result:
+     - `ENOSYS`: the kernel was built without Landlock;
+     - `EOPNOTSUPP`: Landlock is built in but not in the active LSM list (`lsm=`);
+     - any other error: the call was refused, for example by a seccomp profile older than the
+       defaults above.
+   - **The ABI**, and one line for each gap the running ABI leaves open:
+
+     | Running ABI | Left open | Line (WARN at startup; warning in `doctor`) |
+     |---|---|---|
+     | below 3 | `truncate(2)` by path, which needs no write right: an upstream process can empty any file byward's uid can write, the store and keys included | "an upstream process can truncate byward's files (Landlock ABI < 3)" |
+     | below 6 | signals to other upstream processes and to byward; abstract Unix sockets | "an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)" |
+     | below 9 | `connect(2)` to pathname Unix sockets outside its rules, other processes' token sockets among them | "an upstream process can connect to Unix sockets outside its rules (Landlock ABI < 9); token sockets still refuse other processes" |
+
+     - The truncate gap is integrity, not a read. It is reported because ABI 1 and 2 are common
+       (Ubuntu 22.04, Amazon Linux 2023 on kernel 6.1, Debian 12).
+     - `LANDLOCK_ACCESS_FS_REFER` needs no line: a ruleset that handles any filesystem right
+       denies reparenting from ABI 1.
+     - `IOCTL_DEV` below ABI 5 needs no line: a process can open only the four device files above.
+   - Each line is the same at every start, so a log search finds it, and `doctor` prints the same
+     text.
+
+**Threat model.** What closes each read, on a host where each layer is in place.
+
+- **Landlock** means this amendment, at ABI ≥ 1 unless the row says otherwise.
+- **#786** means byward calling `prctl(PR_SET_DUMPABLE, 0)` on itself. A child's `execve` resets
+  its own dumpable flag, so #786 protects byward only.
+- **Yama** means `kernel.yama.ptrace_scope` ≥ 1, which gates only ptrace ATTACH checks.
+
+| Read | Kernel check | Landlock | #786 | Yama ≥ 1 |
+|---|---|---|---|---|
+| Another user's `{session_dir}` files | filesystem | **closed** (not in its rules) | no | no |
+| Another process's `/proc/<pid>/environ` | ptrace READ | **closed** (the Landlock ptrace hook checks READ and ATTACH alike) | no | no |
+| Another process's fds: `/proc/<pid>/fd`, `pidfd_getfd` | READ; ATTACH | **closed** | no | `pidfd_getfd` only |
+| Another process's memory: `/proc/<pid>/mem`, `process_vm_readv`, `ptrace` | ATTACH | **closed** | no | **closed** for non-descendants |
+| byward's keys, store and secret files | filesystem | **closed**, with decision 5 | no | no |
+| byward's `/proc/<pid>/environ` | ptrace READ | **closed** | **closed** | no |
+| byward's fds | READ; ATTACH | **closed** | **closed** | `pidfd_getfd` only |
+| byward's memory | ATTACH | **closed** | **closed** | **closed** (byward is the parent, not a descendant) |
+| Writing outside its own `{session_dir}` (and the `:rw` extra paths) | filesystem | **closed**; `truncate(2)` only from ABI 3 | no | no |
+| Another process's token socket | `connect(2)`, then the descendant check | refused from ABI 9; the descendant check refuses on every host | no | no |
+| Signals to byward or another process | `kill_ok_by_cred` | **closed** from ABI 6 | no | no |
+
+Left open by every layer:
+- **Other processes' `/proc/<pid>/cmdline`, `stat` and `status`.** These are world-readable and
+  pass no ptrace check (`fs/proc/base.c`), so a process can see another's command line, a
+  `{session_dir}` path among it. Command lines hold no secrets: the startup log already shows them.
+- **The network**, loopback included (decision 1).
+- **Abstract Unix sockets below ABI 6.**
+- **An extra path given `:rw`**, which every user's process shares. The docs name this, and
+  `{session_dir}` stays the only per-process writable place.
+- Inside one user's process tree (a launcher such as `npx` and its server), all processes share
+  one domain and can read each other, as they can today.
+
+**How #141's descendant check and token socket work under the launcher.**
+
+- **The PID is unchanged.** `execve` replaces the launcher's program but keeps its process, so
+  `cmd.Process.Pid` is the upstream process's PID. Everything keyed on it works as it does today:
+  - `Setpgid` and the process group kill;
+  - the reaper that closes the socket;
+  - the descendant check's root.
+- **The descendant check runs in byward, which is not confined.** It reads the peer's uid and PID
+  with `SO_PEERCRED`, walks `/proc/<pid>/stat` up to the root, and confirms the peer by its pidfd.
+  - A Landlock domain restricts only the processes inside it, never byward's reads of them.
+  - #786 measured that byward's read of a child's `/proc/<pid>/stat` and of its own
+    `/proc/self/fdinfo` still work when byward is not dumpable.
+- **The socket stays at `{session_dir}/token.sock`**, created by byward before the start, as today.
+  It is not added as a rule of its own:
+  - it is already there, and the `{session_dir}` rule covers it, so there is no second path to keep
+    in step with the socket's;
+  - from ABI 9 the same rule's `RESOLVE_UNIX` lets the process connect to its own socket and to no
+    other. The right applies to server sockets created outside the domain, and byward creates this
+    one;
+  - other processes' session directories cannot be listed, because byward's temporary directory is
+    in no rule (decision 5);
+  - with isolation, every process has a `{session_dir}` (decision 4), so the socket always has
+    one.
+- **Below ABI 9, the descendant check is the only refusal.** A process can learn another's socket
+  path from that process's command line and connect to it. The check refuses the connection,
+  because the peer is not a descendant of that socket's process. From ABI 9, Landlock refuses first,
+  and the check stays for the hosts below.
+
+**Hosts without Landlock**, where `auto` starts without isolation and `on` refuses. From the
+vendors' kernel configs and sources, read 2026-12-04; the full table is in #182's research.
+
+| Host | Landlock |
+|---|---|
+| GKE Container-Optimized OS before cos-133, so GKE Standard and Autopilot before 1.37.1 | absent (not in the kernel config) |
+| Cloud Run first generation (gVisor) | absent as deployed; gVisor added ABI 1 only on 2026-12-03 |
+| RHEL 9.0 to 9.5 | absent (enabled from 9.6, kernel 5.14.0-570, at ABI 5) |
+| Docker Desktop before 4.60 | absent; measured on its 6.10.14 kernel (`ENOSYS`) |
+| AWS Fargate | likely absent: based on Amazon Linux 2, whose kernels have none; AWS publishes no config |
+| Cloud Run second generation, Azure Container Apps | unknown: no published kernel; a runtime probe is needed |
+| macOS | no Landlock; byward's darwin builds are for development |
+
+Present at a low ABI, so isolation applies with the gaps of decision 8:
+
+| ABI | Hosts |
+|---|---|
+| 1 | Ubuntu 22.04: GKE and AKS node images |
+| 2 | Amazon Linux 2023 on kernel 6.1 (the ECS default, EKS up to 1.32, Bottlerocket 1.32 and ecs-2); Debian 12 |
+| 3 | Azure Linux 3.0 (AKS); Flatcar LTS |
+
+Hosts from ABI 6 up close everything in the threat model except pathname sockets: Amazon Linux 2023
+on 6.12, RHEL 9.7 and 10, Debian 13, COS 133, Bottlerocket on 6.12 and later.
+
+**Consequences.**
+
+- On a host with Landlock, an upstream server that is compromised or hostile reaches only its own
+  user's data and the system's read-only files. byward's keys, store and secrets, and every other
+  user's processes, are out of its reach.
+- The default ruleset ran these servers unchanged, on Ubuntu 22.04 (ABI 4) and 24.04 (ABI 8), as
+  uid 65532 with all capabilities dropped (8 of 8):
+  - server-everything and server-memory (npx);
+  - mcp-server-time (uvx);
+  - mongodb-mcp-server, server-sequential-thinking, mcp-server-fetch and mcp-clickhouse;
+  - github-mcp-server (Go).
+- Some servers need extra paths:
+  - Playwright needs `/ms-playwright` read-only and `/dev/shm` read-write;
+  - the filesystem server needs its data directory.
+
+  mcp-server-git was not tested.
+- A server that reads files elsewhere fails with `EACCES` until the operator names the path. The docs
+  list the servers above and say how to find the path.
+- Each process start adds one exec of byward's own binary. Its cost is to be measured in the
+  implementation.
+- `docs/security-posture.md` and `harden-a-deployment.md` §10 change with the implementation. The
+  stdio Known gap narrows to the hosts without Landlock and the gaps of decision 8.
+
+**Considered.**
+
+- **A uid per process.** Rejected: it needs `CAP_SETUID` and `CAP_SETGID`, which the image drops.
+- **A user namespace per process** (bubblewrap, nsjail, gVisor's rootless mode). Rejected:
+  - Docker, containerd and CRI-O allow `unshare` and `clone(CLONE_NEWUSER)` only with
+    `CAP_SYS_ADMIN`; `unshare -U` was refused in the container;
+  - a single-uid map would still give every process the same kernel uid, which separates nothing
+    that is not hidden.
+- **An external wrapper the operator configures.** Rejected: the guarantee would depend on each
+  deployment's setup.
+- **Requiring Landlock (`on` as the default).** Rejected for now: it would refuse GKE before 1.37.1,
+  RHEL 9.0–9.5 and older Docker Desktop.
+- **go-landlock's BestEffort mode.** Rejected: it degrades silently.
+- **Making byward non-dumpable here.** Split out to #786: it protects byward's environment, fds and
+  memory on every Linux host, Landlock or not, and needs no setting.

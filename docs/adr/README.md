@@ -10,7 +10,7 @@ ADR itself, with its issue. The last column lists both.
 |---|---|---|---|
 | [0001](0001-scope-auth-only-proxy-entra-first-class.md) | Scope: auth-only proxy, public OSS, Entra first-class | — | 2026-11-06 (rate limiting) |
 | [0002](0002-repo-structure-for-agents.md) | Repository structure optimised for coding agents | — | 2026-11-14 (§2, features.md archived; §8, skills) |
-| [0003](0003-upstream-kinds.md) | Upstream kinds: HTTP relay; stdio processes never shared between users | F1 | ADR-0025 |
+| [0003](0003-upstream-kinds.md) | Upstream kinds: HTTP relay; stdio processes never shared between users | F1 | ADR-0025; 2026-12-04 (#182, Landlock isolation) |
 | [0004](0004-spec-revisions-pass-through.md) | Spec revisions: serve both eras, pass through, never translate | F2 | ADR-0007; 2026-11-06 (#61); 2026-11-07 (#168) |
 | [0005](0005-auth-modes-broker-only.md) | Auth modes: broker only (a loopback no-auth mode added by ADR-0027) | F3 | ADR-0027 |
 | [0006](0006-token-model.md) | Token model: minted, sealed proxy tokens with a revocation deny list | F4 | ADR-0007; 2026-11-14 (#287); 2026-11-28 (#722) |
