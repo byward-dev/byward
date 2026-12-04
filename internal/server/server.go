@@ -88,9 +88,9 @@ func Handler(cfg *config.Config, log *slog.Logger, up http.Handler, v resource.V
 	// page sends its own origin), so it is always allowed; the MCP conformance rebinding scenario
 	// expects it to be accepted.
 	origins := append([]string{cfg.Origin()}, cfg.AllowedOrigins...)
-	mux.Handle(cfg.PublicURL.Path, origin.Origins(o.Audit, origins,
+	mux.Handle(cfg.PublicURL.Path, noStore(origin.Origins(o.Audit, origins,
 		mcpMethods(guard(auditRequests(o.Audit, cfg.IdP, auditedMethods(cfg),
-			limitBody(MaxMCPBody, admit(MaxInFlight, MaxStreams, o.Metrics, up)))))))
+			limitBody(MaxMCPBody, admit(MaxInFlight, MaxStreams, o.Metrics, up))))))))
 
 	hosts := append([]string{cfg.PublicURL.Host}, cfg.AllowedHosts...)
 	rt := routeOf(mux)

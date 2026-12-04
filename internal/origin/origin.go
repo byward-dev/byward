@@ -19,8 +19,9 @@ import (
 // case-insensitively, an IP address in any spelling as browsers serialize it). One default port,
 // :443 or :80, is ignored, once: a proxy behind a TLS-terminating load balancer may send the host
 // with :80 (nginx's $host:$server_port), and a default port on the right host names no other site.
-// Mismatches get 421 Misdirected Request and an audit event, rate-limited per source because the
-// sender is not authenticated.
+// Mismatches get 421 Misdirected Request, never stored by a cache (Cache-Control: no-store, as every
+// MCP endpoint answer, #811), and an audit event, rate-limited per source because the sender is not
+// authenticated.
 func Hosts(rec *audit.Log, allowed []string, next http.Handler) http.Handler {
 	set := map[string]bool{}
 	for _, h := range allowed {
@@ -29,6 +30,7 @@ func Hosts(rec *audit.Log, allowed []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !set[host.MatchKey(r.Host)] {
 			rec.RecordUnauthenticated(r, audit.Event{Name: audit.HostRejected, Outcome: audit.Failure, Host: r.Host})
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 			return
 		}
