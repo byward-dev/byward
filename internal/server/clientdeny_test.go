@@ -35,9 +35,7 @@ func TestADeniedClientIDsProxyTokenIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Accept", "application/json, text/event-stream")
-		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header = mcpHeader(tok)
 		before := len(a.up.Requests())
 		rec := httptest.NewRecorder()
 		a.public.ServeHTTP(rec, r)

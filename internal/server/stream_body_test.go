@@ -63,6 +63,8 @@ func TestAStreamTheUpstreamStartsBeforeTheRequestBodyEndsReachesTheMCPClientWhol
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	// Written as raw bytes, so mcpHeader's headers are spelled out: the request sends only part of
+	// the body it announces.
 	_, _ = io.WriteString(c, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n"+
 		"Content-Length: "+strconv.Itoa(len(body))+"\r\n\r\n"+body[:10])
 	res, err := http.ReadResponse(bufio.NewReader(c), nil)

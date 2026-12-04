@@ -36,9 +36,7 @@ func TestATrailerNamedLikeAProxySetHeaderNeverReachesTheUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Host = "mcp.example.com"
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header = mcpHeader(tok)
 	req.Trailer = http.Header{}
 	for _, n := range names {
 		req.Trailer.Set(n, "forged")

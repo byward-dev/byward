@@ -78,8 +78,7 @@ func TestACIMDClientSignsInAndUsesALegacySession(t *testing.T) {
 	}
 
 	mcp := func(session string) *http.Response {
-		h := http.Header{"Authorization": {"Bearer " + tokens.AccessToken}, "Content-Type": {"application/json"},
-			"Accept": {"application/json, text/event-stream"}}
+		h := mcpHeader(tokens.AccessToken)
 		if session != "" {
 			h.Set(mcpsession.Header, session)
 		}

@@ -83,9 +83,7 @@ func TestWithoutAuthenticationTheUpstreamGetsOnlyTheOperatorCredential(t *testin
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
-	r.Header.Set("Authorization", "Bearer the-clients-token")
+	r.Header = mcpHeader("the-clients-token")
 	s.Public.Handler.ServeHTTP(httptest.NewRecorder(), r)
 	got, ok := up.Last()
 	if !ok {

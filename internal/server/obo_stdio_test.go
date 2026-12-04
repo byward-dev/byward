@@ -97,8 +97,7 @@ func TestOfflineChecksRefuseATempDirTooLongForTheTokenSocketOnlyWithOnBehalfOf(t
 // initialize starts a legacy MCP session with the access token and returns its ID.
 func (e *oboEnv) initialize(t *testing.T, access string) string {
 	t.Helper()
-	res := e.send(t, http.DefaultClient, "POST", "/mcp", strings.NewReader(initializeBody), http.Header{"Authorization": {"Bearer " + access},
-		"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}})
+	res := e.send(t, http.DefaultClient, "POST", "/mcp", strings.NewReader(initializeBody), mcpHeader(access))
 	body := readAll(t, res)
 	if res.StatusCode != http.StatusOK || res.Header.Get(mcpsession.Header) == "" {
 		t.Fatalf("initialize: %d %s", res.StatusCode, body)

@@ -99,13 +99,9 @@ func (e *realClientEnv) requireOneToolCallWithOnlyTheAssertion(t *testing.T) {
 func (e *realClientEnv) requireTokenStillRequired(t *testing.T) {
 	t.Helper()
 	before := len(e.up.Requests())
-	for name, auth := range map[string]string{"no token": "", "a token byward did not issue": "Bearer garbage"} {
+	for name, bearer := range map[string]string{"no token": "", "a token byward did not issue": "garbage"} {
 		req, _ := http.NewRequest(http.MethodPost, e.MCPURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		if auth != "" {
-			req.Header.Set("Authorization", auth)
-		}
+		req.Header = mcpHeader(bearer)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

@@ -129,9 +129,7 @@ func bindingProxy(t *testing.T, upstreamURL string, users twoUsers, extra ...str
 func mcpRequest(ctx context.Context, srv *httptest.Server, token, body string) *http.Request {
 	r, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/mcp", strings.NewReader(body))
 	r.Host = "mcp.example.com"
-	r.Header.Set("Authorization", "Bearer "+token)
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header = mcpHeader(token)
 	return r
 }
 

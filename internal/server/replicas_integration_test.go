@@ -215,9 +215,7 @@ func startReplica(t *testing.T, cfg *config.Config) *replica {
 // mcpPing sends an MCP ping with the access token to the replica and returns the status.
 func mcpPing(s *Servers, access string) int {
 	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
-	r.Header.Set("Authorization", "Bearer "+access)
+	r.Header = mcpHeader(access)
 	w := httptest.NewRecorder()
 	s.Public.Handler.ServeHTTP(w, r)
 	return w.Code

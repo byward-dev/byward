@@ -257,11 +257,11 @@ func (s *loadSide) send(ctx context.Context, u, k int, session string) (string, 
 	if s.host != "" {
 		req.Host = s.host
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	bearer := ""
 	if s.tokens != nil {
-		req.Header.Set("Authorization", "Bearer "+s.tokens[u])
+		bearer = s.tokens[u]
 	}
+	req.Header = mcpHeader(bearer)
 	if session != "" {
 		req.Header.Set(mcpsession.Header, session)
 	}

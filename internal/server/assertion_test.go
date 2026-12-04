@@ -72,8 +72,7 @@ func (a asserting) call(t *testing.T, c token.Claims, header http.Header) fakeup
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header = mcpHeader("")
 	for k, v := range header {
 		r.Header[k] = v
 	}
@@ -98,9 +97,7 @@ func mcpAssertion(t *testing.T, base, host string, up *fakeupstream.Server, acce
 	if host != "" {
 		r.Host = host
 	}
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
-	r.Header.Set("Authorization", "Bearer "+access)
+	r.Header = mcpHeader(access)
 	res, err := http.DefaultClient.Do(r)
 	if err != nil {
 		t.Fatal(err)

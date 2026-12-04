@@ -109,8 +109,7 @@ func TestIntegrationTheReleaseImageServes(t *testing.T) {
 
 	r, _ := http.NewRequest(http.MethodPost, base+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
 	r.Host = "mcp.example.com"
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header = mcpHeader("")
 	res, err := http.DefaultClient.Do(r)
 	if err != nil {
 		t.Fatal(err)
