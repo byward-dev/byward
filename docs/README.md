@@ -58,6 +58,8 @@ Then, for every deployment:
   holds DBHub's token.
 - [mcp-clickhouse behind byward](how-to/behind-byward/mcp-clickhouse.md): each user queries
   ClickHouse with the role their IdP roles map to.
+- [mcp-trino behind byward](how-to/behind-byward/mcp-trino.md): every query runs in Trino as the
+  signed-in user, under their own access rules.
 
 ### Your MCP clients
 
