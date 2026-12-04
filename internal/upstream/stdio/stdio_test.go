@@ -405,12 +405,8 @@ func TestEachProcessGetsItsOwnSessionDirRemovedOnExit(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir := strings.TrimSuffix(strings.TrimPrefix(args[0], "--data="), "/db")
-		var env []string
-		if err := json.Unmarshal([]byte(call(t, p, "env")), &env); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(env, "STATE="+dir) {
-			t.Fatalf("env %q lacks STATE=%s", env, dir)
+		if got := envOf(t, p)["STATE"]; got != dir {
+			t.Fatalf("env STATE=%q, want %s", got, dir)
 		}
 		fi, err := os.Stat(dir)
 		if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {

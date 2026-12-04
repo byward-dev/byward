@@ -237,7 +237,7 @@ func count(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
-// startError is err, from starting the process, as an error may show it. The start names the
+// startError is err, from starting or launching the process, as an error may show it. The start names the
 // resolved path (fork/exec <path>: …), so when that path was found on the operator env's PATH, the
 // program is named as configured instead, and where it was found, keeping the cause (pe.Err; a
 // wrapper around the *fs.PathError is dropped): the returned *fs.PathError's Path is that display

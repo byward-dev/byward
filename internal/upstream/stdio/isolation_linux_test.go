@@ -195,7 +195,10 @@ func TestTheTokenSocketAndDescendantCheckWorkUnderTheLauncher(t *testing.T) {
 	// Bob's socket refuses alice: from ABI 9 Landlock refuses the connect; below it the descendant
 	// check refuses the request.
 	got := call(t, a, "tokenat "+bobSocket)
-	if abi, _ := isolation.ABI(); abi >= 9 && strings.HasPrefix(got, "error ") && strings.Contains(got, "permission denied") {
+	if abi, _ := isolation.ABI(); abi >= 9 {
+		if !strings.HasPrefix(got, "error ") || !strings.Contains(got, "permission denied") {
+			t.Fatalf("alice asked bob's socket and got %q, want Landlock's refusal of the connect at ABI %d", got, abi)
+		}
 		return
 	}
 	if strings.HasPrefix(got, "error ") {

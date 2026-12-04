@@ -3,6 +3,7 @@
 package stdio
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -72,13 +73,17 @@ func TestALauncherFailureFailsTheStartNamingItsCauseAndLeavesNothingBehind(t *te
 		want    []string
 		hide    string // never in the error, when set
 		wantErr error
+		timeout time.Duration // the spawn timeout, when not guard
 	}{
-		{name: "never execs", script: "sleep 5", want: []string{"spawn timeout", "did not exec"}},
+		{name: "never execs", script: "sleep 5", timeout: 300 * time.Millisecond, want: []string{"spawn timeout", "did not exec"}, wantErr: context.DeadlineExceeded},
 		{name: "unreadable report", script: "echo junk >&3; exit 121", want: []string{"unreadable report"}},
 		{name: "rule: the session directory", script: report(isolation.StepRule, defaults, syscall.EINVAL),
 			want: []string{"isolation: rule for ", "/byward-session-"}, wantErr: syscall.EINVAL},
 		{name: "rule under the operator's PATH entry", script: report(isolation.StepRule, defaults+1, syscall.EINVAL), hidden: true,
 			want: []string{"isolation: rule " + strconv.Itoa(defaults+1) + ":"}, hide: fakeDir, wantErr: syscall.EINVAL},
+		{name: "rule outside the operator's PATH entry, the command found on it", script: report(isolation.StepRule, defaults, syscall.EINVAL), hidden: true,
+			want: []string{"isolation: rule for ", "/byward-session-"}, wantErr: syscall.EINVAL},
+		{name: "rule at a negative index", script: report(isolation.StepRule, -1, syscall.EINVAL), want: []string{"isolation: rule -1:"}},
 		{name: "rule out of range", script: report(isolation.StepRule, 999, syscall.EINVAL), want: []string{"isolation: rule 999:"}},
 		{name: "restrict", script: report(isolation.StepRestrict, 0, syscall.EPERM), want: []string{"isolation: restrict:"}, wantErr: syscall.EPERM},
 		{name: "exec refused", script: report(isolation.StepExec, 0, syscall.EACCES),
@@ -92,8 +97,8 @@ func TestALauncherFailureFailsTheStartNamingItsCauseAndLeavesNothingBehind(t *te
 			tmp := t.TempDir()
 			h := newHarness(t, func(cfg *Config) {
 				cfg.TempDir, cfg.SpawnTimeout = tmp, guard
-				if c.script == "sleep 5" {
-					cfg.SpawnTimeout = 300 * time.Millisecond
+				if c.timeout != 0 {
+					cfg.SpawnTimeout = c.timeout
 				}
 				cfg.Isolation = &Isolation{Launcher: fakeLauncher(t, c.script)}
 				if c.hidden {
@@ -126,19 +131,13 @@ func TestALauncherFailureFailsTheStartNamingItsCauseAndLeavesNothingBehind(t *te
 	}
 }
 
-// The launcher takes only absolute paths, so byward makes a relative command and TempDir absolute.
-func TestWithIsolationARelativeCommandAndTempDirReachTheLauncherAbsolute(t *testing.T) {
-	cwd := t.TempDir()
-	t.Chdir(cwd)
-	if err := os.Symlink(fakeBin, "fakestdio"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir("sessions", 0o700); err != nil {
-		t.Fatal(err)
-	}
+// launcherArgs starts a process with edit's config and a launcher that records its arguments and
+// fails, and returns the arguments: the command after --, and the session directory's rule.
+func launcherArgs(t *testing.T, edit func(*Config)) (command, session string) {
+	t.Helper()
 	argsFile := filepath.Join(t.TempDir(), "args")
 	h := newHarness(t, func(c *Config) {
-		c.Command, c.TempDir = []string{"./fakestdio"}, "sessions"
+		edit(c)
 		c.Isolation = &Isolation{Launcher: fakeLauncher(t, `printf '%s\n' "$@" > '`+argsFile+`'; `+report(isolation.StepExec, 0, syscall.EACCES))}
 	})
 	if _, _, err := h.m.Get(t.Context(), "a1", alice); err == nil {
@@ -150,11 +149,40 @@ func TestWithIsolationARelativeCommandAndTempDirReachTheLauncherAbsolute(t *test
 	}
 	args := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	i := slices.Index(args, "--")
-	if i < 0 || i+1 >= len(args) || !filepath.IsAbs(args[i+1]) || filepath.Base(args[i+1]) != "fakestdio" {
-		t.Fatalf("the launcher got %q, want an absolute command after --", args)
+	if i < 0 || i+1 >= len(args) {
+		t.Fatalf("the launcher got %q, want a command after --", args)
 	}
-	session := args[2+len(isolation.DefaultRules())]
-	if dir, ok := strings.CutPrefix(session, "f:"); !ok || !filepath.IsAbs(dir) || !strings.Contains(dir, "/sessions/byward-session-") {
-		t.Fatalf("the session directory's rule is %q, want an absolute path under sessions", session)
+	session, ok := strings.CutPrefix(args[2+len(isolation.DefaultRules())], "f:")
+	if !ok {
+		t.Fatalf("the launcher got %q, want the session directory's rule after the defaults", args)
+	}
+	return args[i+1], session
+}
+
+// The launcher takes only absolute paths, so byward makes a relative command and TempDir absolute.
+func TestWithIsolationARelativeCommandAndTempDirReachTheLauncherAbsolute(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Symlink(fakeBin, "fakestdio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("sessions", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command, session := launcherArgs(t, func(c *Config) { c.Command, c.TempDir = []string{"./fakestdio"}, "sessions" })
+	if !filepath.IsAbs(command) || filepath.Base(command) != "fakestdio" {
+		t.Errorf("the launcher got the command %q, want it absolute", command)
+	}
+	if !filepath.IsAbs(session) || !strings.Contains(session, "/sessions/byward-session-") {
+		t.Errorf("the session directory is %q, want an absolute path under sessions", session)
+	}
+}
+
+// Without a TempDir, the session directories are made in TMPDIR, not byward's working directory.
+func TestWithIsolationAnUnsetTempDirMeansTMPDIR(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	_, session := launcherArgs(t, func(c *Config) { c.TempDir = "" })
+	if filepath.Dir(session) != tmp {
+		t.Errorf("the session directory is %q, want it in TMPDIR %s", session, tmp)
 	}
 }
