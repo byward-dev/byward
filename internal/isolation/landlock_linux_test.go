@@ -62,6 +62,7 @@ func TestEachAccessAllowsOnlyItsRightsWithinTheHandledOnes(t *testing.T) {
 // A rule on a file gets only the file rights (Landlock refuses directory rights on a file with
 // EINVAL), a missing path is skipped, and a failing rule is reported by its index. addRule only adds
 // to a ruleset this test never enforces, so the test's own thread stays unconfined.
+// The ruleset is created as restrictAndExec creates it, without the scopes addRule does not use.
 func TestRulesOnFilesGetFileRightsMissingPathsAreSkippedAndAFailingRuleIsReportedByIndex(t *testing.T) {
 	abi, err := ABI()
 	if err != nil {
@@ -94,7 +95,7 @@ func TestRulesOnFilesGetFileRightsMissingPathsAreSkippedAndAFailingRuleIsReporte
 		f, ok := addRule(int(rfd), i, c.rule, attr.handledFS)
 		switch {
 		case c.want == 0 && !ok:
-			t.Errorf("%s: %+v, want it added", c.name, f)
+			t.Errorf("%s: %+v, want it added or skipped", c.name, f)
 		case c.want != 0 && f != (Failure{Step: StepRule, Rule: i, Errno: c.want}):
 			t.Errorf("%s: %+v, want rule %d failing with %v", c.name, f, i, c.want)
 		}

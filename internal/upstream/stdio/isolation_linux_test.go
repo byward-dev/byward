@@ -3,11 +3,13 @@
 package stdio
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -246,5 +248,27 @@ func TestAnIsolatedCommandOutsideTheRulesFailsItsStartNamingIsolation(t *testing
 	}
 	if n := h.m.Len(); n != 0 {
 		t.Fatalf("%d processes left after a refused start", n)
+	}
+}
+
+func TestAnExtraPathTheLauncherCannotAddFailsTheStartNamingIt(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	h := isolatedHarness(t, func(c *Config) {
+		c.TempDir = tmp
+		c.Isolation.Paths = append(c.Isolation.Paths, isolation.Rule{Path: loop, Access: isolation.ReadExec})
+	})
+	_, _, err := h.m.Get(t.Context(), "a1", alice)
+	if err == nil || !strings.Contains(err.Error(), "isolation: rule for "+loop+":") || !errors.Is(err, syscall.ELOOP) {
+		t.Fatalf("Get: %v, want a start error naming the rule for %s and ELOOP", err, loop)
+	}
+	if n := h.m.Len(); n != 0 {
+		t.Fatalf("%d processes left after a refused start", n)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Fatalf("the session directory was left behind: %v", left)
 	}
 }
