@@ -1,6 +1,6 @@
 # ADR-0022: Machine-to-machine — accept Entra app-only tokens, opt-in, in v0.1
 
-- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64)
+- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64); amended by ADR-0034 (§10)
 - Date: 2026-11-06
 - Issue: #16 (F15)
 
@@ -70,6 +70,8 @@ Runtime (2026-11-06):
    `client_credentials` and `jwt-bearer` with `unsupported_grant_type`; metadata does not list them.
 10. **v0.2:** client credentials at our own authorization server; ID-JAG once Entra issues it or users
     ask.
+    _Amended by ADR-0034 (2026-12-04, #796):_ ID-JAG is designed there for any IdP that issues it, not
+    only Entra, and is built when a mainstream MCP client ships the extension; until then §9 holds.
 
 ## Consequences
 
