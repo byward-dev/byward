@@ -13,6 +13,7 @@
 //	crash         exit with status 3
 //	open PATH     open PATH for reading, print "ok" or "error <reason>"
 //	write PATH    create PATH and write to it, print "ok" or "error <reason>"
+//	readlink PATH print "ok" when PATH is a symbolic link it may read, or "error <reason>"
 //	nonewprivs    print the NoNewPrivs line of /proc/self/status
 //	tokenat PATH  ask the token socket at PATH, as "token" asks its own
 //
@@ -195,6 +196,9 @@ func main() {
 			reply(outcome(err))
 		case "write":
 			reply(outcome(os.WriteFile(arg, []byte("x"), 0o600)))
+		case "readlink":
+			_, err := os.Readlink(arg)
+			reply(outcome(err))
 		case "tokenat":
 			reply(askTokenAt(arg))
 		case "nonewprivs":

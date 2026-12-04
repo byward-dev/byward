@@ -116,16 +116,23 @@ func TestAnIsolatedProcessCannotReachAnotherUsersFilesEnvironmentOrMemory(t *tes
 			t.Fatalf("bob could not open his own %s: %q", own, got)
 		}
 	}
-	for _, theirs := range []string{filepath.Join(bobDir, "secret"), bobDir, proc(b.PID(), "environ"), proc(b.PID(), "mem"), proc(b.PID(), "fd")} {
+	// Opening /proc/<pid>/fd itself takes no ptrace check; reading an entry's link does.
+	if got := call(t, b, "readlink "+proc(b.PID(), "fd/0")); got != "ok" {
+		t.Fatalf("bob could not read his own descriptor's link: %q", got)
+	}
+	for _, theirs := range []string{filepath.Join(bobDir, "secret"), bobDir, proc(b.PID(), "environ"), proc(b.PID(), "mem")} {
 		if got := call(t, a, "open "+theirs); !strings.HasPrefix(got, "error ") {
 			t.Errorf("alice opened bob's %s: %q", theirs, got)
 		}
+	}
+	if got := call(t, a, "readlink "+proc(b.PID(), "fd/0")); !strings.HasPrefix(got, "error ") {
+		t.Errorf("alice read bob's descriptor's link: %q", got)
 	}
 }
 
 func TestAnIsolatedProcessCannotReadBywardsKeysStoreOrEnvironment(t *testing.T) {
 	keys, store := secretFile(t, "sealing-key"), secretFile(t, "byward.db")
-	byward := []string{keys, store, filepath.Dir(keys), proc(os.Getpid(), "environ"), proc(os.Getpid(), "mem")}
+	byward := []string{keys, store, filepath.Dir(keys), proc(os.Getpid(), "environ")}
 	// The control: without isolation the same process reads every one of them.
 	plain := newHarness(t, nil).get(t, "a1", alice)
 	for _, path := range byward {
@@ -134,7 +141,9 @@ func TestAnIsolatedProcessCannotReadBywardsKeysStoreOrEnvironment(t *testing.T) 
 		}
 	}
 	p := isolatedHarness(t, nil).get(t, "a1", alice)
-	for _, path := range byward {
+	// byward's memory has no control: Yama at ptrace_scope 1, as on the CI runner, already refuses a
+	// child access to its parent's. Landlock refuses it on any host.
+	for _, path := range append(byward, proc(os.Getpid(), "mem")) {
 		if got := call(t, p, "open "+path); !strings.HasPrefix(got, "error ") {
 			t.Errorf("an isolated process opened byward's %s: %q", path, got)
 		}
