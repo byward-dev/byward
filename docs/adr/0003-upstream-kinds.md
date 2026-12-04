@@ -150,17 +150,32 @@ in the issue's Evidence section.
    - With isolation, every process gets a `{session_dir}`, whether or not its command names one.
    - Extra paths carry `RESOLVE_UNIX` so that naming a directory reaches a local database's socket
      in it.
-5. **byward's own paths are never reachable.** At startup, with isolation in effect, byward resolves
-   symbolic links on each of its own paths and on each allowed path (default and extra) and compares
-   them. If either contains the other, startup refuses, naming both the setting and the allowed path.
-   - byward's own paths are the sealing keys and assertion keys directories, the store directory
-     and counter file, every secret file (`_FILE` settings), the static clients file, the TLS key,
-     and the temporary directory that holds every `{session_dir}`.
-   - One rule covers both cases: an extra path such as `/var/lib`, and a secret placed under a
-     default path, such as `/etc/byward/client-secret`.
-   - Landlock rules only allow access, so the only way to keep such a file unreachable is to refuse
-     the configuration. The docs keep public CA certificates under `/etc/byward`; they are not
-     secret, and are not checked.
+5. **byward's own paths and the allowed paths.** At startup, with isolation in effect, byward
+   resolves symbolic links on each of its own paths and on each allowed path, then compares them.
+   An overlap is a path that contains the other, in either direction.
+   - **byward's own paths:**
+     - the sealing keys and assertion keys directories;
+     - every secret file (`_FILE` settings) and the TLS key;
+     - the store directory, its counter file and the static clients file;
+     - the temporary directory that holds every `{session_dir}`.
+
+     Public CA certificates are not secret and are not checked.
+   - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
+     the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
+   - **A default path that contains one of them** depends on the mode. Examples: a secret under
+     `/etc/byward/` (as `deploy.md` mounts the keys and the IdP secret today), a TLS key under
+     `/etc/ssl/private/`, or a data directory or `TMPDIR` under `/opt`.
+     - `on`: startup refuses, naming the setting and the default path.
+     - `auto`: byward isolates anyway. It logs a WARN on every start naming the setting and the
+       path an upstream process can read, and `doctor` fails.
+   - **Why `auto` does not refuse:**
+     - Landlock rules only allow access, so a file under an allowed directory can't be carved out.
+     - Refusing would stop a working stdio deployment at its first upgrade (the user's call,
+       2026-12-04).
+     - Isolation that leaves one file reachable still closes every other read in the threat model.
+   - **The exception is the temporary directory.** If it sits under a default path, every
+     `{session_dir}` is readable by every upstream process, so cross-user file reads stay open. Its
+     WARN says so. Writes stay confined, because default paths are read-only.
 6. **ABI.** Landlock ABI 1 (Linux 5.13) is the minimum. The ruleset handles every filesystem right
    the running kernel's ABI has, and from ABI 6 both scopes (`LANDLOCK_SCOPE_SIGNAL`,
    `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`). go-landlock's BestEffort mode is not used: it succeeds
@@ -171,8 +186,8 @@ in the issue's Evidence section.
 
    | Mode | Landlock available | Landlock unavailable |
    |---|---|---|
-   | `auto` | isolates; startup and `doctor` report the ABI (decision 8) | starts without isolation: a WARN on every start, naming the cause and the fix, and a `doctor` failure |
-   | `on` | as `auto` | refuses to start, naming the cause |
+   | `auto` | isolates; startup and `doctor` report the ABI (decision 8) and any own path under a default path (decision 5) | starts without isolation: a WARN on every start, naming the cause and the fix, and a `doctor` failure |
+   | `on` | as `auto`, but refuses to start when one of byward's own paths sits under a default path | refuses to start, naming the cause |
    | `off` | no isolation; startup logs one WARN line and `doctor` reports a warning | the same |
 
    `auto` is the default rather than `on`, because Landlock is missing on hosts operators run today
@@ -214,7 +229,7 @@ in the issue's Evidence section.
 | Another process's `/proc/<pid>/environ` | ptrace READ | **closed** (the Landlock ptrace hook checks READ and ATTACH alike) | no | no |
 | Another process's fds: `/proc/<pid>/fd`, `pidfd_getfd` | READ; ATTACH | **closed** | no | `pidfd_getfd` only |
 | Another process's memory: `/proc/<pid>/mem`, `process_vm_readv`, `ptrace` | ATTACH | **closed** | no | **closed** for non-descendants |
-| byward's keys, store and secret files | filesystem | **closed**, with decision 5 | no | no |
+| byward's keys, store and secret files | filesystem | **closed**, except a file under a default path in `auto` (decision 5) | no | no |
 | byward's `/proc/<pid>/environ` | ptrace READ | **closed** | **closed** | no |
 | byward's fds | READ; ATTACH | **closed** | **closed** | `pidfd_getfd` only |
 | byward's memory | ATTACH | **closed** | **closed** | **closed** (byward is the parent, not a descendant) |
@@ -228,6 +243,9 @@ Left open by every layer:
   `{session_dir}` path among it. Command lines hold no secrets: the startup log already shows them.
 - **The network**, loopback included (decision 1).
 - **Abstract Unix sockets below ABI 6.**
+- **In `auto`, one of byward's own paths under a default path** (decision 5): that file or
+  directory stays readable by every upstream process. If it is the temporary directory, every
+  `{session_dir}` does too. Startup and `doctor` name it on every start.
 - **An extra path given `:rw`**, which every user's process shares. The docs name this, and
   `{session_dir}` stays the only per-process writable place.
 - Inside one user's process tree (a launcher such as `npx` and its server), all processes share
@@ -306,7 +324,10 @@ on 6.12, RHEL 9.7 and 10, Debian 13, COS 133, Bottlerocket on 6.12 and later.
 - Each process start adds one exec of byward's own binary. Its cost is to be measured in the
   implementation.
 - `docs/security-posture.md` and `harden-a-deployment.md` §10 change with the implementation. The
-  stdio Known gap narrows to the hosts without Landlock and the gaps of decision 8.
+  stdio Known gap narrows to the hosts without Landlock and the gaps of decisions 5 and 8.
+- **Also in the implementation PR**, the docs' secret mounts move out of `/etc`. `deploy.md` mounts
+  the sealing keys, the assertion keys and the IdP secret under `/etc/byward/`; they move to a path
+  such as `/run/secrets/byward/`. CA certificates may stay under `/etc/byward/`.
 
 **Considered.**
 
