@@ -16,6 +16,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/testutil/commanddir"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
@@ -337,7 +338,7 @@ func TestDoctorStopsAtAStorePathErrorBeforeAnyCheck(t *testing.T) {
 // stdioEnv configures a stdio upstream whose command, if it ever ran, would leave a marker file.
 func stdioEnv(t *testing.T, base []string) (env []string, marker string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := commanddir.Dir(t) // isolation refuses a command inside the temporary directory
 	marker = filepath.Join(dir, "ran")
 	script := filepath.Join(dir, "mcp-server")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil { //nolint:gosec // G306: an executable test command

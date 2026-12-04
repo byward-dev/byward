@@ -27,23 +27,16 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/commanddir"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
 // fakeStdio builds the fake stdio upstream once for the package, into fakeStdioDir (#298).
-// It is built outside the temporary directory: under isolation, a command inside that directory, which
-// holds every session directory, is refused.
+// It is built outside the temporary directory, which isolation refuses a command in (commanddir).
 var fakeStdio = sync.OnceValues(func() (string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filepath.Join(cache, "byward-tests"), 0o700); err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp(filepath.Join(cache, "byward-tests"), "fakestdio-")
+	dir, err := commanddir.New()
 	if err != nil {
 		return "", err
 	}

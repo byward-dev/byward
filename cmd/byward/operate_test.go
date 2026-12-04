@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
+	"github.com/byward-dev/byward/internal/testutil/commanddir"
 	"github.com/byward-dev/byward/internal/tracing"
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
@@ -42,7 +43,7 @@ func TestMain(m *testing.M) {
 	// Under auto, byward re-runs /proc/self/exe as the stdio launcher, and in tests that is this binary:
 	// without this line, the launcher would run the tests again instead of the upstream command.
 	isolation.LaunchIfAsked(os.Args)
-	if os.Getenv(asMain) == "1" {    // the test binary run as byward itself (stop_test.go)
+	if os.Getenv(asMain) == "1" { // the test binary run as byward itself (stop_test.go)
 		main()
 	}
 	doctorOptions = server.DoctorOptions{IdP: &http.Client{Transport: refusing{}}, Proxy: &http.Client{Transport: refusing{}},
@@ -445,9 +446,9 @@ func TestHelpListsCheckDoctorAndInit(t *testing.T) {
 
 // A stdio upstream given after "--", as the proxy takes it, reaches check and doctor's configuration.
 func TestCheckOfflineAndDoctorTakeAStdioUpstreamAfterDashes(t *testing.T) {
-	dir := t.TempDir()
-	script := dir + "/mcp-server"
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+dir+"/ran\n"), 0o700); err != nil { //nolint:gosec // G306: an executable test command
+	dir, cmdDir := t.TempDir(), commanddir.Dir(t) // isolation refuses a command inside the temporary directory or byward's own paths
+	script := cmdDir + "/mcp-server"
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+cmdDir+"/ran\n"), 0o700); err != nil { //nolint:gosec // G306: an executable test command
 		t.Fatal(err)
 	}
 	useFakes(t, refusing{})
@@ -460,7 +461,7 @@ func TestCheckOfflineAndDoctorTakeAStdioUpstreamAfterDashes(t *testing.T) {
 	if code != 4 || !strings.Contains(stdout, `"message": "stdio upstream mcp-server: the command was found`) {
 		t.Fatalf("doctor: code %d\n%s", code, stdout)
 	}
-	if _, err := os.Stat(dir + "/ran"); err == nil {
+	if _, err := os.Stat(cmdDir + "/ran"); err == nil {
 		t.Fatal("check or doctor started the stdio upstream")
 	}
 }
