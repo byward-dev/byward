@@ -1,7 +1,8 @@
 # mcp-grafana behind byward: each user is themselves in Grafana
 
-> Verified on 2026-11-15 with mcp-grafana 2.3.0 and Grafana OSS 13.3.1 (both released 2026-11-10),
-> Keycloak 26.8.0 and byward built from `main`, as described in [How this was verified](#how-this-was-verified).
+> Verified on 2026-12-04 with mcp-grafana 2.5.0 (released 2026-12-02), in its per-user mode and
+> without it, Grafana OSS 13.3.2 (released 2026-11-24), Keycloak 26.8.2 and byward built from `main`,
+> as described in [How this was verified](#how-this-was-verified).
 > Not run: Entra, Okta and the other IdPs, `jwk_set_url`, and a user with no Grafana role.
 
 [mcp-grafana](https://github.com/grafana/mcp-grafana) talks to Grafana for every tool call. Behind
@@ -45,7 +46,8 @@ BYWARD_UPSTREAM_STRIP_HEADERS=X-Grafana-Service-Account-Token,X-Grafana-API-Key,
 ## mcp-grafana
 
 ```sh
-mcp-grafana -t streamable-http --address 0.0.0.0:8000 --allowed-hosts mcp-grafana:8000
+mcp-grafana -t streamable-http --address 0.0.0.0:8000 --allowed-hosts mcp-grafana:8000 \
+  --require-user-credentials --user-identity-headers X-JWT-Assertion --log-tool-calls
 GRAFANA_URL=http://grafana:3000
 GRAFANA_FORWARD_HEADERS=X-JWT-Assertion
 MCP_GRAFANA_SERVER_TOKEN=<token>          # byward sends it as Authorization: Bearer <token>
@@ -53,11 +55,25 @@ MCP_GRAFANA_SERVER_TOKEN=<token>          # byward sends it as Authorization: Be
 # GRAFANA_ALLOW_URL_OVERRIDE unset: the per-request X-Grafana-URL stays off (the default)
 ```
 
-- **No service account:** mcp-grafana starts and works without `GRAFANA_SERVICE_ACCOUNT_TOKEN`. In
-  the run, Grafana had no service account at all; every call ran as the user.
-- **The image** (`grafana/mcp-grafana:2.3.0`; the tags have no `v`) starts with `--transport sse`
+- **Per-user mode** (`--require-user-credentials`, since mcp-grafana 2.4.0) makes "every call runs
+  as the user" a rule mcp-grafana enforces, not only a setup:
+  - It refuses to start with a shared Grafana credential, such as `GRAFANA_SERVICE_ACCOUNT_TOKEN`.
+  - It answers 401 to a request that carries no credential of its own.
+  - `X-JWT-Assertion` counts as that credential only when it is listed in **both**
+    `GRAFANA_FORWARD_HEADERS` and `--user-identity-headers`. Without `--user-identity-headers`, every
+    call through byward gets that 401, which byward reports to the client as "The upstream MCP
+    server rejected the proxy's credentials".
+  - mcp-grafana checks only that the header is there; Grafana verifies it. A forged assertion sent
+    straight to mcp-grafana, with the server token, reached Grafana and got its 401.
+
+  Per-user mode is optional: without its two flags, the same setup works as before, with no shared
+  credential to fall back on, but nothing stops one from being configured later.
+- **`--log-tool-calls`** logs one line per tool call with the caller's Grafana login, such as
+  `tool=user_info grafana_user=<the user's Keycloak ID> org_id=1 result=ok`. It logs no arguments
+  and no credentials.
+- **The image** (`grafana/mcp-grafana:2.5.0`; the tags have no `v`) starts with `--transport sse`
   in its entrypoint. Replace the entrypoint to get streamable HTTP:
-  `docker run --entrypoint /app/mcp-grafana grafana/mcp-grafana:2.3.0 -t streamable-http …`.
+  `docker run --entrypoint /app/mcp-grafana grafana/mcp-grafana:2.5.0 -t streamable-http …`.
 - `--allowed-hosts` must list the Host byward sends: the host and port of `BYWARD_UPSTREAM_URL`.
 - `MCP_GRAFANA_SERVER_TOKEN` makes mcp-grafana refuse anything that does not come through byward.
   It must not be combined with `GRAFANA_FORWARD_HEADERS=Authorization`, which mcp-grafana refuses
@@ -106,30 +122,35 @@ mcp-grafana reads some request headers per call, over streamable HTTP:
 | `X-Grafana-URL` | pick another Grafana (only with URL override on, which is off here) |
 
 `BYWARD_UPSTREAM_STRIP_HEADERS` (in [byward](#byward) above) removes all four from every client
-request. In the run:
+request. In the runs:
 
-- With the setting, a client's `X-Grafana-Org-Id: 2` and `X-Grafana-Service-Account-Token` changed
-  nothing: the user stayed in organization 1.
-- Without it, `X-Grafana-Org-Id: 2` reached mcp-grafana and switched the user's current
-  organization to 2. A bogus service account token reached Grafana too, but Grafana's JWT
-  authentication runs before its API-token check, so the user's assertion still won. Strip all four
+- With the setting, a client's `X-Grafana-Org-Id: 2`, `X-Grafana-Service-Account-Token` and its own
+  `X-JWT-Assertion` changed nothing, with and without per-user mode: the user stayed themselves, in
+  organization 1.
+- Without it (2026-11-15, mcp-grafana 2.3.0), `X-Grafana-Org-Id: 2` reached mcp-grafana and
+  switched the user's current organization to 2. A bogus service account token reached Grafana
+  too, but Grafana's JWT authentication runs before its API-token check, so the user's assertion
+  still won. Strip all four
   anyway: nothing else stops a client from choosing what mcp-grafana sends Grafana.
 
 ## How this was verified
 
-On 2026-11-15, on one machine:
+On 2026-12-04, on one machine (first verified on 2026-11-15 with mcp-grafana 2.3.0 and Grafana
+13.3.1):
 
 | Part | Version | How it ran |
 |---|---|---|
-| Grafana OSS | 13.3.1 (`grafana/grafana`) | Docker, with the `[auth.jwt]` settings above as `GF_AUTH_JWT_*` |
-| mcp-grafana | 2.3.0 (`grafana/mcp-grafana`) | Docker, with the settings above and no `GRAFANA_SERVICE_ACCOUNT_TOKEN` |
-| Keycloak | 26.8.0 | Docker, `start-dev`, as in [Keycloak](../keycloak.md#try-it-on-your-machine) |
-| byward | `main` | the binary on the host, with `--dev` (Keycloak served http on loopback) |
+| Grafana OSS | 13.3.2 (`grafana/grafana`) | Docker, with the `[auth.jwt]` settings above as `GF_AUTH_JWT_*` |
+| mcp-grafana | 2.5.0 (`grafana/mcp-grafana`) | Docker, with the settings above and no `GRAFANA_SERVICE_ACCOUNT_TOKEN`; once without and once with per-user mode |
+| Keycloak | 26.8.2 | Docker, `start-dev` with https on a test CA |
+| byward | `main` | Docker, on the same network as mcp-grafana, with `--dev` (public URL `http://localhost:…/mcp`) and `BYWARD_GATE_ROLES=grafana-editor,grafana-viewer` |
 
 The Keycloak realm had the realm roles `grafana-editor` and `grafana-viewer`, a realm-role mapper
-named `roles` on byward's client ([OIDC](../oidc.md)), `alice` with `grafana-editor` and `bob` with
-`grafana-viewer`. A scripted MCP client registered with byward, signed in as each user through
-byward's consent page and Keycloak's login, and called mcp-grafana's tools through byward:
+named `roles` on byward's client ([OIDC](../oidc.md)), one user with `grafana-editor` (alice below)
+and one with `grafana-viewer` (bob). A scripted MCP client registered with byward, signed in as each
+user through byward's consent page and Keycloak's login, and called mcp-grafana's tools through
+byward. In both
+runs, with and without per-user mode:
 
 1. `user_info` returned each user's login (their Keycloak ID), email and name, with role **Editor**
    for alice and **Viewer** for bob in organization 1. Grafana created both users on first use,
@@ -139,3 +160,17 @@ byward's consent page and Keycloak's login, and called mcp-grafana's tools throu
    as created by alice.
 3. Grafana had no service account: no call used any credential but the user's assertion.
 4. The strip results are in [Strip the client's headers](#strip-the-clients-x-grafana--headers).
+
+In per-user mode (`--require-user-credentials --user-identity-headers X-JWT-Assertion
+--log-tool-calls`):
+
+5. `--log-tool-calls` logged each call with `grafana_user` set to the signed-in user's login and
+   `identity_status=200`; bob's `update_dashboard` was logged with `result=error`.
+6. Calls straight to mcp-grafana, without byward: with no server token, 401 "missing bearer token";
+   with the server token but no assertion, 401 "missing per-user Grafana credentials"; with the
+   server token and a forged, unsigned assertion, the tool call reached Grafana and failed with its
+   401, logged with an empty `grafana_user`.
+7. With `--require-user-credentials` but no `--user-identity-headers`, the call through byward got
+   mcp-grafana's 401, and byward answered the client "The upstream MCP server rejected the proxy's
+   credentials".
+8. With `GRAFANA_SERVICE_ACCOUNT_TOKEN` set, per-user mode refused to start, naming the variable.
