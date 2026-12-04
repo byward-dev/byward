@@ -187,6 +187,9 @@ func (c *Config) oidcIdP(v *Values) []error {
 	if c.OIDCName, err = parseWording(v.value("oidc-name"), 80); err != nil {
 		errs = append(errs, err)
 	}
+	if c.OIDCAudience, err = parseAudience(v.value("oidc-audience"), "one audience, such as an Auth0 API identifier"); err != nil {
+		errs = append(errs, err)
+	}
 	if c.OIDCIssuer == "" {
 		c.OIDCIssuer = OIDCDefaultIssuers[c.IdP]
 	}

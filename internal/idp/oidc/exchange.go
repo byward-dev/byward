@@ -19,8 +19,8 @@ const (
 var _ downstream.Exchange = (*Provider)(nil).TokenExchange
 
 // TokenExchange exchanges the user's stored IdP access token for a token for req's audience and
-// scopes (RFC 8693, ADR-0033 §2), as the sign-in client with its own client authentication. It
-// never sends resource (Keycloak ignores it silently), the ID token, or the MCP client's token. An
+// scopes (RFC 8693, ADR-0033 §2), as the exchange client when one is configured, else as the sign-in
+// client with its own client authentication. It never sends resource (Keycloak ignores it silently), the ID token, or the MCP client's token. An
 // answer without a non-empty Bearer access token, with an issued_token_type other than an access
 // token, or without a positive expires_in is refused (§3). An IdP refusal comes back as *idp.Error
 // with a fixed operator hint for the preset and the OAuth code (§6); the IdP's error_description is
@@ -43,12 +43,19 @@ func (p *Provider) TokenExchange(ctx context.Context, _, idpToken string, req do
 	if len(req.Scopes) > 0 {
 		form.Set("scope", strings.Join(req.Scopes, " "))
 	}
-	tr, err := p.token(ctx, m, form)
+	clientID, auth := p.cfg.ClientID, p.cfg.ClientAuth
+	if p.cfg.ExchangeClientID != "" {
+		clientID, auth = p.cfg.ExchangeClientID, p.cfg.ExchangeClientAuth
+	}
+	tr, err := p.tokenAs(ctx, m, form, clientID, auth)
 	if err != nil {
 		var ie *idp.Error
 		if errors.As(err, &ie) && ie.Status != 0 { // the IdP's answer, not a transport failure or the proxy's credential
 			if ie.Alert == idp.AlertCredentialRejected {
 				ie.Class = idp.Fatal // the outcome is failed, with the credential alert; never unavailable
+				if p.cfg.ExchangeClientID != "" && ie.OperatorHint == "" {
+					ie.OperatorHint = exchangeClientRejected
+				}
 			}
 			if ie.OperatorHint == "" && ie.Class != idp.Unavailable {
 				ie.OperatorHint = p.exchangeHint(ie, req.Audience)
@@ -75,6 +82,10 @@ func RefusesAudience(err error) bool {
 	}
 	return ie.OAuth == "access_denied" && ie.Status == 403 || ie.OAuth == "invalid_target" || ie.OAuth == "invalid_scope"
 }
+
+// exchangeClientRejected is the fix when the IdP refuses the exchange client's credential: the
+// alert's own hint does not say which of byward's two clients it was.
+const exchangeClientRejected = "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, and that BYWARD_OBO_CLIENT_SECRET_FILE holds its current secret" //nolint:gosec // G101: an operator hint, not a credential
 
 // exchangeHint is the operator's fix for a refused exchange: fixed text for the OAuth code and the
 // preset, naming every cause, since the code alone cannot tell them apart and the description is

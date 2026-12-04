@@ -40,6 +40,26 @@ var (
 	InvalidSubjectToken = Failure{Error: "invalid_request", Description: "Invalid token"}
 )
 
+// Auth0's measured On-Behalf-Of token-exchange answers (#747, 2026-12-04, a Free-plan EU tenant),
+// for a Custom API client (Client.ResourceServer). Treat them as read-only, as the other failures.
+var (
+	// Auth0ExchangeOff: the On-Behalf-Of Token Exchange switch on the Custom API client is off.
+	Auth0ExchangeOff = Failure{Error: "invalid_request", Description: "Profile not enabled for client"}
+	// Auth0NoClientGrant: the audience is an API that requires a client grant for user access, and
+	// the client has none (Auth0 names the client and the API).
+	Auth0NoClientGrant = Failure{Error: "invalid_request", Description: "Client is not authorized to access resource server"}
+	// Auth0UnknownAudience: the audience is no API of the tenant.
+	Auth0UnknownAudience = Failure{Error: "invalid_target", Description: "Invalid audience specified."}
+	// Auth0OpaqueSubject: the subject token is not a JWT, as a sign-in without an audience gets.
+	Auth0OpaqueSubject = Failure{Error: "invalid_request", Description: "Not supported JWT type in subject token."}
+	// Auth0InvalidSubject: the subject token is expired, not the tenant's, or not for the client's API.
+	Auth0InvalidSubject = Failure{Error: "invalid_request", Description: "Failed to verify access token"}
+	// Auth0WrongSecret: a wrong client secret, as at sign-in.
+	Auth0WrongSecret = Failure{Status: http.StatusUnauthorized, Error: "access_denied", Description: "Unauthorized"}
+	// Auth0RateLimited: the tenant's rate limit (measured once while probing).
+	Auth0RateLimited = Failure{Status: http.StatusTooManyRequests, Error: "access_denied", Description: "Too Many Requests"}
+)
+
 // WithTokenExchangeUnadvertised leaves the token-exchange grant out of the generic discovery
 // document, as the Okta custom authorization server does although it supports the grant.
 func WithTokenExchangeUnadvertised(on bool) Option {
@@ -66,9 +86,13 @@ func (p *IdP) EndSessions() {
 	p.sessionsEndedAt = p.cfg.clock()
 }
 
-// tokenExchange answers an RFC 8693 request by client c as Keycloak does. Its subject token check is
-// oboUser's (token.go) with Keycloak's answers. Caller holds p.mu.
+// tokenExchange answers an RFC 8693 request by client c as Keycloak does, or as Auth0 does for a
+// Custom API client. Its subject token check is oboUser's (token.go) with Keycloak's answers. Caller
+// holds p.mu.
 func (p *IdP) tokenExchange(form url.Values, c Client) (map[string]any, *Failure) {
+	if c.ResourceServer != "" {
+		return p.auth0Exchange(form, c)
+	}
 	switch {
 	case !c.TokenExchange:
 		return nil, failure(ExchangeNotEnabled)
@@ -136,4 +160,62 @@ func (p *IdP) tokenExchange(form url.Values, c Client) (map[string]any, *Failure
 		"expires_in":        int(exp.Sub(now) / time.Second),
 		"scope":             strings.Join(scopes, " "),
 	}, nil
+}
+
+// auth0Exchange answers an On-Behalf-Of token exchange by Auth0 Custom API client c as measured (#747):
+// the subject token must be a JWT of this IdP whose aud holds c's API; the audience an API c may get
+// tokens for. The issued token is for the audience, with azp c and an act claim naming c and then the
+// sign-in client, and lives the IdP's token lifetime; a requested scope c does not hold is dropped
+// silently, and scope is answered only when it differs from the request. Caller holds p.mu.
+func (p *IdP) auth0Exchange(form url.Values, c Client) (map[string]any, *Failure) {
+	if !c.TokenExchange {
+		return nil, failure(Auth0ExchangeOff)
+	}
+	if form.Get("subject_token_type") != TokenTypeAccessToken || form.Get("requested_token_type") != TokenTypeAccessToken {
+		return nil, failure(Auth0InvalidSubject)
+	}
+	now := p.cfg.clock()
+	j, err := parseJWS(form.Get("subject_token"))
+	if err != nil {
+		return nil, failure(Auth0OpaqueSubject)
+	}
+	key := p.keyByID(j.str("kid"))
+	exp, hasExp := numericDate(j.claims["exp"])
+	if key == nil || j.verify(&key.cert.Key.PublicKey, "RS256") != nil || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) ||
+		!audContains(j.claims["aud"], c.ResourceServer) {
+		return nil, failure(Auth0InvalidSubject)
+	}
+	audience := form.Get("audience")
+	granted, known := c.ExchangeAudiences[audience]
+	switch {
+	case !known:
+		return nil, failure(Auth0UnknownAudience)
+	case !granted:
+		return nil, failure(Auth0NoClientGrant)
+	}
+	requested := strings.Fields(form.Get("scope"))
+	var scopes []string
+	for _, sc := range requested {
+		if c.ExchangeScopes[sc] == audience {
+			scopes = append(scopes, sc)
+		}
+	}
+	m := p.baseClaims(p.issuerFor(""), audience, now)
+	m["sub"] = j.claims["sub"]
+	m["azp"] = c.ID
+	m["act"] = map[string]any{"sub": c.ID, "act": map[string]any{"sub": j.claims["azp"]}}
+	if len(scopes) > 0 {
+		m["scope"] = strings.Join(scopes, " ")
+	}
+	m["jti"] = randomToken()[:22]
+	resp := map[string]any{
+		"access_token":      p.sign(m),
+		"issued_token_type": TokenTypeAccessToken,
+		"token_type":        "Bearer",
+		"expires_in":        int(p.cfg.tokenLifetime / time.Second),
+	}
+	if !slices.Equal(scopes, requested) {
+		resp["scope"] = strings.Join(scopes, " ")
+	}
+	return resp, nil
 }

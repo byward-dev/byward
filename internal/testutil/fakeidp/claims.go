@@ -271,9 +271,14 @@ func (p *IdP) appToken(res *resource, c Client, method string, now time.Time) st
 	return p.sign(m)
 }
 
-// genericAccessToken is the generic profile's access token: a JWT for the client itself.
-func (p *IdP) genericAccessToken(clientID string, u User, scopes []string, now time.Time) string {
+// genericAccessToken is the generic profile's access token: a JWT for the client itself, or, with an
+// audience at sign-in, for that API and the IdP's userinfo, as Auth0 issues it (measured #747).
+func (p *IdP) genericAccessToken(clientID string, u User, scopes []string, audience string, now time.Time) string {
 	m := p.baseClaims(p.issuerFor(""), clientID, now)
+	if audience != "" {
+		m["aud"] = []string{audience, strings.TrimSuffix(p.issuerFor(""), "/") + "/userinfo"}
+		m["azp"] = clientID
+	}
 	m["sub"] = u.Subject
 	m["client_id"] = clientID
 	m["scope"] = strings.Join(scopes, " ")

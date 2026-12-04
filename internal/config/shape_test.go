@@ -23,7 +23,7 @@ type shapeSettings struct {
 var shapesOfSettings = []shapeSettings{
 	{"secret", secretShape, []string{
 		"upstream-credential", "upstream-env", "entra-client-secret", "entra-client-certificate",
-		"oidc-client-secret", "oidc-client-key", "store-postgres-dsn"}},
+		"oidc-client-secret", "oidc-client-key", "obo-client-secret", "store-postgres-dsn"}},
 	{"URL", urlShape, []string{"public-url", "upstream-url", "resource-documentation", "oidc-issuer"}},
 	{"URL list", urlListShape, []string{"client-denylist"}},
 	{"list", listShape, []string{
@@ -38,9 +38,9 @@ var shapesOfSettings = []shapeSettings{
 		"upstream-header-timeout", "upstream-credential-header", "stdio-max-processes", "stdio-max-processes-per-user",
 		"stdio-stream-idle-timeout", "stdio-request-timeout", "listen", "scope", "resource-name", "log-format", "internal-listen",
 		"idp", "entra-tenant", "entra-client-id", "entra-client-secret-expires-at", "oidc-client-id",
-		"oidc-client-key-alg", "oidc-client-key-id", "oidc-subject-claim", "oidc-roles-claim",
+		"oidc-client-key-alg", "oidc-client-key-id", "oidc-audience", "oidc-subject-claim", "oidc-roles-claim",
 		"oidc-groups-claim", "oidc-name", "assertion-header", "identity-headers", "obo-scopes", "obo-audience",
-		"obo-header", "assertion-unverified-email", "dcr", "cimd", "app-tokens", "gate-allow-empty",
+		"obo-client-id", "obo-header", "assertion-unverified-email", "dcr", "cimd", "app-tokens", "gate-allow-empty",
 		"operator-name", "scope-description", "refresh-grace", "access-token-lifetime", "refresh-token-lifetime", "refresh-token-idle-lifetime", "insecure-no-auth", "dev"}},
 }
 

@@ -65,7 +65,7 @@ var hostForm = struct{ name, value string }{"in the host", "https://LK7CANARY.Ex
 // client-denylist shows a non-URL entry as given, but config refuses every form here without a :// as a
 // host name.
 var hidingSettings = []string{"upstream-credential", "upstream-env", "entra-client-secret", "entra-client-certificate",
-	"oidc-client-secret", "oidc-client-key", "store-postgres-dsn", "public-url", "upstream-url", "resource-documentation",
+	"oidc-client-secret", "oidc-client-key", "obo-client-secret", "store-postgres-dsn", "public-url", "upstream-url", "resource-documentation",
 	"oidc-issuer", "client-denylist", "upstream-command"}
 
 // A value config accepts for a setting whose shape hides part or all of it, in any of the 14 secret
@@ -185,7 +185,7 @@ func TestNoCommandShowsAHiddenOrARefusedValue(t *testing.T) {
 	// setting that is not secret refuses at least the form with a password in a URL, as a secret's
 	// kind (#495), so only secrets and the command, whose arguments are never shown, are left.
 	acceptsEveryForm := []string{"entra-client-certificate", "entra-client-secret", "oidc-client-key",
-		"oidc-client-secret", "store-postgres-dsn", "upstream-command"}
+		"oidc-client-secret", "obo-client-secret", "store-postgres-dsn", "upstream-command"}
 	for _, s := range settings {
 		switch refuses := refusedTried[s.Name] > 0; {
 		case refuses && slices.Contains(acceptsEveryForm, s.Name):
@@ -250,6 +250,9 @@ var contextOf = map[string]string{
 	"oidc-client-key-alg":        "oidc, a key",
 	"oidc-client-key-id":         "oidc, a key",
 	"obo-audience":               "oidc", // the token exchange's, refused with Entra
+	// The exchange client's two settings go together, and with the exchange's audience.
+	"obo-client-id":     "oidc, an exchange client's secret",
+	"obo-client-secret": "oidc, an exchange client's ID",
 }
 
 // leakContext is the context a setting is tried in: one where it applies, so config refuses a value
@@ -293,23 +296,25 @@ func leakContexts(t *testing.T, program string) map[string][]string {
 	}
 	tls := filepath.Join(dir, "tls")
 	contexts := map[string][]string{
-		"entra":                         entra,
-		"entra, a credential":           append(slices.Clone(entra), "BYWARD_UPSTREAM_CREDENTIAL_FILE="+credential, "BYWARD_ASSERTION_HEADER=X-Byward-Identity"),
-		"entra, a TLS key":              append(slices.Clone(entra), "BYWARD_TLS_KEY_FILE="+tls),
-		"entra, a TLS certificate":      append(slices.Clone(entra), "BYWARD_TLS_CERT_FILE="+tls),
-		"oidc, a key":                   append(without(oidc, "BYWARD_OIDC_CLIENT_SECRET_FILE="), "BYWARD_OIDC_CLIENT_KEY_FILE="+key),
-		"entra, no secret":              without(entra, "BYWARD_ENTRA_CLIENT_SECRET_FILE="),
-		"entra, no state directory":     without(entra, "BYWARD_STORE_DIR="),
-		"entra, other assertion header": append(slices.Clone(entra), "BYWARD_ASSERTION_HEADER=X-Byward-Identity"),
-		"oidc":                          oidc,
-		"oidc, no secret":               without(oidc, "BYWARD_OIDC_CLIENT_SECRET_FILE="),
-		"google":                        append(slices.Clone(oidcBase), "BYWARD_IDP=google", "BYWARD_OIDC_CLIENT_ID=abc", "BYWARD_GATE_ALLOW_EMPTY=true"),
-		"stdio":                         append(append(stdioAuthEnv(t), listen...), "BYWARD_UPSTREAM_COMMAND="+string(command)),
-		"app":                           append(slices.Clone(entra), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"),
+		"entra":                             entra,
+		"entra, a credential":               append(slices.Clone(entra), "BYWARD_UPSTREAM_CREDENTIAL_FILE="+credential, "BYWARD_ASSERTION_HEADER=X-Byward-Identity"),
+		"entra, a TLS key":                  append(slices.Clone(entra), "BYWARD_TLS_KEY_FILE="+tls),
+		"entra, a TLS certificate":          append(slices.Clone(entra), "BYWARD_TLS_CERT_FILE="+tls),
+		"oidc, a key":                       append(without(oidc, "BYWARD_OIDC_CLIENT_SECRET_FILE="), "BYWARD_OIDC_CLIENT_KEY_FILE="+key),
+		"entra, no secret":                  without(entra, "BYWARD_ENTRA_CLIENT_SECRET_FILE="),
+		"entra, no state directory":         without(entra, "BYWARD_STORE_DIR="),
+		"entra, other assertion header":     append(slices.Clone(entra), "BYWARD_ASSERTION_HEADER=X-Byward-Identity"),
+		"oidc":                              oidc,
+		"oidc, no secret":                   without(oidc, "BYWARD_OIDC_CLIENT_SECRET_FILE="),
+		"oidc, an exchange client's secret": append(slices.Clone(oidc), "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_CLIENT_SECRET_FILE="+credential),
+		"oidc, an exchange client's ID":     append(slices.Clone(oidc), "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_CLIENT_ID=abc"),
+		"google":                            append(slices.Clone(oidcBase), "BYWARD_IDP=google", "BYWARD_OIDC_CLIENT_ID=abc", "BYWARD_GATE_ALLOW_EMPTY=true"),
+		"stdio":                             append(append(stdioAuthEnv(t), listen...), "BYWARD_UPSTREAM_COMMAND="+string(command)),
+		"app":                               append(slices.Clone(entra), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"),
 	}
 	// These need the setting tried in them, so config refuses each alone; every other loads as it is.
 	needsItsSetting := map[string]bool{"entra, no secret": true, "oidc, no secret": true,
-		"entra, a TLS key": true, "entra, a TLS certificate": true}
+		"entra, a TLS key": true, "entra, a TLS certificate": true, "oidc, an exchange client's secret": true, "oidc, an exchange client's ID": true}
 	for name, env := range contexts {
 		if _, _, err := config.Load(nil, env, os.ReadFile); (err != nil) != needsItsSetting[name] {
 			t.Fatalf("the %s context: Load = %v, want it refused alone %v", name, err, needsItsSetting[name])
