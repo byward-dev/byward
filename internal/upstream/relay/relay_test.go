@@ -297,7 +297,8 @@ func sendWithTrailer(t *testing.T, srv *httptest.Server, name, body string) int 
 // An upstream's cache headers never reach the MCP client (#811): the proxy's Cache-Control: no-store,
 // set before the relay runs, is the only one, on a success, a failure and a stream alike. The
 // upstream's Expires, Pragma, CDN-Cache-Control (RFC 9213) and Surrogate-Control are dropped too: a
-// cache that reads one of them could otherwise store the answer.
+// cache that reads one of them could otherwise store the answer. Built like
+// TestAnUpstreamsStrictTransportSecurityNeverReachesTheClient.
 func TestAnUpstreamsCacheHeadersNeverReachTheClient(t *testing.T) {
 	upstreams := map[string]string{"Cache-Control": "public, max-age=600", "Expires": "Thu, 01 Dec 2099 16:00:00 GMT",
 		"Pragma": "cache", "CDN-Cache-Control": "max-age=600", "Surrogate-Control": "max-age=600"}

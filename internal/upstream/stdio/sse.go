@@ -35,7 +35,7 @@ type sse struct {
 
 func startSSE(ctx context.Context, w http.ResponseWriter) sse {
 	h := w.Header()
-	h.Set("Content-Type", "text/event-stream") // Cache-Control is the MCP endpoint's: no-store (#811)
+	h.Set("Content-Type", "text/event-stream") // Cache-Control is the MCP endpoint's: no-store (internal/server/nostore.go, #811)
 	h.Set("X-Accel-Buffering", "no")           // reverse proxies must not buffer a stream (2026-07-28 streamable-http)
 	w.WriteHeader(http.StatusOK)
 	s := sse{w: w, rc: http.NewResponseController(w), ctx: ctx}

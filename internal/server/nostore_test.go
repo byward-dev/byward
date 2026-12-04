@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"slices"
@@ -9,7 +10,8 @@ import (
 	"time"
 )
 
-// cacheHeaders are the response headers, besides Cache-Control, that tell a cache to store an answer.
+// cacheHeaders are the response headers, besides Cache-Control, that tell a cache to store an answer:
+// relay.upstreamCacheHeaders without Cache-Control, as literals so the test cannot follow a change there.
 var cacheHeaders = []string{"Expires", "Pragma", "CDN-Cache-Control", "Surrogate-Control"}
 
 // wantNoStore fails unless res says Cache-Control: no-store, once, and nothing else a cache reads.
@@ -27,7 +29,8 @@ func wantNoStore(t *testing.T, res *http.Response) {
 
 // #811 (ASVS 5.0.0 14.3.2): every answer of the MCP endpoint is Cache-Control: no-store, and nothing
 // else tells a cache to keep it. That covers an HTTP upstream's answer and stream, whatever cache
-// headers the upstream sent, and every refusal byward writes itself, from the Host check to the relay.
+// headers the upstream sent, and byward's own refusals, from the Host check to the relay. The 401 row
+// would pass without noStore too, since resource.Guard sets no-store on its refusals itself.
 func TestEveryMCPEndpointAnswerIsNoStore(t *testing.T) {
 	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
 	cacheable := func(contentType string) http.HandlerFunc {
@@ -61,18 +64,15 @@ func TestEveryMCPEndpointAnswerIsNoStore(t *testing.T) {
 			if tc.upstream != nil {
 				e.up.Handler = tc.upstream
 			}
-			r, err := http.NewRequest(tc.method, e.srv.URL+"/mcp", strings.NewReader(tc.body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.Host = "mcp.example.com"
+			r := mcpRequest(context.Background(), e.srv, goodToken, tc.body)
+			r.Method = tc.method
 			if tc.host != "" {
 				r.Host = tc.host
 			}
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Authorization", "Bearer "+goodToken)
-			for k, v := range tc.header {
-				r.Header.Set(k, v)
+			for k, v := range tc.header { // an empty value drops the header
+				if r.Header.Del(k); v != "" {
+					r.Header.Set(k, v)
+				}
 			}
 			res, err := http.DefaultClient.Do(r)
 			if err != nil {
@@ -88,7 +88,8 @@ func TestEveryMCPEndpointAnswerIsNoStore(t *testing.T) {
 	}
 }
 
-// #811: the 503 byward answers when every request slot is taken is no-store too.
+// #811: the 503 byward answers when every request slot is taken is no-store too. Filling the slots
+// follows TestAdmitCapsRequestsAndStreamsSeparately.
 func TestABusyMCPEndpointsRefusalIsNoStore(t *testing.T) {
 	e := start(t)
 	release := make(chan struct{})
@@ -99,11 +100,7 @@ func TestABusyMCPEndpointsRefusalIsNoStore(t *testing.T) {
 	}
 	t.Cleanup(func() { close(release) })
 	post := func() (*http.Response, error) {
-		r, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call"}`))
-		r.Host = "mcp.example.com"
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer "+goodToken)
-		return http.DefaultClient.Do(r)
+		return http.DefaultClient.Do(mcpRequest(context.Background(), e.srv, goodToken, `{"jsonrpc":"2.0","id":1,"method":"tools/call"}`))
 	}
 	for range MaxInFlight {
 		go func() {
