@@ -200,7 +200,7 @@ func walkOutcome(code int, out string) string {
 // that file: the opaque Bearer credential in each --print-config surface that shows the value it was
 // given (a Known gap, docs/security-posture.md) and walkOnlyForms' cells (a Known residual, or
 // allowed by decision, #657). walkInvisibleForms' cells record how each surface shows a value
-// holding a rune that shows as nothing (#739); a URL setting refuses one (#743).
+// holding a rune that shows as nothing (#739); a single-URL setting refuses one (#743).
 // Regenerate with BYWARD_UPDATE_GOLDEN=1 and review both diffs.
 func TestEveryPrintingSurfaceDecidesEveryKindAsPinned(t *testing.T) {
 	t.Setenv("PGSSLMODE", "verify-full")

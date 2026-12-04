@@ -184,8 +184,8 @@ var urlShapes = []struct{ name, url string }{
 
 // ignorables are default-ignorable code points a terminal shows as nothing, placed after a URL's host
 // (#743): the combining grapheme joiner and the Hangul filler (Other_Default_Ignorable_Code_Point),
-// variation selectors from the BMP, Mongolian and the supplementary block, and a zero-width space
-// (Cf), which the URL rule refused before them.
+// variation selectors from the BMP, Mongolian and the supplementary block, and, as the family's
+// control, a zero-width space (Cf), which the URL rule refused before #743 too.
 var ignorables = []string{"\u034f", "\u3164", "\ufe0f", "\u180b", "\U000e0100", "\u200b"}
 
 // ignorablePlaces put a rune after a URL's host: in its path, its query and its fragment.
