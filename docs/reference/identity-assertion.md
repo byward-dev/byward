@@ -265,15 +265,18 @@ origin (`https://mcp.example.com`). The discovery document names that issuer, so
 and `byward doctor` checks it ("identity assertion keys (discovery)"). The snippets below are not run
 by byward's tests; their field names are from each project's code or docs, checked 2026-11-07.
 
-**MCP Toolbox for Databases** (`generic` auth service, v1.16.0). It has no JWKS field: it reads
-`jwks_uri` from `<authorizationServer>/.well-known/openid-configuration` and checks `iss` against the
-document's `issuer` and `aud` against `audience`. It checks neither `typ` nor the algorithm, so
-the audience is what binds the assertion to this upstream.
+**MCP Toolbox for Databases** (`generic` auth service, v1.19.0; run end to end in
+[the how-to](../how-to/behind-byward/mcp-toolbox.md)). It has no JWKS field: it reads `jwks_uri`
+from `<authorizationServer>/.well-known/openid-configuration` and checks `iss` against the
+document's `issuer` and `aud` against `audience`. It does not check `typ`, so the audience is what
+binds the assertion to this upstream. Its key library takes the algorithm from the JWK's `alg`,
+which byward sets to `ES256`. Leave `scopesRequired` unset: the assertion has no `scope` claim.
 
 ```yaml
-# The fields of the generic auth service (internal/auth/generic/generic.go); see Toolbox's docs
-# for where authServices go in your configuration.
+kind: authService
+name: byward
 type: generic
+mcpEnabled: true
 authorizationServer: https://mcp.example.com            # byward's public origin
 audience: http://mcp-upstream.internal:3001/mcp         # byward's BYWARD_UPSTREAM_URL, exactly
 ```
