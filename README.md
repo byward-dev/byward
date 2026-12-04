@@ -12,7 +12,7 @@ Keycloak, Google, Auth0, or any OpenID Connect provider. One Go binary, configur
 variables.
 
 > **Latest release: [v0.6.0](https://github.com/byward-dev/byward/releases/tag/v0.6.0).**
-> These docs follow `main`; the docs for a release are at its tag ([v0.5.0](https://github.com/byward-dev/byward/tree/v0.5.0/docs)).
+> These docs follow `main`; the docs for a release are at its tag ([v0.6.0](https://github.com/byward-dev/byward/tree/v0.6.0/docs)).
 > Pre-1.0, with no independent security audit yet: read the [security posture](docs/security-posture.md).
 
 ## How it works
