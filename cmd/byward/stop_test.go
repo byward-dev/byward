@@ -33,6 +33,23 @@ const asMain = "TEST_RUN_AS_BYWARD" // not BYWARD_: byward refuses a setting it 
 // publicListenLine is internal/server's listenLine (server_test.go), which this package cannot import.
 var publicListenLine = regexp.MustCompile(`"msg":"listening","listen":"([^"]+)"`)
 
+// listenWatch is stderr for a byward that serves; its wait returns the public listener's address once
+// byward logs it, and fails the test with the log if that takes over 10 s. internal/server's
+// newListenWatcher (server_test.go) is the same watch, which this package cannot import.
+func listenWatch() (*logsink.Watch, func(*testing.T) string) {
+	listening := make(chan struct{})
+	logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
+	return logs, func(t *testing.T) string {
+		t.Helper()
+		select {
+		case <-listening:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("byward did not log its public listener:\n%s", logs.String())
+		}
+		return publicListenLine.FindStringSubmatch(logs.String())[1]
+	}
+}
+
 // After the first stop signal, a second ends the process at once (#710): an operator who sends it
 // means "now". The stdio upstream ignores SIGTERM and never reads stdin, so the first signal's
 // shutdown waits out its stop for seconds; the second kills it with byward, in its own process
@@ -57,19 +74,13 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 			cmd := exec.Command(args[0], args[1:]...) //nolint:gosec // G204: this test binary, run as byward
 			cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
 				without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
-			listening := make(chan struct{})
-			logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
+			logs, listening := listenWatch()
 			cmd.Stderr = logs
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-			select {
-			case <-listening:
-			case <-time.After(10 * time.Second):
-				t.Fatalf("byward did not log its public listener:\n%s", logs.String())
-			}
-			addr := publicListenLine.FindStringSubmatch(logs.String())[1]
+			addr := listening(t)
 			go func() { // starts the upstream process; never answered, ended by the shutdown
 				req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
 				req.Host = "127.0.0.1:8080"
@@ -179,20 +190,14 @@ func TestAfterAStopAHangingTracingFlushTakesOnlyTheBudgetsReserve(t *testing.T) 
 		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {}))
 		otel.SetLogger(logr.Discard())
 	})
-	listening := make(chan struct{})
-	logs := logsink.NewWatch(publicListenLine.Match, func() { close(listening) })
+	logs, listening := listenWatch()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// run decides from env whether tracing is on; the exporter reads its endpoint from the process.
 	env := append([]string{"BYWARD_INSECURE_NO_AUTH=true", "OTEL_TRACES_EXPORTER=otlp"}, serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0")...)
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, nil, env, io.Discard, logs) }()
-	select {
-	case <-listening:
-	case <-time.After(10 * time.Second):
-		t.Fatalf("the proxy did not listen:\n%s", logs.String())
-	}
-	req, _ := http.NewRequest(http.MethodGet, "http://"+publicListenLine.FindStringSubmatch(logs.String())[1]+"/mcp", nil)
+	req, _ := http.NewRequest(http.MethodGet, "http://"+listening(t)+"/mcp", nil)
 	req.Host = "127.0.0.1:8080"
 	if res, err := http.DefaultClient.Do(req); err == nil { // a span for the flush to send
 		_ = res.Body.Close()

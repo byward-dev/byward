@@ -83,7 +83,15 @@ func main() {
 // ending is set once a second stop signal is ending the process.
 var ending atomic.Bool
 
+// nonDumpable is server.NonDumpable; a test makes it fail.
+var nonDumpable = server.NonDumpable
+
 func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) int {
+	// First, for every command: until it holds, a process of byward's uid can read its environment (#786).
+	if err := nonDumpable(); err != nil {
+		_, _ = fmt.Fprintf(stderr, "byward: %v\n", err)
+		return exitRuntime
+	}
 	if len(args) > 0 {
 		if c, ok := commands[args[0]]; ok {
 			return c.run(ctx, args[1:], environ, stdout, stderr)

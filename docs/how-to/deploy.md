@@ -101,6 +101,11 @@ The release image runs as uid/gid `65532`, with the state directory `/var/lib/by
   and use the `RuntimeDefault` seccomp profile.
 - When you build your own image with `COPY --from`, keep `USER 65532:65532`.
 
+On Linux, byward makes itself non-dumpable at every start, so its stdio upstream processes cannot
+read its environment or memory. It writes no core dump, and `docker exec <container> cat /proc/1/environ`
+gets "Permission denied": use `byward --print-config` with the same settings, or the startup log
+([harden a deployment](harden-a-deployment.md#run-as-non-root)).
+
 ## 8. Give secrets as files
 
 Secrets are read only from files: the IdP client secret, certificate or key, the upstream

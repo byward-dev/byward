@@ -52,8 +52,8 @@ The process does **not** inherit the proxy's environment. It gets only:
 
 So no `BYWARD_*` setting, sealing key or cloud credential of the proxy reaches the upstream through
 its environment. The process still runs as byward's own uid, so it can read every file byward can
-read (the sealing and assertion keys, the store, the secret files) and byward's own environment
-(`/proc/<pid>/environ`). Run an upstream server you do not trust in a deployment of its own
+read (the sealing and assertion keys, the store, the secret files). byward's own environment and
+memory are closed to it on Linux: byward makes itself non-dumpable. Run an upstream server you do not trust in a deployment of its own
 ([Harden a deployment](harden-a-deployment.md#isolate-stdio-upstream-processes)). The
 user's identity is never in the arguments, and no token is ever in the environment: the process acts
 as your service identity, and the proxy decides who may reach it. With On-Behalf-Of on, the process
