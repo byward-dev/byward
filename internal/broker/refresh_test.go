@@ -316,18 +316,28 @@ func TestIdPEndingTheSessionRevokesTheGrant(t *testing.T) {
 	}
 }
 
+// ADR-0012 §6: an IdP outage, and the IdP rejecting the proxy's own credential (invalid_client),
+// answer 503 and keep the refresh token, so a bad credential never signs everyone out. #755 makes a
+// rejected credential failed on On-Behalf-Of only; refresh keeps this answer.
 func TestIdPOutageAnswers503AndKeepsTheRefreshToken(t *testing.T) {
-	e := newEnv(t)
-	rt := e.offline(t)["refresh_token"].(string)
-	e.fake.Set(fakeidp.FailToken("refresh_token", &fakeidp.Failure{Status: http.StatusServiceUnavailable, Error: "temporarily_unavailable"}))
-	res, body := e.refresh(t, rt, "")
-	wantOAuthError(t, res, body, http.StatusServiceUnavailable, "temporarily_unavailable")
-	if want := "refresh unavailable"; e.idpOps[len(e.idpOps)-1] != want {
-		t.Fatalf("IdP observations = %v, want the last to be %q", e.idpOps, want)
-	}
-	e.fake.Set(fakeidp.FailToken("refresh_token", nil))
-	if res, body := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
-		t.Fatalf("after the outage the refresh token was spent: %d %v", res.StatusCode, body)
+	for name, f := range map[string]*fakeidp.Failure{
+		"an outage":                {Status: http.StatusServiceUnavailable, Error: "temporarily_unavailable"},
+		"a rejected client secret": &fakeidp.InvalidClientSecret,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			rt := e.offline(t)["refresh_token"].(string)
+			e.fake.Set(fakeidp.FailToken("refresh_token", f))
+			res, body := e.refresh(t, rt, "")
+			wantOAuthError(t, res, body, http.StatusServiceUnavailable, "temporarily_unavailable")
+			if want := "refresh unavailable"; e.idpOps[len(e.idpOps)-1] != want {
+				t.Fatalf("IdP observations = %v, want the last to be %q", e.idpOps, want)
+			}
+			e.fake.Set(fakeidp.FailToken("refresh_token", nil))
+			if res, body := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
+				t.Fatalf("after the failure the refresh token was spent: %d %v", res.StatusCode, body)
+			}
+		})
 	}
 }
 

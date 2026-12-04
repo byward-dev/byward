@@ -63,18 +63,29 @@ func TestExchangeSplitsTheTenantOutOfTheUserKey(t *testing.T) {
 	}
 }
 
-// ADR-0017 §5: the errors that get answers of their own keep their AADSTS code or OAuth error,
-// carry an operator hint, and never carry the claims challenge.
-func TestOnBehalfOfErrorsKeepTheirCodeAndHint(t *testing.T) {
+// Each On-Behalf-Of refusal keeps its class, alert, AADSTS code or OAuth error and operator hint
+// (ADR-0017 §5), and never carries the claims challenge. #755: Entra refusing the proxy's own
+// credential is failed here, with the credential alert, as the oidc token exchange answers it; an
+// outage stays unavailable. Sign-in and refresh keep such a refusal unavailable (ADR-0012 §6: it must
+// never sign everyone out), as TestTokenErrorsMapToADR0012Classes and the broker's
+// TestIdPFailureIsAuditedAndCorrelatesWithTheIdP and TestIdPOutageAnswers503AndKeepsTheRefreshToken pin.
+func TestOnBehalfOfErrorsKeepTheirClassCodeAndHint(t *testing.T) {
 	cases := []struct {
 		name    string
 		failure *fakeidp.Failure
+		class   idp.Class
+		alert   idp.Alert
 		code    int
 		oauth   string
-		hint    string
+		hint    string // in the operator hint; "" matches any
 	}{
-		{"consent missing", &fakeidp.ConsentRequired, CodeConsentRequired, "invalid_grant", "admin consent"},
-		{"Conditional Access", &fakeidp.InteractionRequired, 50079, OAuthInteractionNeeded, "Conditional Access"},
+		{"consent missing", &fakeidp.ConsentRequired, idp.SignInAgain, "", CodeConsentRequired, "invalid_grant", "admin consent"},
+		{"Conditional Access", &fakeidp.InteractionRequired, idp.SignInAgain, "", 50079, OAuthInteractionNeeded, "Conditional Access"},
+		{"7000215 wrong secret", &fakeidp.InvalidClientSecret, idp.Fatal, idp.AlertCredentialRejected, 7000215, "invalid_client", ""},
+		{"7000222 expired secret", &fakeidp.ExpiredClientSecret, idp.Fatal, idp.AlertCredentialRejected, 7000222, "invalid_client", "AADSTS7000222"},
+		{"invalid_client with a 503", &fakeidp.Failure{Status: http.StatusServiceUnavailable, Error: "invalid_client", Code: 7000215}, idp.Fatal, idp.AlertCredentialRejected, 7000215, "invalid_client", ""},
+		{"unauthorized_client with a 503", &fakeidp.Failure{Status: http.StatusServiceUnavailable, Error: "unauthorized_client"}, idp.Fatal, idp.AlertCredentialRejected, 0, "unauthorized_client", ""},
+		{"an outage", &fakeidp.TemporarilyUnavailable, idp.Unavailable, "", 0, "temporarily_unavailable", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -86,8 +97,9 @@ func TestOnBehalfOfErrorsKeepTheirCodeAndHint(t *testing.T) {
 			if !errors.As(err, &ie) {
 				t.Fatalf("err = %v, want *idp.Error", err)
 			}
-			if ie.Code != c.code || ie.OAuth != c.oauth || !strings.Contains(ie.OperatorHint, c.hint) {
-				t.Fatalf("code %d oauth %q hint %q, want %d %q with %q", ie.Code, ie.OAuth, ie.OperatorHint, c.code, c.oauth, c.hint)
+			if ie.Class != c.class || ie.Alert != c.alert || ie.Code != c.code || ie.OAuth != c.oauth || !strings.Contains(ie.OperatorHint, c.hint) {
+				t.Fatalf("class %v alert %q code %d oauth %q hint %q, want %v %q %d %q with %q",
+					ie.Class, ie.Alert, ie.Code, ie.OAuth, ie.OperatorHint, c.class, c.alert, c.code, c.oauth, c.hint)
 			}
 			if c.failure.Claims != "" && strings.Contains(err.Error()+ie.Description+ie.OperatorHint, "polids") {
 				t.Fatal("the claims challenge reached the error")

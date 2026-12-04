@@ -28,7 +28,7 @@ func TestAnOnBehalfOfAlertIsCountedAndLoggedOncePerExchange(t *testing.T) {
 		reason  string // the alert line's reason
 	}{
 		{"three waiting requests", 3, false,
-			&idp.Error{Class: idp.Unavailable, Alert: idp.AlertCredentialRejected, OperatorHint: "AADSTS7000222: renew the secret"}, "AADSTS7000222: renew the secret"},
+			&idp.Error{Class: idp.Fatal, Alert: idp.AlertCredentialRejected, OperatorHint: "AADSTS7000222: renew the secret"}, "AADSTS7000222: renew the secret"},
 		{"the only request has gone", 1, true, &idp.Error{Class: idp.Fatal, Alert: idp.AlertProtocol}, idp.AlertProtocol.Hint()},
 	} {
 		t.Run(c.name, func(t *testing.T) {

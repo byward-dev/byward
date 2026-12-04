@@ -355,7 +355,7 @@ restart the proxy.
 | Code | Effect | Fix |
 |---|---|---|
 | AADSTS700082, 70043, 50076, 65001, or `invalid_grant` | The client is told to sign in again (`invalid_grant`). | Nothing: the refresh token expired from inactivity (700082) or by a sign-in frequency policy (70043), the user needs multifactor authentication (50076), or consent was removed (65001). |
-| AADSTS7000215, 7000222, 700016, or `invalid_client` | `503` to the client, an operator alert in the log, and nobody is signed out. | The proxy's own credential is wrong (7000215: invalid secret), expired (7000222) or names no app (700016). Fix the secret file or client ID and restart. |
+| AADSTS7000215, 7000222, 700016, or `invalid_client` | `503` to the client, an operator alert in the log, and nobody is signed out. An [On-Behalf-Of](downstream-apis.md#4-when-entra-refuses) token is refused as `failed`. | The proxy's own credential is wrong (7000215: invalid secret), expired (7000222) or names no app (700016). Fix the secret file or client ID and restart. |
 | Entra `5xx`, `429` or a timeout | `503` to the client. | Usually transient; check the Entra service health if it persists. |
 
 AADSTS5002723 and AADSTS700027 are certificate-credential errors and do not occur with a client

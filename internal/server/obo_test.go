@@ -257,9 +257,10 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 		// The token exchange's consent rule (ADR-0033 §6) is not Entra's: an invalid scope stays failed.
 		{"an invalid scope", &fakeidp.InvalidScope, oboToolsCall,
 			"could not get access to https://graph.microsoft.com on your behalf", `"idp_error_code":70011`, `"reason":"failed"`, "", ""},
-		// #204: Entra rejecting the proxy's own credential needs the operator, so it also alerts.
+		// #204: Entra rejecting the proxy's own credential needs the operator, so it also alerts; it
+		// is failed, not unavailable, as on the token exchange (#755).
 		{"client secret rejected", &fakeidp.InvalidClientSecret, oboToolsCall,
-			"temporarily unavailable", `"reason":"unavailable: ` + idp.AlertCredentialRejected.Hint() + `"`, `"reason":"unavailable"`, "credential_rejected", idp.AlertCredentialRejected.Hint()},
+			"could not get access to https://graph.microsoft.com on your behalf", `"reason":"failed: ` + idp.AlertCredentialRejected.Hint() + `"`, `"reason":"failed"`, "credential_rejected", idp.AlertCredentialRejected.Hint()},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -275,8 +276,11 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 				t.Fatalf("the upstream got %d requests without a downstream token", reached)
 			}
 			logs := e.logs.String()
-			if !strings.Contains(logs, c.logWant) || !strings.Contains(logs, `"event":"downstream_token_refused"`) || !strings.Contains(logs, c.auditWant) {
-				t.Fatalf("logs lack %s, the audit record or %s:\n%s", c.logWant, c.auditWant, logs)
+			// The audit reason is read from the record itself: the refusal line carries the same
+			// "reason":"<outcome>" for a refusal with no hint, as in the token-exchange table.
+			if audit, ok := auditRecord(t, logs, "downstream_token_refused"); !ok || !strings.Contains(logs, c.logWant) || !strings.Contains(audit, c.auditWant) ||
+				strings.Count(logs, `"event":"downstream_token_refused"`) != 1 {
+				t.Fatalf("logs lack %s, or exactly one audit record with %s (got %q):\n%s", c.logWant, c.auditWant, audit, logs)
 			}
 			// No token in the log: not the proxy's access token, nor any JWT (the identity assertion
 			// and the IdP token included).
@@ -594,9 +598,10 @@ func TestARefusalThatNeedsTheOperatorNamesTheFix(t *testing.T) {
 		err    *idp.Error
 		reason string // the refusal line's whole reason
 	}{
-		{"the IdP's own hint", &idp.Error{Class: idp.Unavailable, Alert: idp.AlertCredentialRejected, OperatorHint: "AADSTS7000222: the client secret has expired"},
-			"unavailable: AADSTS7000222: the client secret has expired"},
-		{"the alert's default", &idp.Error{Class: idp.Unavailable, Alert: idp.AlertCredentialRejected}, "unavailable: " + idp.AlertCredentialRejected.Hint()},
+		{"the IdP's own hint", &idp.Error{Class: idp.Fatal, Alert: idp.AlertCredentialRejected, OperatorHint: "AADSTS7000222: the client secret has expired"},
+			"failed: AADSTS7000222: the client secret has expired"},
+		{"the alert's default", &idp.Error{Class: idp.Fatal, Alert: idp.AlertCredentialRejected}, "failed: " + idp.AlertCredentialRejected.Hint()},
+		{"an unusable credential", &idp.Error{Class: idp.Unavailable, Alert: idp.AlertCredentialUnusable}, "unavailable: " + idp.AlertCredentialUnusable.Hint()},
 		{"a protocol violation", &idp.Error{Class: idp.Fatal, Alert: idp.AlertProtocol}, "failed: " + idp.AlertProtocol.Hint()},
 		{"no alert", &idp.Error{Class: idp.Unavailable}, "unavailable"},
 	} {

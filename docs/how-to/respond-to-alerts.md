@@ -38,7 +38,9 @@ the same, or one of the codes AADSTS7000215 (invalid secret), 7000222 (expired s
 such app in the tenant), 700027 (the certificate is not uploaded) or 5002723.
 
 Nobody is signed out. A refresh answers `503 temporarily_unavailable` and keeps the grant, so users
-recover once the credential is fixed. New sign-ins fail with an error page until then.
+recover once the credential is fixed. New sign-ins fail with an error page until then. A downstream
+token (Entra's On-Behalf-Of or an `oidc` token exchange) is refused with the reason `failed`, since
+retrying does not help until the credential is fixed.
 
 **Likely causes.**
 

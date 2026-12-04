@@ -204,8 +204,14 @@ func TestTokenExchangeRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 			}
 			logs := e.logs.String()
 			refusal := regexp.MustCompile(`(?m)^.*"msg":"no downstream token for the upstream request.*$`).FindString(logs)
-			if !strings.Contains(refusal, `"reason":"`+c.reason) || !strings.Contains(logs, `"event":"downstream_token_refused"`) {
-				t.Fatalf("the refusal line lacks reason %q or the audit record:\n%s", c.reason, logs)
+			if !strings.Contains(refusal, `"reason":"`+c.reason) {
+				t.Fatalf("the refusal line lacks reason %q:\n%s", c.reason, logs)
+			}
+			// One audit record per refusal, with the outcome as its reason, as Entra's are
+			// (TestDownstreamRefusalsAreAnsweredInTheProxysName): both exchange kinds answer one cause alike.
+			if audit, ok := auditRecord(t, logs, "downstream_token_refused"); !ok || !strings.Contains(audit, `"reason":"`+c.outcome+`"`) ||
+				strings.Count(logs, `"event":"downstream_token_refused"`) != 1 {
+				t.Fatalf("want one audit record with reason %q, got %q:\n%s", c.outcome, audit, logs)
 			}
 			if strings.Contains(logs, "admin_consent_url") {
 				t.Error("an Entra admin-consent URL for a token exchange")

@@ -17,8 +17,8 @@ const (
 	Fatal Class = iota
 	// SignInAgain: the user must log in again (expired or revoked grant, consent, MFA).
 	SignInAgain
-	// Unavailable: try later. Includes invalid_client, so a broken credential never signs
-	// everyone out.
+	// Unavailable: try later. Includes invalid_client on sign-in and refresh, so a broken credential
+	// never signs everyone out; a downstream-token exchange answers it Fatal (#755).
 	Unavailable
 )
 
