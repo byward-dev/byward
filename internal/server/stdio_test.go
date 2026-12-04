@@ -23,6 +23,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
@@ -32,8 +33,17 @@ import (
 )
 
 // fakeStdio builds the fake stdio upstream once for the package, into fakeStdioDir (#298).
+// It is built outside the temporary directory: under isolation, a command inside that directory, which
+// holds every session directory, is refused.
 var fakeStdio = sync.OnceValues(func() (string, error) {
-	dir, err := os.MkdirTemp("", "fakestdio-")
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Join(cache, "byward-tests"), 0o700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(filepath.Join(cache, "byward-tests"), "fakestdio-")
 	if err != nil {
 		return "", err
 	}
@@ -548,12 +558,31 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 	if err := os.WriteFile(envFile, []byte("WALK=732\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A host with Landlock, so the default (auto) isolates and off differs from it on every host.
+	real, sessions, extra := hostIsolation, t.TempDir(), t.TempDir()
+	hostIsolation = func() isolationHost {
+		h := real()
+		h.abi, h.tempDir = func() (int, error) { return 8, nil }, sessions
+		return h
+	}
+	t.Cleanup(func() { hostIsolation = real })
+	extraResolved, err := filepath.EvalSymlinks(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rows := map[string]struct {
 		value   string
 		observe func(built) any
 		want    any
 	}{
-		"upstream-command":             {`["/bin/sh","-c","exit 0"]`, func(u built) any { return u.c.Command }, []string{"/bin/sh", "-c", "exit 0"}},
+		"upstream-command": {`["/bin/sh","-c","exit 0"]`, func(u built) any { return u.c.Command }, []string{"/bin/sh", "-c", "exit 0"}},
+		"stdio-isolation":  {"off", func(u built) any { return u.c.Isolation == nil }, true},
+		"stdio-isolation-paths": {extra + ":rw", func(u built) any {
+			if u.c.Isolation == nil {
+				return nil
+			}
+			return u.c.Isolation.Paths
+		}, []isolation.Rule{{Path: extraResolved, Access: isolation.Full}}},
 		"upstream-env":                 {envFile, func(u built) any { return u.c.Env["WALK"] }, "732"},
 		"stdio-max-processes":          {"99", func(u built) any { return u.c.MaxProcesses }, 99},
 		"stdio-max-processes-per-user": {"5", func(u built) any { return u.c.MaxPerUser }, 5},

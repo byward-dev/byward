@@ -52,6 +52,15 @@ func newUpstream(cfg *config.Config, log *slog.Logger, o Observability, minter *
 	if down != nil {
 		sc.DownstreamToken = down.forProcess
 	}
+	host := hostIsolation()
+	iso, findings, err := planIsolation(cfg, host)
+	if err != nil {
+		return nil, fmt.Errorf("stdio upstream: %w", err)
+	}
+	for _, f := range findings {
+		f.log(log)
+	}
+	sc.Isolation, sc.TempDir = iso, host.tempDir // the plan checked the session directories' parent
 	m, err := newStdioManager(cfg, sc)
 	if err != nil {
 		return nil, err
@@ -125,8 +134,23 @@ func checkUpstream(cfg *config.Config) error {
 	if cfg.DownstreamTokens() {
 		sc.DownstreamToken = offlineDownstreamToken
 	}
-	_, err := newStdioManager(cfg, sc)
-	return err
+	if _, err := newStdioManager(cfg, sc); err != nil {
+		return err
+	}
+	if _, _, err := planIsolation(cfg, hostIsolation()); err != nil {
+		return fmt.Errorf("stdio upstream: %w", err)
+	}
+	return nil
+}
+
+// stdioIsolationResults are doctor's stdio isolation results; none for an HTTP upstream. checkUpstream
+// has already refused a plan that refuses startup.
+func stdioIsolationResults(cfg *config.Config) []doctor.Result {
+	if cfg.UpstreamCommand == nil {
+		return nil
+	}
+	_, findings, _ := planIsolation(cfg, hostIsolation())
+	return isolationResults(findings)
 }
 
 // offlineDownstreamToken turns the token socket on for checkUpstream, so its path is checked as at

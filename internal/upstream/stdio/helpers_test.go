@@ -23,9 +23,7 @@ import (
 var fakeBin string
 
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == isolation.LaunchArg { // this binary is the isolation tests' launcher
-		os.Exit(isolation.Launch(os.Args[2:]))
-	}
+	isolation.LaunchIfAsked(os.Args) // this binary is the isolated processes' launcher
 	dir, err := os.MkdirTemp("", "fakestdio-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -312,9 +312,9 @@ spec:
             - {name: BYWARD_UPSTREAM_URL, value: "http://upstream.mcp.svc:3001/mcp"}
             - {name: BYWARD_ENTRA_TENANT, value: "<tenant GUID>"}
             - {name: BYWARD_ENTRA_CLIENT_ID, value: "<application (client) ID>"}
-            - {name: BYWARD_ENTRA_CLIENT_SECRET_FILE, value: /etc/byward/idp/client-secret}
-            - {name: BYWARD_KEYS_DIR, value: /etc/byward/keys}
-            - {name: BYWARD_ASSERTION_KEYS_DIR, value: /etc/byward/assertion-keys}
+            - {name: BYWARD_ENTRA_CLIENT_SECRET_FILE, value: /run/secrets/byward/idp/client-secret}
+            - {name: BYWARD_KEYS_DIR, value: /run/secrets/byward/keys}
+            - {name: BYWARD_ASSERTION_KEYS_DIR, value: /run/secrets/byward/assertion-keys}
             - {name: BYWARD_STORE_COUNTER_FILE, value: /var/lib/byward/store-writes}
             - {name: BYWARD_LISTEN, value: "0.0.0.0:8080"}
             - {name: BYWARD_INTERNAL_LISTEN, value: ":9090"}
@@ -335,9 +335,9 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: data, mountPath: /var/lib/byward}
-            - {name: sealing-keys, mountPath: /etc/byward/keys, readOnly: true}
-            - {name: assertion-keys, mountPath: /etc/byward/assertion-keys, readOnly: true}
-            - {name: idp, mountPath: /etc/byward/idp, readOnly: true}
+            - {name: sealing-keys, mountPath: /run/secrets/byward/keys, readOnly: true}
+            - {name: assertion-keys, mountPath: /run/secrets/byward/assertion-keys, readOnly: true}
+            - {name: idp, mountPath: /run/secrets/byward/idp, readOnly: true}
       volumes:
         - {name: data, persistentVolumeClaim: {claimName: byward-data}}
         - {name: sealing-keys, secret: {secretName: byward-sealing-keys}}

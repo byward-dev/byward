@@ -33,6 +33,10 @@ func TestEveryListSettingRefusesAListOfNone(t *testing.T) {
 		{env: "BYWARD_GATE_HOSTED_DOMAINS"},
 		{env: "BYWARD_ASSERTION_CLAIMS"},
 		{env: "BYWARD_UPSTREAM_STRIP_HEADERS"},
+		{env: "BYWARD_STDIO_ISOLATION_PATHS", load: func(t *testing.T, kv ...string) error {
+			_, _, err := Load(nil, stdioBase(append([]string{stdioCommand}, kv...)...), baseFiles)
+			return err
+		}},
 		{env: "BYWARD_OAUTH_RATE_LIMITS"},
 		{env: "BYWARD_AUDIT_MCP_METHODS"},
 		{env: "BYWARD_APP_ROLES", extra: []string{"BYWARD_APP_TOKENS=entra"}},

@@ -160,6 +160,12 @@ func TestInvalidStdioSettingsAreRejectedNamingTheSetting(t *testing.T) {
 		"user cap over total":        {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_MAX_PROCESSES=4", "BYWARD_STDIO_MAX_PROCESSES_PER_USER=5"}, "", "must not exceed BYWARD_STDIO_MAX_PROCESSES"},
 		"stream idle under 1m":       {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_STREAM_IDLE_TIMEOUT=59s"}, "", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT: want a duration of at least 1m such as 10m, or 0 to keep quiet streams; got 59s: it is out of range"},
 		"stream idle negative":       {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_STREAM_IDLE_TIMEOUT=-600s"}, "", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT: want a duration of at least 1m such as 10m, or 0 to keep quiet streams; got -10m0s: it is out of range"},
+		"isolation not a mode":       {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_ISOLATION=yes"}, "", "BYWARD_STDIO_ISOLATION: want auto, on or off; got a value (3 characters, not shown): it is not one of them"},
+		"isolation path relative":    {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_ISOLATION_PATHS=/a,data:rw"}, "", "BYWARD_STDIO_ISOLATION_PATHS: want absolute paths, each with an optional :rw suffix, such as /ms-playwright,/dev/shm:rw; got entry 2 of 2"},
+		"isolation path root":        {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_ISOLATION_PATHS=/:rw"}, "", "it is /, which would allow every path"},
+		"isolation path unclean":     {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_ISOLATION_PATHS=/a/../etc"}, "", "it is not a clean path"},
+		"isolation path other mode":  {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_ISOLATION_PATHS=/a:ro"}, "", "it has a : other than a :rw suffix"},
+		"isolation paths while off":  {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_ISOLATION=off", "BYWARD_STDIO_ISOLATION_PATHS=/a"}, "", "BYWARD_STDIO_ISOLATION_PATHS is set, but BYWARD_STDIO_ISOLATION is off"},
 		"stream idle no duration":    {[]string{"--", "/bin/x"}, []string{"BYWARD_STDIO_STREAM_IDLE_TIMEOUT=ten"}, "", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT: want a duration of at least 1m such as 10m, or 0 to keep quiet streams; got a value (3 characters, not shown): it is not a duration"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -240,5 +246,26 @@ func TestEnvFileErrorsNeverShowItsContent(t *testing.T) {
 				t.Fatalf("error %q shows the env file's content", err)
 			}
 		})
+	}
+}
+
+func TestIsolationDefaultsToAutoAndReadsEachPathWithItsWriteSuffix(t *testing.T) {
+	c, _, err := Load([]string{"--", "/bin/x"}, stdioBase(), baseFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.StdioIsolation != "auto" || c.StdioIsolationPaths != nil {
+		t.Fatalf("isolation %q, paths %v; want auto and none", c.StdioIsolation, c.StdioIsolationPaths)
+	}
+	if _, _, err = Load([]string{"--", "/bin/x"}, stdioBase("BYWARD_STDIO_ISOLATION_PATHS=/srv/a:rw/b"), baseFiles); err == nil {
+		t.Fatal(":rw in the middle of a path was taken")
+	}
+	c, _, err = Load([]string{"--", "/bin/x"}, stdioBase("BYWARD_STDIO_ISOLATION=on", "BYWARD_STDIO_ISOLATION_PATHS=/ms-playwright, /dev/shm:rw"), baseFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []IsolationPath{{Path: "/ms-playwright"}, {Path: "/dev/shm", Write: true}}
+	if c.StdioIsolation != "on" || !slices.Equal(c.StdioIsolationPaths, want) {
+		t.Fatalf("isolation %q, paths %v; want on and %v", c.StdioIsolation, c.StdioIsolationPaths, want)
 	}
 }

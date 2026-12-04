@@ -115,6 +115,15 @@ func parseArgs(args []string) (launch, error) {
 	return bad, errors.New("no -- before the command")
 }
 
+// LaunchIfAsked runs the launcher and exits when args, a process's whole argv, ask for it: byward's
+// main calls it first, and so does the TestMain of every test binary that starts isolated upstream
+// processes, since /proc/self/exe is then the test binary.
+func LaunchIfAsked(args []string) {
+	if len(args) > 1 && args[1] == LaunchArg {
+		os.Exit(Launch(args[2:]))
+	}
+}
+
 // Launch is the launcher: it confines its own thread with args' rules and execs the command, and
 // returns only when it could not, with ExitFailed, having reported why (Failure). It runs nothing
 // else between locking its thread and the exec. Only the calling thread is restricted: execve ends

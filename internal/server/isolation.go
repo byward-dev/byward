@@ -1,0 +1,329 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/upstream/stdio"
+)
+
+// isolationHost is the host as the isolation plan sees it; tests replace it.
+type isolationHost struct {
+	abi     func() (int, error)          // isolation.ABI
+	resolve func(string) (string, error) // filepath.EvalSymlinks
+	tempDir string                       // the parent of every session directory
+	lookup  func(string) (string, bool)  // byward's environment, for the command's PATH
+	goos    string
+}
+
+// hostIsolation is the running host.
+var hostIsolation = func() isolationHost {
+	return isolationHost{abi: isolation.ABI, resolve: filepath.EvalSymlinks, tempDir: os.TempDir(), lookup: os.LookupEnv, goos: runtime.GOOS}
+}
+
+// isolationFinding is one line the plan reports: logged at every start (a pass at INFO, the rest at
+// WARN) and reported by doctor under CheckStdioIsolation with its status.
+type isolationFinding struct {
+	status           doctor.Status
+	message, setting string
+	fix              string
+}
+
+func (f isolationFinding) result() doctor.Result {
+	fix := f.fix
+	if f.setting != "" {
+		fix = f.setting + ": " + f.fix
+	}
+	return doctor.CheckStdioIsolation.Result(f.status, f.message, fix)
+}
+
+func (f isolationFinding) log(log *slog.Logger) {
+	if f.status == doctor.Pass {
+		log.Info(f.message)
+		return
+	}
+	Warning{Message: f.message, Setting: f.setting, Fix: f.fix}.log(log)
+}
+
+// isolationResults are the plan's findings as doctor reports them.
+func isolationResults(findings []isolationFinding) []doctor.Result {
+	out := make([]doctor.Result, 0, len(findings))
+	for _, f := range findings {
+		out = append(out, f.result())
+	}
+	return out
+}
+
+// The ABI gaps of decision 8, each reported at every start where the running ABI leaves it open.
+var abiGaps = []struct {
+	below int
+	line  string
+}{
+	{3, "an upstream process can truncate byward's files (Landlock ABI < 3)"},
+	{6, "an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)"},
+	{9, "an upstream process can connect to Unix sockets outside its rules (Landlock ABI < 9); token sockets still refuse other processes"},
+}
+
+// landlockCause names why Landlock is unavailable, from the probe's error number (decision 8).
+func landlockCause(goos string, err error) string {
+	switch {
+	case goos != "linux":
+		return "Landlock is Linux's, and byward's " + goos + " builds are for development"
+	case errors.Is(err, syscall.ENOSYS):
+		return "the kernel was built without Landlock"
+	case errors.Is(err, syscall.EOPNOTSUPP):
+		return "Landlock is built into the kernel but not in its active LSM list (the lsm= boot parameter)"
+	}
+	return "the Landlock system call was refused (" + err.Error() + "), for example by a seccomp profile older than Docker 23.0's"
+}
+
+// ownPath is one of byward's own paths, resolved, and what it is.
+type ownPath struct{ what, path string }
+
+// planIsolation decides isolation for cfg's stdio upstream on host h (ADR-0003 as amended for #182):
+// the Isolation to give the manager (nil for none), the findings to report, or the error that
+// refuses startup.
+func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []isolationFinding, error) {
+	modeName, pathsName := cfg.Values.NameAsGiven("stdio-isolation"), cfg.Values.NameAsGiven("stdio-isolation-paths")
+	if cfg.StdioIsolation == "off" {
+		return nil, []isolationFinding{{status: doctor.Warn, setting: modeName,
+			message: "stdio upstream processes are not isolated: each can read the others' session directories and environment, and byward's keys, store and secret files",
+			fix:     "set it to auto or on (ADR-0003, docs/how-to/stdio-upstream.md)"}}, nil
+	}
+	abi, err := h.abi()
+	if err != nil {
+		cause := landlockCause(h.goos, err)
+		if cfg.StdioIsolation == "on" {
+			return nil, nil, fmt.Errorf("%s is on, but Landlock is unavailable: %s", modeName, cause)
+		}
+		return nil, []isolationFinding{{status: doctor.Fail, setting: modeName,
+			message: "stdio upstream processes run without isolation, because Landlock is unavailable: " + cause,
+			fix:     "run byward on a Linux kernel with Landlock (5.13 or later, with landlock in its LSM list), or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)"}}, nil
+	}
+	own := ownPaths(cfg, h)
+	iso := &stdio.Isolation{}
+	var findings []isolationFinding
+	for _, p := range cfg.StdioIsolationPaths {
+		r, err := h.resolve(p.Path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %s cannot be allowed: %w", pathsName, p.Path, unwrapPath(err))
+		}
+		if o, ok := overlapping(r, own); ok {
+			return nil, nil, fmt.Errorf("%s: %s overlaps %s (%s), which an upstream process must not reach: remove it", pathsName, p.Path, o.path, o.what)
+		}
+		access := isolation.ReadExecUnix
+		if p.Write {
+			access = isolation.Full
+		}
+		iso.Paths = append(iso.Paths, isolation.Rule{Path: r, Access: access})
+	}
+	defaults := resolvedDefaults(h)
+	added, addFindings, err := commandDirs(cfg, h, own, append(defaults, iso.Paths...), modeName, pathsName)
+	if err != nil {
+		return nil, nil, err
+	}
+	iso.Paths = append(iso.Paths, added...)
+	findings = append(findings, addFindings...)
+	for _, d := range defaults {
+		for _, o := range own {
+			if !within(o.path, d.Path) {
+				continue
+			}
+			if cfg.StdioIsolation == "on" {
+				return nil, nil, fmt.Errorf("%s is on, but %s (%s) is under %s, which every isolated upstream process can read: move it out of %s", modeName, o.path, o.what, d.Path, d.Path)
+			}
+			findings = append(findings, underDefault(o, d.Path, modeName))
+		}
+	}
+	findings = append([]isolationFinding{{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + ")"}}, findings...)
+	for _, g := range abiGaps {
+		if abi < g.below {
+			findings = append(findings, isolationFinding{status: doctor.Warn, message: g.line, setting: modeName,
+				fix: "run byward on a kernel with Landlock ABI " + strconv.Itoa(g.below) + " or later (docs/how-to/stdio-upstream.md)"})
+		}
+	}
+	return iso, findings, nil
+}
+
+// underDefault is decision 5's finding under auto: one of byward's own paths sits under a default
+// path, so every upstream process can read it.
+func underDefault(o ownPath, def, modeName string) isolationFinding {
+	f := isolationFinding{status: doctor.Fail, setting: modeName,
+		message: "every isolated upstream process can read " + o.path + " (" + o.what + "), because it is under " + def + ", which isolation allows",
+		fix:     "move it out of " + def + "; with it moved, set on to refuse a start that would leave one reachable"}
+	if o.what == tempDirWhat {
+		f.message += "; it holds every session directory, so each upstream process can read the others' files"
+		f.fix = "set TMPDIR outside " + def + "; with it moved, set on to refuse a start that would leave one reachable"
+	}
+	return f
+}
+
+// commandDirs checks that the command and each absolute-path argument are under a rule (decision 4,
+// and the user's decision of 2026-12-04): under auto, each one outside is allowed by its directory,
+// read and execute, with a finding; under on, startup refuses. A directory that is / or overlaps one
+// of byward's own paths is refused in every mode.
+func commandDirs(cfg *config.Config, h isolationHost, own []ownPath, rules []isolation.Rule, modeName, pathsName string) ([]isolation.Rule, []isolationFinding, error) {
+	paths, err := stdio.CommandPaths(cfg.UpstreamCommand, cfg.UpstreamEnv, h.lookup)
+	if err != nil {
+		return nil, nil, nil // the manager refuses the command itself, naming its settings
+	}
+	var added []isolation.Rule
+	var findings []isolationFinding
+	for _, cp := range paths {
+		r, err := h.resolve(cp.Path)
+		if err != nil {
+			continue
+		}
+		if covered(r, rules) || covered(r, added) {
+			continue
+		}
+		dir := r
+		if fi, err := os.Stat(r); err != nil || !fi.IsDir() {
+			dir = filepath.Dir(r)
+		}
+		shown := dir
+		if cp.Hidden {
+			shown = "the directory the command was found in on the PATH from the upstream environment (not shown)"
+		}
+		switch o, overlaps := overlapping(dir, own); {
+		case cfg.StdioIsolation == "on":
+			return nil, nil, fmt.Errorf("%s is on, but the command runs from %s, which no isolation rule allows: add it to %s", modeName, shown, pathsName)
+		case dir == "/":
+			return nil, nil, fmt.Errorf("the command runs from /, which isolation cannot allow: move it into a directory of its own and list that in %s", pathsName)
+		case overlaps && cp.Hidden: // o.path could show part of the hidden directory
+			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s, so isolation cannot allow it: move the command out", shown, o.what)
+		case overlaps:
+			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s (%s), so isolation cannot allow it: move the command out", shown, o.path, o.what)
+		}
+		added = append(added, isolation.Rule{Path: dir, Access: isolation.ReadExec})
+		findings = append(findings, isolationFinding{status: doctor.Fail, setting: pathsName,
+			message: "every isolated upstream process can also read and execute " + shown + ", which the command runs from and no rule allowed, so " + modeName + "=auto added it",
+			fix:     "list it there to allow it on purpose and silence this, or move the command under /usr or /opt"})
+	}
+	return added, findings, nil
+}
+
+// resolvedDefaults are the default read-only rules, each with its symbolic links resolved (/lib is
+// one to /usr/lib on most images), so containment is decided on real paths. A missing one is skipped,
+// as the launcher skips it.
+func resolvedDefaults(h isolationHost) []isolation.Rule {
+	var out []isolation.Rule
+	for _, r := range isolation.DefaultRules() {
+		if r.Access != isolation.ReadExec {
+			continue // the device files are files: no own path is under one
+		}
+		if p, err := h.resolve(r.Path); err == nil {
+			out = append(out, isolation.Rule{Path: p, Access: r.Access})
+		}
+	}
+	return out
+}
+
+const tempDirWhat = "byward's temporary directory, TMPDIR"
+
+// ownPaths are byward's own paths that no upstream process may reach (decision 5), resolved.
+func ownPaths(cfg *config.Config, h isolationHost) []ownPath {
+	named := []ownPath{
+		{"the sealing keys, " + cfg.Values.NameAsGiven("keys-dir"), cfg.KeysDir},
+		{"the identity assertion keys, " + cfg.Values.NameAsGiven("assertion-keys-dir"), cfg.AssertionKeysDir},
+		{"the TLS key, " + cfg.Values.NameAsGiven("tls-key-file"), cfg.TLSKeyFile},
+		{"the federated token, " + cfg.Values.NameAsGiven("entra-federated-token-file"), cfg.EntraFederatedTokenFile},
+		{"the store, " + cfg.Values.NameAsGiven("store-dir"), cfg.StoreDir},
+		{"the store's counter, " + cfg.Values.NameAsGiven("store-counter-file"), cfg.StoreCounterFile},
+		{"the static clients, " + cfg.Values.NameAsGiven("static-clients-file"), cfg.StaticClientsFile},
+		{tempDirWhat, h.tempDir},
+	}
+	var secrets []config.SecretFile
+	if cfg.Values != nil { // nil only in a Config built by hand
+		secrets = cfg.Values.SecretFiles()
+	}
+	for _, f := range secrets {
+		named = append(named, ownPath{"a secret file, " + f.From, f.Path})
+	}
+	var out []ownPath
+	for _, o := range named {
+		if o.path != "" {
+			out = append(out, ownPath{o.what, resolveMissing(h, o.path)})
+		}
+	}
+	return out
+}
+
+// resolveMissing resolves p's symbolic links; a path that does not exist yet (a store not created)
+// has its deepest existing parent resolved and the rest joined on.
+func resolveMissing(h isolationHost, p string) string {
+	p = filepath.Clean(p)
+	var rest []string
+	for {
+		if r, err := h.resolve(p); err == nil {
+			return filepath.Join(append([]string{r}, rest...)...)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(append([]string{p}, rest...)...)
+		}
+		rest = append([]string{filepath.Base(p)}, rest...)
+		p = parent
+	}
+}
+
+// within reports whether p is root or beneath it.
+func within(p, root string) bool {
+	return p == root || root == "/" || strings.HasPrefix(p, root+"/")
+}
+
+// overlapping is the first of own that p contains or sits inside.
+func overlapping(p string, own []ownPath) (ownPath, bool) {
+	for _, o := range own {
+		if within(o.path, p) || within(p, o.path) {
+			return o, true
+		}
+	}
+	return ownPath{}, false
+}
+
+// covered reports whether a rule allows reading and executing p.
+func covered(p string, rules []isolation.Rule) bool {
+	for _, r := range rules {
+		if r.Access != isolation.ReadWriteFile && within(p, r.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// unwrapPath is err without its *fs.PathError, whose path the caller already names.
+func unwrapPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
+}
+
+// isolationWarnings are the plan's findings that startup logs at WARN, as check --offline prints
+// them; none for an HTTP upstream.
+func isolationWarnings(cfg *config.Config) []Warning {
+	if cfg.UpstreamCommand == nil {
+		return nil
+	}
+	_, findings, _ := planIsolation(cfg, hostIsolation())
+	var out []Warning
+	for _, f := range findings {
+		if f.status != doctor.Pass {
+			out = append(out, Warning{Message: f.message, Setting: f.setting, Fix: f.fix})
+		}
+	}
+	return out
+}

@@ -21,6 +21,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/idp/entra"
+	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/server"
 	"github.com/byward-dev/byward/internal/testutil/fakeaz"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -38,7 +39,8 @@ func (refusing) RoundTrip(*http.Request) (*http.Response, error) {
 // that forgets useFakes fails instead of reaching Entra or anything else on the network, and at no
 // HTTP proxy, so the developer's HTTP_PROXY never changes the upstream line.
 func TestMain(m *testing.M) {
-	if os.Getenv(asMain) == "1" { // the test binary run as byward itself (stop_test.go)
+	isolation.LaunchIfAsked(os.Args) // under auto, this binary is the stdio upstream's launcher
+	if os.Getenv(asMain) == "1" {    // the test binary run as byward itself (stop_test.go)
 		main()
 	}
 	doctorOptions = server.DoctorOptions{IdP: &http.Client{Transport: refusing{}}, Proxy: &http.Client{Transport: refusing{}},

@@ -52,9 +52,7 @@ func reportConfigError(stderr io.Writer, err error) int {
 var running atomic.Pointer[server.Servers]
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == isolation.LaunchArg { // before anything else (ADR-0003 as amended for #182)
-		os.Exit(isolation.Launch(os.Args[2:]))
-	}
+	isolation.LaunchIfAsked(os.Args) // before anything else (ADR-0003 as amended for #182)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	ctx, stop := context.WithCancel(context.Background())

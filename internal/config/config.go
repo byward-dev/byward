@@ -31,6 +31,10 @@ type Config struct {
 	StdioStreamIdleTimeout time.Duration
 	// StdioRequestTimeout bounds the wait for a stdio upstream's first answer to a request.
 	StdioRequestTimeout time.Duration
+	// StdioIsolation is auto, on or off: whether each stdio upstream process is confined with
+	// Landlock (ADR-0003 as amended for #182). StdioIsolationPaths are the operator's extra paths.
+	StdioIsolation      string
+	StdioIsolationPaths []IsolationPath
 	Listen              string
 	InternalListen      string // "" when the internal listener is off
 	// AllowedOrigins are origins as browsers serialize them (browserOrigin, host.Origin), the form
