@@ -236,7 +236,9 @@ BYWARD_OBO_SCOPES=downstream-api     # plain scope names; Keycloak: the client s
   with. An answer without a Bearer access token of a known lifetime (`expires_in`) is refused.
 - **The exchange client** (since v0.6.0): `BYWARD_OBO_CLIENT_ID` and `BYWARD_OBO_CLIENT_SECRET_FILE`,
   set together, make the exchange as another client of the IdP, with its own secret. Auth0 requires
-  it. `BYWARD_OIDC_AUDIENCE` is sent as `audience` when users sign in, so the stored access token is
+  it. Since v0.7.0, `BYWARD_OBO_CLIENT_KEY_FILE` (with `BYWARD_OBO_CLIENT_KEY_ID` and
+  `BYWARD_OBO_CLIENT_KEY_ALG`) is its `private_key_jwt` key instead of the secret, read as
+  `BYWARD_OIDC_CLIENT_KEY_FILE` is; give one of the two. `BYWARD_OIDC_AUDIENCE` is sent as `audience` when users sign in, so the stored access token is
   for that API.
 - **Keycloak:** three console steps and the token lifetime advice are in
   [Keycloak: Downstream API](keycloak.md#6-downstream-api). Set byward's client's Access Token

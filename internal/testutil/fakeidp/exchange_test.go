@@ -151,8 +151,25 @@ func auth0ExchangeForm(subject string, extra url.Values) url.Values {
 // The token-exchange endpoint answers a Custom API client as Auth0 was measured to (#747): the
 // success's token is for the audience, issued to the exchange client, with an act chain naming it and
 // then the sign-in client, and lives the token lifetime; a scope the client grant lacks is dropped
-// and scope answered only then; each refusal is the measured status, error and description.
+// and scope answered only then; each refusal is the measured status, error and description. A client
+// that authenticates with private_key_jwt (#775) exchanges by an assertion its registered key signed;
+// an assertion by another key is 401 invalid_client and its old secret 401 access_denied, as measured.
 func TestTokenExchangeAnswersAsAuth0WasMeasured(t *testing.T) {
+	key, other := NewCertificate(t), NewCertificate(t)
+	usesKey := func(f *fixture, x Client) {
+		x.Secrets, x.Certificates = nil, []*Certificate{key}
+		f.idp.Set(WithClient(x))
+	}
+	signedBy := func(cert *Certificate) func(f *fixture, s string) url.Values {
+		return func(f *fixture, s string) url.Values {
+			a := assertionForm(t, f, f.idp.cfg.clock(), cert, "RS256", map[string]any{"kid": cert.ThumbprintSHA256()},
+				map[string]any{"iss": "exchange-client", "sub": "exchange-client"})
+			return auth0ExchangeForm(s, url.Values{"client_secret": nil, "client_id": {"exchange-client"},
+				"client_assertion_type": a["client_assertion_type"], "client_assertion": a["client_assertion"]})
+		}
+	}
+	// The status and code are measured; the description is the fake's own, not Auth0's.
+	unknownKey := Failure{Status: http.StatusUnauthorized, Error: "invalid_client", Description: "Client assertion contains an invalid signature. The key was not found."}
 	for _, c := range []struct {
 		name       string
 		setup      func(f *fixture, x Client)
@@ -197,6 +214,10 @@ func TestTokenExchangeAnswersAsAuth0WasMeasured(t *testing.T) {
 		{"no requested token type", nil, func(_ *fixture, s string) url.Values {
 			return auth0ExchangeForm(s, url.Values{"requested_token_type": nil})
 		}, &Auth0TokenTypeMissing, nil, nil},
+		{"success by an assertion the client's key signed", usesKey, signedBy(key), nil, nil, "read:downstream"},
+		{"an assertion another key signed", usesKey, signedBy(other), &unknownKey, nil, nil},
+		{"the old secret of a client that uses a key", usesKey, func(_ *fixture, s string) url.Values { return auth0ExchangeForm(s, nil) },
+			&Auth0WrongSecret, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := newClock()

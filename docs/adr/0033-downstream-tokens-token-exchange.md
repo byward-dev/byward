@@ -70,6 +70,7 @@ The Okta custom authorization server does not, in either metadata document.
    - **`BYWARD_OBO_SCOPES` (existing):** with `oidc` it holds plain scope names, and OIDC sign-in scopes are refused. Keycloak requires it, since the audience is only available through a client scope.
    - **`BYWARD_OBO_HEADER` (existing):** unchanged.
    - **`BYWARD_OBO_CLIENT_ID` and `BYWARD_OBO_CLIENT_SECRET_FILE` (new):** the exchange client, when it is not the sign-in client (Okta's API Services app, Auth0's Custom API client). Unset means the sign-in client, with its own authentication. `private_key_jwt` for a separate exchange client is deferred.
+     - *2026-12-04 (#775):* `BYWARD_OBO_CLIENT_KEY_FILE`, `BYWARD_OBO_CLIENT_KEY_ID` and `BYWARD_OBO_CLIENT_KEY_ALG` give the exchange client `private_key_jwt` instead of its secret, signed as the sign-in client's key is. Exactly one of the secret and the key goes with `BYWARD_OBO_CLIENT_ID`.
    - **`BYWARD_OIDC_AUDIENCE` (new):** sent as `audience` at `/authorize`. Auth0 requires it.
    - **Startup refuses:**
      - Google;

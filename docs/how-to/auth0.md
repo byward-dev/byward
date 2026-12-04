@@ -126,7 +126,7 @@ and a second client, the **exchange client**.
 1. **byward's API.** Applications, APIs, **Create API**. Its identifier is any URI of yours, such as
    `https://byward.example.com/api`; it never needs to resolve.
 2. **The exchange client.** On byward's API, **Add Application**: Auth0 creates a Custom API client
-   of the API. Note its client ID and secret.
+   of the API. Note its client ID and secret, or give it a key instead (below).
 3. **Turn on the exchange.** On the exchange client, **Token Exchange**, turn on **On-Behalf-Of
    Token Exchange**, and save.
 4. **The downstream API** (the API the upstream calls): turn on **Allow Skipping User Consent for
@@ -153,14 +153,46 @@ BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/auth0-exchange-secret
   the exchange client, then byward's sign-in client. Auth0 returns no refresh token.
 - A permission in `BYWARD_OBO_SCOPES` that the user or the client grant does not hold is dropped
   without an error: the token comes back without it (measured: `200` with an empty `scope`).
-- The exchange client authenticates with its secret, the one method byward offers for it. Auth0 also
-  accepts `private_key_jwt` for it ([#775](https://github.com/byward-dev/byward/issues/775)).
+
+**A key instead of the secret** (since v0.7.0). The exchange client can authenticate with
+`private_key_jwt`, as the sign-in client can (§2; Auth0 offers Private Key JWT on its Enterprise
+plan only):
+
+1. Make an RSA key of 2048 bits or more, and its public half:
+
+   ```sh
+   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out exchange-key.pem)
+   openssl pkey -in exchange-key.pem -pubout -out exchange-key.pub.pem
+   ```
+
+2. On the exchange client, **Credentials**, set the authentication method to **Private Key JWT**, and
+   add `exchange-key.pub.pem` with the algorithm **RS256**. Auth0 then refuses the client's secret.
+3. Replace `BYWARD_OBO_CLIENT_SECRET_FILE` with:
+
+   ```sh
+   BYWARD_OBO_CLIENT_KEY_FILE=/run/secrets/auth0-exchange-key.pem
+   BYWARD_OBO_CLIENT_KEY_ALG=RS256                 # required: the credential's algorithm
+   BYWARD_OBO_CLIENT_KEY_ID=<the credential's key ID>   # optional
+   ```
+
+   Set `BYWARD_OBO_CLIENT_KEY_ALG=RS256`: byward signs an RSA key with PS256 by default, and Auth0
+   refuses an assertion in another algorithm than the credential's (`401 invalid_client`, measured).
+   The key ID is optional: Auth0 took the assertion without one. If you set it, use the one Auth0
+   shows on the credential (on the measured credential, the key's RFC 7638 JWK thumbprint); a key ID
+   Auth0 does not know is refused.
+
+byward refuses to start with both the secret and the key, or with either one without
+`BYWARD_OBO_CLIENT_ID`. Verified through byward on a live tenant (#775): the upstream got the same
+exchanged token as with the secret, with and without the key ID; a wrong key ID and PS256 each got
+`401 invalid_client`, and the secret, once the client uses a key, `401 access_denied`, each reported
+as `failed` with the `credential_rejected` alert and a fix naming the exchange client's settings.
 
 What Auth0 answers, and what byward makes of it:
 
 | Cause | Auth0's answer | Reason in byward's log and audit |
 |---|---|---|
-| A wrong exchange client secret | `401 access_denied` | `failed`, with the `credential_rejected` alert |
+| A wrong exchange client secret, or the secret of a client that uses a key | `401 access_denied` | `failed`, with the `credential_rejected` alert |
+| A key, key ID or algorithm the exchange client's credential does not have | `401 invalid_client` | `failed`, with the `credential_rejected` alert; the fix names `BYWARD_OBO_CLIENT_KEY_FILE`, the key ID and the algorithm |
 | On-Behalf-Of Token Exchange off on the exchange client | `400 invalid_request` | `failed` |
 | No client grant to a downstream API that requires one | `400 invalid_request` | `failed` |
 | The downstream API does not allow skipping consent | `400 invalid_request` | `failed` |

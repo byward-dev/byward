@@ -65,7 +65,7 @@ var hostForm = struct{ name, value string }{"in the host", "https://LK7CANARY.Ex
 // client-denylist shows a non-URL entry as given, but config refuses every form here without a :// as a
 // host name.
 var hidingSettings = []string{"upstream-credential", "upstream-env", "entra-client-secret", "entra-client-certificate",
-	"oidc-client-secret", "oidc-client-key", "obo-client-secret", "store-postgres-dsn", "public-url", "upstream-url", "resource-documentation",
+	"oidc-client-secret", "oidc-client-key", "obo-client-secret", "obo-client-key", "store-postgres-dsn", "public-url", "upstream-url", "resource-documentation",
 	"oidc-issuer", "client-denylist", "upstream-command"}
 
 // A value config accepts for a setting whose shape hides part or all of it, in any of the 14 secret
@@ -185,7 +185,7 @@ func TestNoCommandShowsAHiddenOrARefusedValue(t *testing.T) {
 	// setting that is not secret refuses at least the form with a password in a URL, as a secret's
 	// kind (#495), so only secrets and the command, whose arguments are never shown, are left.
 	acceptsEveryForm := []string{"entra-client-certificate", "entra-client-secret", "oidc-client-key",
-		"oidc-client-secret", "obo-client-secret", "store-postgres-dsn", "upstream-command"}
+		"oidc-client-secret", "obo-client-secret", "obo-client-key", "store-postgres-dsn", "upstream-command"}
 	for _, s := range settings {
 		switch refuses := refusedTried[s.Name] > 0; {
 		case refuses && slices.Contains(acceptsEveryForm, s.Name):
@@ -250,9 +250,13 @@ var contextOf = map[string]string{
 	"oidc-client-key-alg":        "oidc, a key",
 	"oidc-client-key-id":         "oidc, a key",
 	"obo-audience":               "oidc", // the token exchange's, refused with Entra
-	// The exchange client's two settings go together, and with the exchange's audience.
-	"obo-client-id":     "oidc, an exchange client's secret",
-	"obo-client-secret": "oidc, an exchange client's ID",
+	// The exchange client's ID goes with its secret or key, and both with the exchange's audience; the
+	// key's ID and algorithm with the key.
+	"obo-client-id":      "oidc, an exchange client's secret",
+	"obo-client-secret":  "oidc, an exchange client's ID",
+	"obo-client-key":     "oidc, an exchange client's ID",
+	"obo-client-key-alg": "oidc, an exchange client's key",
+	"obo-client-key-id":  "oidc, an exchange client's key",
 }
 
 // leakContext is the context a setting is tried in: one where it applies, so config refuses a value
@@ -308,6 +312,7 @@ func leakContexts(t *testing.T, program string) map[string][]string {
 		"oidc, no secret":                   without(oidc, "BYWARD_OIDC_CLIENT_SECRET_FILE="),
 		"oidc, an exchange client's secret": append(slices.Clone(oidc), "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_CLIENT_SECRET_FILE="+credential),
 		"oidc, an exchange client's ID":     append(slices.Clone(oidc), "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_CLIENT_ID=abc"),
+		"oidc, an exchange client's key":    append(slices.Clone(oidc), "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_CLIENT_ID=abc", "BYWARD_OBO_CLIENT_KEY_FILE="+key),
 		"google":                            append(slices.Clone(oidcBase), "BYWARD_IDP=google", "BYWARD_OIDC_CLIENT_ID=abc", "BYWARD_GATE_ALLOW_EMPTY=true"),
 		"stdio":                             append(append(stdioAuthEnv(t), listen...), "BYWARD_UPSTREAM_COMMAND="+string(command)),
 		"app":                               append(slices.Clone(entra), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"),

@@ -87,6 +87,9 @@ var emptyFileContext = map[string]func() []string{
 	"obo-client-secret": func() []string {
 		return append(slices.Clone(oidcBase), "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_CLIENT_ID=exchange-client")
 	},
+	"obo-client-key": func() []string {
+		return append(slices.Clone(oidcBase), "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_CLIENT_ID=exchange-client")
+	},
 }
 
 // emptyFileAllowed are the secret settings whose empty file is accepted, and why.
