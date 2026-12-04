@@ -291,6 +291,9 @@ Every stdio upstream process runs as byward's own uid, whichever user it serves.
 and `{session_dir}` keep sessions apart by default ([stdio how-to](stdio-upstream.md#3-isolate-state-between-sessions)),
 but not against a server that is compromised or hostile: such a process can read another's
 `{session_dir}` files and its environment, which needs only the same uid (`/proc/<pid>/environ`).
+For the same reason it can read byward's own files and environment: the sealing and assertion
+keys, the store with every user's sealed IdP refresh tokens, and the secret files. With the sealing
+keys and the store, it can mint access tokens for any user of the deployment.
 Its memory is protected only by the host's ptrace restriction. With On-Behalf-Of on, that memory
 holds the user's downstream token, so byward warns at startup and in `doctor` when
 `kernel.yama.ptrace_scope` is `0` or missing.
@@ -298,7 +301,7 @@ holds the user's downstream token, so byward warns at startup and in `doctor` wh
 - [ ] Set `kernel.yama.ptrace_scope` to `1` or higher on the host:
       `cat /proc/sys/kernel/yama/ptrace_scope` must not print `0`, and a missing file means the
       kernel has no Yama at all. With `1`, a process can attach only to its own descendants, so
-      one upstream process cannot read another's memory
+      one upstream process cannot read another's memory, nor byward's
       ([kernel Yama docs](https://docs.kernel.org/admin-guide/LSM/Yama.html)).
       - The setting is host-wide: a container cannot change it. In Kubernetes, set it on the node.
       - Ubuntu sets `1` (`/etc/sysctl.d/10-ptrace.conf`, from `procps`). Debian's kernels turn Yama
@@ -311,7 +314,9 @@ holds the user's downstream token, so byward warns at startup and in `doctor` wh
       with `CAP_SYS_PTRACE`, and Docker does not grant that capability.
 - [ ] Run an upstream server you do not trust in its own deployment: one byward per such server,
       in its own container or VM, and per tenant or user group where their data must stay apart
-      even if the server is compromised. byward does not sandbox stdio processes from each other.
+      even if the server is compromised. Its byward's keys and store are then only that
+      deployment's, so a compromised server reaches no other deployment's users. byward does not
+      sandbox stdio processes from each other or from itself.
 
 ## Protect the upstream hop
 

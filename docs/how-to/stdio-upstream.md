@@ -50,7 +50,11 @@ The process does **not** inherit the proxy's environment. It gets only:
 | `BYWARD_PRINCIPAL_TYPE` | the proxy: `user`, or `client` for a headless caller with an [app-only token](app-tokens.md), whose `BYWARD_SUBJECT` is its service principal's `tid:oid`; absent without authentication |
 | `BYWARD_DOWNSTREAM_TOKEN_SOCKET` | the proxy, with On-Behalf-Of on (`BYWARD_OBO_SCOPES`): the socket the process asks for its user's downstream API token ([On-Behalf-Of §5](downstream-apis.md#5-a-stdio-upstream)) |
 
-So no `BYWARD_*` setting, sealing key or cloud credential of the proxy reaches the upstream. The
+So no `BYWARD_*` setting, sealing key or cloud credential of the proxy reaches the upstream through
+its environment. The process still runs as byward's own uid, so it can read every file byward can
+read (the sealing and assertion keys, the store, the secret files) and byward's own environment
+(`/proc/<pid>/environ`). Run an upstream server you do not trust in a deployment of its own
+([Harden a deployment](harden-a-deployment.md#isolate-stdio-upstream-processes)). The
 user's identity is never in the arguments, and no token is ever in the environment: the process acts
 as your service identity, and the proxy decides who may reach it. With On-Behalf-Of on, the process
 asks for a downstream token when it needs one; byward checks that the asker is the process or one of
