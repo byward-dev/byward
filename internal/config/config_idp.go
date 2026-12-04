@@ -228,7 +228,7 @@ func (c *Config) oidcIdP(v *Values) []error {
 	return errs
 }
 
-// parseKeyAlg reads BYWARD_OIDC_CLIENT_KEY_ALG: PS256, RS256 or ES256, or nothing.
+// parseKeyAlg reads BYWARD_OIDC_CLIENT_KEY_ALG or BYWARD_OBO_CLIENT_KEY_ALG: PS256, RS256 or ES256, or nothing.
 func parseKeyAlg(val Value) (string, error) {
 	raw := val.Given.raw()
 	if raw != "" && !slices.Contains([]string{"PS256", "RS256", "ES256"}, raw) {

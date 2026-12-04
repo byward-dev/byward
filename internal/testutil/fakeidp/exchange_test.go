@@ -156,7 +156,10 @@ func auth0ExchangeForm(subject string, extra url.Values) url.Values {
 // an assertion by another key is 401 invalid_client and its old secret 401 access_denied, as measured.
 func TestTokenExchangeAnswersAsAuth0WasMeasured(t *testing.T) {
 	key, other := NewCertificate(t), NewCertificate(t)
-	usesKey := func(f *fixture, x Client) { x.Secrets, x.Certificates = nil, []*Certificate{key}; f.idp.Set(WithClient(x)) }
+	usesKey := func(f *fixture, x Client) {
+		x.Secrets, x.Certificates = nil, []*Certificate{key}
+		f.idp.Set(WithClient(x))
+	}
 	signedBy := func(cert *Certificate) func(f *fixture, s string) url.Values {
 		return func(f *fixture, s string) url.Values {
 			a := assertionForm(t, f, f.idp.cfg.clock(), cert, "RS256", map[string]any{"kid": cert.ThumbprintSHA256()},

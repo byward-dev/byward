@@ -126,7 +126,7 @@ func (c *Config) tokenExchange(v *Values) []error {
 	case c.IdP == "auth0":
 		if !hasClientID {
 			errs = append(errs, errorf("%s is set without %s: Auth0 lets only a Custom API client exchange a token, not byward's sign-in client; set %s and %s to the Custom API client of byward's Auth0 API (docs/how-to/auth0.md)",
-				audienceName, clientIDName, clientIDName, secretName))
+				audienceName, clientIDName, clientIDName, credentialName))
 		}
 		if c.OIDCAudience == "" {
 			errs = append(errs, errorf("%s is set without %s: without it Auth0 gives byward's sign-in an opaque access token, which it cannot exchange; set %s to the identifier of byward's Auth0 API (docs/how-to/auth0.md)",

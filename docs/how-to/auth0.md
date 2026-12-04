@@ -161,7 +161,7 @@ plan only):
 1. Make an RSA key of 2048 bits or more, and its public half:
 
    ```sh
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out exchange-key.pem
+   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out exchange-key.pem)
    openssl pkey -in exchange-key.pem -pubout -out exchange-key.pub.pem
    ```
 
@@ -171,24 +171,28 @@ plan only):
 
    ```sh
    BYWARD_OBO_CLIENT_KEY_FILE=/run/secrets/auth0-exchange-key.pem
-   BYWARD_OBO_CLIENT_KEY_ALG=RS256        # byward signs PS256 by default for an RSA key; RS256 is the one measured on Auth0
-   BYWARD_OBO_CLIENT_KEY_ID=<the credential's key ID>
+   BYWARD_OBO_CLIENT_KEY_ALG=RS256                 # required: the credential's algorithm
+   BYWARD_OBO_CLIENT_KEY_ID=<the credential's key ID>   # optional
    ```
 
-   The key ID is the one Auth0 shows on the credential. On the credential the live run measured, it
-   was the key's RFC 7638 JWK thumbprint.
+   Set `BYWARD_OBO_CLIENT_KEY_ALG=RS256`: byward signs an RSA key with PS256 by default, and Auth0
+   refuses an assertion in another algorithm than the credential's (`401 invalid_client`, measured).
+   The key ID is optional: Auth0 took the assertion without one. If you set it, use the one Auth0
+   shows on the credential (on the measured credential, the key's RFC 7638 JWK thumbprint); a key ID
+   Auth0 does not know is refused.
 
 byward refuses to start with both the secret and the key, or with either one without
-`BYWARD_OBO_CLIENT_ID`. Measured directly against Auth0's token endpoint (#747): an assertion signed
-by the registered key gets the same downstream token as the secret; one with a key ID Auth0 does not
-know gets `401 invalid_client`; the secret, once the client uses a key, gets `401 access_denied`.
+`BYWARD_OBO_CLIENT_ID`. Verified through byward on a live tenant (#775): the upstream got the same
+exchanged token as with the secret, with and without the key ID; a wrong key ID and PS256 each got
+`401 invalid_client`, and the secret, once the client uses a key, `401 access_denied`, each reported
+as `failed` with the `credential_rejected` alert and a fix naming the exchange client's settings.
 
 What Auth0 answers, and what byward makes of it:
 
 | Cause | Auth0's answer | Reason in byward's log and audit |
 |---|---|---|
 | A wrong exchange client secret, or the secret of a client that uses a key | `401 access_denied` | `failed`, with the `credential_rejected` alert |
-| A key or key ID the exchange client does not have | `401 invalid_client` | `failed`, with the `credential_rejected` alert; the fix names `BYWARD_OBO_CLIENT_KEY_FILE` and the key ID |
+| A key, key ID or algorithm the exchange client's credential does not have | `401 invalid_client` | `failed`, with the `credential_rejected` alert; the fix names `BYWARD_OBO_CLIENT_KEY_FILE`, the key ID and the algorithm |
 | On-Behalf-Of Token Exchange off on the exchange client | `400 invalid_request` | `failed` |
 | No client grant to a downstream API that requires one | `400 invalid_request` | `failed` |
 | The downstream API does not allow skipping consent | `400 invalid_request` | `failed` |

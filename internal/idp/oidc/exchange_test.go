@@ -3,6 +3,7 @@ package oidc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -356,7 +357,8 @@ func (s sendsNothing) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // A refused credential on an exchange is failed with the credential alert, and its fix names the
 // credential that authenticated the exchange: the sign-in client's key, not the exchange's setup hint;
-// and, with a key-signed sign-in client, an exchange client's secret, not the key.
+// with a key-signed sign-in client, an exchange client's secret, not the key; and an exchange client's
+// own key by its own settings and key ID, never the sign-in key's or a secret's (#775).
 func TestTokenExchangeNamesTheRefusedCredential(t *testing.T) {
 	for _, c := range []struct {
 		name, preset string
@@ -376,8 +378,8 @@ func TestTokenExchangeNamesTheRefusedCredential(t *testing.T) {
 		{"the exchange client's key, not registered", "auth0", func(e *env) {
 			other := fakeidp.NewCertificate(t)
 			e.fake.ChangeClient(e.exchange.ID, func(c *fakeidp.Client) { c.Certificates = []*fakeidp.Certificate{other} })
-		}, "invalid_client", "the IdP refused the exchange client (BYWARD_OBO_CLIENT_ID) or its private_key_jwt client assertion, signed with RS256 by the key in BYWARD_OBO_CLIENT_KEY_FILE (key ID ",
-			"BYWARD_OIDC_CLIENT_KEY", true},
+		}, "invalid_client", "the IdP refused the exchange client (BYWARD_OBO_CLIENT_ID) or its private_key_jwt client assertion, signed with RS256 by the key in BYWARD_OBO_CLIENT_KEY_FILE (key ID %s)",
+			"the proxy's client ID", true},
 		{"the exchange client's key, refused as a client not allowed the grant", "auth0", func(e *env) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Status: http.StatusBadRequest, Error: "unauthorized_client"}))
 		}, "unauthorized_client", "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, that the exchange client authenticates with private_key_jwt, " +
@@ -390,8 +392,11 @@ func TestTokenExchangeNamesTheRefusedCredential(t *testing.T) {
 				t.Fatal(err)
 			}
 			e := exchangeEnv(t, c.preset, key, cert)
+			hint := c.hint
 			if c.exchangeKey {
-				withExchangeKey(t, e)
+				if k := withExchangeKey(t, e); strings.Contains(hint, "%s") {
+					hint = fmt.Sprintf(hint, k.ThumbprintSHA256()) // the exchange key's own ID
+				}
 			}
 			access, _ := signedInAccessToken(t, e)
 			c.refuse(e)
@@ -400,8 +405,8 @@ func TestTokenExchangeNamesTheRefusedCredential(t *testing.T) {
 			if !errors.As(err, &ie) || ie.Class != idp.Fatal || ie.Alert != idp.AlertCredentialRejected || ie.OAuth != c.oauth {
 				t.Fatalf("err %v, want a Fatal %s with the credential alert", err, c.oauth)
 			}
-			if !strings.Contains(ie.OperatorHint, c.hint) || strings.Contains(ie.OperatorHint, c.not) {
-				t.Errorf("operator hint %q, want it to contain %q and not %q", ie.OperatorHint, c.hint, c.not)
+			if !strings.Contains(ie.OperatorHint, hint) || strings.Contains(ie.OperatorHint, c.not) {
+				t.Errorf("operator hint %q, want it to contain %q and not %q", ie.OperatorHint, hint, c.not)
 			}
 		})
 	}

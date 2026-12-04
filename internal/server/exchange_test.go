@@ -159,8 +159,8 @@ func TestUpstreamGetsATokenExchangedForTheUser(t *testing.T) {
 }
 
 // ADR-0033 §4 (#747): with Auth0, the sign-in asks for byward's API (BYWARD_OIDC_AUDIENCE), and the
-// exchange is made by its Custom API client (BYWARD_OBO_CLIENT_ID) with that client's own secret,
-// never the sign-in client's; the upstream gets the exchanged token. The fake exchanges only a subject
+// exchange is made by its Custom API client (BYWARD_OBO_CLIENT_ID) with that client's own secret or,
+// since #775, its own key (BYWARD_OBO_CLIENT_KEY_FILE), never the sign-in client's credential; the upstream gets the exchanged token. The fake exchanges only a subject
 // token for byward's API, so the token's audience is shown too.
 func TestAuth0ExchangesByItsCustomAPIClient(t *testing.T) {
 	for _, tc := range []struct {
