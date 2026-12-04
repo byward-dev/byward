@@ -4,11 +4,13 @@ package stdio
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -358,4 +360,20 @@ func (c *fakeClock) Advance(d time.Duration) {
 	}
 	c.now = target
 	c.mu.Unlock()
+}
+
+// envOf is p's environment, from the fake's env command.
+func envOf(t *testing.T, p *Process) map[string]string {
+	t.Helper()
+	line := call(t, p, "env")
+	var env []string
+	if err := json.Unmarshal([]byte(line), &env); err != nil {
+		t.Fatalf("env: %q is not a JSON array", line)
+	}
+	m := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return m
 }

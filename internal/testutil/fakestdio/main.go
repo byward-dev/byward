@@ -16,6 +16,8 @@
 //	readlink PATH print "ok" when PATH is a symbolic link it may read, or "error <reason>"
 //	nonewprivs    print the NoNewPrivs line of /proc/self/status
 //	tokenat PATH  ask the token socket at PATH, as "token" asks its own
+//	kill PID      send signal 0 to PID, print "ok" or "error <reason>"
+//	connect NAME  connect to the abstract Unix socket NAME (Linux), print "ok" or "error <reason>"
 //
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
 // progress notification and is then held, like "hold", until a "release"; a subscriptions/listen with
@@ -203,6 +205,18 @@ func main() {
 			reply(askTokenAt(arg))
 		case "nonewprivs":
 			reply(noNewPrivs())
+		case "kill":
+			pid, err := strconv.Atoi(arg)
+			if err == nil {
+				err = syscall.Kill(pid, 0)
+			}
+			reply(outcome(err))
+		case "connect":
+			c, err := net.Dial("unix", "@"+arg)
+			if err == nil {
+				_ = c.Close()
+			}
+			reply(outcome(err))
 		default:
 			reply(line)
 		}

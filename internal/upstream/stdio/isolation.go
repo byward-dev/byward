@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/byward-dev/byward/internal/isolation"
 )
@@ -73,7 +72,7 @@ func (m *Manager) launched(ctx context.Context, r *os.File, rules []isolation.Ru
 	b, err := io.ReadAll(io.LimitReader(r, 256))
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		return fmt.Errorf("stdio: spawn timeout: the isolation launcher did not exec %s in time", m.cmd.name)
+		return fmt.Errorf("stdio: spawn timeout: the isolation launcher did not exec %s in time: %w", m.cmd.name, context.DeadlineExceeded)
 	case err != nil:
 		return fmt.Errorf("stdio: start %s: isolation: reading the launcher's report: %w", m.cmd.name, err)
 	case len(b) == 0:
@@ -97,19 +96,15 @@ func (m *Manager) launchError(f isolation.Failure, rules []isolation.Rule) error
 		}
 		return fmt.Errorf("isolation: %w", err)
 	case isolation.StepRule:
-		if f.Rule >= 0 && f.Rule < len(rules) && !m.hidesPath(rules[f.Rule].Path) {
-			return fmt.Errorf("isolation: rule for %s: %w", rules[f.Rule].Path, f.Errno)
+		if f.Rule >= 0 && f.Rule < len(rules) {
+			// startError hides a rule under the PATH entry the operator env made secret.
+			if err := m.cmd.startError(fmt.Errorf("rule for %s: %w", rules[f.Rule].Path, f.Errno)); !errors.Is(err, errStartNamesPath) {
+				return fmt.Errorf("isolation: %w", err)
+			}
 		}
 		return fmt.Errorf("isolation: rule %d: %w", f.Rule, f.Errno)
 	case isolation.StepABI:
 		return fmt.Errorf("isolation: Landlock is unavailable: %w", f.Errno)
 	}
 	return fmt.Errorf("isolation: %s: %w", f.Step, f.Errno)
-}
-
-// hidesPath reports whether p shows the PATH entry the command was found in on the operator env's
-// PATH, which is secret (startError): p is that entry or beneath it.
-func (m *Manager) hidesPath(p string) bool {
-	dir := filepath.Dir(m.cmd.path)
-	return m.cmd.pathHidden && (p == dir || strings.HasPrefix(p, dir+"/"))
 }

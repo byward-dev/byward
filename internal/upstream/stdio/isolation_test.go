@@ -3,9 +3,15 @@
 package stdio
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/isolation"
 )
@@ -38,5 +44,117 @@ func TestWithoutLandlockTheLauncherRefusesAndTheStartFailsNamingIt(t *testing.T)
 	}
 	if n := h.m.Len(); n != 0 {
 		t.Fatalf("%d processes left after a refused start", n)
+	}
+}
+
+// fakeLauncher is a launcher that runs script instead of confining anything: it reports on
+// descriptor 3 as isolation.Launch does, so every report byward reads is reachable on any host.
+func fakeLauncher(t *testing.T, script string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "launcher")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // G306: the test runs it
+		t.Fatal(err)
+	}
+	return p
+}
+
+func report(step string, rule int, no syscall.Errno) string {
+	return "echo '" + step + " " + strconv.Itoa(rule) + " " + strconv.Itoa(int(no)) + "' >&3; exit 121"
+}
+
+func TestALauncherFailureFailsTheStartNamingItsCauseAndLeavesNothingBehind(t *testing.T) {
+	defaults := len(isolation.DefaultRules())
+	fakeDir := filepath.Dir(fakeBin)
+	cases := []struct {
+		name    string
+		script  string
+		hidden  bool // the command is found on the operator env's PATH, which is secret
+		want    []string
+		hide    string // never in the error, when set
+		wantErr error
+	}{
+		{name: "never execs", script: "sleep 5", want: []string{"spawn timeout", "did not exec"}},
+		{name: "unreadable report", script: "echo junk >&3; exit 121", want: []string{"unreadable report"}},
+		{name: "rule: the session directory", script: report(isolation.StepRule, defaults, syscall.EINVAL),
+			want: []string{"isolation: rule for ", "/byward-session-"}, wantErr: syscall.EINVAL},
+		{name: "rule under the operator's PATH entry", script: report(isolation.StepRule, defaults+1, syscall.EINVAL), hidden: true,
+			want: []string{"isolation: rule " + strconv.Itoa(defaults+1) + ":"}, hide: fakeDir, wantErr: syscall.EINVAL},
+		{name: "rule out of range", script: report(isolation.StepRule, 999, syscall.EINVAL), want: []string{"isolation: rule 999:"}},
+		{name: "restrict", script: report(isolation.StepRestrict, 0, syscall.EPERM), want: []string{"isolation: restrict:"}, wantErr: syscall.EPERM},
+		{name: "exec refused", script: report(isolation.StepExec, 0, syscall.EACCES),
+			want: []string{"isolation: exec ", "must be under a path the isolation rules allow"}, wantErr: syscall.EACCES},
+		{name: "exec refused, found on the operator's PATH", script: report(isolation.StepExec, 0, syscall.EACCES), hidden: true,
+			want: []string{"fakestdio (found on the PATH from the upstream environment)"}, hide: fakeDir, wantErr: syscall.EACCES},
+		{name: "Landlock unavailable", script: report(isolation.StepABI, 0, syscall.ENOSYS), want: []string{"Landlock is unavailable"}, wantErr: syscall.ENOSYS},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			h := newHarness(t, func(cfg *Config) {
+				cfg.TempDir, cfg.SpawnTimeout = tmp, guard
+				if c.script == "sleep 5" {
+					cfg.SpawnTimeout = 300 * time.Millisecond
+				}
+				cfg.Isolation = &Isolation{Launcher: fakeLauncher(t, c.script)}
+				if c.hidden {
+					cfg.Command, cfg.Env = []string{"fakestdio"}, map[string]string{"PATH": fakeDir}
+					cfg.Isolation.Paths = []isolation.Rule{{Path: fakeDir, Access: isolation.ReadExec}}
+				}
+			})
+			_, _, err := h.m.Get(t.Context(), "a1", alice)
+			if err == nil {
+				t.Fatal("Get succeeded, want the launcher's failure")
+			}
+			for _, w := range c.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Get: %v, want it to contain %q", err, w)
+				}
+			}
+			if c.hide != "" && strings.Contains(err.Error(), c.hide) {
+				t.Errorf("Get: %v shows the PATH entry %s", err, c.hide)
+			}
+			if c.wantErr != nil && !errors.Is(err, c.wantErr) {
+				t.Errorf("Get: %v, want it to wrap %v", err, c.wantErr)
+			}
+			if n := h.m.Len(); n != 0 {
+				t.Errorf("%d processes left after a failed start", n)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("the session directory was left behind: %v", left)
+			}
+		})
+	}
+}
+
+// The launcher takes only absolute paths, so byward makes a relative command and TempDir absolute.
+func TestWithIsolationARelativeCommandAndTempDirReachTheLauncherAbsolute(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	if err := os.Symlink(fakeBin, "fakestdio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("sessions", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(t.TempDir(), "args")
+	h := newHarness(t, func(c *Config) {
+		c.Command, c.TempDir = []string{"./fakestdio"}, "sessions"
+		c.Isolation = &Isolation{Launcher: fakeLauncher(t, `printf '%s\n' "$@" > '`+argsFile+`'; `+report(isolation.StepExec, 0, syscall.EACCES))}
+	})
+	if _, _, err := h.m.Get(t.Context(), "a1", alice); err == nil {
+		t.Fatal("Get succeeded, want the scripted exec failure")
+	}
+	b, err := os.ReadFile(argsFile) //nolint:gosec // G304: the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	i := slices.Index(args, "--")
+	if i < 0 || i+1 >= len(args) || !filepath.IsAbs(args[i+1]) || filepath.Base(args[i+1]) != "fakestdio" {
+		t.Fatalf("the launcher got %q, want an absolute command after --", args)
+	}
+	session := args[2+len(isolation.DefaultRules())]
+	if dir, ok := strings.CutPrefix(session, "f:"); !ok || !filepath.IsAbs(dir) || !strings.Contains(dir, "/sessions/byward-session-") {
+		t.Fatalf("the session directory's rule is %q, want an absolute path under sessions", session)
 	}
 }

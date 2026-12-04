@@ -3,12 +3,13 @@
 package stdio
 
 import (
-	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
@@ -59,22 +60,6 @@ func sessionDir(t *testing.T, p *Process) string {
 	return filepath.Dir(home)
 }
 
-// envOf is p's environment, from the fake's env command.
-func envOf(t *testing.T, p *Process) map[string]string {
-	t.Helper()
-	line := call(t, p, "env")
-	var env []string
-	if err := json.Unmarshal([]byte(line), &env); err != nil {
-		t.Fatalf("env: %q is not a JSON array", line)
-	}
-	m := map[string]string{}
-	for _, kv := range env {
-		k, v, _ := strings.Cut(kv, "=")
-		m[k] = v
-	}
-	return m
-}
-
 // secretFile is a file of byward's own, outside every rule, as its keys and store are.
 func secretFile(t *testing.T, name string) string {
 	t.Helper()
@@ -97,9 +82,12 @@ func TestTheIsolatedProgramRunsConfinedFromItsFirstInstructionWithItsOwnPID(t *t
 		t.Fatalf("a file outside the rules opened: %q", got)
 	}
 	// The exec kept the launcher's PID: the PID byward holds is the upstream program's.
-	exe, err := os.Readlink(proc(p.PID(), "exe"))
-	if err != nil || exe != fakeBin {
-		t.Fatalf("PID %d runs %q (%v), want the upstream %s", p.PID(), exe, err, fakeBin)
+	want, err := filepath.EvalSymlinks(fakeBin) // the kernel links the resolved path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exe, err := os.Readlink(proc(p.PID(), "exe")); err != nil || exe != want {
+		t.Fatalf("PID %d runs %q (%v), want the upstream %s", p.PID(), exe, err, want)
 	}
 }
 
@@ -120,6 +108,7 @@ func TestAnIsolatedProcessCannotReachAnotherUsersFilesEnvironmentOrMemory(t *tes
 	if got := call(t, b, "readlink "+proc(b.PID(), "fd/0")); got != "ok" {
 		t.Fatalf("bob could not read his own descriptor's link: %q", got)
 	}
+	// Yama alone would refuse mem as well; environ and the descriptor link show Landlock's refusal.
 	for _, theirs := range []string{filepath.Join(bobDir, "secret"), bobDir, proc(b.PID(), "environ"), proc(b.PID(), "mem")} {
 		if got := call(t, a, "open "+theirs); !strings.HasPrefix(got, "error ") {
 			t.Errorf("alice opened bob's %s: %q", theirs, got)
@@ -154,7 +143,7 @@ func TestAnIsolatedProcessWritesOnlyInsideItsSessionDirectoryAndTheDeviceFiles(t
 	p := isolatedHarness(t, nil).get(t, "a1", alice)
 	env := envOf(t, p)
 	dir := sessionDir(t, p)
-	for _, path := range []string{filepath.Join(dir, "f"), filepath.Join(env["HOME"], "f"), filepath.Join(env["TMPDIR"], "f"), "/dev/null"} {
+	for _, path := range []string{filepath.Join(dir, "f"), filepath.Join(env["HOME"], "f"), filepath.Join(env["TMPDIR"], "f"), "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"} {
 		if got := call(t, p, "write "+path); got != "ok" {
 			t.Errorf("write %s: %q, want ok", path, got)
 		}
@@ -196,12 +185,52 @@ func TestTheTokenSocketAndDescendantCheckWorkUnderTheLauncher(t *testing.T) {
 	if tok, _, code := answerOf(t, call(t, a, "tokenchild")); tok == "" || code != "" {
 		t.Fatalf("the isolated process's child got no token: %q %q", tok, code)
 	}
-	// Bob's socket refuses alice: Landlock from ABI 9 (the connect fails), the descendant check below.
 	bobSocket := envOf(t, b)[EnvDownstreamTokenSocket]
+	if bobSocket == "" {
+		t.Fatalf("bob's process has no %s", EnvDownstreamTokenSocket)
+	}
+	if tok, _, code := answerOf(t, call(t, b, "tokenat "+bobSocket)); tok == "" || code != "" {
+		t.Fatalf("bob got no token from his own socket by path: %q %q", tok, code)
+	}
+	// Bob's socket refuses alice: from ABI 9 Landlock refuses the connect; below it the descendant
+	// check refuses the request.
 	got := call(t, a, "tokenat "+bobSocket)
-	if !strings.HasPrefix(got, "error ") {
-		if tok, _, code := answerOf(t, got); tok != "" || code != TokenRefused {
-			t.Fatalf("alice asked bob's socket and got %q, want a refusal", got)
+	if abi, _ := isolation.ABI(); abi >= 9 && strings.HasPrefix(got, "error ") && strings.Contains(got, "permission denied") {
+		return
+	}
+	if strings.HasPrefix(got, "error ") {
+		t.Fatalf("alice asked bob's socket and got %q, want the descendant check's refusal", got)
+	}
+	if tok, _, code := answerOf(t, got); tok != "" || code != TokenRefused {
+		t.Fatalf("alice asked bob's socket and got %q, want a refusal", got)
+	}
+}
+
+func TestAnIsolatedProcessCannotSignalOrReachTheAbstractSocketsOfProcessesOutsideItsDomain(t *testing.T) {
+	h := isolatedHarness(t, nil)
+	if abi, _ := isolation.ABI(); abi < 6 {
+		t.Skipf("Landlock ABI %d scopes neither signals nor abstract sockets; ABI 6 does", abi)
+	}
+	name := "byward-scope-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	ln, err := net.Listen("unix", "@"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	a, b := h.get(t, "a1", alice), h.get(t, "b1", bob)
+	// Controls: a process signals itself, and without isolation the probes reach byward.
+	if got := call(t, b, "kill "+strconv.Itoa(b.PID())); got != "ok" {
+		t.Fatalf("bob could not signal himself: %q", got)
+	}
+	plain := newHarness(t, nil).get(t, "a1", alice)
+	for _, probe := range []string{"kill " + strconv.Itoa(os.Getpid()), "connect " + name} {
+		if got := call(t, plain, probe); got != "ok" {
+			t.Fatalf("without isolation, %s: %q: the probe proves nothing", probe, got)
+		}
+	}
+	for _, probe := range []string{"kill " + strconv.Itoa(b.PID()), "kill " + strconv.Itoa(os.Getpid()), "connect " + name} {
+		if got := call(t, a, probe); !strings.HasPrefix(got, "error ") {
+			t.Errorf("alice: %s: %q, want an error", probe, got)
 		}
 	}
 }

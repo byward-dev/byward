@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -150,6 +151,16 @@ func New(cfg Config) (*Manager, error) {
 	if cfg.Isolation != nil {
 		if err := cfg.Isolation.check(cmd.env); err != nil {
 			return nil, err
+		}
+		// The launcher takes only absolute paths: a relative command or TMPDIR would fail every start.
+		if cmd.path, err = filepath.Abs(cmd.path); err != nil {
+			return nil, fmt.Errorf("stdio: command: %w", err)
+		}
+		if cfg.TempDir == "" {
+			cfg.TempDir = os.TempDir()
+		}
+		if cfg.TempDir, err = filepath.Abs(cfg.TempDir); err != nil {
+			return nil, fmt.Errorf("stdio: temporary directory: %w", err)
 		}
 	}
 	if cfg.DownstreamToken != nil { // at startup, not as a 502 on every request
