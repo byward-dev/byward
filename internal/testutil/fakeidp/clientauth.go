@@ -70,12 +70,12 @@ func (p *IdP) authenticateClient(r *http.Request, tenant string) (Client, string
 		return c, "private_key_jwt", nil
 	case hasBasic:
 		if !secretMatches(c, basicSecret) {
-			return Client{}, "", failure(InvalidClientSecret)
+			return c, "", failure(InvalidClientSecret) // c: the answer may depend on the client (#747)
 		}
 		return c, "client_secret_basic", nil
 	case form.Has("client_secret"):
 		if !secretMatches(c, form.Get("client_secret")) {
-			return Client{}, "", failure(InvalidClientSecret)
+			return c, "", failure(InvalidClientSecret) // c: the answer may depend on the client (#747)
 		}
 		return c, "client_secret_post", nil
 	case c.confidential():

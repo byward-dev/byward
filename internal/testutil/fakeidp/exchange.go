@@ -52,6 +52,9 @@ var (
 	Auth0UnknownAudience = Failure{Error: "invalid_target", Description: "Invalid audience specified."}
 	// Auth0OpaqueSubject: the subject token is not a JWT, as a sign-in without an audience gets.
 	Auth0OpaqueSubject = Failure{Error: "invalid_request", Description: "Not supported JWT type in subject token."}
+	// Auth0TokenTypeMissing: subject_token_type or requested_token_type is not an access token's (measured
+	// for a missing requested_token_type).
+	Auth0TokenTypeMissing = Failure{Error: "invalid_request", Description: "Invalid subject_token_type."}
 	// Auth0InvalidSubject: the subject token is expired, not the tenant's, or not for the client's API.
 	Auth0InvalidSubject = Failure{Error: "invalid_request", Description: "Failed to verify access token"}
 	// Auth0WrongSecret: a wrong client secret, as at sign-in.
@@ -172,7 +175,7 @@ func (p *IdP) auth0Exchange(form url.Values, c Client) (map[string]any, *Failure
 		return nil, failure(Auth0ExchangeOff)
 	}
 	if form.Get("subject_token_type") != TokenTypeAccessToken || form.Get("requested_token_type") != TokenTypeAccessToken {
-		return nil, failure(Auth0InvalidSubject)
+		return nil, failure(Auth0TokenTypeMissing)
 	}
 	now := p.cfg.clock()
 	j, err := parseJWS(form.Get("subject_token"))

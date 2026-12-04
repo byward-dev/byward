@@ -43,11 +43,7 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 	if _, _, basic := r.BasicAuth(); f != nil && grant == GrantTokenExchange && p.profile == Generic && f.Status == http.StatusUnauthorized &&
 		(basic || r.PostForm.Has("client_secret")) {
 		f = failure(ExchangeInvalidClient) // Keycloak's answer to a wrong secret on an exchange (measured); a key's refusal stays the fake's own
-		id := r.PostForm.Get("client_id")
-		if basicID, _, ok := r.BasicAuth(); ok {
-			id, _ = url.QueryUnescape(basicID)
-		}
-		if p.cfg.clients[id].ResourceServer != "" {
+		if c.ResourceServer != "" {
 			f = failure(Auth0WrongSecret) // Auth0's, for its Custom API client (measured, #747)
 		}
 	}

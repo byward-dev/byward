@@ -141,9 +141,7 @@ func auth0Fixture(t *testing.T, opts ...Option) (*fixture, Client, string) {
 }
 
 func auth0ExchangeForm(subject string, extra url.Values) url.Values {
-	form := url.Values{"grant_type": {GrantTokenExchange}, "subject_token": {subject}, "subject_token_type": {TokenTypeAccessToken},
-		"requested_token_type": {TokenTypeAccessToken}, "audience": {"https://downstream.example/api"}, "scope": {"read:downstream"},
-		"client_id": {"exchange-client"}, "client_secret": {testSecret}}
+	form := exchangeForm(subject, url.Values{"audience": {"https://downstream.example/api"}, "scope": {"read:downstream"}, "client_id": {"exchange-client"}})
 	for k, v := range extra {
 		form[k] = v
 	}
@@ -192,9 +190,13 @@ func TestTokenExchangeAnswersAsAuth0WasMeasured(t *testing.T) {
 		{"another issuer's subject token", nil, func(f *fixture, s string) url.Values {
 			return auth0ExchangeForm(f.remint(t, s, func(c map[string]any) { c["iss"] = "https://other.example/" }), nil)
 		}, &Auth0InvalidSubject, nil, nil},
+		{"a subject token with another token's signature", nil, func(f *fixture, s string) url.Values {
+			other := f.remint(t, s, func(c map[string]any) { c["sub"] = "someone-else" })
+			return auth0ExchangeForm(s[:strings.LastIndex(s, ".")]+other[strings.LastIndex(other, "."):], nil)
+		}, &Auth0InvalidSubject, nil, nil},
 		{"no requested token type", nil, func(_ *fixture, s string) url.Values {
 			return auth0ExchangeForm(s, url.Values{"requested_token_type": nil})
-		}, &Auth0InvalidSubject, nil, nil},
+		}, &Auth0TokenTypeMissing, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := newClock()
