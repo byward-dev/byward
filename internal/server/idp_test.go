@@ -131,13 +131,26 @@ func TestAClientKeySignsInWithItsKeyIDAndAnUnusableOneNamesTheSetting(t *testing
 	}
 
 	// One row for each place the server names the setting: a key that does not parse, and one
-	// PrivateKeyJWTWithAlg refuses. The idp tests pin every refusal's own text.
-	for name, tc := range map[string]struct{ key, want string }{
-		"not PEM":  {"s3cret", "BYWARD_OIDC_CLIENT_KEY_FILE: not a PEM private key"},
-		"RSA 1024": {string(fakeidp.PrivateKeyPEM(t, weakRSAKey(t))), "BYWARD_OIDC_CLIENT_KEY_FILE: idp: a 1024-bit RSA key: use at least 2048 bits"},
+	// PrivateKeyJWTWithAlg refuses; for the sign-in client's key and the exchange client's (#775),
+	// each refusing to start. The idp tests pin every refusal's own text.
+	weak := string(fakeidp.PrivateKeyPEM(t, weakRSAKey(t)))
+	for name, tc := range map[string]struct {
+		key, want string
+		exchange  bool
+	}{
+		"not PEM":                    {"s3cret", "BYWARD_OIDC_CLIENT_KEY_FILE: not a PEM private key", false},
+		"RSA 1024":                   {weak, "BYWARD_OIDC_CLIENT_KEY_FILE: idp: a 1024-bit RSA key: use at least 2048 bits", false},
+		"the exchange key, not PEM":  {"s3cret", "BYWARD_OBO_CLIENT_KEY_FILE: not a PEM private key", true},
+		"the exchange key, RSA 1024": {weak, "BYWARD_OBO_CLIENT_KEY_FILE: idp: a 1024-bit RSA key: use at least 2048 bits", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := oidcConfig("keycloak", func(c *config.Config) { c.OIDCClientSecret, c.OIDCClientKey = "", tc.key })
+			c := oidcConfig("keycloak", func(c *config.Config) {
+				if tc.exchange {
+					c.OBOAudience, c.OBOClientID, c.OBOClientKey = "downstream-api", "exchange-client", tc.key
+					return
+				}
+				c.OIDCClientSecret, c.OIDCClientKey = "", tc.key
+			})
 			if _, err := newIdentityProvider(c, nil); err == nil || err.Error() != tc.want {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
@@ -288,19 +301,32 @@ func TestDoctorAtOktaTrustsItsProbeOfAPS256Key(t *testing.T) {
 }
 
 // An algorithm the client key cannot sign with refuses to start, naming BYWARD_OIDC_CLIENT_KEY_ALG
-// (#306); the credential each accepted one describes is TestAnOktaClientKeyOnPS256Warns's.
+// (#306), or BYWARD_OBO_CLIENT_KEY_ALG for the exchange client's key (#775); the credential each accepted one describes is TestAnOktaClientKeyOnPS256Warns's.
 func TestAClientKeyAlgorithmTheKeyCannotUseRefusesToStart(t *testing.T) {
 	rsaKey := string(fakeidp.PrivateKeyPEM(t, fakeidp.NewCertificate(t).Key))
 	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	ecKey := string(fakeidp.PrivateKeyPEM(t, p256))
-	for name, tc := range map[string]struct{ key, alg string }{
-		"RS256 with an EC key":  {ecKey, "RS256"},
-		"ES256 with an RSA key": {rsaKey, "ES256"},
+	for name, tc := range map[string]struct {
+		key, alg string
+		exchange bool // the exchange client's key (#775), not the sign-in client's
+	}{
+		"RS256 with an EC key":                    {ecKey, "RS256", false},
+		"ES256 with an RSA key":                   {rsaKey, "ES256", false},
+		"the exchange key, RS256 with an EC key":  {ecKey, "RS256", true},
+		"the exchange key, ES256 with an RSA key": {rsaKey, "ES256", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := oidcConfig("keycloak", func(c *config.Config) { c.OIDCClientSecret, c.OIDCClientKey, c.OIDCClientKeyAlg = "", tc.key, tc.alg })
-			if _, err := newIdentityProvider(c, nil); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_OIDC_CLIENT_KEY_ALG: ") {
-				t.Fatalf("err = %v, want an error naming BYWARD_OIDC_CLIENT_KEY_ALG", err)
+			want := "BYWARD_OIDC_CLIENT_KEY_ALG: "
+			c := oidcConfig("keycloak", func(c *config.Config) {
+				if tc.exchange {
+					want = "BYWARD_OBO_CLIENT_KEY_ALG: "
+					c.OBOAudience, c.OBOClientID, c.OBOClientKey, c.OBOClientKeyAlg = "downstream-api", "exchange-client", tc.key, tc.alg
+					return
+				}
+				c.OIDCClientSecret, c.OIDCClientKey, c.OIDCClientKeyAlg = "", tc.key, tc.alg
+			})
+			if _, err := newIdentityProvider(c, nil); err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Fatalf("err = %v, want an error naming %s", err, want)
 			}
 		})
 	}
