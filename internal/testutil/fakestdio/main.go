@@ -260,6 +260,9 @@ type message struct {
 //	line         the request's stdin line, exactly as received, as a JSON string result
 //	noresult     a response with neither result nor error
 //	progress     two notifications/progress, then the result
+//	progressfor  one notification (params.method, else notifications/progress) with params.token,
+//	             written as given, as its progressToken (none when params.token is absent), then the
+//	             result "ok"
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
 //	hold         no answer until a later "release" request
 //	release      answers itself and every held request
@@ -408,6 +411,21 @@ func serveMCP() {
 				write(message{Method: "notifications/progress", Params: json.RawMessage(fmt.Sprintf(`{"progress":%d}`, i))})
 			}
 			result(m.ID, "done")
+		case "progressfor":
+			var p struct {
+				Method string          `json:"method"`
+				Token  json.RawMessage `json:"token"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			if p.Method == "" {
+				p.Method = "notifications/progress"
+			}
+			params := `{"progress":1}`
+			if p.Token != nil {
+				params = `{"progressToken":` + string(p.Token) + `,"progress":1}`
+			}
+			write(message{Method: p.Method, Params: json.RawMessage(params)})
+			result(m.ID, "ok")
 		case "ask":
 			n++
 			id := json.RawMessage(fmt.Sprintf(`"srv-%d"`, n))
