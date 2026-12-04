@@ -60,6 +60,8 @@ Then, for every deployment:
   ClickHouse with the role their IdP roles map to.
 - [mcp-trino behind byward](how-to/behind-byward/mcp-trino.md): every query runs in Trino as the
   signed-in user, under their own access rules.
+- [MCP Toolbox for Databases behind byward](how-to/behind-byward/mcp-toolbox.md): each user sees
+  only their own rows, through the tool's SQL or a Postgres row-level security policy.
 
 ### Your MCP clients
 
