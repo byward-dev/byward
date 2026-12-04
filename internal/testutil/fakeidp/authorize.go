@@ -12,6 +12,7 @@ type authCode struct {
 	clientID    string
 	redirectURI string
 	scopes      []string
+	audience    string // the audience parameter (Auth0's API identifier), "" for none
 	nonce       string
 	challenge   string
 	user        User
@@ -102,6 +103,7 @@ func (p *IdP) authorize(w http.ResponseWriter, r *http.Request) {
 		clientID:    c.ID,
 		redirectURI: redirect,
 		scopes:      scopes,
+		audience:    q.Get("audience"),
 		nonce:       q.Get("nonce"),
 		challenge:   challenge,
 		user:        u,

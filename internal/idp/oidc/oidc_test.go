@@ -29,7 +29,9 @@ const (
 type env struct {
 	fake   *fakeidp.IdP
 	client fakeidp.Client
-	p      *Provider
+	// exchange is the exchange client, when the token exchange is not made by client (Auth0's shape).
+	exchange fakeidp.Client
+	p        *Provider
 }
 
 func newEnv(t *testing.T, cfg Config, opts ...fakeidp.Option) *env {
@@ -130,6 +132,23 @@ func TestAuthCodeURLCarriesPKCEStateNonceAndPresetParams(t *testing.T) {
 	}
 	if _, err := e.p.AuthCodeURL(context.Background(), idp.Login{State: "s"}); err == nil {
 		t.Error("login without nonce and verifier accepted")
+	}
+	if q.Has("audience") {
+		t.Errorf("audience = %q, want none without BYWARD_OIDC_AUDIENCE", q.Get("audience"))
+	}
+}
+
+// BYWARD_OIDC_AUDIENCE is sent as audience at /authorize (ADR-0033 §4): Auth0 gives an opaque access
+// token without it. That the token is then for the API, the Auth0 rows of the token exchange show.
+func TestAuthCodeURLAsksForTheSignInAudience(t *testing.T) {
+	e := newEnv(t, Config{Audience: "https://byward.example.com/api"})
+	raw, err := e.p.AuthCodeURL(context.Background(), login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(raw)
+	if got := u.Query()["audience"]; !slices.Equal(got, []string{"https://byward.example.com/api"}) {
+		t.Fatalf("audience = %q, want exactly the configured API", got)
 	}
 }
 

@@ -73,7 +73,7 @@ var Presets = map[string]Preset{
 	"okta": {
 		Label:              "Okta",
 		ClientCheckedFirst: true,
-		ExchangeSetup:      "on the custom authorization server, add an access policy rule for byward's client that allows the Token Exchange grant and the scopes in BYWARD_OBO_SCOPES, and give the client the Token Exchange grant (Okta documents the exchange for an API Services app; a separate exchange client is #747)",
+		ExchangeSetup:      "on the custom authorization server, add an access policy rule for byward's client that allows the Token Exchange grant and the scopes in BYWARD_OBO_SCOPES, and give the client the Token Exchange grant (Okta documents the exchange for an API Services app; byward's exchange with Okta is #774)",
 		Scopes:             []string{"profile", "email", "offline_access"},
 		// Okta refuses PS256 ("The client_assertion JWT signature algorithm is invalid.") and its
 		// discovery lists no client assertion algorithms (measured 2026-11-13, #306).
@@ -89,10 +89,18 @@ var Presets = map[string]Preset{
 	// 2026-11-06).
 	// A wrong secret is access_denied 401 ("Unauthorized"), a made-up code with the right one
 	// invalid_grant 403 (Free plan, EU tenant, measured 2026-11-13).
+	// Its On-Behalf-Of token exchange (measured 2026-12-04, #747) answers 400 invalid_request for the
+	// OBO switch off on the exchange client, no client grant to an API that requires one, a target API
+	// that does not allow skipping consent, and a subject token that is opaque (a sign-in without
+	// BYWARD_OIDC_AUDIENCE), expired or invalid; 400 invalid_target for an unknown audience; and, as on
+	// sign-in, access_denied 401 for a wrong exchange client secret.
 	"auth0": {
 		Label:              "Auth0",
 		ClientCheckedFirst: true,
-		Scopes:             []string{"profile", "email", "offline_access"},
+		ExchangeSetup: "on the exchange client (BYWARD_OBO_CLIENT_ID, a Custom API client of the API in BYWARD_OIDC_AUDIENCE), turn on On-Behalf-Of Token Exchange (Token Exchange tab); " +
+			"if the API in BYWARD_OBO_AUDIENCE requires a client grant for user access, grant the exchange client user-delegated access with the scopes in BYWARD_OBO_SCOPES; " +
+			"turn on Allow Skipping User Consent for Verifiable First-Party Clients on that API; and check that BYWARD_OBO_AUDIENCE is the identifier of an API in the tenant, and BYWARD_OIDC_AUDIENCE that of byward's own (docs/how-to/auth0.md)",
+		Scopes: []string{"profile", "email", "offline_access"},
 		CheckIssuer: func(iss string) error {
 			if !strings.HasSuffix(iss, "/") {
 				return errors.New("auth0: the issuer ends with a slash, e.g. https://{tenant}.auth0.com/")

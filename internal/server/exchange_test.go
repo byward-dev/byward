@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -27,17 +28,28 @@ import (
 
 // newExchangeEnv is oboEnv with an oidc IdP's RFC 8693 token exchange (ADR-0033) to downstream-api
 // instead of Entra's On-Behalf-Of: with the keycloak preset, through the client scope that adds the
-// audience, as #430's spike set Keycloak up; with plain oidc, by the audience alone. opts configure
-// the fake.
+// audience, as #430's spike set Keycloak up; with auth0, by the Custom API client exchange-client of
+// byward's API, which the sign-in asks for, as #747's live run set Auth0 up; with plain oidc, by the
+// audience alone. opts configure the fake.
 func newExchangeEnv(t *testing.T, idpName string, opts ...fakeidp.Option) *oboEnv {
 	t.Helper()
 	app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, RedirectURIs: []string{oboPublic + "/callback/" + idpName},
 		TokenExchange: true, ExchangeScopes: map[string]string{"downstream-api": "downstream-api"}}
 	e := &oboEnv{fake: fakeidp.New(t, fakeidp.Generic, append([]fakeidp.Option{fakeidp.WithClient(app)}, opts...)...), logs: &logsink.Buffer{}}
 	exchange := []string{"BYWARD_OBO_AUDIENCE=downstream-api"}
-	if idpName == "keycloak" {
+	switch idpName {
+	case "keycloak":
 		e.fake.Set(fakeidp.WithIssuer(e.fake.URL() + "/realms/byward"))
 		exchange = append(exchange, "BYWARD_OBO_SCOPES=downstream-api")
+	case "auth0":
+		const api = "https://byward.example.com/api"
+		e.fake.Set(fakeidp.WithIssuer(e.fake.URL()+"/"), fakeidp.WithClient(fakeidp.Client{ID: "exchange-client", Secrets: []string{"exchange-s3cret"}, ResourceServer: api,
+			TokenExchange: true, ExchangeAudiences: map[string]bool{"downstream-api": true}}))
+		secret := filepath.Join(t.TempDir(), "exchange-secret")
+		if err := os.WriteFile(secret, []byte("exchange-s3cret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		exchange = append(exchange, "BYWARD_OBO_CLIENT_ID=exchange-client", "BYWARD_OBO_CLIENT_SECRET_FILE="+secret, "BYWARD_OIDC_AUDIENCE="+api)
 	}
 	e.up = fakeupstream.New()
 	e.up.Handler = func(w http.ResponseWriter, _ *http.Request) {
@@ -131,7 +143,31 @@ func TestUpstreamGetsATokenExchangedForTheUser(t *testing.T) {
 	}
 }
 
-// ADR-0033 §4: an audience alone, as Okta and plain OIDC take it, turns the token exchange on as
+// ADR-0033 §4 (#747): with Auth0, the sign-in asks for byward's API (BYWARD_OIDC_AUDIENCE), and the
+// exchange is made by its Custom API client (BYWARD_OBO_CLIENT_ID) with that client's own secret,
+// never the sign-in client's; the upstream gets the exchanged token. The fake exchanges only a subject
+// token for byward's API, so the token's audience is shown too.
+func TestAuth0ExchangesByItsCustomAPIClient(t *testing.T) {
+	e := newExchangeEnv(t, "auth0")
+	access := e.signIn(t)["access_token"].(string)
+	if status, body := e.mcp(t, access, oboToolsCall, nil); status != http.StatusOK || strings.Contains(body, `"isError":true`) {
+		t.Fatalf("MCP request: %d %s", status, body)
+	}
+	exchanges := e.fake.Exchanges()
+	if len(exchanges) != 1 || exchanges[0].Get("client_id") != "exchange-client" || exchanges[0].Get("client_secret") != "exchange-s3cret" ||
+		exchanges[0].Get("audience") != "downstream-api" {
+		t.Fatalf("exchanges %v: want one by exchange-client with its own secret, for downstream-api", exchanges)
+	}
+	headers := e.upstreamHeaders()
+	if len(headers) != 1 || !strings.HasPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ") {
+		t.Fatalf("upstream headers %v: want one request with the exchanged token", headers)
+	}
+	if claims := jwtClaims(t, strings.TrimPrefix(headers[0].Get("X-Byward-Downstream-Token"), "Bearer ")); claims["aud"] != "downstream-api" || claims["azp"] != "exchange-client" {
+		t.Fatalf("upstream token aud %v azp %v: want the exchanged token, for downstream-api, issued to exchange-client", claims["aud"], claims["azp"])
+	}
+}
+
+// ADR-0033 §4: an audience alone, as plain OIDC takes it, turns the token exchange on as
 // fully as an audience with scopes: the proxy's access token is capped at the stored IdP token's
 // expiry, the exchange's alert series are seeded, and the request carries the audience and no
 // scope field. (The fake answers as Keycloak, which refuses an audience without its client scope;
@@ -167,32 +203,48 @@ func TestTokenExchangeRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 		answer  string // in the response body
 		reason  string // the refusal line's reason starts with it
 		alert   string // the alert reason, "" for none
+		idp     string // "" for keycloak
 	}{
 		{"the client is outside the token's audience", func(e *oboEnv) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.ClientNotInAudience))
 		}, "consent_required", "needs an administrator to grant access to the application downstream-api",
-			"consent_required: the IdP does not let byward's client get a token for downstream-api (access_denied): on byward's client, turn on Standard token exchange", ""},
+			"consent_required: the IdP does not let byward's client get a token for downstream-api (access_denied): on byward's client, turn on Standard token exchange", "", ""},
 		{"the client scope is not on byward's client", func(e *oboEnv) { e.fake.ChangeClient("byward", func(c *fakeidp.Client) { c.ExchangeScopes = nil }) },
 			"consent_required", "needs an administrator to grant access to the application downstream-api",
-			"consent_required: the IdP does not let byward's client get a token for downstream-api (invalid_scope)", ""},
+			"consent_required: the IdP does not let byward's client get a token for downstream-api (invalid_scope)", "", ""},
 		{"the client scope has no Audience mapper", func(e *oboEnv) {
 			e.fake.ChangeClient("byward", func(c *fakeidp.Client) { c.ExchangeScopes = map[string]string{"downstream-api": ""} })
 		}, "failed", "could not get access to the application downstream-api on your behalf",
-			"failed: the IdP refused the token exchange (invalid_request); the causes it reports this way: on byward's client, turn on Standard token exchange", ""},
+			"failed: the IdP refused the token exchange (invalid_request); the causes it reports this way: on byward's client, turn on Standard token exchange", "", ""},
 		{"the switch is off", func(e *oboEnv) { e.fake.ChangeClient("byward", func(c *fakeidp.Client) { c.TokenExchange = false }) },
-			"failed", "could not get access", "failed: the IdP refused the token exchange (invalid_request)", ""},
+			"failed", "could not get access", "failed: the IdP refused the token exchange (invalid_request)", "", ""},
 		{"the user's session ended", func(e *oboEnv) { e.fake.EndSessions() }, "failed", "could not get access",
-			"failed: the IdP refused the token exchange (invalid_request)", ""},
+			"failed: the IdP refused the token exchange (invalid_request)", "", ""},
 		{"a wrong secret", func(e *oboEnv) {
 			e.fake.ChangeClient("byward", func(c *fakeidp.Client) { c.Secrets = []string{"rotated"} })
 		},
-			"failed", "could not get access", "failed: the IdP refused the proxy's client credential", "credential_rejected"},
+			"failed", "could not get access", "failed: the IdP refused the proxy's client credential", "credential_rejected", ""},
 		{"Keycloak is unavailable", func(e *oboEnv) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.TemporarilyUnavailable))
-		}, "unavailable", "temporarily unavailable", "unavailable", ""},
+		}, "unavailable", "temporarily unavailable", "unavailable", "", ""},
+		// Auth0's measured answers (#747), with its exchange client.
+		{"Auth0: the exchange client's secret is wrong", func(e *oboEnv) {
+			e.fake.ChangeClient("exchange-client", func(c *fakeidp.Client) { c.Secrets = []string{"rotated"} })
+		}, "failed", "could not get access", "failed: the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID", "credential_rejected", "auth0"},
+		{"Auth0: the exchange client's On-Behalf-Of switch is off", func(e *oboEnv) {
+			e.fake.ChangeClient("exchange-client", func(c *fakeidp.Client) { c.TokenExchange = false })
+		}, "failed", "could not get access",
+			"failed: the IdP refused the token exchange (invalid_request); the causes it reports this way: on the exchange client (BYWARD_OBO_CLIENT_ID", "", "auth0"},
+		{"Auth0: an unknown audience", func(e *oboEnv) {
+			e.fake.ChangeClient("exchange-client", func(c *fakeidp.Client) { c.ExchangeAudiences = nil })
+		}, "consent_required", "needs an administrator to grant access to the application downstream-api",
+			"consent_required: the IdP does not let byward's client get a token for downstream-api (invalid_target)", "", "auth0"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e := newExchangeEnv(t, "keycloak")
+			if c.idp == "" {
+				c.idp = "keycloak"
+			}
+			e := newExchangeEnv(t, c.idp)
 			access := e.signIn(t)["access_token"].(string)
 			c.fail(e)
 			status, body := e.mcp(t, access, oboToolsCall, nil)
@@ -217,7 +269,8 @@ func TestTokenExchangeRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 				t.Error("an Entra admin-consent URL for a token exchange")
 			}
 			for _, description := range []string{fakeidp.ClientNotInAudience.Description, fakeidp.AudienceNotAvailable.Description, fakeidp.ScopeNotOnClient.Description, fakeidp.ExchangeNotEnabled.Description,
-				fakeidp.InvalidSubjectToken.Description, fakeidp.ExchangeInvalidClient.Description, fakeidp.TemporarilyUnavailable.Description} {
+				fakeidp.InvalidSubjectToken.Description, fakeidp.ExchangeInvalidClient.Description, fakeidp.TemporarilyUnavailable.Description,
+				fakeidp.Auth0ExchangeOff.Description, fakeidp.Auth0UnknownAudience.Description} {
 				if strings.Contains(logs, description) {
 					t.Errorf("the IdP's error_description %q reached the log", description)
 				}
@@ -229,7 +282,7 @@ func TestTokenExchangeRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 			if want := `byward_downstream_tokens_total{outcome="` + c.outcome + `"} 1`; !strings.Contains(metrics, want) {
 				t.Errorf("metrics lack %s", want)
 			}
-			alerted := strings.Contains(metrics, `byward_idp_alerts_total{idp="keycloak",operation="on_behalf_of",reason="`+c.alert+`"} 1`)
+			alerted := strings.Contains(metrics, `byward_idp_alerts_total{idp="`+c.idp+`",operation="on_behalf_of",reason="`+c.alert+`"} 1`)
 			if c.alert == "" {
 				alerted = regexp.MustCompile(`byward_idp_alerts_total\{[^}]*\} [1-9]`).MatchString(metrics)
 			}

@@ -124,6 +124,122 @@ func TestTokenExchangeAnswersAsKeycloakWasMeasured(t *testing.T) {
 	}
 }
 
+// auth0Fixture is a generic fake as #747 configured Auth0: byward's API, its Custom API client that
+// may exchange for the downstream API (with a client grant) and for the no-grant API (without one),
+// and a sign-in that asked for byward's API as its audience. It returns the sign-in's access token.
+func auth0Fixture(t *testing.T, opts ...Option) (*fixture, Client, string) {
+	t.Helper()
+	const api = "https://byward.example/api"
+	f := newFixture(t, Generic, opts...)
+	x := Client{ID: "exchange-client", Secrets: []string{testSecret}, ResourceServer: api, TokenExchange: true,
+		ExchangeAudiences: map[string]bool{"https://downstream.example/api": true, "https://no-grant.example/api": false},
+		ExchangeScopes:    map[string]string{"read:downstream": "https://downstream.example/api"}}
+	f.idp.Set(WithClient(x))
+	login := f.redeem(t, f.code(t, url.Values{"audience": {api}}))
+	wantStatus(t, login, http.StatusOK)
+	return f, x, login.str("access_token")
+}
+
+func auth0ExchangeForm(subject string, extra url.Values) url.Values {
+	form := exchangeForm(subject, url.Values{"audience": {"https://downstream.example/api"}, "scope": {"read:downstream"}, "client_id": {"exchange-client"}})
+	for k, v := range extra {
+		form[k] = v
+	}
+	return form
+}
+
+// The token-exchange endpoint answers a Custom API client as Auth0 was measured to (#747): the
+// success's token is for the audience, issued to the exchange client, with an act chain naming it and
+// then the sign-in client, and lives the token lifetime; a scope the client grant lacks is dropped
+// and scope answered only then; each refusal is the measured status, error and description.
+func TestTokenExchangeAnswersAsAuth0WasMeasured(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		setup      func(f *fixture, x Client)
+		form       func(f *fixture, subject string) url.Values
+		want       *Failure // nil for success
+		wantScope  any      // the answer's scope; nil: not answered
+		scopeClaim any      // the token's scope claim; nil: none
+	}{
+		{"success", nil, func(_ *fixture, s string) url.Values { return auth0ExchangeForm(s, nil) }, nil, nil, "read:downstream"},
+		{"a scope the client grant lacks is dropped", nil, func(_ *fixture, s string) url.Values {
+			return auth0ExchangeForm(s, url.Values{"scope": {"read:downstream write:other"}})
+		}, nil, "read:downstream", "read:downstream"},
+		{"only scopes the client grant lacks", nil, func(_ *fixture, s string) url.Values {
+			return auth0ExchangeForm(s, url.Values{"scope": {"write:other"}})
+		}, nil, "", nil},
+		{"the On-Behalf-Of switch is off", func(f *fixture, x Client) { x.TokenExchange = false; f.idp.Set(WithClient(x)) },
+			func(_ *fixture, s string) url.Values { return auth0ExchangeForm(s, nil) }, &Auth0ExchangeOff, nil, nil},
+		{"an API that requires a client grant the client lacks", nil, func(_ *fixture, s string) url.Values {
+			return auth0ExchangeForm(s, url.Values{"audience": {"https://no-grant.example/api"}})
+		}, &Auth0NoClientGrant, nil, nil},
+		{"an audience that is no API", nil, func(_ *fixture, s string) url.Values {
+			return auth0ExchangeForm(s, url.Values{"audience": {"https://unknown.example/api"}})
+		}, &Auth0UnknownAudience, nil, nil},
+		{"a wrong secret", nil, func(_ *fixture, s string) url.Values {
+			return auth0ExchangeForm(s, url.Values{"client_secret": {"wrong"}})
+		}, &Auth0WrongSecret, nil, nil},
+		{"an opaque subject token", nil, func(_ *fixture, _ string) url.Values { return auth0ExchangeForm("opaque-token", nil) },
+			&Auth0OpaqueSubject, nil, nil},
+		{"a subject token not for the client's API", nil, func(f *fixture, s string) url.Values {
+			return auth0ExchangeForm(f.remint(t, s, func(c map[string]any) { c["aud"] = f.idp.Issuer() + "userinfo" }), nil)
+		}, &Auth0InvalidSubject, nil, nil},
+		{"an expired subject token", nil, func(f *fixture, s string) url.Values {
+			return auth0ExchangeForm(f.remint(t, s, func(c map[string]any) { c["exp"] = c["iat"] }), nil)
+		}, &Auth0InvalidSubject, nil, nil},
+		{"another issuer's subject token", nil, func(f *fixture, s string) url.Values {
+			return auth0ExchangeForm(f.remint(t, s, func(c map[string]any) { c["iss"] = "https://other.example/" }), nil)
+		}, &Auth0InvalidSubject, nil, nil},
+		{"a subject token with another token's signature", nil, func(f *fixture, s string) url.Values {
+			other := f.remint(t, s, func(c map[string]any) { c["sub"] = "someone-else" })
+			return auth0ExchangeForm(s[:strings.LastIndex(s, ".")]+other[strings.LastIndex(other, "."):], nil)
+		}, &Auth0InvalidSubject, nil, nil},
+		{"no requested token type", nil, func(_ *fixture, s string) url.Values {
+			return auth0ExchangeForm(s, url.Values{"requested_token_type": nil})
+		}, &Auth0TokenTypeMissing, nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			clock := newClock()
+			f, x, subject := auth0Fixture(t, WithClock(clock.Now), WithTokenLifetime(5*time.Minute))
+			clock.Advance(70 * time.Second)
+			if c.setup != nil {
+				c.setup(f, x)
+			}
+			form := c.form(f, subject)
+			for k, v := range form {
+				if v == nil {
+					delete(form, k)
+				}
+			}
+			r := f.token(t, form)
+			if c.want != nil {
+				status := c.want.Status
+				if status == 0 {
+					status = http.StatusBadRequest
+				}
+				if r.status != status || r.str("error") != c.want.Error || r.str("error_description") != c.want.Description || r.str("access_token") != "" {
+					t.Fatalf("answer %d %v, want %d %s %q", r.status, r.body, status, c.want.Error, c.want.Description)
+				}
+				return
+			}
+			wantStatus(t, r, http.StatusOK)
+			if r.str("issued_token_type") != TokenTypeAccessToken || r.str("token_type") != "Bearer" || r.body["expires_in"] != float64(300) || r.body["refresh_token"] != nil {
+				t.Fatalf("answer %v: want an access token of type Bearer, expires_in 300 (the token lifetime) and no refresh token", r.body)
+			}
+			if r.body["scope"] != c.wantScope {
+				t.Errorf("answered scope %v, want %v", r.body["scope"], c.wantScope)
+			}
+			_, claims := f.verified(t, r.str("access_token"))
+			_, sub := f.verified(t, subject)
+			wantClaim(t, claims, "aud", "https://downstream.example/api")
+			wantClaim(t, claims, "azp", x.ID)
+			wantClaim(t, claims, "sub", sub["sub"])
+			wantClaim(t, claims, "act", map[string]any{"sub": x.ID, "act": map[string]any{"sub": f.client.ID}})
+			wantClaim(t, claims, "scope", c.scopeClaim)
+		})
+	}
+}
+
 // The fake records each exchange's form, for tests that assert the exact request, and advertises the
 // grant in discovery unless told not to, as the Okta custom authorization server does not.
 func TestTokenExchangeIsRecordedAndAdvertised(t *testing.T) {

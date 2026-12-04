@@ -13,6 +13,7 @@ import (
 type refreshGrant struct {
 	clientID string
 	scopes   []string
+	audience string
 	user     User
 	authTime time.Time
 	expires  time.Time
@@ -42,6 +43,9 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 	if _, _, basic := r.BasicAuth(); f != nil && grant == GrantTokenExchange && p.profile == Generic && f.Status == http.StatusUnauthorized &&
 		(basic || r.PostForm.Has("client_secret")) {
 		f = failure(ExchangeInvalidClient) // Keycloak's answer to a wrong secret on an exchange (measured); a key's refusal stays the fake's own
+		if c.ResourceServer != "" {
+			f = failure(Auth0WrongSecret) // Auth0's, for its Custom API client (measured, #747)
+		}
 	}
 	if f != nil {
 		p.tokenError(w, r, *f)
@@ -119,7 +123,7 @@ func (p *IdP) redeemCode(form url.Values, c Client, method string) (map[string]a
 		}
 	}
 	ac.used = true
-	return p.issue(c, method, ac.user, ac.scopes, ac.nonce, ac.authTime, true)
+	return p.issue(c, method, ac.user, ac.scopes, ac.audience, ac.nonce, ac.authTime, true)
 }
 
 func (p *IdP) redeemRefresh(form url.Values, c Client, method string) (map[string]any, *Failure) {
@@ -145,11 +149,12 @@ func (p *IdP) redeemRefresh(form url.Values, c Client, method string) (map[strin
 	if cur := p.cfg.user; cur.TenantID == u.TenantID && cur.OID == u.OID {
 		u = cur // the IdP reissues the user's current claims (roles, groups) on refresh
 	}
-	return p.issue(c, method, u, scopes, "", g.authTime, p.cfg.rotateRefresh)
+	return p.issue(c, method, u, scopes, g.audience, "", g.authTime, p.cfg.rotateRefresh)
 }
 
-// issue builds the token response for a user login or refresh. Caller holds p.mu.
-func (p *IdP) issue(c Client, method string, u User, scopes []string, nonce string, authTime time.Time, newRefresh bool) (map[string]any, *Failure) {
+// issue builds the token response for a user login or refresh; audience is the sign-in's audience
+// parameter (generic only). Caller holds p.mu.
+func (p *IdP) issue(c Client, method string, u User, scopes []string, audience, nonce string, authTime time.Time, newRefresh bool) (map[string]any, *Failure) {
 	res, f := p.resolveResource(scopes)
 	if f != nil {
 		return nil, f
@@ -166,7 +171,7 @@ func (p *IdP) issue(c Client, method string, u User, scopes []string, nonce stri
 	ownDefault := res != nil && res.aud == c.ID && slices.Equal(res.perms, []string{".default"})
 	switch {
 	case p.profile == Generic:
-		resp["access_token"] = p.genericAccessToken(c.ID, u, scopes, now)
+		resp["access_token"] = p.genericAccessToken(c.ID, u, scopes, audience, now)
 		resp["scope"] = strings.Join(scopes, " ")
 	case res != nil && !ownDefault:
 		resp["access_token"] = p.userAccessToken(res, c.ID, method, u, now)
@@ -182,7 +187,7 @@ func (p *IdP) issue(c Client, method string, u User, scopes []string, nonce stri
 	}
 	if newRefresh && slices.Contains(scopes, "offline_access") {
 		rt := randomToken()
-		p.refresh[rt] = &refreshGrant{clientID: c.ID, scopes: scopes, user: u, authTime: authTime, expires: now.Add(p.cfg.refreshLifetime)}
+		p.refresh[rt] = &refreshGrant{clientID: c.ID, scopes: scopes, audience: audience, user: u, authTime: authTime, expires: now.Add(p.cfg.refreshLifetime)}
 		resp["refresh_token"] = rt
 	}
 	return resp, nil
@@ -266,8 +271,7 @@ func (p *IdP) oboUser(assertion, clientID string) (User, *Failure) {
 	if err != nil {
 		return User{}, invalid("Assertion is not a valid JWT.")
 	}
-	key := p.keyByID(j.str("kid"))
-	if key == nil || j.verify(&key.cert.Key.PublicKey, "RS256") != nil {
+	if !p.signedHere(j) {
 		return User{}, invalid("")
 	}
 	aud, _ := j.claims["aud"].(string)

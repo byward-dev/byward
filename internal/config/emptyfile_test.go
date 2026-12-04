@@ -84,6 +84,9 @@ var emptyFileContext = map[string]func() []string{
 	"oidc-client-secret":       func() []string { return without("BYWARD_OIDC_CLIENT_SECRET_FILE")(slices.Clone(oidcBase)) },
 	"oidc-client-key":          func() []string { return without("BYWARD_OIDC_CLIENT_SECRET_FILE")(slices.Clone(oidcBase)) },
 	"store-postgres-dsn":       func() []string { return slices.Clone(base) },
+	"obo-client-secret": func() []string {
+		return append(slices.Clone(oidcBase), "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_CLIENT_ID=exchange-client")
+	},
 }
 
 // emptyFileAllowed are the secret settings whose empty file is accepted, and why.

@@ -146,8 +146,13 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 	// config's one decision about an http issuer on loopback (#355): the adapter is relaxed by it,
 	// and doctor's discovery fix asks for https only without it.
 	loopbackHTTP := cfg.OIDCLoopbackHTTP
+	var exchangeAuth idp.ClientAuth // the sign-in client's, unless an exchange client is configured (ADR-0033 §4)
+	if cfg.OBOClientID != "" {
+		exchangeAuth = idp.ClientSecret(cfg.OBOClientSecret)
+	}
 	p, err := oidc.New(oidc.Config{Preset: preset, Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientAuth: auth, KeyAlgSetting: keyAlgSetting, RedirectURL: redirect,
-		Scopes: cfg.OIDCScopes, SubjectClaim: cfg.OIDCSubjectClaim, RolesClaim: cfg.OIDCRolesClaim, GroupsClaim: cfg.OIDCGroupsClaim, HostedDomain: hd, AllowLoopbackHTTP: loopbackHTTP, HTTPClient: idpHTTP})
+		Scopes: cfg.OIDCScopes, Audience: cfg.OIDCAudience, SubjectClaim: cfg.OIDCSubjectClaim, RolesClaim: cfg.OIDCRolesClaim, GroupsClaim: cfg.OIDCGroupsClaim, HostedDomain: hd,
+		AllowLoopbackHTTP: loopbackHTTP, HTTPClient: idpHTTP, ExchangeClientID: cfg.OBOClientID, ExchangeClientAuth: exchangeAuth})
 	if err != nil {
 		return nil, fmt.Errorf("oidc settings (BYWARD_OIDC_*): %w", err)
 	}

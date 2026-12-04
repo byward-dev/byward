@@ -80,7 +80,20 @@ algorithm is invalid."); with an RSA key, set `BYWARD_OIDC_CLIENT_KEY_ALG=RS256`
 A refused key fails `doctor`'s client credential check (section 6) and shows at the first sign-in as
 an IdP alert, `credential_rejected`; an RSA key on PS256 also warns at startup and in `check`.
 
-## 6. Check it
+## 6. Downstream API
+
+byward refuses to start with `BYWARD_IDP=okta` and `BYWARD_OBO_AUDIENCE` until a live run verifies
+Okta's token exchange ([#774](https://github.com/byward-dev/byward/issues/774)).
+Okta's On-Behalf-Of token exchange needs its **NHI Authentication Tokens** SKU. On 2026-12-04, an
+Okta Integrator Free Plan org without it answered every exchange by an API Services app with
+`400 invalid_grant`, whatever the request. What was measured:
+
+- an API Services app needs the Client Credentials grant beside Token Exchange;
+- a wrong secret on the exchange app: `401 invalid_client`;
+- byward's sign-in Web app, which lacks the Token Exchange grant, asking for an exchange:
+  `400 unauthorized_client`.
+
+## 7. Check it
 
 `byward check --offline`, then `byward doctor`: "discovery … matches the configured issuer", and
 "client credential": Okta accepted the client ID and the secret or key. A wrong one fails, with the

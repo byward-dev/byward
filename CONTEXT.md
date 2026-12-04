@@ -94,6 +94,10 @@ _Avoid_: upstream API, backend
 A token for a **downstream API**, obtained by the proxy for the **user** by On-Behalf-Of (Entra) or token exchange (RFC 8693, an OIDC IdP such as Keycloak) and sent to an HTTP **upstream** in a configured header, or given to a stdio **upstream process** through its **token socket**; never stored or logged (ADR-0017, ADR-0033).
 _Avoid_: OBO token, delegated token
 
+**Exchange client**:
+The client of the **IdP** that makes the token exchange for a **downstream token** when that is not byward's sign-in client: Auth0's Custom API client of byward's own API (`BYWARD_OBO_CLIENT_ID`, ADR-0033 §4).
+_Avoid_: OBO client, second app
+
 **Access gate**:
 The **operator**'s rule for which **users** may use the proxy at all (tenant, app roles, groups, email domain, Google's hosted domain `hd`; the roles and groups claims are configurable for an OIDC **IdP**), checked when a **grant** is created and at every refresh — never per MCP request (ADR-0015).
 _Avoid_: policy, ACL, authorization rules (alone)

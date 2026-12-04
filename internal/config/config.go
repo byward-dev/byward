@@ -84,6 +84,8 @@ type Config struct {
 	// RSA, ES256 for EC P-256) (#306).
 	OIDCClientKeyAlg string
 	OIDCScopes       []string
+	// OIDCAudience is sent as audience at /authorize (ADR-0033 §4); Auth0's token exchange needs it.
+	OIDCAudience     string
 	OIDCSubjectClaim string
 	// OIDCRolesClaim and OIDCGroupsClaim are the ID token claims roles and groups are read from;
 	// default `roles` and `groups` for every preset (#286).
@@ -105,6 +107,9 @@ type Config struct {
 	// OBOAudience is the token exchange's audience (ADR-0033); set only with an oidc IdP, where it
 	// turns the exchange on.
 	OBOAudience string
+	// OBOClientID and OBOClientSecret are the exchange client, when it is not the sign-in client
+	// (ADR-0033 §4); set together, and only with OBOAudience.
+	OBOClientID, OBOClientSecret string
 	// OBOHeader carries the downstream token to the HTTP upstream.
 	OBOHeader         string
 	StaticClientsFile string

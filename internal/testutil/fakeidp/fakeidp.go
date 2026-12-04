@@ -102,6 +102,14 @@ type Client struct {
 	// audience its Audience mapper adds, "" for one without the mapper (generic only): an exchange's
 	// audience is available only through one of them, requested in scope.
 	ExchangeScopes map[string]string
+	// ResourceServer makes the client an Auth0 Custom API client of that API (its identifier): it
+	// exchanges a subject token whose aud holds the API, as Auth0's On-Behalf-Of token exchange
+	// (measured #747), with TokenExchange as its On-Behalf-Of switch (generic only).
+	ResourceServer string
+	// ExchangeAudiences are the APIs an Auth0 Custom API client may ask for: true with a client grant
+	// (or an API that needs none), false for an API that requires one the client lacks; an API not
+	// listed does not exist.
+	ExchangeAudiences map[string]bool
 }
 
 // FederatedCredential is a federated identity credential on an app registration: a client
@@ -589,4 +597,10 @@ func (p *IdP) keyByID(kid string) *signingKey {
 		}
 	}
 	return nil
+}
+
+// signedHere reports whether j is signed with one of this IdP's RS256 keys, named by its kid.
+func (p *IdP) signedHere(j *jws) bool {
+	key := p.keyByID(j.str("kid"))
+	return key != nil && j.verify(&key.cert.Key.PublicKey, "RS256") == nil
 }

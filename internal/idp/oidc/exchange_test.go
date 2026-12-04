@@ -17,8 +17,13 @@ import (
 // downstreamAPI is the audience and client scope #430's spike configured in Keycloak.
 var downstreamAPI = downstream.Request{Audience: "downstream-api", Scopes: []string{"downstream-api"}}
 
+// bywardAPI is byward's own Auth0 API: the sign-in's audience, whose Custom API client exchanges.
+const bywardAPI = "https://byward.example.com/api"
+
 // exchangeEnv is newEnv (or newKeyEnv's client, with ca) for preset at an issuer of its form, whose
-// client has the exchange switch on and the client scope that adds downstream-api.
+// client has the exchange switch on and the client scope that adds downstream-api. For auth0 it is
+// Auth0's shape (#747): the sign-in asks for bywardAPI, and a Custom API client of it, with the
+// On-Behalf-Of switch on and a grant to downstream-api, is the exchange client.
 func exchangeEnv(t *testing.T, preset string, ca idp.ClientAuth, cert *fakeidp.Certificate) *env {
 	t.Helper()
 	var e *env
@@ -28,8 +33,11 @@ func exchangeEnv(t *testing.T, preset string, ca idp.ClientAuth, cert *fakeidp.C
 		e = newKeyEnv(t, ca, cert)
 	}
 	path := "/realms/byward" // the keycloak preset's issuer form
-	if preset == "okta" {
+	switch preset {
+	case "okta":
 		path = "/oauth2/default"
+	case "auth0":
+		path = "/" // Auth0's issuer ends in a slash
 	}
 	e.fake.Set(fakeidp.WithIssuer(e.fake.URL() + path))
 	e.fake.ChangeClient(e.client.ID, func(c *fakeidp.Client) {
@@ -37,6 +45,12 @@ func exchangeEnv(t *testing.T, preset string, ca idp.ClientAuth, cert *fakeidp.C
 	})
 	cfg := e.p.cfg
 	cfg.Preset, cfg.Issuer = preset, e.fake.Issuer()
+	if preset == "auth0" {
+		e.exchange = fakeidp.Client{ID: "exchange-client", Secrets: []string{"exchange-secret"}, ResourceServer: bywardAPI, TokenExchange: true,
+			ExchangeAudiences: map[string]bool{"downstream-api": true}, ExchangeScopes: map[string]string{"downstream-api": "downstream-api"}}
+		e.fake.Set(fakeidp.WithClient(e.exchange))
+		cfg.Audience, cfg.ExchangeClientID, cfg.ExchangeClientAuth = bywardAPI, e.exchange.ID, idp.ClientSecret("exchange-secret")
+	}
 	p, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +70,8 @@ func signedInAccessToken(t *testing.T, e *env) (access, id string) {
 }
 
 // ADR-0033 §2: the request is RFC 8693 with the stored IdP access token as the subject, the
-// audience and the scopes (space-separated), authenticated as the sign-in client with its own method; never resource,
+// audience and the scopes (space-separated), authenticated as the exchange client when one is set, else as the
+// sign-in client with its own method; never resource,
 // the ID token or anything else. The answer's token expires after its expires_in.
 func TestTokenExchangeSendsTheStoredAccessTokenForTheAudience(t *testing.T) {
 	cert := fakeidp.NewCertificate(t)
@@ -65,15 +80,21 @@ func TestTokenExchangeSendsTheStoredAccessTokenForTheAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name string
-		ca   idp.ClientAuth
-		auth []string // the client authentication fields, besides client_id
+		name   string
+		preset string
+		ca     idp.ClientAuth
+		auth   []string // the client authentication fields, besides client_id
 	}{
-		{"client secret", nil, []string{"client_secret"}},
-		{"private_key_jwt", key, []string{"client_assertion", "client_assertion_type"}},
+		{"client secret", "keycloak", nil, []string{"client_secret"}},
+		{"private_key_jwt", "keycloak", key, []string{"client_assertion", "client_assertion_type"}},
+		{"Auth0's exchange client, with its own secret", "auth0", nil, []string{"client_secret"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e := exchangeEnv(t, "keycloak", c.ca, cert)
+			e := exchangeEnv(t, c.preset, c.ca, cert)
+			client, clientSecret := e.client.ID, secret // the sign-in client's, unless an exchange client is configured
+			if e.exchange.ID != "" {
+				client, clientSecret = e.exchange.ID, "exchange-secret"
+			}
 			access, id := signedInAccessToken(t, e)
 			req := downstream.Request{Audience: "downstream-api", Scopes: []string{"downstream-api", "profile"}}
 			tok, err := e.p.TokenExchange(context.Background(), "user-key", access, req)
@@ -89,7 +110,7 @@ func TestTokenExchangeSendsTheStoredAccessTokenForTheAudience(t *testing.T) {
 			}
 			form := got[0]
 			want := map[string]string{"grant_type": GrantTokenExchange, "subject_token": access, "subject_token_type": tokenTypeAccessToken,
-				"requested_token_type": tokenTypeAccessToken, "audience": "downstream-api", "scope": "downstream-api profile", "client_id": e.client.ID}
+				"requested_token_type": tokenTypeAccessToken, "audience": "downstream-api", "scope": "downstream-api profile", "client_id": client}
 			for k, v := range want {
 				if form.Get(k) != v || len(form[k]) != 1 {
 					t.Errorf("%s = %q, want %q", k, form[k], v)
@@ -115,6 +136,9 @@ func TestTokenExchangeSendsTheStoredAccessTokenForTheAudience(t *testing.T) {
 			}
 			if strings.Contains(form.Encode(), id) {
 				t.Error("the ID token was sent")
+			}
+			if c.ca == nil && form.Get("client_secret") != clientSecret {
+				t.Error("the exchange was not authenticated with the exchanging client's own secret")
 			}
 		})
 	}
@@ -177,6 +201,23 @@ func TestTokenExchangeRefusalsAreMappedAndNamedWithoutTheIdPsDescription(t *test
 		}, idp.Fatal, false, "", "the IdP refused the token exchange (access_denied): allow byward's client"},
 		{"invalid_scope with a 5xx is the IdP down", "", func(e *env) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Status: http.StatusInternalServerError, Error: "invalid_scope"}))
+		}, idp.Unavailable, false, "", ""},
+		// Auth0's measured answers (#747), with its exchange client.
+		{"Auth0: the exchange client's On-Behalf-Of switch is off", "auth0", func(e *env) {
+			e.fake.ChangeClient(e.exchange.ID, func(c *fakeidp.Client) { c.TokenExchange = false })
+		}, idp.Fatal, false, "", "turn on On-Behalf-Of Token Exchange"},
+		{"Auth0: no client grant to an API that requires one", "auth0", func(e *env) {
+			e.fake.ChangeClient(e.exchange.ID, func(c *fakeidp.Client) { c.ExchangeAudiences = map[string]bool{"downstream-api": false} })
+		}, idp.Fatal, false, "", "grant the exchange client user-delegated access with the scopes in BYWARD_OBO_SCOPES; " +
+			"turn on Allow Skipping User Consent for Verifiable First-Party Clients on that API; and check that BYWARD_OBO_AUDIENCE is the identifier"},
+		{"Auth0: an unknown audience", "auth0", func(e *env) {
+			e.fake.ChangeClient(e.exchange.ID, func(c *fakeidp.Client) { c.ExchangeAudiences = nil })
+		}, idp.Fatal, true, "", "does not let byward's client get a token for downstream-api (invalid_target): on the exchange client (BYWARD_OBO_CLIENT_ID"},
+		{"Auth0: the exchange client's secret is wrong", "auth0", func(e *env) {
+			e.fake.ChangeClient(e.exchange.ID, func(c *fakeidp.Client) { c.Secrets = []string{"other"} })
+		}, idp.Fatal, false, idp.AlertCredentialRejected, "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID"},
+		{"Auth0: rate limited, as 429 access_denied", "auth0", func(e *env) {
+			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Auth0RateLimited))
 		}, idp.Unavailable, false, "", ""},
 		{"invalid_grant", "keycloak", func(e *env) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Error: "invalid_grant", Description: "secret-ish text"}))
@@ -288,24 +329,41 @@ func (s sendsNothing) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, errors.New("sendsNothing: no request may be sent")
 }
 
-// A refused private_key_jwt assertion on an exchange is failed with the credential alert, and keeps the
-// sign-in's fix naming the key, not the exchange's setup hint.
-func TestTokenExchangeKeepsTheAssertionFixForARefusedKey(t *testing.T) {
-	cert := fakeidp.NewCertificate(t)
-	key, err := idp.PrivateKeyJWT(cert.Key, nil, cert.ThumbprintSHA256())
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := exchangeEnv(t, "keycloak", key, cert)
-	access, _ := signedInAccessToken(t, e)
-	other := fakeidp.NewCertificate(t)
-	e.fake.ChangeClient(e.client.ID, func(c *fakeidp.Client) { c.Certificates = []*fakeidp.Certificate{other} })
-	_, err = e.p.TokenExchange(context.Background(), "user-key", access, downstreamAPI)
-	var ie *idp.Error
-	if !errors.As(err, &ie) || ie.Class != idp.Fatal || ie.Alert != idp.AlertCredentialRejected || ie.OAuth != "invalid_client" {
-		t.Fatalf("err %v, want a Fatal invalid_client with the credential alert", err)
-	}
-	if !strings.Contains(ie.OperatorHint, "private_key_jwt client assertion") || strings.Contains(ie.OperatorHint, "token exchange") {
-		t.Errorf("operator hint %q, want the key's fix, not the exchange's", ie.OperatorHint)
+// A refused credential on an exchange is failed with the credential alert, and its fix names the
+// credential that authenticated the exchange: the sign-in client's key, not the exchange's setup hint;
+// and, with a key-signed sign-in client, an exchange client's secret, not the key.
+func TestTokenExchangeNamesTheRefusedCredential(t *testing.T) {
+	for _, c := range []struct {
+		name, preset string
+		refuse       func(e *env)
+		oauth        string
+		hint, not    string
+	}{
+		{"the sign-in client's key", "keycloak", func(e *env) {
+			other := fakeidp.NewCertificate(t)
+			e.fake.ChangeClient(e.client.ID, func(c *fakeidp.Client) { c.Certificates = []*fakeidp.Certificate{other} })
+		}, "invalid_client", "private_key_jwt client assertion", "token exchange"},
+		{"the exchange client's secret, as invalid_client", "auth0", func(e *env) {
+			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Status: http.StatusUnauthorized, Error: "invalid_client"}))
+		}, "invalid_client", "the IdP refused the exchange client's credential", "private_key_jwt"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cert := fakeidp.NewCertificate(t)
+			key, err := idp.PrivateKeyJWT(cert.Key, nil, cert.ThumbprintSHA256())
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := exchangeEnv(t, c.preset, key, cert)
+			access, _ := signedInAccessToken(t, e)
+			c.refuse(e)
+			_, err = e.p.TokenExchange(context.Background(), "user-key", access, downstreamAPI)
+			var ie *idp.Error
+			if !errors.As(err, &ie) || ie.Class != idp.Fatal || ie.Alert != idp.AlertCredentialRejected || ie.OAuth != c.oauth {
+				t.Fatalf("err %v, want a Fatal %s with the credential alert", err, c.oauth)
+			}
+			if !strings.Contains(ie.OperatorHint, c.hint) || strings.Contains(ie.OperatorHint, c.not) {
+				t.Errorf("operator hint %q, want it to contain %q and not %q", ie.OperatorHint, c.hint, c.not)
+			}
+		})
 	}
 }

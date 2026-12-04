@@ -137,10 +137,12 @@ func TestOnBehalfOfLoadsWithAStdioUpstream(t *testing.T) {
 }
 
 // ADR-0033 §4: an oidc IdP's token exchange is on with an audience; its scopes are plain names. Each
-// IdP that cannot exchange with byward's sign-in client, or not without the scope, refuses to start
-// with the fix, and Entra refuses an audience. Every other IdP loads.
+// IdP whose exchange cannot work as configured (without the scope, without an exchange client and a
+// sign-in audience, or not verified yet) refuses to start with the fix, and Entra refuses an audience
+// and an exchange client. Every other IdP loads.
 func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 	const audience, scope = "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api"
+	const client, secret, signIn = "BYWARD_OBO_CLIENT_ID=exchange-client", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/oidc", "BYWARD_OIDC_AUDIENCE=https://byward.example.com/api"
 	idpIs := func(name string) func([]string) []string {
 		return func(env []string) []string { return append(without("BYWARD_IDP")(env), "BYWARD_IDP="+name) }
 	}
@@ -152,13 +154,27 @@ func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 		scopes []string // loaded
 	}{
 		{name: "keycloak with an audience and its client scope", idp: "keycloak", env: []string{audience, scope}, scopes: []string{"downstream-api"}},
-		{name: "okta with an audience alone", idp: "okta", env: []string{audience}},
+		{name: "keycloak with a separate exchange client", idp: "keycloak", env: []string{audience, scope, client, secret}, scopes: []string{"downstream-api"}},
+		{name: "auth0 with its exchange client and sign-in audience", idp: "auth0", env: []string{audience, client, secret, signIn}},
+		{name: "plain oidc with an audience alone", idp: "oidc", env: []string{audience}},
+		{name: "a sign-in audience alone", idp: "auth0", env: []string{signIn}},
 		{name: "plain oidc with an audience and two scopes, kept as given", idp: "oidc", env: []string{audience, "BYWARD_OBO_SCOPES=read:Things write"}, scopes: []string{"read:Things", "write"}},
 		{name: "an oidc IdP without either", idp: "keycloak"},
 		{"keycloak without the client scope", "keycloak", []string{audience}, "BYWARD_OBO_AUDIENCE is set without BYWARD_OBO_SCOPES: Keycloak answers \"Requested audience not available\"", nil},
 		{"scopes without an audience", "okta", []string{scope}, "BYWARD_OBO_SCOPES is set without BYWARD_OBO_AUDIENCE", nil},
 		{"google", "google", []string{audience, scope}, "BYWARD_OBO_AUDIENCE is set, but Google has no user token exchange", nil},
-		{"auth0", "auth0", []string{audience, scope}, "needs a separate Custom API client, which byward does not support yet (#747)", nil},
+		{"okta", "okta", []string{audience, client, secret}, "BYWARD_OBO_AUDIENCE is set, but byward's token exchange with Okta is not verified yet: Okta answers it only on an org with its NHI Authentication Tokens SKU (#774)", nil},
+		{"auth0 without either", "auth0", []string{audience, scope},
+			"BYWARD_OBO_AUDIENCE is set without BYWARD_OBO_CLIENT_ID: Auth0 lets only a Custom API client exchange a token|BYWARD_OBO_AUDIENCE is set without BYWARD_OIDC_AUDIENCE: without it Auth0 gives byward's sign-in an opaque access token", nil},
+		{"auth0 without the sign-in audience", "auth0", []string{audience, client, secret}, "BYWARD_OBO_AUDIENCE is set without BYWARD_OIDC_AUDIENCE", nil},
+		{"auth0 without the exchange client", "auth0", []string{audience, signIn}, "BYWARD_OBO_AUDIENCE is set without BYWARD_OBO_CLIENT_ID", nil},
+		{"an exchange client without its secret", "keycloak", []string{audience, scope, client}, "BYWARD_OBO_CLIENT_ID is set without BYWARD_OBO_CLIENT_SECRET_FILE: the exchange client authenticates with its own secret", nil},
+		{"an exchange secret without its client", "keycloak", []string{audience, scope, secret}, "BYWARD_OBO_CLIENT_SECRET_FILE is set without BYWARD_OBO_CLIENT_ID", nil},
+		{"an exchange client without an audience", "keycloak", []string{client, secret}, "BYWARD_OBO_CLIENT_ID and BYWARD_OBO_CLIENT_SECRET_FILE are for the token exchange, which BYWARD_OBO_AUDIENCE turns on", nil},
+		{"entra with an exchange client", "", []string{client, "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/entra", "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read"},
+			"BYWARD_OBO_CLIENT_ID is set, but Entra's On-Behalf-Of is made by the sign-in app|BYWARD_OBO_CLIENT_SECRET_FILE is set, but Entra's On-Behalf-Of is made by the sign-in app", nil},
+		{"entra with a sign-in audience", "", []string{signIn}, "BYWARD_OIDC_AUDIENCE cannot be used with BYWARD_IDP=entra", nil},
+		{"a sign-in audience with white space", "auth0", []string{"BYWARD_OIDC_AUDIENCE=a b"}, "BYWARD_OIDC_AUDIENCE: want one audience, such as an Auth0 API identifier; got a value", nil},
 		{"entra with an audience", "", []string{audience, "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read"}, "BYWARD_OBO_AUDIENCE is set, but Entra addresses the downstream API by its scope URIs", nil},
 		{"a sign-in scope", "keycloak", []string{audience, "BYWARD_OBO_SCOPES=downstream-api offline_access"}, "BYWARD_OBO_SCOPES: want space-separated scope names of the downstream API, such as a Keycloak client scope; got entry 2 of 2, offline_access: it is a sign-in scope", nil},
 		{"a sign-in scope in another case, named as read", "keycloak", []string{audience, "BYWARD_OBO_SCOPES=downstream-api OpenID"}, "got entry 2 of 2, openid: it is a sign-in scope", nil},
@@ -190,6 +206,16 @@ func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 			}
 			if on := cfg.OBOAudience != ""; cfg.DownstreamTokens() != on || on && cfg.OBOAudience != "downstream-api" || !slices.Equal(cfg.OBOScopes, c.scopes) {
 				t.Fatalf("audience %q, scopes %q, downstream tokens %v; want scopes %q", cfg.OBOAudience, cfg.OBOScopes, cfg.DownstreamTokens(), c.scopes)
+			}
+			wantClient, wantSecret, wantSignIn := "", "", ""
+			if slices.Contains(c.env, client) {
+				wantClient, wantSecret = "exchange-client", "s3cret-oidc"
+			}
+			if slices.Contains(c.env, signIn) {
+				wantSignIn = "https://byward.example.com/api"
+			}
+			if cfg.OBOClientID != wantClient || cfg.OBOClientSecret != wantSecret || cfg.OIDCAudience != wantSignIn {
+				t.Fatalf("exchange client %q (secret read: %v), sign-in audience %q; want %q, %v, %q", cfg.OBOClientID, cfg.OBOClientSecret != "", cfg.OIDCAudience, wantClient, wantSecret != "", wantSignIn)
 			}
 		})
 	}

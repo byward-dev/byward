@@ -35,6 +35,14 @@ type Config struct {
 	RedirectURL string
 	// Scopes are requested in addition to openid and the preset's scopes.
 	Scopes []string
+	// Audience, if set, is sent as audience at /authorize (BYWARD_OIDC_AUDIENCE), so the sign-in
+	// access token is a JWT for that API: Auth0 issues an opaque token without it (ADR-0033 §4).
+	Audience string
+	// ExchangeClientID and ExchangeClientAuth are the exchange client (BYWARD_OBO_CLIENT_ID), when the
+	// token exchange is not made by the sign-in client: Auth0 lets only a Custom API client exchange
+	// (ADR-0033 §4, measured #747). Empty means the sign-in client.
+	ExchangeClientID   string
+	ExchangeClientAuth idp.ClientAuth
 	// SubjectClaim is the user key claim; default `sub`.
 	SubjectClaim string
 	// RolesClaim and GroupsClaim are the claims Identity.Roles and Identity.Groups are read from;
@@ -235,6 +243,9 @@ func (p *Provider) AuthCodeURL(ctx context.Context, l idp.Login) (string, error)
 	if l.LoginHint != "" {
 		q.Set("login_hint", l.LoginHint)
 	}
+	if p.cfg.Audience != "" {
+		q.Set("audience", p.cfg.Audience)
+	}
 	if p.cfg.HostedDomain != "" {
 		// Google shows only that Workspace's accounts; the hd claim is still checked at the callback.
 		q.Set("hd", p.cfg.HostedDomain)
@@ -323,12 +334,18 @@ func (p *Provider) Refresh(ctx context.Context, refreshToken string) (*idp.Ident
 }
 
 func (p *Provider) token(ctx context.Context, m *metadata, form url.Values) (*idp.TokenResponse, error) {
-	if p.cfg.ClientAuth != nil {
-		if err := p.cfg.ClientAuth.Apply(form, p.cfg.ClientID, m.TokenEndpoint, p.cfg.Now()); err != nil {
+	return p.tokenAs(ctx, m, form, p.cfg.ClientID, p.cfg.ClientAuth)
+}
+
+// tokenAs posts form to the token endpoint as the client clientID, authenticated by auth (nil: a
+// public client), and classes a refusal.
+func (p *Provider) tokenAs(ctx context.Context, m *metadata, form url.Values, clientID string, auth idp.ClientAuth) (*idp.TokenResponse, error) {
+	if auth != nil {
+		if err := auth.Apply(form, clientID, m.TokenEndpoint, p.cfg.Now()); err != nil {
 			return nil, &idp.Error{Class: idp.Unavailable, Alert: idp.AlertCredentialUnusable, Err: fmt.Errorf("%w: %w", idp.ErrCredential, err)}
 		}
 	} else {
-		form.Set("client_id", p.cfg.ClientID)
+		form.Set("client_id", clientID)
 	}
 	tr, err := p.fetch.PostToken(ctx, m.TokenEndpoint, form, nil)
 	if ie := (*idp.Error)(nil); errors.As(err, &ie) {
@@ -346,7 +363,7 @@ func (p *Provider) token(ctx context.Context, m *metadata, form url.Values) (*id
 			// Only invalid_client gets the hint about the assertion: unauthorized_client is a grant the
 			// client may not use (RFC 6749 §5.2), and the IdP measured to answer a wrong credential
 			// with it, Keycloak, does so for a secret, refusing a wrong key with invalid_client (#288).
-			if info, ok := p.cfg.ClientAuth.(idp.AssertionInfo); ok && tr.Error == "invalid_client" {
+			if info, ok := auth.(idp.AssertionInfo); ok && tr.Error == "invalid_client" {
 				e.OperatorHint = rejectedAssertionHint(info, p.preset, p.cfg.KeyAlgSetting)
 			}
 		}

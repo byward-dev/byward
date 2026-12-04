@@ -42,6 +42,12 @@ func (c *Config) onBehalfOf(v *Values) []error {
 			errs = append(errs, errorf("%s is set, but Entra addresses the downstream API by its scope URIs in %s, not an audience: leave %s unset (ADR-0033 §4)",
 				v.NameAsGiven("obo-audience"), v.NameAsGiven("obo-scopes"), v.NameAsGiven("obo-audience")))
 		}
+		for _, name := range []string{"obo-client-id", "obo-client-secret"} {
+			if c.IdP == "entra" && v.given(name) {
+				errs = append(errs, errorf("%s is set, but Entra's On-Behalf-Of is made by the sign-in app, with its own credential: leave %s unset (ADR-0033 §4)",
+					v.NameAsGiven(name), v.NameAsGiven(name)))
+			}
+		}
 	default:
 		errs = append(errs, c.tokenExchange(v)...)
 	}
@@ -63,15 +69,31 @@ func (c *Config) onBehalfOf(v *Values) []error {
 }
 
 // tokenExchange reads an oidc IdP's token exchange settings (ADR-0033 §4): the audience that turns it
-// on, and the scopes, plain names. Each IdP that cannot exchange with the sign-in client, or not
-// without a scope, is refused with the fix.
+// on, the scopes, plain names, and the exchange client, when it is not the sign-in client. Each IdP
+// that cannot exchange as configured is refused with the fix.
 func (c *Config) tokenExchange(v *Values) []error {
 	audienceName, scopesName, idpName := v.NameAsGiven("obo-audience"), v.NameAsGiven("obo-scopes"), v.NameAsGiven("idp")
+	clientIDName, secretName := v.NameAsGiven("obo-client-id"), v.NameAsGiven("obo-client-secret")
 	var errs []error
 	c.OBOScopes, errs = parseExchangeScopes(v.value("obo-scopes"))
+	c.OBOClientID, c.OBOClientSecret = parseText(v.value("obo-client-id")), parseText(v.value("obo-client-secret"))
+	if err := v.emptySecretFile("obo-client-secret"); err != nil {
+		errs = append(errs, err)
+	}
+	hasClientID, hasSecret := v.given("obo-client-id"), v.given("obo-client-secret")
+	switch {
+	case hasClientID && !hasSecret:
+		errs = append(errs, errorf("%s is set without %s: the exchange client authenticates with its own secret", clientIDName, secretName))
+	case hasSecret && !hasClientID:
+		errs = append(errs, errorf("%s is set without %s", secretName, clientIDName))
+	}
 	var err error
-	if c.OBOAudience, err = parseAudience(v.value("obo-audience")); err != nil {
+	if c.OBOAudience, err = parseAudience(v.value("obo-audience"), "one audience, such as a Keycloak client ID"); err != nil {
 		return append(errs, err)
+	}
+	if c.OBOAudience == "" && (hasClientID || hasSecret) {
+		errs = append(errs, errorf("%s and %s are for the token exchange, which %s turns on: set %s too, or leave them unset (ADR-0033 §4)",
+			clientIDName, secretName, audienceName, audienceName))
 	}
 	switch {
 	case c.OBOAudience == "" && len(c.OBOScopes) > 0:
@@ -80,9 +102,18 @@ func (c *Config) tokenExchange(v *Values) []error {
 	case c.OBOAudience == "":
 	case c.IdP == "google":
 		errs = append(errs, errorf("%s is set, but Google has no user token exchange: leave %s unset (ADR-0033 §1)", audienceName, audienceName))
-	case c.IdP == "auth0":
-		errs = append(errs, errorf("%s is set, but Auth0's On-Behalf-Of token exchange needs a separate Custom API client, which byward does not support yet (#747): leave %s unset",
+	case c.IdP == "okta":
+		errs = append(errs, errorf("%s is set, but byward's token exchange with Okta is not verified yet: Okta answers it only on an org with its NHI Authentication Tokens SKU (#774); leave %s unset",
 			audienceName, audienceName))
+	case c.IdP == "auth0":
+		if !hasClientID {
+			errs = append(errs, errorf("%s is set without %s: Auth0 lets only a Custom API client exchange a token, not byward's sign-in client; set %s and %s to the Custom API client of byward's Auth0 API (docs/how-to/auth0.md)",
+				audienceName, clientIDName, clientIDName, secretName))
+		}
+		if c.OIDCAudience == "" {
+			errs = append(errs, errorf("%s is set without %s: without it Auth0 gives byward's sign-in an opaque access token, which it cannot exchange; set %s to the identifier of byward's Auth0 API (docs/how-to/auth0.md)",
+				audienceName, v.NameAsGiven("oidc-audience"), v.NameAsGiven("oidc-audience")))
+		}
 	case c.IdP == "keycloak" && len(c.OBOScopes) == 0:
 		errs = append(errs, errorf("%s is set without %s: Keycloak answers \"Requested audience not available\" unless the client scope that adds the audience is requested; set %s to that client scope (docs/how-to/keycloak.md)",
 			audienceName, scopesName, scopesName))
@@ -90,12 +121,12 @@ func (c *Config) tokenExchange(v *Values) []error {
 	return errs
 }
 
-// parseAudience reads BYWARD_OBO_AUDIENCE: one audience as the IdP names it, a client ID or a URI,
-// with no white space.
-func parseAudience(val Value) (string, error) {
+// parseAudience reads BYWARD_OBO_AUDIENCE or BYWARD_OIDC_AUDIENCE: one audience as the IdP names it,
+// a client ID or a URI, with no white space; want names the setting's kind of audience.
+func parseAudience(val Value, want string) (string, error) {
 	raw := val.Given.raw()
 	if raw != "" && (strings.TrimSpace(raw) != raw || len(strings.Fields(raw)) != 1) {
-		return "", refusedForm(val, whole, raw, "one audience, such as a Keycloak client ID", "it has white space")
+		return "", refusedForm(val, whole, raw, want, "it has white space")
 	}
 	return raw, nil
 }
