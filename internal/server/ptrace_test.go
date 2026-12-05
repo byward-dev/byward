@@ -91,15 +91,17 @@ func TestOnBehalfOfWithAStdioUpstreamAddsThePtraceWarningToTheStartupWarningsUnl
 	for _, tc := range []struct {
 		name  string
 		abi   func() (int, error)
+		env   []string
 		warns bool
 	}{
-		{"without Landlock", func() (int, error) { return 0, syscall.ENOSYS }, true},
-		{"isolated by Landlock", func() (int, error) { return 1, nil }, false},
+		{"without Landlock", func() (int, error) { return 0, syscall.ENOSYS }, nil, true},
+		{"isolated by Landlock", func() (int, error) { return 1, nil }, nil, false},
+		{"isolation off on a Landlock host", func() (int, error) { return 1, nil }, []string{"BYWARD_STDIO_ISOLATION=off"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withABI(t, tc.abi)
-			cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp",
-				"BYWARD_OBO_SCOPES="+graphUserRead), os.ReadFile)
+			cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp",
+				"BYWARD_OBO_SCOPES="+graphUserRead), tc.env...), os.ReadFile)
 			if err != nil {
 				t.Fatal(err)
 			}

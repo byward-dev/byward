@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -71,8 +72,12 @@ func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = up.shutdown(context.Background()) })
-			if out := logs.String(); !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, cause) || !strings.Contains(out, `"setting":"BYWARD_STDIO_ISOLATION"`) {
-				t.Errorf("startup log %s, want a WARN naming the cause and the setting", out)
+			var warned bool
+			for _, r := range logsink.Records[struct{ Level, Msg, Setting string }](t, logs.String()) {
+				warned = warned || r.Level == "WARN" && r.Setting == "BYWARD_STDIO_ISOLATION" && strings.Contains(r.Msg, cause)
+			}
+			if !warned {
+				t.Errorf("startup log %s, want a WARN naming the cause and the setting", logs.String())
 			}
 
 			ws, err := checkOffline(cfg)
@@ -119,14 +124,12 @@ func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = up.shutdown(context.Background()) })
 			logged := map[string]bool{}
-			for line := range strings.Lines(logs.String()) {
-				if strings.Contains(line, pass) {
-					logged[pass] = strings.Contains(line, `"level":"INFO"`)
-				}
-				for _, gap := range gaps {
-					if strings.Contains(line, gap) {
-						logged[gap] = strings.Contains(line, `"level":"WARN"`) && strings.Contains(line, `"setting":"BYWARD_STDIO_ISOLATION"`)
-					}
+			for _, r := range logsink.Records[struct{ Level, Msg, Setting string }](t, logs.String()) {
+				switch {
+				case r.Msg == pass:
+					logged[pass] = r.Level == "INFO"
+				case slices.Contains(gaps, r.Msg):
+					logged[r.Msg] = r.Level == "WARN" && r.Setting == "BYWARD_STDIO_ISOLATION"
 				}
 			}
 			if !logged[pass] {
