@@ -120,6 +120,8 @@ func deniedBySpelling(t *testing.T) (*env, *http.Response, map[string]any) {
 // reasons are written out: they are the documented values operators match on.
 func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 	known := map[string]any{"client_id": clientID, "client_trust": "verified"}
+	unverified := map[string]any{"client_id": clientID, "client_trust": "not-verified"} // the client demoted: the record names its trust as looked up
+	demote := func(_ *testing.T, e *env, _ *consentPage) { e.reg.demote(clientID) }
 	with := func(reason string, fields map[string]any) map[string]any {
 		m := map[string]any{"outcome": "failure", "reason": reason, "client_id": nil, "client_trust": nil, "origin": nil, "denylist_entry": nil}
 		for k, v := range fields {
@@ -129,16 +131,22 @@ func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 	}
 	cases := map[string]refusalCase{
 		// /authorize: the client and its redirect URI, answered with a page.
-		"A1 unknown client":       {run: authorizeRefused(url.Values{"client_id": {"no-such-client"}}), want: with("unknown_client", nil)},
-		"A2 client ID denied":     {run: deniedBySpelling, want: with("client_denied", nil)},
-		"A3 metadata refused":     {run: cimdRefusedAt("document refused", false), want: with("metadata_refused", nil)},
-		"A4 redirect not allowed": {run: authorizeRefused(url.Values{"redirect_uri": {"https://evil.example/cb"}}), want: with("redirect_uri", known)},
+		"A1 unknown client":                       {run: authorizeRefused(url.Values{"client_id": {"no-such-client"}}), want: with("unknown_client", nil)},
+		"A2 client ID denied by another spelling": {run: deniedBySpelling, want: with("client_denied", nil)},
+		"A3 metadata refused":                     {run: cimdRefusedAt("document refused", false), want: with("metadata_refused", nil)},
+		"A4 redirect not allowed":                 {run: authorizeRefused(url.Values{"redirect_uri": {"https://evil.example/cb"}}), want: with("redirect_uri", known)},
 		// /authorize: the request, redirected to the client with an OAuth error.
 		"A5 unsupported response type": {run: authorizeRefused(url.Values{"response_type": {"token"}}), want: with("unsupported_response_type", known)},
-		"A6 no PKCE":                   {run: authorizeRefused(url.Values{"code_challenge": nil}), want: with("pkce", known)},
-		"A6 plain PKCE":                {run: authorizeRefused(url.Values{"code_challenge_method": {"plain"}}), want: with("pkce", known)},
-		"A7 state too long":            {run: authorizeRefused(url.Values{"state": {strings.Repeat("s", maxState+1)}}), want: with("invalid_request", known)},
-		"A7 state not VSCHAR":          {run: authorizeRefused(url.Values{"state": {"bad\x01state"}}), want: with("invalid_request", known)},
+		"A5 unsupported response type, client not verified": {run: func(t *testing.T) (*env, *http.Response, map[string]any) {
+			e := newEnv(t)
+			e.reg.demote(clientID)
+			res := e.do(t, "GET", "/authorize?"+authorizeQuery(withState(url.Values{"response_type": {"token"}})).Encode(), nil, nil)
+			return e, res, nil
+		}, want: with("unsupported_response_type", unverified)},
+		"A6 no PKCE":          {run: authorizeRefused(url.Values{"code_challenge": nil}), want: with("pkce", known)},
+		"A6 plain PKCE":       {run: authorizeRefused(url.Values{"code_challenge_method": {"plain"}}), want: with("pkce", known)},
+		"A7 state too long":   {run: authorizeRefused(url.Values{"state": {strings.Repeat("s", maxState+1)}}), want: with("invalid_request", known)},
+		"A7 state not VSCHAR": {run: authorizeRefused(url.Values{"state": {"bad\x01state"}}), want: with("invalid_request", known)},
 		"A7 login too large": {run: func(t *testing.T) (*env, *http.Response, map[string]any) {
 			// As TestAuthorizeRefusesARequestItCannotKeepInTheLoginCookie: every field at its limit, in characters JSON escapes.
 			prefix := "https://app.example.org/"
@@ -176,7 +184,8 @@ func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 			_ = e.answer(t, *p, "deny", nil).Body.Close()
 			e.now = e.now.Add(2 * ConsentDelay)
 		}), want: with("answered", known)},
-		"C8 allow too soon": {run: answerRefused("allow", nil, nil), want: with("too_soon", known)},
+		"C8 allow too soon":                      {run: answerRefused("allow", nil, nil), want: with("too_soon", known)},
+		"C8 allow too soon, client not verified": {run: answerRefused("allow", nil, demote), want: with("too_soon", unverified)},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
