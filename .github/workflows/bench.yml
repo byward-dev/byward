@@ -1,0 +1,49 @@
+name: bench
+
+# Scheduled lane (ADR-0024 §10): the hot-path benchmarks of main against main a week earlier, both
+# built and run on the same runner, alternating, so the runner's hardware falls on both sides
+# (docs/maintainers/benchmarks.md). The benchstat table goes to the job summary and the outputs to
+# an artifact. It never gates: it fails only when the benchmarks cannot build or run. A pull
+# request that changes the script or this workflow compares its base with its head.
+on:
+  schedule:
+    - cron: "47 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/bench.sh
+      - .github/workflows/bench.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the old revision is a week back, or the pull request's base
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go go:golang.org/x/perf/cmd/benchstat
+      - name: Compare with a week earlier, or with the pull request's base
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          old=${BASE_SHA:-$(git rev-list -1 --before=7.days HEAD)}
+          mise run bench "${old:-HEAD}" HEAD
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results
+          path: build/bench/
+          retention-days: 90
+          if-no-files-found: warn
