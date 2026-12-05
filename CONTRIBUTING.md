@@ -5,6 +5,7 @@ decisions behind it are in [ADR-0023](docs/adr/0023-project-governance.md).
 
 - Found a vulnerability? Do not open an issue; follow [SECURITY.md](SECURITY.md).
 - Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+- How the project is run, who decides and the roles: [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Before you start
 
