@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -85,7 +86,9 @@ func cimdRefusedAt(refusal string, atConsent bool) refusalRun {
 		}
 		p := c.e.showConsent(t, q)
 		c.refuse()
-		return c.e, c.e.answer(t, p, "deny", nil), exact
+		res := c.e.answer(t, p, "deny", nil)
+		c.e.noSecretInAudit(t, p.flow, p.binding.Value)
+		return c.e, res, exact
 	}
 }
 
@@ -223,7 +226,12 @@ func (e *env) noSecretInAudit(t *testing.T, secrets ...string) {
 	t.Helper()
 	all := e.audit.String()
 	for _, v := range append([]string{secretState, challenge(), verifier}, secrets...) {
-		if v != "" && strings.Contains(all, v) {
+		// A record is JSON: a value with a control character is in it as JSON escapes it.
+		quoted, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v != "" && (strings.Contains(all, v) || strings.Contains(all, string(quoted[1:len(quoted)-1]))) {
 			t.Errorf("an audit record holds %q: %s", v, all)
 		}
 	}
