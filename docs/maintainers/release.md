@@ -66,7 +66,8 @@ Security fixes go into the latest minor only (SECURITY.md).
 
 7. **Verify what was published** with the commands in
    [docs/reference/packaging.md](../reference/packaging.md) (`cosign verify` for the image and
-   the checksums, `gh attestation verify` for the image and an archive).
+   the checksums, `gh attestation verify` for the image and an archive). Check the draft has the
+   provenance asset `byward_X.Y.Z.intoto.jsonl` and that the `--bundle` form passes with it.
 8. **Publish the draft release** with the notes from step 4. For a security release, publish the
    advisory at the same time (SECURITY.md).
 9. **Point the docs at the new release, right after the tag**, in the first pull request you

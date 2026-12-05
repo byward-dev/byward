@@ -42,9 +42,20 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
       - id: image
         run: echo "digest=$(sh scripts/image-digest.sh "ghcr.io/byward-dev/byward:${GITHUB_REF_NAME}")" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/checksums.txt
+      # The same provenance as a release asset (#814): Scorecard's Signed-Releases looks for *.intoto.jsonl.
+      # The bundle file holds one Sigstore bundle per line; gh attestation verify --bundle reads it.
+      # gh is the runner image's: mise 2026.7.5 fails to verify cli/cli's release attestations (gh 2.105.0).
+      - run: |
+          asset="dist/byward_${GITHUB_REF_NAME#v}.intoto.jsonl"
+          cp "$BUNDLE" "$asset"
+          gh release upload "$GITHUB_REF_NAME" "$asset" --repo "$GITHUB_REPOSITORY"
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ghcr.io/byward-dev/byward
