@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +43,16 @@ func executable(t *testing.T, name string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the test runs
+		t.Fatal(err)
+	}
+	return p
+}
+
+// clientsFile writes a static clients file with content into dir and returns its path.
+func clientsFile(t *testing.T, dir, content string) string {
+	t.Helper()
+	p := filepath.Join(dir, "clients.json")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -218,7 +229,34 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		}},
 		{"the static clients", "the static clients, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
-			c.StaticClientsFile = file(t, d, "clients.json")
+			c.StaticClientsFile = clientsFile(t, d, `{"clients":[]}`)
+			return d
+		}},
+		{"a static client's secret file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.StaticClientsFile = clientsFile(t, t.TempDir(), `{"clients":[{"client_id":"app","client_secret_file":"`+file(t, d, "secret")+`"}]}`)
+			return d
+		}},
+		{"a static client's secret file named relative to the clients file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			sub := filepath.Join(d, "secrets")
+			if err := os.Mkdir(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file(t, sub, "secret")
+			c.StaticClientsFile = clientsFile(t, d, `{"clients":[{"client_id":"app","client_secret_file":"secrets/secret"}]}`)
+			return sub
+		}},
+		{"the OTLP client key", "the OTLP client key, OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", func(t *testing.T, _ *config.Config, h *isolationHost) string {
+			d := t.TempDir()
+			key := file(t, d, "client.key")
+			host := h.lookup
+			h.lookup = func(k string) (string, bool) {
+				if v, ok := map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY": key}[k]; ok {
+					return v, true
+				}
+				return host(k)
+			}
 			return d
 		}},
 		{"a secret file", "a secret file, BYWARD_ENTRA_CLIENT_SECRET_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
@@ -414,5 +452,39 @@ func TestDoctorReportsEachFindingUnderTheStdioIsolationCheck(t *testing.T) {
 	r := isolationResults([]isolationFinding{f})
 	if len(r) != 1 || r[0] != doctor.CheckStdioIsolation.Result(doctor.Fail, "m", "BYWARD_STDIO_ISOLATION: f") {
 		t.Fatalf("result %+v", r)
+	}
+}
+
+// The plan reads the static clients file for the secret files it names: one it cannot read or decode
+// refuses the start, as it would without isolation, so no client's secret file is left out unnoticed.
+// Without authentication byward reads no static clients, nor does the plan; with CIMD or DCR an
+// absent file at the default path is no clients (#846).
+func TestTheStaticClientsFileThePlanCannotUseRefusesTheStartWhereBywardReadsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(t *testing.T, c *config.Config)
+		want string // "" for no refusal
+	}{
+		{"not JSON", func(t *testing.T, c *config.Config) { c.StaticClientsFile = clientsFile(t, t.TempDir(), "x") },
+			"BYWARD_STATIC_CLIENTS_FILE: static clients: not valid JSON at byte 1 (see docs/reference/static-clients.md)"},
+		{"absent", func(t *testing.T, c *config.Config) { c.StaticClientsFile = filepath.Join(t.TempDir(), "clients.json") },
+			"BYWARD_STATIC_CLIENTS_FILE: static clients: no such file or directory (see docs/reference/static-clients.md)"},
+		{"not JSON, without authentication", func(t *testing.T, c *config.Config) {
+			c.StaticClientsFile, c.NoAuth = clientsFile(t, t.TempDir(), "x"), true
+		}, ""},
+		{"absent at the default path with CIMD", func(t *testing.T, c *config.Config) {
+			c.StaticClientsFile, c.CIMD = filepath.Join(t.TempDir(), "clients.json"), true
+		}, ""},
+	} {
+		for _, mode := range []string{"auto", "on"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				cfg := isolationCfg(t, mode)
+				tc.set(t, cfg)
+				_, _, err := planIsolation(cfg, testHost(t, 9))
+				if got := fmt.Sprint(err); tc.want == "" && err != nil || tc.want != "" && got != tc.want {
+					t.Fatalf("%v, want %q", err, tc.want)
+				}
+			})
+		}
 	}
 }

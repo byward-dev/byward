@@ -14,6 +14,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/testutil/commanddir"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
@@ -206,6 +207,56 @@ func TestAnUpstreamEnvSettingHomeIsRefusedByCheckAndDoctorAsAtStartupWhereIsolat
 			for surface, err := range map[string]error{"check --offline": checkErr, "doctor": doctorErr, "startup": startErr} {
 				if got := err != nil && err.Error() == refusal; got != tc.refused || !tc.refused && err != nil {
 					t.Errorf("%s: %v, want refused %v", surface, err, tc.refused)
+				}
+			}
+		})
+	}
+}
+
+// An extra path holding a secret file that no path setting names, a static client's or the trace
+// exporter's client key, is refused by check --offline and doctor as at startup (#846).
+func TestAnExtraPathHoldingASecretNoSettingNamesIsRefusedByCheckAndDoctorAsAtStartup(t *testing.T) {
+	withABI(t, func() (int, error) { return 5, nil })
+	for _, tc := range []struct {
+		name, what string
+		set        func(t *testing.T, dir string) []string // the environment to add
+	}{
+		{"a static client's secret file", "(static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE)", func(t *testing.T, dir string) []string {
+			secret := filepath.Join(dir, "secret")
+			if err := os.WriteFile(secret, []byte(strings.Repeat("s", 32)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			clients := clientsFile(t, t.TempDir(), `{"clients":[{"client_id":"app","token_endpoint_auth_method":"client_secret_basic",`+
+				`"redirect_uris":["http://127.0.0.1/callback"],"client_secret_file":"`+secret+`"}]}`)
+			return []string{"BYWARD_STATIC_CLIENTS_FILE=" + clients}
+		}},
+		{"the OTLP client key", "(the OTLP client key, OTEL_EXPORTER_OTLP_CLIENT_KEY)", func(t *testing.T, dir string) []string {
+			key := filepath.Join(dir, "client.key")
+			if err := os.WriteFile(key, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("OTEL_TRACES_EXPORTER", "otlp")
+			t.Setenv("OTEL_EXPORTER_OTLP_CLIENT_KEY", key)
+			return nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := commanddir.Dir(t) // outside TMPDIR, which is an own path of its own
+			env, _ := stdioEnv(t, stdioAuthEnv(t))
+			env = append(append(env, tc.set(t, dir)...), "BYWARD_STDIO_ISOLATION_PATHS="+dir)
+			cfg, _, err := config.Load(nil, env, os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, checkErr := checkOffline(cfg)
+			_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
+			up, startErr := newUpstream(cfg, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+			if startErr == nil {
+				t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+			}
+			for surface, err := range map[string]error{"check --offline": checkErr, "doctor": doctorErr, "startup": startErr} {
+				if err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+dir+" overlaps ") || !strings.Contains(err.Error(), tc.what) {
+					t.Errorf("%s: %v, want the overlap refused naming %s", surface, err, tc.what)
 				}
 			}
 		})

@@ -111,12 +111,12 @@ func LoadStatic(path string, readFile func(string) ([]byte, error), jti JTICache
 	if jti == nil {
 		return nil, errors.New("static clients: a jti cache is required")
 	}
-	data, err := readFile(path)
+	f, ok, err := readStatic(path, readFile, o)
 	switch {
-	case o.allowNoFile && errors.Is(err, fs.ErrNotExist):
-		return &StaticRegistry{}, nil
 	case err != nil:
-		return nil, fmt.Errorf("static clients: %w", logging.FileError(err))
+		return nil, err
+	case !ok:
+		return &StaticRegistry{}, nil
 	}
 	readSecret := func(p string) ([]byte, error) {
 		if err := o.checkSecret(p); err != nil {
@@ -124,27 +124,75 @@ func LoadStatic(path string, readFile func(string) ([]byte, error), jti JTICache
 		}
 		return readFile(p)
 	}
-	return parseStatic(data, filepath.Dir(path), readFile, readSecret, jti, o.allowNone)
+	return parseStatic(f, filepath.Dir(path), readFile, readSecret, jti, o.allowNone)
 }
 
-func parseStatic(data []byte, dir string, readFile, readSecret func(string) ([]byte, error), jti JTICache, allowNone bool) (*StaticRegistry, error) {
+// StaticSecretFile is a client_secret_file the static clients file names, resolved against its
+// directory, and the client that names it.
+type StaticSecretFile struct{ Client, Path string }
+
+// StaticSecretFiles lists each client_secret_file the static clients file at path names, in file
+// order, without reading it: stdio isolation keeps them from upstream processes (ADR-0003 decision 5).
+// It fails as LoadStatic does on a file it cannot read or decode, and lists the secret file of an
+// entry LoadStatic would refuse too, so a refused entry hides none. A client is named by its ID, or by
+// its index when the ID is not a valid one.
+func StaticSecretFiles(path string, readFile func(string) ([]byte, error), opts ...LoadOption) ([]StaticSecretFile, error) {
+	var o loadOptions
+	for _, f := range opts {
+		f(&o)
+	}
+	f, ok, err := readStatic(path, readFile, o)
+	if !ok {
+		return nil, err
+	}
+	var out []StaticSecretFile
+	for i, e := range f.Clients {
+		if e.SecretFile != "" {
+			out = append(out, StaticSecretFile{Client: entryName(e, i), Path: resolve(filepath.Dir(path), e.SecretFile)})
+		}
+	}
+	return out, nil
+}
+
+// readStatic reads and decodes the static clients file at path. ok is false with no error for a
+// missing file that o allows, and false with the error for one that cannot be read or decoded.
+func readStatic(path string, readFile func(string) ([]byte, error), o loadOptions) (f staticFile, ok bool, err error) {
+	data, err := readFile(path)
+	switch {
+	case o.allowNoFile && errors.Is(err, fs.ErrNotExist):
+		return f, false, nil
+	case err != nil:
+		return f, false, fmt.Errorf("static clients: %w", logging.FileError(err))
+	}
 	if len(data) > MaxStaticFileBytes {
-		return nil, fmt.Errorf("static clients: file larger than %d bytes", MaxStaticFileBytes)
+		return f, false, fmt.Errorf("static clients: file larger than %d bytes", MaxStaticFileBytes)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	var f staticFile
 	if err := dec.Decode(&f); err != nil {
 		// encoding/json's unknown-field error is untyped and quotes the name from the input; its
 		// offset is the end of the object, so neither is reported.
 		if strings.HasPrefix(err.Error(), "json: unknown field ") {
-			return nil, errors.New("static clients: unknown field (field names must match the documented format)")
+			return f, false, errors.New("static clients: unknown field (field names must match the documented format)")
 		}
-		return nil, fmt.Errorf("static clients: %w", idp.JSONError(err))
+		return f, false, fmt.Errorf("static clients: %w", idp.JSONError(err))
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("static clients: unexpected data after the JSON object")
+		return f, false, errors.New("static clients: unexpected data after the JSON object")
 	}
+	return f, true, nil
+}
+
+// entryName names the i-th entry in errors and labels: its client ID, or clients[i] when that is not
+// a valid one.
+func entryName(e staticEntry, i int) string {
+	if !validClientID(e.ClientID) {
+		return fmt.Sprintf("clients[%d]", i)
+	}
+	return e.ClientID
+}
+
+func parseStatic(f staticFile, dir string, readFile, readSecret func(string) ([]byte, error), jti JTICache, allowNone bool) (*StaticRegistry, error) {
 	if len(f.Clients) == 0 && !allowNone {
 		return nil, errors.New("static clients: no clients")
 	}
@@ -155,11 +203,7 @@ func parseStatic(data []byte, dir string, readFile, readSecret func(string) ([]b
 	for i, e := range f.Clients {
 		c, err := buildClient(e, dir, readFile, readSecret, jti)
 		if err != nil {
-			name := e.ClientID
-			if name == "" || !validClientID(name) {
-				name = fmt.Sprintf("clients[%d]", i)
-			}
-			return nil, fmt.Errorf("static clients: %s: %w", name, err)
+			return nil, fmt.Errorf("static clients: %s: %w", entryName(e, i), err)
 		}
 		if _, dup := reg.clients[c.id]; dup {
 			return nil, fmt.Errorf("static clients: %s: client_id: duplicate", c.id)

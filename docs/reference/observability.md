@@ -184,6 +184,11 @@ default; the OpenTelemetry SDK would otherwise send to `localhost:4318`. When on
 standard variables, e.g. `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT=https://collector:4318`,
 `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`.
 
+- A client key for the collector (`OTEL_EXPORTER_OTLP_CLIENT_KEY` or `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`) is a
+  secret file: with tracing on, the proxy refuses to start when its group or others can read it, unless it is on a
+  read-only mount, and a stdio upstream process may not reach it
+  ([secret files](../how-to/harden-a-deployment.md#sealing-keys-and-secret-files)).
+
 - OpenTelemetry's own errors, such as a failed export, are logged at warn level as `tracing error`, not printed to
   stderr. Through an [environment proxy](../how-to/harden-a-deployment.md#protect-the-upstream-hop) whose setting Go misread, the error is a
   fixed cause that never quotes the address Go dialled. An `OTEL_*` setting the exporter rejects is logged the same

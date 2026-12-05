@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/secretfile"
 	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/tracing"
 )
 
 // authParts is what authenticated mode builds from configuration alone, with no network access and
@@ -141,18 +142,10 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	checkSecret := secretCheck(cfg)
 	loose := looseSecretFiles(cfg) // with the static clients' error below, reported at once
 	p.jti = registration.NewStoreJTICache(nil)
-	opts := []registration.LoadOption{registration.WithSecretCheck(checkSecret)}
-	if cfg.CIMD || cfg.DCR { // apps can register themselves, so no static client is needed
-		opts = append(opts, registration.AllowNoClients())
-		// A file the operator named must exist, so a typo fails here. At the default path only nothing
-		// at all counts as absent: a dangling symlink (a broken mount) still fails.
-		if _, err := os.Lstat(cfg.StaticClientsFile); !cfg.StaticClientsFileNamed && errors.Is(err, fs.ErrNotExist) {
-			opts = append(opts, registration.AllowMissingFile())
-		}
-	}
+	opts := append([]registration.LoadOption{registration.WithSecretCheck(checkSecret)}, staticClientsOptions(cfg)...)
 	p.static, err = registration.LoadStatic(cfg.StaticClientsFile, os.ReadFile, p.jti, opts...)
 	if err != nil {
-		loose = append(loose, fmt.Errorf("%s: %w (see docs/reference/static-clients.md)", cfg.Values.NameAsGiven("static-clients-file"), err))
+		loose = append(loose, staticClientsError(cfg, err))
 	}
 	if err := errors.Join(loose...); err != nil {
 		return nil, err
@@ -212,6 +205,26 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	return p, nil
 }
 
+// staticClientsOptions are the options the static clients file is read with, for the clients and for
+// stdio isolation's own paths alike.
+func staticClientsOptions(cfg *config.Config) []registration.LoadOption {
+	if !cfg.CIMD && !cfg.DCR {
+		return nil
+	}
+	opts := []registration.LoadOption{registration.AllowNoClients()} // apps can register themselves, so no static client is needed
+	// A file the operator named must exist, so a typo fails here. At the default path only nothing
+	// at all counts as absent: a dangling symlink (a broken mount) still fails.
+	if _, err := os.Lstat(cfg.StaticClientsFile); !cfg.StaticClientsFileNamed && errors.Is(err, fs.ErrNotExist) {
+		opts = append(opts, registration.AllowMissingFile())
+	}
+	return opts
+}
+
+// staticClientsError is err, from reading the static clients file, named by its setting.
+func staticClientsError(cfg *config.Config, err error) error {
+	return fmt.Errorf("%s: %w (see docs/reference/static-clients.md)", cfg.Values.NameAsGiven("static-clients-file"), err)
+}
+
 // secretCheck is the permission check for secret files (ADR-0018 §11); --dev turns it off.
 func secretCheck(cfg *config.Config) func(string) error {
 	if cfg.Dev {
@@ -220,9 +233,9 @@ func secretCheck(cfg *config.Config) func(string) error {
 	return secretfile.Check
 }
 
-// looseSecretFiles is one error per secret file that secretCheck refuses (the TLS key's included),
-// named by its setting, and for the federated token file (read at each request, not at start) one
-// if it is missing.
+// looseSecretFiles is one error per secret file that secretCheck refuses (the TLS key's and the trace
+// exporter's client key included), named by its setting or variable, and for the federated token file
+// (read at each request, not at start) one if it is missing.
 func looseSecretFiles(cfg *config.Config) []error {
 	check := secretCheck(cfg)
 	var loose []error
@@ -234,6 +247,13 @@ func looseSecretFiles(cfg *config.Config) []error {
 	if f := cfg.TLSKeyFile; f != "" {
 		if err := check(f); err != nil {
 			loose = append(loose, fmt.Errorf("%s: %w", cfg.Values.NameAsGiven("tls-key-file"), logging.FileError(err)))
+		}
+	}
+	// The trace exporter's client key, named by an OTEL_ variable, not a setting; autoexport reads it
+	// from the process environment.
+	for _, k := range tracing.ClientKeyFiles(os.LookupEnv) {
+		if err := check(k.Path); err != nil {
+			loose = append(loose, fmt.Errorf("%s: %w", k.Variable, logging.FileError(err)))
 		}
 	}
 	// A federated token is a credential too, though it is read at each request, not at start.

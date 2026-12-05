@@ -97,6 +97,36 @@ func NewExporter(ctx context.Context, getenv func(string) string, log *slog.Logg
 	return exp, nil
 }
 
+// FileVariables are the variables the OTLP trace exporters read a file from when tracing is on:
+// otlptracehttp's and otlptracegrpc's internal/otlpconfig/envconfig.go, v1.47.0. autoexport reads them
+// from the process environment. A test requires byward to decide for each whether it is a secret.
+func FileVariables() []string {
+	return []string{
+		"OTEL_EXPORTER_OTLP_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE",
+		"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE",
+		"OTEL_EXPORTER_OTLP_CLIENT_KEY", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY",
+	}
+}
+
+// KeyFile is a client private key file the trace exporter reads, and the variable that names it.
+type KeyFile struct{ Variable, Path string }
+
+// ClientKeyFiles are the client private key files the trace exporter reads, as lookup gives the
+// environment: none when tracing is off (NewExporter's condition). Stdio isolation keeps them from
+// upstream processes, and startup refuses one others can read (ADR-0018 §11).
+func ClientKeyFiles(lookup func(string) (string, bool)) []KeyFile {
+	if v, _ := lookup("OTEL_TRACES_EXPORTER"); v == "" {
+		return nil
+	}
+	var out []KeyFile
+	for _, name := range []string{"OTEL_EXPORTER_OTLP_CLIENT_KEY", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY"} {
+		if p, _ := lookup(name); p != "" {
+			out = append(out, KeyFile{Variable: name, Path: p})
+		}
+	}
+	return out
+}
+
 // errorHandler logs OpenTelemetry's errors in place of its default, which prints them to stderr as
 // they are. Through an environment proxy Go misread, an export error quotes the address Go dialled
 // from the setting's credentials, so every error then says only envproxy.Cause.

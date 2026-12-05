@@ -15,6 +15,8 @@ import (
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/fspath"
 	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/tracing"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
@@ -112,7 +114,10 @@ func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []iso
 			message: "stdio upstream processes run without isolation, because Landlock is unavailable: " + cause,
 			fix:     "run byward on a Linux kernel with Landlock (5.13 or later, with landlock in its LSM list), or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)"}}, nil
 	}
-	own := ownPaths(cfg, h)
+	own, err := ownPaths(cfg, h)
+	if err != nil {
+		return nil, nil, err
+	}
 	iso := &stdio.Isolation{}
 	var findings []isolationFinding
 	for _, p := range cfg.StdioIsolationPaths {
@@ -246,7 +251,7 @@ func resolvedDefaults(h isolationHost) []isolation.Rule {
 const tempDirWhat = "byward's temporary directory, TMPDIR"
 
 // ownPaths are byward's own paths that no upstream process may reach (decision 5), resolved.
-func ownPaths(cfg *config.Config, h isolationHost) []ownPath {
+func ownPaths(cfg *config.Config, h isolationHost) ([]ownPath, error) {
 	named := []ownPath{
 		{"the sealing keys, " + cfg.Values.NameAsGiven("keys-dir"), cfg.KeysDir},
 		{"the identity assertion keys, " + cfg.Values.NameAsGiven("assertion-keys-dir"), cfg.AssertionKeysDir},
@@ -264,13 +269,25 @@ func ownPaths(cfg *config.Config, h isolationHost) []ownPath {
 	for _, f := range secrets {
 		named = append(named, ownPath{"a secret file, " + f.From, f.Path})
 	}
+	for _, k := range tracing.ClientKeyFiles(h.lookup) {
+		named = append(named, ownPath{"the OTLP client key, " + k.Variable, k.Path})
+	}
+	if !cfg.NoAuth && cfg.StaticClientsFile != "" { // without authentication byward reads no static clients
+		files, err := registration.StaticSecretFiles(cfg.StaticClientsFile, os.ReadFile, staticClientsOptions(cfg)...)
+		if err != nil { // the start fails on it anyway: no client's secret is left out unnoticed
+			return nil, staticClientsError(cfg, err)
+		}
+		for _, f := range files {
+			named = append(named, ownPath{"static client " + f.Client + "'s client_secret_file, " + cfg.Values.NameAsGiven("static-clients-file"), f.Path})
+		}
+	}
 	var out []ownPath
 	for _, o := range named {
 		if o.path != "" {
 			out = append(out, ownPath{o.what, resolveMissing(h, o.path)})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // resolveMissing is p made absolute with its symbolic links resolved; a path that does not exist yet (a store not created)

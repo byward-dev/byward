@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -266,5 +267,84 @@ func TestAStaticClientsUnreadableFileIsNamedWithoutItsPath(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// StaticSecretFiles lists every client_secret_file the clients file names, resolved against its
+// directory, without reading one, and fails as LoadStatic does on a clients file it cannot use (#846).
+func TestStaticSecretFilesListsEachClientsSecretFileWithoutReadingIt(t *testing.T) {
+	const path = "/etc/mcp/clients.json"
+	entry := func(id, method, secret string) string {
+		return `{"client_id":"` + id + `","token_endpoint_auth_method":"` + method + `","redirect_uris":["https://a.example/cb"],"client_secret_file":"` + secret + `"}`
+	}
+	for _, tc := range []struct {
+		name    string
+		file    string // "" for no clients file
+		opts    []LoadOption
+		want    []StaticSecretFile
+		wantErr string
+	}{
+		{"an absolute and a relative secret file", `{"clients":[` + entry("a", "client_secret_basic", "/run/secrets/a") + `,` + entry("b", "client_secret_post", "secrets/b") + `]}`, nil,
+			[]StaticSecretFile{{"a", "/run/secrets/a"}, {"b", "/etc/mcp/secrets/b"}}, ""},
+		{"a client without a secret file", `{"clients":[{"client_id":"c","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"]}]}`, nil, nil, ""},
+		{"an entry LoadStatic refuses still lists its file", `{"clients":[` + entry("c", "none", "/run/secrets/c") + `]}`, nil, []StaticSecretFile{{"c", "/run/secrets/c"}}, ""},
+		{"a client ID that is not valid is named by its index", `{"clients":[` + entry("a", "client_secret_basic", "/s/a") + `,` + entry("has space", "client_secret_basic", "/s/b") + `]}`, nil,
+			[]StaticSecretFile{{"a", "/s/a"}, {"clients[1]", "/s/b"}}, ""},
+		{"an absent file it may be", "", []LoadOption{AllowMissingFile()}, nil, ""},
+		{"an absent file", "", nil, nil, "static clients: file does not exist"},
+		{"a file that is not JSON", "x", nil, nil, "static clients: not valid JSON at byte 1"},
+		{"an unknown field", `{"clients":[],"extra":1}`, nil, nil, "static clients: unknown field (field names must match the documented format)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var read []string
+			fs := files{}
+			if tc.file != "" {
+				fs[path] = tc.file
+			}
+			got, err := StaticSecretFiles(path, func(p string) ([]byte, error) { read = append(read, p); return fs.read(p) }, tc.opts...)
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("StaticSecretFiles = %v, %v, want %v", got, err, tc.want)
+			}
+			if fmt.Sprint(read) != fmt.Sprint([]string{path}) {
+				t.Errorf("read %v, want only the clients file", read)
+			}
+		})
+	}
+}
+
+// Every file a static client entry names is listed by StaticSecretFiles, which stdio isolation keeps
+// from upstream processes, or is exempt with its reason: a new *_file field fails here until decided
+// (#846).
+func TestEveryFileAStaticClientNamesIsListedUnlessExempt(t *testing.T) {
+	exempt := map[string]string{"jwks_file": "the client's public keys"}
+	walked := map[string]bool{}
+	ty := reflect.TypeFor[staticEntry]()
+	for i := range ty.NumField() {
+		tag, _, _ := strings.Cut(ty.Field(i).Tag.Get("json"), ",")
+		if !strings.HasSuffix(tag, "_file") {
+			continue
+		}
+		walked[tag] = true
+		if _, ok := exempt[tag]; ok {
+			continue
+		}
+		t.Run(tag, func(t *testing.T) {
+			const path = "/etc/mcp/clients.json"
+			got, err := StaticSecretFiles(path, files{path: `{"clients":[{"client_id":"app","` + tag + `":"/run/secrets/f"}]}`}.read)
+			if err != nil || fmt.Sprint(got) != fmt.Sprint([]StaticSecretFile{{"app", "/run/secrets/f"}}) {
+				t.Fatalf("a client's %s gives %v, %v: list it in StaticSecretFiles, or exempt it here with the reason", tag, got, err)
+			}
+		})
+	}
+	for tag := range exempt {
+		if !walked[tag] {
+			t.Errorf("the exemption for %s names no file field", tag)
+		}
 	}
 }
