@@ -167,20 +167,25 @@ func TestEveryOTLPFileIsCheckedAsASecretFileUnlessExempt(t *testing.T) {
 	})
 }
 
-// With tracing off the exporter reads no key, so a loose one is neither refused nor an own path.
-func TestAnOTLPKeyIsIgnoredWithTracingOff(t *testing.T) {
-	p := otlpFile(t, "OTEL_EXPORTER_OTLP_CLIENT_KEY")
-	t.Setenv("OTEL_TRACES_EXPORTER", "")
-	if errs := looseSecretFiles(loadConfig(t, "https://mcp.example.com/mcp")); len(errs) != 0 {
-		t.Errorf("looseSecretFiles = %v, want none", errs)
-	}
-	h := testHost(t, 9)
-	h.lookup = os.LookupEnv
-	own, err := ownPaths(isolationCfg(t, "auto"), h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(own, func(o ownPath) bool { return o.path == resolved(t, p) }) {
-		t.Errorf("own paths %v include the key of an exporter that is off", own)
+// Only the OTLP exporter reads a client key: with tracing off, or another exporter, a loose key is
+// neither refused nor an own path.
+func TestAnOTLPKeyIsIgnoredUnlessTheExporterIsOTLP(t *testing.T) {
+	for _, exporter := range []string{"", "none", "console"} {
+		t.Run("OTEL_TRACES_EXPORTER="+exporter, func(t *testing.T) {
+			p := otlpFile(t, "OTEL_EXPORTER_OTLP_CLIENT_KEY")
+			t.Setenv("OTEL_TRACES_EXPORTER", exporter)
+			if errs := looseSecretFiles(loadConfig(t, "https://mcp.example.com/mcp")); len(errs) != 0 {
+				t.Errorf("looseSecretFiles = %v, want none", errs)
+			}
+			h := testHost(t, 9)
+			h.lookup = os.LookupEnv
+			own, err := ownPaths(isolationCfg(t, "auto"), h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(own, func(o ownPath) bool { return o.path == resolved(t, p) }) {
+				t.Errorf("own paths %v include the key of an exporter that reads none", own)
+			}
+		})
 	}
 }

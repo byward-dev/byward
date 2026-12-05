@@ -131,8 +131,8 @@ list. Status on `main`:
   `--insecure-no-auth`.
 - Secrets are read only from files (`*_FILE`, `--*-file`). An inline secret refuses to start
   unless `--dev` is set, and so does a secret file (a setting's `*_FILE`, the TLS key, a sealing
-  or assertion key, a static client's `client_secret_file`, or, with tracing on, the trace
-  exporter's client key) with any permission for its group or others, unless it is on a read-only
+  or assertion key, a static client's `client_secret_file`, or, with `OTEL_TRACES_EXPORTER=otlp`,
+  the trace exporter's client key) with any permission for its group or others, unless it is on a read-only
   mount.
   A secret given inline, not empty, beside its file refuses to start even with `--dev`, naming both settings,
   never the value (#590).

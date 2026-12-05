@@ -185,8 +185,8 @@ standard variables, e.g. `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOI
 `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`.
 
 - A client key for the collector (`OTEL_EXPORTER_OTLP_CLIENT_KEY` or `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`) is a
-  secret file: with tracing on, the proxy refuses to start when its group or others can read it, unless it is on a
-  read-only mount, and a stdio upstream process may not reach it
+  secret file: with `OTEL_TRACES_EXPORTER=otlp`, the proxy refuses to start when it is missing or its group or others
+  can read it, unless it is on a read-only mount, and a stdio upstream process may not reach it
   ([secret files](../how-to/harden-a-deployment.md#sealing-keys-and-secret-files)).
 
 - OpenTelemetry's own errors, such as a failed export, are logged at warn level as `tracing error`, not printed to

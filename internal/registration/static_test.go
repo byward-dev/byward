@@ -290,7 +290,7 @@ func TestStaticSecretFilesListsEachClientsSecretFileWithoutReadingIt(t *testing.
 		{"an entry LoadStatic refuses still lists its file", `{"clients":[` + entry("c", "none", "/run/secrets/c") + `]}`, nil, []StaticSecretFile{{"c", "/run/secrets/c"}}, ""},
 		{"a client ID that is not valid is named by its index", `{"clients":[` + entry("a", "client_secret_basic", "/s/a") + `,` + entry("has space", "client_secret_basic", "/s/b") + `]}`, nil,
 			[]StaticSecretFile{{"a", "/s/a"}, {"clients[1]", "/s/b"}}, ""},
-		{"an absent file it may be", "", []LoadOption{AllowMissingFile()}, nil, ""},
+		{"an absent file, allowed to be missing", "", []LoadOption{AllowMissingFile()}, nil, ""},
 		{"an absent file", "", nil, nil, "static clients: file does not exist"},
 		{"a file that is not JSON", "x", nil, nil, "static clients: not valid JSON at byte 1"},
 		{"an unknown field", `{"clients":[],"extra":1}`, nil, nil, "static clients: unknown field (field names must match the documented format)"},

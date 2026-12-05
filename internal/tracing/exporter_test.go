@@ -24,6 +24,7 @@ func TestNewExporterRefusesWhatStartupRefuses(t *testing.T) {
 	if err := os.WriteFile(ca, testcert.Root(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	clientCert, clientKey := testcert.Issue(t, testcert.Options{Hosts: []string{"byward.example.com"}, Leaf: testcert.Valid(time.Now(), 90)}).Write(t, t.TempDir())
 	for _, tc := range []struct {
 		name    string
 		env     map[string]string
@@ -43,6 +44,13 @@ func TestNewExporterRefusesWhatStartupRefuses(t *testing.T) {
 			"OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE": ca}, "insecure HTTP endpoint cannot use TLS client configuration"},
 		{"the traces protocol wins over the general one", map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_PROTOCOL": "udp",
 			"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "grpc"}, ""},
+		// Each client key variable is read: the pair it completes refuses an http:// endpoint (#846).
+		{"an http:// endpoint with a client certificate and key", map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE": clientCert, "OTEL_EXPORTER_OTLP_CLIENT_KEY": clientKey},
+			"insecure HTTP endpoint cannot use TLS client configuration"},
+		{"an http:// traces endpoint with a traces client certificate and key", map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE": clientCert,
+			"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY": clientKey}, "insecure HTTP endpoint cannot use TLS client configuration"},
 		{"none", map[string]string{"OTEL_TRACES_EXPORTER": "none"}, ""},
 		{"console", map[string]string{"OTEL_TRACES_EXPORTER": "console"}, ""},
 	} {

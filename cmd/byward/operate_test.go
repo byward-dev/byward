@@ -46,6 +46,13 @@ func TestMain(m *testing.M) {
 	if os.Getenv(asMain) == "1" { // the test binary run as byward itself (stop_test.go)
 		main()
 	}
+	// A developer's OTEL_* settings, as internal/server's TestMain clears them: startup checks the trace
+	// exporter's client key (#846), and a test that needs one sets its own.
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "OTEL_") {
+			_ = os.Unsetenv(k)
+		}
+	}
 	doctorOptions = server.DoctorOptions{IdP: &http.Client{Transport: refusing{}}, Proxy: &http.Client{Transport: refusing{}},
 		Resolve: func(context.Context, string) ([]netip.Addr, error) {
 			return nil, errors.New("the tests resolve no names")

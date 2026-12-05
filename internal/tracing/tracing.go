@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/contrib/exporters/autoexport"
@@ -112,16 +113,18 @@ func FileVariables() []string {
 type KeyFile struct{ Variable, Path string }
 
 // ClientKeyFiles are the client private key files the trace exporter reads, as lookup gives the
-// environment: none when tracing is off (NewExporter's condition). Stdio isolation keeps them from
-// upstream processes, and startup refuses one others can read (ADR-0018 §11).
+// environment: none unless OTEL_TRACES_EXPORTER is otlp, the only exporter autoexport (v0.72.0) builds
+// that reads one; "none" and "console" read none. A path is trimmed and a blank one is unset, as the
+// exporter reads it (otlpconfig's envconfig.go, v1.47.0). Stdio isolation keeps them from upstream
+// processes, and startup refuses one others can read (ADR-0018 §11).
 func ClientKeyFiles(lookup func(string) (string, bool)) []KeyFile {
-	if v, _ := lookup("OTEL_TRACES_EXPORTER"); v == "" {
+	if v, _ := lookup("OTEL_TRACES_EXPORTER"); v != "otlp" {
 		return nil
 	}
 	var out []KeyFile
 	for _, name := range []string{"OTEL_EXPORTER_OTLP_CLIENT_KEY", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY"} {
-		if p, _ := lookup(name); p != "" {
-			out = append(out, KeyFile{Variable: name, Path: p})
+		if p, _ := lookup(name); strings.TrimSpace(p) != "" {
+			out = append(out, KeyFile{Variable: name, Path: strings.TrimSpace(p)})
 		}
 	}
 	return out

@@ -101,8 +101,9 @@ Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) ยง1โ
       - static client secrets through `client_secret_file` in the
         [static clients file](../reference/static-clients.md);
       - static client secrets must be at least 32 bytes;
-      - with tracing on, the trace exporter's client key (`OTEL_EXPORTER_OTLP_CLIENT_KEY` or
-        `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`), if the collector requires a client certificate.
+      - with `OTEL_TRACES_EXPORTER=otlp`, the trace exporter's client key
+        (`OTEL_EXPORTER_OTLP_CLIENT_KEY` or `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`), if the
+        collector requires a client certificate.
 
       An inline secret refuses to start unless `--dev` is set. So does a secret file with any
       permission for its group or others (make it mode `0600` or `0400`, owned by the proxy's

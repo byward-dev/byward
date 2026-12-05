@@ -304,6 +304,13 @@ func TestMain(m *testing.M) {
 		for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
 			_ = os.Unsetenv(k)
 		}
+		// A developer's OTEL_* settings too: startup checks the trace exporter's client key (#846), and
+		// a test that needs one sets its own.
+		for _, kv := range os.Environ() {
+			if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "OTEL_") {
+				_ = os.Unsetenv(k)
+			}
+		}
 	}
 	dial := dialSelfProbe
 	dialSelfProbe = func(ctx context.Context, network, addr string) (net.Conn, error) {

@@ -221,17 +221,17 @@ func TestAnExtraPathHoldingASecretNoSettingNamesIsRefusedByCheckAndDoctorAsAtSta
 		name, what string
 		set        func(t *testing.T, dir string) []string // the environment to add
 	}{
-		{"a static client's secret file", "(static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE)", func(t *testing.T, dir string) []string {
-			secret := filepath.Join(dir, "secret")
+		{"a static client's secret file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, dir string) []string {
+			secret := filepath.Join(dir, "pasted-S3CRET") // named a pasted secret, which no surface may show
 			if err := os.WriteFile(secret, []byte(strings.Repeat("s", 32)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			clients := clientsFile(t, t.TempDir(), `{"clients":[{"client_id":"app","token_endpoint_auth_method":"client_secret_basic",`+
-				`"redirect_uris":["http://127.0.0.1/callback"],"client_secret_file":"`+secret+`"}]}`)
+			clients := fileOf(t, `{"clients":[{"client_id":"app","token_endpoint_auth_method":"client_secret_basic",`+
+				`"redirect_uris":["http://127.0.0.1/callback"],"client_secret_file":"`+secret+`"}]}`, 0o600)
 			return []string{"BYWARD_STATIC_CLIENTS_FILE=" + clients}
 		}},
-		{"the OTLP client key", "(the OTLP client key, OTEL_EXPORTER_OTLP_CLIENT_KEY)", func(t *testing.T, dir string) []string {
-			key := filepath.Join(dir, "client.key")
+		{"the OTLP client key", "the OTLP client key, OTEL_EXPORTER_OTLP_CLIENT_KEY", func(t *testing.T, dir string) []string {
+			key := filepath.Join(dir, "pasted-S3CRET")
 			if err := os.WriteFile(key, []byte("x"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -255,8 +255,8 @@ func TestAnExtraPathHoldingASecretNoSettingNamesIsRefusedByCheckAndDoctorAsAtSta
 				t.Cleanup(func() { _ = up.shutdown(context.Background()) })
 			}
 			for surface, err := range map[string]error{"check --offline": checkErr, "doctor": doctorErr, "startup": startErr} {
-				if err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+dir+" overlaps ") || !strings.Contains(err.Error(), tc.what) {
-					t.Errorf("%s: %v, want the overlap refused naming %s", surface, err, tc.what)
+				if err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+dir+" overlaps "+tc.what+", which") || strings.Contains(err.Error(), "S3CRET") {
+					t.Errorf("%s: %v, want the overlap refused naming %s without its path", surface, err, tc.what)
 				}
 			}
 		})
