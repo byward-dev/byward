@@ -49,6 +49,36 @@ var tokenPattern, tokenClass = func() (*regexp.Regexp, map[string]string) {
 	return regexp.MustCompile(prefixAt + `(` + strings.Join(prefixes, "|") + `)[A-Za-z0-9][A-Za-z0-9_-]{9}`), class
 }()
 
+// bywardTokens are byward's own bearer secrets, each with the class secretKind names (#828): the
+// prefixes internal/token gives them (AccessPrefix, CodePrefix, RefreshPrefix), which this package
+// cannot import, so a test pins them equal. Each is matched by its prefix and its body's shape
+// (bywardBody), so the names byward gives its cookies (byw_login_, byw_consent_, byw_hint_) are not.
+// The MCP session ID (byw_ms_, internal/mcpsession) is no bearer secret: it opens only for a request
+// that already carries the access token of the user it was sealed for, so it is not listed.
+var bywardTokens = []struct{ prefix, class string }{
+	{"byw_at_", "a byward access token"},
+	{"byw_ac_", "a byward authorization code"},
+	{"byw_rt_", "a byward refresh token"},
+}
+
+// bywardBody is the shortest body of a byward token, in base64url: a sealed token (an access token
+// or a code) holds at least a version, a key ID's length, a one-byte key ID, a 12-byte nonce and a
+// 16-byte tag, 31 bytes or 42 characters, before any ciphertext; a refresh token is 32 random bytes,
+// 43 characters.
+const bywardBody = `[A-Za-z0-9_-]{42}`
+
+// bywardPattern is every byward token prefix at once, each then followed by its body; bywardClass
+// names the kind each prefix is.
+var bywardPattern, bywardClass = func() (*regexp.Regexp, map[string]string) {
+	prefixes := make([]string, len(bywardTokens))
+	class := make(map[string]string, len(bywardTokens))
+	for i, t := range bywardTokens {
+		prefixes[i] = regexp.QuoteMeta(t.prefix)
+		class[t.prefix] = t.class
+	}
+	return regexp.MustCompile(prefixAt + `(` + strings.Join(prefixes, "|") + `)` + bywardBody), class
+}()
+
 // urlPassword is a URL with a password in its user part, such as postgres://user:pass@host/db. An
 // empty password (user:@host) is none. A comma is a user part's character (RFC 3986's sub-delims);
 // a list's entries never hold one, and are each read on their own (ShownListSecretKind).
@@ -68,10 +98,13 @@ const passwordKind = "a connection string with a password"
 const jwtKind = "a JWT"
 
 // secretKind names the kind of secret s holds, or is "" when it holds none: a token by a vendor's
-// documented prefix, a connection string with a password, or a JWT.
+// documented prefix, one of byward's own tokens, a connection string with a password, or a JWT.
 func secretKind(s string) string {
 	if m := tokenPattern.FindStringSubmatch(s); m != nil {
 		return tokenClass[m[1]]
+	}
+	if m := bywardPattern.FindStringSubmatch(s); m != nil {
+		return bywardClass[m[1]]
 	}
 	if urlPassword.MatchString(s) || keyValuePassword.MatchString(s) {
 		return passwordKind

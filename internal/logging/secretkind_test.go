@@ -11,6 +11,10 @@ import (
 // never meets it, and it is never a real credential.
 func fakeToken(prefix string) string { return prefix + strings.Repeat("Q7", 18) }
 
+// bywardToken is a byward token of prefix's form with the shortest body bywardBody takes, 42
+// base64url characters.
+func bywardToken(prefix string) string { return prefix + strings.Repeat("Q7", 21) }
+
 // secretKinds are a value of each kind secretKind names, with its class.
 var secretKinds = []struct{ value, class string }{
 	{fakeToken("ghp_"), "a GitHub token"},
@@ -59,7 +63,15 @@ var secretKinds = []struct{ value, class string }{
 	{"ghp_z" + "Q7Q7Q7Q7Q", "a GitHub token"},
 	{"ghp_0" + "Q7Q7Q7Q7Q", "a GitHub token"},
 	{"ghp_9" + "Q7Q7Q7Q7Q", "a GitHub token"},
-	{"ghp_Q" + "AZaz09Q7Q", "a GitHub token"}, // and of the rest
+	{"ghp_Q" + "AZaz09Q7Q", "a GitHub token"},         // and of the rest
+	{bywardToken("byw_at_"), "a byward access token"}, // byward's own (#828), each with the shortest body
+	{bywardToken("byw_ac_"), "a byward authorization code"},
+	{bywardToken("byw_rt_"), "a byward refresh token"},
+	{"Bearer " + bywardToken("byw_at_"), "a byward access token"},          // after a space
+	{"https://" + bywardToken("byw_rt_"), "a byward refresh token"},        // after a /
+	{"byw_at_" + "-_" + strings.Repeat("Q7", 20), "a byward access token"}, // a body starting with base64url's - and _
+	{"byw_at_" + "AZaz09-_" + strings.Repeat("Q7", 17), "a byward access token"},
+	{"bywXat_" + strings.Repeat("Q7", 21) + " " + bywardToken("byw_rt_"), "a byward refresh token"}, // after a near-miss prefix // each end of each of the body's ranges
 	{token, jwtKind},
 	{"Bearer " + token, jwtKind},   // as an Authorization header's value
 	{"x\n" + token, jwtKind},       // shown quoted, after the escape \n
@@ -101,12 +113,18 @@ func TestSecretKindNamesOnlyTheKindsItLists(t *testing.T) {
 		"A" + fakeToken("ghp_"), "ghp_\t" + strings.Repeat("Q7", 18), "https://h.example/a:b@c", "https://h.example:8080/pkg@1.0",
 		"Z" + fakeToken("ghp_"), "z" + fakeToken("ghp_"), "9" + fakeToken("ghp_"), "0" + fakeToken("ghp_"), // a word's character before a prefix, at each end of each range
 		"postgres://app:@db.example/app", "a+password=b",
-		"docs at https://docs.example: ask ops@example.com",        // a space ends a URL's password
-		"docs at https://docs.example see ops:on-call@example.com", // and its user name
-		"https://ops@a.example:8443,ops@example.com",               // an @ ends a URL's user name
-		`{"u":"https://x.example"}, then bob@x.example`,            // a " before a }
-		"url=https://api.example.com user=bob@example.com",         // a space before the @
-		"smtp://ops:@mail.example,ops@example.com"} {               // and its password
+		"docs at https://docs.example: ask ops@example.com",                      // a space ends a URL's password
+		"docs at https://docs.example see ops:on-call@example.com",               // and its user name
+		"https://ops@a.example:8443,ops@example.com",                             // an @ ends a URL's user name
+		`{"u":"https://x.example"}, then bob@x.example`,                          // a " before a }
+		"url=https://api.example.com user=bob@example.com",                       // a space before the @
+		"smtp://ops:@mail.example,ops@example.com",                               // and its password
+		"byw_at_" + strings.Repeat("Q", 41), "byw_rt_" + strings.Repeat("Q", 41), // a byward token's body one short (#828)
+		"x" + bywardToken("byw_at_"), "a_" + bywardToken("byw_ac_"), // a byward prefix inside a word
+		"byw_at_" + strings.Repeat("Q", 20) + "." + strings.Repeat("Q", 21),                          // a body cut by a character base64url has not
+		"byw_login_" + "0123456789abcdef", "__Host-byw_consent_0a1b2c3d", "__Host-byw_hint_0a1b2c3d", // cookie names
+		"byw_ms_" + strings.Repeat("Q7", 40), "byw_" + strings.Repeat("Q7", 30), // an MCP session ID; a prefix byward gives no token
+		"bywXat_" + strings.Repeat("Q7", 21), "byw_atX" + strings.Repeat("Q7", 21)} { // a prefix's _ is an underscore, not any character
 		if got := secretKind(s); got != "" {
 			t.Errorf("secretKind(%q) = %q, want none", s, got)
 		}
