@@ -10,6 +10,13 @@ decisions behind it are in [ADR-0023](docs/adr/0023-project-governance.md).
 
 - Read [AGENTS.md](AGENTS.md). It is written for coding agents, and it is also the project's
   **style guide**: layout rules, security rules, commands and branching apply to humans too.
+- **Coding standard.** Go code is formatted with `gofmt -s` and `goimports` (`mise run fmt`) and
+  passes the linters in [.golangci.yml](.golangci.yml) (`mise run lint`); shell scripts pass
+  `shellcheck`. `mise run check` runs all three, and CI requires it. Beyond what the tools check,
+  follow [Effective Go](https://go.dev/doc/effective_go) and
+  [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments).
+- [docs/architecture.md](docs/architecture.md) shows the components, the trust boundaries and how a
+  request flows through them.
 - Domain words are defined in [CONTEXT.md](CONTEXT.md); use them exactly. In particular, the
   **upstream** is always the MCP server, never the identity provider (IdP).
 - Design decisions live in [docs/adr/](docs/adr/). A change that contradicts an accepted ADR needs a
