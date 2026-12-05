@@ -51,10 +51,13 @@ The process does **not** inherit the proxy's environment. It gets only:
 | `BYWARD_DOWNSTREAM_TOKEN_SOCKET` | the proxy, with On-Behalf-Of on (`BYWARD_OBO_SCOPES`): the socket the process asks for its user's downstream API token ([On-Behalf-Of §5](downstream-apis.md#5-a-stdio-upstream)) |
 
 So no `BYWARD_*` setting, sealing key or cloud credential of the proxy reaches the upstream through
-its environment. The process still runs as byward's own uid, so it can read every file byward can
-read (the sealing and assertion keys, the store, the secret files). byward's own environment and
-memory are closed to it on Linux: byward makes itself non-dumpable. Run an upstream server you do not trust in a deployment of its own
-([Harden a deployment](harden-a-deployment.md#isolate-stdio-upstream-processes)). The
+its environment. The process still runs as byward's own uid. On a Linux host with Landlock, byward
+confines it so that it cannot read byward's files, nor another process's files or environment
+([§7](#7-isolate-processes-from-each-other-and-from-byward)). Without Landlock it can read every
+file byward can read (the sealing and assertion keys, the store, the secret files): there, run an
+upstream server you do not trust in a deployment of its own
+([Harden a deployment](harden-a-deployment.md#isolate-stdio-upstream-processes)). byward's own
+environment and memory are closed to it on Linux in either case: byward makes itself non-dumpable. The
 user's identity is never in the arguments, and no token is ever in the environment: the process acts
 as your service identity, and the proxy decides who may reach it. With On-Behalf-Of on, the process
 asks for a downstream token when it needs one; byward checks that the asker is the process or one of
@@ -95,9 +98,8 @@ byward ... -- /usr/local/bin/memory-server --file "{session_dir}/memory.json"
 
 Browser servers need `--isolated` or `--user-data-dir={session_dir}`.
 
-This keeps sessions apart, not a hostile server: every process runs as byward's own uid. Against
-that, and to protect On-Behalf-Of tokens in a process's memory, see
-[isolate stdio upstream processes](harden-a-deployment.md#isolate-stdio-upstream-processes).
+This keeps sessions apart. Against a hostile server, which runs as byward's own uid, byward isolates
+each process where the kernel has Landlock ([§7](#7-isolate-processes-from-each-other-and-from-byward)).
 
 ## 4. Limits
 
@@ -196,6 +198,70 @@ ENTRYPOINT ["/usr/local/bin/byward", "--", "mcp-server-time"]
 later, and the On-Behalf-Of token socket (section 2) v0.2.0 or later. Pin both images by
 digest in production. The repository's tested example is
 [`docs/examples/stdio-node/Dockerfile`](../examples/stdio-node/Dockerfile).
+
+## 7. Isolate processes from each other and from byward
+
+On Linux with Landlock (5.13 or later, with `landlock` in the kernel's LSM list), byward starts each
+upstream process confined ([ADR-0003](../adr/0003-upstream-kinds.md), amendment 2026-12-04). It
+works in the shipped image unchanged: uid 65532, all capabilities dropped, the runtime's default
+seccomp profile. A confined process reaches only:
+
+| Paths | It may |
+|---|---|
+| `/usr`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/bin`, `/sbin`, `/etc`, `/proc`, `/opt` | read and execute |
+| its own `{session_dir}` | read, write and execute |
+| `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` | read and write |
+| each path in `BYWARD_STDIO_ISOLATION_PATHS` | read and execute; with `:rw`, also write |
+
+Everything else is denied, so the process cannot read another process's `{session_dir}`,
+environment, file descriptors or memory, nor byward's keys, store and secret files. The network is
+not restricted. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
+file may not set `HOME` or `TMPDIR`.
+
+| `BYWARD_STDIO_ISOLATION` | Landlock available | Landlock unavailable |
+|---|---|---|
+| `auto` (default) | isolates | starts unconfined, with a warning at every start and a `doctor` failure |
+| `on` | isolates; refuses to start when one of byward's own files sits under a path above | refuses to start, naming why |
+| `off` | does not isolate; a warning at every start | the same |
+
+**Servers that read files elsewhere.** These ran unchanged under the paths above, as uid 65532:
+server-everything and server-memory (`npx`), mcp-server-time, mcp-server-fetch and mcp-clickhouse
+(`uvx`), mongodb-mcp-server, server-sequential-thinking, and github-mcp-server. Others need a path:
+
+```sh
+BYWARD_STDIO_ISOLATION_PATHS=/ms-playwright,/dev/shm:rw   # Playwright's browsers and shared memory
+BYWARD_STDIO_ISOLATION_PATHS=/srv/data                    # the filesystem server's directory
+```
+
+A server that reads a file outside its paths fails with "permission denied" (`EACCES`) in its stderr
+log. Add the directory it names. A `:rw` path is shared by every user's process; `{session_dir}`
+stays the only place that is one process's own.
+
+**The command itself.** At startup byward checks the command, and each argument that is an absolute
+path to an existing file, such as `node /app/server.js`. Under `auto`, one outside every path above
+has its directory allowed, read and execute, with a warning at every start and a `doctor` failure
+naming it; list the directory in `BYWARD_STDIO_ISOLATION_PATHS` to accept it and silence them.
+Under `on`, startup refuses. Files the server reads only once it runs are not checked.
+
+**byward's own files.** byward refuses an extra path, or a command directory, that holds or sits
+inside its keys, store, secret files or temporary directory. Keep those out of `/etc`, `/opt` and
+`/usr` too: a file there is readable by every process. Under `auto` byward then isolates anyway and
+names the file at every start and in `doctor`; under `on` it refuses to start. Mount secrets under a
+path such as `/run/secrets/byward/` ([Deploy](deploy.md)).
+
+**What startup and `doctor` report.** The `stdio isolation` check passes with the Landlock ABI. A
+kernel below ABI 9 leaves gaps, each a warning at every start and in `doctor`, worded the same so a
+log search finds it:
+
+| ABI | Line |
+|---|---|
+| below 3 | an upstream process can truncate byward's files (Landlock ABI < 3) |
+| below 6 | an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6) |
+| below 9 | an upstream process can connect to Unix sockets outside its rules (Landlock ABI < 9); token sockets still refuse other processes |
+
+Hosts without Landlock include GKE before 1.37.1, RHEL 9.0 to 9.5, Cloud Run's first generation,
+Docker Desktop before 4.60 and, likely, AWS Fargate. Ubuntu 22.04 nodes run ABI 1, and Amazon Linux
+2023 on kernel 6.1 and Debian 12 run ABI 2. The full list is in the ADR.
 
 ## Without authentication
 

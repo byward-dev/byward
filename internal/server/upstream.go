@@ -52,6 +52,15 @@ func newUpstream(cfg *config.Config, log *slog.Logger, o Observability, minter *
 	if down != nil {
 		sc.DownstreamToken = down.forProcess
 	}
+	host := hostIsolation()
+	iso, findings, err := planIsolation(cfg, host)
+	if err != nil {
+		return nil, fmt.Errorf("stdio upstream: %w", err)
+	}
+	for _, f := range findings {
+		f.log(log)
+	}
+	sc.Isolation, sc.TempDir = iso, host.tempDir // the plan checked the session directories' parent
 	m, err := newStdioManager(cfg, sc)
 	if err != nil {
 		return nil, err
@@ -121,12 +130,28 @@ func checkUpstream(cfg *config.Config) error {
 	if cfg.UpstreamCommand == nil {
 		return nil
 	}
-	sc := stdio.Config{Name: stdioName(cfg), Command: cfg.UpstreamCommand, Env: cfg.UpstreamEnv}
+	host := hostIsolation()
+	iso, _, err := planIsolation(cfg, host)
+	if err != nil {
+		return fmt.Errorf("stdio upstream: %w", err)
+	}
+	// With the plan's Isolation, as at startup: the manager then refuses an env that sets HOME or TMPDIR.
+	sc := stdio.Config{Name: stdioName(cfg), Command: cfg.UpstreamCommand, Env: cfg.UpstreamEnv, Isolation: iso, TempDir: host.tempDir}
 	if cfg.DownstreamTokens() {
 		sc.DownstreamToken = offlineDownstreamToken
 	}
-	_, err := newStdioManager(cfg, sc)
+	_, err = newStdioManager(cfg, sc)
 	return err
+}
+
+// stdioIsolationResults are doctor's stdio isolation results; none for an HTTP upstream. checkUpstream
+// has already refused a plan that refuses startup.
+func stdioIsolationResults(cfg *config.Config) []doctor.Result {
+	if cfg.UpstreamCommand == nil {
+		return nil
+	}
+	_, findings, _ := planIsolation(cfg, hostIsolation())
+	return isolationResults(findings)
 }
 
 // offlineDownstreamToken turns the token socket on for checkUpstream, so its path is checked as at

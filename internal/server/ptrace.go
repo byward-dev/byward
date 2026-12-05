@@ -17,6 +17,7 @@ const ptraceScopeFile = "/proc/sys/kernel/yama/ptrace_scope"
 // user's process could read another's memory, and with it the downstream token it holds. nil when
 // the host restricts ptrace, or off Linux. byward warns and does not refuse: the operator may
 // isolate processes by other means (docs/how-to/harden-a-deployment.md, "Isolate stdio upstream processes").
+// Startup gives it only where Landlock does not isolate the processes (landlockIsolates).
 func ptraceWarning(goos string, read func(string) ([]byte, error)) *Warning {
 	if goos != "linux" {
 		return nil
@@ -34,7 +35,7 @@ func ptraceWarning(goos string, read func(string) ([]byte, error)) *Warning {
 	}
 	return &Warning{Message: "stdio upstream processes can read each other's memory: " + why + ", and every process runs as byward's uid, so one user's process could read another user's downstream token",
 		Setting: "BYWARD_OBO_SCOPES",
-		Fix:     "set kernel.yama.ptrace_scope=1 on the host, or isolate the upstream processes by other means (docs/how-to/harden-a-deployment.md, \"Isolate stdio upstream processes\")"}
+		Fix:     "set kernel.yama.ptrace_scope=1 on the host, or run byward where Landlock isolates the upstream processes (BYWARD_STDIO_ISOLATION; docs/how-to/harden-a-deployment.md, \"Isolate stdio upstream processes\")"}
 }
 
 // isolationWarning is host's ptrace warning when downstream tokens are handed to stdio processes,

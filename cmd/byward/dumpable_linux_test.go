@@ -46,6 +46,9 @@ func TestBywardIsNotDumpableAfterAnyCommand(t *testing.T) {
 // are (security invariant 20, #786), while it still reads its own environment and byward's stat.
 // The upstream writes what it could read and stays. Launching byward and starting its upstream
 // follow TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce (stop_test.go).
+//
+// Isolation is off: Landlock would also deny the reads (a process cannot ptrace outside its own
+// domain), so under auto this would pass without the dumpable guarantee, which holds in every mode.
 func TestAStdioUpstreamCannotReadBywardsEnvironmentOrMemory(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "reads")
 	probe := `echo $$ > "$0.pid"
@@ -55,7 +58,7 @@ r() { if e=$("$@" 2>&1 >/dev/null); then echo ok; else case $e in *"ermission de
   echo "stat=$(r cat /proc/$p/stat)"; echo "own=$(r cat /proc/self/environ)"; } > "$0.part" && mv "$0.part" "$0"
 exec sleep 1000`
 	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", probe, out) //nolint:gosec // G204: this test binary, run as byward
-	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
+	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true", "BYWARD_STDIO_ISOLATION=off"},
 		without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
 	logs, listening := listenWatch()
 	cmd.Stderr = logs

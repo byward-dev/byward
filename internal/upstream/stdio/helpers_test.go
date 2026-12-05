@@ -23,9 +23,9 @@ import (
 var fakeBin string
 
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == isolation.LaunchArg { // this binary is the isolation tests' launcher
-		os.Exit(isolation.Launch(os.Args[2:]))
-	}
+	// Under auto, byward re-runs /proc/self/exe as the stdio launcher, and in tests that is this binary:
+	// without this line, the launcher would run the tests again instead of the upstream command.
+	isolation.LaunchIfAsked(os.Args)
 	dir, err := os.MkdirTemp("", "fakestdio-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

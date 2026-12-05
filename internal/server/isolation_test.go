@@ -1,0 +1,418 @@
+package server
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/isolation"
+)
+
+// testHost is a Linux host with Landlock at abi, on the real filesystem, whose temporary directory is
+// a directory of the test's own.
+func testHost(t *testing.T, abi int) isolationHost {
+	t.Helper()
+	return isolationHost{abi: func() (int, error) { return abi, nil }, resolve: filepath.EvalSymlinks, tempDir: t.TempDir(),
+		lookup: func(k string) (string, bool) {
+			if k == "PATH" {
+				return "/usr/bin:/bin", true
+			}
+			return "", false
+		}, goos: "linux"}
+}
+
+// resolved is p with its symbolic links resolved, as the plan names it (macOS's /var is /private/var).
+func resolved(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// executable writes an executable file named name in a new directory and returns its path.
+func executable(t *testing.T, name string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the test runs
+		t.Fatal(err)
+	}
+	return p
+}
+
+// isolationCfg is a stdio upstream running /bin/sh under mode, with keys in their own directory.
+func isolationCfg(t *testing.T, mode string) *config.Config {
+	t.Helper()
+	return &config.Config{UpstreamCommand: []string{"/bin/sh"}, StdioIsolation: mode, KeysDir: t.TempDir()}
+}
+
+func statuses(findings []isolationFinding) []doctor.Status {
+	var out []doctor.Status
+	for _, f := range findings {
+		out = append(out, f.status)
+	}
+	return out
+}
+
+func TestIsolationOffIsAWarningOnEveryHost(t *testing.T) {
+	iso, findings, err := planIsolation(isolationCfg(t, "off"), testHost(t, 8))
+	if err != nil || iso != nil || len(findings) != 1 || findings[0].status != doctor.Warn || findings[0].setting != "BYWARD_STDIO_ISOLATION" {
+		t.Fatalf("off: iso %v, findings %+v, err %v; want no isolation and one warning naming BYWARD_STDIO_ISOLATION", iso, findings, err)
+	}
+}
+
+func TestWithoutLandlockAutoFailsDoctorAndOnRefusesNamingTheCause(t *testing.T) {
+	cases := []struct {
+		name  string
+		goos  string
+		err   error
+		cause string
+	}{
+		{"not built", "linux", syscall.ENOSYS, "the kernel was built without Landlock"},
+		{"not in the LSM list", "linux", syscall.EOPNOTSUPP, "Landlock is built into the kernel but not in its active LSM list (the lsm= boot parameter)"},
+		{"refused", "linux", syscall.EPERM, "the Landlock system call was refused (operation not permitted), for example by a seccomp profile older than Docker 23.0's"},
+		{"not Linux", "darwin", syscall.ENOSYS, "Landlock is Linux's, and byward's darwin builds are for development"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := testHost(t, 0)
+			h.abi, h.goos = func() (int, error) { return 0, c.err }, c.goos
+			iso, findings, err := planIsolation(isolationCfg(t, "auto"), h)
+			if err != nil || iso != nil || len(findings) != 1 || findings[0].status != doctor.Fail || !strings.Contains(findings[0].message, c.cause) {
+				t.Fatalf("auto: iso %v, findings %+v, err %v; want no isolation and one failure naming %q", iso, findings, err, c.cause)
+			}
+			if _, _, err := planIsolation(isolationCfg(t, "on"), h); err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION is on, but Landlock is unavailable: "+c.cause) {
+				t.Fatalf("on: %v, want a refusal naming %q", err, c.cause)
+			}
+		})
+	}
+}
+
+// Startup and doctor report the ABI, and one line for each gap it leaves open (decision 8).
+func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
+	// The lines of decision 8, as a log search finds them.
+	const (
+		truncate = "an upstream process can truncate byward's files (Landlock ABI < 3)"
+		signal   = "an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)"
+		unix     = "an upstream process can connect to Unix sockets outside its rules (Landlock ABI < 9); token sockets still refuse other processes"
+	)
+	cases := []struct {
+		abi  int
+		gaps []string
+	}{
+		{1, []string{truncate, signal, unix}},
+		{2, []string{truncate, signal, unix}},
+		{3, []string{signal, unix}},
+		{5, []string{signal, unix}},
+		{6, []string{unix}},
+		{8, []string{unix}},
+		{9, nil},
+		{12, nil},
+	}
+	for _, c := range cases {
+		iso, findings, err := planIsolation(isolationCfg(t, "on"), testHost(t, c.abi))
+		if err != nil || iso == nil {
+			t.Fatalf("ABI %d: %v", c.abi, err)
+		}
+		if findings[0].status != doctor.Pass || !strings.HasSuffix(findings[0].message, "(ABI "+strconv.Itoa(c.abi)+")") {
+			t.Errorf("ABI %d: first finding %+v, want a pass naming the ABI", c.abi, findings[0])
+		}
+		var gaps []string
+		for _, f := range findings[1:] {
+			if f.status != doctor.Warn || f.setting != "BYWARD_STDIO_ISOLATION" {
+				t.Errorf("ABI %d: %+v, want a warning naming BYWARD_STDIO_ISOLATION", c.abi, f)
+			}
+			gaps = append(gaps, f.message)
+		}
+		if !slices.Equal(gaps, c.gaps) {
+			t.Errorf("ABI %d: gaps %q, want %q", c.abi, gaps, c.gaps)
+		}
+	}
+}
+
+func TestAnExtraPathMustExistAndIsAllowedWithItsAccess(t *testing.T) {
+	ro, rw := t.TempDir(), t.TempDir()
+	// A single file is an extra path too; the launcher gives it the file rights of its access.
+	roFile, rwFile := filepath.Join(t.TempDir(), "ca.pem"), filepath.Join(t.TempDir(), "state.db")
+	for _, f := range []string{roFile, rwFile} {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := isolationCfg(t, "on")
+	cfg.StdioIsolationPaths = []config.IsolationPath{{Path: ro}, {Path: rw, Write: true}, {Path: roFile}, {Path: rwFile, Write: true}}
+	iso, _, err := planIsolation(cfg, testHost(t, 9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []isolation.Rule{{Path: resolved(t, ro), Access: isolation.ReadExecUnix}, {Path: resolved(t, rw), Access: isolation.Full},
+		{Path: resolved(t, roFile), Access: isolation.ReadExecUnix}, {Path: resolved(t, rwFile), Access: isolation.Full}}
+	if !slices.Equal(iso.Paths, want) {
+		t.Fatalf("rules %v, want %v", iso.Paths, want)
+	}
+	cfg.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Join(ro, "missing")}}
+	if _, _, err := planIsolation(cfg, testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+filepath.Join(ro, "missing")+" cannot be allowed: no such file or directory") {
+		t.Fatalf("a missing extra path: %v, want a refusal naming the setting and the entry", err)
+	}
+}
+
+// An extra path that holds one of byward's own paths, or sits inside one, is refused in every mode
+// (decision 5): one row per kind of own path.
+func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
+	file := func(t *testing.T, dir, name string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// own puts the row's own path in a new directory and returns the extra path to list.
+	cases := []struct {
+		name, what string
+		own        func(t *testing.T, cfg *config.Config, h *isolationHost) string
+	}{
+		{"the keys directory", "the sealing keys, BYWARD_KEYS_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.KeysDir = d
+			return filepath.Dir(d)
+		}},
+		{"a directory inside the keys directory", "the sealing keys, BYWARD_KEYS_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			c.KeysDir = t.TempDir()
+			sub := filepath.Join(c.KeysDir, "sub")
+			if err := os.Mkdir(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return sub
+		}},
+		{"the assertion keys directory", "the identity assertion keys, BYWARD_ASSERTION_KEYS_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.AssertionKeysDir = d
+			return d
+		}},
+		{"the TLS key", "the TLS key, BYWARD_TLS_KEY_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.TLSKeyFile = file(t, d, "tls.key")
+			return d
+		}},
+		{"the federated token", "the federated token, BYWARD_ENTRA_FEDERATED_TOKEN_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.EntraFederatedTokenFile = file(t, d, "token")
+			return d
+		}},
+		{"a store not created yet, resolved through its parent", "the store, BYWARD_STORE_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.StoreDir = filepath.Join(d, "store")
+			return d
+		}},
+		{"the store's counter", "the store's counter, BYWARD_STORE_COUNTER_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.StoreCounterFile = filepath.Join(d, "store-writes")
+			return d
+		}},
+		{"the static clients", "the static clients, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			c.StaticClientsFile = file(t, d, "clients.json")
+			return d
+		}},
+		{"a secret file", "a secret file, BYWARD_ENTRA_CLIENT_SECRET_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+			d := t.TempDir()
+			secret := file(t, d, "secret")
+			env, _ := stdioEnv(t, stdioAuthEnv(t))
+			for i, kv := range env {
+				if strings.HasPrefix(kv, "BYWARD_ENTRA_CLIENT_SECRET_FILE=") {
+					env[i] = "BYWARD_ENTRA_CLIENT_SECRET_FILE=" + secret
+				}
+			}
+			loaded, _, err := config.Load(nil, env, os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*c = *loaded
+			return d
+		}},
+		{"a directory inside the temporary directory", tempDirWhat, func(t *testing.T, _ *config.Config, h *isolationHost) string {
+			d := filepath.Join(h.tempDir, "data")
+			if err := os.Mkdir(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}},
+		{"a relative TMPDIR, the working directory's", tempDirWhat, func(t *testing.T, _ *config.Config, h *isolationHost) string {
+			d := t.TempDir()
+			t.Chdir(d)
+			if err := os.Mkdir("tmp", 0o700); err != nil {
+				t.Fatal(err)
+			}
+			h.tempDir = "tmp"
+			return d
+		}},
+	}
+	for _, c := range cases {
+		for _, mode := range []string{"auto", "on"} {
+			t.Run(c.name+"/"+mode, func(t *testing.T) {
+				cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
+				extra := c.own(t, cfg, &h)
+				cfg.StdioIsolation, cfg.StdioIsolationPaths = mode, []config.IsolationPath{{Path: extra, Write: true}}
+				_, _, err := planIsolation(cfg, h)
+				if err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+extra+" overlaps ") || !strings.Contains(err.Error(), "("+c.what+"), which an upstream process must not reach") {
+					t.Fatalf("%v, want a refusal naming %s", err, c.what)
+				}
+			})
+		}
+	}
+}
+
+// A command or argument outside every rule: auto allows its directory with a doctor failure, on
+// refuses (the user's decision of 2026-12-04).
+func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) {
+	cmd, script, data := executable(t, "server"), executable(t, "server.js"), t.TempDir()
+	cfg := isolationCfg(t, "auto")
+	cfg.UpstreamCommand = []string{cmd, script, "--root", data, "--flag", "/no/such/path"}
+	iso, findings, err := planIsolation(cfg, testHost(t, 9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory argument is added itself, never its parent.
+	want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec}, {Path: resolved(t, filepath.Dir(script)), Access: isolation.ReadExec},
+		{Path: resolved(t, data), Access: isolation.ReadExec}}
+	if !slices.Equal(iso.Paths, want) {
+		t.Fatalf("rules %v, want the command's and the script's directories and the directory argument, %v", iso.Paths, want)
+	}
+	if got := statuses(findings); !slices.Equal(got, []doctor.Status{doctor.Pass, doctor.Fail, doctor.Fail, doctor.Fail}) {
+		t.Fatalf("statuses %v, want a pass and a failure for each directory added", got)
+	}
+	for i, f := range findings[1:] {
+		if f.setting != "BYWARD_STDIO_ISOLATION_PATHS" || !strings.Contains(f.message, want[i].Path+", which the command runs from") {
+			t.Errorf("finding %+v, want one naming %s and BYWARD_STDIO_ISOLATION_PATHS", f, want[i].Path)
+		}
+	}
+	cfg.StdioIsolation = "on"
+	if _, _, err := planIsolation(cfg, testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "the command runs from "+resolved(t, filepath.Dir(cmd))+", which no isolation rule allows: add it to BYWARD_STDIO_ISOLATION_PATHS") {
+		t.Fatalf("on: %v, want a refusal naming the directory and the setting", err)
+	}
+	cfg.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Dir(cmd)}, {Path: filepath.Dir(script)}, {Path: data}}
+	if _, findings, err := planIsolation(cfg, testHost(t, 9)); err != nil || len(findings) != 1 {
+		t.Fatalf("with all three listed: %v, findings %+v; want a start with only the pass", err, findings)
+	}
+}
+
+// A device file the defaults allow, given as an argument, needs no rule: /dev itself is not added.
+func TestADeviceFileArgumentIsAllowedByItsDefaultRule(t *testing.T) {
+	for _, mode := range []string{"auto", "on"} {
+		cfg := isolationCfg(t, mode)
+		cfg.UpstreamCommand = []string{"/bin/sh", "/dev/null"}
+		iso, findings, err := planIsolation(cfg, testHost(t, 9))
+		if err != nil || len(iso.Paths) != 0 || len(findings) != 1 {
+			t.Errorf("%s: rules %v, findings %+v, err %v; want no rule added and only the pass", mode, iso, findings, err)
+		}
+	}
+}
+
+func TestACommandFoundOnTheOperatorsPathIsAddedWithoutShowingItsDirectory(t *testing.T) {
+	cmd := executable(t, "secret-server")
+	cfg := isolationCfg(t, "auto")
+	cfg.UpstreamCommand, cfg.UpstreamEnv = []string{"secret-server"}, map[string]string{"PATH": filepath.Dir(cmd)}
+	iso, findings, err := planIsolation(cfg, testHost(t, 9))
+	if err != nil || len(findings) != 2 {
+		t.Fatalf("findings %+v, err %v; want the pass and one added directory", findings, err)
+	}
+	if want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec}}; !slices.Equal(iso.Paths, want) {
+		t.Fatalf("rules %v, want the hidden directory added, %v", iso.Paths, want)
+	}
+	if strings.Contains(findings[1].message, filepath.Dir(cmd)) || strings.Contains(findings[1].message, resolved(t, filepath.Dir(cmd))) ||
+		!strings.Contains(findings[1].message, "on the PATH from the upstream environment (not shown)") {
+		t.Fatalf("finding %q shows the directory from the operator's PATH", findings[1].message)
+	}
+	cfg.StdioIsolation = "on"
+	if _, _, err := planIsolation(cfg, testHost(t, 9)); err == nil || strings.Contains(err.Error(), filepath.Dir(cmd)) {
+		t.Fatalf("on: %v, want a refusal that does not show the directory", err)
+	}
+}
+
+// A command directory that overlaps one of byward's own paths cannot be added in any mode. Found on
+// the operator's PATH, the refusal doesn't show the own path either, as it is a prefix of the hidden
+// directory.
+func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
+	cases := []struct {
+		name   string
+		hidden bool
+	}{{"given by its path", false}, {"found on the operator's PATH", true}}
+	for _, c := range cases {
+		for _, mode := range []string{"auto", "on"} {
+			t.Run(c.name+"/"+mode, func(t *testing.T) {
+				h := testHost(t, 9)
+				dir := filepath.Join(h.tempDir, "bin")
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				cmd := filepath.Join(dir, "server")
+				if err := os.WriteFile(cmd, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the test runs
+					t.Fatal(err)
+				}
+				cfg := isolationCfg(t, mode)
+				// on's own refusal would advise listing the directory, which would then be refused too.
+				want := "overlaps " + resolved(t, h.tempDir) + " (byward's temporary directory, TMPDIR), so isolation cannot allow it"
+				cfg.UpstreamCommand = []string{cmd}
+				if c.hidden {
+					cfg.UpstreamCommand, cfg.UpstreamEnv = []string{"server"}, map[string]string{"PATH": dir}
+					want = "overlaps " + tempDirWhat + ", so isolation cannot allow it"
+				}
+				_, _, err := planIsolation(cfg, h)
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("%v, want a refusal containing %q", err, want)
+				}
+				if c.hidden && (strings.Contains(err.Error(), h.tempDir) || strings.Contains(err.Error(), resolved(t, h.tempDir))) {
+					t.Errorf("%v shows TMPDIR, a prefix of the directory from the operator's PATH", err)
+				}
+			})
+		}
+	}
+}
+
+// One of byward's own paths under a default path: on refuses; auto isolates, with a doctor failure
+// on every start (decision 5).
+func TestAnOwnPathUnderADefaultPathFailsDoctorUnderAutoAndRefusesUnderOn(t *testing.T) {
+	etc := resolved(t, "/etc")
+	cases := []struct {
+		name, want string
+		edit       func(*config.Config, *isolationHost)
+	}{
+		{"a TLS key under /etc", "every isolated upstream process can read " + etc + "/passwd (the TLS key, BYWARD_TLS_KEY_FILE), because it is under " + etc,
+			func(c *config.Config, _ *isolationHost) { c.TLSKeyFile = "/etc/passwd" }},
+		{"the temporary directory under /usr", "it holds every session directory, so each upstream process can read the others' files",
+			func(_ *config.Config, h *isolationHost) { h.tempDir = "/usr/byward-test-missing/tmp" }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
+			c.edit(cfg, &h)
+			iso, findings, err := planIsolation(cfg, h)
+			if err != nil || iso == nil {
+				t.Fatalf("auto: %v, want isolation anyway", err)
+			}
+			if got := statuses(findings); !slices.Equal(got, []doctor.Status{doctor.Pass, doctor.Fail}) || !strings.Contains(findings[1].message, c.want) {
+				t.Fatalf("auto: findings %+v, want a pass and a failure containing %q", findings, c.want)
+			}
+			cfg.StdioIsolation = "on"
+			if _, _, err := planIsolation(cfg, h); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION is on, but ") || !strings.Contains(err.Error(), "which every isolated upstream process can read: move it out of ") {
+				t.Fatalf("on: %v, want the refusal naming the default path to move it out of", err)
+			}
+		})
+	}
+}
+
+// What doctor reports is what startup logs: the same findings, with the setting before the fix.
+func TestDoctorReportsEachFindingUnderTheStdioIsolationCheck(t *testing.T) {
+	f := isolationFinding{status: doctor.Fail, message: "m", setting: "BYWARD_STDIO_ISOLATION", fix: "f"}
+	r := isolationResults([]isolationFinding{f})
+	if len(r) != 1 || r[0] != doctor.CheckStdioIsolation.Result(doctor.Fail, "m", "BYWARD_STDIO_ISOLATION: f") {
+		t.Fatalf("result %+v", r)
+	}
+}

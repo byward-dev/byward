@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/byward-dev/byward/internal/isolation"
 )
@@ -107,4 +108,36 @@ func (m *Manager) launchError(f isolation.Failure, rules []isolation.Rule) error
 		return fmt.Errorf("isolation: Landlock is unavailable: %w", f.Errno)
 	}
 	return fmt.Errorf("isolation: %s: %w", f.Step, f.Errno)
+}
+
+// CommandPath is a file or directory the configured command runs from.
+type CommandPath struct {
+	Path string
+	// Hidden marks the executable found on the PATH the operator env sets, whose directory is secret
+	// (security invariant 2): it is never shown.
+	Hidden bool
+}
+
+// CommandPaths are what the command runs from, as isolation must allow them: the resolved executable,
+// then each argument that is an absolute path to an existing file or directory. An argument with
+// SessionDirPlaceholder is in the session directory, which isolation always allows.
+func CommandPaths(argv []string, operatorEnv map[string]string, lookupEnv func(string) (string, bool)) ([]CommandPath, error) {
+	c, err := newCommand(argv, operatorEnv, lookupEnv)
+	if err != nil {
+		return nil, err
+	}
+	path, err := filepath.Abs(c.path) // as New passes it to the launcher
+	if err != nil {
+		return nil, fmt.Errorf("stdio: command: %w", err)
+	}
+	out := []CommandPath{{Path: path, Hidden: c.pathHidden}}
+	for _, a := range c.args {
+		if !filepath.IsAbs(a) || strings.Contains(a, SessionDirPlaceholder) {
+			continue
+		}
+		if _, err := os.Stat(a); err == nil {
+			out = append(out, CommandPath{Path: a})
+		}
+	}
+	return out, nil
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/server"
+	"github.com/byward-dev/byward/internal/testutil/commanddir"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 	"github.com/byward-dev/byward/internal/testutil/silentport"
@@ -67,13 +68,14 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 		{"SIGINT ignored at start: exit 1 after a second", true, 3 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pidFile := filepath.Join(t.TempDir(), "upstream.pid")
+			pidDir := commanddir.Dir(t) // the isolated upstream writes here: an extra path, outside the temporary directory
+			pidFile := filepath.Join(pidDir, "upstream.pid")
 			args := []string{os.Args[0], "--", "/bin/sh", "-c", `echo $$ > "$0"; trap '' TERM; exec sleep 1000`, pidFile}
 			if tc.intIgnored { // a shell ignores SIGINT, then execs byward, which inherits the ignore
 				args = append([]string{"/bin/sh", "-c", `trap '' INT; exec "$0" "$@"`}, args...)
 			}
 			cmd := exec.Command(args[0], args[1:]...) //nolint:gosec // G204: this test binary, run as byward
-			cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true"},
+			cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true", "BYWARD_STDIO_ISOLATION_PATHS=" + pidDir + ":rw"},
 				without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
 			logs, listening := listenWatch()
 			cmd.Stderr = logs

@@ -26,6 +26,7 @@ import (
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
+	"github.com/byward-dev/byward/internal/fspath"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 )
@@ -76,7 +77,7 @@ func (opts Options) validate() (Options, error) {
 	if strings.Contains(opts.Dir, "?") {
 		return opts, errors.New("sqlite store: the state directory must not contain '?'")
 	}
-	if within(opts.Dir, opts.CounterFile) { // by path element: "..counter" is inside (#121)
+	if fspath.Within(opts.Dir, opts.CounterFile) { // by path element: "..counter" is inside (#121)
 		return opts, errors.New("sqlite store: the counter file must be outside the state directory, or a backup of the directory hides restores")
 	}
 	return opts, nil
@@ -115,7 +116,7 @@ func CheckPaths(opts Options) error {
 	dir := filepath.Dir(opts.CounterFile)
 	fi, err := os.Stat(dir)
 	switch {
-	case errors.Is(err, os.ErrNotExist) && within(dir, opts.Dir):
+	case errors.Is(err, os.ErrNotExist) && fspath.Within(dir, opts.Dir):
 		// Open's MkdirAll of the state directory creates it first; creatable checked that above.
 	case errors.Is(err, os.ErrNotExist):
 		return errors.New("sqlite store: the counter file's directory does not exist; create it, the store does not")
@@ -206,12 +207,6 @@ func creatable(path string) error {
 		}
 		return nil
 	}
-}
-
-// within reports whether path is dir or below it.
-func within(dir, path string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // Open opens (creating if needed) the database in opts.Dir, migrates it and checks for a restore.

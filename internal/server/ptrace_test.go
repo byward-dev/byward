@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/config"
@@ -81,21 +82,36 @@ func TestThePtraceWarningIsGivenOnlyForOnBehalfOfWithAStdioUpstream(t *testing.T
 	}
 }
 
-// The warning reaches startup and doctor: both read the auth parts' warnings.
-func TestOnBehalfOfWithAStdioUpstreamAddsThePtraceWarningToTheStartupWarnings(t *testing.T) {
+// The warning reaches startup and doctor, which both read the auth parts' warnings, unless Landlock
+// isolates the processes: a process then cannot attach to one outside its own domain.
+func TestOnBehalfOfWithAStdioUpstreamAddsThePtraceWarningToTheStartupWarningsUnlessIsolated(t *testing.T) {
 	orig := hostPtraceWarning
 	t.Cleanup(func() { hostPtraceWarning = orig })
 	hostPtraceWarning = func() *Warning { return &Warning{Message: "the host lets processes read each other"} }
-	cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp",
-		"BYWARD_OBO_SCOPES="+graphUserRead), os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts, err := loadAuthParts(cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(parts.warnings, func(w Warning) bool { return w.Message == "the host lets processes read each other" }) {
-		t.Fatalf("warnings %+v lack the host's ptrace warning", parts.warnings)
+	for _, tc := range []struct {
+		name  string
+		abi   func() (int, error)
+		env   []string
+		warns bool
+	}{
+		{"without Landlock", func() (int, error) { return 0, syscall.ENOSYS }, nil, true},
+		{"isolated by Landlock", func() (int, error) { return 1, nil }, nil, false},
+		{"isolation off on a Landlock host", func() (int, error) { return 1, nil }, []string{"BYWARD_STDIO_ISOLATION=off"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withABI(t, tc.abi)
+			cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp",
+				"BYWARD_OBO_SCOPES="+graphUserRead), tc.env...), os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts, err := loadAuthParts(cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.ContainsFunc(parts.warnings, func(w Warning) bool { return w.Message == "the host lets processes read each other" }); got != tc.warns {
+				t.Fatalf("warnings %+v: the host's ptrace warning given %v, want %v", parts.warnings, got, tc.warns)
+			}
+		})
 	}
 }

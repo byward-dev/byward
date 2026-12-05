@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -74,6 +75,18 @@ func (c *Config) upstream(v *Values, dashes bool) []error {
 		errs = append(errs, err)
 	} else {
 		c.StdioRequestTimeout = d
+	}
+	mode, err := parseWord(v.value("stdio-isolation"), "auto", "on", "off")
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.StdioIsolation = mode
+	paths, pathErrs := parseIsolationPaths(v.value("stdio-isolation-paths"))
+	errs = append(errs, pathErrs...)
+	c.StdioIsolationPaths = paths
+	if mode == "off" && len(paths) > 0 {
+		errs = append(errs, errorf("%s is set, but %s is off, so no path is confined or allowed: remove one of them",
+			v.NameAsGiven("stdio-isolation-paths"), v.NameAsGiven("stdio-isolation")))
 	}
 	if c.StdioMaxPerUser > c.StdioMaxProcesses && c.StdioMaxProcesses > 0 {
 		errs = append(errs, errorf("%s (%d) must not exceed %s (%d)", v.NameAsGiven("stdio-max-processes-per-user"), c.StdioMaxPerUser,
@@ -293,6 +306,41 @@ func parseStripHeaders(val Value) ([]string, []error) {
 		default:
 			out = append(out, h)
 		}
+	}
+	return out, errs
+}
+
+// IsolationPath is one entry of BYWARD_STDIO_ISOLATION_PATHS: a path an isolated upstream process may
+// read and execute beneath, and with Write (a :rw suffix) write too.
+type IsolationPath struct {
+	Path  string
+	Write bool
+}
+
+// isolationPathCheck is what an entry of BYWARD_STDIO_ISOLATION_PATHS must be, its :rw suffix cut.
+var isolationPathCheck = entryCheck{"absolute paths, each with an optional :rw suffix, such as /ms-playwright,/dev/shm:rw", func(e string) string {
+	p := strings.TrimSuffix(e, ":rw")
+	switch {
+	case strings.Contains(p, ":"):
+		return "it has a : other than a :rw suffix (a path that holds a : cannot be listed)"
+	case !filepath.IsAbs(p):
+		return "it is not an absolute path"
+	case filepath.Clean(p) == "/":
+		return "it is /, which would allow every path"
+	case filepath.Clean(p) != p:
+		return "it is not a clean path: write it without . or .. parts, repeated or trailing /"
+	}
+	return ""
+}}
+
+// parseIsolationPaths reads BYWARD_STDIO_ISOLATION_PATHS. Whether each path exists, and whether it
+// overlaps one of byward's own, is checked at startup, where the files are.
+func parseIsolationPaths(val Value) ([]IsolationPath, []error) {
+	list, errs := parseChecked(val, isolationPathCheck)
+	var out []IsolationPath
+	for _, e := range list {
+		p, rw := strings.CutSuffix(e, ":rw")
+		out = append(out, IsolationPath{Path: p, Write: rw})
 	}
 	return out, errs
 }

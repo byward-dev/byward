@@ -1,0 +1,213 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
+)
+
+// withABI makes the running host a Linux one whose Landlock probe answers abi, for the test. The
+// stdio settings walk swaps hostIsolation the same way (stdio_test.go).
+func withABI(t *testing.T, abi func() (int, error)) {
+	t.Helper()
+	real := hostIsolation
+	hostIsolation = func() isolationHost {
+		h := real()
+		h.abi, h.goos = abi, "linux"
+		return h
+	}
+	t.Cleanup(func() { hostIsolation = real })
+}
+
+// isolationWiringConfigs are a stdio upstream with authentication and one without: startup, check
+// and doctor take a branch of their own for each.
+func isolationWiringConfigs(t *testing.T) map[string]*config.Config {
+	t.Helper()
+	auth, _ := stdioEnv(t, stdioAuthEnv(t))
+	// As doctor_test.go's "without authentication" case: plain http needs a loopback public URL, and
+	// the last setting given wins.
+	noAuth, _ := stdioEnv(t, []string{"BYWARD_INSECURE_NO_AUTH=true"})
+	noAuth = append(noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp")
+	out := map[string]*config.Config{}
+	for name, env := range map[string][]string{"authentication": auth, "no authentication": noAuth} {
+		cfg, _, err := config.Load(nil, env, os.ReadFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = cfg
+	}
+	return out
+}
+
+func doctorReport(t *testing.T, cfg *config.Config) doctor.Report {
+	t.Helper()
+	d, err := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// Under auto without Landlock, the plan's failure is the operator's only sign that upstream
+// processes run unisolated: startup logs it, check --offline prints it and doctor fails on it. Under
+// on, startup and check refuse.
+func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
+	withABI(t, func() (int, error) { return 0, syscall.ENOSYS })
+	const cause = "Landlock is unavailable: the kernel was built without Landlock"
+	for name, cfg := range isolationWiringConfigs(t) {
+		t.Run(name, func(t *testing.T) {
+			logs := &logsink.Buffer{}
+			up, err := newUpstream(cfg, slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+			var warned bool
+			for _, r := range logsink.Records[struct{ Level, Msg, Setting string }](t, logs.String()) {
+				warned = warned || r.Level == "WARN" && r.Setting == "BYWARD_STDIO_ISOLATION" && strings.Contains(r.Msg, cause)
+			}
+			if !warned {
+				t.Errorf("startup log %s, want a WARN naming the cause and the setting", logs.String())
+			}
+
+			ws, err := checkOffline(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(fmt.Sprint(ws), cause) {
+				t.Errorf("check --offline warnings %v, want one naming the cause", ws)
+			}
+
+			if c := checkNamed(t, doctorReport(t, cfg), doctor.CheckStdioIsolation.Name()); c.Status != doctor.Fail || !strings.Contains(c.Message, cause) {
+				t.Errorf("doctor's stdio isolation check %+v, want a failure naming the cause", c)
+			}
+
+			on := *cfg
+			on.StdioIsolation = "on"
+			const refusal = "BYWARD_STDIO_ISOLATION is on, but " + cause
+			if _, err := checkOffline(&on); err == nil || !strings.Contains(err.Error(), refusal) {
+				t.Errorf("check --offline under on: %v, want the refusal", err)
+			}
+			if _, err := newUpstream(&on, slog.New(slog.DiscardHandler), Observability{}, nil, nil); err == nil || !strings.Contains(err.Error(), refusal) {
+				t.Errorf("startup under on: %v, want the refusal", err)
+			}
+		})
+	}
+}
+
+// With Landlock, the pass is information: startup logs it at INFO, check --offline prints no warning
+// for it, and doctor passes. Each gap the ABI leaves open is a warning in the startup log, in check
+// and in doctor, beside the pass.
+func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
+	withABI(t, func() (int, error) { return 5, nil })
+	const pass = "stdio upstream processes are isolated with Landlock (ABI 5)"
+	gaps := []string{
+		"an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)",
+		"an upstream process can connect to Unix sockets outside its rules (Landlock ABI < 9); token sockets still refuse other processes",
+	}
+	for name, cfg := range isolationWiringConfigs(t) {
+		t.Run(name, func(t *testing.T) {
+			logs := &logsink.Buffer{}
+			up, err := newUpstream(cfg, slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+			logged := map[string]bool{}
+			for _, r := range logsink.Records[struct{ Level, Msg, Setting string }](t, logs.String()) {
+				switch {
+				case r.Msg == pass:
+					logged[pass] = r.Level == "INFO"
+				case slices.Contains(gaps, r.Msg):
+					logged[r.Msg] = r.Level == "WARN" && r.Setting == "BYWARD_STDIO_ISOLATION"
+				}
+			}
+			if !logged[pass] {
+				t.Errorf("startup log %s, want the pass at INFO", logs.String())
+			}
+
+			ws, err := checkOffline(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(fmt.Sprint(ws), pass) {
+				t.Errorf("check --offline warnings %v, want none for the pass", ws)
+			}
+
+			// Doctor may also fail on the fake upstream's directory, which can be outside the defaults.
+			d := doctorReport(t, cfg)
+			var passed bool
+			warned := map[string]bool{}
+			for _, c := range d.Checks {
+				if c.Name != doctor.CheckStdioIsolation.Name() {
+					continue
+				}
+				passed = passed || c.Status == doctor.Pass && c.Message == pass
+				warned[c.Message] = warned[c.Message] || c.Status == doctor.Warn
+			}
+			if !passed {
+				t.Errorf("doctor checks %+v, want the stdio isolation pass", d.Checks)
+			}
+			for _, gap := range gaps {
+				if !logged[gap] {
+					t.Errorf("startup log %s, want a WARN naming the setting for %q", logs.String(), gap)
+				}
+				if !strings.Contains(fmt.Sprint(ws), gap) {
+					t.Errorf("check --offline warnings %v, want %q", ws, gap)
+				}
+				if !warned[gap] {
+					t.Errorf("doctor checks %+v, want a warning for %q", d.Checks, gap)
+				}
+			}
+		})
+	}
+}
+
+// With Landlock, byward sets HOME and TMPDIR inside each session directory, so an upstream env file
+// that sets one is refused by check --offline and doctor as at startup; without Landlock it is not.
+func TestAnUpstreamEnvSettingHomeIsRefusedByCheckAndDoctorAsAtStartupWhereIsolated(t *testing.T) {
+	const refusal = "stdio upstream (BYWARD_UPSTREAM_COMMAND, BYWARD_UPSTREAM_ENV_FILE): stdio: env HOME: with isolation, byward sets HOME inside each process's session directory; remove it"
+	for _, tc := range []struct {
+		name    string
+		abi     func() (int, error)
+		refused bool
+	}{
+		{"isolated by Landlock", func() (int, error) { return 5, nil }, true},
+		{"without Landlock", func() (int, error) { return 0, syscall.ENOSYS }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withABI(t, tc.abi)
+			envFile := filepath.Join(t.TempDir(), "upstream.env")
+			if err := os.WriteFile(envFile, []byte("HOME=/srv/home\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env, _ := stdioEnv(t, stdioAuthEnv(t))
+			cfg, _, err := config.Load(nil, append(env, "BYWARD_UPSTREAM_ENV_FILE="+envFile), os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, checkErr := checkOffline(cfg)
+			_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
+			up, startErr := newUpstream(cfg, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+			if startErr == nil {
+				t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+			}
+			for surface, err := range map[string]error{"check --offline": checkErr, "doctor": doctorErr, "startup": startErr} {
+				if got := err != nil && err.Error() == refusal; got != tc.refused || !tc.refused && err != nil {
+					t.Errorf("%s: %v, want refused %v", surface, err, tc.refused)
+				}
+			}
+		})
+	}
+}

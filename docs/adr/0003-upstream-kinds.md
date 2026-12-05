@@ -159,6 +159,13 @@ in the issue's Evidence section.
    - With isolation, every process gets a `{session_dir}`, whether or not its command names one.
    - Extra paths carry `RESOLVE_UNIX` so that naming a directory reaches a local database's socket
      in it.
+   - **2026-12-04, the user's decision:** `auto` widens to the command and argument directories
+     with a WARN. At startup byward checks the resolved command and each argument that is an
+     absolute path to an existing file. One outside every rule has its directory added, read and
+     execute, under `auto`, with a WARN at every start naming the directory and
+     `BYWARD_STDIO_ISOLATION_PATHS`, and a `doctor` failure; `on` refuses to start. An added
+     directory follows decision 5: one that contains or sits inside one of byward's own paths, or
+     `/` itself, is refused in every mode. Files a server reads once it runs are not checked.
 5. **byward's own paths and the allowed paths.** At startup, with isolation in effect, byward
    resolves symbolic links on each of its own paths and on each allowed path, then compares them.
    An overlap is a path that contains the other, in either direction.

@@ -60,7 +60,7 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 		}
 		tlsWarnings := servingCertWarnings(cfg, pair, time.Now())
 		cfgWarnings, _ := configWarnings(cfg, nil)
-		return OfflineReport{Warnings: append(append(append([]Warning{{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}}, tlsWarnings...), offlineHop(cfg)...), cfgWarnings...)}, nil
+		return OfflineReport{Warnings: append(append(append(append([]Warning{{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}}, tlsWarnings...), offlineHop(cfg)...), isolationWarnings(cfg)...), cfgWarnings...)}, nil
 	}
 	parts, err := loadAuthParts(cfg, nil)
 	if err != nil {
@@ -78,7 +78,7 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 		return OfflineReport{}, err
 	}
 	tlsWarnings := servingCertWarnings(cfg, pair, time.Now())
-	return OfflineReport{Warnings: append(append(append(cfgWarnings, parts.idp.startWarningsAt(time.Now())...), tlsWarnings...), offlineHop(cfg)...),
+	return OfflineReport{Warnings: append(append(append(append(cfgWarnings, parts.idp.startWarningsAt(time.Now())...), tlsWarnings...), offlineHop(cfg)...), isolationWarnings(cfg)...),
 		ClientCredentialDesc: parts.idp.credentialDesc}, nil
 }
 
@@ -185,7 +185,9 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		for _, w := range cfgWarnings {
 			r.Checks = append(r.Checks, w.result(doctor.CheckConfiguration))
 		}
-		r.Checks = append(r.Checks, upstreamResult(cfg, o.UpstreamProxy), doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
+		r.Checks = append(r.Checks, upstreamResult(cfg, o.UpstreamProxy))
+		r.Checks = append(r.Checks, stdioIsolationResults(cfg)...)
+		r.Checks = append(r.Checks, doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
 		r.Checks = append(r.Checks, upstreamHopResult(ctx, cfg, o.Resolve)...)
 		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
 		return r, nil
@@ -203,7 +205,9 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		return r, err
 	}
 	r.Checks = append(r.Checks, servingCertChecks(cfg, pair, o.Now())...)
-	r.Checks = append(r.Checks, upstreamResult(cfg, o.UpstreamProxy), doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
+	r.Checks = append(r.Checks, upstreamResult(cfg, o.UpstreamProxy))
+	r.Checks = append(r.Checks, stdioIsolationResults(cfg)...)
+	r.Checks = append(r.Checks, doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
 	r.Checks = append(r.Checks, upstreamHopResult(ctx, cfg, o.Resolve)...)
 	if cfg.IdentityHeaders && cfg.UpstreamCommand == nil {
 		r.Checks = append(r.Checks, identityHeadersResult(ctx, cfg.UpstreamURL.Hostname(), o.Resolve))

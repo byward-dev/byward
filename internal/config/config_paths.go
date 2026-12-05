@@ -2,7 +2,8 @@ package config
 
 import (
 	"path/filepath"
-	"strings"
+
+	"github.com/byward-dev/byward/internal/fspath"
 )
 
 // absolute refuses a path setting that is relative to the working directory (ADR-0007 §6): every
@@ -20,12 +21,6 @@ func absolute(v *Values, setting, path string) error {
 
 // wantAbsolutePath is what a path setting takes.
 const wantAbsolutePath = "an absolute path, one starting with /"
-
-// within reports whether path is dir or inside it.
-func within(dir, path string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
 
 // paths resolves the data directory and the paths that default into it: keys, static clients,
 // assertion keys, the store and its restore counter (ADR-0007 §6, §9). No path is relative to the working directory.
@@ -61,7 +56,7 @@ func (c *Config) paths(v *Values) []error {
 			break // derived from the keys directory, refused above as relative
 		}
 		errs = append(errs, err)
-	case filepath.IsAbs(c.StoreDir) && within(c.StoreDir, c.StoreCounterFile):
+	case filepath.IsAbs(c.StoreDir) && fspath.Within(c.StoreDir, c.StoreCounterFile):
 		errs = append(errs, refusedMeaning(v.valueOf("store-counter-file"), whole, "one inside it", "a path outside "+v.NameAsGiven("store-dir"),
 			"a restored backup of the state directory would restore it too and go undetected; keep the keys directory outside the state directory, or set this to a path outside it"))
 	}

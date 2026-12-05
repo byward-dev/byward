@@ -317,35 +317,47 @@ by /64. The budgets per endpoint: [rate limits](../reference/rate-limits.md#budg
 
 Every stdio upstream process runs as byward's own uid, whichever user it serves. Separate processes
 and `{session_dir}` keep sessions apart by default ([stdio how-to](stdio-upstream.md#3-isolate-state-between-sessions)),
-but not against a server that is compromised or hostile: such a process can read another's
-`{session_dir}` files and its environment, which needs only the same uid (`/proc/<pid>/environ`).
-For the same reason it can read byward's own files: the sealing and assertion keys, the store with
+but not against a server that is compromised or hostile. Unconfined, such a process can read
+another's `{session_dir}` files and its environment, which needs only the same uid
+(`/proc/<pid>/environ`), and byward's own files: the sealing and assertion keys, the store with
 every user's sealed IdP refresh tokens, and the secret files. With the sealing keys and the store,
 it can mint access tokens for any user of the deployment. byward's own environment, fds and memory
 are closed to it on Linux, because byward makes itself non-dumpable ([Run as non-root](#run-as-non-root)).
-An upstream process's memory is protected only by the host's ptrace restriction. With On-Behalf-Of on, that memory
+On Linux with Landlock, byward confines each process so that none of the rest is reachable
+([stdio how-to §7](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
+Without Landlock, an upstream process's memory is protected only by the host's ptrace restriction. With On-Behalf-Of on, that memory
 holds the user's downstream token, so byward warns at startup and in `doctor` when
 `kernel.yama.ptrace_scope` is `0` or missing.
 
-- [ ] Set `kernel.yama.ptrace_scope` to `1` or higher on the host:
+- [ ] Keep `BYWARD_STDIO_ISOLATION` at `auto`, or set `on` to refuse to start without Landlock.
+      `doctor`'s `stdio isolation` check must pass: it fails where Landlock is unavailable, where
+      `auto` had to allow a command's directory, or where one of byward's own files sits under
+      `/etc`, `/opt` or `/usr`. Its warnings name the gaps of an old kernel (Landlock ABI below 9).
+- [ ] Keep byward's keys, secret files, store and `TMPDIR` out of `/etc`, `/opt` and `/usr`, which
+      every isolated process can read. Mount secrets under a path such as `/run/secrets/byward/`.
+- [ ] Give each server that reads files elsewhere only the paths it needs, in
+      `BYWARD_STDIO_ISOLATION_PATHS`, with `:rw` only where it must write: every user's process shares
+      such a path.
+- [ ] On a host without Landlock, set `kernel.yama.ptrace_scope` to `1` or higher:
       `cat /proc/sys/kernel/yama/ptrace_scope` must not print `0`, and a missing file means the
       kernel has no Yama at all. With `1`, a process can attach only to its own descendants, so
       one upstream process cannot read another's memory, nor byward's
-      ([kernel Yama docs](https://docs.kernel.org/admin-guide/LSM/Yama.html)).
+      ([kernel Yama docs](https://docs.kernel.org/admin-guide/LSM/Yama.html)). With On-Behalf-Of on,
+      byward warns at startup and in `doctor` when it is `0` or missing.
       - The setting is host-wide: a container cannot change it. In Kubernetes, set it on the node.
       - Ubuntu sets `1` (`/etc/sysctl.d/10-ptrace.conf`, from `procps`). Debian's kernels turn Yama
         off by default (`0`), so a Debian host needs
         `echo kernel.yama.ptrace_scope=1 > /etc/sysctl.d/10-ptrace.conf && sysctl --system`.
-      - It does not cover the environment: put nothing in an upstream's environment that another
-        user's process must not see.
+      - It does not cover the environment or the files: put nothing in an upstream's environment
+        that another user's process must not see.
 - [ ] Keep the runtime's default seccomp profile and drop all capabilities ([Run as non-root](#run-as-non-root)). Docker's
       default profile allows `pidfd_getfd`, which copies another process's file descriptors, only
       with `CAP_SYS_PTRACE`, and Docker does not grant that capability.
-- [ ] Run an upstream server you do not trust in its own deployment: one byward per such server,
-      in its own container or VM, and per tenant or user group where their data must stay apart
-      even if the server is compromised. That deployment's keys and store are then its own, so
-      a compromised server reaches no other deployment's users. byward does not
-      sandbox stdio processes from each other or from itself.
+- [ ] On a host without Landlock, run an upstream server you do not trust in its own deployment: one
+      byward per such server, in its own container or VM, and per tenant or user group where their
+      data must stay apart even if the server is compromised. That deployment's keys and store are
+      then its own, so a compromised server reaches no other deployment's users. Isolation does
+      not confine the network: an upstream process can reach whatever byward's host can.
 
 ## Protect the upstream hop
 

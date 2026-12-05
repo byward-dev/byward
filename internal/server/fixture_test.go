@@ -23,6 +23,7 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/idp/entra"
+	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/registration"
@@ -288,6 +289,9 @@ var fakeStdioDir string
 // upstream's host, and a test that needs a name resolved gives its own resolver. It removes
 // fakeStdioDir last.
 func TestMain(m *testing.M) {
+	// Under auto, byward re-runs /proc/self/exe as the stdio launcher, and in tests that is this binary:
+	// without this line, the launcher would run the tests again instead of the upstream command.
+	isolation.LaunchIfAsked(os.Args)
 	lookupNetIP = func(context.Context, string) ([]netip.Addr, error) {
 		return nil, errors.New("the tests resolve no names")
 	}
@@ -352,6 +356,16 @@ func internalMetrics(t *testing.T, h http.Handler) string {
 }
 
 // failureLogged reports whether a JSON log holds a line at WARN or ERROR.
+// A stdio upstream's isolation findings, which say what the host allows at every start, are not
+// failures (planIsolation).
 func failureLogged(log string) bool {
-	return strings.Contains(log, `"level":"WARN"`) || strings.Contains(log, `"level":"ERROR"`)
+	for line := range strings.SplitSeq(log, "\n") {
+		if strings.Contains(line, `"setting":"BYWARD_STDIO_ISOLATION`) {
+			continue
+		}
+		if strings.Contains(line, `"level":"WARN"`) || strings.Contains(line, `"level":"ERROR"`) {
+			return true
+		}
+	}
+	return false
 }
