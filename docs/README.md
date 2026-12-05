@@ -8,6 +8,8 @@ Find your role below. Each page appears once, under the reader who needs it firs
 - [Try it on your machine with Keycloak](how-to/keycloak.md#try-it-on-your-machine): a local IdP, the
   reference MCP server and a short client, over http with `--dev`.
 - [Security posture](security-posture.md): guarantees, threat model, security invariants, known gaps.
+- [Assurance case](security/assurance-case.md): why the security claims hold, by secure design
+  principle and by CWE Top 25 weakness.
 - [OSPS Baseline self-assessment](security/osps-baseline.md): levels 1 and 2, each requirement with its
   evidence; also as [security-insights.yml](../security-insights.yml).
 - Self-assessments (2026-12-04):
