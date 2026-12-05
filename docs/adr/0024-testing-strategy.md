@@ -1,6 +1,6 @@
 # ADR-0024: Testing strategy — a Docker-free check, a client simulator, conformance three ways
 
-- Status: Accepted; amended by ADR-0027, and 2026-11-06, 2026-11-07 (#164), 2026-11-14
+- Status: Accepted; amended by ADR-0027, and 2026-11-06, 2026-11-07 (#164), 2026-11-14, 2026-12-05 (#848)
 - Date: 2026-11-06
 - Issue: #22 (F21)
 
@@ -159,3 +159,13 @@ weekly by `.github/workflows/load.yml`. It sends the same requests to the upstre
 through the wired proxy, open loop at a fixed rate, in alternating rounds, and gates on the median
 over seven rounds of the added p99; a companion test proves that 5 ms more fails the gate
 ([how-to](../maintainers/load-test.md)).
+
+## Amendment 2026-12-05 (#848): the benchmarks
+
+§10's benchmarks are `BenchmarkOpen` (`internal/token`), `BenchmarkDenied` (`internal/denylist`),
+`BenchmarkRewrite` (`internal/upstream/relay`) and `BenchmarkMint` (`internal/assertion`), with
+allocations reported. "Compared with the previous run" is `mise run bench`, which runs two revisions
+in turn on one machine and compares them with a pinned `benchstat`, and
+`.github/workflows/bench.yml`, which compares main with main a week earlier on one runner every
+week. Results from different runners are never compared, and no gate rests on them
+([how-to](../maintainers/benchmarks.md)).
