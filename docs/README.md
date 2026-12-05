@@ -72,6 +72,8 @@ Then, for every deployment:
   behind one endpoint, which only byward can reach.
 - [Argo CD MCP behind byward](how-to/behind-byward/argocd-mcp.md): every user signs in first, and
   only byward holds the server's token; all users act as one read-only Argo CD account.
+- [Slack behind byward](how-to/behind-byward/slack-mcp.md): one shared bot token, with sign-in and
+  audit per user, and why per-user Slack access goes through Slack's own MCP server instead.
 
 ### Your MCP clients
 
