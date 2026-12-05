@@ -13,6 +13,7 @@ var stdioHints = map[string]string{
 	"upstream-credential": "NAME is for an HTTP upstream; give a stdio upstream its credential with BYWARD_UPSTREAM_ENV_FILE",
 	"identity-headers":    "NAME is for an HTTP upstream; a stdio upstream gets the user in its environment (BYWARD_SUBJECT, docs/how-to/stdio-upstream.md)",
 	"obo-header":          "NAME: a stdio upstream gets its downstream token from its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET), not a header; leave NAME unset",
+	"obo-header-value":    "NAME: a stdio upstream gets its downstream token from its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET), already the token alone; leave NAME unset",
 	"store-postgres-dsn":  "NAME: the PostgreSQL store is for several replicas, and a stdio upstream's processes live on one (ADR-0007 §4); use the SQLite store",
 	// The identity assertion's settings, which only an HTTP upstream reads (httpOnlyRefusal).
 	"assertion-keys-dir":         "NAME " + toHTTP,

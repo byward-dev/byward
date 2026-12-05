@@ -25,8 +25,10 @@ import (
 // its own header; a stdio upstream process asks its token socket for it (forProcess), after the
 // same check in front of every request has made sure there is one.
 type downstreamTokens struct {
-	cache    *downstream.Cache
-	header   string
+	cache  *downstream.Cache
+	header string
+	// bare sends the token alone in header, not as Bearer <token> (BYWARD_OBO_HEADER_VALUE=bare).
+	bare     bool
 	resource string // the downstream API, for messages
 	// idpToken returns the grant's stored IdP access token and its expiry.
 	idpToken func(ctx context.Context, grantID string) (string, time.Time, error)
@@ -71,10 +73,14 @@ func entraConsentURL(p *entra.Provider, scopes []string) func(userKey string) st
 // downstreamKey carries a request's downstream token from middleware to the relay.
 type downstreamKey struct{}
 
-// inject sets the downstream token on the upstream request, after the inbound copies are gone.
+// inject sets the downstream token on the upstream request, after the inbound copies are gone: as
+// Bearer <token>, or the token alone when bare.
 func (d *downstreamTokens) inject(ctx context.Context, h http.Header) {
 	if tok, ok := ctx.Value(downstreamKey{}).(string); ok {
-		h.Set(d.header, "Bearer "+tok)
+		if !d.bare {
+			tok = "Bearer " + tok
+		}
+		h.Set(d.header, tok)
 	}
 }
 

@@ -782,6 +782,81 @@ func TestTheDownstreamTokenCanReplaceAuthorization(t *testing.T) {
 	}
 }
 
+// #827: through New, BYWARD_OBO_HEADER_VALUE decides the downstream header's form, with Entra's
+// On-Behalf-Of and with a Keycloak token exchange (argocd-mcp's setup): Bearer <token> by default, the
+// token alone with bare, for an upstream such as argocd-mcp that adds Bearer itself. The client's copy
+// is removed either way, and the identity assertion keeps Bearer <JWT>.
+func TestTheDownstreamHeaderCarriesTheTokenInTheConfiguredForm(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		exchange bool // a Keycloak token exchange to downstream-api, not Entra's On-Behalf-Of for Graph
+		env      []string
+		prefix   string
+	}{
+		{"by default", false, nil, "Bearer "},
+		{"bearer", false, []string{"BYWARD_OBO_HEADER_VALUE=bearer"}, "Bearer "},
+		{"bare", false, []string{"BYWARD_OBO_HEADER_VALUE=bare"}, ""},
+		{"by default with a token exchange", true, nil, "Bearer "},
+		{"bare with a token exchange", true, []string{"BYWARD_OBO_HEADER_VALUE=bare"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var e *oboEnv
+			aud := any(fakeidp.GraphAppID)
+			if c.exchange {
+				e, aud = newExchangeEnvWithKey(t, "keycloak", nil, c.env), "downstream-api"
+			} else {
+				e = newOBOEnvWith(t, graphUserRead, c.env)
+			}
+			access := e.signIn(t)["access_token"].(string)
+			forged := http.Header{"X-Byward-Downstream-Token": {"forged"}}
+			if status, body := e.mcp(t, access, oboToolsCall, forged); status != http.StatusOK {
+				t.Fatalf("MCP request: %d %s", status, body)
+			}
+			headers := e.upstreamHeaders()
+			if len(headers) != 1 {
+				t.Fatalf("the upstream got %d requests, want 1", len(headers))
+			}
+			got := headers[0].Values("X-Byward-Downstream-Token")
+			if len(got) != 1 {
+				t.Fatalf("downstream header %q: want exactly one, the client's removed", got)
+			}
+			tok, ok := strings.CutPrefix(got[0], c.prefix)
+			if !ok || strings.HasPrefix(tok, "Bearer ") || strings.Contains(tok, "forged") {
+				t.Fatalf("downstream header %q: want %q and the token", got[0], c.prefix)
+			}
+			if got := jwtClaims(t, tok)["aud"]; got != aud {
+				t.Fatalf("the downstream header carries a token for %v, want %v", got, aud)
+			}
+			assertion, isBearer := strings.CutPrefix(headers[0].Get("Authorization"), "Bearer ")
+			if !isBearer || assertion == tok {
+				t.Fatalf("Authorization %q: want the identity assertion as Bearer <JWT>", headers[0].Get("Authorization"))
+			}
+		})
+	}
+}
+
+// #827: inject writes the token as Bearer <token>, or alone when bare, replacing whatever the header held.
+func TestInjectWritesTheDownstreamTokenInItsForm(t *testing.T) {
+	ctx := context.WithValue(context.Background(), downstreamKey{}, "downstream-token")
+	for _, c := range []struct {
+		name string
+		bare bool
+		want string
+	}{
+		{"bearer", false, "Bearer downstream-token"},
+		{"bare", true, "downstream-token"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := &downstreamTokens{header: "X-Api-Token", bare: c.bare}
+			h := http.Header{"X-Api-Token": {"forged"}}
+			d.inject(ctx, h)
+			if got := h.Values("X-Api-Token"); !slices.Equal(got, []string{c.want}) {
+				t.Fatalf("X-Api-Token %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // #195: with OBO in Authorization a user's request carries the downstream token there, and an
 // app-only caller's, which gets none, carries no Authorization at all; the client's copy is removed
 // either way.

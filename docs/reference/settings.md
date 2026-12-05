@@ -146,7 +146,8 @@ the cause, never by its path.
 | `--obo-client-key-file` | `BYWARD_OBO_CLIENT_KEY_FILE` | — | with BYWARD_OBO_CLIENT_ID, instead of BYWARD_OBO_CLIENT_SECRET_FILE: a PEM private key (RSA of 2048 bits or more, or EC P-256) for the exchange client's private_key_jwt; refused with entra |
 | `--obo-client-key-alg` | `BYWARD_OBO_CLIENT_KEY_ALG` | — | with BYWARD_OBO_CLIENT_KEY_FILE: the exchange client's assertion signing algorithm, PS256 or RS256 for an RSA key, ES256 for an EC P-256 key; default PS256 for RSA, ES256 for EC |
 | `--obo-client-key-id` | `BYWARD_OBO_CLIENT_KEY_ID` | — | with BYWARD_OBO_CLIENT_KEY_FILE: the key ID (kid) the IdP registered for it on the exchange client |
-| `--obo-header` | `BYWARD_OBO_HEADER` | X-Byward-Downstream-Token | On-Behalf-Of: request header that carries the downstream API token to the HTTP upstream, as Bearer <token>; inbound copies are always removed (ADR-0017 §3); not for a stdio upstream |
+| `--obo-header` | `BYWARD_OBO_HEADER` | X-Byward-Downstream-Token | On-Behalf-Of: request header that carries the downstream API token to the HTTP upstream, as Bearer <token>, or the token alone with BYWARD_OBO_HEADER_VALUE=bare; inbound copies are always removed (ADR-0017 §3); not for a stdio upstream |
+| `--obo-header-value` | `BYWARD_OBO_HEADER_VALUE` | bearer | On-Behalf-Of: the form of the downstream token in BYWARD_OBO_HEADER: bearer, Bearer <token>; or bare, the token alone, for an upstream that adds Bearer itself, such as argocd-mcp's x-argocd-api-token or mcp-grafana's X-Grafana-Service-Account-Token; the identity assertion keeps Bearer <JWT>; not for a stdio upstream (docs/how-to/downstream-apis.md) |
 
 ## Sealing keys and store
 

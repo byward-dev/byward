@@ -33,13 +33,13 @@ import (
 // audience alone. opts configure the fake.
 func newExchangeEnv(t *testing.T, idpName string, opts ...fakeidp.Option) *oboEnv {
 	t.Helper()
-	return newExchangeEnvWithKey(t, idpName, nil, opts...)
+	return newExchangeEnvWithKey(t, idpName, nil, nil, opts...)
 }
 
 // newExchangeEnvWithKey is newExchangeEnv whose auth0 exchange client authenticates with key
 // (BYWARD_OBO_CLIENT_KEY_FILE, RS256 as measured, #775) instead of its secret, which the fake then
-// refuses; nil is newExchangeEnv.
-func newExchangeEnvWithKey(t *testing.T, idpName string, key *fakeidp.Certificate, opts ...fakeidp.Option) *oboEnv {
+// refuses, and with the settings env besides; nil and nil are newExchangeEnv.
+func newExchangeEnvWithKey(t *testing.T, idpName string, key *fakeidp.Certificate, env []string, opts ...fakeidp.Option) *oboEnv {
 	t.Helper()
 	app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, RedirectURIs: []string{oboPublic + "/callback/" + idpName},
 		TokenExchange: true, ExchangeScopes: map[string]string{"downstream-api": "downstream-api"}}
@@ -74,6 +74,7 @@ func newExchangeEnvWithKey(t *testing.T, idpName string, key *fakeidp.Certificat
 	t.Cleanup(e.up.Close)
 	settings := append(oidcEnv(t, idpName, e.fake.Issuer(), app.ID, app.Secrets[0], exchange...),
 		"BYWARD_PUBLIC_URL="+oboPublic+"/mcp", "BYWARD_UPSTREAM_URL="+e.up.URL+"/mcp")
+	settings = append(settings, env...)
 	// The fake serves http on loopback, which only development mode accepts for an issuer.
 	cfg, _, err := config.Load([]string{"--dev"}, settings, os.ReadFile)
 	if err != nil {
@@ -168,7 +169,7 @@ func TestAuth0ExchangesByItsCustomAPIClient(t *testing.T) {
 		key  *fakeidp.Certificate
 	}{{"with its secret", nil}, {"with its key", fakeidp.NewCertificate(t)}} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newExchangeEnvWithKey(t, "auth0", tc.key)
+			e := newExchangeEnvWithKey(t, "auth0", tc.key, nil)
 			access := e.signIn(t)["access_token"].(string)
 			if status, body := e.mcp(t, access, oboToolsCall, nil); status != http.StatusOK || strings.Contains(body, `"isError":true`) {
 				t.Fatalf("MCP request: %d %s", status, body)

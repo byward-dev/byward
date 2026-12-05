@@ -1,8 +1,9 @@
 # Argo CD MCP behind byward
 
 > Verified on 2026-12-05 with mcp-for-argocd 0.9.0 (npm `argocd-mcp`, released 2026-08-11, its
-> newest release), Argo CD v3.6.4 in kind 0.33.0, Keycloak 26.8.2 and byward built from `main`, as
-> described in [How this was verified](#how-this-was-verified). Not run: Claude Code or another real
+> newest release), Argo CD v3.6.4 in kind 0.33.0, Keycloak 26.8.2 and byward built from `main`
+> (per-user access: from #827's branch, which adds `BYWARD_OBO_HEADER_VALUE`), as described in
+> [How this was verified](#how-this-was-verified). Not run: Claude Code or another real
 > MCP client (a scripted client signed in instead), another IdP, and Argo CD outside kind.
 >
 > On this page, **(run)** marks a result seen in that run, **(source)** something read in
@@ -29,8 +30,8 @@ MCP client ──► byward ──► mcp-for-argocd ──► Argo CD API
 > Argo CD's RBAC and its audit apply to that account, never to the user **(run)**. Give it a
 > read-only account and run mcp-for-argocd read-only (steps 1 and 2). The record per user is
 > byward's [audit stream](../../adr/0021-observability.md) (`mcp_request_handled`, with the user key and the
-client; not run here). Per-user access in
-> Argo CD is not usable yet: see [Per-user access](#per-user-access-not-usable-yet).
+client; not run here). For Argo CD's own RBAC per user, see
+> [Per-user access](#per-user-access) **(run)**.
 
 ## 1. A read-only Argo CD account
 
@@ -132,37 +133,43 @@ the call failed with "Missing required ArgoCD API token" and sent nothing **(run
 configure `ARGOCD_TOKEN_REGISTRY_PATH` behind byward unless every user may reach every Argo CD it
 lists.
 
-## Per-user access: not usable yet
+## Per-user access
 
-Argo CD can enforce each user's own RBAC, but the user's token can't reach it through
-mcp-for-argocd 0.9.0 and byward today. What the run showed:
+Argo CD can enforce each user's own RBAC. byward exchanges the user's sign-in for a token Argo CD
+accepts, and mcp-for-argocd passes it on in place of its shared token **(run)**:
 
-1. byward's token exchange ([Keycloak](../keycloak.md#6-downstream-api)) with
-   `BYWARD_OBO_AUDIENCE=argocd`, `BYWARD_OBO_SCOPES=argocd` and `BYWARD_OBO_HEADER=x-argocd-api-token`
-   gave each user a Keycloak access token with `aud` `argocd`, `azp` `byward` and the user's groups
-   **(run)**.
+1. byward's token exchange ([Keycloak](../keycloak.md#6-downstream-api)) gives each user a Keycloak
+   access token with `aud` `argocd`, `azp` `byward` and the user's groups **(run)**.
 2. Argo CD, with `oidc.config` pointing at the same Keycloak realm and `scopes: '[groups]'` in
-   `argocd-rbac-cm`, accepts such a token as a bearer and applies RBAC to the user's groups. Called
-   directly with `Authorization: Bearer <token>` **(run)**:
+   `argocd-rbac-cm`, accepts such a token and applies RBAC to the user's groups **(run)**.
+3. mcp-for-argocd reads the token from `x-argocd-api-token` and adds its own `Bearer ` in front of
+   it (source: `src/argocd/http.ts`), so byward sends the token alone:
 
-   | User | Group | RBAC | Applications listed | Delete `guestbook` |
-   |---|---|---|---|---|
-   | A | `/byward-users` | `role:readonly` | `guestbook`, `helm-guestbook` | permission denied, naming A's `sub` |
-   | B | `/others` | get `default/guestbook` only | `guestbook` | permission denied, naming B's `sub` |
+```sh
+BYWARD_OBO_AUDIENCE=argocd
+BYWARD_OBO_SCOPES=argocd
+BYWARD_OBO_HEADER=x-argocd-api-token
+BYWARD_OBO_HEADER_VALUE=bare
+BYWARD_UPSTREAM_STRIP_HEADERS=x-argocd-base-url
+```
 
-3. **Where it stops.** byward sends the token as `Bearer <token>`, and mcp-for-argocd adds its own
-   `Bearer ` in front of whatever `x-argocd-api-token` holds (source: `src/argocd/http.ts`). Argo CD
-   removes the prefix once (source: `getToken`, `server/server.go`), so it gets `Bearer <token>` as
-   the token and answers 401, "token is malformed" **(run)**.
+Run mcp-for-argocd without `ARGOCD_API_TOKEN`, as in the run, so it holds no shared Argo CD
+account. byward always removes a client's own `x-argocd-api-token` once it is the
+On-Behalf-Of header, so the strip list no longer needs it.
 
-> **Warning: the failure is silent.** mcp-for-argocd answered that 401 with an **empty application
-> list and no error** (`is_error` false) **(run)**. A user sees "no applications", not "access
-> denied". If you try this path, check Argo CD's server log for `Unauthenticated` rather than
-> trusting an empty list.
+With `argocd-rbac-cm` giving `/byward-users` `role:readonly` and `/others` only `get` on
+`default/guestbook`, through byward **(run)**:
 
-The path becomes usable when byward can send the token without the `Bearer ` prefix (#827) or when
-mcp-for-argocd accepts a value that already has it (not run). Until then, use the shared-token
-setup above.
+| User | Group | `list_applications` | `get_application helm-guestbook` |
+|---|---|---|---|
+| A | `/byward-users` | `guestbook`, `helm-guestbook` | the application |
+| B | `/others` | `guestbook` | "permission denied" |
+
+> **Warning: without `BYWARD_OBO_HEADER_VALUE=bare` the failure is silent.** byward's default form,
+> `Bearer <token>`, reaches Argo CD as `Bearer Bearer <token>`. Argo CD answers 401, "token is
+> malformed", and mcp-for-argocd turns that into an **empty application list with no error**
+> (`is_error` false) **(run)**. A user sees "no applications", not "access denied". If every user
+> sees an empty list, check the setting and Argo CD's server log for `Unauthenticated`.
 
 ## How this was verified
 
@@ -188,7 +195,14 @@ user B did not.
 4. **Redirect:** without the strip list, `x-argocd-base-url` sent the `mcp` account's token to a
    listener on another container. With it, the listener received nothing. The `argocdBaseUrl`
    argument sent nothing either.
-5. **Per-user:** token exchange as in [Per-user access](#per-user-access-not-usable-yet), with
-   mcp-for-argocd `--stateless` and no `ARGOCD_API_TOKEN`. Both users got an empty list, and
-   Argo CD logged `Unauthenticated`. A listener in Argo CD's place received `Bearer Bearer <token>`.
-   The same tokens sent to Argo CD with one `Bearer` gave the results in the table.
+5. **Per-user, without the bare form** (`main` 7c955137): token exchange as in
+   [Per-user access](#per-user-access), with mcp-for-argocd `--stateless` and no
+   `ARGOCD_API_TOKEN`. Both users got an empty list, and Argo CD logged `Unauthenticated`. A
+   listener in Argo CD's place received `Bearer Bearer <token>`. The same tokens sent to Argo CD
+   with one `Bearer` were accepted, with each user's RBAC.
+6. **Per-user, re-run on 2026-12-05** with byward built from #827's branch (e2f282d8), a fresh
+   kind 0.33.0 cluster (Kubernetes v1.37.0) with Argo CD v3.6.4, mcp-for-argocd 0.9.0 and
+   Keycloak 26.8.2, and the settings in [Per-user access](#per-user-access):
+   - with `BYWARD_OBO_HEADER_VALUE=bare`, users A and B got the results in its table;
+   - with the default (`bearer`), both got an empty list, `get_application` answered "token is
+     malformed", and Argo CD logged `Unauthenticated`.

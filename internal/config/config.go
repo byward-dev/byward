@@ -121,9 +121,10 @@ type Config struct {
 	// OIDCClientKey is.
 	OBOClientID, OBOClientSecret                  string
 	OBOClientKey, OBOClientKeyID, OBOClientKeyAlg string
-	// OBOHeader carries the downstream token to the HTTP upstream.
-	OBOHeader         string
-	StaticClientsFile string
+	// OBOHeader carries the downstream token to the HTTP upstream; OBOHeaderValue is its form, bearer
+	// (Bearer <token>) or bare (the token alone, for an upstream that adds Bearer itself, #827).
+	OBOHeader, OBOHeaderValue string
+	StaticClientsFile         string
 	// StaticClientsFileNamed: the operator set the path, so the file must exist; the default may be
 	// absent when CIMD or DCR is on.
 	StaticClientsFileNamed bool

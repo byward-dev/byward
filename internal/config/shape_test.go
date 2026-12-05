@@ -40,7 +40,7 @@ var shapesOfSettings = []shapeSettings{
 		"idp", "entra-tenant", "entra-client-id", "entra-client-secret-expires-at", "oidc-client-id",
 		"oidc-client-key-alg", "oidc-client-key-id", "oidc-audience", "oidc-subject-claim", "oidc-roles-claim",
 		"oidc-groups-claim", "oidc-name", "assertion-header", "identity-headers", "obo-scopes", "obo-audience",
-		"obo-client-id", "obo-client-key-alg", "obo-client-key-id", "obo-header", "assertion-unverified-email", "dcr", "cimd", "app-tokens", "gate-allow-empty",
+		"obo-client-id", "obo-client-key-alg", "obo-client-key-id", "obo-header", "obo-header-value", "assertion-unverified-email", "dcr", "cimd", "app-tokens", "gate-allow-empty",
 		"operator-name", "scope-description", "refresh-grace", "access-token-lifetime", "refresh-token-lifetime", "refresh-token-idle-lifetime", "insecure-no-auth", "dev"}},
 }
 

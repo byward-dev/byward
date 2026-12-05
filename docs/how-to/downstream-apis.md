@@ -61,6 +61,8 @@ X-Byward-Downstream-Token: Bearer <token for the downstream API>
 ```
 
 - Use the value as the `Authorization` header of your call to the downstream API.
+- `BYWARD_OBO_HEADER_VALUE=bare` sends the token alone, without `Bearer `; see
+  [below](#an-upstream-that-adds-bearer-itself).
 - The header name is `BYWARD_OBO_HEADER`. It must differ from the identity assertion's header
   (`BYWARD_ASSERTION_HEADER`) and from the upstream credential's (`BYWARD_UPSTREAM_CREDENTIAL_HEADER`).
 - A client can never supply it. Every inbound copy is removed, even while On-Behalf-Of is off.
@@ -85,6 +87,29 @@ The upstream then gets exactly one `Authorization`, `Bearer <token for the downs
 client's own `Authorization` (byward's access token) is always removed first. An app-only caller
 ([app-only tokens](app-tokens.md)) gets no downstream token, so its requests reach the upstream
 without `Authorization`.
+
+### An upstream that adds `Bearer` itself
+
+Some MCP servers read the user's token from a header of their own and put `Bearer ` in front of it
+themselves when they call the downstream API. With byward's default form, the downstream API then
+gets `Bearer Bearer <token>` and refuses it. Send such a server the token alone:
+
+```
+BYWARD_OBO_HEADER=x-argocd-api-token
+BYWARD_OBO_HEADER_VALUE=bare
+```
+
+| Server | Header | Adds `Bearer ` itself |
+|---|---|---|
+| argocd-mcp 0.9.0 | `x-argocd-api-token` | yes (`src/argocd/http.ts`) |
+| mcp-grafana 2.5.0 | `X-Grafana-Service-Account-Token` | yes (`mcpgrafana.go`) |
+
+- `bearer` (the default) sends `Bearer <token>`; `bare` sends the token alone. Any other value is
+  refused at startup.
+- Only `BYWARD_OBO_HEADER` changes. The identity assertion keeps `Bearer <JWT>` in
+  `BYWARD_ASSERTION_HEADER`, and inbound copies of the header are still removed.
+- A stdio upstream's token socket already answers with the token alone, so setting
+  `BYWARD_OBO_HEADER_VALUE` with a stdio upstream is refused.
 
 ## 4. When Entra refuses
 
@@ -183,7 +208,8 @@ export function downstreamToken(): Promise<string> {
 
 - A server that reads a fixed environment variable needs this change. A token that expires within
   the hour cannot reach it any other way without restarting it, which would end the session.
-- `BYWARD_OBO_HEADER` has no effect for a stdio upstream, and setting it is refused.
+- `BYWARD_OBO_HEADER` and `BYWARD_OBO_HEADER_VALUE` have no effect for a stdio upstream, and
+  setting either is refused.
 - A server started with `docker run -i` cannot reach the socket: its process does not descend from
   the one byward started. Nor can a process that detached by forking twice (`(cmd &)`, a daemon):
   the kernel gives it a new parent, so it no longer descends from the upstream process.
