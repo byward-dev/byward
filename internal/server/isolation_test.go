@@ -272,18 +272,20 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 // A command or argument outside every rule: auto allows its directory with a doctor failure, on
 // refuses (the user's decision of 2026-12-04).
 func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) {
-	cmd, script := executable(t, "server"), executable(t, "server.js")
+	cmd, script, data := executable(t, "server"), executable(t, "server.js"), t.TempDir()
 	cfg := isolationCfg(t, "auto")
-	cfg.UpstreamCommand = []string{cmd, script, "--flag", "/no/such/path"}
+	cfg.UpstreamCommand = []string{cmd, script, "--root", data, "--flag", "/no/such/path"}
 	iso, findings, err := planIsolation(cfg, testHost(t, 9))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec}, {Path: resolved(t, filepath.Dir(script)), Access: isolation.ReadExec}}
+	// A directory argument is added itself, never its parent.
+	want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec}, {Path: resolved(t, filepath.Dir(script)), Access: isolation.ReadExec},
+		{Path: resolved(t, data), Access: isolation.ReadExec}}
 	if !slices.Equal(iso.Paths, want) {
-		t.Fatalf("rules %v, want the command's and the script's directories, %v", iso.Paths, want)
+		t.Fatalf("rules %v, want the command's and the script's directories and the directory argument, %v", iso.Paths, want)
 	}
-	if got := statuses(findings); !slices.Equal(got, []doctor.Status{doctor.Pass, doctor.Fail, doctor.Fail}) {
+	if got := statuses(findings); !slices.Equal(got, []doctor.Status{doctor.Pass, doctor.Fail, doctor.Fail, doctor.Fail}) {
 		t.Fatalf("statuses %v, want a pass and a failure for each directory added", got)
 	}
 	for i, f := range findings[1:] {
@@ -295,9 +297,9 @@ func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) 
 	if _, _, err := planIsolation(cfg, testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "the command runs from "+resolved(t, filepath.Dir(cmd))+", which no isolation rule allows: add it to BYWARD_STDIO_ISOLATION_PATHS") {
 		t.Fatalf("on: %v, want a refusal naming the directory and the setting", err)
 	}
-	cfg.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Dir(cmd)}, {Path: filepath.Dir(script)}}
+	cfg.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Dir(cmd)}, {Path: filepath.Dir(script)}, {Path: data}}
 	if _, findings, err := planIsolation(cfg, testHost(t, 9)); err != nil || len(findings) != 1 {
-		t.Fatalf("with both listed: %v, findings %+v; want a start with only the pass", err, findings)
+		t.Fatalf("with all three listed: %v, findings %+v; want a start with only the pass", err, findings)
 	}
 }
 
@@ -331,6 +333,27 @@ func TestACommandFoundOnTheOperatorsPathIsAddedWithoutShowingItsDirectory(t *tes
 	cfg.StdioIsolation = "on"
 	if _, _, err := planIsolation(cfg, testHost(t, 9)); err == nil || strings.Contains(err.Error(), filepath.Dir(cmd)) {
 		t.Fatalf("on: %v, want a refusal that does not show the directory", err)
+	}
+}
+
+// A command found on the operator's PATH inside one of byward's own paths is refused without showing
+// the own path either, as it is a prefix of the hidden directory.
+func TestACommandFoundOnTheOperatorsPathInsideAnOwnPathIsRefusedWithoutShowingIt(t *testing.T) {
+	for _, mode := range []string{"auto", "on"} {
+		h := testHost(t, 9)
+		dir := filepath.Join(h.tempDir, "bin")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "secret-server"), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the test runs
+			t.Fatal(err)
+		}
+		cfg := isolationCfg(t, mode)
+		cfg.UpstreamCommand, cfg.UpstreamEnv = []string{"secret-server"}, map[string]string{"PATH": dir}
+		_, _, err := planIsolation(cfg, h)
+		if err == nil || strings.Contains(err.Error(), h.tempDir) || strings.Contains(err.Error(), resolved(t, h.tempDir)) || !strings.Contains(err.Error(), "overlaps "+tempDirWhat+", so isolation cannot allow it") {
+			t.Errorf("%s: %v, want a refusal naming TMPDIR without its path", mode, err)
+		}
 	}
 }
 
