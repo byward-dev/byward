@@ -107,6 +107,7 @@ The IdP guides above start with what to register at the IdP; these pages go furt
 ## Contributing
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md): setup, the definition of done, the test and AI-assistance policies.
+- [GOVERNANCE.md](../GOVERNANCE.md): the governance model, how decisions are made, and the roles.
 - [CONTEXT.md](../CONTEXT.md): the domain words, used exactly in code and docs.
 - [Architecture](architecture.md): the components, the trust boundaries and the data flows.
 - [Decisions (ADRs)](adr/README.md), and the [quality lenses](quality-lenses.md) used to grill a feature.

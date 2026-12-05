@@ -15,11 +15,10 @@ self-assessed: no one has audited or certified it.**
   reason. The MUST rows that are not Met do.
 - Links are relative to `docs/security/`. 
 
-**Result:** 40 Met, 5 Partly met, 6 Not met, 4 Not applicable. Silver is blocked by 5 MUST
+**Result:** 42 Met, 3 Partly met, 6 Not met, 4 Not applicable. Silver is blocked by 3 MUST
 criteria:
 
-- **Documentation:** governance, roles_responsibilities, documentation_roadmap and
-  assurance_case.
+- **Documentation:** documentation_roadmap and assurance_case.
 - **Needs a second person:** access_continuity.
 
 ## Basics
@@ -29,9 +28,9 @@ criteria:
 | **achieve_passing** (MUST) Holds the passing badge | Met | Passing since 2026-11-28 (project 17230); the badge is linked from the [README](../../README.md). |
 | **contribution_requirements** (MUST) Contribution docs state what an acceptable contribution is | Met | [CONTRIBUTING.md § Making a change](../../CONTRIBUTING.md#making-a-change): `mise run check`, Conventional Commits, breaking-change marking, self-review; [§ Test policy](../../CONTRIBUTING.md#test-policy); AGENTS.md named as the style guide. |
 | **dco** (SHOULD) Developers assert they may contribute (DCO, CLA or similar) | Not met | [ADR-0023](../adr/0023-project-governance.md) §4 chose no DCO and no CLA: inbound terms rest on Apache-2.0 §5, and agents must not add `Signed-off-by`. [CONTRIBUTING.md § Contribution terms](../../CONTRIBUTING.md#contribution-terms) says "Only submit work you have the right to contribute", but contributors do not assert it per commit. |
-| **governance** (MUST) The governance model (how decisions are made, key roles) is documented | Partly met | The pieces exist but are spread out and the model is not named: one maintainer reviews and merges everything ([CODEOWNERS](../../.github/CODEOWNERS), [CONTRIBUTING.md § Review and merging](../../CONTRIBUTING.md#review-and-merging)); design decisions are ADRs, changed only by a later ADR or a dated amendment ([ADR index](../adr/README.md)); [ADR-0023](../adr/0023-project-governance.md) covers versioning, support and contribution terms. Missing: one page naming the model (a single maintainer), who decides what, how disagreements are settled and how a second maintainer would be added. No `GOVERNANCE.md` exists (also noted in #268). |
+| **governance** (MUST) The governance model (how decisions are made, key roles) is documented | Met | [GOVERNANCE.md](../../GOVERNANCE.md), linked from [CONTRIBUTING.md](../../CONTRIBUTING.md): the model (one maintainer, named in [CODEOWNERS](../../.github/CODEOWNERS), who reviews and merges everything), how decisions are made (ADRs, changed only by a later ADR or a dated amendment, [ADR index](../adr/README.md)), how disagreements are settled (an issue, then the maintainer decides and records it, as an ADR for a design decision) and how a second maintainer would be added. |
 | **code_of_conduct** (MUST) Code of conduct in a standard location | Met | [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md) at the root (Contributor Covenant 3.0, with a reporting contact and an escalation path); linked from CONTRIBUTING.md. |
-| **roles_responsibilities** (MUST) Key roles, their duties, and who holds each are documented | Partly met | Who holds the maintainer role is clear: [CODEOWNERS](../../.github/CODEOWNERS) (`@corker`, "until there is a second maintainer"). The maintainer's tasks are spread over [release.md](../maintainers/release.md), [SECURITY.md](../../SECURITY.md) (first response in 14 days) and [agent-fleet.md](../maintainers/agent-fleet.md) (weekly triage). Contributor and coding-agent duties are in CONTRIBUTING.md and AGENTS.md. No single list of roles with their responsibilities. |
+| **roles_responsibilities** (MUST) Key roles, their duties, and who holds each are documented | Met | [GOVERNANCE.md § Roles](../../GOVERNANCE.md#roles): maintainer, contributor, coding agent and security contact, each with its holder and duties, linking [release.md](../maintainers/release.md), [SECURITY.md](../../SECURITY.md) (first response in 14 days), [CONTRIBUTING.md](../../CONTRIBUTING.md) and [AGENTS.md](../../AGENTS.md). |
 | **access_continuity** (MUST) Project can continue within a week if any one person is lost | Not met | The `byward-dev` organization has one member, who is its only admin, and the repository has one admin collaborator (GitHub API, 2026-12-04). Nothing documents who else could create releases, merge or administer the org, the repository or `byward.dev`. Helps but does not close it: releases are signed keyless through GitHub OIDC ([release.yml](../../.github/workflows/release.yml)), so there is no private signing key to hand over, and the release procedure is written down ([release.md](../maintainers/release.md)). |
 | **bus_factor** (SHOULD) Bus factor of 2 or more | Not met | One maintainer ([ADR-0023](../adr/0023-project-governance.md) Consequences: "Bus factor is one"). Scorecard Contributors 0, Code-Review 0/22 approved changesets (2026-12-04). |
 | **documentation_roadmap** (MUST) Documented roadmap for at least the next year, including what it will not do | Not met | No roadmap file in the repository. GitHub milestones exist (v0.7 and v0.8 open; v0.8 has a one-line plan), which cover the next release or two, not a year. What byward will not do is in [ADR-0001](../adr/0001-scope-auth-only-proxy-entra-first-class.md) (scope and non-goals). |
@@ -113,8 +112,6 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 
 | Criterion | Level | What is missing | Tracking | Cost to close |
 |---|---|---|---|---|
-| governance | MUST | One page naming the model (single maintainer), how decisions are made (ADRs, amendments), how disputes are settled, how a maintainer is added | #268 notes it; else new | **Cheap:** `GOVERNANCE.md`, linked from CONTRIBUTING.md |
-| roles_responsibilities | MUST | One list of roles (maintainer, contributor, coding agent, security contact) with duties and who holds each | new | **Cheap:** same `GOVERNANCE.md` |
 | access_continuity | MUST | A second person able to administer `byward-dev`, merge and release within a week; continuity for `byward.dev` | new (link ADR-0023 Consequences) | **Needs the maintainer and a second person:** add a trusted second org owner (or a documented lockbox and successor arrangement for GitHub org, domain and ghcr), then document it in `GOVERNANCE.md` |
 | documentation_roadmap | MUST | A roadmap for the next 12 months, with what will not be done | new | **Cheap, but the maintainer writes the intents:** `ROADMAP.md` with the year's themes, pointing at the milestones and at ADR-0001's non-goals |
 | test_statement_coverage80 | MUST | Met at 80.4 %, narrowly; `mise run test:cover` measures it, nothing enforces it | ADR-0024 §15 | **Done (#809):** the `test:cover` mise task prints the total. A floor in `check` is a separate decision |
@@ -135,4 +132,4 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 
 ## Counts
 
-Met 40 · Partly met 5 · Not met 6 · Not applicable 4 (55 criteria).
+Met 42 · Partly met 3 · Not met 6 · Not applicable 4 (55 criteria).
