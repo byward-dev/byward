@@ -252,7 +252,7 @@ func TestAnIsolatedCommandOutsideTheRulesFailsItsStartNamingIsolation(t *testing
 }
 
 func TestAnExtraPathTheLauncherCannotAddFailsTheStartNamingIt(t *testing.T) {
-	loop := filepath.Join(t.TempDir(), "loop")
+	loop := filepath.Join(t.TempDir(), "loop") // as internal/isolation's addRule test makes one
 	if err := os.Symlink(loop, loop); err != nil {
 		t.Fatal(err)
 	}
@@ -265,10 +265,5 @@ func TestAnExtraPathTheLauncherCannotAddFailsTheStartNamingIt(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "isolation: rule for "+loop+":") || !errors.Is(err, syscall.ELOOP) {
 		t.Fatalf("Get: %v, want a start error naming the rule for %s and ELOOP", err, loop)
 	}
-	if n := h.m.Len(); n != 0 {
-		t.Fatalf("%d processes left after a refused start", n)
-	}
-	if left, _ := os.ReadDir(tmp); len(left) != 0 {
-		t.Fatalf("the session directory was left behind: %v", left)
-	}
+	h.wantNothingLeft(t, tmp)
 }

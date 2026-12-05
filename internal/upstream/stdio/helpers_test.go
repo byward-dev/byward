@@ -377,3 +377,16 @@ func envOf(t *testing.T, p *Process) map[string]string {
 	}
 	return m
 }
+
+// wantNothingLeft fails t unless a failed start left no process and no session directory in tmp,
+// the harness's TempDir.
+func (h *harness) wantNothingLeft(t *testing.T, tmp string) {
+	t.Helper()
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 || h.m.Len() != 0 {
+		t.Fatalf("left behind: dirs %v, Len %d", left, h.m.Len())
+	}
+}

@@ -626,13 +626,7 @@ func TestCancelledSpawnLeavesNothingBehind(t *testing.T) {
 	if _, _, err := h.m.Get(ctx, "s1", alice); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Get = %v, want context.Canceled", err)
 	}
-	left, err := os.ReadDir(tmp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(left) != 0 || h.m.Len() != 0 {
-		t.Fatalf("left behind: dirs %v, Len %d", left, h.m.Len())
-	}
+	h.wantNothingLeft(t, tmp)
 	if _, _, err := h.m.Get(context.Background(), "s1", alice); err != nil {
 		t.Fatalf("Get after the failed spawn: %v", err)
 	}

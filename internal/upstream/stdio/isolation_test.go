@@ -121,12 +121,7 @@ func TestALauncherFailureFailsTheStartNamingItsCauseAndLeavesNothingBehind(t *te
 			if c.wantErr != nil && !errors.Is(err, c.wantErr) {
 				t.Errorf("Get: %v, want it to wrap %v", err, c.wantErr)
 			}
-			if n := h.m.Len(); n != 0 {
-				t.Errorf("%d processes left after a failed start", n)
-			}
-			if left, _ := os.ReadDir(tmp); len(left) != 0 {
-				t.Errorf("the session directory was left behind: %v", left)
-			}
+			h.wantNothingLeft(t, tmp)
 		})
 	}
 }
