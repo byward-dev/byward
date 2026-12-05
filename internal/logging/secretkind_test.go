@@ -67,11 +67,11 @@ var secretKinds = []struct{ value, class string }{
 	{bywardToken("byw_at_"), "a byward access token"}, // byward's own (#828), each with the shortest body
 	{bywardToken("byw_ac_"), "a byward authorization code"},
 	{bywardToken("byw_rt_"), "a byward refresh token"},
-	{"Bearer " + bywardToken("byw_at_"), "a byward access token"},          // after a space
-	{"https://" + bywardToken("byw_rt_"), "a byward refresh token"},        // after a /
-	{"byw_at_" + "-_" + strings.Repeat("Q7", 20), "a byward access token"}, // a body starting with base64url's - and _
-	{"byw_at_" + "AZaz09-_" + strings.Repeat("Q7", 17), "a byward access token"},
-	{"bywXat_" + strings.Repeat("Q7", 21) + " " + bywardToken("byw_rt_"), "a byward refresh token"}, // after a near-miss prefix // each end of each of the body's ranges
+	{"Bearer " + bywardToken("byw_at_"), "a byward access token"},                                   // after a space
+	{"https://" + bywardToken("byw_rt_"), "a byward refresh token"},                                 // after a /
+	{"byw_at_" + "-_" + strings.Repeat("Q7", 20), "a byward access token"},                          // a body starting with base64url's - and _
+	{"byw_at_" + "AZaz09-_" + strings.Repeat("Q7", 17), "a byward access token"},                    // each end of each of the body's ranges
+	{"bywXat_" + strings.Repeat("Q7", 21) + " " + bywardToken("byw_rt_"), "a byward refresh token"}, // after a near-miss prefix, whose match would hide it
 	{token, jwtKind},
 	{"Bearer " + token, jwtKind},   // as an Authorization header's value
 	{"x\n" + token, jwtKind},       // shown quoted, after the escape \n
@@ -223,6 +223,7 @@ func TestShownSecretKindReadsAValueAsItIsShown(t *testing.T) {
 		{"a password key starting a value shown quoted", strconv.Quote("password=" + "Q7Q7Q7\t"), passwordKind},
 		{"an escape between a prefix and its tail", strconv.Quote("ghp_\t" + tail), ""},
 		{"an escape in a URL's user name", strconv.Quote("postgres://a\tpp:Q7q7Q7@db/x"), passwordKind},
+		{"a backslash before a byward token", `\` + bywardToken("byw_at_"), "a byward access token"}, // \b is no escape to eat it
 		{"percent-escaped in upper case", "https://up.example/ghp%5F" + tail, "a GitHub token"},
 		{"percent-escaped in lower case", "https://up.example/ghp%5f" + tail, "a GitHub token"},
 		{"a percent-escaped tab before a token", "https://up.example/x%09" + tok, "a GitHub token"}, // each end of the ranges

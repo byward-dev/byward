@@ -37,6 +37,9 @@ var secretKinds = []struct{ value, class string }{
 	{fakeToken("xapp-"), "a Slack token"},
 	{fakeToken("xoxe.xapp-"), "a Slack token"},
 	{fakeToken("xwfp-"), "a Slack token"},
+	{"byw_at_" + strings.Repeat("Q7", 21), "a byward access token"}, // byward's own (#828)
+	{"byw_ac_" + strings.Repeat("Q7", 21), "a byward authorization code"},
+	{"byw_rt_" + strings.Repeat("Q7", 21), "a byward refresh token"},
 	{"--token=" + fakeToken("ghp_"), "a GitHub token"},                       // after a character that is not a word's
 	{"Bearer " + fakeToken("xoxb-"), "a Slack token"},                        // after a space
 	{"\t" + fakeToken("ghp_"), "a GitHub token"},                             // shown quoted, after the escape \t

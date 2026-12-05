@@ -2,27 +2,23 @@ package logging_test
 
 import (
 	"bytes"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/logging"
-	"github.com/byward-dev/byward/internal/origin"
 	"github.com/byward-dev/byward/internal/testutil/sealingkey"
 	"github.com/byward-dev/byward/internal/token"
 )
 
-// mintedTokens are a real access token, authorization code and refresh token, as the broker issues
-// them (#828): what a client holds and may send in any header byward logs.
+// mintedTokens are a real token of every type internal/token seals, and a refresh token, as the
+// broker issues them (#828): what a client holds and may send in any header byward logs. Every
+// sealed type is tried, so a new one fails TestEveryBearerTokenBywardIssuesIsRedactedInALog until
+// the secret catalogue lists its prefix.
 func mintedTokens(t *testing.T) map[string]string {
 	t.Helper()
-	dir := t.TempDir()
-	sealingkey.Write(t, dir, "k1")
-	ring, err := token.LoadKeyRing(dir, func(string) error { return nil })
+	ring, err := token.LoadKeyRing(sealingkey.Dir(t), func(string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,26 +27,38 @@ func mintedTokens(t *testing.T) map[string]string {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	claims := token.Claims{GrantID: "g-1", Subject: "tid-1:oid-1", IssuedAt: now, ExpiresAt: now.Add(time.Hour)}
-	code, err := sealer.Seal(token.Code, claims)
-	if err != nil {
-		t.Fatal(err)
+	minted := map[string]string{}
+	for ty := range 256 {
+		var refusals []error
+		for _, clientID := range []string{"", "client-1"} { // a code carries no client ID, an access token one
+			claims := token.Claims{GrantID: "g-1", Subject: "tid-1:oid-1", ClientID: clientID, IssuedAt: now, ExpiresAt: now.Add(time.Hour)}
+			if tok, err := sealer.Seal(token.Type(ty), claims); err == nil {
+				minted[fmt.Sprintf("sealed type %d", ty)] = tok
+				refusals = nil
+				break
+			} else {
+				refusals = append(refusals, err)
+			}
+		}
+		if len(refusals) > 0 && refusals[0].Error() != "token: wrong token type" {
+			t.Fatalf("sealed type %d seals with neither claim set (%v); give this test claims it seals", ty, refusals)
+		}
 	}
-	claims.ClientID = "client-1"
-	access, err := sealer.Seal(token.Access, claims)
-	if err != nil {
-		t.Fatal(err)
+	if len(minted) < 2 {
+		t.Fatalf("minted %d sealed types, want the access token and the code at least", len(minted))
 	}
-	refresh, _ := token.NewRefreshToken()
-	return map[string]string{"access token": access, "authorization code": code, "refresh token": refresh}
+	refresh, _ := token.NewRefreshToken() // the hash is what the store keeps
+	minted["refresh token"] = refresh
+	return minted
 }
 
-// #828: each of byward's own tokens, minted for real, is redacted wherever a log shows a string
-// attribute, in either format, alone or as a client might wrap it; origin_rejected logged one sent as
-// the Origin header in clear.
-func TestEveryTokenBywardIssuesIsRedactedInALog(t *testing.T) {
+// #828: each of byward's own bearer tokens, minted for real, is redacted wherever a log shows a
+// string attribute, in either format, alone or as a client might wrap it; origin_rejected logged one
+// sent as the Origin header in clear. The printing-surface walk (cmd/byward/walk_test.go) takes
+// each kind to every surface.
+func TestEveryBearerTokenBywardIssuesIsRedactedInALog(t *testing.T) {
 	for kind, tok := range mintedTokens(t) {
-		for _, v := range []string{tok, "Bearer " + tok, "https://" + tok, "access_token=" + tok} {
+		for _, v := range []string{tok, "https://" + tok, "access_token=" + tok, `{"t":"` + tok + `"}`} {
 			if !logging.LooksSecret(v) {
 				t.Errorf("%s: LooksSecret(<%d bytes>) = false, want true", kind, len(v))
 			}
@@ -60,40 +68,6 @@ func TestEveryTokenBywardIssuesIsRedactedInALog(t *testing.T) {
 				if strings.Contains(b.String(), tok) || !strings.Contains(b.String(), "[REDACTED]") {
 					t.Errorf("%s, %s: the line shows the token or no [REDACTED]: %s", kind, format, b.String())
 				}
-			}
-		}
-	}
-}
-
-// #828 as found: each real token a client sends as its Origin, as its Host or in its path is
-// refused or served without the token reaching the audit stream or the request log.
-func TestARealTokenInAClientsOriginHostOrPathNeverReachesTheLogs(t *testing.T) {
-	allowed := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	for kind, tok := range mintedTokens(t) {
-		for _, tc := range []struct {
-			where   string
-			handler func(*audit.Log, *slog.Logger) http.Handler
-			set     func(*http.Request)
-		}{
-			{"Origin", func(rec *audit.Log, _ *slog.Logger) http.Handler {
-				return origin.Origins(rec, []string{"https://app.example"}, allowed)
-			},
-				func(r *http.Request) { r.Header.Set("Origin", tok) }},
-			{"Host", func(rec *audit.Log, _ *slog.Logger) http.Handler {
-				return origin.Hosts(rec, []string{"mcp.example.com"}, allowed)
-			},
-				func(r *http.Request) { r.Host = tok }},
-			{"path", func(_ *audit.Log, log *slog.Logger) http.Handler { return logging.Middleware(log, allowed) },
-				func(r *http.Request) { r.URL.Path = "/" + tok }},
-		} {
-			var b bytes.Buffer
-			log := logging.New(&b, "json")
-			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-			r.Host = "mcp.example.com"
-			tc.set(r)
-			tc.handler(audit.New(log, nil, time.Now), log).ServeHTTP(httptest.NewRecorder(), r)
-			if strings.Contains(b.String(), tok) || !strings.Contains(b.String(), "[REDACTED]") {
-				t.Errorf("%s in the %s: the log shows the token or no [REDACTED]: %s", kind, tc.where, b.String())
 			}
 		}
 	}

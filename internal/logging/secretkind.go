@@ -51,8 +51,9 @@ var tokenPattern, tokenClass = func() (*regexp.Regexp, map[string]string) {
 
 // bywardTokens are byward's own bearer secrets, each with the class secretKind names (#828): the
 // prefixes internal/token gives them (AccessPrefix, CodePrefix, RefreshPrefix), which this package
-// cannot import, so a test pins them equal. Each is matched by its prefix and its body's shape
-// (bywardBody), so the names byward gives its cookies (byw_login_, byw_consent_, byw_hint_) are not.
+// cannot import, so a test mints one of each and needs it found. Each is matched by its prefix and
+// its body's shape (bywardBody), so the names byward gives its cookies (byw_login_, byw_consent_,
+// byw_hint_) are not.
 // The MCP session ID (byw_ms_, internal/mcpsession) is no bearer secret: it opens only for a request
 // that already carries the access token of the user it was sealed for, so it is not listed.
 var bywardTokens = []struct{ prefix, class string }{
@@ -68,7 +69,7 @@ var bywardTokens = []struct{ prefix, class string }{
 const bywardBody = `[A-Za-z0-9_-]{42}`
 
 // bywardPattern is every byward token prefix at once, each then followed by its body; bywardClass
-// names the kind each prefix is.
+// names the kind each prefix is. It is built as tokenPattern is, with byward's body.
 var bywardPattern, bywardClass = func() (*regexp.Regexp, map[string]string) {
 	prefixes := make([]string, len(bywardTokens))
 	class := make(map[string]string, len(bywardTokens))
@@ -129,7 +130,7 @@ var percentEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 // neither a word's nor a separator (NUL), as an escape inside a URL's user part is a character of
 // that part, user name or password, where a space would end it; each reading is checked as it is
 // and with each percent-escape undone, an escaped space or control character to the reading's own
-// character, as a Go escape is.
+// character, as a Go escape is. The value as it is is read first.
 //
 // A JSON document, an object or array and nothing else, is read by its parts instead (jsonKind): a
 // log line an upstream writes as JSON names an origin and, later, an email, which read as one text
@@ -138,7 +139,10 @@ func ShownSecretKind(shown string) string {
 	if kind, ok := jsonKind(shown); ok {
 		return kind
 	}
-	read := []string{}
+	read := []string{shown} // as it is too: an escape reading eats the b of a \byw_at_ token (#828)
+	if k := secretKind(shown); k != "" {
+		return k
+	}
 	for _, escape := range []string{" ", "\x00"} {
 		escaped := goEscape.ReplaceAllString(shown, escape)
 		decoded := percentEscape.ReplaceAllStringFunc(escaped, func(e string) string {
