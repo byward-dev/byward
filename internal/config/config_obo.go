@@ -28,8 +28,9 @@ func scopeSlash(s string) int {
 
 // onBehalfOf reads the downstream token settings: Entra's On-Behalf-Of (ADR-0017), full scope URIs of
 // one downstream API, or an oidc IdP's token exchange (ADR-0033), an audience and plain scope names;
-// and a header of its own for an HTTP upstream. A stdio upstream asks a socket for its token
-// instead, so a header set for it would have no effect: its StdioHint refuses it.
+// and a header of its own for an HTTP upstream, with the token's form in it. A stdio upstream asks a
+// socket for its token instead, so a header or form set for it would have no effect: their StdioHints
+// refuse them.
 func (c *Config) onBehalfOf(v *Values) []error {
 	oboHeaderName := v.NameAsGiven("obo-header")
 	var errs []error
@@ -51,6 +52,11 @@ func (c *Config) onBehalfOf(v *Values) []error {
 	default:
 		errs = append(errs, c.tokenExchange(v)...)
 	}
+	form, err := parseWord(v.value("obo-header-value"), "bearer", "bare")
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.OBOHeaderValue = form
 	h, err := parseHeaderName(v.value("obo-header"))
 	if err != nil {
 		return append(errs, err)

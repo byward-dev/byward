@@ -34,6 +34,7 @@ func wireOBO(w *wiring, a *auth) error {
 			reason += " with scopes " + strings.Join(cfg.OBOScopes, " ")
 		}
 	}
+	a.downstream.bare = cfg.OBOHeaderValue == "bare"
 	reason += "; access tokens are capped at the stored IdP token's expiry"
 	if cfg.UpstreamCommand != nil {
 		w.log.Info(msg, "reason", reason+"; each stdio process asks its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET)")
