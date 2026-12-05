@@ -86,26 +86,32 @@ func refusalGaps(fset *token.FileSet, f *ast.File, sites bool) []refusalGap {
 		}
 		fn := fd.Name.Name
 		if sites {
-			var walk func(b *ast.BlockStmt, recorded bool)
-			walk = func(b *ast.BlockStmt, recorded bool) {
-				returned := returnsRefusal(b)
-				for _, s := range b.List {
+			var walk func(list []ast.Stmt, recorded bool)
+			walk = func(list []ast.Stmt, recorded bool) {
+				returned := returnsRefusal(list)
+				for _, s := range list {
 					if isCallTo(s, "refuseAuthorization") {
 						recorded = true
 					}
 					if what, ok := refusalAnswer(s); ok && !recorded && !returned {
 						gap(fn, s, what)
 					}
-					ast.Inspect(s, func(n ast.Node) bool { // nested blocks, closures' bodies included
-						if nb, ok := n.(*ast.BlockStmt); ok {
-							walk(nb, recorded)
-							return false
+					ast.Inspect(s, func(n ast.Node) bool { // nested statement lists: blocks, closures' bodies, cases
+						switch n := n.(type) {
+						case *ast.BlockStmt:
+							walk(n.List, recorded)
+						case *ast.CaseClause:
+							walk(n.Body, recorded)
+						case *ast.CommClause:
+							walk(n.Body, recorded)
+						default:
+							return true
 						}
-						return true
+						return false
 					})
 				}
 			}
-			walk(fd.Body, false)
+			walk(fd.Body.List, false)
 		}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			as, ok := n.(*ast.AssignStmt)
@@ -186,16 +192,16 @@ func exprString(e ast.Expr) string {
 	return fmt.Sprintf("%T", e)
 }
 
-// returnsRefusal reports whether b returns an audit.Event literal or a clientRefusal call, the
-// refusal loadClient hands its caller to record.
-func returnsRefusal(b *ast.BlockStmt) bool {
-	for _, s := range b.List {
+// returnsRefusal reports whether list returns an audit.Event literal with a Reason or a clientRefusal
+// call: the refusal loadClient hands its caller, who records it only when its Reason is set.
+func returnsRefusal(list []ast.Stmt) bool {
+	for _, s := range list {
 		ret, ok := s.(*ast.ReturnStmt)
 		if !ok {
 			continue
 		}
 		for _, r := range ret.Results {
-			if cl, ok := r.(*ast.CompositeLit); ok && exprString(cl.Type) == "audit.Event" {
+			if cl, ok := r.(*ast.CompositeLit); ok && exprString(cl.Type) == "audit.Event" && slices.ContainsFunc(cl.Elts, isReasonField) {
 				return true
 			}
 			if c, ok := r.(*ast.CallExpr); ok {
@@ -206,6 +212,16 @@ func returnsRefusal(b *ast.BlockStmt) bool {
 		}
 	}
 	return false
+}
+
+// isReasonField reports whether e is a Reason: … element of a struct literal.
+func isReasonField(e ast.Expr) bool {
+	kv, ok := e.(*ast.KeyValueExpr)
+	if !ok {
+		return false
+	}
+	k, ok := kv.Key.(*ast.Ident)
+	return ok && k.Name == "Reason"
 }
 
 // passesToRefuse reports whether body calls b.refuseAuthorization with name as its event.
@@ -244,27 +260,37 @@ func TestTheRefusalScanFindsAnAnswerWithoutARecord(t *testing.T) {
 	const pkg = "package broker\n"
 	for _, tc := range []struct {
 		name, src string
+		outside   bool     // a file outside refusalFiles: only loadClient calls are checked
 		want      []string // the gaps found, by what
 	}{
-		{"a 4xx page without a record", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusBadRequest, "t", "h") }`, []string{"authorize: page 400"}},
-		{"a 4xx page after its record", `func (b *Broker) authorize(w, r any) { b.refuseAuthorization(r, e); b.page(w, r, http.StatusBadRequest, "t", "h") }`, nil},
-		{"a record after the page", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusForbidden, "t", "h"); b.refuseAuthorization(r, e) }`, []string{"authorize: page 403"}},
-		{"a record in another branch", `func (b *Broker) authorize(w, r any) { if x { b.refuseAuthorization(r, e) }; if y { b.page(w, r, http.StatusConflict, "t", "h") } }`, []string{"authorize: page 409"}},
-		{"a record in an enclosing block", `func (b *Broker) authorize(w, r any) { b.refuseAuthorization(r, e); if y { b.page(w, r, http.StatusConflict, "t", "h") } }`, nil},
-		{"a redirect without a record", `func (b *Broker) authorize(w, r any) { b.redirectError(w, r, u, s, "invalid_scope", "d") }`, []string{"authorize: redirectError invalid_scope"}},
-		{"a redirect in a closure without a record", `func (b *Broker) authorize(w, r any) { fail := func(code string) { b.redirectError(w, r, u, s, code, "d") }; fail("x") }`, []string{"authorize: redirectError ?"}},
-		{"a redirect in a closure with its record", `func (b *Broker) authorize(w, r any) { fail := func(code string) { b.refuseAuthorization(r, e); b.redirectError(w, r, u, s, code, "d") }; fail("x") }`, nil},
-		{"a page in a closure with its record", `func (b *Broker) readAnswer(w, r any) { unreadable := func() { b.refuseAuthorization(r, e); b.page(w, r, http.StatusBadRequest, "t", "h") }; unreadable() }`, nil},
-		{"a page with a status by another name", `func (b *Broker) consent(w, r any) { b.page(w, r, status, "t", "h") }`, []string{"consent: page with status status"}},
-		{"a page with an unlisted status", `func (b *Broker) consent(w, r any) { b.page(w, r, http.StatusGone, "t", "h") }`, []string{"consent: page with status http.StatusGone"}},
-		{"429 is rate_limited's", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusTooManyRequests, "t", "h") }`, nil},
-		{"5xx is an outage", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusServiceUnavailable, "t", "h") }`, nil},
-		{"a page that returns its refusal", `func (b *Broker) loadClient(w, r any) (c, audit.Event, bool) { if x { b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, audit.Event{Reason: "r"}, false }; return nil, audit.Event{}, true }`, nil},
-		{"a page that returns clientRefusal", `func (b *Broker) loadClient(w, r any) (c, audit.Event, bool) { if x { b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, clientRefusal(id, err), false }; return }`, nil},
-		{"a page that returns no refusal", `func (b *Broker) loadClient(w, r any) (_ c, refused audit.Event, ok bool) { if x { b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, refused, false }; return }`, []string{"loadClient: page 400"}},
-		{"loadClient's refusal recorded", `func (b *Broker) consent(w, r any) { c, refused, ok := b.loadClient(w, r, id, u); if !ok { b.refuseAuthorization(r, refused) } }`, nil},
-		{"loadClient's refusal dropped", `func (b *Broker) consent(w, r any) { c, _, ok := b.loadClient(w, r, id, u) }`, []string{"consent: loadClient's refusal dropped"}},
-		{"loadClient's refusal never recorded", `func (b *Broker) consent(w, r any) { c, refused, ok := b.loadClient(w, r, id, u); _ = refused }`, []string{"consent: loadClient's refusal dropped"}},
+		{"a 4xx page without a record", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusBadRequest, "t", "h") }`, false, []string{"authorize: page 400"}},
+		{"a 4xx page after its record", `func (b *Broker) authorize(w, r any) { b.refuseAuthorization(r, e); b.page(w, r, http.StatusBadRequest, "t", "h") }`, false, nil},
+		{"a record after the page", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusForbidden, "t", "h"); b.refuseAuthorization(r, e) }`, false, []string{"authorize: page 403"}},
+		{"a record in another branch", `func (b *Broker) authorize(w, r any) { if x { b.refuseAuthorization(r, e) }; if y { b.page(w, r, http.StatusConflict, "t", "h") } }`, false, []string{"authorize: page 409"}},
+		{"a record in an enclosing block", `func (b *Broker) authorize(w, r any) { b.refuseAuthorization(r, e); if y { b.page(w, r, http.StatusConflict, "t", "h") } }`, false, nil},
+		{"a redirect without a record", `func (b *Broker) authorize(w, r any) { b.redirectError(w, r, u, s, "invalid_scope", "d") }`, false, []string{"authorize: redirectError invalid_scope"}},
+		{"a redirect in a closure without a record", `func (b *Broker) authorize(w, r any) { fail := func(code string) { b.redirectError(w, r, u, s, code, "d") }; fail("x") }`, false, []string{"authorize: redirectError ?"}},
+		{"a redirect in a closure with its record", `func (b *Broker) authorize(w, r any) { fail := func(code string) { b.refuseAuthorization(r, e); b.redirectError(w, r, u, s, code, "d") }; fail("x") }`, false, nil},
+		{"a page in a closure with its record", `func (b *Broker) readAnswer(w, r any) { unreadable := func() { b.refuseAuthorization(r, e); b.page(w, r, http.StatusBadRequest, "t", "h") }; unreadable() }`, false, nil},
+		{"a page with a status by another name", `func (b *Broker) consent(w, r any) { b.page(w, r, status, "t", "h") }`, false, []string{"consent: page with status status"}},
+		{"a page with an unlisted status", `func (b *Broker) consent(w, r any) { b.page(w, r, http.StatusGone, "t", "h") }`, false, []string{"consent: page with status http.StatusGone"}},
+		{"429 is rate_limited's", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusTooManyRequests, "t", "h") }`, false, nil},
+		{"5xx is an outage", `func (b *Broker) authorize(w, r any) { b.page(w, r, http.StatusServiceUnavailable, "t", "h") }`, false, nil},
+		{"a page that returns its refusal", `func (b *Broker) loadClient(w, r any) (c, audit.Event, bool) { if x { b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, audit.Event{Reason: "r"}, false }; return nil, audit.Event{}, true }`, false, nil},
+		{"a page that returns clientRefusal", `func (b *Broker) loadClient(w, r any) (c, audit.Event, bool) { if x { b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, clientRefusal(id, err), false }; return }`, false, nil},
+		{"a page that returns no refusal", `func (b *Broker) loadClient(w, r any) (_ c, refused audit.Event, ok bool) { if x { b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, refused, false }; return }`, false, []string{"loadClient: page 400"}},
+		{"loadClient's refusal recorded", `func (b *Broker) consent(w, r any) { c, refused, ok := b.loadClient(w, r, id, u); if !ok { b.refuseAuthorization(r, refused) } }`, false, nil},
+		{"loadClient's refusal dropped", `func (b *Broker) consent(w, r any) { c, _, ok := b.loadClient(w, r, id, u) }`, false, []string{"consent: loadClient's refusal dropped"}},
+		{"a page that returns an empty refusal", `func (b *Broker) loadClient(w, r any) (c, audit.Event, bool) { if x { b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, audit.Event{}, false }; return }`, false, []string{"loadClient: page 400"}},
+		{"a page in a switch case without a record", `func (b *Broker) authorize(w, r any) { switch { case x: b.page(w, r, http.StatusBadRequest, "t", "h") } }`, false, []string{"authorize: page 400"}},
+		{"a page in a switch case after its record", `func (b *Broker) authorize(w, r any) { switch { case x: b.refuseAuthorization(r, e); b.page(w, r, http.StatusBadRequest, "t", "h") } }`, false, nil},
+		{"a switch case that returns clientRefusal", `func (b *Broker) loadClient(w, r any) (c, audit.Event, bool) { switch { case x: b.page(w, r, http.StatusBadRequest, "t", "h"); return nil, clientRefusal(id, err), false }; return }`, false, nil},
+		{"a page in a select case without a record", `func (b *Broker) consent(w, r any) { select { case <-c: b.page(w, r, http.StatusForbidden, "t", "h") } }`, false, []string{"consent: page 403"}},
+		{"a closure defined after the record", `func (b *Broker) authorize(w, r any) { b.refuseAuthorization(r, e); f := func() { b.page(w, r, http.StatusBadRequest, "t", "h") }; f() }`, false, nil},
+		{"a closure defined before the record", `func (b *Broker) authorize(w, r any) { f := func() { b.page(w, r, http.StatusBadRequest, "t", "h") }; b.refuseAuthorization(r, e); f() }`, false, []string{"authorize: page 400"}},
+		{"loadClient's refusal dropped in an if", `func (b *Broker) consent(w, r any) { if c, _, ok := b.loadClient(w, r, id, u); !ok { return } }`, false, []string{"consent: loadClient's refusal dropped"}},
+		{"only loadClient calls outside the refusal files", `func (b *Broker) askAfterMismatch(w, r any) { b.page(w, r, http.StatusBadRequest, "t", "h"); c, _, ok := b.loadClient(w, r, id, u) }`, true, []string{"askAfterMismatch: loadClient's refusal dropped"}},
+		{"loadClient's refusal never recorded", `func (b *Broker) consent(w, r any) { c, refused, ok := b.loadClient(w, r, id, u); _ = refused }`, false, []string{"consent: loadClient's refusal dropped"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fset := token.NewFileSet()
@@ -273,7 +299,7 @@ func TestTheRefusalScanFindsAnAnswerWithoutARecord(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got []string
-			for _, g := range refusalGaps(fset, f, true) {
+			for _, g := range refusalGaps(fset, f, !tc.outside) {
 				got = append(got, g.what)
 			}
 			if !slices.Equal(got, tc.want) {
@@ -281,15 +307,4 @@ func TestTheRefusalScanFindsAnAnswerWithoutARecord(t *testing.T) {
 			}
 		})
 	}
-	t.Run("loadClient calls are checked outside the refusal files", func(t *testing.T) {
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, "x.go", pkg+`func (b *Broker) askAfterMismatch(w, r any) { b.page(w, r, http.StatusBadRequest, "t", "h"); c, _, ok := b.loadClient(w, r, id, u) }`, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		gaps := refusalGaps(fset, f, false)
-		if len(gaps) != 1 || gaps[0].what != "askAfterMismatch: loadClient's refusal dropped" {
-			t.Fatalf("gaps %v, want only the dropped refusal", gaps)
-		}
-	})
 }
