@@ -185,6 +185,9 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 		r.Method = v
 		tracing.Middleware(func(*http.Request) string { return "/mcp" }, allowed).ServeHTTP(httptest.NewRecorder(), r)
+		if n := len(exp.GetSpans()); n != 1 {
+			t.Fatalf("the trace span surface exported %d spans, want 1", n) // none would read as kept out
+		}
 		var b strings.Builder
 		for _, span := range exp.GetSpans() {
 			b.WriteString(span.Name + "\n")

@@ -151,14 +151,14 @@ func (l otelLog) Error(_ error, msg string, _ ...any) { l.log.Warn(tracingError,
 func (l otelLog) WithValues(...any) logr.LogSink      { return l }
 func (l otelLog) WithName(string) logr.LogSink        { return l }
 
-// knownMethods are the methods a span names as they are: RFC 9110's and PATCH (RFC 5789), the
-// "known" methods of OpenTelemetry's HTTP semantic conventions. Any other method a client sends is
+// knownMethods are the methods a span names as they are: RFC 9110's, PATCH (RFC 5789) and QUERY
+// (httpbis-safe-method-w-body), the "known" methods of OpenTelemetry's HTTP semantic conventions. Any other method a client sends is
 // recorded as _OTHER, and the span is named HTTP, as the conventions require; it can be a secret,
 // such as a token sent as the method (#828), so http.request.method_original, which would hold it,
 // is never set.
 var knownMethods = map[string]bool{
 	http.MethodGet: true, http.MethodHead: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true,
-	http.MethodConnect: true, http.MethodOptions: true, http.MethodTrace: true, http.MethodPatch: true,
+	http.MethodConnect: true, http.MethodOptions: true, http.MethodTrace: true, http.MethodPatch: true, "QUERY": true,
 }
 
 // Middleware starts the server span for each request, named by route(r), a fixed set of names. A

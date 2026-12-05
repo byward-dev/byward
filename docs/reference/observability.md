@@ -193,10 +193,11 @@ standard variables, e.g. `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOI
   `OTEL_ATTRIBUTE_COUNT_LIMIT` that is not a number is printed to stderr with its value at start, even with tracing
   off.
 - One server span per request, named `<METHOD> <route pattern>` (e.g. `POST /mcp`), continuing an inbound
-  `traceparent` header. A method other than RFC 9110's and `PATCH` is recorded as `_OTHER` in
+  `traceparent` header. A method other than RFC 9110's, `PATCH` and `QUERY` is recorded as `_OTHER` in
   `http.request.method`, and the span is named `HTTP <route pattern>`, as the
-  [HTTP span conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/) require; the method a
-  client sent can hold a secret, so `http.request.method_original` is not set. It records `http.response.status_code`, and its status is `Error` for a 5xx. A response
+  [HTTP span conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/) require; the method a client
+  sent can hold a secret, so `http.request.method_original` is not set. It records `http.response.status_code`, and
+  its status is `Error` for a 5xx. A response
   [cut off after its headers](#a-stream-cut-off-after-its-headers) also records why as `error.type`.
 - `traceparent` toward the upstream is our span's; with tracing off an inbound `traceparent` passes through unchanged.
 - The MCP body, including `params._meta`, is never read or changed. A client that puts trace context only in `_meta`

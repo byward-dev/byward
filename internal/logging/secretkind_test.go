@@ -215,12 +215,12 @@ func TestShownSecretKindReadsAValueAsItIsShown(t *testing.T) {
 		{"quoted after \\u00ad", strconv.Quote("\u00ad" + tok), "a GitHub token"},
 		{"quoted after \\U000f0000", strconv.Quote("\U000f0000" + tok), "a GitHub token"},
 		{"quoted after \\U000e009a", strconv.Quote("\U000e009a" + tok), "a GitHub token"},
-		{"a \\x escape before a scheme of hex letters", strconv.Quote("\x01db2://app:Q7q7Q7@db/x"), passwordKind}, // an escape takes only its own digits
+		{"a \\x escape before a scheme of hex letters", strconv.Quote("\x01db2://app:Q7q7Q7@db/x"), passwordKind}, // found as it is too (#828)
 		{"a \\u escape before a scheme of hex letters", strconv.Quote("\u00addb2://app:Q7q7Q7@db/x"), passwordKind},
 		{"a \\U escape before a scheme of hex letters", strconv.Quote("\U000e0001db2://app:Q7q7Q7@db/x"), passwordKind},
-		{"a \\x escape before a JWT", strconv.Quote("\xf0" + token), jwtKind}, // an escape takes only its own digits, though the value read as it is hides it above (#828)
-		{"a \\u escape before a JWT", strconv.Quote("\u00ad" + token), jwtKind},
-		{"a \\U escape before a JWT", strconv.Quote("\U000e0001" + token), jwtKind},
+		{"a \\x escape before a JWT, whose e is a hex letter", strconv.Quote("\xf0" + token), jwtKind}, // an escape takes only its own digits
+		{"a \\u escape before a JWT, whose e is a hex letter", strconv.Quote("\u00ad" + token), jwtKind},
+		{"a \\U escape before a JWT, whose e is a hex letter", strconv.Quote("\U000e0001" + token), jwtKind},
 		{"a quoted \" in a URL's user name", strconv.Quote("postgres://a\"pp:Q7q7Q7@db/x\t"), passwordKind},
 		{"an escaped backslash before a password key", `"host=db\\password=` + "Q7Q7Q7" + `\t"`, passwordKind},
 		{"a password key starting a value shown quoted", strconv.Quote("password=" + "Q7Q7Q7\t"), passwordKind},

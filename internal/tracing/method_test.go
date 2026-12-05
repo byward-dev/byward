@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel"
@@ -11,7 +12,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-// A server span names a method of RFC 9110, or PATCH, as it is, in its name and http.request.method.
+// A server span names a method of RFC 9110, PATCH or QUERY as it is, in its name and http.request.method.
 // Any other method, which a client can make hold a secret (#828), is _OTHER and the span is named
 // HTTP, as OpenTelemetry's HTTP semantic conventions require; the method is in no attribute.
 func TestASpanNamesOnlyAKnownMethodAndAnyOtherIsOther(t *testing.T) {
@@ -26,7 +27,7 @@ func TestASpanNamesOnlyAKnownMethodAndAnyOtherIsOther(t *testing.T) {
 		{"PUT", "PUT /mcp", "PUT"}, {"DELETE", "DELETE /mcp", "DELETE"}, {"CONNECT", "CONNECT /mcp", "CONNECT"},
 		{"OPTIONS", "OPTIONS /mcp", "OPTIONS"}, {"TRACE", "TRACE /mcp", "TRACE"}, {"PATCH", "PATCH /mcp", "PATCH"},
 		{"get", "HTTP /mcp", "_OTHER"},      // methods are case-sensitive
-		{"QUERY", "HTTP /mcp", "_OTHER"},    // a draft's, not yet RFC 9110's
+		{"QUERY", "QUERY /mcp", "QUERY"},    // the conventions' too, from an IETF draft
 		{"PROPFIND", "HTTP /mcp", "_OTHER"}, // WebDAV's
 		{"byw_at_Q7Q7Q7Q7", "HTTP /mcp", "_OTHER"},
 	} {
@@ -47,7 +48,7 @@ func TestASpanNamesOnlyAKnownMethodAndAnyOtherIsOther(t *testing.T) {
 		}
 		if tc.attr == "_OTHER" {
 			for k, v := range attrs {
-				if v == tc.method {
+				if strings.Contains(v, tc.method) {
 					t.Errorf("%s: attribute %s holds the method", tc.method, k)
 				}
 			}
