@@ -67,3 +67,58 @@ an MCP request's tool name, as the audit stream shows it | password cut across J
 an MCP request's tool name, as the audit stream shows it | password cut across JSON, text before the scheme | shown
 an MCP request's tool name, as the audit stream shows it | password cut across JSON, a percent-encoded @ | shown
 an MCP request's tool name, as the audit stream shows it | password cut across JSON, a password trimmed away | shown
+origin_rejected, the Origin header | DSN with JSON-escaped slashes, outside JSON | shown
+origin_rejected, the Origin header | JSON line naming an origin, then an email | shown
+origin_rejected, the Origin header | password cut across JSON before the : | shown
+origin_rejected, the Origin header | password cut across JSON at the : | shown
+origin_rejected, the Origin header | password cut across JSON after an all-digit part | shown
+origin_rejected, the Origin header | password cut across JSON, text before the scheme | shown
+origin_rejected, the Origin header | password cut across JSON, a percent-encoded @ | shown
+origin_rejected, the Origin header | password cut across JSON, a password trimmed away | shown
+host_rejected, the Host header | DSN with JSON-escaped slashes, outside JSON | shown
+host_rejected, the Host header | JSON line naming an origin, then an email | shown
+host_rejected, the Host header | password cut across JSON before the : | shown
+host_rejected, the Host header | password cut across JSON at the : | shown
+host_rejected, the Host header | password cut across JSON after an all-digit part | shown
+host_rejected, the Host header | password cut across JSON, text before the scheme | shown
+host_rejected, the Host header | password cut across JSON, a percent-encoded @ | shown
+host_rejected, the Host header | password cut across JSON, a password trimmed away | shown
+the request log, the path | DSN with JSON-escaped slashes, outside JSON | shown
+the request log, the method | DSN with JSON-escaped slashes, outside JSON | shown
+the request log, the method | JSON line naming an origin, then an email | shown
+the request log, the method | password cut across JSON before the : | shown
+the request log, the method | password cut across JSON at the : | shown
+the request log, the method | password cut across JSON after an all-digit part | shown
+the request log, the method | password cut across JSON, text before the scheme | shown
+the request log, the method | password cut across JSON, a percent-encoded @ | shown
+the request log, the method | password cut across JSON, a password trimmed away | shown
+the request log, the Mcp-Method header | DSN with JSON-escaped slashes, outside JSON | shown
+the request log, the Mcp-Method header | JSON line naming an origin, then an email | shown
+the request log, the Mcp-Method header | password cut across JSON before the : | shown
+the request log, the Mcp-Method header | password cut across JSON at the : | shown
+the request log, the Mcp-Method header | password cut across JSON after an all-digit part | shown
+the request log, the Mcp-Method header | password cut across JSON, text before the scheme | shown
+the request log, the Mcp-Method header | password cut across JSON, a percent-encoded @ | shown
+the request log, the Mcp-Method header | password cut across JSON, a password trimmed away | shown
+an audit record, the client_id a client gave | DSN with JSON-escaped slashes, outside JSON | shown
+an audit record, the client_id a client gave | JSON line naming an origin, then an email | shown
+an audit record, the client_id a client gave | password cut across JSON before the : | shown
+an audit record, the client_id a client gave | password cut across JSON at the : | shown
+an audit record, the client_id a client gave | password cut across JSON after an all-digit part | shown
+an audit record, the client_id a client gave | password cut across JSON, text before the scheme | shown
+an audit record, the client_id a client gave | password cut across JSON, a percent-encoded @ | shown
+an audit record, the client_id a client gave | password cut across JSON, a password trimmed away | shown
+a trace span, the tracestate a client sent | userinfo | shown
+a trace span, the tracestate a client sent | GitHub token | shown
+a trace span, the tracestate a client sent | Slack token | shown
+a trace span, the tracestate a client sent | JWT | shown
+a trace span, the tracestate a client sent | GitHub token percent-escaped | shown
+a trace span, the tracestate a client sent | opaque Bearer credential | shown
+a trace span, the tracestate a client sent | DSN in a JSON line | shown
+a trace span, the tracestate a client sent | byward access token | shown
+a trace span, the tracestate a client sent | byward authorization code | shown
+a trace span, the tracestate a client sent | byward refresh token | shown
+a trace span, the tracestate a client sent | DSN with JSON-escaped slashes, outside JSON | shown
+a trace span, the tracestate a client sent | password cut across JSON before the : | shown
+a registration's dropped redirect URI, in its path, as the broker logs it | opaque Bearer credential | shown
+a registration's dropped redirect URI, in its path, as the broker logs it | password key after an escaped backslash in a JSON line | shown

@@ -11,6 +11,10 @@ import (
 // never meets it, and it is never a real credential.
 func fakeToken(prefix string) string { return prefix + strings.Repeat("Q7", 18) }
 
+// bywardToken is a byward token of prefix's form with the shortest body bywardBody takes, 42
+// base64url characters.
+func bywardToken(prefix string) string { return prefix + strings.Repeat("Q7", 21) }
+
 // secretKinds are a value of each kind secretKind names, with its class.
 var secretKinds = []struct{ value, class string }{
 	{fakeToken("ghp_"), "a GitHub token"},
@@ -59,7 +63,15 @@ var secretKinds = []struct{ value, class string }{
 	{"ghp_z" + "Q7Q7Q7Q7Q", "a GitHub token"},
 	{"ghp_0" + "Q7Q7Q7Q7Q", "a GitHub token"},
 	{"ghp_9" + "Q7Q7Q7Q7Q", "a GitHub token"},
-	{"ghp_Q" + "AZaz09Q7Q", "a GitHub token"}, // and of the rest
+	{"ghp_Q" + "AZaz09Q7Q", "a GitHub token"},         // and of the rest
+	{bywardToken("byw_at_"), "a byward access token"}, // byward's own (#828), each with the shortest body
+	{bywardToken("byw_ac_"), "a byward authorization code"},
+	{bywardToken("byw_rt_"), "a byward refresh token"},
+	{"Bearer " + bywardToken("byw_at_"), "a byward access token"},                                   // after a space
+	{"https://" + bywardToken("byw_rt_"), "a byward refresh token"},                                 // after a /
+	{"byw_at_" + "-_" + strings.Repeat("Q7", 20), "a byward access token"},                          // a body starting with base64url's - and _
+	{"byw_at_" + "AZaz09-_" + strings.Repeat("Q7", 17), "a byward access token"},                    // each end of each of the body's ranges
+	{"bywXat_" + strings.Repeat("Q7", 21) + " " + bywardToken("byw_rt_"), "a byward refresh token"}, // after a near-miss prefix, whose match would hide it
 	{token, jwtKind},
 	{"Bearer " + token, jwtKind},   // as an Authorization header's value
 	{"x\n" + token, jwtKind},       // shown quoted, after the escape \n
@@ -101,12 +113,18 @@ func TestSecretKindNamesOnlyTheKindsItLists(t *testing.T) {
 		"A" + fakeToken("ghp_"), "ghp_\t" + strings.Repeat("Q7", 18), "https://h.example/a:b@c", "https://h.example:8080/pkg@1.0",
 		"Z" + fakeToken("ghp_"), "z" + fakeToken("ghp_"), "9" + fakeToken("ghp_"), "0" + fakeToken("ghp_"), // a word's character before a prefix, at each end of each range
 		"postgres://app:@db.example/app", "a+password=b",
-		"docs at https://docs.example: ask ops@example.com",        // a space ends a URL's password
-		"docs at https://docs.example see ops:on-call@example.com", // and its user name
-		"https://ops@a.example:8443,ops@example.com",               // an @ ends a URL's user name
-		`{"u":"https://x.example"}, then bob@x.example`,            // a " before a }
-		"url=https://api.example.com user=bob@example.com",         // a space before the @
-		"smtp://ops:@mail.example,ops@example.com"} {               // and its password
+		"docs at https://docs.example: ask ops@example.com",                      // a space ends a URL's password
+		"docs at https://docs.example see ops:on-call@example.com",               // and its user name
+		"https://ops@a.example:8443,ops@example.com",                             // an @ ends a URL's user name
+		`{"u":"https://x.example"}, then bob@x.example`,                          // a " before a }
+		"url=https://api.example.com user=bob@example.com",                       // a space before the @
+		"smtp://ops:@mail.example,ops@example.com",                               // and its password
+		"byw_at_" + strings.Repeat("Q", 41), "byw_rt_" + strings.Repeat("Q", 41), // a byward token's body one short (#828)
+		"x" + bywardToken("byw_at_"), "a_" + bywardToken("byw_ac_"), // a byward prefix inside a word
+		"byw_at_" + strings.Repeat("Q", 20) + "." + strings.Repeat("Q", 21),                          // a body cut by a character base64url has not
+		"byw_login_" + "0123456789abcdef", "__Host-byw_consent_0a1b2c3d", "__Host-byw_hint_0a1b2c3d", // cookie names
+		"byw_ms_" + strings.Repeat("Q7", 40), "byw_" + strings.Repeat("Q7", 30), // an MCP session ID; a prefix byward gives no token
+		"bywXat_" + strings.Repeat("Q7", 21), "byw_atX" + strings.Repeat("Q7", 21)} { // a prefix's _ is an underscore, not any character
 		if got := secretKind(s); got != "" {
 			t.Errorf("secretKind(%q) = %q, want none", s, got)
 		}
@@ -183,9 +201,9 @@ func TestShownSecretKindReadsEveryKindQuoted(t *testing.T) {
 	}
 }
 
-// ShownSecretKind reads a value as it is shown: a Go escape as a break, or inside a URL's user part
-// as a character of it; each percent-escape undone once, in either case, an escaped space or
-// control character read as a Go escape is.
+// ShownSecretKind reads a value as it is shown: as it is, a Go escape as a break, or inside a URL's
+// user part as a character of it; each percent-escape undone once, in either case, an escaped space
+// or control character read as a Go escape is.
 func TestShownSecretKindReadsAValueAsItIsShown(t *testing.T) {
 	tok := fakeToken("ghp_")
 	tail := strings.Repeat("Q7", 18)
@@ -197,14 +215,18 @@ func TestShownSecretKindReadsAValueAsItIsShown(t *testing.T) {
 		{"quoted after \\u00ad", strconv.Quote("\u00ad" + tok), "a GitHub token"},
 		{"quoted after \\U000f0000", strconv.Quote("\U000f0000" + tok), "a GitHub token"},
 		{"quoted after \\U000e009a", strconv.Quote("\U000e009a" + tok), "a GitHub token"},
-		{"a \\x escape before a scheme of hex letters", strconv.Quote("\x01db2://app:Q7q7Q7@db/x"), passwordKind}, // an escape takes only its own digits
+		{"a \\x escape before a scheme of hex letters", strconv.Quote("\x01db2://app:Q7q7Q7@db/x"), passwordKind}, // found as it is too (#828)
 		{"a \\u escape before a scheme of hex letters", strconv.Quote("\u00addb2://app:Q7q7Q7@db/x"), passwordKind},
 		{"a \\U escape before a scheme of hex letters", strconv.Quote("\U000e0001db2://app:Q7q7Q7@db/x"), passwordKind},
+		{"a \\x escape before a JWT, whose e is a hex letter", strconv.Quote("\xf0" + token), jwtKind}, // an escape takes only its own digits
+		{"a \\u escape before a JWT, whose e is a hex letter", strconv.Quote("\u00ad" + token), jwtKind},
+		{"a \\U escape before a JWT, whose e is a hex letter", strconv.Quote("\U000e0001" + token), jwtKind},
 		{"a quoted \" in a URL's user name", strconv.Quote("postgres://a\"pp:Q7q7Q7@db/x\t"), passwordKind},
 		{"an escaped backslash before a password key", `"host=db\\password=` + "Q7Q7Q7" + `\t"`, passwordKind},
 		{"a password key starting a value shown quoted", strconv.Quote("password=" + "Q7Q7Q7\t"), passwordKind},
 		{"an escape between a prefix and its tail", strconv.Quote("ghp_\t" + tail), ""},
 		{"an escape in a URL's user name", strconv.Quote("postgres://a\tpp:Q7q7Q7@db/x"), passwordKind},
+		{"a backslash before a byward token", `\` + bywardToken("byw_at_"), "a byward access token"}, // read as it is too: the escape reading of \b eats the token's b
 		{"percent-escaped in upper case", "https://up.example/ghp%5F" + tail, "a GitHub token"},
 		{"percent-escaped in lower case", "https://up.example/ghp%5f" + tail, "a GitHub token"},
 		{"a percent-escaped tab before a token", "https://up.example/x%09" + tok, "a GitHub token"}, // each end of the ranges

@@ -52,6 +52,10 @@ var secretForms = []struct{ name, value string }{
 	{"opaque Bearer credential", "Bearer " + "LK7CANARY" + "Q7Q7Q7Q7"},                  // redact-only: a Known gap (#657)
 	{"DSN in a JSON line", `{"dsn":"postgres://app:` + "LK7CANARY" + `@db.example/x"}`}, // read by its parts
 	{"password key after a vertical tab", "host=db\v" + "password=LK7CANARY"},
+	// byward's own tokens (#828), each with a body of a real token's shape.
+	{"byward access token", "byw_at_" + "LK7CANARY" + "Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7"},
+	{"byward authorization code", "byw_ac_" + "LK7CANARY" + "Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7"},
+	{"byward refresh token", "byw_rt_" + "LK7CANARY" + "Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7"},
 	{"password key after an escaped backslash in a JSON line", `{"conn":"Server=db\\Password=` + "LK7CANARY" + `"}`}, // found only as the string is written           // found only as it is shown, quoted
 }
 

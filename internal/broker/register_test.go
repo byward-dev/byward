@@ -184,6 +184,8 @@ func TestDroppedRedirectsAreLoggedAtInfoWithTheClientID(t *testing.T) {
 		"cursor":                {body: string(clientdocs.LoadRegistration(t, "cursor").Body), logged: "cursor://anysphere.cursor-mcp/oauth/callback"},
 		"with a query":          {body: `{"client_name":"App","redirect_uris":["myapp://cb?secret=s3cr3t","https://app.example/cb"]}`, logged: "myapp://cb", never: "s3cr3t"},
 		"with user information": {body: `{"client_name":"App","redirect_uris":["http://u:s3cr3t@evil.example/cb","https://app.example/cb"]}`, logged: "http://evil.example/cb", never: "s3cr3t"},
+		"with a token in its path": {body: `{"client_name":"App","redirect_uris":["cursor://cb/byw_at_` + strings.Repeat("Q7", 21) + `","https://app.example/cb"]}`,
+			logged: "[REDACTED]", never: "byw_at_" + strings.Repeat("Q7", 21)}, // the walk's dropped-redirect surface, through the handler (#828)
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, withDCR(nil))

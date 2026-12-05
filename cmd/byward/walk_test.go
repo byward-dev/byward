@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -18,11 +20,20 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/origin"
+	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/golden"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
+	"github.com/byward-dev/byward/internal/tracing"
 )
 
 // walkKinds are the forms in secretForms that are a kind of the catalogue of secrets (#657):
@@ -30,7 +41,8 @@ import (
 // redact-only, a Known gap (docs/security-posture.md), so its "shown" cells are pinned in walk.shown.
 var walkKinds = []string{"userinfo", "DSN key=value", "GitHub token", "Slack token", "JWT",
 	"GitHub token after a line break", "GitHub token percent-escaped", "opaque Bearer credential",
-	"DSN in a JSON line", "password key after a vertical tab", "password key after an escaped backslash in a JSON line"}
+	"DSN in a JSON line", "password key after a vertical tab", "password key after an escaped backslash in a JSON line",
+	"byward access token", "byward authorization code", "byward refresh token"}
 
 // walkOnlyForms are forms the walk pins but the other leak tests do not take: a DSN with
 // JSON-escaped slashes outside a JSON document, which no kind matches, so it is shown, as on main (a
@@ -135,6 +147,74 @@ func walkSurfaces(t *testing.T) []walkSurface {
 			return exitOK, b.String()
 		}
 	}
+	// served is what the audit stream and the request log write for a request that set shapes, with v
+	// where a client puts it, through the handlers that log it (#828).
+	served := func(handler func(*audit.Log, *slog.Logger) http.Handler, set func(r *http.Request, v string)) func(string) (int, string) {
+		return func(v string) (int, string) {
+			var b bytes.Buffer
+			log := logging.New(&b, "json")
+			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			r.Host = "mcp.example.com"
+			set(r, v)
+			handler(audit.New(log, nil, time.Now), log).ServeHTTP(httptest.NewRecorder(), r)
+			return exitOK, b.String()
+		}
+	}
+	allowed := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	originCheck := func(rec *audit.Log, _ *slog.Logger) http.Handler {
+		return origin.Origins(rec, []string{"https://app.example"}, allowed)
+	}
+	hostCheck := func(rec *audit.Log, _ *slog.Logger) http.Handler {
+		return origin.Hosts(rec, []string{"mcp.example.com"}, allowed)
+	}
+	requestLog := func(_ *audit.Log, log *slog.Logger) http.Handler { return logging.Middleware(log, allowed) }
+	// clientID is an audit record naming the client by the ID it gave.
+	clientID := func(v string) (int, string) {
+		var b bytes.Buffer
+		audit.New(logging.New(&b, "json"), nil, time.Now).Record(httptest.NewRequest(http.MethodPost, "/token", nil),
+			audit.Event{Name: audit.TokenRejected, Outcome: audit.Failure, Reason: "unknown client", ClientID: v})
+		return exitOK, b.String()
+	}
+	// traceSpan is what the trace exporter receives for a request that set changed with v: the span's
+	// name, its attributes and the trace state it carries on (#828). The propagator is the one
+	// tracing.Setup installs (internal/tracing/tracing.go).
+	traceSpan := func(set func(r *http.Request, v string)) func(string) (int, string) {
+		return func(v string) (int, string) {
+			exp := tracetest.NewInMemoryExporter()
+			previous, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+			otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp)))
+			otel.SetTextMapPropagator(propagation.TraceContext{})
+			defer func() { otel.SetTracerProvider(previous); otel.SetTextMapPropagator(previousPropagator) }()
+			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			set(r, v)
+			tracing.Middleware(func(*http.Request) string { return "/mcp" }, allowed).ServeHTTP(httptest.NewRecorder(), r)
+			if n := len(exp.GetSpans()); n != 1 {
+				t.Fatalf("the trace span surface exported %d spans, want 1", n) // none would read as kept out
+			}
+			span := exp.GetSpans()[0]
+			var b strings.Builder
+			b.WriteString(span.Name + "\n")
+			for _, kv := range span.Attributes {
+				b.WriteString(string(kv.Key) + "=" + kv.Value.String() + "\n")
+			}
+			b.WriteString("tracestate=" + span.SpanContext.TraceState().String() + "\n")
+			return exitOK, b.String()
+		}
+	}
+	// droppedRedirect is the log line for a registration whose redirect URI, holding v in its path,
+	// the redirect policy dropped: Register drops it as logs may show it, and the broker logs it as
+	// internal/broker/register.go does.
+	droppedRedirect := func(v string) (int, string) {
+		body, _ := json.Marshal(map[string]any{"client_name": "App", "redirect_uris": []string{"cursor://cb/" + v, "https://app.example/cb"}})
+		reg, err := registration.NewDCRRegistry(registration.DCRConfig{Store: memory.New(), Now: time.Now}).Register(context.Background(), body)
+		if err != nil {
+			return exitOK, err.Error()
+		}
+		var b bytes.Buffer
+		logging.New(&b, "json").Info("client registration dropped redirect URIs", "client_id", reg.ClientID,
+			"reason", "fail the redirect policy (ADR-0009): "+strings.Join(reg.Dropped, ", "))
+		return exitOK, b.String()
+	}
 	// revoke-user under an oidc IdP keyed on sub, with a store, takes any printable key, so each kind
 	// reaches the line that names a revoked key (LooksSecret); Entra would refuse every kind first.
 	revokeEnv, _, _ := operatorEnv(t, proxysStore)
@@ -168,6 +248,18 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		{"a stdio upstream's stderr line, as stdio logs it", "", "", attribute("json", "upstream stderr", "line")},
 		{"an MCP request's tool name, as the audit stream shows it", "", "", mcpName("tools/call", "")},
 		{"an MCP request's resource URI, in its path, as the audit stream shows it", "", "", mcpName("resources/read", "https://files.example/")},
+		{"origin_rejected, the Origin header", "", "", served(originCheck, func(r *http.Request, v string) { r.Header.Set("Origin", v) })},
+		{"host_rejected, the Host header", "", "", served(hostCheck, func(r *http.Request, v string) { r.Host = v })},
+		{"the request log, the path", "", "", served(requestLog, func(r *http.Request, v string) { r.URL.Path = "/" + v })},
+		{"the request log, the method", "", "", served(requestLog, func(r *http.Request, v string) { r.Method = v })},
+		{"the request log, the Mcp-Method header", "", "", served(requestLog, func(r *http.Request, v string) { r.Header.Set("Mcp-Method", v) })},
+		{"an audit record, the client_id a client gave", "", "", clientID},
+		{"a trace span, the method", "", "", traceSpan(func(r *http.Request, v string) { r.Method = v })},
+		{"a trace span, the tracestate a client sent", "", "", traceSpan(func(r *http.Request, v string) {
+			r.Header.Set("Traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+			r.Header.Set("Tracestate", "k="+v)
+		})},
+		{"a registration's dropped redirect URI, in its path, as the broker logs it", "", "", droppedRedirect},
 	}
 }
 

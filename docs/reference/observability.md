@@ -194,7 +194,11 @@ standard variables, e.g. `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOI
   `OTEL_ATTRIBUTE_COUNT_LIMIT` that is not a number is printed to stderr with its value at start, even with tracing
   off.
 - One server span per request, named `<METHOD> <route pattern>` (e.g. `POST /mcp`), continuing an inbound
-  `traceparent` header. It records `http.response.status_code`, and its status is `Error` for a 5xx. A response
+  `traceparent` header. A method other than RFC 9110's, `PATCH` and `QUERY` is recorded as `_OTHER` in
+  `http.request.method`, and the span is named `HTTP <route pattern>`, as the
+  [HTTP span conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/) require; the method a client
+  sent can hold a secret, so `http.request.method_original` is not set. It records `http.response.status_code`, and
+  its status is `Error` for a 5xx. A response
   [cut off after its headers](#a-stream-cut-off-after-its-headers) also records why as `error.type`.
 - `traceparent` toward the upstream is our span's; with tracing off an inbound `traceparent` passes through unchanged.
 - The MCP body, including `params._meta`, is never read or changed. A client that puts trace context only in `_meta`
@@ -213,8 +217,9 @@ standard variables, e.g. `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOI
 One JSON line per request: `request_id`, `method`, `path` (never the query string), `status`, `duration_ms`,
 `remote_ip`, and the `Mcp-Method` header value as `mcp_method`. Attribute keys are allowlisted; whole header maps,
 bodies, tokens and secrets are never logged, and a value shaped like a credential is redacted as a
-whole: a Bearer or Basic credential, a JWT, a GitHub or Slack token, or a connection string with a
-password.
+whole: a Bearer or Basic credential, a JWT, a GitHub or Slack token, one of byward's own access tokens,
+authorization codes or refresh tokens, or a connection string with a password. The names of
+byward's cookies and its MCP session IDs (`byw_ms_`) are not credentials and are shown.
 
 A request to the upstream whose client went away before its answer started records `status` 499, nginx's "client closed
 request": one relayed to an HTTP upstream, one sent to a stdio upstream process, one whose body the stdio bridge was
