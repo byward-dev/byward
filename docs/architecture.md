@@ -64,7 +64,7 @@ Each component is one package under `internal/`. Adapters sit behind an interfac
 | Identity assertion | [`internal/assertion`](../internal/assertion/) | Mints the short-lived, signed **identity assertion** that tells an HTTP upstream who the user is | [ADR-0016](adr/0016-identity-propagation.md) |
 | Downstream tokens | [`internal/downstream`](../internal/downstream/) | Gets the user's **downstream token** for a downstream API at the IdP (On-Behalf-Of or token exchange), when configured | [ADR-0017](adr/0017-delegation-obo.md), [ADR-0033](adr/0033-downstream-tokens-token-exchange.md) |
 | HTTP upstream | [`internal/upstream/relay`](../internal/upstream/relay/) | A byte-transparent reverse proxy: strips the client's credentials and the proxy's own headers, then sets the assertion and the **upstream credential** | [ADR-0003](adr/0003-upstream-kinds.md), [ADR-0018](adr/0018-hardening.md) |
-| stdio upstream | [`internal/upstream/stdio`](../internal/upstream/stdio/) | Spawns **upstream processes**, never one for two users, and relays JSON-RPC to them; a process gets its downstream token from its **token socket** | [ADR-0003](adr/0003-upstream-kinds.md), [ADR-0029](adr/0029-stdio-downstream-token-socket.md) |
+| stdio upstream | [`internal/upstream/stdio`](../internal/upstream/stdio/), [`internal/isolation`](../internal/isolation/) | Spawns **upstream processes**, never one for two users, and relays JSON-RPC to them; a process gets its downstream token from its **token socket**. On Linux with Landlock, each process starts confined through byward's own launcher (`BYWARD_STDIO_ISOLATION`) | [ADR-0003](adr/0003-upstream-kinds.md), [ADR-0029](adr/0029-stdio-downstream-token-socket.md) |
 | Proxy answers | [`internal/upstream/answer`](../internal/upstream/answer/) | The JSON-RPC response the proxy sends in its own name for an **upstream refusal** or timeout | [ADR-0025](adr/0025-upstream-refusal.md) |
 
 ### The broker
@@ -92,7 +92,9 @@ Each component is one package under `internal/`. Adapters sit behind an interfac
 
 `cmd/byward` also has operator commands (`check`, `doctor`, `init`, `jwks`, `revoke-user`,
 `revoke-all`, `store`, `downstream-token`; [commands.go](../cmd/byward/commands.go)).
-`downstream-token` is the one client of the stdio token socket.
+`downstream-token` is the one client of the stdio token socket. `main` hands the hidden
+`__stdio-launch` subcommand to `internal/isolation` before anything else: it is the launcher that
+confines each stdio process.
 
 ## Trust boundaries
 
@@ -103,7 +105,7 @@ Each component is one package under `internal/`. Adapters sit behind an interfac
 | Client-supplied URLs | Servers named by a client: CIMD documents, `jwks_uri` | Only what a public HTTPS server returns, within size and time limits | `internal/ssrfguard` |
 | IdP | The operator's IdP | Its signed ID token and tokens, from endpoints the configuration names | `internal/idp/entra`, `internal/idp/oidc`; issuer matched exactly |
 | HTTP upstream | The MCP server | Its responses, passed through as bytes; it gets no token the client sent | `internal/upstream/relay` (strip, then inject), `internal/assertion` |
-| stdio upstream | Processes byward starts | Each process serves one user, and its token socket answers that user's process only | `internal/upstream/stdio` (one process per key, peer check on the socket) |
+| stdio upstream | Processes byward starts | Each process serves one user, and its token socket answers that user's process only. With Landlock isolation, a process reaches only its own session directory, the system's read-only paths and the operator's extra paths: not another process's, nor byward's keys, store or secret files | `internal/upstream/stdio` (one process per key, peer check on the socket), `internal/isolation` (the Landlock launcher), `internal/server` (the isolation plan, which keeps byward's own paths out of every rule) |
 | Store | SQLite file or PostgreSQL | Rows byward wrote; IdP tokens in them are sealed | `internal/store/*`, sealing in `internal/token` |
 | Operator | Whoever sets the settings, keys and secret files, and reaches the internal listener | Full trust: the operator configures the proxy | `internal/config` (every relaxation is a named setting, logged at start), `internal/secretfile` |
 
