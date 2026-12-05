@@ -3,6 +3,7 @@ package token
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"testing"
 	"time"
 )
@@ -90,8 +91,15 @@ func TestBoxExpiry(t *testing.T) {
 	}
 	s, _ := b.Seal([]byte("x"), now.Add(time.Minute))
 	now = now.Add(time.Minute)
-	if _, err := b.Open(s); err == nil {
-		t.Fatal("opened an expired box")
+	if _, err := b.Open(s); !errors.Is(err, ErrBoxExpired) {
+		t.Fatalf("an expired box: %v, want ErrBoxExpired", err)
+	}
+	// Expiry is read only from a box that opened: a tampered one past its expiry is not reported as
+	// expired, so the consent audit never calls a forgery expired (#812).
+	raw, _ := base64.RawURLEncoding.DecodeString(s)
+	raw[len(raw)-1] ^= 1
+	if _, err := b.Open(base64.RawURLEncoding.EncodeToString(raw)); err == nil || errors.Is(err, ErrBoxExpired) {
+		t.Fatalf("a tampered box past its expiry: %v, want a failure that is not ErrBoxExpired", err)
 	}
 }
 

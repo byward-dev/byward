@@ -35,12 +35,15 @@ const (
 	ConsentDenied       = "consent_denied"        // the user denied the client on the consent page
 	ConsentRemembered   = "consent_remembered"    // a remembered consent was used, or failed its check after the IdP sign-in (ADR-0010 §3, §12)
 	ConsentSilent       = "consent_silent"        // a prompt=none request could not finish without the user; the reason is the error sent (OIDC Core §3.1.2.6)
-	RateLimited         = "rate_limited"          // an OAuth endpoint refused a request over its per-address budget
-	StoreRestored       = "store_restored"        // startup found the store restored from an older copy; a new epoch began (ADR-0007 §9)
-	SessionRejected     = "session_rejected"      // a signed-in user presented an MCP session ID not bound to them (invariant 13)
-	ProcessEvicted      = "process_evicted"       // an idle stdio upstream process, or one held only by quiet streams, was stopped to make room under a process cap (ADR-0003 §5)
-	AppTokenAccepted    = "app_token_accepted"    // an app-only caller's token was first used at the MCP endpoint (ADR-0022 §7)
-	AppTokenRejected    = "app_token_rejected"    // an MCP request carried an app-only token that was invalid, expired, delegated, revoked or denied by the gate, or could not be checked (keys unavailable, deny list stale)
+	// AuthorizationRefused: /authorize refused a request, or /consent an answer, by its own checks
+	// (#812); the reason is the class, never request data.
+	AuthorizationRefused = "authorization_refused"
+	RateLimited          = "rate_limited"       // an OAuth endpoint refused a request over its per-address budget
+	StoreRestored        = "store_restored"     // startup found the store restored from an older copy; a new epoch began (ADR-0007 §9)
+	SessionRejected      = "session_rejected"   // a signed-in user presented an MCP session ID not bound to them (invariant 13)
+	ProcessEvicted       = "process_evicted"    // an idle stdio upstream process, or one held only by quiet streams, was stopped to make room under a process cap (ADR-0003 §5)
+	AppTokenAccepted     = "app_token_accepted" // an app-only caller's token was first used at the MCP endpoint (ADR-0022 §7)
+	AppTokenRejected     = "app_token_rejected" // an MCP request carried an app-only token that was invalid, expired, delegated, revoked or denied by the gate, or could not be checked (keys unavailable, deny list stale)
 	// DownstreamTokenRefused: Entra refused an On-Behalf-Of exchange for a signed-in user's request
 	// (ADR-0017 §5); the reason is consent_required, interaction_required, unavailable or failed.
 	DownstreamTokenRefused = "downstream_token_refused"
@@ -70,7 +73,10 @@ type Event struct {
 	IdP         string // the IdP adapter name, e.g. "entra"
 	Host        string
 	Origin      string
-	Epoch       int64 // the store epoch (store_restored); 0 means not set
+	// DenylistEntry is the operator's BYWARD_CLIENT_DENYLIST entry that refused a client, as the
+	// operator wrote it: the denylist matches a client ID up to spelling, so the ID sent is not it.
+	DenylistEntry string
+	Epoch         int64 // the store epoch (store_restored); 0 means not set
 	// OpenStreams is how many open streams a process_evicted stop ended; 0 means none.
 	OpenStreams int
 	// PrincipalType is user, or client for an app-only caller (ADR-0022 §5).
@@ -147,7 +153,7 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 	attrs := []slog.Attr{slog.String("log.type", "audit"), slog.Int("schema_version", SchemaVersion),
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
 	for _, f := range []struct{ k, v string }{{"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
-		{"grant_id", e.GrantID}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"principal_type", e.PrincipalType},
+		{"grant_id", e.GrantID}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
 		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {
 			attrs = append(attrs, slog.String(f.k, f.v))
@@ -170,6 +176,20 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 		level = slog.LevelWarn
 	}
 	l.log.LogAttrs(ctx, level, "audit "+e.Name, attrs...)
+}
+
+// SentOrigin is a request's Origin header as the audit stream shows it (origin_rejected,
+// authorization_refused): the value as sent, "multiple" when the header came more than once, and ""
+// when there is none. The logger redacts a secret-shaped value and escapes what is not printable.
+func SentOrigin(r *http.Request) string {
+	switch vals := r.Header.Values("Origin"); len(vals) {
+	case 0:
+		return ""
+	case 1:
+		return vals[0]
+	default:
+		return "multiple"
+	}
 }
 
 // MCPName is an MCP request's Mcp-Name header as the audit stream shows it, for method, its

@@ -386,6 +386,7 @@ func TestARememberedSignInGetsNoCodeUnlessTheCallbackCanConfirmTheClientAndConse
 			if rec := e.oneAuditEvent(t, "consent_remembered", map[string]any{"outcome": "failure", "reason": hintNotRemembered}); rec["client_trust"] != nil {
 				t.Fatalf("a failure record carries client_trust: %v", rec)
 			}
+			e.noAuditEvent(t, "authorization_refused") // consent_remembered records it
 		})
 	}
 }

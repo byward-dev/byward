@@ -164,11 +164,7 @@ func cimdSignedIn(t *testing.T) signedInClient {
 		t.Fatalf("redeem: %d %v", res.StatusCode, body)
 	}
 	return signedInClient{e: e, clientID: d.ClientID, redirect: d.Redirect, tokens: body, deny: func(t *testing.T, entries ...string) {
-		deny, err := registration.NewDenylist(entries)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.b.cfg.Clients = registration.Chain{e.reg, newCIMDFor(srv, deny)}
+		e.b.cfg.Clients = registration.Chain{e.reg, newCIMDFor(srv, mustDenylist(t, entries...))}
 	}}
 }
 

@@ -149,7 +149,9 @@ func (b *Broker) askAfterMismatch(w http.ResponseWriter, r *http.Request, l logi
 		b.refuseSilently(w, r, "", l, "consent_required", "the user has not approved this request")
 		return
 	}
-	client, ok := b.loadClient(w, r, l.ClientID, l.RedirectURI)
+	// Not audited as authorization_refused, which is /authorize's and /consent's own checks: the
+	// consent_remembered failure above already records this sign-in.
+	client, _, ok := b.loadClient(w, r, l.ClientID, l.RedirectURI)
 	if !ok {
 		return
 	}

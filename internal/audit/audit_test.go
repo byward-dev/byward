@@ -46,6 +46,9 @@ var samples = []Event{
 	{Name: ConsentRemembered, Outcome: Failure, Reason: "user_mismatch", ClientID: "client-1", UserKey: "tid:oid", IdP: "entra"},
 	{Name: ConsentSilent, Outcome: Failure, Reason: "consent_required", ClientID: "client-1", ClientTrust: "domain", IdP: "entra"},
 	{Name: RateLimited, Outcome: Failure, Reason: "authorize"},
+	{Name: AuthorizationRefused, Outcome: Failure, Reason: "pkce", ClientID: "client-1", ClientTrust: "verified"},
+	{Name: AuthorizationRefused, Outcome: Failure, Reason: "origin", Origin: "https://evil.example"},
+	{Name: AuthorizationRefused, Outcome: Failure, Reason: "client_denied", DenylistEntry: "https://app.example/client.json"},
 	{Name: StoreRestored, Outcome: Success, Reason: "restored from an older copy", Epoch: 2},
 	{Name: SessionRejected, Outcome: Failure, Reason: "session of another user", UserKey: "tid:oid"},
 	{Name: ProcessEvicted, Outcome: Success, Reason: "user_cap", UserKey: "tid:oid"},
@@ -67,7 +70,7 @@ func render(t *testing.T) string {
 	for _, e := range samples {
 		r := from("192.0.2.7:1234")
 		switch e.Name {
-		case AccessTokenRejected, AppTokenRejected, HostRejected, OriginRejected, TokenRejected, ConsentShown, ConsentGranted, ConsentDenied, RateLimited:
+		case AccessTokenRejected, AppTokenRejected, HostRejected, OriginRejected, TokenRejected, ConsentShown, ConsentGranted, ConsentDenied, RateLimited, AuthorizationRefused:
 			l.RecordUnauthenticated(r, e)
 		case ClientRegistered, KeyLoaded, StoreRestored, ProcessEvicted:
 			l.Record(nil, e) // startup, or no request of the user's

@@ -123,38 +123,45 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// Never a redirect: the redirect URI is not verified yet (draft-ietf-oauth-client-id-metadata-document-03 §6.1).
 	redirect := q.Get("redirect_uri")
-	client, ok := b.loadClient(w, r, q.Get("client_id"), redirect)
+	client, refused, ok := b.loadClient(w, r, q.Get("client_id"), redirect)
 	if !ok {
+		if refused.Reason != "" {
+			b.refuseAuthorization(r, refused)
+		}
 		return
 	}
-	fail := func(code, desc string) { b.redirectError(w, r, redirect, q.Get("state"), code, desc) }
+	// fail redirects the error code to the client, audited with reason: the code, or a finer class.
+	fail := func(reason, code, desc string) {
+		b.refuseAuthorization(r, audit.Event{Reason: reason, ClientID: client.ID(), ClientTrust: string(client.Trust())})
+		b.redirectError(w, r, redirect, q.Get("state"), code, desc)
+	}
 	switch {
 	case q.Get("response_type") != "code":
-		fail("unsupported_response_type", "only response_type=code is supported")
+		fail("unsupported_response_type", "unsupported_response_type", "only response_type=code is supported")
 		return
 	case !validChallenge(q.Get("code_challenge")) || q.Get("code_challenge_method") != "S256":
-		fail("invalid_request", "PKCE with code_challenge_method=S256 is required")
+		fail(refusedPKCE, "invalid_request", "PKCE with code_challenge_method=S256 is required")
 		return
 	case len(q.Get("state")) > maxState:
-		fail("invalid_request", "state is longer than 512 bytes")
+		fail(refusedInvalidRequest, "invalid_request", "state is longer than 512 bytes")
 		return
 	case !validState(q.Get("state")):
-		fail("invalid_request", "state may only contain visible ASCII characters and spaces (RFC 6749 Appendix A.5)")
+		fail(refusedInvalidRequest, "invalid_request", "state may only contain visible ASCII characters and spaces (RFC 6749 Appendix A.5)")
 		return
 	case len(q["prompt"]) > 1: // RFC 6749 §3.1: no parameter more than once; prompt=none&prompt=consent must not run silently
-		fail("invalid_request", "prompt must be sent once")
+		fail(refusedInvalidRequest, "invalid_request", "prompt must be sent once")
 		return
 	case wantsSilent(q.Get("prompt")) && len(promptValues(q.Get("prompt"))) > 1:
-		fail("invalid_request", "prompt=none cannot be combined with other prompt values (OIDC Core 1.0 §3.1.2.1)")
+		fail(refusedInvalidRequest, "invalid_request", "prompt=none cannot be combined with other prompt values (OIDC Core 1.0 §3.1.2.1)")
 		return
 	}
 	if desc, foreign := b.foreignResource(q.Get("resource")); foreign {
-		fail("invalid_target", desc)
+		fail("invalid_target", "invalid_target", desc)
 		return
 	}
 	scopes, ok := b.scopes(q.Get("scope"))
 	if !ok {
-		fail("invalid_scope", "supported scopes: "+strings.Join(SupportedScopes(b.cfg.Scope), " "))
+		fail("invalid_scope", "invalid_scope", "supported scopes: "+strings.Join(SupportedScopes(b.cfg.Scope), " "))
 		return
 	}
 	l := login{ClientID: client.ID(), RedirectURI: redirect, State: q.Get("state"), Challenge: q.Get("code_challenge"),
@@ -162,7 +169,7 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 	// Refused now rather than lost later: a browser drops a cookie over 4 KB, which would surface
 	// only at the callback as an expired sign-in.
 	if _, err := encodeLogin(l); err != nil {
-		fail("invalid_request", "the request is too large")
+		fail(refusedInvalidRequest, "invalid_request", "the request is too large")
 		return
 	}
 	if wantsSilent(q.Get("prompt")) {
@@ -181,20 +188,22 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 // loadClient resolves a client and checks its redirect URI, answering with an error page (never a
-// redirect) when either fails.
-func (b *Broker) loadClient(w http.ResponseWriter, r *http.Request, clientID, redirect string) (registration.Client, bool) {
+// redirect) when either fails. refused is the authorization_refused event for a client or redirect
+// URI refused by these checks, for the caller to record; its Reason is "" for any other failure
+// (the store, a registry that cannot answer for now, a request that ended).
+func (b *Broker) loadClient(w http.ResponseWriter, r *http.Request, clientID, redirect string) (_ registration.Client, refused audit.Event, ok bool) {
 	ctx := r.Context()
 	client, err := b.cfg.Clients.Client(ctx, clientID)
 	if errors.Is(err, registration.ErrUnavailable) && shutdown.AnswerIfEnded(w, r) { // a lookup that waited until its request ended is answered by how it ended, and is no failed lookup (#672)
-		return nil, false
+		return nil, refused, false
 	}
 	if errors.Is(err, registration.ErrStoreUnavailable) { // a DCR registration could not be read: the store, not the client
 		if endedStoreCall(w, r, err) {
-			return nil, false
+			return nil, refused, false
 		}
 		b.cfg.Log.ErrorContext(ctx, "loading a client registration failed", "error", err)
 		b.page(w, r, http.StatusServiceUnavailable, "The proxy could not load this app's details.", "Try again in a minute.")
-		return nil, false
+		return nil, refused, false
 	}
 	if err != nil {
 		b.clientLookupFailed(ctx, clientID, nil, err)
@@ -202,19 +211,19 @@ func (b *Broker) loadClient(w http.ResponseWriter, r *http.Request, clientID, re
 	switch {
 	case errors.Is(err, registration.ErrUnknownClient):
 		b.page(w, r, http.StatusBadRequest, "This app is not registered with the proxy.", "Ask your operator to register the app, or check its client ID.")
-		return nil, false
+		return nil, clientRefusal(clientID, err), false
 	case errors.Is(err, registration.ErrUnavailable):
 		b.page(w, r, http.StatusServiceUnavailable, "The proxy could not load this app's details.", "Try again in a minute.")
-		return nil, false
+		return nil, refused, false
 	case err != nil:
 		b.serverError(w, r, err)
-		return nil, false
+		return nil, refused, false
 	}
 	if err := client.RedirectAllowed(redirect); err != nil {
 		b.page(w, r, http.StatusBadRequest, "This app asked to return to an address the proxy does not allow.", err.Error())
-		return nil, false
+		return nil, audit.Event{Reason: refusedRedirectURI, ClientID: client.ID(), ClientTrust: string(client.Trust())}, false
 	}
-	return client, true
+	return client, refused, true
 }
 
 // startLogin sends the browser to the IdP for l, keeping l in the login cookie until the callback.

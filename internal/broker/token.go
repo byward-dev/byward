@@ -155,7 +155,7 @@ const (
 // behind what the client presents when that grant is its own, and the grant_revoked reason: its
 // client ID on the operator's denylist (registration.ErrClientDenied, #338), or its CIMD metadata
 // document refused (registration.ErrMetadataRefused, draft -03 §6.1). It is the one list of such
-// refusals.
+// refusals; clientRefusal (refused.go) names the same two in the audit stream.
 func refusalReason(err error) (why string, refused bool) {
 	switch {
 	case errors.Is(err, registration.ErrClientDenied):

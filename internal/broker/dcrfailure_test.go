@@ -70,7 +70,8 @@ func TestADCRLookupStoreFailureIsLoggedAndAnsweredAsAStoreOutage(t *testing.T) {
 	if res := e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil); res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("/authorize: %d, want 503", res.StatusCode)
 	}
-	wantStoreFailuresLogged(t, e, 2) // and one more for /authorize
+	wantStoreFailuresLogged(t, e, 2)           // and one more for /authorize
+	e.noAuditEvent(t, "authorization_refused") // an outage, not a refusal
 }
 
 // A DCR client's keys at its jwks_uri fail the same way a CIMD client's do, and the operator sees

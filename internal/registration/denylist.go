@@ -15,7 +15,8 @@ import (
 // client ID alone is re-registered around. Static clients are the operator's own and never
 // checked. A nil *Denylist denies nothing.
 type Denylist struct {
-	urls, hosts map[string]bool
+	urls  map[string]string // canonicalCIMD of an entry → the first entry with it, as written
+	hosts map[string]bool
 }
 
 // NewDenylist parses entries: a CIMD client ID (an https URL) or a host name that redirect URIs
@@ -26,7 +27,7 @@ type Denylist struct {
 // A refused entry is an *EntryError, which never holds the entry: config formats its refusal
 // (ADR-0031 §1).
 func NewDenylist(entries []string) (*Denylist, error) {
-	d := &Denylist{urls: map[string]bool{}, hosts: map[string]bool{}}
+	d := &Denylist{urls: map[string]string{}, hosts: map[string]bool{}}
 	for i, e := range entries {
 		switch {
 		case IsCIMDURL(e):
@@ -37,7 +38,9 @@ func NewDenylist(entries []string) (*Denylist, error) {
 				}
 				return nil, &EntryError{Index: i, Reason: reason}
 			}
-			d.urls[canonicalCIMD(e)] = true
+			if k := canonicalCIMD(e); d.urls[k] == "" {
+				d.urls[k] = e
+			}
 		case e != "" && !strings.ContainsAny(e, "/:@*? ") && strings.Contains(e, "."):
 			d.hosts[host.BrowserName(e)] = true
 		default:
@@ -59,7 +62,18 @@ func (e *EntryError) Error() string { return fmt.Sprintf("entry %d: %s", e.Index
 // DeniesClient reports whether a CIMD client ID is on the list. Any other client ID, such as a
 // static or DCR one, is never denied by ID, even when it looks like a URL.
 func (d *Denylist) DeniesClient(id string) bool {
-	return d != nil && IsCIMDURL(id) && d.urls[canonicalCIMD(id)]
+	_, denied := d.ClientEntry(id)
+	return denied
+}
+
+// ClientEntry is the entry that denies a CIMD client ID, as the operator wrote it, when one does. It
+// matches the ID up to spelling (canonicalCIMD), so it need not be the ID as sent.
+func (d *Denylist) ClientEntry(id string) (entry string, denied bool) {
+	if d == nil || !IsCIMDURL(id) {
+		return "", false
+	}
+	entry = d.urls[canonicalCIMD(id)]
+	return entry, entry != ""
 }
 
 // DeniesRedirect reports whether a redirect URI returns to a denied host. The host is also folded

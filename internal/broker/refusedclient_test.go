@@ -30,11 +30,7 @@ var refusals = map[string]func(t *testing.T) refusable{
 		srv := clientdocs.Serve(t, d)
 		e := newEnv(t, withCIMD(srv))
 		before := e.b.cfg.Clients
-		deny, err := registration.NewDenylist([]string{d.ClientID})
-		if err != nil {
-			t.Fatal(err)
-		}
-		denied := registration.Chain{e.reg, newCIMDFor(srv, deny)}
+		denied := registration.Chain{e.reg, newCIMDFor(srv, mustDenylist(t, d.ClientID))}
 		return refusable{e: e, d: d, reason: "client on the operator's denylist; grant revoked",
 			refuse: func() { e.b.cfg.Clients = denied },
 			lift:   func() { e.b.cfg.Clients = before }}
