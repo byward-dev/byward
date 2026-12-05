@@ -8,6 +8,7 @@ Independent assurance is tracked in [#268](https://github.com/byward-dev/byward/
 - **Assessed:** 2026-12-04, on `main` at commit `3c2309c9` (after v0.6.0). Each status was checked
   in the code, a test, a doc or a setting at that commit. `mise run check`, which runs every test
   named here, passes at that commit.
+- **Updated:** 14.3.2 was re-rated Met after #811 made every MCP endpoint answer `no-store`.
 - **Requirements:** from the standard's
   [CSV](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.csv).
   Each is paraphrased, so read the standard for the full text. IDs drop the leading `V`, as in the
@@ -31,9 +32,9 @@ Independent assurance is tracked in [#268](https://github.com/byward-dev/byward/
 | V10 OAuth and OIDC | 20 | 2 | 2 | 5 | 29 |
 | V11 Cryptography | 8 | 4 | 0 | 2 | 14 |
 | V13 Configuration | 6 | 7 | 0 | 0 | 13 |
-| V14 Data Protection | 4 | 5 | 0 | 0 | 9 |
+| V14 Data Protection | 5 | 4 | 0 | 0 | 9 |
 | V16 Security Logging and Error Handling | 11 | 5 | 0 | 0 | 16 |
-| **Total** | **72** | **30** | **5** | **41** | **148** |
+| **Total** | **73** | **29** | **5** | **41** | **148** |
 
 - **Not met:**
   - Users have no page to review or revoke what they granted (7.5.2, 10.4.9, 10.7.3).
@@ -336,7 +337,7 @@ operator sets, read from a file, not a user password.
 | **14.2.3** (L2) Sensitive data is not sent to untrusted parties | Met | No telemetry and no update check; traces are off unless the operator sets `OTEL_TRACES_EXPORTER`, and `baggage` is not propagated ([observability](../reference/observability.md#traces)). The consent and error pages load nothing from another origin (CSP `default-src 'none'`, `style-src 'self'`). Identity goes only to the configured upstream, in the assertion. |
 | **14.2.4** (L2) Controls for each protection level are implemented as documented | Partly met | The documented controls are implemented and tested: the 19 [invariants](../security-posture.md#security-invariants), sealing (`TestAnyTamperedByteIsRejected`), log redaction (`TestRedaction`, `TestEveryPrintingSurfaceDecidesEveryKindAsPinned`). Without protection levels (14.1.1, 14.1.2), conformance cannot be checked level by level. |
 | **14.3.1** (L1) Authenticated data is cleared from client storage when the session ends | Partly met | byward has no browser session beyond sign-in and consent, and no logout. The login cookie is deleted at the callback (`expireLogin`, [`../../internal/broker/authorize.go`](../../internal/broker/authorize.go)); the consent binding cookie expires after 10 min. The sealed consent-hint cookie lasts 30 days ([`../../internal/broker/remember.go`](../../internal/broker/remember.go), ADR-0010 §3). It is cleared when the callback finds another user or no consent, but not when the grant is revoked, since revocation has no browser request. byward sends no `Clear-Site-Data`. Every cookie value is sealed, and `HttpOnly`. |
-| **14.3.2** (L2) Anti-caching headers stop browsers caching sensitive data | Partly met | byward's own sensitive responses send `no-store` (see 14.2.2). Relayed MCP responses carry whatever `Cache-Control` the upstream sets, since the relay does not change upstream headers. A browser-based MCP client (an allowed `Origin`) could keep a tool's answer in its private cache if the upstream allows it. The stdio bridge's SSE answers send `no-cache`, not `no-store` ([`../../internal/upstream/stdio/sse.go`](../../internal/upstream/stdio/sse.go)). |
+| **14.3.2** (L2) Anti-caching headers stop browsers caching sensitive data | Met | byward's own sensitive responses send `no-store` (see 14.2.2). Every answer of the MCP endpoint carries `Cache-Control: no-store`, for both upstream kinds: the relay drops an HTTP upstream's own cache headers (`Cache-Control`, `Expires`, `Pragma`, `CDN-Cache-Control`, `Surrogate-Control`), and byward's refusals there carry it too ([`../../internal/server/nostore.go`](../../internal/server/nostore.go), [`../../internal/upstream/relay/relay.go`](../../internal/upstream/relay/relay.go); `TestEveryMCPEndpointAnswerIsNoStore`, `TestEveryStdioAnswerIsNoStore`, `TestAnUpstreamsCacheHeadersNeverReachTheClient`). Re-rated from Partly met by #811. |
 | **14.3.3** (L2) Browser storage holds no sensitive data except session tokens | Met | byward's pages run no script (CSP `script-src 'none'`), so nothing goes into localStorage, sessionStorage or IndexedDB. Its cookies (login, consent binding, consent hint) are sealed with AES-256-GCM, and are `__Host-`, `Secure`, `HttpOnly` and `SameSite=Lax` ([`../../internal/broker/cookie.go`](../../internal/broker/cookie.go), ADR-0010 §10). |
 
 ## V16 Security Logging and Error Handling
@@ -392,7 +393,6 @@ Every row that is Partly met or Not met.
 | 13.3.1 | Partly met | The docs name no secrets manager for the secret files | Docs |
 | 14.1.1, 14.1.2, 14.2.4 | Partly met | The data byward handles is described, but not classified into protection levels with a rule per level | Docs |
 | 14.3.1 | Partly met | The consent hint cookie stays in the browser after a revocation, and byward sends no `Clear-Site-Data` | Known gap "The consent hint cookie outlives a revocation" |
-| 14.3.2 | Partly met | MCP answers are not marked `no-store`. Relayed answers keep the upstream's cache headers, and stdio streams send `no-cache` | Known gap "MCP answers are not marked no-store" |
 | 16.1.1, 16.4.2 | Partly met | The docs don't ask the operator to record where logs are kept, who can read them and for how long, or to protect them from changes | Docs |
 | 16.2.2 | Partly met | The docs don't ask the operator to keep the clock synchronized | Docs |
 | 16.3.1 | Partly met | Records of unauthenticated events are limited per source and dropped when the key table is full | Known gap "The audit log's limit on unauthenticated events tracks at most 10,000 keys per replica" |
