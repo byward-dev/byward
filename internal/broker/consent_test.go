@@ -530,6 +530,7 @@ func TestARegistryOutageIsAServerError(t *testing.T) {
 		if !strings.Contains(e.logs.String(), "broker error") {
 			t.Errorf("no broker error logged: %s", e.logs)
 		}
+		e.noAuditEvent(t, "authorization_refused") // an outage, not a refusal
 	})
 	t.Run("at consent", func(t *testing.T) {
 		e := newEnv(t)
@@ -540,6 +541,7 @@ func TestARegistryOutageIsAServerError(t *testing.T) {
 		if title := pageTitle(t, res); res.StatusCode != http.StatusInternalServerError || len(res.Cookies()) != 0 || title != "Something went wrong on the proxy." {
 			t.Fatalf("%d %q", res.StatusCode, title)
 		}
+		e.noAuditEvent(t, "authorization_refused") // an outage, not a refusal
 	})
 }
 
@@ -576,6 +578,7 @@ func TestConsentRejectsAnUnreadableAnswer(t *testing.T) {
 			if title := pageTitle(t, res); res.StatusCode != http.StatusBadRequest || title != "This answer could not be read." {
 				t.Fatalf("%d %q", res.StatusCode, title)
 			}
+			e.oneAuditEvent(t, "authorization_refused", map[string]any{"outcome": "failure", "reason": "invalid_request"})
 		})
 	}
 }
