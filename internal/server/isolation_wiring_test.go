@@ -101,10 +101,14 @@ func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
 }
 
 // With Landlock, the pass is information: startup logs it at INFO, check --offline prints no warning
-// for it, and doctor passes.
-func TestWithLandlockTheIsolationPassIsLoggedAtInfoAndNotWarned(t *testing.T) {
-	withABI(t, func() (int, error) { return 9, nil })
-	const pass = "stdio upstream processes are isolated with Landlock (ABI 9)"
+// for it, and doctor passes. A gap the ABI leaves open is a warning in check and in doctor, beside
+// the pass.
+func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
+	withABI(t, func() (int, error) { return 5, nil })
+	const (
+		pass = "stdio upstream processes are isolated with Landlock (ABI 5)"
+		gap  = "an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)"
+	)
 	for name, cfg := range isolationWiringConfigs(t) {
 		t.Run(name, func(t *testing.T) {
 			logs := &logsink.Buffer{}
@@ -127,18 +131,19 @@ func TestWithLandlockTheIsolationPassIsLoggedAtInfoAndNotWarned(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(fmt.Sprint(ws), pass) {
-				t.Errorf("check --offline warnings %v, want none for the pass", ws)
+			if strings.Contains(fmt.Sprint(ws), pass) || !strings.Contains(fmt.Sprint(ws), gap) {
+				t.Errorf("check --offline warnings %v, want the gap and none for the pass", ws)
 			}
 
 			// Doctor may also fail on the fake upstream's directory, which can be outside the defaults.
 			d := doctorReport(t, cfg)
-			var passed bool
+			var passed, warned bool
 			for _, c := range d.Checks {
 				passed = passed || c.Name == doctor.CheckStdioIsolation.Name() && c.Status == doctor.Pass && c.Message == pass
+				warned = warned || c.Name == doctor.CheckStdioIsolation.Name() && c.Status == doctor.Warn && c.Message == gap
 			}
-			if !passed {
-				t.Errorf("doctor checks %+v, want the stdio isolation pass", d.Checks)
+			if !passed || !warned {
+				t.Errorf("doctor checks %+v, want the stdio isolation pass and the gap's warning", d.Checks)
 			}
 		})
 	}
