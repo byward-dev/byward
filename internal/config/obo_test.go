@@ -43,12 +43,11 @@ func TestOnBehalfOfSettings(t *testing.T) {
 // other is refused, by variable and by flag.
 func TestTheDownstreamTokensFormIsBearerOrBare(t *testing.T) {
 	const obo, audience, scope = "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read", "BYWARD_OBO_AUDIENCE=argocd", "BYWARD_OBO_SCOPES=argocd"
-	// loadWith loads env beside an Entra base, or with oidc beside a Keycloak one.
+	// loadWith loads env beside an Entra base, or with oidc beside a Keycloak one (no flags).
 	loadWith := func(t *testing.T, oidc bool, args, env []string) (*Config, error) {
 		t.Helper()
 		if oidc {
-			c, _, err := Load(args, append(slices.Clone(oidcBase), env...), oidcFiles)
-			return c, err
+			return loadOIDC(t, with(env...))
 		}
 		return load(t, args, env...)
 	}

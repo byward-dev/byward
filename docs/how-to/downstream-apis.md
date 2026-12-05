@@ -88,7 +88,7 @@ client's own `Authorization` (byward's access token) is always removed first. An
 ([app-only tokens](app-tokens.md)) gets no downstream token, so its requests reach the upstream
 without `Authorization`.
 
-### An upstream that adds `Bearer ` itself
+### An upstream that adds `Bearer` itself
 
 Some MCP servers read the user's token from a header of their own and put `Bearer ` in front of it
 themselves when they call the downstream API. With byward's default form, the downstream API then
