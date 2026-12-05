@@ -114,7 +114,6 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 | Criterion | Level | What is missing | Tracking | Cost to close |
 |---|---|---|---|---|
 | access_continuity | MUST | A second person able to administer `byward-dev`, merge and release within a week; continuity for `byward.dev` | new (link ADR-0023 Consequences) | **Needs the maintainer and a second person:** add a trusted second org owner (or a documented lockbox and successor arrangement for GitHub org, domain and ghcr), then document it in `GOVERNANCE.md` |
-| test_statement_coverage80 | MUST | Met at 80.4 %, narrowly; `mise run test:cover` measures it, nothing enforces it | ADR-0024 §15 | **Done (#809):** the `test:cover` mise task prints the total. A floor in `check` is a separate decision |
 | dco | SHOULD | No per-contribution assertion of the right to contribute | ADR-0023 §4 (deliberate) | Answer **Unmet with justification**. Closing needs an ADR change (human DCO sign-off on PRs, agents still never sign) |
 | bus_factor | SHOULD | One maintainer | ADR-0023 Consequences | Answer **Unmet with justification**; only a second maintainer closes it |
 | internationalization | SHOULD | Consent and error pages are English only | new | Answer **Unmet with justification** (operator-facing proxy, two pages); real work to change |
