@@ -139,13 +139,21 @@ func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
 
 func TestAnExtraPathMustExistAndIsAllowedWithItsAccess(t *testing.T) {
 	ro, rw := t.TempDir(), t.TempDir()
+	// A single file is an extra path too; the launcher gives it the file rights of its access.
+	roFile, rwFile := filepath.Join(t.TempDir(), "ca.pem"), filepath.Join(t.TempDir(), "state.db")
+	for _, f := range []string{roFile, rwFile} {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cfg := isolationCfg(t, "on")
-	cfg.StdioIsolationPaths = []config.IsolationPath{{Path: ro}, {Path: rw, Write: true}}
+	cfg.StdioIsolationPaths = []config.IsolationPath{{Path: ro}, {Path: rw, Write: true}, {Path: roFile}, {Path: rwFile, Write: true}}
 	iso, _, err := planIsolation(cfg, testHost(t, 9))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []isolation.Rule{{Path: resolved(t, ro), Access: isolation.ReadExecUnix}, {Path: resolved(t, rw), Access: isolation.Full}}
+	want := []isolation.Rule{{Path: resolved(t, ro), Access: isolation.ReadExecUnix}, {Path: resolved(t, rw), Access: isolation.Full},
+		{Path: resolved(t, roFile), Access: isolation.ReadExecUnix}, {Path: resolved(t, rwFile), Access: isolation.Full}}
 	if !slices.Equal(iso.Paths, want) {
 		t.Fatalf("rules %v, want %v", iso.Paths, want)
 	}
