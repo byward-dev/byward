@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/fspath"
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
@@ -40,12 +40,13 @@ type isolationFinding struct {
 	fix              string
 }
 
+// warning is f as a configuration Warning, so it is logged and printed as every other one is.
+func (f isolationFinding) warning() Warning {
+	return Warning{Message: f.message, Setting: f.setting, Fix: f.fix}
+}
+
 func (f isolationFinding) result() doctor.Result {
-	fix := f.fix
-	if f.setting != "" {
-		fix = f.setting + ": " + f.fix
-	}
-	return doctor.CheckStdioIsolation.Result(f.status, f.message, fix)
+	return doctor.CheckStdioIsolation.Result(f.status, f.message, warningFix(f.warning()))
 }
 
 func (f isolationFinding) log(log *slog.Logger) {
@@ -53,7 +54,7 @@ func (f isolationFinding) log(log *slog.Logger) {
 		log.Info(f.message)
 		return
 	}
-	Warning{Message: f.message, Setting: f.setting, Fix: f.fix}.log(log)
+	f.warning().log(log)
 }
 
 // isolationResults are the plan's findings as doctor reports them.
@@ -129,7 +130,8 @@ func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []iso
 		iso.Paths = append(iso.Paths, isolation.Rule{Path: r, Access: access})
 	}
 	defaults := resolvedDefaults(h)
-	added, addFindings, err := commandDirs(cfg, h, own, append(defaults, iso.Paths...), modeName, pathsName)
+	allowed := append(append(deviceRules(), defaults...), iso.Paths...)
+	added, addFindings, err := commandDirs(cfg, h, own, allowed, modeName, pathsName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -137,7 +139,7 @@ func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []iso
 	findings = append(findings, addFindings...)
 	for _, d := range defaults {
 		for _, o := range own {
-			if !within(o.path, d.Path) {
+			if !fspath.Within(d.Path, o.path) {
 				continue
 			}
 			if cfg.StdioIsolation == "on" {
@@ -196,15 +198,15 @@ func commandDirs(cfg *config.Config, h isolationHost, own []ownPath, rules []iso
 		if cp.Hidden {
 			shown = "the directory the command was found in on the PATH from the upstream environment (not shown)"
 		}
-		switch o, overlaps := overlapping(dir, own); {
-		case cfg.StdioIsolation == "on":
-			return nil, nil, fmt.Errorf("%s is on, but the command runs from %s, which no isolation rule allows: add it to %s", modeName, shown, pathsName)
+		switch o, overlaps := overlapping(dir, own); { // what no mode can allow first: on's fix would not help
 		case dir == "/":
 			return nil, nil, fmt.Errorf("the command runs from /, which isolation cannot allow: move it into a directory of its own and list that in %s", pathsName)
 		case overlaps && cp.Hidden: // o.path could show part of the hidden directory
 			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s, so isolation cannot allow it: move the command out", shown, o.what)
 		case overlaps:
 			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s (%s), so isolation cannot allow it: move the command out", shown, o.path, o.what)
+		case cfg.StdioIsolation == "on":
+			return nil, nil, fmt.Errorf("%s is on, but the command runs from %s, which no isolation rule allows: add it to %s", modeName, shown, pathsName)
 		}
 		added = append(added, isolation.Rule{Path: dir, Access: isolation.ReadExec})
 		findings = append(findings, isolationFinding{status: doctor.Fail, setting: pathsName,
@@ -212,6 +214,17 @@ func commandDirs(cfg *config.Config, h isolationHost, own []ownPath, rules []iso
 			fix:     "list it there to allow it on purpose and silence this, or move the command under /usr or /opt"})
 	}
 	return added, findings, nil
+}
+
+// deviceRules are the default rules on device files, which allow those files alone.
+func deviceRules() []isolation.Rule {
+	var out []isolation.Rule
+	for _, r := range isolation.DefaultRules() {
+		if r.Access == isolation.ReadWriteFile {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // resolvedDefaults are the default read-only rules, each with its symbolic links resolved (/lib is
@@ -260,10 +273,12 @@ func ownPaths(cfg *config.Config, h isolationHost) []ownPath {
 	return out
 }
 
-// resolveMissing resolves p's symbolic links; a path that does not exist yet (a store not created)
+// resolveMissing is p made absolute with its symbolic links resolved; a path that does not exist yet (a store not created)
 // has its deepest existing parent resolved and the rest joined on.
 func resolveMissing(h isolationHost, p string) string {
-	p = filepath.Clean(p)
+	if a, err := filepath.Abs(p); err == nil { // a relative TMPDIR or secret file is the working directory's
+		p = a
+	}
 	var rest []string
 	for {
 		if r, err := h.resolve(p); err == nil {
@@ -278,25 +293,20 @@ func resolveMissing(h isolationHost, p string) string {
 	}
 }
 
-// within reports whether p is root or beneath it.
-func within(p, root string) bool {
-	return p == root || root == "/" || strings.HasPrefix(p, root+"/")
-}
-
 // overlapping is the first of own that p contains or sits inside.
 func overlapping(p string, own []ownPath) (ownPath, bool) {
 	for _, o := range own {
-		if within(o.path, p) || within(p, o.path) {
+		if fspath.Within(p, o.path) || fspath.Within(o.path, p) {
 			return o, true
 		}
 	}
 	return ownPath{}, false
 }
 
-// covered reports whether a rule allows reading and executing p.
+// covered reports whether a rule allows reading p: a device file's rule allows that file alone.
 func covered(p string, rules []isolation.Rule) bool {
 	for _, r := range rules {
-		if r.Access != isolation.ReadWriteFile && within(p, r.Path) {
+		if p == r.Path || r.Access != isolation.ReadWriteFile && fspath.Within(r.Path, p) {
 			return true
 		}
 	}
@@ -322,7 +332,7 @@ func isolationWarnings(cfg *config.Config) []Warning {
 	var out []Warning
 	for _, f := range findings {
 		if f.status != doctor.Pass {
-			out = append(out, Warning{Message: f.message, Setting: f.setting, Fix: f.fix})
+			out = append(out, f.warning())
 		}
 	}
 	return out

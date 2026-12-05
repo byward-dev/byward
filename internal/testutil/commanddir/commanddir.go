@@ -4,9 +4,12 @@
 package commanddir
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/fspath"
 )
 
 // New is a new directory under the user's cache directory, which the caller removes.
@@ -16,6 +19,13 @@ func New() (string, error) {
 		return "", err
 	}
 	parent := filepath.Join(cache, "byward-tests")
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(cache); err == nil && fspath.Within(tmp, real) {
+		return "", fmt.Errorf("the user cache directory %s is inside TMPDIR %s, where isolation refuses a command: set XDG_CACHE_HOME (or HOME) outside it", cache, tmp)
+	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", err
 	}
