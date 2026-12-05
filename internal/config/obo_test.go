@@ -38,24 +38,37 @@ func TestOnBehalfOfSettings(t *testing.T) {
 }
 
 // #827: the downstream token goes in BYWARD_OBO_HEADER as Bearer <token> by default, or alone with
-// bare, for an upstream that adds Bearer itself. Like BYWARD_OBO_HEADER, the form is read with
-// On-Behalf-Of off too: a valid one loads, any other is refused, by variable and by flag.
+// bare, for an upstream that adds Bearer itself, with Entra's On-Behalf-Of or an oidc IdP's token
+// exchange. Like BYWARD_OBO_HEADER, the form is read with On-Behalf-Of off too: a valid one loads, any
+// other is refused, by variable and by flag.
 func TestTheDownstreamTokensFormIsBearerOrBare(t *testing.T) {
-	const obo = "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read"
+	const obo, audience, scope = "BYWARD_OBO_SCOPES=https://graph.microsoft.com/User.Read", "BYWARD_OBO_AUDIENCE=argocd", "BYWARD_OBO_SCOPES=argocd"
+	// loadWith loads env beside an Entra base, or with oidc beside a Keycloak one.
+	loadWith := func(t *testing.T, oidc bool, args, env []string) (*Config, error) {
+		t.Helper()
+		if oidc {
+			c, _, err := Load(args, append(slices.Clone(oidcBase), env...), oidcFiles)
+			return c, err
+		}
+		return load(t, args, env...)
+	}
 	for _, c := range []struct {
 		name string
+		oidc bool
 		args []string
 		env  []string
 		want string
 	}{
-		{"by default", nil, []string{obo}, "bearer"},
-		{"bearer", nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=bearer"}, "bearer"},
-		{"bare", nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=bare"}, "bare"},
-		{"bare by flag", []string{"--obo-header-value=bare"}, []string{obo}, "bare"},
-		{"bare with On-Behalf-Of off", nil, []string{"BYWARD_OBO_HEADER_VALUE=bare"}, "bare"},
+		{"by default", false, nil, []string{obo}, "bearer"},
+		{"bearer", false, nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=bearer"}, "bearer"},
+		{"bare", false, nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=bare"}, "bare"},
+		{"bare by flag", false, []string{"--obo-header-value=bare"}, []string{obo}, "bare"},
+		{"bare with On-Behalf-Of off", false, nil, []string{"BYWARD_OBO_HEADER_VALUE=bare"}, "bare"},
+		{"by default with a token exchange", true, nil, []string{audience, scope}, "bearer"},
+		{"bare with a token exchange", true, nil, []string{audience, scope, "BYWARD_OBO_HEADER_VALUE=bare"}, "bare"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := load(t, c.args, c.env...)
+			got, err := loadWith(t, c.oidc, c.args, c.env)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,21 +79,24 @@ func TestTheDownstreamTokensFormIsBearerOrBare(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name string
+		oidc bool
 		args []string
 		env  []string
 		want string
 	}{
-		{"another word", nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=raw"},
+		{"another word", false, nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=raw"},
 			"BYWARD_OBO_HEADER_VALUE: want bearer or bare; got a value (3 characters, not shown): it is not one of them"},
-		{"in capitals", nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=Bare"},
+		{"in capitals", false, nil, []string{obo, "BYWARD_OBO_HEADER_VALUE=Bare"},
 			"BYWARD_OBO_HEADER_VALUE: want bearer or bare; got a value (4 characters, not shown): it is not one of them"},
-		{"the prefix itself", []string{"--obo-header-value=Bearer"}, []string{obo},
+		{"the prefix itself", false, []string{"--obo-header-value=Bearer"}, []string{obo},
 			"--obo-header-value: want bearer or bare; got a value (6 characters, not shown): it is not one of them"},
-		{"with On-Behalf-Of off", nil, []string{"BYWARD_OBO_HEADER_VALUE=raw"},
+		{"with On-Behalf-Of off", false, nil, []string{"BYWARD_OBO_HEADER_VALUE=raw"},
+			"BYWARD_OBO_HEADER_VALUE: want bearer or bare; got a value (3 characters, not shown): it is not one of them"},
+		{"with a token exchange", true, nil, []string{audience, scope, "BYWARD_OBO_HEADER_VALUE=raw"},
 			"BYWARD_OBO_HEADER_VALUE: want bearer or bare; got a value (3 characters, not shown): it is not one of them"},
 	} {
 		t.Run("refused: "+c.name, func(t *testing.T) {
-			if _, err := load(t, c.args, c.env...); err == nil || !strings.Contains(err.Error(), c.want) {
+			if _, err := loadWith(t, c.oidc, c.args, c.env); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
 		})
