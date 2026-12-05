@@ -200,7 +200,9 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 			return nil, gateError(cfg, err)
 		}
 	}
-	if w := isolationWarning(cfg, hostPtraceWarning); w != nil {
+	// Landlock isolation closes another process's memory too (a tracee must be in its tracer's
+	// domain), so the host's ptrace setting matters only for processes byward does not isolate.
+	if w := isolationWarning(cfg, hostPtraceWarning); w != nil && !landlockIsolates(cfg) {
 		p.warnings = append(p.warnings, *w)
 	}
 	if cfg.ScopeDescription == "" {

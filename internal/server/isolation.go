@@ -322,6 +322,12 @@ func unwrapPath(err error) error {
 	return err
 }
 
+// landlockIsolates reports whether cfg's stdio processes start confined by Landlock on this host.
+func landlockIsolates(cfg *config.Config) bool {
+	iso, _, err := planIsolation(cfg, hostIsolation())
+	return err == nil && iso != nil
+}
+
 // isolationWarnings are the plan's findings that startup logs at WARN, as check --offline prints
 // them; none for an HTTP upstream.
 func isolationWarnings(cfg *config.Config) []Warning {

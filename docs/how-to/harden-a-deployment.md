@@ -325,7 +325,7 @@ it can mint access tokens for any user of the deployment. byward's own environme
 are closed to it on Linux, because byward makes itself non-dumpable ([Run as non-root](#run-as-non-root)).
 On Linux with Landlock, byward confines each process so that none of the rest is reachable
 ([stdio how-to §7](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
-An upstream process's memory is protected only by the host's ptrace restriction. With On-Behalf-Of on, that memory
+Without Landlock, an upstream process's memory is protected only by the host's ptrace restriction. With On-Behalf-Of on, that memory
 holds the user's downstream token, so byward warns at startup and in `doctor` when
 `kernel.yama.ptrace_scope` is `0` or missing.
 

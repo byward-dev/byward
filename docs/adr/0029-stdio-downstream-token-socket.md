@@ -70,6 +70,8 @@ code that calls a socket (#181).
 7. **The host's ptrace setting is a warning, not a refusal.** With `kernel.yama.ptrace_scope` 0 or
    no Yama, one process can read another of the same uid's memory, and the token it holds. byward
    warns at startup, in `check` and in `doctor`; the operator may isolate processes by other means.
+   - 2026-12-05 (#182): only where Landlock does not isolate the processes. A process confined by
+     Landlock cannot attach to one outside its own domain, and each process has a domain of its own.
 8. `BYWARD_OBO_HEADER` has no effect with a stdio upstream; setting it refuses to start.
 
 ## Consequences
