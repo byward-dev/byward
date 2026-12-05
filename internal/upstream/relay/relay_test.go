@@ -294,6 +294,61 @@ func sendWithTrailer(t *testing.T, srv *httptest.Server, name, body string) int 
 	return res.StatusCode
 }
 
+// An upstream's cache headers never reach the MCP client (#811): the proxy's Cache-Control: no-store,
+// set before the relay runs, is the only one, on a success, a failure and a stream alike. The
+// upstream's Expires, Pragma, CDN-Cache-Control (RFC 9213) and Surrogate-Control are dropped too: a
+// cache that reads one of them could otherwise store the answer. Built like
+// TestAnUpstreamsStrictTransportSecurityNeverReachesTheClient.
+func TestAnUpstreamsCacheHeadersNeverReachTheClient(t *testing.T) {
+	upstreams := map[string]string{"Cache-Control": "public, max-age=600", "Expires": "Thu, 01 Dec 2099 16:00:00 GMT",
+		"Pragma": "cache", "CDN-Cache-Control": "max-age=600", "Surrogate-Control": "max-age=600"}
+	for _, tc := range []struct {
+		name        string
+		status      int
+		contentType string
+	}{
+		{"a success", http.StatusOK, "application/json"},
+		{"a failure", http.StatusInternalServerError, "application/json"},
+		{"a stream", http.StatusOK, "text/event-stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := fakeupstream.New()
+			t.Cleanup(up.Close)
+			up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range upstreams {
+					w.Header().Set(k, v)
+				}
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, "{}")
+			}
+			relay := relayTo(t, up, "/mcp")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				relay.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			res, err := srv.Client().Post(srv.URL+"/mcp", "application/json", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if res.StatusCode != tc.status || res.Header.Get("Content-Type") != tc.contentType {
+				t.Fatalf("status %d, Content-Type %q; want the upstream's %d and %q", res.StatusCode, res.Header.Get("Content-Type"), tc.status, tc.contentType)
+			}
+			if got := res.Header.Values("Cache-Control"); !slices.Equal(got, []string{"no-store"}) {
+				t.Fatalf("Cache-Control %q; want the proxy's no-store only", got)
+			}
+			for k := range upstreams {
+				if k != "Cache-Control" && res.Header.Get(k) != "" {
+					t.Fatalf("the upstream's %s %q reached the client", k, res.Header.Get(k))
+				}
+			}
+		})
+	}
+}
+
 // The upstream's response trailers never reach the MCP client, announced or not, the headers the relay
 // cleans included: they arrive after the body, out of reach of that cleaning and of the session
 // binding.
@@ -474,7 +529,7 @@ func TestAnUpstreamsInformationalResponsesCarryOnlyLinkAndTheSession(t *testing.
 // The headers the proxy set before the relay ran (CORS, the request ID, and every value of each) survive
 // an upstream's 1xx, which ReverseProxy clears the header map after, whatever final response follows:
 // the upstream's own, a failure it sends, or the relay's 502 when it hangs up. They never override a
-// header the upstream's final response sets, and the upstream's own CORS headers stay dropped.
+// header the upstream's final response sets, and the upstream's own CORS and cache headers stay dropped.
 // Lifecycle cell completes and upstream gone / after 1xx (TestTheRelayLifecycleMatrix); kept for what it pins beyond the cell.
 func TestTheProxysOwnHeadersSurviveAnUpstreamsInformationalResponse(t *testing.T) {
 	for _, tc := range []struct {
@@ -485,11 +540,13 @@ func TestTheProxysOwnHeadersSurviveAnUpstreamsInformationalResponse(t *testing.T
 		{"a success", func(w http.ResponseWriter) {
 			w.Header().Set("Vary", "Accept")
 			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Cache-Control", "public, max-age=600")
 			_, _ = io.WriteString(w, "{}")
 		}, http.StatusOK},
 		{"a failure", func(w http.ResponseWriter) {
 			w.Header().Set("Vary", "Accept")
 			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Cache-Control", "public, max-age=600")
 			w.WriteHeader(http.StatusInternalServerError)
 		}, http.StatusInternalServerError},
 		{"a hang-up", func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, http.StatusBadGateway},
@@ -509,6 +566,7 @@ func TestTheProxysOwnHeadersSurviveAnUpstreamsInformationalResponse(t *testing.T
 				w.Header().Set("Access-Control-Allow-Origin", "https://app.example")
 				w.Header()["Access-Control-Expose-Headers"] = []string{"Mcp-Session-Id", "X-Request-Id"}
 				w.Header().Set("Vary", "Origin")
+				w.Header().Set("Cache-Control", "no-store")
 				relay.ServeHTTP(w, r)
 			}))
 			var serverLog bytes.Buffer // net/http's own complaints, such as a status written twice
@@ -533,6 +591,9 @@ func TestTheProxysOwnHeadersSurviveAnUpstreamsInformationalResponse(t *testing.T
 			if res.Header.Get("X-Request-Id") != "req-1" || !slices.Equal(res.Header.Values("Access-Control-Allow-Origin"), []string{"https://app.example"}) ||
 				!slices.Equal(res.Header.Values("Access-Control-Expose-Headers"), []string{"Mcp-Session-Id", "X-Request-Id"}) {
 				t.Fatalf("final headers %v; want the proxy's request ID and CORS back, every value, and not the upstream's", res.Header)
+			}
+			if got := res.Header.Values("Cache-Control"); !slices.Equal(got, []string{"no-store"}) {
+				t.Fatalf("Cache-Control %q; want the proxy's no-store only, never the upstream's (#811)", got)
 			}
 			if tc.want != http.StatusBadGateway && !slices.Equal(res.Header.Values("Vary"), []string{"Accept"}) {
 				t.Fatalf("Vary %q; want the upstream's final header as it set it", res.Header.Values("Vary"))

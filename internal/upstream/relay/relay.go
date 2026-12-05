@@ -160,6 +160,13 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			// would come first, or alone after an informational response, and browsers keep only the
 			// first (RFC 6797 §8.1).
 			res.Header.Del("Strict-Transport-Security")
+			// Caching is the proxy's too: every MCP endpoint answer is Cache-Control: no-store, set
+			// before the relay runs (#811). ReverseProxy adds the upstream's headers beside the
+			// proxy's, so an upstream's own would arrive with it, and a cache that reads Expires, a
+			// targeted field (CDN-Cache-Control, RFC 9213) or Surrogate-Control could store the answer.
+			for _, h := range upstreamCacheHeaders {
+				res.Header.Del(h)
+			}
 			if res.StatusCode != http.StatusUnauthorized && res.StatusCode != http.StatusForbidden {
 				return nil
 			}
@@ -394,6 +401,11 @@ func strip(h http.Header, extra map[string]bool) {
 func builtIn(n string) bool {
 	return stripped[n] || hopByHop[n] || strings.HasPrefix(n, "X-Forwarded-") || strings.HasPrefix(n, "Sec-Fetch-")
 }
+
+// upstreamCacheHeaders are the response headers that tell a cache whether, or for how long, to store
+// an answer; the relay drops each of an upstream's (#811). Pragma is a request field (RFC 9111
+// §5.4), dropped all the same.
+var upstreamCacheHeaders = []string{"Cache-Control", "Expires", "Pragma", "CDN-Cache-Control", "Surrogate-Control"}
 
 // hopByHop are the hop-by-hop headers (RFC 9110 §7.6.1). ReverseProxy removes them by their exact
 // name only, so strip removes them in every spelling (Proxy_Authorization too). Te is not among
