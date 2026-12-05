@@ -25,10 +25,14 @@ competes for time.
 
 ### Maturity, in this order
 
-1. **Proven clients.** Real end-to-end runs of each major MCP client at every release: Claude Code,
-   Claude.ai and Claude Desktop, VS Code, ChatGPT, Cursor, Gemini CLI and Codex. The
-   [compatibility matrix](docs/quality-lenses.md) says which were run and which only simulated.
-   Today only Claude Code and Cursor have real runs on record.
+1. **Proven clients.** A real end-to-end run of each major MCP client: Claude Code, Claude.ai and
+   Claude Desktop, VS Code, ChatGPT, Cursor, Gemini CLI and Codex. Today only Claude Code and Cursor
+   have real runs on record. After the first run, a client is run again only when a change is
+   expected to affect it: a release that changes what clients see (discovery metadata, registration,
+   the authorization and token endpoints, consent), or a new client version that changes its sign-in.
+   The simulated client profiles cover every release. The
+   [compatibility matrix](docs/quality-lenses.md) says which clients were run, when, and which are
+   only simulated.
 2. **Evidence and packaging.**
    - Benchmarks for the hot paths ADR-0024 §10 names: token open, the deny-list check and the
      request rewrite.
