@@ -35,17 +35,21 @@ a new image.
 
 - **Without a schema migration** between the two versions, start the older image again.
 - **With a migration**, restore the backup from step 2 first: an older byward refuses a schema that a
-  newer one migrated. byward detects the restore: users sign in again, answer the consent page again,
-  and revocations made since the backup are lost ([restore detection](state.md#restore-detection)).
+  newer one migrated. On SQLite, byward detects the restore at the next start; on PostgreSQL, run
+  `byward store new-epoch --yes` after the restore ([PostgreSQL](postgres.md#backup-and-restore)).
+  Users then sign in again and answer the consent page again, and revocations made since the backup
+  are lost ([restore detection](state.md#restore-detection)).
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
   variable at startup (`unknown setting BYWARD_…`).
 
 ## v0.7: stdio isolation by default
 
-Only for a **stdio upstream** (`BYWARD_UPSTREAM_COMMAND`). An HTTP upstream is not affected. No schema
+The stdio isolation below is only for a **stdio upstream** (`BYWARD_UPSTREAM_COMMAND`, or a command
+after `--`). The two changes at the end of this section apply to every deployment. No schema
 migration: rolling back to v0.6.0 needs no restore, only the removal of the new settings
 (`BYWARD_STDIO_ISOLATION`, `BYWARD_STDIO_ISOLATION_PATHS`, `BYWARD_AUDIT_MCP_METHODS`,
-`BYWARD_OBO_HEADER_VALUE` and `BYWARD_OBO_CLIENT_KEY_*`).
+`BYWARD_OBO_HEADER_VALUE`, `BYWARD_OBO_CLIENT_KEY_FILE`, `BYWARD_OBO_CLIENT_KEY_ID` and
+`BYWARD_OBO_CLIENT_KEY_ALG`).
 
 ### What breaks
 
@@ -62,16 +66,17 @@ Where the kernel has Landlock:
 - **An upstream env file that sets `HOME` or `TMPDIR` is refused at startup:**
   `stdio: env HOME: with isolation, byward sets HOME inside each process's session directory; remove it`.
   byward sets both inside each process's session directory.
-- **A command that runs from `/`, or from a directory that holds or sits inside byward's keys, store,
-  secret files or temporary directory, is refused at startup**, with "isolation cannot allow it".
+- **A command, or an absolute-path argument, that runs from `/`, or from a directory that holds or
+  sits inside byward's keys, store, secret files or temporary directory, is refused at startup**, with
+  "isolation cannot allow".
 
 Where the kernel has no Landlock (macOS, Docker Desktop before 4.60, and the other hosts listed in
 § 7), `auto` starts the processes unconfined as before, with a warning at every start and a `doctor`
 failure.
 
-Two more changes for every deployment on Linux:
+Two more changes, for every deployment, HTTP upstreams included:
 
-- byward makes itself non-dumpable at startup, and exits 1 if the call (`prctl`) is refused. The
+- On Linux, byward makes itself non-dumpable at startup, and exits 1 if the call (`prctl`) is refused. The
   default seccomp profiles of Docker and containerd allow it; a custom profile must too.
 - A URL setting or a static client's redirect URI with an invisible character in its path, query or
   fragment stops startup (CHANGELOG, [#781](https://github.com/byward-dev/byward/pull/781)). `check --offline` names it.
@@ -105,7 +110,8 @@ Two more changes for every deployment on Linux:
   ([deploy](deploy.md)). Every confined process can read those paths. Under `auto`, byward isolates
   anyway and names the file in a warning at every start; under `on`, it refuses to start.
 - **To require isolation**, set `BYWARD_STDIO_ISOLATION=on`: byward then refuses to start without
-  Landlock, or with a command directory that no rule allows.
+  Landlock, with a command directory that no rule allows, or with one of its own files under a
+  default path.
 - **To opt out**, set `BYWARD_STDIO_ISOLATION=off`. byward warns at every start that the processes
   are not isolated, and `BYWARD_STDIO_ISOLATION_PATHS` must then be unset.
 
@@ -140,14 +146,14 @@ give the step for each refusal.
 
 - **`BYWARD_PUBLIC_URL` with `:443` or `:80`** is refused. Dropping the port changes the public URL:
   register the redirect URI without the port first, then change the setting. Access tokens and
-  pending authorization codes issued before get 401; refresh tokens keep working; a user who signs in
-  again sees consent once.
+  pending authorization codes issued before get 401; refresh tokens keep working unless they send the old URL as `resource`,
+  whose users sign in again; a user who signs in again sees consent once.
 - **`BYWARD_ENTRA_CLIENT_ID`** must be in lower case.
 - **A secret given both inline and from its file** is refused: remove the inline variable.
 - **A secret-shaped value in a setting that is not secret** is refused: move it to its own setting's
   `_FILE`.
 - **Scripts or alerts that match configuration errors** need to match the setting's name as given
-  (`--x` for a flag, `BYWARD_X` for a variable) and the reason, never the value.
+  (`--listen` for a flag, `BYWARD_LISTEN` for a variable) and the reason, never the value.
 
 ## v0.3.1
 

@@ -15,7 +15,7 @@ Update this page in the same pull request that changes the pipeline (`.gorelease
 - goreleaser archives: linux amd64/arm64 (supported), darwin amd64/arm64 (development only), with
   checksums, syft SBOM, cosign bundles and build provenance.
 - GitHub release notes, written from the version's [CHANGELOG](../../CHANGELOG.md) section and
-  linking it, followed by GoReleaser's generated list of commits.
+  linking it.
 
 ## Choose the version
 

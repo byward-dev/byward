@@ -1,15 +1,16 @@
 # Changelog
 
 What changed in each byward release, for the operators who run it. The format follows
-[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), with a Breaking section added, and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as the
 [release guide](docs/maintainers/release.md#choose-the-version) applies it before 1.0.
 
 - **Breaking** marks a change that can stop a working deployment from starting, or refuse something
   it accepted before. Every pull request titled with `!` is listed as Breaking. The
   [upgrade guide](docs/how-to/upgrade.md) gives the steps for each release with breaking changes.
-- Each entry links its pull request and issue. Each release's GitHub release notes give the full
-  detail: what was verified, the known gaps and the upgrade steps.
+- Each entry links its pull request, and its issue where there is one; v0.1.0's Added entries,
+  the first release, link none. Each release's GitHub release notes give the full detail: what was
+  verified, the known gaps and the upgrade steps.
 - Release candidates are not listed; their changes appear under the final release.
 
 ## [Unreleased]
@@ -31,12 +32,13 @@ What changed in each byward release, for the operators who run it. The format fo
 
 - `BYWARD_STDIO_ISOLATION` (`auto`, `on`, `off`) and `BYWARD_STDIO_ISOLATION_PATHS`, with a
   `stdio isolation` check in `doctor` that names the Landlock ABI ([#795](https://github.com/byward-dev/byward/pull/795), [#182](https://github.com/byward-dev/byward/issues/182)).
-- **An audit record for each MCP request:** `mcp_request_handled` names the user, the client, the
+- **An audit record for each MCP request that authentication admits:** `mcp_request_handled` names the user, the client, the
   `Mcp-Method` and `Mcp-Name`, the status and the duration, never a tool's arguments or result.
   `BYWARD_AUDIT_MCP_METHODS` (`all` by default, `none`, or a list of methods) chooses which ([#783](https://github.com/byward-dev/byward/pull/783),
   [#773](https://github.com/byward-dev/byward/issues/773)).
-- **An audit record for each refused authorization request or consent answer:**
-  `authorization_refused`, with the reason as a class ([#831](https://github.com/byward-dev/byward/pull/831), [#812](https://github.com/byward-dev/byward/issues/812)).
+- **An audit record for a refused authorization request or consent answer:**
+  `authorization_refused`, with the reason as a class, limited per source as other unauthenticated
+  events are ([#831](https://github.com/byward-dev/byward/pull/831), [#812](https://github.com/byward-dev/byward/issues/812)).
 - `BYWARD_OBO_HEADER_VALUE=bare` sends the downstream token without `Bearer `, for an upstream that
   adds the prefix itself, such as mcp-for-argocd and mcp-grafana ([#841](https://github.com/byward-dev/byward/pull/841), [#827](https://github.com/byward-dev/byward/issues/827)).
 - `private_key_jwt` for the token-exchange client: `BYWARD_OBO_CLIENT_KEY_FILE`,
@@ -51,7 +53,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Changed
 
-- **Each MCP request writes a second log line,** its `mcp_request_handled` audit record. Set
+- **Each admitted MCP request writes a second log line,** its `mcp_request_handled` audit record. Set
   `BYWARD_AUDIT_MCP_METHODS=none` to turn it off ([#783](https://github.com/byward-dev/byward/pull/783)).
 - The startup warning that a stdio upstream process could attach to byward with ptrace is given
   only where Landlock does not isolate the processes ([#795](https://github.com/byward-dev/byward/pull/795)).
@@ -156,7 +158,7 @@ up the store first: an older byward refuses the newer schema.
 
 ## [0.4.0] - 2026-11-28
 
-Every configuration refusal now has one format, `BYWARD_X: want …; got …`, and never prints the
+Every configuration refusal now has one format, such as `BYWARD_LISTEN: want …; got …`, and never prints the
 value it refused. Run the new version's `byward check --offline` before upgrading.
 
 ### Breaking
@@ -323,7 +325,7 @@ refuses the newer schema.
 
 - Logs never show part of a malformed proxy setting ([#256](https://github.com/byward-dev/byward/pull/256), [#240](https://github.com/byward-dev/byward/issues/240), [#259](https://github.com/byward-dev/byward/pull/259), [#252](https://github.com/byward-dev/byward/issues/252), [#270](https://github.com/byward-dev/byward/pull/270), [#258](https://github.com/byward-dev/byward/issues/258)).
 - Redaction: a Bearer or Basic credential is redacted, not an auth method name ending in "basic"
-  ([#255](https://github.com/byward-dev/byward/pull/255), [#242](https://github.com/byward-dev/byward/issues/242)); a JWT is recognised by its shape ([#235](https://github.com/byward-dev/byward/pull/235), [#230](https://github.com/byward-dev/byward/issues/230)).
+  ([#255](https://github.com/byward-dev/byward/pull/255), [#242](https://github.com/byward-dev/byward/issues/242)).
 - A typed-nil or panicking error never panics the logger ([#253](https://github.com/byward-dev/byward/pull/253), [#239](https://github.com/byward-dev/byward/issues/239)).
 
 ### Security
@@ -355,6 +357,11 @@ The first release: sign-in for any MCP server, HTTP or stdio, with Microsoft Ent
   `byward revoke-all`.
 - A SQLite store with restore detection, per-address rate limits on the OAuth endpoints, an audit
   stream, Prometheus metrics and hardening checks at startup.
+
+### Fixed
+
+- Log redaction matches a JWT by its shape, so a client ID that contains `eyj` is no longer redacted
+  ([#241](https://github.com/byward-dev/byward/pull/241), [#230](https://github.com/byward-dev/byward/issues/230)).
 
 [Unreleased]: https://github.com/byward-dev/byward/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/byward-dev/byward/releases/tag/v0.6.0
