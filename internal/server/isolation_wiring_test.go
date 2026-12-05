@@ -33,12 +33,10 @@ func withABI(t *testing.T, abi func() (int, error)) {
 func isolationWiringConfigs(t *testing.T) map[string]*config.Config {
 	t.Helper()
 	auth, _ := stdioEnv(t, stdioAuthEnv(t))
+	// As doctor_test.go's "without authentication" case: plain http needs a loopback public URL, and
+	// the last setting given wins.
 	noAuth, _ := stdioEnv(t, []string{"BYWARD_INSECURE_NO_AUTH=true"})
-	for i, kv := range noAuth {
-		if strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") {
-			noAuth[i] = "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp"
-		}
-	}
+	noAuth = append(noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp")
 	out := map[string]*config.Config{}
 	for name, env := range map[string][]string{"authentication": auth, "no authentication": noAuth} {
 		cfg, _, err := config.Load(nil, env, os.ReadFile)

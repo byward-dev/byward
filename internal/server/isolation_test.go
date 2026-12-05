@@ -358,7 +358,7 @@ func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 				}
 				cfg := isolationCfg(t, mode)
 				// on's own refusal would advise listing the directory, which would then be refused too.
-				want := "overlaps " + resolved(t, h.tempDir) + " (" + tempDirWhat + "), so isolation cannot allow it"
+				want := "overlaps " + resolved(t, h.tempDir) + " (byward's temporary directory, TMPDIR), so isolation cannot allow it"
 				cfg.UpstreamCommand = []string{cmd}
 				if c.hidden {
 					cfg.UpstreamCommand, cfg.UpstreamEnv = []string{"server"}, map[string]string{"PATH": dir}
