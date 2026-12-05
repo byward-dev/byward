@@ -55,6 +55,9 @@ server.
    background with a timeout; tokens are revocable only by the client they were issued to; unknown
    tokens get 200; a store failure gets 503 with `Retry-After`, never a false 200. Advertised with
    `revocation_endpoint_auth_methods_supported` `none` and `private_key_jwt`. No introspection.
+   _Note 2026-12-05 (#810):_ the revocation at the IdP is not built. No IdP adapter has a revocation
+   endpoint, so the IdP's tokens are deleted with the grant and expire at the IdP
+   (`internal/broker/revoke.go`).
 8. **Separate keys per purpose:** proxy-token sealing, F13 identity-assertion signing, IdP-token
    encryption at rest. Type prefixes distinguish access and refresh tokens (names decided in
    implementation) and enable secret scanning.

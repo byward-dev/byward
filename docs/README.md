@@ -81,7 +81,8 @@ Then, for every deployment:
 
 - [Settings](reference/settings.md), [HTTP endpoints](reference/endpoints.md), [commands](reference/commands.md) (including `check` and `doctor`),
   [observability](reference/observability.md) (logs, audit events, metrics),
-  [identity assertion](reference/identity-assertion.md), [rate limits](reference/rate-limits.md).
+  [identity assertion](reference/identity-assertion.md), [rate limits](reference/rate-limits.md),
+  [outbound connections](reference/outbound-connections.md), [keys and secrets](reference/keys.md).
 
 ## Administering the IdP
 

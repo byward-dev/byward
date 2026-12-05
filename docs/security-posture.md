@@ -81,7 +81,7 @@ OpenID Connect IdP ([OIDC how-to](how-to/oidc.md)), one per proxy.
 | A shared cache or the browser keeps an MCP answer | Every answer of the MCP endpoint carries `Cache-Control: no-store`: the upstream's answers and streams, for both upstream kinds, and every refusal byward writes there, from the Host check's 421 to the relay's 502 or 504. An HTTP upstream's own `Cache-Control`, `Expires`, `Pragma`, `CDN-Cache-Control` and `Surrogate-Control` are dropped, so no cache reads another directive (#811). | `internal/server/nostore.go`, `internal/upstream/relay/relay.go`, `internal/origin/origin.go` |
 | Eavesdropping on the hop from the ingress to the proxy | That hop carries bearer tokens. Either keep it private, or have byward terminate TLS with the operator's certificate (`BYWARD_TLS_CERT_FILE`, `BYWARD_TLS_KEY_FILE`). TLS 1.2 or later. The key file passes the secret-file permission check. A replaced pair is served from the next handshake, never one that does not load, match or validate, and no certificate in the chain may be expired or not yet valid. Startup refuses a pair it cannot serve, and an `http` public URL with TLS on. It warns 30 days before the chain's first expiry and when the certificate covers none of the proxy's hosts; `doctor` reports the files on disk. The issuer, cookies and HSTS still come from `BYWARD_PUBLIC_URL` alone. No ACME. An ingress that does not verify the certificate gets encryption without authentication ([Serve TLS at the proxy](how-to/tls.md)). | `internal/servingcert`, `internal/server/wire_tls.go`, `internal/config/config_tls.go` |
 | DNS rebinding and cross-site requests to the MCP endpoint | `Host` is checked against an allowlist on the public listener (421), and on the internal listener only IP addresses, `localhost` and listed names pass (421). `Origin` on the MCP endpoint is checked against an exact list (403). Both checks run before authentication. | `internal/origin/origin.go` |
-| SSRF | Client-supplied URLs (CIMD documents, and the `jwks_uri` of CIMD and DCR clients) are fetched only through the SSRF guard: `https` on port 443, public addresses only, checked when the connection is dialled (after DNS resolution, so a rebinding name cannot slip through), no redirects, no environment proxy, 5 KB and 5 s ([ADR-0008](adr/0008-client-registration.md) §4). Static clients have no `jwks_uri`. Entra endpoints are built from the fixed `https://login.microsoftonline.com` authority and the configured tenant. An OIDC IdP's endpoints come from the discovery document of the configured issuer, whose `issuer` must match exactly; the issuer and every endpoint must be `https` outside `--dev`. The IdP is the operator's, so it is reached directly, not through the SSRF guard: a self-hosted IdP on a private address works. The IdP fetcher follows no redirects, bounds bodies and times out after 5 s. Every outbound TLS connection, the guard's included, trusts Go's system roots, which take any CA the operator adds through `SSL_CERT_FILE` or `SSL_CERT_DIR` ([private CA](how-to/private-ca.md)). | `internal/ssrfguard`, `internal/server/wire.go`, `internal/idp/fetch.go`, `internal/idp/entra/entra.go` |
+| SSRF | Client-supplied URLs (CIMD documents, and the `jwks_uri` of CIMD and DCR clients) are fetched only through the SSRF guard: `https` on port 443, public addresses only, checked when the connection is dialled (after DNS resolution, so a rebinding name cannot slip through), no redirects, no environment proxy; a CIMD document of at most 5 KB within 5 s, a key set of at most 64 KiB, and 5 s each for the dial, the TLS handshake and the response headers ([outbound connections](reference/outbound-connections.md), [ADR-0008](adr/0008-client-registration.md) §4). Static clients have no `jwks_uri`. Entra endpoints are built from the fixed `https://login.microsoftonline.com` authority and the configured tenant. An OIDC IdP's endpoints come from the discovery document of the configured issuer, whose `issuer` must match exactly; the issuer and every endpoint must be `https` outside `--dev`. The IdP is the operator's, so it is reached directly, not through the SSRF guard: a self-hosted IdP on a private address works. The IdP fetcher follows no redirects, bounds bodies and times out after 5 s. Every outbound TLS connection, the guard's included, trusts Go's system roots, which take any CA the operator adds through `SSL_CERT_FILE` or `SSL_CERT_DIR` ([private CA](how-to/private-ca.md)). | `internal/ssrfguard`, `internal/server/wire.go`, `internal/idp/fetch.go`, `internal/idp/entra/entra.go` |
 | Abuse of OAuth endpoints | Per-address token buckets apply on `/authorize`, `/consent`, `/callback/{idp}`, `/token`, `/revoke` and `/register`, with IPv6 grouped by /64. Open registration has its own controls (**Dynamic client registration** under [Token model](#token-model)). Request bodies are bounded. Every `http.Server` timeout is set. | `internal/ratelimit`, `internal/broker/register.go`, `internal/server/run.go` |
 | Eavesdropping on the hop to an HTTP upstream | The proxy accepts an `http` upstream, so a deployment on a private network needs no certificate. Startup and `byward doctor` warn when the upstream is `http` at a public address (`check --offline` when it is given as one), and name the secrets that would travel in clear (the identity assertion, the upstream credential, an On-Behalf-Of token). A private address is not checked further: the operator keeps the hop private ([Harden a deployment](how-to/harden-a-deployment.md#protect-the-upstream-hop)). An upstream redirect is answered with 502, never passed to the MCP client, so a client is not sent to the upstream's own address. `doctor` names an environment HTTP proxy the hop goes through. | `internal/server/upstreamhop.go`, `internal/upstream/relay/relay.go` |
 | Eavesdropping on, or impersonation of, the PostgreSQL store; a restored copy of it | With `BYWARD_STORE_POSTGRES_DSN_FILE`, the connection must be `sslmode=verify-full` for every host: the server's name and chain are checked, and plaintext, a Unix socket and the weaker modes are refused at startup, judged after pgx has read its `PG*` environment and files (only `--dev` relaxes this). The DSN is a secret file, never logged or quoted in an error. A database restored from an older copy is found while the replicas run, and a new store epoch refuses the refresh tokens it brought back ([ADR-0007](adr/0007-state-and-storage.md), #227 amendment). | `internal/store/postgres/dsn.go`, `internal/store/postgres/restore.go` |
@@ -163,6 +163,29 @@ startup log also lists every effective setting, with secrets shown as `<redacted
 
 An empty access gate with single-tenant Entra is allowed: every user of the tenant can sign in. It
 is logged as a warning at every start.
+
+## Ways to authenticate
+
+Every way to reach byward with an identity, and what checks it (ASVS 6.1.3).
+
+| Who | Where | Credential | Checked by | Controls |
+|---|---|---|---|---|
+| A user | `/authorize`, then the IdP, then `/callback/{idp}` | Whatever the IdP asks for: password, MFA, passkey | **The IdP.** byward then verifies the IdP's ID token: signature, issuer, audience, times and `nonce` (`internal/idp/idtoken.go`) | PKCE, the consent page, the [access gate](adr/0015-access-gate.md) at sign-in and at every refresh, and per-address [rate limits](reference/rate-limits.md) |
+| An MCP client, for a user | The MCP endpoint | A byward access token (see [Token model](#token-model)) | byward: open, time, deny list, without a store read | Bound to this resource URL; the Origin check; never forwarded to the upstream |
+| A headless caller, with `BYWARD_APP_TOKENS=entra` (Entra only, off by default) | The MCP endpoint | An Entra app-only token for its own app or managed identity | byward: RS256 by the tenant's keys, an allowed tenant, `aud` the proxy's client ID, `idtyp` `app` and no `scp`, so a user's token is never taken here (`internal/idp/entra/app.go`) | The app gate checks every request: the app needs one of `BYWARD_APP_ROLES`, and an allowed client ID and tenant when those are set, else 403 ([app tokens](how-to/app-tokens.md), [ADR-0022](adr/0022-machine-to-machine.md)) |
+| An MCP client, as itself | `/token` and `/revoke` | None, for a public client (PKCE protects the code); a `private_key_jwt` assertion, RS256, PS256 or ES256, each `jti` used once; or, for a [static client](reference/static-clients.md) only, a secret of at least 32 bytes, compared in constant time | byward (`internal/registration/clientauth.go`) | A DCR or CIMD client is never given a secret ([ADR-0008](adr/0008-client-registration.md)); per-address rate limits |
+| A stdio upstream process | Its own token socket | The peer's process: the upstream process it was started as, or a descendant | byward, from the socket's peer credentials (`internal/upstream/stdio/tokensocket.go`) | Answers only for the user that process serves ([ADR-0029](adr/0029-stdio-downstream-token-socket.md)) |
+| An operator | The `byward` commands on the host | Access to the host, the settings and the store | The host | No network endpoint ([commands](reference/commands.md)) |
+| Anyone who reaches it | The internal listener: health, metrics and the JWKS | None | Nobody | Bound to `127.0.0.1:9090` by default ([endpoints](reference/endpoints.md)) |
+| Anyone who reaches it, with `--insecure-no-auth` | The MCP endpoint | None | Nobody | Loopback only, and logged at every start (see [Insecure modes](#insecure-modes)) |
+
+**Guessing passwords is the IdP's to stop.** byward never sees a user's password, MFA code or
+passkey: the user signs in at the IdP, so credential stuffing, password guessing and their lockout
+are the IdP's, under its own lockout policy. byward has **no lockout** of its own,
+so none can be triggered against a user. What byward checks itself at `/token` and `/revoke`, a
+client's secret or assertion and the codes and refresh tokens it issued, is limited per client
+address only (see Known gaps, "Failed client authentication is not throttled per client"). Access
+tokens at the MCP endpoint are not rate-limited: a sealed token cannot be guessed.
 
 ## Token model
 
@@ -307,10 +330,58 @@ returns to a denied host: every sign-in stage refuses it, whichever of its redir
   so is a world-writable directory unless it is on a read-only mount. The identity assertion's
   signing keys (`BYWARD_ASSERTION_KEYS_DIR`) follow the same rules; `--dev` relaxes the
   world-writable rule for neither.
-- One key ring seals access tokens, codes, IdP tokens, login cookies and consent flows. The purpose
+- One key ring seals access tokens, codes, IdP tokens, login cookies, consent flows, the consent hint
+  cookie and the upstream's MCP session IDs. The purpose
   or token type is bound as associated data. ADR-0006 §8 asks for a separate key per purpose; that
   is a follow-up.
-- Rotation is covered in [sealing keys](how-to/sealing-keys.md).
+- Rotation is covered in [sealing keys](how-to/sealing-keys.md). Every key and secret, with its
+  cryptoperiod, is in [keys and secrets](reference/keys.md).
+
+### Sessions and re-authentication
+
+Three sessions stand between a user and the upstream, and each ends on its own (ASVS 7.1.3):
+
+| Session | Held by | Ends |
+|---|---|---|
+| The IdP session | The IdP | By the IdP's policy, a sign-out there or an administrator there. byward is not told: it supports no front-channel or back-channel logout |
+| The **grant** | byward's store | At its absolute lifetime or after its idle lifetime; by a revocation (`/revoke`, `revoke-user`, `revoke-all`); when the IdP refuses a refresh as `invalid_grant`, or the gate refuses the user at a refresh (`refreshIdP` in `internal/broker/refresh.go`) |
+| The MCP client's tokens | The client | The access token at its `exp`, one access-token lifetime at most; the refresh tokens with their grant |
+
+**How they are coordinated.** byward authenticates no one itself: it asks the IdP at every sign-in,
+and never prompts a user again on its own. Each refresh of a grant also refreshes its IdP tokens
+(ADR-0006 §5–§6), so a session the IdP has ended reaches byward at the grant's next refresh, when
+the IdP refuses: the grant is revoked and the client must sign the user in again. Until then the
+access token the client holds stays valid, for one access-token lifetime at most (see Known gaps).
+Re-authentication is therefore the IdP's policy: its session and refresh-token lifetimes, and any
+sign-in frequency it enforces.
+
+**Against NIST SP 800-63B-4** (July 2025; §2.1.3, §2.2.3 and §5.2), as ASVS 7.1.1 asks. The
+recommended re-authentication timeouts are 30 days overall at AAL1; 24 hours overall and 1 hour of
+inactivity at AAL2; 12 hours and 15 minutes at AAL3. A grant's defaults, 30 days absolute and
+14 days idle, are within AAL1. They are longer than AAL2's on purpose: an MCP client often runs
+unattended, and a grant that ends every day stops its work until the user signs in again. The IdP's
+own policy still applies at every refresh. A deployment that needs AAL2's timeouts at byward sets
+`BYWARD_REFRESH_TOKEN_LIFETIME=24h` and `BYWARD_REFRESH_TOKEN_IDLE_LIFETIME=1h`, with the access
+token at its default of 1 h ([settings](reference/settings.md)).
+
+**How many grants a user may hold** (ASVS 7.1.2). Any number: every sign-in, in every MCP client,
+creates a new grant (`CreateGrant` in `internal/broker/authorize.go`), and nothing limits them per
+user or per client, so nothing happens at a maximum. `byward revoke-user` ends all of one user's
+grants at once ([revoke access](how-to/revoke-access.md)). A maximum, and what to do on reaching it,
+is a design decision not yet taken.
+
+## Data classification
+
+What byward handles, in five protection levels, and what each level requires (ASVS 14.1.1,
+14.1.2). The controls are the invariants above, tested as each says (ASVS 14.2.4).
+
+| Level | Data | Where it is | Requirements |
+|---|---|---|---|
+| **Secret** | Keys and secrets ([keys and secrets](reference/keys.md)); tokens: access and refresh tokens, codes, IdP tokens, downstream tokens, PKCE verifiers, client assertions | Files; memory; the store, sealed (AES-256-GCM) or as SHA-256 digests only | Files only, with the file-mode rules; never logged, in any form (invariant 2, `TestEveryPrintingSurfaceDecidesEveryKindAsPinned`); a client's token never reaches the upstream, and the IdP's tokens never reach a client; kept no longer than the lifetimes in the [token model](#token-model) |
+| **Personal** | The user key (`tid:oid` for Entra; for OIDC the value of `BYWARD_OIDC_SUBJECT_CLAIM`, `sub` by default); the email, name, roles and groups the IdP gives; the client's address; an MCP resource name that can name a person | Sealed inside tokens and the stored IdP tokens; the user key in the store with each grant and consent; the user key, client address and MCP method and name in the logs; the claims `BYWARD_ASSERTION_CLAIMS` names in the identity assertion | Email and name are never logged as such; with `BYWARD_OIDC_SUBJECT_CLAIM` set to `email`, `preferred_username`, `upn` or `name`, the logged user key is that value. The identity assertion is signed, not encrypted: its claims are readable by anyone on the hop to the upstream, so that hop needs TLS when it leaves the host ([protect the upstream hop](how-to/harden-a-deployment.md#protect-the-upstream-hop)), and only the claims the upstream needs should be asserted. A revoked grant is deleted; a remembered consent lasts to its own end, and a `revoke-user` record names the user. Log retention is the operator's, as personal data under GDPR ([observability](reference/observability.md#logs)) |
+| **MCP content** | The bodies of MCP requests and answers, which may hold anything the upstream serves | In flight only | Never stored or logged. Relayed unchanged to an HTTP upstream, whose request body is read only to answer its 401 or 403 ([ADR-0025](adr/0025-upstream-refusal.md)); a stdio upstream's messages are parsed to route them ([ADR-0003](adr/0003-upstream-kinds.md) §4); TLS on the client's hop and, off the host, on the upstream's; every answer `Cache-Control: no-store` |
+| **Internal** | Client registrations (name, redirect URIs, public keys), grant and consent records (apart from the tokens a grant holds, which are Secret), revocations, metrics | The store; the metrics endpoint on the internal listener | The store's integrity: a SQLite file in the data directory, or PostgreSQL with `verify-full` TLS; the restore check ([ADR-0007](adr/0007-state-and-storage.md)); the internal listener on loopback by default |
+| **Public** | The metadata documents and the identity assertion's public keys | Served on the public routes | Integrity through TLS |
 
 ## Cryptography
 
@@ -337,7 +408,7 @@ deprecates RSA, ECDSA and EdDSA signatures after 2030 and disallows them after 2
 | The audit log's limit on unauthenticated events tracks at most 10,000 keys per replica | A key is a source (an address, or an IPv6 /64), an event and an outcome. A sender holding a larger block, such as an IPv6 /48 (65,536 /64s), can fill the table within one window and keep it full for as long as it sends from those keys about once a minute; meanwhile records with a new key (a new source, or a known source's new event or outcome) are dropped. Those drops carry no `suppressed=N`, and when a new key finds the table full, every key whose minute has ended is removed, together with its unreported `suppressed` count; only the metric counts these records. | `internal/audit/audit.go`, `internal/logging/limiter.go` |
 | Refresh drops the IdP's new tokens when sealing them fails | Kept when the gate cannot decide or the store fails to rotate (#92); a sealing failure leaves nothing safe to store. Fails closed: an unneeded sign-in with IdPs that revoke rotated refresh tokens. Entra is not affected. | `internal/broker/refresh.go` |
 | A span limit setting that is not a number is printed with its value | `go.opentelemetry.io/auto/sdk` v1.2.1 (`limit.go`), linked in through `go.opentelemetry.io/otel`, reads `OTEL_ATTRIBUTE_COUNT_LIMIT`, `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` and the `OTEL_SPAN_*`, `OTEL_EVENT_*` and `OTEL_LINK_*` limits when the process starts, even with tracing off. It warns about a non-integer value, value included, through Go's default logger to stderr, before byward can install its own logger. These settings hold numbers; a credential lands there only if pasted into the wrong one. | Upstream: [open-telemetry/opentelemetry-go-instrumentation#3952](https://github.com/open-telemetry/opentelemetry-go-instrumentation/issues/3952); found in #274 |
-| One key ring for every purpose | Access tokens, codes, IdP tokens, login cookies and consent flows are sealed with the same keys, each purpose bound as associated data. ADR-0006 §8 asks for a separate key per purpose. | ADR-0006 §8 (Keys, above) |
+| One key ring for every purpose | Access tokens, codes, IdP tokens, login cookies, consent flows, the consent hint cookie and the upstream's MCP session IDs are sealed with the same keys, each purpose bound as associated data. ADR-0006 §8 asks for a separate key per purpose. | ADR-0006 §8 (Keys, above) |
 | A consent remembered by v0.5.0 under a lowered lifetime covers up to 30 days after an upgrade | A consent records the lifetime its page showed since #727; one written by v0.5.0, or re-approved by a v0.5.0 replica during a rolling upgrade, recorded none and reads as 720 hours. If an operator lowered `BYWARD_REFRESH_TOKEN_LIFETIME` or `BYWARD_ACCESS_TOKEN_LIFETIME` on v0.5.0 and raises it after the upgrade, such a consent covers grants up to 30 days without the page, until its own 30 days from its Allow end, and only for clients whose consent is remembered (static clients and trusted CIMD hosts). `byward revoke-all` after the upgrade closes it at once. | #748 |
 | Failed client authentication is not throttled per client | The `/token` limit is per address only; a client secret or client assertion guessed from many addresses is limited by the address budgets alone. | [Rate limits](reference/rate-limits.md) |
 | A secret with no documented prefix, pasted into a setting that is not secret, is shown | Config refuses, before anything prints it, a value that would show a secret in any setting that is not secret: a token by a prefix its vendor documents (GitHub, Slack), a connection string with a password, or a JWT, named by the setting and the kind only (`internal/config/secretkind.go` reading the catalogue in `internal/logging/secretkind.go`, #495, #657). A secret with no documented prefix passes wherever its characters are allowed: an Entra client secret, about 40 letters, digits and `~._-`, is a valid app role value (`BYWARD_APP_ROLES`, `BYWARD_GATE_ROLES` with Entra), and any such value is a valid role or group name with another IdP, a claim name, a scope, a header name (`BYWARD_UPSTREAM_STRIP_HEADERS` and the header settings), a host in a host list, the OIDC client ID or key ID, or display wording (`BYWARD_OPERATOR_NAME`, `BYWARD_RESOURCE_NAME`, `BYWARD_SCOPE_DESCRIPTION`, `BYWARD_OIDC_NAME`). Such a value is accepted and appears in `--print-config` and the startup log. A list setting is read entry by entry, and a connection string whose password a comma splits across two entries is refused too, except when the part before the comma is all digits, which reads as a port: such a value, pasted into a list such as `BYWARD_GATE_ROLES`, is shown. | #495 |

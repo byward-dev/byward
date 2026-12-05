@@ -109,6 +109,10 @@ Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) ยง1โ
       - Docker Compose: use `secrets:` (Compose mounts those read-only) or a volume with `:ro`, e.g.
         `./entra-secret:/run/secrets/entra:ro`. A host file at `0600` owned by your user cannot be
         read by the image's uid 65532, and `chmod 644` without `:ro` is refused.
+- [ ] Deliver the secret files from a secrets manager that writes them as files, such as the
+      Kubernetes Secrets Store CSI driver, or Kubernetes Secrets with encryption at rest turned on.
+      byward only reads the files: it creates, rotates and destroys none of them, so the manager
+      decides who can read a secret, keeps its history and destroys it.
 - [ ] Never run production with `BYWARD_DEV` or `BYWARD_INSECURE_NO_AUTH`. Each logs a
       `development mode relaxation` warning at every start; alert on that message.
 
@@ -221,7 +225,8 @@ plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops
       `schema_version=1` ([observability](../reference/observability.md#audit-stream)). There is no
       file sink.
 - [ ] Treat `user_key` (`tid:oid` for Entra) and `remote_ip` as personal data (GDPR Recital 26) and
-      set retention accordingly. Email and name are never logged. Every MCP request is recorded as
+      set retention accordingly. Email and name are never logged as such, unless an OIDC IdP's
+      `BYWARD_OIDC_SUBJECT_CLAIM` makes one of them the user key. Every MCP request is recorded as
       `mcp_request_handled`, with its user; its `mcp_name` can name a person in a resource URI.
       `BYWARD_AUDIT_MCP_METHODS` narrows it to the methods you need, such as `tools/call`.
 - [ ] No token, secret, authorization code or PKCE verifier is logged.
@@ -241,6 +246,17 @@ plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops
         which).
 
       Example rules are in the [observability reference](../reference/observability.md#metrics).
+- [ ] Keep a log inventory for your deployment: where the log stream and the audit records are
+      kept, who can read them, and for how long. byward keeps none itself. What it logs, its fields
+      and formats are in the [observability reference](../reference/observability.md).
+- [ ] Protect the log sink: only the people who respond to incidents may read it, and no one,
+      byward's host included, may change or delete a record before its retention ends (an
+      append-only or write-once store).
+- [ ] Keep the host clock synchronized (NTP, or the platform's time service). Log and audit
+      timestamps come from it, in UTC. Token checks allow only 30 s of skew
+      (`internal/token/validator.go`, `internal/idp/idtoken.go`), and the upstream checks the
+      60-second identity assertion against its own clock, so every replica, the IdP and the
+      upstream must agree on the time.
 - [ ] Tracing is off unless you set `OTEL_TRACES_EXPORTER`. When on, send it only to a collector you
       run.
 
