@@ -14,6 +14,7 @@ func TestWithinIsTheDirectoryItselfOrAPathInsideIt(t *testing.T) {
 		{"/srv/a", "/srv/ab", false}, // a sibling sharing the prefix
 		{"/srv/a", "/srv", false},
 		{"/srv/a", "/srv/a/../b", false},
+		{"/srv/a", "/srv/a/..data", true}, // a Kubernetes secret volume's real directory
 		{"/srv/a", "relative", false},
 	}
 	for _, c := range cases {

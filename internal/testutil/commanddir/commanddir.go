@@ -23,11 +23,15 @@ func New() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if real, err := filepath.EvalSymlinks(cache); err == nil && fspath.Within(tmp, real) {
-		return "", fmt.Errorf("the user cache directory %s is inside TMPDIR %s, where isolation refuses a command: set XDG_CACHE_HOME (or HOME) outside it", cache, tmp)
-	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", err
+	}
+	real, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	if fspath.Within(tmp, real) {
+		return "", fmt.Errorf("the user cache directory %s is inside TMPDIR %s, where isolation refuses a command: set XDG_CACHE_HOME (or HOME) outside it", cache, tmp)
 	}
 	return os.MkdirTemp(parent, "cmd-")
 }

@@ -24,10 +24,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/byward-dev/byward/internal/fspath"
-
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
+	"github.com/byward-dev/byward/internal/fspath"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 )

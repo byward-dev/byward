@@ -336,42 +336,42 @@ func TestACommandFoundOnTheOperatorsPathIsAddedWithoutShowingItsDirectory(t *tes
 	}
 }
 
-// A command found on the operator's PATH inside one of byward's own paths is refused without showing
-// the own path either, as it is a prefix of the hidden directory.
-func TestACommandFoundOnTheOperatorsPathInsideAnOwnPathIsRefusedWithoutShowingIt(t *testing.T) {
-	for _, mode := range []string{"auto", "on"} {
-		h := testHost(t, 9)
-		dir := filepath.Join(h.tempDir, "bin")
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "secret-server"), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the test runs
-			t.Fatal(err)
-		}
-		cfg := isolationCfg(t, mode)
-		cfg.UpstreamCommand, cfg.UpstreamEnv = []string{"secret-server"}, map[string]string{"PATH": dir}
-		_, _, err := planIsolation(cfg, h)
-		if err == nil || strings.Contains(err.Error(), h.tempDir) || strings.Contains(err.Error(), resolved(t, h.tempDir)) || !strings.Contains(err.Error(), "overlaps "+tempDirWhat+", so isolation cannot allow it") {
-			t.Errorf("%s: %v, want a refusal naming TMPDIR without its path", mode, err)
-		}
-	}
-}
-
-// A command directory that overlaps one of byward's own paths cannot be added in any mode.
+// A command directory that overlaps one of byward's own paths cannot be added in any mode. Found on
+// the operator's PATH, the refusal doesn't show the own path either, as it is a prefix of the hidden
+// directory.
 func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
-	for _, mode := range []string{"auto", "on"} {
-		h := testHost(t, 9)
-		cmd := filepath.Join(h.tempDir, "server")
-		if err := os.WriteFile(cmd, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the test runs
-			t.Fatal(err)
-		}
-		cfg := isolationCfg(t, mode)
-		cfg.UpstreamCommand = []string{cmd}
-		_, _, err := planIsolation(cfg, h)
-		// on's own refusal would advise listing the directory, which would then be refused too.
-		want := "overlaps " + resolved(t, h.tempDir) + " (byward's temporary directory, TMPDIR), so isolation cannot allow it"
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: %v, want a refusal containing %q", mode, err, want)
+	cases := []struct {
+		name   string
+		hidden bool
+	}{{"given by its path", false}, {"found on the operator's PATH", true}}
+	for _, c := range cases {
+		for _, mode := range []string{"auto", "on"} {
+			t.Run(c.name+"/"+mode, func(t *testing.T) {
+				h := testHost(t, 9)
+				dir := filepath.Join(h.tempDir, "bin")
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				cmd := filepath.Join(dir, "server")
+				if err := os.WriteFile(cmd, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the test runs
+					t.Fatal(err)
+				}
+				cfg := isolationCfg(t, mode)
+				// on's own refusal would advise listing the directory, which would then be refused too.
+				want := "overlaps " + resolved(t, h.tempDir) + " (" + tempDirWhat + "), so isolation cannot allow it"
+				cfg.UpstreamCommand = []string{cmd}
+				if c.hidden {
+					cfg.UpstreamCommand, cfg.UpstreamEnv = []string{"server"}, map[string]string{"PATH": dir}
+					want = "overlaps " + tempDirWhat + ", so isolation cannot allow it"
+				}
+				_, _, err := planIsolation(cfg, h)
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("%v, want a refusal containing %q", err, want)
+				}
+				if c.hidden && (strings.Contains(err.Error(), h.tempDir) || strings.Contains(err.Error(), resolved(t, h.tempDir))) {
+					t.Errorf("%v shows TMPDIR, a prefix of the directory from the operator's PATH", err)
+				}
+			})
 		}
 	}
 }

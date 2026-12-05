@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,76 +15,133 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// withoutLandlock makes the running host one whose kernel has no Landlock, for the test.
-func withoutLandlock(t *testing.T) {
+// withABI makes the running host a Linux one whose Landlock probe answers abi, for the test. The
+// stdio settings walk swaps hostIsolation the same way (stdio_test.go).
+func withABI(t *testing.T, abi func() (int, error)) {
 	t.Helper()
 	real := hostIsolation
 	hostIsolation = func() isolationHost {
 		h := real()
-		h.abi, h.goos = func() (int, error) { return 0, syscall.ENOSYS }, "linux"
+		h.abi, h.goos = abi, "linux"
 		return h
 	}
 	t.Cleanup(func() { hostIsolation = real })
+}
+
+// isolationWiringConfigs are a stdio upstream with authentication and one without: startup, check
+// and doctor take a branch of their own for each.
+func isolationWiringConfigs(t *testing.T) map[string]*config.Config {
+	t.Helper()
+	auth, _ := stdioEnv(t, stdioAuthEnv(t))
+	noAuth, _ := stdioEnv(t, []string{"BYWARD_INSECURE_NO_AUTH=true"})
+	for i, kv := range noAuth {
+		if strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") {
+			noAuth[i] = "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp"
+		}
+	}
+	out := map[string]*config.Config{}
+	for name, env := range map[string][]string{"authentication": auth, "no authentication": noAuth} {
+		cfg, _, err := config.Load(nil, env, os.ReadFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = cfg
+	}
+	return out
+}
+
+func doctorReport(t *testing.T, cfg *config.Config) doctor.Report {
+	t.Helper()
+	d, err := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 // Under auto without Landlock, the plan's failure is the operator's only sign that upstream
 // processes run unisolated: startup logs it, check --offline prints it and doctor fails on it. Under
 // on, startup and check refuse.
 func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
-	withoutLandlock(t)
-	env, _ := stdioEnv(t, stdioAuthEnv(t))
-	cfg, _, err := config.Load(nil, env, os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	withABI(t, func() (int, error) { return 0, syscall.ENOSYS })
 	const cause = "Landlock is unavailable: the kernel was built without Landlock"
+	for name, cfg := range isolationWiringConfigs(t) {
+		t.Run(name, func(t *testing.T) {
+			logs := &logsink.Buffer{}
+			up, err := newUpstream(cfg, slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+			if out := logs.String(); !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, cause) || !strings.Contains(out, `"setting":"BYWARD_STDIO_ISOLATION"`) {
+				t.Errorf("startup log %s, want a WARN naming the cause and the setting", out)
+			}
 
-	logs := &logsink.Buffer{}
-	up, err := newUpstream(cfg, slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = up.shutdown(context.Background()) })
-	if out := logs.String(); !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, cause) || !strings.Contains(out, `"setting":"BYWARD_STDIO_ISOLATION"`) {
-		t.Errorf("startup log %s, want a WARN naming the cause and the setting", out)
-	}
+			ws, err := checkOffline(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(fmt.Sprint(ws), cause) {
+				t.Errorf("check --offline warnings %v, want one naming the cause", ws)
+			}
 
-	rep, err := CheckOfflineReport(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(warningsText(rep.Warnings), cause) {
-		t.Errorf("check --offline warnings %+v, want one naming the cause", rep.Warnings)
-	}
+			if c := checkNamed(t, doctorReport(t, cfg), doctor.CheckStdioIsolation.Name()); c.Status != doctor.Fail || !strings.Contains(c.Message, cause) {
+				t.Errorf("doctor's stdio isolation check %+v, want a failure naming the cause", c)
+			}
 
-	d, err := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var found bool
-	for _, c := range d.Checks {
-		if c.Name == doctor.CheckStdioIsolation.Name() {
-			found = c.Status == doctor.Fail && strings.Contains(c.Message, cause)
-		}
-	}
-	if !found {
-		t.Errorf("doctor checks %+v, want stdio isolation failing with the cause", d.Checks)
-	}
-
-	cfg.StdioIsolation = "on"
-	const refusal = "BYWARD_STDIO_ISOLATION is on, but " + cause
-	if _, err := CheckOfflineReport(cfg); err == nil || !strings.Contains(err.Error(), refusal) {
-		t.Errorf("check --offline under on: %v, want the refusal", err)
-	}
-	if _, err := newUpstream(cfg, slog.New(slog.DiscardHandler), Observability{}, nil, nil); err == nil || !strings.Contains(err.Error(), refusal) {
-		t.Errorf("startup under on: %v, want the refusal", err)
+			on := *cfg
+			on.StdioIsolation = "on"
+			const refusal = "BYWARD_STDIO_ISOLATION is on, but " + cause
+			if _, err := checkOffline(&on); err == nil || !strings.Contains(err.Error(), refusal) {
+				t.Errorf("check --offline under on: %v, want the refusal", err)
+			}
+			if _, err := newUpstream(&on, slog.New(slog.DiscardHandler), Observability{}, nil, nil); err == nil || !strings.Contains(err.Error(), refusal) {
+				t.Errorf("startup under on: %v, want the refusal", err)
+			}
+		})
 	}
 }
 
-func warningsText(ws []Warning) string {
-	var b strings.Builder
-	for _, w := range ws {
-		b.WriteString(w.Message + "\n")
+// With Landlock, the pass is information: startup logs it at INFO, check --offline prints no warning
+// for it, and doctor passes.
+func TestWithLandlockTheIsolationPassIsLoggedAtInfoAndNotWarned(t *testing.T) {
+	withABI(t, func() (int, error) { return 9, nil })
+	const pass = "stdio upstream processes are isolated with Landlock (ABI 9)"
+	for name, cfg := range isolationWiringConfigs(t) {
+		t.Run(name, func(t *testing.T) {
+			logs := &logsink.Buffer{}
+			up, err := newUpstream(cfg, slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+			var logged bool
+			for line := range strings.Lines(logs.String()) {
+				if strings.Contains(line, pass) {
+					logged = strings.Contains(line, `"level":"INFO"`)
+				}
+			}
+			if !logged {
+				t.Errorf("startup log %s, want the pass at INFO", logs.String())
+			}
+
+			ws, err := checkOffline(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(fmt.Sprint(ws), pass) {
+				t.Errorf("check --offline warnings %v, want none for the pass", ws)
+			}
+
+			// Doctor may also fail on the fake upstream's directory, which can be outside the defaults.
+			d := doctorReport(t, cfg)
+			var passed bool
+			for _, c := range d.Checks {
+				passed = passed || c.Name == doctor.CheckStdioIsolation.Name() && c.Status == doctor.Pass && c.Message == pass
+			}
+			if !passed {
+				t.Errorf("doctor checks %+v, want the stdio isolation pass", d.Checks)
+			}
+		})
 	}
-	return b.String()
 }
