@@ -231,3 +231,30 @@ func TestAnExpiredAndAForgedFlowLookTheSame(t *testing.T) {
 		t.Errorf("headers: expired %v, forged %v", eh, fh)
 	}
 }
+
+// The sender of a refused request is not signed in, so its records are limited per source like the
+// other unauthenticated events (ADR-0021 §5): every reason shares the event's budget, and the first
+// record after the burst counts the dropped ones (#812).
+func TestAuthorizationRefusedIsLimitedPerSource(t *testing.T) {
+	e := newEnv(t)
+	refuse := func(reason url.Values) {
+		res := e.do(t, "GET", "/authorize?"+authorizeQuery(reason).Encode(), nil, nil)
+		_ = res.Body.Close()
+	}
+	for i := range 11 { // one over the burst of 10, alternating reasons
+		if i%2 == 0 {
+			refuse(url.Values{"code_challenge": nil})
+		} else {
+			refuse(url.Values{"scope": {"admin"}})
+		}
+	}
+	if n := len(e.auditEvents(t, audit.AuthorizationRefused)); n != 10 {
+		t.Fatalf("%d records after 11 refusals, want the burst of 10", n)
+	}
+	e.now = e.now.Add(time.Minute)
+	refuse(url.Values{"scope": {"admin"}})
+	recs := e.auditEvents(t, audit.AuthorizationRefused)
+	if len(recs) != 11 || recs[10]["suppressed"] != float64(1) {
+		t.Fatalf("after the window: %d records, last %v; want 11, the last with suppressed=1", len(recs), recs[len(recs)-1])
+	}
+}
