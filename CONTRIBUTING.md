@@ -48,7 +48,8 @@ Only submit work you have the right to contribute under Apache-2.0.
    behind `//go:build integration`, in `internal/server` and `internal/store/postgres`.
 5. Commit with a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/) message:
    `feat:`, `fix:`, `docs:`, `chore:`, `test:`. Mark breaking changes with `!` or a
-   `BREAKING CHANGE:` footer.
+   `BREAKING CHANGE:` footer. A change an operator can notice adds a line under `[Unreleased]` in
+   [CHANGELOG.md](CHANGELOG.md), marked **Breaking** if it is.
 6. **Review your own diff** against `origin/main` before asking for review, three ways, as many times
    as the tier for your change says ([AGENTS.md](AGENTS.md#commands): the angles, and at most five
    rounds, the last re-run clean):

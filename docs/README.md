@@ -37,6 +37,8 @@ Then, for every deployment:
 - [Run byward](how-to/run-byward.md): the data directory, the keys, the settings, the container or
   the binary, and the first checks.
 - [Deploy byward](how-to/deploy.md): one replica or several, TLS, the internal listener.
+- [Upgrade byward](how-to/upgrade.md): the steps for every upgrade, and for each release with
+  breaking changes; what changed is in the [CHANGELOG](../CHANGELOG.md).
 - [Restrict who can sign in](how-to/access-gate.md) (the access gate).
 - [Harden a deployment](how-to/harden-a-deployment.md): the checklist before production.
 - [Keep the proxy's state](how-to/state.md) on SQLite (one replica), or

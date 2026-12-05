@@ -14,7 +14,8 @@ Update this page in the same pull request that changes the pipeline (`.gorelease
   (`.goreleaser.yaml`). Cosign keyless signature by digest, buildx provenance and SBOM.
 - goreleaser archives: linux amd64/arm64 (supported), darwin amd64/arm64 (development only), with
   checksums, syft SBOM, cosign bundles and build provenance.
-- GitHub release notes, which are the changelog.
+- GitHub release notes, written from the version's [CHANGELOG](../../CHANGELOG.md) section and
+  linking it.
 
 ## Choose the version
 
@@ -39,7 +40,17 @@ Security fixes go into the latest minor only (SECURITY.md).
 3. **Manual client checklist** (ADR-0024, lane "manual"): the full sign-in and a tool call through the
    proxy with Claude Code, Claude.ai, VS Code, Cursor and ChatGPT, plus OBO if it is enabled. Record
    the client versions in the release notes.
-4. **Draft the release notes**, with these sections in this order, empty ones left out:
+4. **Close the CHANGELOG section.** Each pull request that changes behaviour adds its entry under
+   `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md); check that nothing merged since the last
+   release is missing, then rename the heading to `## [X.Y.Z] - YYYY-MM-DD`, add its link at the
+   bottom, and open a new empty `## [Unreleased]`. Every pull request with `!` in its title goes
+   under **Breaking**, and a release with breaking changes gets a section in the
+   [upgrade guide](../how-to/upgrade.md). Merge this before you tag. A release candidate keeps the
+   changes under `[Unreleased]`.
+
+   **Draft the release notes** from that section, linking it
+   (`https://github.com/byward-dev/byward/blob/vX.Y.Z/CHANGELOG.md`), with these sections in this
+   order, empty ones left out:
    - **Breaking Changes**, each with the upgrade step;
    - **Schema migrations**: migrations are forward-only (ADR-0007), so say to back up the state
      directory first, because rolling back the image alone does not work;
