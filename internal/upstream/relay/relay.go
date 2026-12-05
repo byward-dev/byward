@@ -96,30 +96,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 	t := *target
 	refusalObservers := o.refusalObservers
 	rp := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme, pr.Out.URL.Host = t.Scheme, t.Host
-			pr.Out.URL.Path, pr.Out.URL.RawPath = t.Path, t.RawPath
-			pr.Out.Host = ""
-			strip(pr.Out.Header, o.strip)
-			// An MCP client's request trailers never reach the upstream: they are a second set of
-			// headers, sent after the body, that the strip above never sees. ReverseProxy drops the
-			// client's Trailer header, but Clone keeps the announced names, which the Transport would
-			// announce and send on; their values would follow whenever the body was read before this
-			// point. No MCP transport uses request trailers.
-			pr.Out.Trailer = nil
-			// Never ask the upstream to switch protocols: MCP never does, and the raw connection would
-			// bypass the session binding. ReverseProxy puts a client's upgrade back after dropping the
-			// hop-by-hop headers, so Connection holds only the upgrade by now.
-			pr.Out.Header.Del("Upgrade")
-			pr.Out.Header.Del("Connection")
-			// A token in the query never reaches the upstream, with or without authentication.
-			pr.Out.URL.RawQuery = withoutAccessToken(pr.Out.URL.RawQuery)
-			// Ours, after the strip: trace context (the body, `params._meta`, is never touched) and the
-			// identity assertion.
-			for _, inject := range o.inject {
-				inject(pr.In.Context(), pr.Out.Header)
-			}
-		},
+		Rewrite: rewrite(t, o),
 		// Through a proxy whose setting Go misread, any transport error or failed read or close of a
 		// response body that could quote the address Go dialled, part of the proxy's credentials
 		// (invariant 2), says only envproxy.Cause. So neither ErrorHandler's log line nor
@@ -234,6 +211,35 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 		p.ErrorLog = stdlog.New(proxyErrorLog{log: log, ctx: ctx}, "", 0)
 		p.ServeHTTP(&informational{ResponseWriter: w, ours: w.Header().Clone()}, r.WithContext(ctx))
 	})
+}
+
+// rewrite is the relay's ReverseProxy Rewrite: it points the outbound request at target, removes
+// the inbound credentials and forwarding headers, and sets the proxy's own headers (o.inject).
+func rewrite(target url.URL, o options) func(*httputil.ProxyRequest) {
+	return func(pr *httputil.ProxyRequest) {
+		pr.Out.URL.Scheme, pr.Out.URL.Host = target.Scheme, target.Host
+		pr.Out.URL.Path, pr.Out.URL.RawPath = target.Path, target.RawPath
+		pr.Out.Host = ""
+		strip(pr.Out.Header, o.strip)
+		// An MCP client's request trailers never reach the upstream: they are a second set of
+		// headers, sent after the body, that the strip above never sees. ReverseProxy drops the
+		// client's Trailer header, but Clone keeps the announced names, which the Transport would
+		// announce and send on; their values would follow whenever the body was read before this
+		// point. No MCP transport uses request trailers.
+		pr.Out.Trailer = nil
+		// Never ask the upstream to switch protocols: MCP never does, and the raw connection would
+		// bypass the session binding. ReverseProxy puts a client's upgrade back after dropping the
+		// hop-by-hop headers, so Connection holds only the upgrade by now.
+		pr.Out.Header.Del("Upgrade")
+		pr.Out.Header.Del("Connection")
+		// A token in the query never reaches the upstream, with or without authentication.
+		pr.Out.URL.RawQuery = withoutAccessToken(pr.Out.URL.RawQuery)
+		// Ours, after the strip: trace context (the body, `params._meta`, is never touched) and the
+		// identity assertion.
+		for _, inject := range o.inject {
+			inject(pr.In.Context(), pr.Out.Header)
+		}
+	}
 }
 
 // keepBodyFlowing makes the request body keep flowing to the upstream after the response starts
