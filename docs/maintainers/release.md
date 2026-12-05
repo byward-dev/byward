@@ -72,7 +72,8 @@ Security fixes go into the latest minor only (SECURITY.md).
 9. **Point the docs at the new release, right after the tag**, in the first pull request you
    enqueue. From the moment a final tag is pushed, `sh scripts/docs-lint.sh` (in every pull
    request's check) reads it as the latest release, and lists each
-   `ghcr.io/byward-dev/byward:<tag>` and each line naming another version beside "latest" that
+   `ghcr.io/byward-dev/byward:<tag>` and each line naming another version beside "latest" or a
+   release docs link (`/tree/vX.Y.Z/docs`, README.md's "the docs for a release are at its tag") that
    still names the old one: the check stays red until this pull request merges. Also bump the
    binary download example in [run-byward.md](../how-to/run-byward.md) (`V=`), which the lint does
    not read. A release candidate's tag never counts.

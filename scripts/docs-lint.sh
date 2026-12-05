@@ -8,7 +8,8 @@
 #   "slice 1.x"                               an internal delivery label
 #   "as of YYYY-MM-DD" without a version      name the release the statement is about
 #   "byward:latest"                           pin the image tag
-#   "latest" with another vX.Y.Z on the line  the latest release is the current one
+#   "latest", or a /tree/vX.Y.Z/docs link,   the latest release is the current one
+#   with another vX.Y.Z on the line           (the release docs link: README's "docs for a release")
 # Image tag, everywhere but docs/archive/: every ghcr.io/byward-dev/byward:<tag> names the current
 # release; vX.Y.Z (a placeholder) and snapshot-* (a local build) are allowed.
 #
@@ -45,11 +46,14 @@ found=$(find "$root" \( -name .git -o -name .claude -o -name build -o -name dist
           if (line ~ /slice[ -]1\.[0-9]/) print file ":" NR ": \"slice 1.x\": an internal delivery label"
           if (line ~ /as of [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ && line !~ /v[0-9]+\.[0-9]+/) print file ":" NR ": \"as of <date>\" without a version: name the release"
           if (line ~ /byward:latest/) print file ":" NR ": \"byward:latest\": pin the image tag"
-          if (line ~ /(^|[^a-z0-9_:-])latest([^a-z0-9_-]|$)/) {
+          beside = ""
+          if (line ~ /(^|[^a-z0-9_:-])latest([^a-z0-9_-]|$)/) beside = "\"latest\""
+          else if (line ~ /\/tree\/v[0-9]+\.[0-9]+\.[0-9]+[^\/ ]*\/docs/) beside = "a release docs link"
+          if (beside != "") {
             rest = $0
             while (match(rest, /v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]*[A-Za-z0-9])?/)) {
               t = substr(rest, RSTART, RLENGTH)
-              if (t != want) print file ":" NR ": names " t " beside \"latest\": bump it to " want ", the latest release"
+              if (t != want) print file ":" NR ": names " t " beside " beside ": bump it to " want ", the latest release"
               rest = substr(rest, RSTART + RLENGTH)
             }
           }
