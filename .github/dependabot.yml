@@ -19,10 +19,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
-  # The real open-source MCP clients of the integration lane (ADR-0024 §3), and the identity
-  # assertion verifiers the docs show (scripts/assertion/run.sh), so they stay current.
+  # The real open-source MCP clients of the integration lane (ADR-0024 §3), the identity
+  # assertion verifiers the docs show (scripts/assertion/run.sh), and the browser lane for the
+  # consent and error pages (scripts/ui/run.sh), so they stay current.
   - package-ecosystem: npm
-    directories: ["/internal/server/testdata/realclients/ts", "/internal/server/testdata/realclients/inspector", "/scripts/assertion/ts"]
+    directories: ["/internal/server/testdata/realclients/ts", "/internal/server/testdata/realclients/inspector", "/scripts/assertion/ts", "/scripts/ui"]
     schedule:
       interval: weekly
     cooldown:
