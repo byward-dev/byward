@@ -46,11 +46,11 @@ benchmarks, or lacks some of them, is reported, and only the new side is measure
 `benchstat` shows the median of each side with its 95 % confidence interval (`± x%`), then the
 change. `~` means the difference is within the noise (p ≥ 0.05): treat it as no change.
 
-- **Allocations and bytes** are exact: two runs of the same code agree to the byte. A change there
-  is a real change in the code.
+- **Allocations** are exact: two runs of the same code agree. A change there is a real change in
+  the code. **Bytes** nearly so: the 200-group token open varied by about 20 bytes in 52 KiB.
 - **Time** is noisy, more so on a shared machine: in the A/A run below, the same code against
   itself, the intervals reached ±148 % on the 12 ns deny-list check and ±41 % on the 27 µs mint,
-  yet the medians agreed within 1.5 % and every row read `~`. Trust a time change only when
+  yet the medians agreed within 3.5 % and every row read `~`. Trust a time change only when
   `benchstat` flags it and a second run agrees.
 
 ## The weekly run

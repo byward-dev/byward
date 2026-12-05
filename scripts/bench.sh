@@ -30,6 +30,7 @@ note() {
 	printf '%s\n' "$*" | tee -a "$summary"
 }
 
+# As scripts/conformance/run.sh appends its summary.
 finish() {
 	if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 		cat "$summary" >>"$GITHUB_STEP_SUMMARY"
@@ -69,9 +70,10 @@ else
 	new_dir="$root"
 fi
 
-# build SIDE DIR PKG N: the package's test binary at $tmp/bin/SIDE-N.test.
+# build SIDE DIR PKG N: the package's test binary at $tmp/bin/SIDE-N.test. A package without test
+# files builds none, and go test -c still exits 0: that fails here.
 build() {
-	(cd "$2" && go test -c -o "$tmp/bin/$1-$4.test" "$3") >"$tmp/build-$1-$4.log" 2>&1
+	(cd "$2" && go test -c -o "$tmp/bin/$1-$4.test" "$3") >"$tmp/build-$1-$4.log" 2>&1 && [ -e "$tmp/bin/$1-$4.test" ]
 }
 
 # list BIN: the benchmarks the binary has that match the filter, one per line.
@@ -85,7 +87,8 @@ for p in $pkgs; do
 	n=$((n + 1))
 	if ! build new "$new_dir" "$p" "$n"; then
 		cat "$tmp/build-new-$n.log" >&2
-		echo "bench: the new revision cannot build $p's benchmarks" >&2
+		note "bench: the new revision cannot build $p's benchmarks" >&2
+		finish
 		exit 1
 	fi
 	if ! build old "$tmp/old" "$p" "$n"; then
