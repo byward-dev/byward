@@ -3,8 +3,8 @@
 > **Not run.** No Slack workspace was available for this page. Everything about Slack and the MCP
 > server comes from their documentation and source, read on 2026-12-05: Slack's developer docs,
 > and slack-mcp-server v1.3.0 (released 2026-05-14, with no newer release by that date). The byward
-> settings are the ones the [DBHub](dbhub.md) and [mcpproxy-go](mcpproxy.md) runs verified for the same pattern:
-> one upstream credential, the assertion moved out of its way.
+> settings are the ones the [DBHub](dbhub.md) and [mcpproxy-go](mcpproxy.md) runs verified for the
+> same pattern: one upstream credential, the assertion moved out of its way.
 >
 > On this page, **(docs)** marks something Slack's developer documentation says, **(source)**
 > something read in slack-mcp-server's v1.3.0 code or docs, and **(not run)** a claim nobody checked
@@ -35,9 +35,10 @@ access. byward is not in either path.
 
 [slack-mcp-server](https://github.com/korotovsky/slack-mcp-server) (MIT; about 257,000 npm downloads
 a month in December 2026) reads Slack with the token you give it. Its last release, v1.3.0, was on
-2026-05-14, and its `master` branch has changed only in docs since. Nearly 100 issues and pull requests are open, and the owner answered the question "is it still
-alive and maintained?" on 2026-11-27 with "I'll try to prioritize some issues and PRs soon". Check
-its activity before you depend on it.
+2026-05-14, and its `master` branch has changed only in docs since. Nearly 100 issues and pull
+requests are open, and the owner answered the question "is it still alive and maintained?" on
+2026-11-27 with "I'll try to prioritize some issues and PRs soon". Check its activity before you
+depend on it.
 
 ```text
 MCP client ──► byward ──────────────► slack-mcp-server ──► Slack Web API
@@ -68,7 +69,7 @@ set beside the bot token, the server uses it and ignores the bot token **(source
 slack-mcp-server --transport http
 SLACK_MCP_XOXB_TOKEN=xoxb-…
 SLACK_MCP_API_KEY=<a long random key>
-SLACK_MCP_HOST=127.0.0.1            # the default; another address only on a network only byward reaches
+SLACK_MCP_HOST=127.0.0.1            # the default; another address only where only byward reaches it
 SLACK_MCP_PORT=13080                # the default
 SLACK_MCP_ENABLED_TOOLS=conversations_history,conversations_replies,channels_list,users_search,usergroups_list
 ```
@@ -113,7 +114,8 @@ BYWARD_ASSERTION_HEADER=X-Byward-Identity
   `BYWARD_GATE_ROLES`. Every admitted user reads every channel the bot is in.
 - byward records each MCP request as `mcp_request_handled` in its
   [audit stream](../../reference/observability.md#audit-stream), with the user key, the client and,
-  when the client sends the `Mcp-Name` header, the tool's name. That is the only record of which user read what: Slack's own logs name the bot.
+  when the client sends the `Mcp-Name` header, the tool's name. That is the only record of which
+  user read what: Slack's own logs name the bot.
 
 **Or as a stdio upstream.** byward can also start the server itself
 ([stdio upstream](../stdio-upstream.md)), with `--transport stdio` and the token in
