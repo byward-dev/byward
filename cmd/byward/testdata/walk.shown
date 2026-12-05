@@ -108,5 +108,17 @@ an audit record, the client_id a client gave | password cut across JSON after an
 an audit record, the client_id a client gave | password cut across JSON, text before the scheme | shown
 an audit record, the client_id a client gave | password cut across JSON, a percent-encoded @ | shown
 an audit record, the client_id a client gave | password cut across JSON, a password trimmed away | shown
+a trace span, the tracestate a client sent | userinfo | shown
+a trace span, the tracestate a client sent | GitHub token | shown
+a trace span, the tracestate a client sent | Slack token | shown
+a trace span, the tracestate a client sent | JWT | shown
+a trace span, the tracestate a client sent | GitHub token percent-escaped | shown
+a trace span, the tracestate a client sent | opaque Bearer credential | shown
+a trace span, the tracestate a client sent | DSN in a JSON line | shown
+a trace span, the tracestate a client sent | byward access token | shown
+a trace span, the tracestate a client sent | byward authorization code | shown
+a trace span, the tracestate a client sent | byward refresh token | shown
+a trace span, the tracestate a client sent | DSN with JSON-escaped slashes, outside JSON | shown
+a trace span, the tracestate a client sent | password cut across JSON before the : | shown
 a registration's dropped redirect URI, in its path, as the broker logs it | opaque Bearer credential | shown
 a registration's dropped redirect URI, in its path, as the broker logs it | password key after an escaped backslash in a JSON line | shown

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -174,28 +175,31 @@ func walkSurfaces(t *testing.T) []walkSurface {
 			audit.Event{Name: audit.TokenRejected, Outcome: audit.Failure, Reason: "unknown client", ClientID: v})
 		return exitOK, b.String()
 	}
-	// traceSpan is what the trace exporter receives for a request whose method is v: the span's name
-	// and its attributes (#828).
-	traceSpan := func(v string) (int, string) {
-		exp := tracetest.NewInMemoryExporter()
-		tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-		previous := otel.GetTracerProvider()
-		otel.SetTracerProvider(tp)
-		defer otel.SetTracerProvider(previous)
-		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-		r.Method = v
-		tracing.Middleware(func(*http.Request) string { return "/mcp" }, allowed).ServeHTTP(httptest.NewRecorder(), r)
-		if n := len(exp.GetSpans()); n != 1 {
-			t.Fatalf("the trace span surface exported %d spans, want 1", n) // none would read as kept out
-		}
-		var b strings.Builder
-		for _, span := range exp.GetSpans() {
+	// traceSpan is what the trace exporter receives for a request that set changed with v: the span's
+	// name, its attributes and the trace state it carries on (#828). The propagator is the one
+	// tracing.Setup installs (internal/tracing/tracing.go).
+	traceSpan := func(set func(r *http.Request, v string)) func(string) (int, string) {
+		return func(v string) (int, string) {
+			exp := tracetest.NewInMemoryExporter()
+			previous, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+			otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp)))
+			otel.SetTextMapPropagator(propagation.TraceContext{})
+			defer func() { otel.SetTracerProvider(previous); otel.SetTextMapPropagator(previousPropagator) }()
+			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			set(r, v)
+			tracing.Middleware(func(*http.Request) string { return "/mcp" }, allowed).ServeHTTP(httptest.NewRecorder(), r)
+			if n := len(exp.GetSpans()); n != 1 {
+				t.Fatalf("the trace span surface exported %d spans, want 1", n) // none would read as kept out
+			}
+			span := exp.GetSpans()[0]
+			var b strings.Builder
 			b.WriteString(span.Name + "\n")
 			for _, kv := range span.Attributes {
 				b.WriteString(string(kv.Key) + "=" + kv.Value.String() + "\n")
 			}
+			b.WriteString("tracestate=" + span.SpanContext.TraceState().String() + "\n")
+			return exitOK, b.String()
 		}
-		return exitOK, b.String()
 	}
 	// droppedRedirect is the log line for a registration whose redirect URI, holding v in its path,
 	// the redirect policy dropped: Register drops it as logs may show it, and the broker logs it as
@@ -250,7 +254,11 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		{"the request log, the method", "", "", served(requestLog, func(r *http.Request, v string) { r.Method = v })},
 		{"the request log, the Mcp-Method header", "", "", served(requestLog, func(r *http.Request, v string) { r.Header.Set("Mcp-Method", v) })},
 		{"an audit record, the client_id a client gave", "", "", clientID},
-		{"a trace span, the method", "", "", traceSpan},
+		{"a trace span, the method", "", "", traceSpan(func(r *http.Request, v string) { r.Method = v })},
+		{"a trace span, the tracestate a client sent", "", "", traceSpan(func(r *http.Request, v string) {
+			r.Header.Set("Traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+			r.Header.Set("Tracestate", "k="+v)
+		})},
 		{"a registration's dropped redirect URI, in its path, as the broker logs it", "", "", droppedRedirect},
 	}
 }

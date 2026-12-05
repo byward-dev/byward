@@ -674,6 +674,31 @@ a trace span, the method | password cut across JSON, a password trimmed away | k
 a trace span, the method | U+034F combining grapheme joiner | kept out
 a trace span, the method | U+FE0F variation selector-16 | kept out
 a trace span, the method | U+3164 Hangul filler | kept out
+a trace span, the tracestate a client sent | userinfo | shown
+a trace span, the tracestate a client sent | DSN key=value | kept out
+a trace span, the tracestate a client sent | GitHub token | shown
+a trace span, the tracestate a client sent | Slack token | shown
+a trace span, the tracestate a client sent | JWT | shown
+a trace span, the tracestate a client sent | GitHub token after a line break | kept out
+a trace span, the tracestate a client sent | GitHub token percent-escaped | shown
+a trace span, the tracestate a client sent | opaque Bearer credential | shown
+a trace span, the tracestate a client sent | DSN in a JSON line | shown
+a trace span, the tracestate a client sent | password key after a vertical tab | kept out
+a trace span, the tracestate a client sent | byward access token | shown
+a trace span, the tracestate a client sent | byward authorization code | shown
+a trace span, the tracestate a client sent | byward refresh token | shown
+a trace span, the tracestate a client sent | password key after an escaped backslash in a JSON line | kept out
+a trace span, the tracestate a client sent | DSN with JSON-escaped slashes, outside JSON | shown
+a trace span, the tracestate a client sent | JSON line naming an origin, then an email | kept out
+a trace span, the tracestate a client sent | password cut across JSON before the : | shown
+a trace span, the tracestate a client sent | password cut across JSON at the : | kept out
+a trace span, the tracestate a client sent | password cut across JSON after an all-digit part | kept out
+a trace span, the tracestate a client sent | password cut across JSON, text before the scheme | kept out
+a trace span, the tracestate a client sent | password cut across JSON, a percent-encoded @ | kept out
+a trace span, the tracestate a client sent | password cut across JSON, a password trimmed away | kept out
+a trace span, the tracestate a client sent | U+034F combining grapheme joiner | kept out
+a trace span, the tracestate a client sent | U+FE0F variation selector-16 | kept out
+a trace span, the tracestate a client sent | U+3164 Hangul filler | kept out
 a registration's dropped redirect URI, in its path, as the broker logs it | userinfo | kept out
 a registration's dropped redirect URI, in its path, as the broker logs it | DSN key=value | redacted
 a registration's dropped redirect URI, in its path, as the broker logs it | GitHub token | redacted
