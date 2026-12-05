@@ -148,3 +148,26 @@ func TestExportedSpansCarryBywardsNameAndVersion(t *testing.T) {
 		}
 	}
 }
+
+// The file variables are the six otlptracehttp and otlptracegrpc read (internal/otlpconfig/envconfig.go,
+// v1.47.0): a dependency bump re-reads that file and updates this list. Each client key ClientKeyFiles
+// returns is one of them, so the walks over FileVariables reach it (#846).
+func TestTheExportersFileVariablesAreTheSixOTLPReadsAndHoldEveryClientKey(t *testing.T) {
+	want := []string{
+		"OTEL_EXPORTER_OTLP_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE",
+		"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE",
+		"OTEL_EXPORTER_OTLP_CLIENT_KEY", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY",
+	}
+	if got := FileVariables(); !slices.Equal(got, want) {
+		t.Fatalf("FileVariables() = %v, want %v", got, want)
+	}
+	keys := ClientKeyFiles(func(k string) (string, bool) { return "/run/secrets/" + k, true })
+	if len(keys) != 2 {
+		t.Fatalf("ClientKeyFiles = %v, want both client key variables", keys)
+	}
+	for _, k := range keys {
+		if !slices.Contains(want, k.Variable) || k.Path != "/run/secrets/"+k.Variable {
+			t.Errorf("client key %+v is not one of the file variables, at the path its variable gives", k)
+		}
+	}
+}
