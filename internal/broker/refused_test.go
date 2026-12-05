@@ -32,11 +32,14 @@ type refusalCase struct {
 	want map[string]any
 }
 
-// authorizeRefused runs /authorize with the valid request changed by extra; the record must hold
-// none of extra's state values.
-func authorizeRefused(extra url.Values) refusalRun {
+// authorizeRefused runs /authorize with the valid request changed by extra, after before (which may
+// change the broker); the record must hold none of extra's state values.
+func authorizeRefused(extra url.Values, before ...func(e *env)) refusalRun {
 	return func(t *testing.T) (*env, *http.Response, map[string]any) {
 		e := newEnv(t)
+		for _, f := range before {
+			f(e)
+		}
 		q := withState(extra)
 		res := e.do(t, "GET", "/authorize?"+authorizeQuery(q).Encode(), nil, nil)
 		e.noSecretInAudit(t, append(q["state"], q.Get("client_id"))...)
@@ -139,13 +142,8 @@ func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 		"A3 metadata refused":                     {run: cimdRefusedAt("document refused", false), want: with("metadata_refused", nil)},
 		"A4 redirect not allowed":                 {run: authorizeRefused(url.Values{"redirect_uri": {"https://evil.example/cb"}}), want: with("redirect_uri", known)},
 		// /authorize: the request, redirected to the client with an OAuth error.
-		"A5 unsupported response type": {run: authorizeRefused(url.Values{"response_type": {"token"}}), want: with("unsupported_response_type", known)},
-		"A5 unsupported response type, client not verified": {run: func(t *testing.T) (*env, *http.Response, map[string]any) {
-			e := newEnv(t)
-			e.reg.demote(clientID)
-			res := e.do(t, "GET", "/authorize?"+authorizeQuery(withState(url.Values{"response_type": {"token"}})).Encode(), nil, nil)
-			return e, res, nil
-		}, want: with("unsupported_response_type", unverified)},
+		"A5 unsupported response type":                      {run: authorizeRefused(url.Values{"response_type": {"token"}}), want: with("unsupported_response_type", known)},
+		"A5 unsupported response type, client not verified": {run: authorizeRefused(url.Values{"response_type": {"token"}}, func(e *env) { e.reg.demote(clientID) }), want: with("unsupported_response_type", unverified)},
 		"A6 no PKCE":          {run: authorizeRefused(url.Values{"code_challenge": nil}), want: with("pkce", known)},
 		"A6 plain PKCE":       {run: authorizeRefused(url.Values{"code_challenge_method": {"plain"}}), want: with("pkce", known)},
 		"A7 state too long":   {run: authorizeRefused(url.Values{"state": {strings.Repeat("s", maxState+1)}}), want: with("invalid_request", known)},
