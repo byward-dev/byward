@@ -9,17 +9,17 @@ self-assessed: no one has audited or certified it.**
 
 - **Assessed:** 2026-12-04, on `main` at 3c2309c9 (after v0.6.0).
 - **GitHub settings and milestones:** read through the GitHub API on that date.
-- **Updated:** 2026-12-05, assurance_case re-rated Met by the [assurance case](assurance-case.md) (#807).
+- **Updated:** 2026-12-05, assurance_case re-rated Met by the [assurance case](assurance-case.md) and
+  documentation_roadmap by the [roadmap](../../ROADMAP.md) (#807).
 - **How the badge counts:** every MUST must be Met (or N/A where allowed); a SHOULD must be Met *or*
   Unmet with a justification; a SUGGESTED must only be answered (criteria text, "Achieving a badge").
   So the SHOULD rows below that are Not met or Partly met do not block silver if the form gives the
   reason. The MUST rows that are not Met do.
 - Links are relative to `docs/security/`. 
 
-**Result:** 43 Met, 2 Partly met, 6 Not met, 4 Not applicable. Silver is blocked by 2 MUST
-criteria:
+**Result:** 44 Met, 2 Partly met, 5 Not met, 4 Not applicable. Silver is blocked by 1 MUST
+criterion:
 
-- **Documentation:** documentation_roadmap.
 - **Needs a second person:** access_continuity.
 
 ## Basics
@@ -34,7 +34,7 @@ criteria:
 | **roles_responsibilities** (MUST) Key roles, their duties, and who holds each are documented | Met | [GOVERNANCE.md § Roles](../../GOVERNANCE.md#roles): maintainer, contributor, coding agent and security contact, each with its holder and duties, linking [release.md](../maintainers/release.md), [SECURITY.md](../../SECURITY.md) (first response in 14 days), [CONTRIBUTING.md](../../CONTRIBUTING.md) and [AGENTS.md](../../AGENTS.md). |
 | **access_continuity** (MUST) Project can continue within a week if any one person is lost | Not met | The `byward-dev` organization has one member, who is its only admin, and the repository has one admin collaborator (GitHub API, 2026-12-04). Nothing documents who else could create releases, merge or administer the org, the repository or `byward.dev`. Helps but does not close it: releases are signed keyless through GitHub OIDC ([release.yml](../../.github/workflows/release.yml)), so there is no private signing key to hand over, and the release procedure is written down ([release.md](../maintainers/release.md)). |
 | **bus_factor** (SHOULD) Bus factor of 2 or more | Not met | One maintainer ([ADR-0023](../adr/0023-project-governance.md) Consequences: "Bus factor is one"). Scorecard Contributors 0, Code-Review 0/22 approved changesets (2026-12-04). |
-| **documentation_roadmap** (MUST) Documented roadmap for at least the next year, including what it will not do | Not met | No roadmap file in the repository. GitHub milestones exist (v0.7 and v0.8 open; v0.8 has a one-line plan), which cover the next release or two, not a year. What byward will not do is in [ADR-0001](../adr/0001-scope-auth-only-proxy-entra-first-class.md) (scope and non-goals). |
+| **documentation_roadmap** (MUST) Documented roadmap for at least the next year, including what it will not do | Met | [ROADMAP.md](../../ROADMAP.md) (#807), approved by the maintainer: the direction from December 2026 to December 2027 (keeping up with the MCP authorization spec, the maturity work in order, the next authorization standards, security assurance, adoption), the conditions for 1.0, and what byward will not do: the permanent non-goals of [ADR-0001](../adr/0001-scope-auth-only-proxy-entra-first-class.md) §4 and what is not planned for 2027. Each release's contents are tracked in the GitHub milestones it links. |
 | **documentation_architecture** (MUST) Architecture (high-level design) is documented | Met | [Architecture](../architecture.md): the components with their packages, the trust boundaries, the sign-in and MCP request flows and the state, with a diagram, linking the ADRs ([index](../adr/README.md)) for the reasons. |
 | **documentation_security** (MUST) What users can and cannot expect for security | Met | [Security posture](../security-posture.md): guarantees, what it does not do, threat model, invariants, secure defaults, insecure modes, known gaps. |
 | **documentation_quick_start** (MUST) Quick start guide | Met | [Quickstart: Entra and Claude Code](../how-to/quickstart-entra.md); the README's "Try it" with `--insecure-no-auth`; [Keycloak on your machine](../how-to/keycloak.md#try-it-on-your-machine). |
@@ -114,7 +114,6 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 | Criterion | Level | What is missing | Tracking | Cost to close |
 |---|---|---|---|---|
 | access_continuity | MUST | A second person able to administer `byward-dev`, merge and release within a week; continuity for `byward.dev` | new (link ADR-0023 Consequences) | **Needs the maintainer and a second person:** add a trusted second org owner (or a documented lockbox and successor arrangement for GitHub org, domain and ghcr), then document it in `GOVERNANCE.md` |
-| documentation_roadmap | MUST | A roadmap for the next 12 months, with what will not be done | new | **Cheap, but the maintainer writes the intents:** `ROADMAP.md` with the year's themes, pointing at the milestones and at ADR-0001's non-goals |
 | test_statement_coverage80 | MUST | Met at 80.4 %, narrowly; `mise run test:cover` measures it, nothing enforces it | ADR-0024 §15 | **Done (#809):** the `test:cover` mise task prints the total. A floor in `check` is a separate decision |
 | dco | SHOULD | No per-contribution assertion of the right to contribute | ADR-0023 §4 (deliberate) | Answer **Unmet with justification**. Closing needs an ADR change (human DCO sign-off on PRs, agents still never sign) |
 | bus_factor | SHOULD | One maintainer | ADR-0023 Consequences | Answer **Unmet with justification**; only a second maintainer closes it |
@@ -132,4 +131,4 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 
 ## Counts
 
-Met 43 · Partly met 2 · Not met 6 · Not applicable 4 (55 criteria).
+Met 44 · Partly met 2 · Not met 5 · Not applicable 4 (55 criteria).

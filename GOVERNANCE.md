@@ -21,6 +21,8 @@ until there is a second maintainer (ADR-0023, Consequences).
   only by an amendment: a later ADR, or a dated section or note in the ADR itself, with its issue.
 - A change that contradicts an accepted ADR needs a new ADR or an amendment in the same pull request
   ([CONTRIBUTING.md](CONTRIBUTING.md#before-you-start)).
+- **The direction for the year** is in [ROADMAP.md](ROADMAP.md), which changes by pull request like
+  any other change.
 - **Work items are GitHub Issues.** For anything bigger than a small fix, the approach is agreed on
   the issue before code is written.
 - An ADR lands, like any change, through a pull request, so the maintainer, who reviews and merges
