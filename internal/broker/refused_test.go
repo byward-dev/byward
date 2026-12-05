@@ -203,7 +203,6 @@ func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 // A consent answer's Origin is recorded as sent, through the logger's redaction: one of byward's own
 // tokens sent as the Origin never reaches the audit stream (#812, #828).
 func TestAnOriginHoldingAProxyTokenIsRedacted(t *testing.T) {
-	t.Skip("#828: the logger does not yet redact byward's own token formats")
 	e := newEnv(t)
 	code := e.signIn(t, nil).Query().Get("code")
 	_, tokens := e.redeem(t, code, nil)
