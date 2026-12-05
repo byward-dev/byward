@@ -8,7 +8,8 @@ Decisions: [ADR-0019](../adr/0019-packaging.md). Config: [`.goreleaser.yaml`](..
 |---|---|---|
 | Container image `ghcr.io/byward-dev/byward:vX.Y.Z`, and `:latest` for final releases only (not for pre-releases such as `-rc.1`) | linux/amd64, linux/arm64 | Multi-arch index on `gcr.io/distroless/static-debian13:nonroot` (pinned by digest); cosign keyless signature; buildx SBOM and provenance (`mode=max`); GitHub build-provenance attestation |
 | `byward_<version>_<os>_<arch>.tar.gz` | linux amd64/arm64 (supported), darwin amd64/arm64 (development only) | Binary, `LICENSE`, `README.md`, `third_party/` licence texts; a syft SBOM (`.sbom.json`) per archive |
-| `checksums.txt` | — | sha256 of every archive and SBOM; cosign bundle `checksums.txt.sigstore.json`; GitHub build-provenance attestation |
+| `checksums.txt` | — | sha256 of every archive and SBOM; cosign bundle `checksums.txt.sigstore.json` |
+| `byward_<version>.intoto.jsonl` | — | The GitHub build-provenance attestation (SLSA v1) whose subjects are every file `checksums.txt` lists, as a Sigstore bundle, one per line. Attached from the first release after v0.6.0 (#814); earlier releases have the attestation on GitHub only |
 
 No Windows build.
 
@@ -63,4 +64,13 @@ cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-identity-regexp '^https://github.com/byward-dev/byward/\.github/workflows/release\.yml@refs/tags/v'
 sha256sum --ignore-missing -c checksums.txt   # macOS: shasum -a 256 --ignore-missing -c checksums.txt
 gh attestation verify byward_X.Y.Z_linux_amd64.tar.gz --repo byward-dev/byward
+
+# Or the provenance attached to the release, without fetching it from GitHub's attestation API
+gh attestation verify byward_X.Y.Z_linux_amd64.tar.gz --repo byward-dev/byward \
+  --bundle byward_X.Y.Z.intoto.jsonl
 ```
+
+The `--bundle` form was checked against v0.6.0's attestation, saved with `gh attestation download`,
+which writes the same one-bundle-per-line file the release attaches. It passed for an archive and an
+SBOM, and failed for a changed archive and for another `--repo`. `checksums.txt` is not a subject of it; `cosign verify-blob`
+covers that file.
