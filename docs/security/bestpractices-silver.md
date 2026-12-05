@@ -9,16 +9,17 @@ self-assessed: no one has audited or certified it.**
 
 - **Assessed:** 2026-12-04, on `main` at 3c2309c9 (after v0.6.0).
 - **GitHub settings and milestones:** read through the GitHub API on that date.
+- **Updated:** 2026-12-05, assurance_case re-rated Met by the [assurance case](assurance-case.md) (#807).
 - **How the badge counts:** every MUST must be Met (or N/A where allowed); a SHOULD must be Met *or*
   Unmet with a justification; a SUGGESTED must only be answered (criteria text, "Achieving a badge").
   So the SHOULD rows below that are Not met or Partly met do not block silver if the form gives the
   reason. The MUST rows that are not Met do.
 - Links are relative to `docs/security/`. 
 
-**Result:** 42 Met, 3 Partly met, 6 Not met, 4 Not applicable. Silver is blocked by 3 MUST
+**Result:** 43 Met, 2 Partly met, 6 Not met, 4 Not applicable. Silver is blocked by 2 MUST
 criteria:
 
-- **Documentation:** documentation_roadmap and assurance_case.
+- **Documentation:** documentation_roadmap.
 - **Needs a second person:** access_continuity.
 
 ## Basics
@@ -97,7 +98,7 @@ criteria:
 | **version_tags_signed** (SUGGESTED) Version tags are signed | Not met | Release tags are annotated but unsigned (`git cat-file -p v0.6.0` has no signature; [release.md](../maintainers/release.md) step 6 uses `git tag -a`). |
 | **input_validation** (MUST) Untrusted inputs checked against an allowlist | Met | Redirect URIs matched exactly (invariant 10, `FuzzMatchRedirect`); CIMD and DCR metadata strictly validated ([ADR-0008](../adr/0008-client-registration.md)); Host and Origin allowlists (invariant 17); MCP methods limited to GET, POST, DELETE; bounded bodies, tokens and registries (invariant 14); unknown `BYWARD_*` variables refuse to start (`TestUnknownEnvSuggestsSetting`); 23 fuzz targets ([CONTRIBUTING.md § Test policy](../../CONTRIBUTING.md#test-policy)). |
 | **hardening** (SHOULD) Hardening mechanisms used | Met | [ADR-0018](../adr/0018-hardening.md): every `http.Server` timeout and `MaxHeaderBytes` set, `ReverseProxy.Rewrite` with header stripping, CSP `frame-ancestors 'none'`, HSTS, loopback default binds; distroless non-root image pinned by digest ([ADR-0019](../adr/0019-packaging.md)); Go memory safety with `CGO_ENABLED=0`; [harden a deployment](../how-to/harden-a-deployment.md) for operators. |
-| **assurance_case** (MUST) Assurance case: threat model, trust boundaries, design-principles argument, common weaknesses countered | Partly met | [Security posture](../security-posture.md) gives the threat model (table plus out of scope), the invariants with where each is enforced and tested, and known gaps; the [OSPS Baseline self-assessment](osps-baseline.md) covers project practices. [Architecture § Trust boundaries](../architecture.md#trust-boundaries) names the trust boundaries. Missing: an explicit argument that secure design principles were applied, and a mapping of common weaknesses (CWE Top 25 or OWASP ASVS) to their countermeasures. |
+| **assurance_case** (MUST) Assurance case: threat model, trust boundaries, design-principles argument, common weaknesses countered | Met | [Assurance case](assurance-case.md) (#807): the claim and scope, with the [threat model](../security-posture.md#threat-model) and its out-of-scope items; the trust boundaries in [Architecture](../architecture.md#trust-boundaries); an argument for each Saltzer–Schroeder principle, limited attack surface and allowlist input validation, citing invariants, ADRs and packages; each 2025 CWE Top 25 weakness with its countermeasure or why it does not apply; residual risk in [Known gaps](../security-posture.md#known-gaps). |
 
 ## Analysis
 
@@ -115,7 +116,6 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 | access_continuity | MUST | A second person able to administer `byward-dev`, merge and release within a week; continuity for `byward.dev` | new (link ADR-0023 Consequences) | **Needs the maintainer and a second person:** add a trusted second org owner (or a documented lockbox and successor arrangement for GitHub org, domain and ghcr), then document it in `GOVERNANCE.md` |
 | documentation_roadmap | MUST | A roadmap for the next 12 months, with what will not be done | new | **Cheap, but the maintainer writes the intents:** `ROADMAP.md` with the year's themes, pointing at the milestones and at ADR-0001's non-goals |
 | test_statement_coverage80 | MUST | Met at 80.4 %, narrowly; `mise run test:cover` measures it, nothing enforces it | ADR-0024 §15 | **Done (#809):** the `test:cover` mise task prints the total. A floor in `check` is a separate decision |
-| assurance_case | MUST | A secure-design-principles argument and a weakness mapping (the trust boundaries are in [Architecture](../architecture.md#trust-boundaries)) | #797 (self-assessments, ASVS) | **Medium docs:** an "Assurance case" section in the security posture (or `docs/security/assurance-case.md`) linking the threat model, invariants, this file, the OSPS and ASVS self-assessments |
 | dco | SHOULD | No per-contribution assertion of the right to contribute | ADR-0023 §4 (deliberate) | Answer **Unmet with justification**. Closing needs an ADR change (human DCO sign-off on PRs, agents still never sign) |
 | bus_factor | SHOULD | One maintainer | ADR-0023 Consequences | Answer **Unmet with justification**; only a second maintainer closes it |
 | internationalization | SHOULD | Consent and error pages are English only | new | Answer **Unmet with justification** (operator-facing proxy, two pages); real work to change |
@@ -132,4 +132,4 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 
 ## Counts
 
-Met 42 · Partly met 3 · Not met 6 · Not applicable 4 (55 criteria).
+Met 43 · Partly met 2 · Not met 6 · Not applicable 4 (55 criteria).

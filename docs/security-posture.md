@@ -478,6 +478,9 @@ Three more self-assessments, made on 2026-12-04 at commit `3c2309c9`:
 - [OpenSSF Best Practices, silver](security/bestpractices-silver.md).
 - [OpenSSF Scorecard](security/scorecard.md): the checks below 10, and whether each is fixable.
 
+The [assurance case](security/assurance-case.md) argues why these claims hold: the secure design
+principles applied, and each 2025 CWE Top 25 weakness with its countermeasure.
+
 No one has audited byward ([#268](https://github.com/byward-dev/byward/issues/268)).
 
 ## Reporting a vulnerability
