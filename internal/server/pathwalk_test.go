@@ -20,7 +20,7 @@ func pathSetting(t *testing.T, name string) (*config.Config, string) {
 	stdio := func() []string {
 		return append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", `BYWARD_UPSTREAM_COMMAND=["/bin/sh"]`)
 	}
-	// the environment of oboServed in TestARefusedFileIsNamedAsGiven (asgiven_test.go)
+	// oidc() with the OBO settings of oboServed in TestARefusedFileIsNamedAsGiven (asgiven_test.go)
 	oboOIDC := func() []string {
 		return append(oidc(), "BYWARD_OIDC_CLIENT_SECRET_FILE="+fileOf(t, "s3cret", 0o600), "BYWARD_OBO_AUDIENCE=downstream-api",
 			"BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_CLIENT_ID=exchange-client")
