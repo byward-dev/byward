@@ -63,6 +63,13 @@ description = "Unit tests (with the race detector)"
 run = "go test -race ./..."
 extends = "go-test"
 
+[tasks."test:cover"]
+description = "Unit tests with a coverage profile (build/cover.out), then the module's total statement coverage (#809)"
+# Without -race or -coverpkg, as the silver self-assessment measured it, so the numbers compare.
+# grep on a file, not a pipe: a pipe would hide a failing `go tool cover`.
+run = ["mkdir -p build", "go test -count=1 -coverprofile=build/cover.out ./...", "go tool cover -func=build/cover.out > build/cover.txt", "grep '^total:' build/cover.txt"]
+extends = "go-test"
+
 [tasks."lint:security-insights"]
 description = "security-insights.yml against the OpenSSF Security Insights schema it names: spec v2.2.0's schema.cue, fetched once from a pinned commit and checked against its sha256 (scripts/security-insights-lint.sh)"
 # The schema's source, commit, sha256 and licence (CSL-1.0) are named in the script.
