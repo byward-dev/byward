@@ -279,13 +279,13 @@ exceptiongroup==1.3.1 \
     --hash=sha256:8b412432c6055b0b7d14c310000ae93352ed6754f70fa8f7c34141f91c4e3219 \
     --hash=sha256:a7a39a3bd276781e98394987d3a5701d0c4edffb633bb7a5144577f82c773598
     # via fastmcp-slim
-fastmcp==4.2.3 \
-    --hash=sha256:0c9d1739d59e89506489bea589dec6193d204ab86e9739333d6bb46c13476477 \
-    --hash=sha256:82fde5c1db2a6d865015726b15502a2657205e4549295dc1357fcb7b1c521a4d
+fastmcp==4.2.4 \
+    --hash=sha256:9039b0eb7cde12353ae60396015e9bf8bedd278ed7b6196ee4a8eb4b63d84b06 \
+    --hash=sha256:fddc1fe906ad0c202862469ecc5b8bf69dbc81a1ea8141112399c72449527cd4
     # via -r requirements.in
-fastmcp-slim[client,server]==4.2.3 \
-    --hash=sha256:6d68766ad18d5966230d7216c1e070325ffc547a3c8bc49172174f6c42ea617d \
-    --hash=sha256:9037cd8c0a2804152102f559f8f6a9c615377b6aeb9d2b6a466c0afe9df5839b
+fastmcp-slim[client,server]==4.2.4 \
+    --hash=sha256:2aa508dace0e5d9176fe116077cdbf22a18c62f97ddd1decf5625b9f4faf55df \
+    --hash=sha256:d8c4ecad3b7ad6cb4c0a26c0d05c66af74033753d39601bee5290a10cf102a24
     # via fastmcp
 griffelib==2.4.1 \
     --hash=sha256:40c028dd2e623f464423f0e11e3c553158f1cf4f1368239a370534d73e1407ff \
