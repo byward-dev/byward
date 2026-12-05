@@ -22,6 +22,7 @@ All tools are pinned in `mise.toml`; `mise run` resolves them, no shell activati
 |---|---|
 | Format (writes) | `mise run fmt` |
 | Unit tests | `mise run test` |
+| Unit tests' total statement coverage | `mise run test:cover` |
 | Integration tests (Docker) | `mise run test:integration` |
 | **Everything CI runs** | `mise run check` |
 | Release build and smoke test, no publish (Docker) | `mise run release:smoke` |
