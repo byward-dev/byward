@@ -32,7 +32,8 @@ const boxLabel = "byward box\x00"
 const boxVersion = 2
 
 // ErrBoxExpired is Open's error for a box that is genuine but past its expiry: it is checked only
-// after the box opened, so a tampered or foreign box is never reported as expired.
+// after the box opened, so a tampered or foreign box is never reported as expired. Seal returns it
+// for an expiry that has already passed.
 var ErrBoxExpired = errors.New("token: box expired")
 
 // NewBox binds ring to purpose (a short constant such as "login" or "idp-tokens").

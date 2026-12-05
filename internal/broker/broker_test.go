@@ -1094,6 +1094,7 @@ func TestSignInAndRedemptionAreAudited(t *testing.T) {
 		t.Errorf("login.user_key = %v, want the tid:oid form", login["user_key"])
 	}
 	e.oneAuditEvent(t, "token_issued", map[string]any{"outcome": "success", "client_id": clientID, "grant_id": grant, "user_key": login["user_key"]})
+	e.noAuditEvent(t, "authorization_refused")
 	if strings.Contains(e.audit.String(), code) || strings.Contains(e.audit.String(), token.CodePrefix) {
 		t.Fatal("the authorization code reached the audit stream")
 	}

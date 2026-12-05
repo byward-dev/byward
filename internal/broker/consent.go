@@ -162,7 +162,7 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 
 // readAnswer checks that the answer is genuine: a POST from our own page (CSRF), a known action,
 // an intact unexpired flow, and the browser the flow was shown in. Otherwise it writes the error
-// page and returns ok false.
+// page, records authorization_refused with the check that failed, and returns ok false.
 func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sealed string, allow, ok bool) {
 	if !b.fromConsentPage(r) {
 		b.refuseAuthorization(r, audit.Event{Reason: refusedOrigin, Origin: audit.SentOrigin(r)})

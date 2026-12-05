@@ -301,6 +301,7 @@ func TestDenyReturnsAccessDeniedToTheClientAtOnce(t *testing.T) {
 		t.Fatalf("deny set cookies: %v", res.Cookies())
 	}
 	e.consentAudit(t, "consent_denied", "failure")
+	e.noAuditEvent(t, "authorization_refused") // the user's answer, not a refusal
 	if len(e.idpOps) != 0 {
 		t.Fatalf("IdP contacted on Deny: %v", e.idpOps)
 	}

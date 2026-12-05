@@ -38,6 +38,7 @@ func (b *Broker) refuseAuthorization(r *http.Request, e audit.Event) {
 // wraps registration.ErrUnknownClient. The client ID is in it only when it is not request text: a
 // CIMD client ID that is a valid one, for refused metadata (as clientLookupFailed names it). A denied
 // client is named by the operator's denylist entry instead, which matches the ID up to spelling.
+// Its classes are those refusalReason (token.go) ends a grant for: keep both in step.
 func clientRefusal(clientID string, err error) audit.Event {
 	e := audit.Event{Reason: refusedUnknownClient}
 	var denied *registration.ClientDeniedError

@@ -110,6 +110,7 @@ func TestPromptNoneThatCannotFinishSilentlyIsAnsweredWithoutAPage(t *testing.T) 
 				t.Fatalf("answer %+v, want error %s with state and iss", got, tc.want)
 			}
 			rec := e.oneAuditEvent(t, "consent_silent", map[string]any{"outcome": "failure", "reason": tc.want, "client_id": "*"})
+			e.noAuditEvent(t, "authorization_refused") // consent_silent records it
 			if got, _ := rec["client_trust"].(string); got != trust {
 				t.Fatalf("client_trust = %q, want %q", got, trust)
 			}

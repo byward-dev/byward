@@ -26,6 +26,16 @@ func withCIMD(srv *clientdocs.Server, trusted ...string) func(*Config) {
 	}
 }
 
+// mustDenylist is the operator's denylist of entries.
+func mustDenylist(t *testing.T, entries ...string) *registration.Denylist {
+	t.Helper()
+	deny, err := registration.NewDenylist(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deny
+}
+
 // newCIMDFor is a CIMD registry fetching from srv; deny is the operator's denylist.
 func newCIMDFor(srv *clientdocs.Server, deny *registration.Denylist, trusted ...string) *registration.CIMDRegistry {
 	guard := ssrfguard.New(ssrfguard.Config{RootCAs: srv.RootCAs, Dial: srv.Dial})
@@ -101,6 +111,7 @@ func TestTransientMetadataFailuresAreServiceUnavailable(t *testing.T) {
 	if logs := e.logs.String(); !strings.Contains(logs, metadataUnavailable) || strings.Contains(logs, metadataRefused) {
 		t.Fatalf("/authorize should log a temporary failure, not a refusal: %s", logs)
 	}
+	e.noAuditEvent(t, "authorization_refused") // an outage, not a refusal
 	before := len(e.logs.String())
 	tok, tb := e.redeem(t, "any", url.Values{"client_id": {id}})
 	if tok.StatusCode != http.StatusServiceUnavailable || tb["error"] != "temporarily_unavailable" || tok.Header.Get("Retry-After") != "60" {
@@ -363,6 +374,7 @@ func TestATransientFailureAtTheConsentAnswerIsServiceUnavailable(t *testing.T) {
 	if logs := e.logs.String()[before:]; !strings.Contains(logs, metadataUnavailable) || strings.Contains(logs, metadataRefused) {
 		t.Fatalf("the consent answer should log a temporary failure, not a refusal: %s", logs)
 	}
+	e.noAuditEvent(t, "authorization_refused") // an outage, not a refusal
 }
 
 // An invalid CIMD client ID is never logged as sent: it may carry a password, a query or any length
