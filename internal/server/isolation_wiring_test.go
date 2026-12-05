@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -167,6 +168,44 @@ func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
 				}
 				if !warned[gap] {
 					t.Errorf("doctor checks %+v, want a warning for %q", d.Checks, gap)
+				}
+			}
+		})
+	}
+}
+
+// With Landlock, byward sets HOME and TMPDIR inside each session directory, so an upstream env file
+// that sets one is refused by check --offline and doctor as at startup; without Landlock it is not.
+func TestAnUpstreamEnvSettingHomeIsRefusedByCheckAndDoctorAsAtStartupWhereIsolated(t *testing.T) {
+	const refusal = "stdio upstream (BYWARD_UPSTREAM_COMMAND, BYWARD_UPSTREAM_ENV_FILE): stdio: env HOME: with isolation, byward sets HOME inside each process's session directory; remove it"
+	for _, tc := range []struct {
+		name    string
+		abi     func() (int, error)
+		refused bool
+	}{
+		{"isolated by Landlock", func() (int, error) { return 5, nil }, true},
+		{"without Landlock", func() (int, error) { return 0, syscall.ENOSYS }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withABI(t, tc.abi)
+			envFile := filepath.Join(t.TempDir(), "upstream.env")
+			if err := os.WriteFile(envFile, []byte("HOME=/srv/home\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env, _ := stdioEnv(t, stdioAuthEnv(t))
+			cfg, _, err := config.Load(nil, append(env, "BYWARD_UPSTREAM_ENV_FILE="+envFile), os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, checkErr := checkOffline(cfg)
+			_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
+			up, startErr := newUpstream(cfg, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+			if startErr == nil {
+				t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+			}
+			for surface, err := range map[string]error{"check --offline": checkErr, "doctor": doctorErr, "startup": startErr} {
+				if got := err != nil && err.Error() == refusal; got != tc.refused || !tc.refused && err != nil {
+					t.Errorf("%s: %v, want refused %v", surface, err, tc.refused)
 				}
 			}
 		})

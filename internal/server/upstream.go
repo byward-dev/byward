@@ -130,17 +130,18 @@ func checkUpstream(cfg *config.Config) error {
 	if cfg.UpstreamCommand == nil {
 		return nil
 	}
-	sc := stdio.Config{Name: stdioName(cfg), Command: cfg.UpstreamCommand, Env: cfg.UpstreamEnv}
+	host := hostIsolation()
+	iso, _, err := planIsolation(cfg, host)
+	if err != nil {
+		return fmt.Errorf("stdio upstream: %w", err)
+	}
+	// With the plan's Isolation, as at startup: the manager then refuses an env that sets HOME or TMPDIR.
+	sc := stdio.Config{Name: stdioName(cfg), Command: cfg.UpstreamCommand, Env: cfg.UpstreamEnv, Isolation: iso, TempDir: host.tempDir}
 	if cfg.DownstreamTokens() {
 		sc.DownstreamToken = offlineDownstreamToken
 	}
-	if _, err := newStdioManager(cfg, sc); err != nil {
-		return err
-	}
-	if _, _, err := planIsolation(cfg, hostIsolation()); err != nil {
-		return fmt.Errorf("stdio upstream: %w", err)
-	}
-	return nil
+	_, err = newStdioManager(cfg, sc)
+	return err
 }
 
 // stdioIsolationResults are doctor's stdio isolation results; none for an HTTP upstream. checkUpstream
