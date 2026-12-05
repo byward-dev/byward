@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/byward-dev/byward/internal/ratelimit"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/token"
 )
 
 // Consent (ADR-0010). /authorize validates the request and shows the consent page; the page posts
@@ -100,17 +102,32 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l := f.Login
-	// The client and its redirect URI are checked again: the operator may have removed either.
-	client, ok := b.loadClient(w, r, l.ClientID, l.RedirectURI)
+	// The client and its redirect URI are checked again: the operator may have removed either. Its
+	// ID comes from the sealed flow, so the refusal names it.
+	client, refused, ok := b.loadClient(w, r, l.ClientID, l.RedirectURI)
 	if !ok {
+		if refused.Reason != "" {
+			refused.ClientID = l.ClientID
+			b.refuseAuthorization(r, refused)
+		}
 		return
+	}
+	known := audit.Event{ClientID: client.ID(), ClientTrust: string(client.Trust())}
+	// answeredAlready refuses a second, different answer: seen before the delay check, or recorded
+	// by an answer that arrived at the same time.
+	answeredAlready := func() {
+		known.Reason = refusedAnswered
+		b.refuseAuthorization(r, known)
+		b.page(w, r, http.StatusConflict, "You already answered this request.", "Start again from your app if you want to change your answer.")
 	}
 	now := b.cfg.Now()
 	if prev, answered := b.answers.prior(f.ID, now); answered && prev != allow {
-		b.page(w, r, http.StatusConflict, "You already answered this request.", "Start again from your app if you want to change your answer.")
+		answeredAlready()
 		return
 	}
 	if allow && now.Sub(time.UnixMilli(f.Shown)) < ConsentDelay {
+		known.Reason = refusedTooSoon
+		b.refuseAuthorization(r, known)
 		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "Take a moment to check the details, then choose again.")
 		return
 	}
@@ -119,7 +136,7 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		b.cfg.Log.WarnContext(ctx, "consent answer table full; forgot the most recently answered flow")
 	}
 	if !recorded {
-		b.page(w, r, http.StatusConflict, "You already answered this request.", "Start again from your app if you want to change your answer.")
+		answeredAlready()
 		return
 	}
 	// One record per decision: a repeated answer (a double click) repeats the response only. The
@@ -148,10 +165,12 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 // page and returns ok false.
 func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sealed string, allow, ok bool) {
 	if !b.fromConsentPage(r) {
+		b.refuseAuthorization(r, audit.Event{Reason: refusedOrigin, Origin: audit.SentOrigin(r)})
 		b.page(w, r, http.StatusForbidden, "This answer did not come from the proxy's consent page.", "Start again from your app.")
 		return f, "", false, false
 	}
 	unreadable := func() {
+		b.refuseAuthorization(r, audit.Event{Reason: refusedInvalidRequest})
 		b.page(w, r, http.StatusBadRequest, "This answer could not be read.", "Start again from your app.")
 	}
 	if err := r.ParseForm(); err != nil {
@@ -170,12 +189,19 @@ func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sea
 		return f, "", false, false
 	}
 	sealed = r.PostForm.Get("flow")
-	if b.cfg.ConsentBox.OpenJSON(sealed, &f) != nil {
+	if err := b.cfg.ConsentBox.OpenJSON(sealed, &f); err != nil {
+		reason := refusedInvalidFlow
+		if errors.Is(err, token.ErrBoxExpired) {
+			reason = refusedExpired
+		}
+		b.refuseAuthorization(r, audit.Event{Reason: reason})
+		// The same page either way: the client is never told an expired flow from a forged one.
 		b.page(w, r, http.StatusBadRequest, "This consent page has expired.", "Start again from your app.")
 		return f, "", false, false
 	}
 	c, err := r.Cookie(b.bindingCookie())
 	if err != nil || subtle.ConstantTimeCompare([]byte(bindingHash(c.Value)), []byte(f.Binding)) != 1 {
+		b.refuseAuthorization(r, audit.Event{Reason: refusedBinding, ClientID: f.Login.ClientID}) // from the opened flow, not request text
 		b.page(w, r, http.StatusForbidden, "This consent page was opened in another browser.", "Start again from your app, in the browser it opens.")
 		return f, "", false, false
 	}

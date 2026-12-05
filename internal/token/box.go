@@ -31,7 +31,9 @@ const boxLabel = "byward box\x00"
 // sealed 1, and those boxes stopped opening at the v0.2 upgrade).
 const boxVersion = 2
 
-var errBoxExpired = errors.New("token: box expired")
+// ErrBoxExpired is Open's error for a box that is genuine but past its expiry: it is checked only
+// after the box opened, so a tampered or foreign box is never reported as expired.
+var ErrBoxExpired = errors.New("token: box expired")
 
 // NewBox binds ring to purpose (a short constant such as "login" or "idp-tokens").
 func NewBox(ring *KeyRing, purpose string, now func() time.Time) (*Box, error) {
@@ -48,7 +50,7 @@ func NewBox(ring *KeyRing, purpose string, now func() time.Time) (*Box, error) {
 func (b *Box) Seal(plain []byte, expiresAt time.Time) (string, error) {
 	exp := expiresAt.Unix()
 	if exp <= b.now().Unix() {
-		return "", errBoxExpired
+		return "", ErrBoxExpired
 	}
 	k := b.ring.signing
 	header := append([]byte{boxVersion, byte(len(k.id))}, k.id...) //nolint:gosec // G115: key IDs are at most 64 bytes
@@ -58,7 +60,8 @@ func (b *Box) Seal(plain []byte, expiresAt time.Time) (string, error) {
 }
 
 // Open returns the plain bytes of a box that is unexpired, sealed for this purpose, with a key in
-// the ring. Every failure looks the same.
+// the ring. Every failure looks the same to the caller's client; the error tells expiry
+// (ErrBoxExpired) apart for audit.
 func (b *Box) Open(s string) ([]byte, error) {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(s)
 	if err != nil || len(raw) < 2 || raw[0] != boxVersion {
@@ -79,7 +82,7 @@ func (b *Box) Open(s string) ([]byte, error) {
 		return nil, errOpen
 	}
 	if exp <= b.now().Unix() {
-		return nil, errBoxExpired
+		return nil, ErrBoxExpired
 	}
 	return plain, nil
 }

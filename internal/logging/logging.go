@@ -35,6 +35,9 @@ var allowed = map[string]bool{
 	slog.TimeKey: true, slog.LevelKey: true, slog.MessageKey: true,
 	requestIDKey: true, "method": true, "path": true, "status": true, "duration_ms": true,
 	"mcp_method": true, "remote_ip": true, "host": true, "origin": true, "reason": true,
+	// The operator's client denylist entry that refused a client (authorization_refused): an https
+	// CIMD URL as configured, never request data.
+	"denylist_entry": true,
 	// Why a response was cut off after its headers: one of the CutOff causes.
 	"error_type": true,
 	// On-Behalf-Of (ADR-0017 §5): where an administrator grants consent; no secret in it.

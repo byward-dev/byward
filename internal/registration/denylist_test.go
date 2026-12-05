@@ -331,3 +331,38 @@ func TestADenylistKeyIsSharedExactlyByEntriesDenyingTheSame(t *testing.T) {
 		}
 	}
 }
+
+// A denied CIMD client is named by the entry that denies it, as the operator wrote it: the list
+// matches the ID up to spelling, so the ID as sent may differ (#812). The first of two entries with
+// one key names it, and the refusal keeps the message and the errors it had before.
+func TestADeniedClientIsNamedByTheEntryAsWritten(t *testing.T) {
+	const written = "https://App.Example:443/client.json"
+	deny, err := NewDenylist([]string{written, "https://app.example/client.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{
+		"https://app.example/client.json":   written,
+		"https://APP.example/client.json":   written,
+		"https://app.example/%63lient.json": written,
+		"https://app.example/other.json":    "",
+		"static-client":                     "",
+	} {
+		got, denied := deny.ClientEntry(id)
+		if got != want || denied != (want != "") || deny.DeniesClient(id) != denied {
+			t.Errorf("ClientEntry(%q) = %q, %v; want %q", id, got, denied, want)
+		}
+	}
+	if got, denied := (*Denylist)(nil).ClientEntry("https://app.example/client.json"); got != "" || denied {
+		t.Errorf("a nil list: %q, %v", got, denied)
+	}
+
+	r := newDenyingReg(&fakeFetch{}, newClock(), deny)
+	_, err = r.Client(context.Background(), "https://APP.example/client.json")
+	var de *ClientDeniedError
+	if !errors.As(err, &de) || de.Entry != written || de.ID != "https://APP.example/client.json" ||
+		!errors.Is(err, ErrClientDenied) || !errors.Is(err, ErrUnknownClient) ||
+		err.Error() != fmt.Errorf("%w: %s", ErrClientDenied, "https://APP.example/client.json").Error() { // its message before #812
+		t.Fatalf("denied lookup: %v (%+v)", err, de)
+	}
+}

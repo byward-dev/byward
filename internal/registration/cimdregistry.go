@@ -31,6 +31,16 @@ var ErrMetadataRefused = fmt.Errorf("%w: client metadata refused", ErrUnknownCli
 // (ADR-0008 §9). It is a definite refusal (#338).
 var ErrClientDenied = fmt.Errorf("%w: client on the operator's denylist", ErrUnknownClient)
 
+// ClientDeniedError is ErrClientDenied for one client ID, with the denylist entry that matched it.
+type ClientDeniedError struct {
+	ID    string // the client ID as sent
+	Entry string // the operator's entry that matched it (Denylist.ClientEntry)
+}
+
+func (e *ClientDeniedError) Error() string { return ErrClientDenied.Error() + ": " + e.ID }
+
+func (e *ClientDeniedError) Unwrap() error { return ErrClientDenied }
+
 // CIMD cache rules (ADR-0008 §4; draft -03 §6.1-6.2).
 const (
 	// MinCIMDTTL and MaxCIMDTTL clamp the cache lifetime a document's Cache-Control asks for. A
@@ -140,8 +150,8 @@ func (r *CIMDRegistry) Client(ctx context.Context, id string) (Client, error) {
 	if err := ValidateCIMDURL(id); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnknownClient, err)
 	}
-	if r.cfg.Deny.DeniesClient(id) {
-		return nil, fmt.Errorf("%w: %s", ErrClientDenied, id)
+	if entry, denied := r.cfg.Deny.ClientEntry(id); denied {
+		return nil, &ClientDeniedError{ID: id, Entry: entry}
 	}
 	host := cimdHost(id)
 	if len(r.allowed) > 0 && !r.allowed[host] && !r.trusted[host] {

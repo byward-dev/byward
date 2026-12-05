@@ -137,10 +137,7 @@ func Origins(rec *audit.Log, allowed []string, next http.Handler) http.Handler {
 			return
 		}
 		if len(vals) > 1 || !set[originKey(vals[0])] {
-			o := vals[0]
-			if len(vals) > 1 {
-				o = "multiple"
-			}
+			o := audit.SentOrigin(r)
 			rec.RecordUnauthenticated(r, audit.Event{Name: audit.OriginRejected, Outcome: audit.Failure, Origin: o})
 			// Claude Code and VS Code treat any 403 as "needs auth", so the body names the real fix.
 			http.Error(w, "origin "+o+" is not allowed; the operator can add it to BYWARD_ALLOWED_ORIGINS", http.StatusForbidden)
