@@ -10,8 +10,9 @@ import (
 )
 
 // pathSetting loads a config with the path variable name set to a new file others can read, beside the
-// settings it needs and without those it excludes, and returns the config and the file. It walks
-// config.PathVariables(), so a new path setting needs a row here before the walks below pass (#825).
+// settings it needs and without those it excludes, and returns the config and the file. The walks below
+// read a row for each path variable they do not exempt, so a new path setting needs a row here or an
+// exemption in both (#825).
 func pathSetting(t *testing.T, name string) (*config.Config, string) {
 	t.Helper()
 	entra := []string{"BYWARD_ENTRA_TENANT", "BYWARD_ENTRA_CLIENT_ID", "BYWARD_ENTRA_CLIENT_SECRET_FILE"}
@@ -19,6 +20,7 @@ func pathSetting(t *testing.T, name string) (*config.Config, string) {
 	stdio := func() []string {
 		return append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", `BYWARD_UPSTREAM_COMMAND=["/bin/sh"]`)
 	}
+	// the environment of oboServed in TestARefusedFileIsNamedAsGiven (asgiven_test.go)
 	oboOIDC := func() []string {
 		return append(oidc(), "BYWARD_OIDC_CLIENT_SECRET_FILE="+fileOf(t, "s3cret", 0o600), "BYWARD_OBO_AUDIENCE=downstream-api",
 			"BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_CLIENT_ID=exchange-client")
@@ -30,14 +32,12 @@ func pathSetting(t *testing.T, name string) (*config.Config, string) {
 	}{
 		"BYWARD_UPSTREAM_CREDENTIAL_FILE":      {"x", func() []string { return append(servedEnv(t), "BYWARD_ASSERTION_HEADER=X-Byward-Identity") }},
 		"BYWARD_UPSTREAM_ENV_FILE":             {"KEY=value", stdio},
-		"BYWARD_TLS_CERT_FILE":                 {"x", func() []string { return append(servedEnv(t), tlsPair...) }},
 		"BYWARD_TLS_KEY_FILE":                  {"x", func() []string { return append(servedEnv(t), tlsPair...) }},
 		"BYWARD_ENTRA_CLIENT_SECRET_FILE":      {"x", func() []string { return servedEnv(t) }},
 		"BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE": {"x", func() []string { return servedEnv(t, "BYWARD_ENTRA_CLIENT_SECRET_FILE") }},
 		"BYWARD_ENTRA_FEDERATED_TOKEN_FILE":    {"x", func() []string { return servedEnv(t, "BYWARD_ENTRA_CLIENT_SECRET_FILE") }},
 		"BYWARD_OIDC_CLIENT_SECRET_FILE":       {"x", oidc},
 		"BYWARD_OIDC_CLIENT_KEY_FILE":          {"x", oidc},
-		"BYWARD_DATA_DIR":                      {"x", func() []string { return servedEnv(t) }},
 		"BYWARD_KEYS_DIR":                      {"x", func() []string { return servedEnv(t) }},
 		"BYWARD_ASSERTION_KEYS_DIR":            {"x", func() []string { return servedEnv(t) }},
 		"BYWARD_OBO_CLIENT_SECRET_FILE":        {"x", oboOIDC},
@@ -102,7 +102,7 @@ func TestEveryPathSettingIsCheckedAsASecretFileUnlessExempt(t *testing.T) {
 		"BYWARD_KEYS_DIR":            "a directory: token.LoadKeyRing checks each key file in it",
 		"BYWARD_ASSERTION_KEYS_DIR":  "a directory: assertion.LoadKeys checks each key file in it",
 		"BYWARD_STATIC_CLIENTS_FILE": "holds no secret: registration.LoadStatic checks each client_secret_file it names",
-		"BYWARD_STORE_DIR":           "a directory, which the SQLite store creates with mode 0700",
+		"BYWARD_STORE_DIR":           "a directory: the SQLite store creates it with mode 0700 and sets its database files to 0600 itself (ensureFile)",
 		"BYWARD_STORE_COUNTER_FILE":  "a count of the store's writes, no secret",
 	}
 	walkPathSettings(t, exempt, func(t *testing.T, name string) {
