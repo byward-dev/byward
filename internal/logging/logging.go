@@ -207,7 +207,7 @@ func LooksSecret(s string) bool {
 // with a %, \ or , that the catalogue reads again decoded or as a list's entries (rereads). Each
 // reading is another pass of the catalogue, so a longer such string is redacted unread, which only
 // ever hides more: a request's path, which the access log reads unauthenticated, costs at most about
-// 3 times main's worst (#657). It is at least a stdio upstream's MaxStderrLine, so no stderr line is
+// 4 times main's worst (#657, #828). It is at least a stdio upstream's MaxStderrLine, so no stderr line is
 // redacted unread for its length (TestNoStderrLineIsRedactedUnreadForItsLength).
 const MaxReread = 8 << 10
 

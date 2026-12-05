@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,12 +20,19 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/origin"
+	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/golden"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
+	"github.com/byward-dev/byward/internal/tracing"
 )
 
 // walkKinds are the forms in secretForms that are a kind of the catalogue of secrets (#657):
@@ -166,6 +174,40 @@ func walkSurfaces(t *testing.T) []walkSurface {
 			audit.Event{Name: audit.TokenRejected, Outcome: audit.Failure, Reason: "unknown client", ClientID: v})
 		return exitOK, b.String()
 	}
+	// traceSpan is what the trace exporter receives for a request whose method is v: the span's name
+	// and its attributes (#828).
+	traceSpan := func(v string) (int, string) {
+		exp := tracetest.NewInMemoryExporter()
+		tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+		previous := otel.GetTracerProvider()
+		otel.SetTracerProvider(tp)
+		defer otel.SetTracerProvider(previous)
+		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		r.Method = v
+		tracing.Middleware(func(*http.Request) string { return "/mcp" }, allowed).ServeHTTP(httptest.NewRecorder(), r)
+		var b strings.Builder
+		for _, span := range exp.GetSpans() {
+			b.WriteString(span.Name + "\n")
+			for _, kv := range span.Attributes {
+				b.WriteString(string(kv.Key) + "=" + kv.Value.String() + "\n")
+			}
+		}
+		return exitOK, b.String()
+	}
+	// droppedRedirect is the log line for a registration whose redirect URI, holding v in its path,
+	// the redirect policy dropped: Register drops it as logs may show it, and the broker logs it as
+	// internal/broker/register.go does.
+	droppedRedirect := func(v string) (int, string) {
+		body, _ := json.Marshal(map[string]any{"client_name": "App", "redirect_uris": []string{"cursor://cb/" + v, "https://app.example/cb"}})
+		reg, err := registration.NewDCRRegistry(registration.DCRConfig{Store: memory.New(), Now: time.Now}).Register(context.Background(), body)
+		if err != nil {
+			return exitOK, err.Error()
+		}
+		var b bytes.Buffer
+		logging.New(&b, "json").Info("client registration dropped redirect URIs", "client_id", reg.ClientID,
+			"reason", "fail the redirect policy (ADR-0009): "+strings.Join(reg.Dropped, ", "))
+		return exitOK, b.String()
+	}
 	// revoke-user under an oidc IdP keyed on sub, with a store, takes any printable key, so each kind
 	// reaches the line that names a revoked key (LooksSecret); Entra would refuse every kind first.
 	revokeEnv, _, _ := operatorEnv(t, proxysStore)
@@ -205,6 +247,8 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		{"the request log, the method", "", "", served(requestLog, func(r *http.Request, v string) { r.Method = v })},
 		{"the request log, the Mcp-Method header", "", "", served(requestLog, func(r *http.Request, v string) { r.Header.Set("Mcp-Method", v) })},
 		{"an audit record, the client_id a client gave", "", "", clientID},
+		{"a trace span, the method", "", "", traceSpan},
+		{"a registration's dropped redirect URI, in its path, as the broker logs it", "", "", droppedRedirect},
 	}
 }
 

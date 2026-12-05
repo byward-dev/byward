@@ -108,3 +108,5 @@ an audit record, the client_id a client gave | password cut across JSON after an
 an audit record, the client_id a client gave | password cut across JSON, text before the scheme | shown
 an audit record, the client_id a client gave | password cut across JSON, a percent-encoded @ | shown
 an audit record, the client_id a client gave | password cut across JSON, a password trimmed away | shown
+a registration's dropped redirect URI, in its path, as the broker logs it | opaque Bearer credential | shown
+a registration's dropped redirect URI, in its path, as the broker logs it | password key after an escaped backslash in a JSON line | shown

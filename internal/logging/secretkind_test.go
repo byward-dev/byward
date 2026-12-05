@@ -201,9 +201,9 @@ func TestShownSecretKindReadsEveryKindQuoted(t *testing.T) {
 	}
 }
 
-// ShownSecretKind reads a value as it is shown: a Go escape as a break, or inside a URL's user part
-// as a character of it; each percent-escape undone once, in either case, an escaped space or
-// control character read as a Go escape is.
+// ShownSecretKind reads a value as it is shown: as it is, a Go escape as a break, or inside a URL's
+// user part as a character of it; each percent-escape undone once, in either case, an escaped space
+// or control character read as a Go escape is.
 func TestShownSecretKindReadsAValueAsItIsShown(t *testing.T) {
 	tok := fakeToken("ghp_")
 	tail := strings.Repeat("Q7", 18)
@@ -218,12 +218,15 @@ func TestShownSecretKindReadsAValueAsItIsShown(t *testing.T) {
 		{"a \\x escape before a scheme of hex letters", strconv.Quote("\x01db2://app:Q7q7Q7@db/x"), passwordKind}, // an escape takes only its own digits
 		{"a \\u escape before a scheme of hex letters", strconv.Quote("\u00addb2://app:Q7q7Q7@db/x"), passwordKind},
 		{"a \\U escape before a scheme of hex letters", strconv.Quote("\U000e0001db2://app:Q7q7Q7@db/x"), passwordKind},
+		{"a \\x escape before a JWT", strconv.Quote("\xf0" + token), jwtKind}, // an escape takes only its own digits, though the value read as it is hides it above (#828)
+		{"a \\u escape before a JWT", strconv.Quote("\u00ad" + token), jwtKind},
+		{"a \\U escape before a JWT", strconv.Quote("\U000e0001" + token), jwtKind},
 		{"a quoted \" in a URL's user name", strconv.Quote("postgres://a\"pp:Q7q7Q7@db/x\t"), passwordKind},
 		{"an escaped backslash before a password key", `"host=db\\password=` + "Q7Q7Q7" + `\t"`, passwordKind},
 		{"a password key starting a value shown quoted", strconv.Quote("password=" + "Q7Q7Q7\t"), passwordKind},
 		{"an escape between a prefix and its tail", strconv.Quote("ghp_\t" + tail), ""},
 		{"an escape in a URL's user name", strconv.Quote("postgres://a\tpp:Q7q7Q7@db/x"), passwordKind},
-		{"a backslash before a byward token", `\` + bywardToken("byw_at_"), "a byward access token"}, // \b is no escape to eat it
+		{"a backslash before a byward token", `\` + bywardToken("byw_at_"), "a byward access token"}, // read as it is too: the escape reading of \b eats the token's b
 		{"percent-escaped in upper case", "https://up.example/ghp%5F" + tail, "a GitHub token"},
 		{"percent-escaped in lower case", "https://up.example/ghp%5f" + tail, "a GitHub token"},
 		{"a percent-escaped tab before a token", "https://up.example/x%09" + tok, "a GitHub token"}, // each end of the ranges

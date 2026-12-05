@@ -649,3 +649,53 @@ an audit record, the client_id a client gave | password cut across JSON, a passw
 an audit record, the client_id a client gave | U+034F combining grapheme joiner | escaped
 an audit record, the client_id a client gave | U+FE0F variation selector-16 | escaped
 an audit record, the client_id a client gave | U+3164 Hangul filler | escaped
+a trace span, the method | userinfo | kept out
+a trace span, the method | DSN key=value | kept out
+a trace span, the method | GitHub token | kept out
+a trace span, the method | Slack token | kept out
+a trace span, the method | JWT | kept out
+a trace span, the method | GitHub token after a line break | kept out
+a trace span, the method | GitHub token percent-escaped | kept out
+a trace span, the method | opaque Bearer credential | kept out
+a trace span, the method | DSN in a JSON line | kept out
+a trace span, the method | password key after a vertical tab | kept out
+a trace span, the method | byward access token | kept out
+a trace span, the method | byward authorization code | kept out
+a trace span, the method | byward refresh token | kept out
+a trace span, the method | password key after an escaped backslash in a JSON line | kept out
+a trace span, the method | DSN with JSON-escaped slashes, outside JSON | kept out
+a trace span, the method | JSON line naming an origin, then an email | kept out
+a trace span, the method | password cut across JSON before the : | kept out
+a trace span, the method | password cut across JSON at the : | kept out
+a trace span, the method | password cut across JSON after an all-digit part | kept out
+a trace span, the method | password cut across JSON, text before the scheme | kept out
+a trace span, the method | password cut across JSON, a percent-encoded @ | kept out
+a trace span, the method | password cut across JSON, a password trimmed away | kept out
+a trace span, the method | U+034F combining grapheme joiner | kept out
+a trace span, the method | U+FE0F variation selector-16 | kept out
+a trace span, the method | U+3164 Hangul filler | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | userinfo | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | DSN key=value | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | GitHub token | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | Slack token | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | JWT | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | GitHub token after a line break | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | GitHub token percent-escaped | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | opaque Bearer credential | shown
+a registration's dropped redirect URI, in its path, as the broker logs it | DSN in a JSON line | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | password key after a vertical tab | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | byward access token | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | byward authorization code | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | byward refresh token | redacted
+a registration's dropped redirect URI, in its path, as the broker logs it | password key after an escaped backslash in a JSON line | shown
+a registration's dropped redirect URI, in its path, as the broker logs it | DSN with JSON-escaped slashes, outside JSON | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | JSON line naming an origin, then an email | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | password cut across JSON before the : | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | password cut across JSON at the : | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | password cut across JSON after an all-digit part | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | password cut across JSON, text before the scheme | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | password cut across JSON, a percent-encoded @ | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | password cut across JSON, a password trimmed away | kept out
+a registration's dropped redirect URI, in its path, as the broker logs it | U+034F combining grapheme joiner | escaped
+a registration's dropped redirect URI, in its path, as the broker logs it | U+FE0F variation selector-16 | escaped
+a registration's dropped redirect URI, in its path, as the broker logs it | U+3164 Hangul filler | escaped
