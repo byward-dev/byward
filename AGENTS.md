@@ -77,7 +77,8 @@ All tools are pinned in `mise.toml`; `mise run` resolves them, no shell activati
 
 ## Layout rules
 
-1. All code under `internal/`; `cmd/byward` stays thin (config → wire → run). No `pkg/`.
+1. All code under `internal/`; `cmd/byward` stays thin (config → wire → run), apart from dispatching
+   the stdio isolation launcher before anything else (ADR-0003). No `pkg/`.
    This is a binary, not a library (ADR-0002).
 2. Packages are named after `CONTEXT.md` concepts or ADR terms. No `util`, `common`, `models`,
    `helpers`.

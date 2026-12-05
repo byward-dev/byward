@@ -4,21 +4,28 @@ package stdio
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/byward-dev/byward/internal/isolation"
 )
 
 // fakeBin is the fake stdio upstream (internal/testutil/fakestdio), built once for the package.
 var fakeBin string
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == isolation.LaunchArg { // this binary is the isolation tests' launcher
+		os.Exit(isolation.Launch(os.Args[2:]))
+	}
 	dir, err := os.MkdirTemp("", "fakestdio-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -353,4 +360,33 @@ func (c *fakeClock) Advance(d time.Duration) {
 	}
 	c.now = target
 	c.mu.Unlock()
+}
+
+// envOf is p's environment, from the fake's env command.
+func envOf(t *testing.T, p *Process) map[string]string {
+	t.Helper()
+	line := call(t, p, "env")
+	var env []string
+	if err := json.Unmarshal([]byte(line), &env); err != nil {
+		t.Fatalf("env: %q is not a JSON array", line)
+	}
+	m := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return m
+}
+
+// wantNothingLeft fails t unless a failed start left no process and no session directory in tmp,
+// the harness's TempDir.
+func (h *harness) wantNothingLeft(t *testing.T, tmp string) {
+	t.Helper()
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 || h.m.Len() != 0 {
+		t.Fatalf("left behind: dirs %v, Len %d", left, h.m.Len())
+	}
 }

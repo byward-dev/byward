@@ -405,12 +405,8 @@ func TestEachProcessGetsItsOwnSessionDirRemovedOnExit(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir := strings.TrimSuffix(strings.TrimPrefix(args[0], "--data="), "/db")
-		var env []string
-		if err := json.Unmarshal([]byte(call(t, p, "env")), &env); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(env, "STATE="+dir) {
-			t.Fatalf("env %q lacks STATE=%s", env, dir)
+		if got := envOf(t, p)["STATE"]; got != dir {
+			t.Fatalf("env STATE=%q, want %s", got, dir)
 		}
 		fi, err := os.Stat(dir)
 		if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
@@ -630,13 +626,7 @@ func TestCancelledSpawnLeavesNothingBehind(t *testing.T) {
 	if _, _, err := h.m.Get(ctx, "s1", alice); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Get = %v, want context.Canceled", err)
 	}
-	left, err := os.ReadDir(tmp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(left) != 0 || h.m.Len() != 0 {
-		t.Fatalf("left behind: dirs %v, Len %d", left, h.m.Len())
-	}
+	h.wantNothingLeft(t, tmp)
 	if _, _, err := h.m.Get(context.Background(), "s1", alice); err != nil {
 		t.Fatalf("Get after the failed spawn: %v", err)
 	}

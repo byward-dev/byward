@@ -25,3 +25,4 @@ coverage.txt
 # govulncheck, go-licenses) never reaches Go files that npm packages ship (#780).
 /build/*
 !/build/go.mod
+/fakestdio

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -328,13 +327,7 @@ func TestStartThatOverrunsTheSpawnTimeoutKillsTheProcessAndLeavesNothingBehind(t
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("process %d still exists after the spawn timeout (kill 0: %v)", pid, err)
 	}
-	left, err := os.ReadDir(tmp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(left) != 0 || h.m.Len() != 0 {
-		t.Fatalf("left behind: dirs %v, Len %d", left, h.m.Len())
-	}
+	h.wantNothingLeft(t, tmp)
 }
 
 // reachedCtx reports when a Get first waits on it.

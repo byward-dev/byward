@@ -13,9 +13,12 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/byward-dev/byward/internal/isolation"
 )
 
 // Defaults (docs/quality-lenses.md "Default budgets").
@@ -73,6 +76,8 @@ type Config struct {
 	// downstream API token for its user. It is called with the identity of the request that leased
 	// the process last, whose grant the token is exchanged for (ADR-0017).
 	DownstreamToken func(ctx context.Context, id Identity) DownstreamToken
+	// Isolation, when set, confines every process with Landlock (ADR-0003 as amended for #182).
+	Isolation *Isolation
 }
 
 // Eviction is one process stopped to make room under a cap.
@@ -142,6 +147,21 @@ func New(cfg Config) (*Manager, error) {
 	cmd, err := newCommand(cfg.Command, cfg.Env, cfg.LookupEnv)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Isolation != nil {
+		if err := cfg.Isolation.check(cmd.env); err != nil {
+			return nil, err
+		}
+		// The launcher takes only absolute paths: a relative command or TMPDIR would fail every start.
+		if cmd.path, err = filepath.Abs(cmd.path); err != nil {
+			return nil, fmt.Errorf("stdio: command: %w", err)
+		}
+		if cfg.TempDir == "" {
+			cfg.TempDir = os.TempDir()
+		}
+		if cfg.TempDir, err = filepath.Abs(cfg.TempDir); err != nil {
+			return nil, fmt.Errorf("stdio: temporary directory: %w", err)
+		}
 	}
 	if cfg.DownstreamToken != nil { // at startup, not as a 502 on every request
 		if err := checkTempDirFitsTokenSocket(cfg.TempDir); err != nil {
@@ -555,7 +575,8 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 	defer cancel()
 
 	var dir string
-	if m.cmd.usesSessionDir() || m.cfg.DownstreamToken != nil {
+	iso := m.cfg.Isolation
+	if m.cmd.usesSessionDir() || m.cfg.DownstreamToken != nil || iso != nil { // with isolation, the only writable place
 		if dir, err = os.MkdirTemp(m.cfg.TempDir, sessionDirPattern); err != nil {
 			return nil, fmt.Errorf("stdio: session directory: %w", err)
 		}
@@ -575,7 +596,13 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 			}
 		}
 	}()
-	env := m.cmd.environ(m.cfg.LookupEnv, id, dir)
+	var fixed map[string]string
+	if iso != nil {
+		if fixed, err = isolatedEnv(dir); err != nil {
+			return nil, err
+		}
+	}
+	env := m.cmd.environ(m.cfg.LookupEnv, id, dir, fixed)
 	if m.cfg.DownstreamToken != nil {
 		if sock, err = m.openTokenSocket(dir, id, latest); err != nil {
 			return nil, err
@@ -601,6 +628,12 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 	if err != nil {
 		return nil, fmt.Errorf("stdio: pipe: %w", err)
 	}
+	var repR, repW *os.File // the launcher's report, with isolation
+	if iso != nil {
+		if repR, repW, err = pipe(); err != nil {
+			return nil, fmt.Errorf("stdio: pipe: %w", err)
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return nil, fmt.Errorf("stdio: spawn: %w", err)
 	}
@@ -614,16 +647,34 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 		Stderr:      errW,
 		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
 	}
+	var rules []isolation.Rule
+	if iso != nil {
+		rules = iso.rules(dir)
+		launcher := iso.launcher()
+		cmd.Path, cmd.Args = launcher, append([]string{launcher}, isolation.Args(3, rules, m.cmd.path, cmd.Args)...)
+		cmd.ExtraFiles = []*os.File{repW} // descriptor 3; the launcher closes it on exec
+	}
 	if err = m.start(cmd); err != nil {
 		return nil, fmt.Errorf("stdio: start %s: %w", m.cmd.name, m.cmd.startError(err))
 	}
 	_ = inR.Close()
 	_ = outW.Close()
 	_ = errW.Close()
-	if err = ctx.Err(); err != nil { // the start itself overran the spawn timeout
+	if iso != nil {
+		_ = repW.Close()
+		err = m.launched(ctx, repR, rules)
+		_ = repR.Close()
+	}
+	if err == nil {
+		err = ctx.Err() // the start itself overran the spawn timeout
+		if err != nil {
+			err = fmt.Errorf("stdio: spawn timeout: %w", err)
+		}
+	}
+	if err != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
-		return nil, fmt.Errorf("stdio: spawn timeout: %w", err)
+		return nil, err
 	}
 
 	opts := processOptions{

@@ -140,16 +140,7 @@ func TestOnlyAProcessWithATokenSourceGetsASocket(t *testing.T) {
 func TestTheSocketIsOursAloneAndGoneWithTheProcess(t *testing.T) {
 	h := tokenHarness(t, &tokens{})
 	p := h.get(t, "a1", alice)
-	var env []string
-	if err := json.Unmarshal([]byte(call(t, p, "env")), &env); err != nil {
-		t.Fatal(err)
-	}
-	var path string
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, EnvDownstreamTokenSocket+"="); ok {
-			path = v
-		}
-	}
+	path := envOf(t, p)[EnvDownstreamTokenSocket]
 	if path == "" {
 		t.Fatalf("no %s in the process's environment", EnvDownstreamTokenSocket)
 	}
@@ -295,16 +286,7 @@ func TestAnAnswerThatTakesItsWholeTimeStillReachesThePeer(t *testing.T) {
 func TestTheSocketClosesAsSoonAsTheProcessIsReapedEvenWhileADescendantHoldsItsPipes(t *testing.T) {
 	h := tokenHarness(t, &tokens{})
 	p := h.get(t, "a1", alice)
-	var env []string
-	if err := json.Unmarshal([]byte(call(t, p, "env")), &env); err != nil {
-		t.Fatal(err)
-	}
-	var path string
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, EnvDownstreamTokenSocket+"="); ok {
-			path = v
-		}
-	}
+	path := envOf(t, p)[EnvDownstreamTokenSocket]
 	// A child in its own session keeps stdout open after the process exits. It is outside the
 	// process group byward kills, so the test kills it (#292).
 	pid, err := strconv.Atoi(call(t, p, "detach"))
