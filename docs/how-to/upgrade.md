@@ -1,0 +1,177 @@
+# Upgrade byward
+
+How to move a deployment to a newer byward release, and back. The [CHANGELOG](../../CHANGELOG.md)
+lists what changed in each release. This page gives the steps for the releases that need more than
+a new image.
+
+## Every upgrade
+
+1. **Read the CHANGELOG** for every release between yours and the new one, and the section below for
+   each one with breaking changes. Each release's GitHub release notes have the full detail.
+2. **Back up the store** and keep the backup until you no longer need to roll back. A release that
+   migrates the schema can't be rolled back without it.
+   - SQLite: copy the state directory, without the restore counter ([state](state.md#backups)).
+   - PostgreSQL: `pg_dump`, or your database service's backups
+     ([PostgreSQL](postgres.md#backup-and-restore)).
+   - The keys, the static clients file and your settings are backed up separately
+     ([deploy](deploy.md)).
+3. **Run the new version's `byward check --offline`** with your production settings, on the same
+   kind of host. It applies every startup check that needs no network
+   ([commands](../reference/commands.md#byward-check---offline)). The old version doesn't know the new
+   rules, so its own `check` passes settings the new one refuses. Run it on the host, or a host with
+   the same kernel, where byward runs: some checks, such as stdio isolation, depend on the kernel.
+
+   ```sh
+   docker run --rm --env-file byward.env -v … ghcr.io/byward-dev/byward:vX.Y.Z check --offline
+   ```
+
+4. **Replace the binary or the container image.** Migrations run at startup, forward only; on
+   PostgreSQL, one replica at a time under a lock ([upgrades](postgres.md#upgrades)).
+5. **Run the new version's `byward doctor`** once it is running, in the proxy's environment
+   ([commands](../reference/commands.md#byward-doctor)). It checks the proxy as a client would, the
+   IdP, and the host.
+
+### Roll back
+
+- **Without a schema migration** between the two versions, start the older image again.
+- **With a migration**, restore the backup from step 2 first: an older byward refuses a schema that a
+  newer one migrated. byward detects the restore: users sign in again, answer the consent page again,
+  and revocations made since the backup are lost ([restore detection](state.md#restore-detection)).
+- **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
+  variable at startup (`unknown setting BYWARD_…`).
+
+## v0.7: stdio isolation by default
+
+Only for a **stdio upstream** (`BYWARD_UPSTREAM_COMMAND`). An HTTP upstream is not affected. No schema
+migration: rolling back to v0.6.0 needs no restore, only the removal of the new settings
+(`BYWARD_STDIO_ISOLATION`, `BYWARD_STDIO_ISOLATION_PATHS`, `BYWARD_AUDIT_MCP_METHODS`,
+`BYWARD_OBO_HEADER_VALUE` and `BYWARD_OBO_CLIENT_KEY_*`).
+
+### What breaks
+
+`BYWARD_STDIO_ISOLATION` is new, and its default `auto` confines each upstream process with Landlock
+where the kernel has it (Linux 5.13 or later, with `landlock` in the LSM list). A confined process
+reaches only the system's read-only paths (`/usr`, `/lib`, `/bin`, `/etc`, `/opt` and the others),
+its own session directory, four devices, and `BYWARD_STDIO_ISOLATION_PATHS`
+([stdio upstream § 7](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
+
+Where the kernel has Landlock:
+
+- **A server that reads or writes files elsewhere fails** with "permission denied" (`EACCES`), such
+  as Playwright's browsers in `/ms-playwright` or a filesystem server's `/srv/data`.
+- **An upstream env file that sets `HOME` or `TMPDIR` is refused at startup:**
+  `stdio: env HOME: with isolation, byward sets HOME inside each process's session directory; remove it`.
+  byward sets both inside each process's session directory.
+- **A command that runs from `/`, or from a directory that holds or sits inside byward's keys, store,
+  secret files or temporary directory, is refused at startup**, with "isolation cannot allow it".
+
+Where the kernel has no Landlock (macOS, Docker Desktop before 4.60, and the other hosts listed in
+§ 7), `auto` starts the processes unconfined as before, with a warning at every start and a `doctor`
+failure.
+
+Two more changes for every deployment on Linux:
+
+- byward makes itself non-dumpable at startup, and exits 1 if the call (`prctl`) is refused. The
+  default seccomp profiles of Docker and containerd allow it; a custom profile must too.
+- A URL setting or a static client's redirect URI with an invisible character in its path, query or
+  fragment stops startup (CHANGELOG, [#781](https://github.com/byward-dev/byward/pull/781)). `check --offline` names it.
+
+### How to tell
+
+- **Before switching:** the new version's `check --offline` (step 3 above) shows the refusals, and a
+  warning for each path `auto` had to add. Run it on the host that will run byward.
+- **After switching:** `byward doctor`'s `stdio isolation` check passes and names the Landlock ABI
+  when isolation is in effect. Where it fails or warns that isolation is off or unavailable, an
+  `EACCES` is not isolation's.
+- **An isolation `EACCES`:** the server's error appears in byward's log as an `upstream stderr`
+  line naming a path. A path outside the session directory, the default paths and
+  `BYWARD_STDIO_ISOLATION_PATHS` is isolation's. To confirm, start once with
+  `BYWARD_STDIO_ISOLATION=off`: if the same request then succeeds, list that path rather than keep
+  `off`.
+
+### What to set
+
+- **List each directory the server reads** in `BYWARD_STDIO_ISOLATION_PATHS`, comma-separated
+  absolute paths, with `:rw` where it writes. Each must exist at startup, and none may hold or sit
+  inside byward's keys, store, secret files or temporary directory.
+
+  ```sh
+  BYWARD_STDIO_ISOLATION_PATHS=/ms-playwright,/dev/shm:rw
+  ```
+
+- **Remove `HOME` and `TMPDIR`** from the upstream env file.
+- **Move the command** out of `/` and out of byward's own directories, for example under `/opt`.
+- **Keep secrets out of `/etc`, `/opt` and `/usr`,** for example under `/run/secrets/byward/`
+  ([deploy](deploy.md)). Every confined process can read those paths. Under `auto`, byward isolates
+  anyway and names the file in a warning at every start; under `on`, it refuses to start.
+- **To require isolation**, set `BYWARD_STDIO_ISOLATION=on`: byward then refuses to start without
+  Landlock, or with a command directory that no rule allows.
+- **To opt out**, set `BYWARD_STDIO_ISOLATION=off`. byward warns at every start that the processes
+  are not isolated, and `BYWARD_STDIO_ISOLATION_PATHS` must then be unset.
+
+## v0.6.0: schema migration
+
+No breaking changes. SQLite goes from schema v8 to v9, and PostgreSQL from v3 to v4, on first start.
+Back up the store first (step 2): a rollback to v0.5.0 needs that backup.
+
+If you lowered `BYWARD_REFRESH_TOKEN_LIFETIME` or `BYWARD_ACCESS_TOKEN_LIFETIME` on v0.5.0 and will
+raise it again, run `byward revoke-all` once every replica runs v0.6.0. Otherwise a consent remembered
+under the lower lifetime covers the longer grants until its own 30 days end.
+
+## v0.5.0
+
+- **A registered redirect URI follows the URL settings' host rule.** A static client with a refused
+  URI stops startup; `check --offline` checks the static clients file. Write an internationalized
+  host in its `xn--` form, percent-encode white space and invisible characters, and give a port from
+  1 to 65535 or none. A stored DCR registration with such a URI loads as an unknown client, which
+  registers again.
+- **A stdio request times out after 5 minutes** without an answer. For a slower tool, raise
+  `BYWARD_STDIO_REQUEST_TIMEOUT`, up to `1h`.
+- **Give byward 30 s to stop:** `--stop-timeout 30` in Docker, `stop_grace_period: 30s` in Compose,
+  `terminationGracePeriodSeconds: 35` with a 5 s `preStop` sleep in Kubernetes
+  ([deploy § 10](deploy.md#10-give-it-time-to-stop)).
+- **`revoke-user` with a key that starts with `-`** needs `--key=<user key>`.
+
+## v0.4.0
+
+Many values that loaded on v0.3.3 stop startup with exit 2. Run the new version's
+`check --offline` and fix what it names. The [v0.4.0 release notes](https://github.com/byward-dev/byward/releases/tag/v0.4.0)
+give the step for each refusal.
+
+- **`BYWARD_PUBLIC_URL` with `:443` or `:80`** is refused. Dropping the port changes the public URL:
+  register the redirect URI without the port first, then change the setting. Access tokens and
+  pending authorization codes issued before get 401; refresh tokens keep working; a user who signs in
+  again sees consent once.
+- **`BYWARD_ENTRA_CLIENT_ID`** must be in lower case.
+- **A secret given both inline and from its file** is refused: remove the inline variable.
+- **A secret-shaped value in a setting that is not secret** is refused: move it to its own setting's
+  `_FILE`.
+- **Scripts or alerts that match configuration errors** need to match the setting's name as given
+  (`--x` for a flag, `BYWARD_X` for a variable) and the reason, never the value.
+
+## v0.3.1
+
+Only if your `BYWARD_PUBLIC_URL` host has upper-case letters:
+
+1. Register the lower-case redirect URI with your IdP, next to the old one.
+2. Switch `BYWARD_PUBLIC_URL` to lower case and start v0.3.1.
+3. Access tokens and pending authorization codes issued before get 401. A client that refreshes
+   without a `resource`, or with the new URL, gets new tokens; one that sends the old URL signs in
+   again. A user who signs in again sees consent once.
+4. Point anything that pinned byward's issuer, or the identity assertion's issuer or JWKS URL, at the
+   new values.
+
+## v0.3.0
+
+The SQLite store migrates from schema v6 to v8 on first start: back it up first (step 2).
+
+- **Sealing key files** with any permission for their group or others are refused on a writable
+  disk: `chmod 600` them, or put them on a read-only mount such as a secret volume.
+- **A `BYWARD_PUBLIC_URL` host a browser would rewrite** (`127.1`, an IPv6 address not in its shortest
+  form) stops startup. Write it as the error says, and register the redirect URI in that form.
+- **A `BYWARD_TRUSTED_PROXIES` entry with an IPv6 zone or inside `fe80::/10`** is refused: give the
+  proxy's routable address.
+- **A setting for the upstream mode that is off** is refused: remove it from that deployment.
+
+The [v0.3.0 release notes](https://github.com/byward-dev/byward/releases/tag/v0.3.0) list every other
+value refused at startup.

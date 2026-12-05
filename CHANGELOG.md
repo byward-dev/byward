@@ -1,0 +1,370 @@
+# Changelog
+
+What changed in each byward release, for the operators who run it. The format follows
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html) as the
+[release guide](docs/maintainers/release.md#choose-the-version) applies it before 1.0.
+
+- **Breaking** marks a change that can stop a working deployment from starting, or refuse something
+  it accepted before. Every pull request titled with `!` is listed as Breaking. The
+  [upgrade guide](docs/how-to/upgrade.md) gives the steps for each release with breaking changes.
+- Each entry links its pull request and issue. Each release's GitHub release notes give the full
+  detail: what was verified, the known gaps and the upgrade steps.
+- Release candidates are not listed; their changes appear under the final release.
+
+## [Unreleased]
+
+### Breaking
+
+- **stdio upstream processes are isolated with Landlock by default** ([#795](https://github.com/byward-dev/byward/pull/795), [#794](https://github.com/byward-dev/byward/pull/794), [#182](https://github.com/byward-dev/byward/issues/182)).
+  `BYWARD_STDIO_ISOLATION` is `auto`: where the kernel has Landlock, each process reaches only its
+  own session directory, the system's read-only paths and `BYWARD_STDIO_ISOLATION_PATHS`. A server
+  that reads files elsewhere fails with "permission denied" until you list them. Where Landlock is
+  isolating, an upstream env file that sets `HOME` or `TMPDIR` is refused at startup. See
+  [upgrading to v0.7](docs/how-to/upgrade.md#v07-stdio-isolation-by-default).
+- **A URL with an invisible character in its path, query or fragment is refused** ([#781](https://github.com/byward-dev/byward/pull/781), [#743](https://github.com/byward-dev/byward/issues/743)).
+  This covers every URL setting and a static client's redirect URI, which stop startup, and a stored
+  DCR registration, which no longer loads so its client registers again. A zero-width space was
+  already refused; now U+034F, U+FE0F, U+3164 and the other default-ignorable characters are too.
+
+### Added
+
+- `BYWARD_STDIO_ISOLATION` (`auto`, `on`, `off`) and `BYWARD_STDIO_ISOLATION_PATHS`, with a
+  `stdio isolation` check in `doctor` that names the Landlock ABI ([#795](https://github.com/byward-dev/byward/pull/795), [#182](https://github.com/byward-dev/byward/issues/182)).
+- **An audit record for each MCP request:** `mcp_request_handled` names the user, the client, the
+  `Mcp-Method` and `Mcp-Name`, the status and the duration, never a tool's arguments or result.
+  `BYWARD_AUDIT_MCP_METHODS` (`all` by default, `none`, or a list of methods) chooses which ([#783](https://github.com/byward-dev/byward/pull/783),
+  [#773](https://github.com/byward-dev/byward/issues/773)).
+- **An audit record for each refused authorization request or consent answer:**
+  `authorization_refused`, with the reason as a class ([#831](https://github.com/byward-dev/byward/pull/831), [#812](https://github.com/byward-dev/byward/issues/812)).
+- `BYWARD_OBO_HEADER_VALUE=bare` sends the downstream token without `Bearer `, for an upstream that
+  adds the prefix itself, such as mcp-for-argocd and mcp-grafana ([#841](https://github.com/byward-dev/byward/pull/841), [#827](https://github.com/byward-dev/byward/issues/827)).
+- `private_key_jwt` for the token-exchange client: `BYWARD_OBO_CLIENT_KEY_FILE`,
+  `BYWARD_OBO_CLIENT_KEY_ID` and `BYWARD_OBO_CLIENT_KEY_ALG` ([#791](https://github.com/byward-dev/byward/pull/791), [#775](https://github.com/byward-dev/byward/issues/775)).
+- A `TLS key exchange` check in `doctor`: it warns when `GODEBUG` turns off the hybrid
+  post-quantum key exchange ([#787](https://github.com/byward-dev/byward/pull/787), [#777](https://github.com/byward-dev/byward/issues/777)).
+- Each release carries its archives' SLSA provenance as the asset `byward_<version>.intoto.jsonl`
+  ([#821](https://github.com/byward-dev/byward/pull/821), [#814](https://github.com/byward-dev/byward/issues/814)).
+- Guides: Argo CD MCP ([#829](https://github.com/byward-dev/byward/pull/829), [#210](https://github.com/byward-dev/byward/issues/210)), Slack ([#830](https://github.com/byward-dev/byward/pull/830), [#213](https://github.com/byward-dev/byward/issues/213)), OpenSearch ([#802](https://github.com/byward-dev/byward/pull/802), [#209](https://github.com/byward-dev/byward/issues/209)), MCP Toolbox for
+  Databases ([#801](https://github.com/byward-dev/byward/pull/801), [#214](https://github.com/byward-dev/byward/issues/214)) and mcpproxy-go ([#805](https://github.com/byward-dev/byward/pull/805), [#184](https://github.com/byward-dev/byward/issues/184)) behind byward; mcp-grafana re-verified on
+  2.5.0 with its per-user mode ([#792](https://github.com/byward-dev/byward/pull/792), [#790](https://github.com/byward-dev/byward/issues/790)).
+
+### Changed
+
+- **Each MCP request writes a second log line,** its `mcp_request_handled` audit record. Set
+  `BYWARD_AUDIT_MCP_METHODS=none` to turn it off ([#783](https://github.com/byward-dev/byward/pull/783)).
+- The startup warning that a stdio upstream process could attach to byward with ptrace is given
+  only where Landlock does not isolate the processes ([#795](https://github.com/byward-dev/byward/pull/795)).
+
+### Security
+
+- **byward is non-dumpable on Linux** ([#798](https://github.com/byward-dev/byward/pull/798), [#786](https://github.com/byward-dev/byward/issues/786)). A stdio upstream process can no longer read
+  byward's environment or memory through `/proc`. byward exits 1 at startup if the call is
+  refused; the default seccomp profiles of Docker and containerd allow it.
+- **Every answer of the MCP endpoint is `Cache-Control: no-store`,** and an HTTP upstream's own
+  cache headers are dropped ([#820](https://github.com/byward-dev/byward/pull/820), [#811](https://github.com/byward-dev/byward/issues/811)).
+- **byward's own access tokens, authorization codes and refresh tokens are redacted** wherever byward
+  prints a client value, such as `origin_rejected`'s Origin. A trace span records an unknown HTTP
+  method as `_OTHER` ([#833](https://github.com/byward-dev/byward/pull/833), [#828](https://github.com/byward-dev/byward/issues/828)).
+
+## [0.6.0] - 2026-12-04
+
+The SQLite store migrates from schema v8 to v9, and PostgreSQL from v3 to v4, on first start. Back
+up the store first: an older byward refuses the newer schema.
+
+### Added
+
+- **Downstream tokens by RFC 8693 token exchange** for Keycloak and plain OIDC providers:
+  `BYWARD_OBO_AUDIENCE` and `BYWARD_OBO_SCOPES` ([#753](https://github.com/byward-dev/byward/pull/753), [#746](https://github.com/byward-dev/byward/issues/746)).
+- **Token exchange on Auth0** through an exchange client: `BYWARD_OBO_CLIENT_ID`,
+  `BYWARD_OBO_CLIENT_SECRET_FILE` and `BYWARD_OIDC_AUDIENCE` ([#776](https://github.com/byward-dev/byward/pull/776), [#747](https://github.com/byward-dev/byward/issues/747)).
+- Guides: mcp-clickhouse ([#767](https://github.com/byward-dev/byward/pull/767), [#202](https://github.com/byward-dev/byward/issues/202)) and mcp-trino ([#768](https://github.com/byward-dev/byward/pull/768), [#191](https://github.com/byward-dev/byward/issues/191)) behind byward.
+
+### Changed
+
+- **Entra refusing byward's own client credential during On-Behalf-Of now answers `failed`** with
+  the `credential_rejected` alert, not `unavailable`. An alert on
+  `byward_downstream_tokens_total{outcome="unavailable"}` no longer sees it ([#757](https://github.com/byward-dev/byward/pull/757), [#755](https://github.com/byward-dev/byward/issues/755)).
+
+### Fixed
+
+- On the legacy stdio bridge, a progress notification reaches the request whose `progressToken` it
+  carries, not the oldest open request ([#756](https://github.com/byward-dev/byward/pull/756), [#754](https://github.com/byward-dev/byward/issues/754)).
+
+### Security
+
+- **A remembered consent records the lifetime its page showed** ([#748](https://github.com/byward-dev/byward/pull/748), [#727](https://github.com/byward-dev/byward/issues/727)). After an operator
+  raises a token lifetime, the consent page is shown again.
+- **A value with an invisible character that Go counts as printable is shown escaped** in
+  `--print-config`, the startup log, `revoke-user` and both log formats ([#749](https://github.com/byward-dev/byward/pull/749), [#739](https://github.com/byward-dev/byward/issues/739)).
+
+## [0.5.0] - 2026-12-02
+
+### Breaking
+
+- **A registered redirect URI follows the URL settings' host rule** ([#712](https://github.com/byward-dev/byward/pull/712), [#707](https://github.com/byward-dev/byward/issues/707)): no non-ASCII host,
+  IPv6 zone, bad port, or white space or invisible character. A static client with such a URI stops
+  startup; a stored DCR registration with one loads as an unknown client.
+- **A stdio request times out after 5 minutes without an answer** ([#726](https://github.com/byward-dev/byward/pull/726), [#721](https://github.com/byward-dev/byward/issues/721)). Raise
+  `BYWARD_STDIO_REQUEST_TIMEOUT`, up to `1h`, for a slower tool.
+
+### Added
+
+- `BYWARD_ACCESS_TOKEN_LIFETIME`, `BYWARD_REFRESH_TOKEN_LIFETIME` and
+  `BYWARD_REFRESH_TOKEN_IDLE_LIFETIME`, within ADR-0006's bounds ([#730](https://github.com/byward-dev/byward/pull/730), [#722](https://github.com/byward-dev/byward/issues/722)).
+- `BYWARD_STDIO_REQUEST_TIMEOUT`, default `5m` ([#726](https://github.com/byward-dev/byward/pull/726), [#721](https://github.com/byward-dev/byward/issues/721)).
+- Guides: serve users from several identity providers ([#708](https://github.com/byward-dev/byward/pull/708), [#705](https://github.com/byward-dev/byward/issues/705)), and how long to give byward to
+  stop in each runtime ([#717](https://github.com/byward-dev/byward/pull/717), [#731](https://github.com/byward-dev/byward/pull/731)). A reference of every HTTP endpoint ([#737](https://github.com/byward-dev/byward/pull/737), [#733](https://github.com/byward-dev/byward/issues/733)).
+
+### Changed
+
+- **The whole exit fits one 25 s budget,** a second SIGINT or SIGTERM ends byward at once, and a
+  signal during startup stops it ([#725](https://github.com/byward-dev/byward/pull/725), [#710](https://github.com/byward-dev/byward/issues/710)). Give byward 30 s to stop in your runtime.
+- `revoke-user` refuses an argument that starts with `-` as a user key; give such a key as
+  `--key=<user key>` ([#660](https://github.com/byward-dev/byward/pull/660), [#653](https://github.com/byward-dev/byward/issues/653)).
+
+### Fixed
+
+- A store call on a request that ended answers 499, or 503 at shutdown, and is not logged or audited
+  as a store failure ([#709](https://github.com/byward-dev/byward/pull/709), [#693](https://github.com/byward-dev/byward/issues/693)).
+- A secret file that byward cannot read, or that is a directory, says so and names the fix ([#720](https://github.com/byward-dev/byward/pull/720),
+  [#719](https://github.com/byward-dev/byward/issues/719)).
+
+### Security
+
+- Logs, a stdio upstream's stderr, `revoke-user` and `init entra` hide every kind of secret that
+  config refuses: GitHub and Slack tokens and connection strings with a password are now redacted
+  ([#701](https://github.com/byward-dev/byward/pull/701), [#657](https://github.com/byward-dev/byward/issues/657), [#634](https://github.com/byward-dev/byward/issues/634), [#641](https://github.com/byward-dev/byward/issues/641), [#647](https://github.com/byward-dev/byward/issues/647)).
+- `/callback/{idp}` answers only GET and HEAD ([#735](https://github.com/byward-dev/byward/pull/735), [#734](https://github.com/byward-dev/byward/issues/734)).
+- `revoke-user` quotes a user key that holds a bidi or invisible formatting character ([#740](https://github.com/byward-dev/byward/pull/740), [#654](https://github.com/byward-dev/byward/issues/654)).
+
+## [0.4.1] - 2026-11-28
+
+### Fixed
+
+- A request that ends because its client went away gets 499; one that byward's shutdown ended gets
+  503 with `Connection: close`. Neither is logged, audited or counted as a failure ([#696](https://github.com/byward-dev/byward/pull/696), [#702](https://github.com/byward-dev/byward/pull/702),
+  [#672](https://github.com/byward-dev/byward/issues/672), [#700](https://github.com/byward-dev/byward/issues/700)).
+- A shutdown ends a stalled request-body upload with 503 at once, instead of holding it for the
+  whole 25 s grace ([#699](https://github.com/byward-dev/byward/pull/699), [#697](https://github.com/byward-dev/byward/issues/697)).
+
+### Security
+
+- **A revocation reaches the SQLite or PostgreSQL store even when its request ends** ([#703](https://github.com/byward-dev/byward/pull/703), [#693](https://github.com/byward-dev/byward/issues/693)).
+  Before, a reused code or refresh token, a denied client, or a `/revoke` whose client hung up could
+  leave the grant usable.
+
+## [0.4.0] - 2026-11-28
+
+Every configuration refusal now has one format, `BYWARD_X: want …; got …`, and never prints the
+value it refused. Run the new version's `byward check --offline` before upgrading.
+
+### Breaking
+
+- **Listen addresses:** the port must be a number ([#515](https://github.com/byward-dev/byward/pull/515)); brackets go only around an IPv6 address
+  ([#636](https://github.com/byward-dev/byward/pull/636)); an IPv6 zone must be a name an interface can have ([#640](https://github.com/byward-dev/byward/pull/640)).
+- **URL settings:** no white space, control or invisible character ([#592](https://github.com/byward-dev/byward/pull/592)); a port from 1 to 65535
+  ([#605](https://github.com/byward-dev/byward/pull/605)); no port without a host ([#616](https://github.com/byward-dev/byward/pull/616)); no IPv6 zone ([#650](https://github.com/byward-dev/byward/pull/650), [#644](https://github.com/byward-dev/byward/issues/644)).
+- **Host names** hold only ASCII letters, digits, `-`, `.` and `_` ([#615](https://github.com/byward-dev/byward/pull/615)), and no label starts or
+  ends with a hyphen ([#632](https://github.com/byward-dev/byward/pull/632)).
+- **`BYWARD_PUBLIC_URL` with its scheme's default port** (`:443`, `:80`) is refused ([#615](https://github.com/byward-dev/byward/pull/615)). Register
+  the redirect URI without the port before you change it.
+- **Host lists:** `BYWARD_ALLOWED_HOSTS` and `BYWARD_ALLOWED_ORIGINS` follow the rule a browser
+  applies ([#639](https://github.com/byward-dev/byward/pull/639)); the CIMD lists name hosts, never addresses, and the client denylist follows the
+  same rule ([#646](https://github.com/byward-dev/byward/pull/646)).
+- **A secret-shaped value in a setting that is not secret is refused by its kind:** a GitHub or
+  Slack token, a connection string with a password, or a JWT ([#628](https://github.com/byward-dev/byward/pull/628), [#495](https://github.com/byward-dev/byward/issues/495)).
+- **`BYWARD_ENTRA_CLIENT_ID` with an upper-case letter is refused** ([#676](https://github.com/byward-dev/byward/pull/676)).
+- **A secret given both inline and from its file is refused** ([#601](https://github.com/byward-dev/byward/pull/601), [#590](https://github.com/byward-dev/byward/issues/590)).
+- **A setting for the upstream mode that is off is refused** when given as a flag set to nothing
+  ([#604](https://github.com/byward-dev/byward/pull/604), [#596](https://github.com/byward-dev/byward/issues/596)), and `BYWARD_IDENTITY_HEADERS` beside a stdio upstream is refused for any value
+  ([#627](https://github.com/byward-dev/byward/pull/627), [#606](https://github.com/byward-dev/byward/issues/606)).
+- **A CIMD host list given as a flag set to nothing is refused while CIMD is off** ([#667](https://github.com/byward-dev/byward/pull/667)).
+- **A URL with a port and no host is refused** wherever a client or an IdP supplies one: a CIMD
+  client ID, a redirect URI, a discovered endpoint ([#626](https://github.com/byward-dev/byward/pull/626), [#625](https://github.com/byward-dev/byward/issues/625)).
+- **An OIDC IdP's discovered endpoints follow the URL settings' rule** and have no fragment ([#674](https://github.com/byward-dev/byward/pull/674),
+  [#651](https://github.com/byward-dev/byward/issues/651)).
+- **With an OIDC IdP, sign-in refuses a subject that breaks OIDC Core,** and `revoke-user` takes
+  only the keys sign-in can store ([#645](https://github.com/byward-dev/byward/pull/645), [#594](https://github.com/byward-dev/byward/issues/594)).
+- **The internal listener refuses a Host header that names no host** ([#650](https://github.com/byward-dev/byward/pull/650), [#644](https://github.com/byward-dev/byward/issues/644)) **or an IPv6
+  address with a zone** ([#671](https://github.com/byward-dev/byward/pull/671), [#652](https://github.com/byward-dev/byward/issues/652)).
+- **Refusal wording changed:** every refusal goes through one format ([#574](https://github.com/byward-dev/byward/pull/574), [#512](https://github.com/byward-dev/byward/issues/512)) and names the
+  part that is wrong with an example ([#592](https://github.com/byward-dev/byward/pull/592), [#513](https://github.com/byward-dev/byward/issues/513)); a setting given by flag is named by its flag
+  ([#633](https://github.com/byward-dev/byward/pull/633), [#623](https://github.com/byward-dev/byward/issues/623)); a setting refused for the mode that is off gets that refusal alone ([#637](https://github.com/byward-dev/byward/pull/637), [#631](https://github.com/byward-dev/byward/issues/631)); a
+  URL or host setting refused for its form is never shown ([#515](https://github.com/byward-dev/byward/pull/515), [#511](https://github.com/byward-dev/byward/issues/511)). Match alerts on the
+  setting's name and the reason, not the value.
+
+### Fixed
+
+- A variable set to nothing is the same as unset for every setting ([#591](https://github.com/byward-dev/byward/pull/591)).
+- On a stdio upstream, a request whose client went away or that a shutdown ended is no longer logged
+  as an upstream failure or answered 502 ([#546](https://github.com/byward-dev/byward/pull/546), [#560](https://github.com/byward-dev/byward/pull/560), [#672](https://github.com/byward-dev/byward/issues/672), [#692](https://github.com/byward-dev/byward/pull/692)). A process that closed its stdin
+  is stopped ([#566](https://github.com/byward-dev/byward/pull/566)), and a crash is logged as a crash ([#588](https://github.com/byward-dev/byward/pull/588)).
+- On the HTTP relay, a client that goes away before the upstream answers is recorded as 499 ([#528](https://github.com/byward-dev/byward/pull/528)),
+  and a stream cut off after its headers writes its request line and metric ([#565](https://github.com/byward-dev/byward/pull/565)).
+- `byward jwks` with a stdio upstream prints no keys and says why ([#497](https://github.com/byward-dev/byward/pull/497), [#500](https://github.com/byward-dev/byward/pull/500)).
+
+### Security
+
+- **A value refused for its form is never printed,** and a secret pasted into the wrong setting
+  stays hidden in every log and error ([#498](https://github.com/byward-dev/byward/pull/498), [#574](https://github.com/byward-dev/byward/pull/574), [#478](https://github.com/byward-dev/byward/issues/478), [#485](https://github.com/byward-dev/byward/issues/485); ADR-0031).
+- `--print-config` quotes a value with a character that is not printable ([#518](https://github.com/byward-dev/byward/pull/518)); `byward init`
+  shows no value it was given ([#593](https://github.com/byward-dev/byward/pull/593)); a file that cannot be used is named by its setting, never its
+  path ([#586](https://github.com/byward-dev/byward/pull/586), [#612](https://github.com/byward-dev/byward/pull/612), [#622](https://github.com/byward-dev/byward/pull/622)).
+- A Unicode format character in a JSON log line is written as a `\uXXXX` escape ([#690](https://github.com/byward-dev/byward/issues/690), [#691](https://github.com/byward-dev/byward/pull/691)).
+
+## [0.3.3] - 2026-11-20
+
+### Fixed
+
+- A stdio MCP session no longer becomes unusable when its client disconnects just as byward finishes
+  writing a request to the process ([#555](https://github.com/byward-dev/byward/pull/555), [#548](https://github.com/byward-dev/byward/pull/548), [#547](https://github.com/byward-dev/byward/issues/547)).
+
+## [0.3.2] - 2026-11-20
+
+### Fixed
+
+- The HTTP relay keeps the request body flowing after the upstream starts its response, so a
+  streamed response over HTTP/1.1 is relayed whole ([#537](https://github.com/byward-dev/byward/pull/537), [#536](https://github.com/byward-dev/byward/pull/536), [#527](https://github.com/byward-dev/byward/issues/527)).
+
+## [0.3.1] - 2026-11-19
+
+### Breaking
+
+- **`BYWARD_PUBLIC_URL` with upper-case letters in its host is refused** ([#481](https://github.com/byward-dev/byward/pull/481), [#472](https://github.com/byward-dev/byward/issues/472)). Register the
+  lower-case redirect URI with your IdP before you switch.
+
+### Fixed
+
+- Two refusal messages give the right reason ([#479](https://github.com/byward-dev/byward/pull/479), [#473](https://github.com/byward-dev/byward/issues/473), [#449](https://github.com/byward-dev/byward/issues/449)).
+- An upstream body that breaks off mid-copy is logged with its request ID ([#490](https://github.com/byward-dev/byward/pull/490), [#387](https://github.com/byward-dev/byward/issues/387)).
+
+### Security
+
+- A `PATH` set in the stdio upstream's environment is no longer printed when the command is not found
+  ([#488](https://github.com/byward-dev/byward/pull/488), [#483](https://github.com/byward-dev/byward/issues/483)).
+- A refused URL with a mistyped scheme no longer shows its path parameters ([#477](https://github.com/byward-dev/byward/pull/477), [#470](https://github.com/byward-dev/byward/issues/470)).
+
+## [0.3.0] - 2026-11-18
+
+The SQLite store migrates from schema v6 to v8 on first start. Back it up first: an older byward
+refuses the newer schema.
+
+### Breaking
+
+- **A sealing key file with any permission for its group or others is refused** on a writable disk
+  ([#445](https://github.com/byward-dev/byward/pull/445)). `chmod 600` it, or mount it read-only.
+- **A world-writable identity-assertion key file or directory is refused** ([#419](https://github.com/byward-dev/byward/pull/419)).
+- **A `BYWARD_PUBLIC_URL` host a browser would rewrite is refused,** such as `127.1` or an IPv6
+  address not in its shortest form, and hosts are compared as browsers write them ([#459](https://github.com/byward-dev/byward/pull/459), [#447](https://github.com/byward-dev/byward/issues/447)).
+- **A `BYWARD_TRUSTED_PROXIES` entry with an IPv6 zone, or inside `fe80::/10`, is refused** ([#456](https://github.com/byward-dev/byward/pull/456)).
+- **A setting for the upstream mode that is off is refused** ([#421](https://github.com/byward-dev/byward/pull/421)). Before, it was ignored.
+- Also refused at startup: a relative path in any path setting, an RSA client key under 2048 bits,
+  an upstream header setting that names an MCP header, a client denylist entry that can never match
+  ([#424](https://github.com/byward-dev/byward/pull/424)), an allowed origin no browser can send ([#442](https://github.com/byward-dev/byward/pull/442)), and an empty DSN or IdP credential file
+  ([#442](https://github.com/byward-dev/byward/pull/442)).
+
+### Added
+
+- **Several replicas on a PostgreSQL store,** with verify-full TLS and restore detection while
+  running, and `byward store new-epoch --yes` after a restore ([#294](https://github.com/byward-dev/byward/pull/294), [#313](https://github.com/byward-dev/byward/pull/313), [#317](https://github.com/byward-dev/byward/pull/317), [#227](https://github.com/byward-dev/byward/issues/227)).
+- **TLS on the public listener** ([#285](https://github.com/byward-dev/byward/pull/285), [#183](https://github.com/byward-dev/byward/issues/183)).
+- **Refresh tokens for SDK clients** that register the `refresh_token` grant without asking for
+  `offline_access` ([#362](https://github.com/byward-dev/byward/pull/362), [#287](https://github.com/byward-dev/byward/issues/287)).
+- **The access gate reads roles and groups from claims you name** ([#302](https://github.com/byward-dev/byward/pull/302), [#286](https://github.com/byward-dev/byward/issues/286)).
+- `BYWARD_OIDC_CLIENT_KEY_ALG` for RS256 `private_key_jwt` ([#321](https://github.com/byward-dev/byward/pull/321), [#306](https://github.com/byward-dev/byward/issues/306)).
+- `byward downstream-token` for scripts a stdio upstream runs ([#283](https://github.com/byward-dev/byward/pull/283), [#181](https://github.com/byward-dev/byward/issues/181)).
+- `doctor` checks an OIDC IdP's client credential ([#320](https://github.com/byward-dev/byward/pull/320), [#288](https://github.com/byward-dev/byward/issues/288)) and reports the trust store ([#331](https://github.com/byward-dev/byward/pull/331),
+  [#308](https://github.com/byward-dev/byward/issues/308)).
+- An operator revocation reaches every replica's audit stream ([#358](https://github.com/byward-dev/byward/pull/358));
+  `byward_upstream_refusals_total` counts the HTTP upstream's 401 and 403 answers ([#351](https://github.com/byward-dev/byward/pull/351)).
+- Guides: mcp-grafana behind byward ([#433](https://github.com/byward-dev/byward/pull/433), [#201](https://github.com/byward-dev/byward/issues/201)), and Okta, Google, Keycloak and Auth0 step by step.
+
+### Fixed
+
+- **The client denylist ends an app's grants at its next refresh** ([#338](https://github.com/byward-dev/byward/issues/338)) and matches every spelling
+  of a denied host ([#424](https://github.com/byward-dev/byward/pull/424)).
+- A SQLite write cancelled before its commit no longer makes the next start a false restore ([#438](https://github.com/byward-dev/byward/pull/438)).
+- `revoke-user`, `revoke-all` and `store new-epoch` refuse a missing or unmigrated store ([#446](https://github.com/byward-dev/byward/pull/446)).
+
+### Security
+
+- **A secret pasted into a setting that is not secret is never printed** ([#468](https://github.com/byward-dev/byward/pull/468), [#458](https://github.com/byward-dev/byward/issues/458), [#461](https://github.com/byward-dev/byward/issues/461), [#466](https://github.com/byward-dev/byward/issues/466)),
+  and a refused setting never shows a credential it holds ([#454](https://github.com/byward-dev/byward/pull/454)).
+- An `OTEL_*` setting that OpenTelemetry rejects is logged by name, never by value ([#274](https://github.com/byward-dev/byward/issues/274)).
+
+## [0.2.0] - 2026-11-14
+
+### Added
+
+- **Any OpenID Connect IdP,** with presets for Okta, Keycloak, Google and Auth0 ([#145](https://github.com/byward-dev/byward/pull/145), [#131](https://github.com/byward-dev/byward/issues/131)).
+- **The identity assertion:** a signed ES256 JWT that tells the HTTP upstream who the user is ([#135](https://github.com/byward-dev/byward/pull/135)),
+  with its keys at `jwks_uri` ([#229](https://github.com/byward-dev/byward/pull/229), [#207](https://github.com/byward-dev/byward/issues/207)); plain `X-Byward-*` identity headers for an upstream that
+  cannot verify a JWT ([#156](https://github.com/byward-dev/byward/pull/156), [#139](https://github.com/byward-dev/byward/issues/139)).
+- **Entra On-Behalf-Of tokens for downstream APIs** ([#149](https://github.com/byward-dev/byward/pull/149)), for HTTP upstreams in a header ([#205](https://github.com/byward-dev/byward/pull/205),
+  [#195](https://github.com/byward-dev/byward/issues/195)) and for stdio upstreams over a token socket ([#236](https://github.com/byward-dev/byward/pull/236), [#141](https://github.com/byward-dev/byward/issues/141)).
+- **Entra app-only tokens for headless callers** ([#161](https://github.com/byward-dev/byward/pull/161), [#64](https://github.com/byward-dev/byward/issues/64)).
+- **More Entra credentials:** a certificate ([#174](https://github.com/byward-dev/byward/pull/174), [#166](https://github.com/byward-dev/byward/issues/166)) or a federated token file ([#159](https://github.com/byward-dev/byward/pull/159), [#67](https://github.com/byward-dev/byward/issues/67)). Set
+  exactly one.
+- **stdio upstreams on the 2026-07-28 MCP protocol:** one process per user ([#136](https://github.com/byward-dev/byward/pull/136)),
+  `subscriptions/listen` ([#152](https://github.com/byward-dev/byward/pull/152)), keep-alive on long-lived streams ([#194](https://github.com/byward-dev/byward/pull/194)), and quiet streams give up
+  their process when the cap is full ([#220](https://github.com/byward-dev/byward/pull/220), [#137](https://github.com/byward-dev/byward/issues/137)).
+- The operator's own credential for the HTTP upstream ([#147](https://github.com/byward-dev/byward/pull/147), [#140](https://github.com/byward-dev/byward/issues/140)); a list of request headers
+  stripped before the upstream ([#238](https://github.com/byward-dev/byward/pull/238), [#206](https://github.com/byward-dev/byward/issues/206)); a warning when an HTTP upstream gets tokens over plain
+  http at a public address ([#237](https://github.com/byward-dev/byward/pull/237), [#185](https://github.com/byward-dev/byward/issues/185)).
+- **IdP alerts** for errors only the operator can fix ([#224](https://github.com/byward-dev/byward/pull/224), [#204](https://github.com/byward-dev/byward/issues/204)).
+- **Strict-Transport-Security** on every answer when the public URL is https ([#254](https://github.com/byward-dev/byward/pull/254), [#225](https://github.com/byward-dev/byward/issues/225)).
+
+### Changed
+
+- A request with a top-level `id` in another letter case is refused ([#203](https://github.com/byward-dev/byward/pull/203)).
+
+### Fixed
+
+- Logs never show part of a malformed proxy setting ([#256](https://github.com/byward-dev/byward/pull/256), [#240](https://github.com/byward-dev/byward/issues/240), [#259](https://github.com/byward-dev/byward/pull/259), [#252](https://github.com/byward-dev/byward/issues/252), [#270](https://github.com/byward-dev/byward/pull/270), [#258](https://github.com/byward-dev/byward/issues/258)).
+- Redaction: a Bearer or Basic credential is redacted, not an auth method name ending in "basic"
+  ([#255](https://github.com/byward-dev/byward/pull/255), [#242](https://github.com/byward-dev/byward/issues/242)); a JWT is recognised by its shape ([#235](https://github.com/byward-dev/byward/pull/235), [#230](https://github.com/byward-dev/byward/issues/230)).
+- A typed-nil or panicking error never panics the logger ([#253](https://github.com/byward-dev/byward/pull/253), [#239](https://github.com/byward-dev/byward/issues/239)).
+
+### Security
+
+- An `OTEL_*` setting the exporter rejects is logged without its value ([#275](https://github.com/byward-dev/byward/pull/275), [#267](https://github.com/byward-dev/byward/issues/267)).
+
+## [0.1.1] - 2026-11-12
+
+### Security
+
+- Rebuilt with Go 1.27.4 for GO-2026-6859: an oversized request body could crash byward ([#251](https://github.com/byward-dev/byward/pull/251),
+  [#250](https://github.com/byward-dev/byward/pull/250)). No other change.
+
+## [0.1.0] - 2026-11-08
+
+The first release: sign-in for any MCP server, HTTP or stdio, with Microsoft Entra ID.
+
+### Added
+
+- OAuth 2.1 for MCP clients, with byward's own consent page and its own short-lived tokens; the MCP
+  server never sees a client's or the IdP's token.
+- Client registration by Client ID Metadata Documents, Dynamic Client Registration and static
+  clients.
+- HTTP and stdio upstreams; stdio sessions bound to the user who started them, with per-user and
+  per-upstream process limits.
+- Entra: single-tenant apps, v2 tokens, app roles and groups as an access gate, `byward doctor` and
+  `byward init entra`.
+- Rotating refresh tokens with reuse detection, `/revoke`, `byward revoke-user` and
+  `byward revoke-all`.
+- A SQLite store with restore detection, per-address rate limits on the OAuth endpoints, an audit
+  stream, Prometheus metrics and hardening checks at startup.
+
+[Unreleased]: https://github.com/byward-dev/byward/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/byward-dev/byward/releases/tag/v0.6.0
+[0.5.0]: https://github.com/byward-dev/byward/releases/tag/v0.5.0
+[0.4.1]: https://github.com/byward-dev/byward/releases/tag/v0.4.1
+[0.4.0]: https://github.com/byward-dev/byward/releases/tag/v0.4.0
+[0.3.3]: https://github.com/byward-dev/byward/releases/tag/v0.3.3
+[0.3.2]: https://github.com/byward-dev/byward/releases/tag/v0.3.2
+[0.3.1]: https://github.com/byward-dev/byward/releases/tag/v0.3.1
+[0.3.0]: https://github.com/byward-dev/byward/releases/tag/v0.3.0
+[0.2.0]: https://github.com/byward-dev/byward/releases/tag/v0.2.0
+[0.1.1]: https://github.com/byward-dev/byward/releases/tag/v0.1.1
+[0.1.0]: https://github.com/byward-dev/byward/releases/tag/v0.1.0
