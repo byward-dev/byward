@@ -15,11 +15,11 @@ self-assessed: no one has audited or certified it.**
   reason. The MUST rows that are not Met do.
 - Links are relative to `docs/security/`. 
 
-**Result:** 38 Met, 7 Partly met, 6 Not met, 4 Not applicable. Silver is blocked by 7 MUST
+**Result:** 40 Met, 5 Partly met, 6 Not met, 4 Not applicable. Silver is blocked by 5 MUST
 criteria:
 
-- **Documentation:** governance, roles_responsibilities, documentation_roadmap,
-  documentation_architecture, coding_standards and assurance_case.
+- **Documentation:** governance, roles_responsibilities, documentation_roadmap and
+  assurance_case.
 - **Needs a second person:** access_continuity.
 
 ## Basics
@@ -35,7 +35,7 @@ criteria:
 | **access_continuity** (MUST) Project can continue within a week if any one person is lost | Not met | The `byward-dev` organization has one member, who is its only admin, and the repository has one admin collaborator (GitHub API, 2026-12-04). Nothing documents who else could create releases, merge or administer the org, the repository or `byward.dev`. Helps but does not close it: releases are signed keyless through GitHub OIDC ([release.yml](../../.github/workflows/release.yml)), so there is no private signing key to hand over, and the release procedure is written down ([release.md](../maintainers/release.md)). |
 | **bus_factor** (SHOULD) Bus factor of 2 or more | Not met | One maintainer ([ADR-0023](../adr/0023-project-governance.md) Consequences: "Bus factor is one"). Scorecard Contributors 0, Code-Review 0/22 approved changesets (2026-12-04). |
 | **documentation_roadmap** (MUST) Documented roadmap for at least the next year, including what it will not do | Not met | No roadmap file in the repository. GitHub milestones exist (v0.7 and v0.8 open; v0.8 has a one-line plan), which cover the next release or two, not a year. What byward will not do is in [ADR-0001](../adr/0001-scope-auth-only-proxy-entra-first-class.md) (scope and non-goals). |
-| **documentation_architecture** (MUST) Architecture (high-level design) is documented | Partly met | No architecture page. The design is in the ADRs ([index](../adr/README.md)), the [README](../../README.md) "How it works" diagram, [security posture § What it is](../security-posture.md#what-it-is), the domain words in [CONTEXT.md](../../CONTEXT.md) and the layout rules in [AGENTS.md](../../AGENTS.md#layout-rules). Missing: one overview of the components (origin checks, resource guard, broker, token, IdP adapters, relay, stdio bridge, store) and how a request flows through them. |
+| **documentation_architecture** (MUST) Architecture (high-level design) is documented | Met | [Architecture](../architecture.md): the components with their packages, the trust boundaries, the sign-in and MCP request flows and the state, with a diagram, linking the ADRs ([index](../adr/README.md)) for the reasons. |
 | **documentation_security** (MUST) What users can and cannot expect for security | Met | [Security posture](../security-posture.md): guarantees, what it does not do, threat model, invariants, secure defaults, insecure modes, known gaps. |
 | **documentation_quick_start** (MUST) Quick start guide | Met | [Quickstart: Entra and Claude Code](../how-to/quickstart-entra.md); the README's "Try it" with `--insecure-no-auth`; [Keycloak on your machine](../how-to/keycloak.md#try-it-on-your-machine). |
 | **documentation_current** (MUST) Docs kept consistent with the current version; known defects fixed | Met | `lint:docs` in `mise run check` ([mise.toml](../../mise.toml)): `scripts/docs-lint.sh` fails on stale wording and on image tags or "latest" lines that do not name the latest release; `scripts/posture-tests-check.sh` fails when an invariant names a test that does not exist. The [settings reference](../reference/settings.md) is generated from the registry and checked in tests. The README says the docs follow `main` and links each release's docs at its tag. |
@@ -62,7 +62,7 @@ criteria:
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| **coding_standards** (MUST) Names the style guides for its main languages and requires compliance | Partly met | CONTRIBUTING.md names [AGENTS.md](../../AGENTS.md) as the style guide, but it holds layout, security and process rules, not Go code style. The Go style actually required is `gofmt -s`, `goimports` and the linters in [.golangci.yml](../../.golangci.yml), run by `mise run fmt:check` and `mise run lint`; CONTRIBUTING.md says "run `mise run fmt`, then `mise run check`" but does not name gofmt or a Go style guide (such as Effective Go). Shell scripts: shellcheck. |
+| **coding_standards** (MUST) Names the style guides for its main languages and requires compliance | Met | [CONTRIBUTING.md § Before you start](../../CONTRIBUTING.md#before-you-start) names the coding standard: `gofmt -s` and `goimports`, the linters in [.golangci.yml](../../.golangci.yml), `shellcheck` for shell scripts, and Effective Go and Go Code Review Comments beyond what the tools check. `mise run check`, which CI requires, enforces the tool part. |
 | **coding_standards_enforced** (MUST) Style enforced automatically where a FLOSS tool can | Met | `fmt:check` (gofmt, goimports), `lint` (golangci-lint, both release GOOS), `lint:workflows` (actionlint, zizmor, shellcheck) in `mise run check` ([mise.toml](../../mise.toml)); CI runs them as required jobs of the `check` status ([ci.yml](../../.github/workflows/ci.yml)). |
 | **build_standard_variables** (MUST) Native builds honour the standard compiler and linker variables | Met | The build is `go build ./cmd/byward` with no C toolchain (`CGO_ENABLED=0` in [.goreleaser.yaml](../../.goreleaser.yaml)). The Go toolchain reads `GOFLAGS`, `GOOS`, `GOARCH` and the `CGO_*` variables; the mise tasks set none of them. The release config sets its own `flags` and `ldflags`; that is the CI-only release pipeline. |
 | **build_preserve_debug** (SHOULD) Build keeps debug info when asked | Met | `go build` keeps DWARF by default. Only the release config strips it, on purpose (`ldflags: [-s -w]`, [.goreleaser.yaml](../../.goreleaser.yaml)); a local build from source is not stripped. |
@@ -98,7 +98,7 @@ criteria:
 | **version_tags_signed** (SUGGESTED) Version tags are signed | Not met | Release tags are annotated but unsigned (`git cat-file -p v0.6.0` has no signature; [release.md](../maintainers/release.md) step 6 uses `git tag -a`). |
 | **input_validation** (MUST) Untrusted inputs checked against an allowlist | Met | Redirect URIs matched exactly (invariant 10, `FuzzMatchRedirect`); CIMD and DCR metadata strictly validated ([ADR-0008](../adr/0008-client-registration.md)); Host and Origin allowlists (invariant 17); MCP methods limited to GET, POST, DELETE; bounded bodies, tokens and registries (invariant 14); unknown `BYWARD_*` variables refuse to start (`TestUnknownEnvSuggestsSetting`); 23 fuzz targets ([CONTRIBUTING.md § Test policy](../../CONTRIBUTING.md#test-policy)). |
 | **hardening** (SHOULD) Hardening mechanisms used | Met | [ADR-0018](../adr/0018-hardening.md): every `http.Server` timeout and `MaxHeaderBytes` set, `ReverseProxy.Rewrite` with header stripping, CSP `frame-ancestors 'none'`, HSTS, loopback default binds; distroless non-root image pinned by digest ([ADR-0019](../adr/0019-packaging.md)); Go memory safety with `CGO_ENABLED=0`; [harden a deployment](../how-to/harden-a-deployment.md) for operators. |
-| **assurance_case** (MUST) Assurance case: threat model, trust boundaries, design-principles argument, common weaknesses countered | Partly met | [Security posture](../security-posture.md) gives the threat model (table plus out of scope), the invariants with where each is enforced and tested, and known gaps; the [OSPS Baseline self-assessment](osps-baseline.md) covers project practices. Missing: trust boundaries named as such (they are implied by the threat-model rows: client, ingress hop, upstream hop, store, stdio process, IdP), an explicit argument that secure design principles were applied, and a mapping of common weaknesses (CWE Top 25 or OWASP ASVS) to their countermeasures. |
+| **assurance_case** (MUST) Assurance case: threat model, trust boundaries, design-principles argument, common weaknesses countered | Partly met | [Security posture](../security-posture.md) gives the threat model (table plus out of scope), the invariants with where each is enforced and tested, and known gaps; the [OSPS Baseline self-assessment](osps-baseline.md) covers project practices. [Architecture § Trust boundaries](../architecture.md#trust-boundaries) names the trust boundaries. Missing: an explicit argument that secure design principles were applied, and a mapping of common weaknesses (CWE Top 25 or OWASP ASVS) to their countermeasures. |
 
 ## Analysis
 
@@ -117,10 +117,8 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 | roles_responsibilities | MUST | One list of roles (maintainer, contributor, coding agent, security contact) with duties and who holds each | new | **Cheap:** same `GOVERNANCE.md` |
 | access_continuity | MUST | A second person able to administer `byward-dev`, merge and release within a week; continuity for `byward.dev` | new (link ADR-0023 Consequences) | **Needs the maintainer and a second person:** add a trusted second org owner (or a documented lockbox and successor arrangement for GitHub org, domain and ghcr), then document it in `GOVERNANCE.md` |
 | documentation_roadmap | MUST | A roadmap for the next 12 months, with what will not be done | new | **Cheap, but the maintainer writes the intents:** `ROADMAP.md` with the year's themes, pointing at the milestones and at ADR-0001's non-goals |
-| documentation_architecture | MUST | One overview of components and the request flow | new | **Cheap-to-medium docs:** `docs/architecture.md` (diagram, packages per CONTEXT.md concept, the request path, the stores), linked from docs/README.md |
-| coding_standards | MUST | Contribution docs do not name the Go style rules | new | **Cheap:** one line in CONTRIBUTING.md: gofmt -s + goimports, Effective Go and Go Code Review Comments, the linters in `.golangci.yml`, shellcheck for scripts |
 | test_statement_coverage80 | MUST | Met at 80.4 %, narrowly, but the project doesn't measure it | ADR-0024 §15 | **Cheap config:** a `test:cover` mise task that prints the total, so a fall below 80 % shows |
-| assurance_case | MUST | Named trust boundaries, a secure-design-principles argument, a weakness mapping | #797 (self-assessments, ASVS) | **Medium docs:** an "Assurance case" section in the security posture (or `docs/security/assurance-case.md`) linking the threat model, invariants, this file, the OSPS and ASVS self-assessments |
+| assurance_case | MUST | A secure-design-principles argument and a weakness mapping (the trust boundaries are in [Architecture](../architecture.md#trust-boundaries)) | #797 (self-assessments, ASVS) | **Medium docs:** an "Assurance case" section in the security posture (or `docs/security/assurance-case.md`) linking the threat model, invariants, this file, the OSPS and ASVS self-assessments |
 | dco | SHOULD | No per-contribution assertion of the right to contribute | ADR-0023 §4 (deliberate) | Answer **Unmet with justification**. Closing needs an ADR change (human DCO sign-off on PRs, agents still never sign) |
 | bus_factor | SHOULD | One maintainer | ADR-0023 Consequences | Answer **Unmet with justification**; only a second maintainer closes it |
 | internationalization | SHOULD | Consent and error pages are English only | new | Answer **Unmet with justification** (operator-facing proxy, two pages); real work to change |
@@ -137,4 +135,4 @@ MUST rows block silver; SHOULD rows can be answered Unmet with the justification
 
 ## Counts
 
-Met 38 · Partly met 7 · Not met 6 · Not applicable 4 (55 criteria).
+Met 40 · Partly met 5 · Not met 6 · Not applicable 4 (55 criteria).

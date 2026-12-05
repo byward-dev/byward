@@ -103,6 +103,7 @@ The IdP guides above start with what to register at the IdP; these pages go furt
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md): setup, the definition of done, the test and AI-assistance policies.
 - [CONTEXT.md](../CONTEXT.md): the domain words, used exactly in code and docs.
+- [Architecture](architecture.md): the components, the trust boundaries and the data flows.
 - [Decisions (ADRs)](adr/README.md), and the [quality lenses](quality-lenses.md) used to grill a feature.
 - Coding agents: [AGENTS.md](../AGENTS.md), and [issue tracker](agents/issue-tracker.md),
   [triage labels](agents/triage-labels.md) and [domain docs](agents/domain.md) for their skills.
