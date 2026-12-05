@@ -101,14 +101,15 @@ func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
 }
 
 // With Landlock, the pass is information: startup logs it at INFO, check --offline prints no warning
-// for it, and doctor passes. A gap the ABI leaves open is a warning in check and in doctor, beside
-// the pass.
+// for it, and doctor passes. Each gap the ABI leaves open is a warning in the startup log, in check
+// and in doctor, beside the pass.
 func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
 	withABI(t, func() (int, error) { return 5, nil })
-	const (
-		pass = "stdio upstream processes are isolated with Landlock (ABI 5)"
-		gap  = "an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)"
-	)
+	const pass = "stdio upstream processes are isolated with Landlock (ABI 5)"
+	gaps := []string{
+		"an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)",
+		"an upstream process can connect to Unix sockets outside its rules (Landlock ABI < 9); token sockets still refuse other processes",
+	}
 	for name, cfg := range isolationWiringConfigs(t) {
 		t.Run(name, func(t *testing.T) {
 			logs := &logsink.Buffer{}
@@ -117,13 +118,18 @@ func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = up.shutdown(context.Background()) })
-			var logged bool
+			logged := map[string]bool{}
 			for line := range strings.Lines(logs.String()) {
 				if strings.Contains(line, pass) {
-					logged = strings.Contains(line, `"level":"INFO"`)
+					logged[pass] = strings.Contains(line, `"level":"INFO"`)
+				}
+				for _, gap := range gaps {
+					if strings.Contains(line, gap) {
+						logged[gap] = strings.Contains(line, `"level":"WARN"`) && strings.Contains(line, `"setting":"BYWARD_STDIO_ISOLATION"`)
+					}
 				}
 			}
-			if !logged {
+			if !logged[pass] {
 				t.Errorf("startup log %s, want the pass at INFO", logs.String())
 			}
 
@@ -131,19 +137,34 @@ func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(fmt.Sprint(ws), pass) || !strings.Contains(fmt.Sprint(ws), gap) {
-				t.Errorf("check --offline warnings %v, want the gap and none for the pass", ws)
+			if strings.Contains(fmt.Sprint(ws), pass) {
+				t.Errorf("check --offline warnings %v, want none for the pass", ws)
 			}
 
 			// Doctor may also fail on the fake upstream's directory, which can be outside the defaults.
 			d := doctorReport(t, cfg)
-			var passed, warned bool
+			var passed bool
+			warned := map[string]bool{}
 			for _, c := range d.Checks {
-				passed = passed || c.Name == doctor.CheckStdioIsolation.Name() && c.Status == doctor.Pass && c.Message == pass
-				warned = warned || c.Name == doctor.CheckStdioIsolation.Name() && c.Status == doctor.Warn && c.Message == gap
+				if c.Name != doctor.CheckStdioIsolation.Name() {
+					continue
+				}
+				passed = passed || c.Status == doctor.Pass && c.Message == pass
+				warned[c.Message] = warned[c.Message] || c.Status == doctor.Warn
 			}
-			if !passed || !warned {
-				t.Errorf("doctor checks %+v, want the stdio isolation pass and the gap's warning", d.Checks)
+			if !passed {
+				t.Errorf("doctor checks %+v, want the stdio isolation pass", d.Checks)
+			}
+			for _, gap := range gaps {
+				if !logged[gap] {
+					t.Errorf("startup log %s, want a WARN naming the setting for %q", logs.String(), gap)
+				}
+				if !strings.Contains(fmt.Sprint(ws), gap) {
+					t.Errorf("check --offline warnings %v, want %q", ws, gap)
+				}
+				if !warned[gap] {
+					t.Errorf("doctor checks %+v, want a warning for %q", d.Checks, gap)
+				}
 			}
 		})
 	}
