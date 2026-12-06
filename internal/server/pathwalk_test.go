@@ -156,13 +156,17 @@ func TestEveryOTLPFileIsOneOfBywardsOwnPathsUnlessExempt(t *testing.T) {
 }
 
 // Every file the trace exporter reads that holds a secret is refused at start when others can read
-// it, named by its variable, or is exempt with its reason (#846).
+// it, named by its variable, or is exempt with its reason; --dev relaxes it, as it relaxes every other
+// secret file (ADR-0018 §11, #846).
 func TestEveryOTLPFileIsCheckedAsASecretFileUnlessExempt(t *testing.T) {
 	walkVariables(t, tracing.FileVariables(), otlpExempt, func(t *testing.T, name string) {
 		otlpFile(t, name)
 		errs := looseSecretFiles(loadConfig(t, "https://mcp.example.com/mcp"))
 		if len(errs) != 1 || !strings.HasPrefix(errs[0].Error(), name+": secret file has mode 0644") {
 			t.Fatalf("a %s others can read gives %v, want only its refusal: check it in looseSecretFiles, or exempt it here with the reason", name, errs)
+		}
+		if errs := looseSecretFiles(loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_DEV=true")); len(errs) != 0 {
+			t.Errorf("with --dev, a %s others can read gives %v, want it relaxed", name, errs)
 		}
 	})
 }
