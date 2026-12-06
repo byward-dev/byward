@@ -180,14 +180,15 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 	// own puts the row's own path in a new directory and returns the extra path to list.
 	cases := []struct {
 		name, what string
+		hidden     bool // named by what it is alone, never its path
 		own        func(t *testing.T, cfg *config.Config, h *isolationHost) string
 	}{
-		{"the keys directory", "the sealing keys, BYWARD_KEYS_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"the keys directory", "the sealing keys, BYWARD_KEYS_DIR", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			c.KeysDir = d
 			return filepath.Dir(d)
 		}},
-		{"a directory inside the keys directory", "the sealing keys, BYWARD_KEYS_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"a directory inside the keys directory", "the sealing keys, BYWARD_KEYS_DIR", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			c.KeysDir = t.TempDir()
 			sub := filepath.Join(c.KeysDir, "sub")
 			if err := os.Mkdir(sub, 0o700); err != nil {
@@ -195,42 +196,42 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 			}
 			return sub
 		}},
-		{"the assertion keys directory", "the identity assertion keys, BYWARD_ASSERTION_KEYS_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"the assertion keys directory", "the identity assertion keys, BYWARD_ASSERTION_KEYS_DIR", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			c.AssertionKeysDir = d
 			return d
 		}},
-		{"the TLS key", "the TLS key, BYWARD_TLS_KEY_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"the TLS key", "the TLS key, BYWARD_TLS_KEY_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			c.TLSKeyFile = fileIn(t, d, "tls.key")
 			return d
 		}},
-		{"the federated token", "the federated token, BYWARD_ENTRA_FEDERATED_TOKEN_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"the federated token", "the federated token, BYWARD_ENTRA_FEDERATED_TOKEN_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			c.EntraFederatedTokenFile = fileIn(t, d, "token")
 			return d
 		}},
-		{"a store not created yet, resolved through its parent", "the store, BYWARD_STORE_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"a store not created yet, resolved through its parent", "the store, BYWARD_STORE_DIR", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			c.StoreDir = filepath.Join(d, "store")
 			return d
 		}},
-		{"the store's counter", "the store's counter, BYWARD_STORE_COUNTER_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"the store's counter", "the store's counter, BYWARD_STORE_COUNTER_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			c.StoreCounterFile = filepath.Join(d, "store-writes")
 			return d
 		}},
-		{"the static clients", "the static clients, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"the static clients", "the static clients, BYWARD_STATIC_CLIENTS_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			c.StaticClientsFile = fileOf(t, `{"clients":[]}`, 0o600)
 			return filepath.Dir(c.StaticClientsFile)
 		}},
 		// The files no setting names are named a pasted secret: the refusal must not show it.
-		{"a static client's secret file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"a static client's secret file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", true, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+fileIn(t, d, "pasted-S3CRET")+`"}]}`, 0o600)
 			return d
 		}},
-		{"a static client's secret file named relative to the clients file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"a static client's secret file named relative to the clients file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", true, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"secrets/pasted-S3CRET"}]}`, 0o600)
 			sub := filepath.Join(filepath.Dir(c.StaticClientsFile), "secrets")
 			if err := os.Mkdir(sub, 0o700); err != nil {
@@ -239,7 +240,7 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 			fileIn(t, sub, "pasted-S3CRET")
 			return sub
 		}},
-		{"the OTLP client key", "the OTLP client key, OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", func(t *testing.T, _ *config.Config, h *isolationHost) string {
+		{"the OTLP client key", "the OTLP client key, OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", true, func(t *testing.T, _ *config.Config, h *isolationHost) string {
 			d := t.TempDir()
 			key := fileIn(t, d, "pasted-S3CRET")
 			host := h.lookup
@@ -251,7 +252,7 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 			}
 			return d
 		}},
-		{"a secret file", "a secret file, BYWARD_ENTRA_CLIENT_SECRET_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
+		{"a secret file", "a secret file, BYWARD_ENTRA_CLIENT_SECRET_FILE", false, func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
 			secret := fileIn(t, d, "secret")
 			env, _ := stdioEnv(t, stdioAuthEnv(t))
@@ -267,14 +268,14 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 			*c = *loaded
 			return d
 		}},
-		{"a directory inside the temporary directory", tempDirWhat, func(t *testing.T, _ *config.Config, h *isolationHost) string {
+		{"a directory inside the temporary directory", tempDirWhat, false, func(t *testing.T, _ *config.Config, h *isolationHost) string {
 			d := filepath.Join(h.tempDir, "data")
 			if err := os.Mkdir(d, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			return d
 		}},
-		{"a relative TMPDIR, the working directory's", tempDirWhat, func(t *testing.T, _ *config.Config, h *isolationHost) string {
+		{"a relative TMPDIR, the working directory's", tempDirWhat, false, func(t *testing.T, _ *config.Config, h *isolationHost) string {
 			d := t.TempDir()
 			t.Chdir(d)
 			if err := os.Mkdir("tmp", 0o700); err != nil {
@@ -291,8 +292,11 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 				extra := c.own(t, cfg, &h)
 				cfg.StdioIsolation, cfg.StdioIsolationPaths = mode, []config.IsolationPath{{Path: extra, Write: true}}
 				_, _, err := planIsolation(cfg, h)
-				if err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+extra+" overlaps ") || !strings.Contains(err.Error(), c.what+"), which an upstream process must not reach") &&
-					!strings.Contains(err.Error(), "overlaps "+c.what+", which an upstream process must not reach") || strings.Contains(err.Error(), "S3CRET") {
+				want := " (" + c.what + "), which an upstream process must not reach"
+				if c.hidden {
+					want = " overlaps " + c.what + ", which an upstream process must not reach"
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+extra+" overlaps ") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "S3CRET") {
 					t.Fatalf("%v, want a refusal naming %s, and a file no setting names without its path", err, c.what)
 				}
 			})
