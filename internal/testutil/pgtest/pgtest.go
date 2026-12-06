@@ -47,6 +47,15 @@ func ClearEnv(t testing.TB) {
 	t.Setenv("HOME", t.TempDir())
 }
 
+// ClearEnvKeepDefaults is ClearEnv with the password and service files back at their defaults under
+// the empty home, where a test that checks how the driver finds them writes them (#851).
+func ClearEnvKeepDefaults(t testing.TB) {
+	t.Helper()
+	ClearEnv(t)
+	t.Setenv("PGPASSFILE", "") // the driver takes an empty variable as unset
+	t.Setenv("PGSERVICEFILE", "")
+}
+
 // Images are the versions the store is tested on: the oldest it claims (15) and the newest, pinned
 // by digest. Dependabot does not see Go values: keep each at least 14 days old by Docker Hub's
 // last-updated date when updating (ADR-0024 §5). 15.18: 2026-08-05; 18.4: 2026-08-06.

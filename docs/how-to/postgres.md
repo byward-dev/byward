@@ -54,8 +54,8 @@ BYWARD_STORE_POSTGRES_DSN_FILE=/run/secrets/byward-postgres
   password file (`passfile`, `~/.pgpass` by default, read only when no password is given) and the
   service file (`servicefile`, `~/.pg_service.conf` by default, read only when a service is named).
   Each counts wherever it is named: in the string, by a `PG*` variable, by the service's section,
-  or by default under the proxy's `HOME`. One that its group or others can read refuses to start,
-  unless `--dev` is set or it is on a read-only mount; the message names the file and where it was
+  or by default under the proxy's `HOME`. One with any permission for its group or others refuses
+  to start, unless `--dev` is set or it is on a read-only mount; the message names the file and where it was
   named. Client and root certificates (`sslcert`, `sslrootcert`) are public and not checked.
 - **Pool settings go in the string:** `pool_max_conns` (default: 4, or the number of CPUs if that
   is larger), `pool_max_conn_lifetime` and so on.

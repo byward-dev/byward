@@ -81,8 +81,8 @@ Three more changes, for every deployment, HTTP upstreams included:
 - A URL setting or a static client's redirect URI with an invisible character in its path, query or
   fragment stops startup (CHANGELOG, [#781](https://github.com/byward-dev/byward/pull/781)). `check --offline` names it.
 - With the PostgreSQL store, a client key (`sslkey`), password file (`passfile`, `~/.pgpass` by
-  default) or service file that the driver reads stops startup when its group or others can read
-  it. Make it mode `0600`, owned by the proxy's user, or mount it read-only. `check --offline` names
+  default) or service file that the driver reads stops startup when it has any permission for its
+  group or others. Make it mode `0600`, owned by the proxy's user, or mount it read-only. `check --offline` names
   the file and where it was named ([PostgreSQL how-to](postgres.md#2-give-the-proxy-the-connection-string)).
 
 ### How to tell

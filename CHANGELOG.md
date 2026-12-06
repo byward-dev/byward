@@ -30,8 +30,8 @@ What changed in each byward release, for the operators who run it. The format fo
 - **With the PostgreSQL store, the driver's secret files must be private** ([#851](https://github.com/byward-dev/byward/issues/851)).
   The client key (`sslkey`), the password file (`passfile`, `~/.pgpass` by default) and the service
   file are checked wherever the connection string, a `PG*` variable or the defaults under `HOME`
-  name them. One that its group or others can read stops startup, `check --offline` and `doctor`,
-  unless `--dev` is set or it is on a read-only mount. See
+  name them. One with any permission for its group or others stops startup, `check --offline` and
+  `doctor`, unless `--dev` is set or it is on a read-only mount. See
   [upgrading to v0.7](docs/how-to/upgrade.md#v07-stdio-isolation-by-default).
 
 ### Added

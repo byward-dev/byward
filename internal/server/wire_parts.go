@@ -266,7 +266,7 @@ func looseSecretFiles(cfg *config.Config) []error {
 		files, _ := postgres.SecretFiles(cfg.StorePostgresDSN, os.LookupEnv, os.UserHomeDir)
 		for _, f := range files {
 			if err := check(f.Path); err != nil {
-				loose = append(loose, fmt.Errorf("%s: %w", storeSecretName(cfg, f), err))
+				loose = append(loose, fmt.Errorf("%s: %w", storeSecretName(cfg, f), logging.FileError(err)))
 			}
 		}
 	}
@@ -286,12 +286,14 @@ func looseSecretFiles(cfg *config.Config) []error {
 // its setting came from, such as "the PostgreSQL password file /home/b/.pgpass (passfile, the
 // default under HOME)".
 func storeSecretName(cfg *config.Config, f postgres.SecretFile) string {
-	what := "the PostgreSQL service file"
+	what := "the PostgreSQL " + f.Setting
 	switch f.Setting {
 	case "sslkey":
 		what = "the PostgreSQL client key"
 	case "passfile":
 		what = "the PostgreSQL password file"
+	case "servicefile":
+		what = "the PostgreSQL service file"
 	}
 	from := "from " + f.Source
 	switch f.Source {

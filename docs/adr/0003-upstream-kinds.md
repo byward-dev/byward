@@ -188,7 +188,7 @@ in the issue's Evidence section.
      2026-12-06 (#851): the PostgreSQL driver's secret files (its client key, password file and
      service file) are not among them: the PostgreSQL store is refused beside a stdio upstream
      ([ADR-0007](0007-state-and-storage.md) §4), so the driver never runs where isolation does. Startup
-     still refuses one that others can read.
+     still refuses one with any permission for its group or others.
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
      the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
    - **A default path that contains one of them** depends on the mode. Examples: a secret under

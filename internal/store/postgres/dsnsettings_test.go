@@ -14,26 +14,24 @@ import (
 )
 
 // The port in dsnsettings.go and the precedence in secretfiles.go were read off pgx v5.13.0: a new
-// pgx fails here until both are checked against its pgconn/config.go and pgconn/parse_url.go again
-// (#851).
+// pgx fails here until both, and FileVariables, are checked against its pgconn/config.go,
+// pgconn/parse_url.go and pgconn/defaults.go again (#851), as
+// TestTheOTLPVariablesWereReadOffTheModuleVersionsInGoMod pins the OTel exporters (#846).
 func TestThePortWasReadOffThePgxVersionInGoMod(t *testing.T) {
 	mod, err := os.ReadFile("../../../go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(mod), "github.com/jackc/pgx/v5 v5.13.0\n") {
-		t.Fatal("go.mod no longer requires pgx v5.13.0: check dsnsettings.go and secretfiles.go against the new version's pgconn, then update the version here")
+		t.Fatal("go.mod no longer requires pgx v5.13.0: check dsnsettings.go, secretfiles.go and FileVariables against the new version's pgconn, then update the version here")
 	}
 }
 
-// pgxEnv gives the test an empty home and no PG* variables (pgtest.ClearEnv), with the password and
-// service files back at their defaults, and runs it in a new working directory. It returns that
-// directory and the home.
+// pgxEnv gives the test an empty home and no PG* variables (pgtest.ClearEnvKeepDefaults) and runs
+// it in a new working directory. It returns that directory and the home.
 func pgxEnv(t *testing.T) (dir, home string) {
 	t.Helper()
-	pgtest.ClearEnv(t)
-	t.Setenv("PGPASSFILE", "") // pgx takes an empty variable as unset
-	t.Setenv("PGSERVICEFILE", "")
+	pgtest.ClearEnvKeepDefaults(t)
 	dir = t.TempDir()
 	t.Chdir(dir)
 	return dir, os.Getenv("HOME")
@@ -90,12 +88,21 @@ func TestSecretFilesNamesTheFilesPgxReads(t *testing.T) {
 		{"URL percent-encoded", "postgresql://db.example/d?sslmode=require&sslcert=$DIR/cert&ssl%6Bey=$DIR/a%20b", nil, nil, "sslkey", "the DSN", "$DIR/a b"},
 		{"URL with a password and an @ in the query", "postgres://u:p%40ss@db.example/d?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"URL, multi-host", "postgres://h1.example:5432,h2.example:5433/d?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"keyword/value, multi-host", "host=h1.example,h2.example port=5432,5433 sslmode=require sslcert=$DIR/cert sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"keyword/value on separate lines", "host=db.example\nsslmode=require\tsslcert=$DIR/cert\r\nsslkey=$DIR/key\n", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"URL, port and no path", "postgres://db.example:5432?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"URL, the last of a repeated key", "postgres://db.example/d?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/first&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"URL, lowercase and digit escapes", "postgres://u:p%2f%39@db.example/d?sslmode=require&sslcert=$DIR/cert&ssl%6bey=$DIR/k%2fe%79", nil, nil, "sslkey", "the DSN", "$DIR/k/ey"},
+		{"URL, spaces around a value", "postgres://db.example/d?sslmode=require&sslcert=$DIR/cert&sslkey= $DIR/key ", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"URL, an @ in the query after a /", "postgres://db.example?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/a@b", nil, nil, "sslkey", "the DSN", "$DIR/a@b"},
+		{"URL, an @ in the query before any /", "postgres://db.example?sslmode=require&sslkey=a@b.example?sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"URL, IPv6 host", "postgres://[2001:db8::1]:5432/d?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"URL, no path", "postgres://db.example?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"relative, from the working directory", tls + "sslkey=key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"PGSSLKEY", "host=db.example sslmode=require", map[string]string{"PGSSLCERT": "$DIR/cert", "PGSSLKEY": "$DIR/key"}, nil, "sslkey", "PGSSLKEY", "$DIR/key"},
 		{"the DSN over PGSSLKEY", tls + "sslkey=$DIR/key", map[string]string{"PGSSLKEY": "$DIR/env"}, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"the default", "host=db.example sslmode=require", nil, map[string]string{"$HOME/.postgresql/postgresql.crt": dirFile, "$HOME/.postgresql/postgresql.key": dirFile}, "sslkey", "the default", "$HOME/.postgresql/postgresql.key"},
+		{"no default certificate without its key", "host=db.example sslmode=require", nil, map[string]string{"$HOME/.postgresql/postgresql.crt": dirFile}, "sslkey", "", ""},
 		{"no default without its certificate", "host=db.example sslmode=require", nil, map[string]string{"$HOME/.postgresql/postgresql.key": dirFile}, "sslkey", "", ""},
 		{"PGSSLKEY over the default", "host=db.example sslmode=require", map[string]string{"PGSSLKEY": "$DIR/key"},
 			map[string]string{"$HOME/.postgresql/postgresql.crt": dirFile, "$HOME/.postgresql/postgresql.key": dirFile}, "sslkey", "PGSSLKEY", "$DIR/key"},
@@ -108,11 +115,15 @@ func TestSecretFilesNamesTheFilesPgxReads(t *testing.T) {
 		{"the DSN over the service", tls + "sslkey=$DIR/key service=svc", nil,
 			map[string]string{"$HOME/.pg_service.conf": "[svc]\nsslkey=$DIR/svc\n"}, "sslkey", "the DSN", "$DIR/key"},
 		{"sslcertmode=disable reads no key", tls + "sslkey=$DIR/key sslcertmode=disable", nil, nil, "sslkey", "", ""},
+		{"PGSSLCERTMODE=disable reads no key", tls + "sslkey=$DIR/key", map[string]string{"PGSSLCERTMODE": "disable"}, nil, "sslkey", "", ""},
 		// servicefile
 		{"the default service file", "host=db.example sslmode=require service=svc", nil, nil, "servicefile", "the default", "$HOME/.pg_service.conf"},
 		{"PGSERVICEFILE", "host=db.example sslmode=require service=svc", map[string]string{"PGSERVICEFILE": "$DIR/services"}, nil, "servicefile", "PGSERVICEFILE", "$DIR/services"},
 		{"the DSN over PGSERVICEFILE", "host=db.example sslmode=require service=svc servicefile=$DIR/services", map[string]string{"PGSERVICEFILE": "$DIR/env"}, nil, "servicefile", "the DSN", "$DIR/services"},
 		{"an empty service name", "host=db.example sslmode=require service=''", nil, nil, "servicefile", "the default", "$HOME/.pg_service.conf"},
+		{"the file read, not the servicefile its section names", "host=db.example sslmode=require service=svc", nil,
+			map[string]string{"$HOME/.pg_service.conf": "[svc]\nservicefile=$DIR/other\npassword=from the default\n", "$DIR/other": "[svc]\npassword=from other\n"},
+			"servicefile", "the default", "$HOME/.pg_service.conf"},
 		{"no service, no service file", "host=db.example sslmode=require servicefile=$DIR/services", nil, nil, "servicefile", "", ""},
 		// passfile
 		{"the default password file", "host=db.example sslmode=require", nil, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "the default", "$HOME/.pgpass"},
@@ -122,6 +133,10 @@ func TestSecretFilesNamesTheFilesPgxReads(t *testing.T) {
 			map[string]string{"$DIR/pass": "PGPASSFILE", "$DIR/dsn": "the DSN"}, "passfile", "the DSN", "$DIR/dsn"},
 		{"a service's password file", "host=db.example sslmode=require service=svc", nil,
 			map[string]string{"$HOME/.pg_service.conf": "[svc]\npassfile=$DIR/svc\n", "$DIR/svc": "service", "$HOME/.pgpass": "the default"}, "passfile", "service svc", "$DIR/svc"},
+		{"a service's password file over PGPASSFILE", "host=db.example sslmode=require service=svc", map[string]string{"PGPASSFILE": "$DIR/pass"},
+			map[string]string{"$HOME/.pg_service.conf": "[svc]\npassfile=$DIR/svc\n", "$DIR/svc": "service", "$DIR/pass": "PGPASSFILE"}, "passfile", "service svc", "$DIR/svc"},
+		{"none from /dev/null, which turns the default off", "host=db.example sslmode=require", map[string]string{"PGPASSFILE": "/dev/null"},
+			map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "", ""},
 		{"none with a password in the DSN", "host=db.example sslmode=require password=given", nil, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "", ""},
 		{"none with a password in the URL", "postgres://u:given@db.example/d?sslmode=require", nil, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "", ""},
 		{"none with PGPASSWORD", "host=db.example sslmode=require", map[string]string{"PGPASSWORD": "given"}, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "", ""},
@@ -179,6 +194,12 @@ func TestSecretFilesNamesTheFilesPgxReads(t *testing.T) {
 					got = SecretFile{Setting: "servicefile", Source: s["servicefile"].source, Path: read}
 				} else if pgxErr == nil && err == nil {
 					got = ours(files, "servicefile")
+					// pgx read it: the password it took names the file it came from
+					for p, content := range tc.files {
+						if cfg.Password != "" && strings.Contains(content, "password="+cfg.Password+"\n") {
+							read = expand(p)
+						}
+					}
 				}
 			default:
 				read = pgxRead(pgxErr, tc.setting)

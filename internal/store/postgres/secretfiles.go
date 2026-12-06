@@ -27,8 +27,8 @@ type SecretFile struct {
 //
 //   - sslkey is read once set, with sslcert, unless sslcertmode is disable; the default is
 //     ~/.postgresql/postgresql.key, only when it and postgresql.crt both exist.
-//   - passfile is read only when no password is given, and only when it exists; the default is
-//     ~/.pgpass.
+//   - passfile is read only when no password is given, and listed only when it is a regular file
+//     (pgx skips one it cannot read, and /dev/null holds nothing); the default is ~/.pgpass.
 //   - servicefile is read only when a service is named; the default is ~/.pg_service.conf.
 //
 // A service file that cannot be read fails, as pgx fails; the error names the file, never the DSN.
@@ -52,7 +52,9 @@ func SecretFiles(dsn string, lookup func(string) (string, bool), home func() (st
 		}
 	}
 	if s["password"].value == "" && s["passfile"].value != "" {
-		if _, err := os.Stat(s["passfile"].value); err == nil {
+		// pgx skips a passfile it cannot read; a device such as /dev/null, which turns the default
+		// off, holds no secret.
+		if fi, err := os.Stat(s["passfile"].value); err == nil && fi.Mode().IsRegular() {
 			if err := add("passfile"); err != nil {
 				return nil, err
 			}
