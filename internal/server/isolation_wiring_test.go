@@ -231,10 +231,7 @@ func TestAnExtraPathHoldingASecretNoSettingNamesIsRefusedByCheckAndDoctorAsAtSta
 			return []string{"BYWARD_STATIC_CLIENTS_FILE=" + clients}
 		}},
 		{"the OTLP client key", "the OTLP client key, OTEL_EXPORTER_OTLP_CLIENT_KEY", func(t *testing.T, dir string) []string {
-			key := filepath.Join(dir, "pasted-S3CRET")
-			if err := os.WriteFile(key, []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			key := fileIn(t, dir, "pasted-S3CRET")
 			t.Setenv("OTEL_TRACES_EXPORTER", "otlp")
 			t.Setenv("OTEL_EXPORTER_OTLP_CLIENT_KEY", key)
 			return nil

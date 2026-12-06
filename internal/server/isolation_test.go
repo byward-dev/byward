@@ -164,16 +164,19 @@ func TestAnExtraPathMustExistAndIsAllowedWithItsAccess(t *testing.T) {
 	}
 }
 
+// fileIn writes x, readable by its owner only, to the file name in dir and returns its path.
+func fileIn(t *testing.T, dir, name string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // An extra path that holds one of byward's own paths, or sits inside one, is refused in every mode
 // (decision 5): one row per kind of own path.
 func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
-	file := func(t *testing.T, dir, name string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
 	// own puts the row's own path in a new directory and returns the extra path to list.
 	cases := []struct {
 		name, what string
@@ -199,12 +202,12 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		}},
 		{"the TLS key", "the TLS key, BYWARD_TLS_KEY_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
-			c.TLSKeyFile = file(t, d, "tls.key")
+			c.TLSKeyFile = fileIn(t, d, "tls.key")
 			return d
 		}},
 		{"the federated token", "the federated token, BYWARD_ENTRA_FEDERATED_TOKEN_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
-			c.EntraFederatedTokenFile = file(t, d, "token")
+			c.EntraFederatedTokenFile = fileIn(t, d, "token")
 			return d
 		}},
 		{"a store not created yet, resolved through its parent", "the store, BYWARD_STORE_DIR", func(t *testing.T, c *config.Config, _ *isolationHost) string {
@@ -224,7 +227,7 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		// The files no setting names are named a pasted secret: the refusal must not show it.
 		{"a static client's secret file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
-			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+file(t, d, "pasted-S3CRET")+`"}]}`, 0o600)
+			c.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+fileIn(t, d, "pasted-S3CRET")+`"}]}`, 0o600)
 			return d
 		}},
 		{"a static client's secret file named relative to the clients file", "static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
@@ -233,12 +236,12 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 			if err := os.Mkdir(sub, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			file(t, sub, "pasted-S3CRET")
+			fileIn(t, sub, "pasted-S3CRET")
 			return sub
 		}},
 		{"the OTLP client key", "the OTLP client key, OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", func(t *testing.T, _ *config.Config, h *isolationHost) string {
 			d := t.TempDir()
-			key := file(t, d, "pasted-S3CRET")
+			key := fileIn(t, d, "pasted-S3CRET")
 			host := h.lookup
 			h.lookup = func(k string) (string, bool) {
 				if v, ok := map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY": key}[k]; ok {
@@ -250,7 +253,7 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 		}},
 		{"a secret file", "a secret file, BYWARD_ENTRA_CLIENT_SECRET_FILE", func(t *testing.T, c *config.Config, _ *isolationHost) string {
 			d := t.TempDir()
-			secret := file(t, d, "secret")
+			secret := fileIn(t, d, "secret")
 			env, _ := stdioEnv(t, stdioAuthEnv(t))
 			for i, kv := range env {
 				if strings.HasPrefix(kv, "BYWARD_ENTRA_CLIENT_SECRET_FILE=") {
@@ -410,10 +413,7 @@ func TestACommandBesideAStaticClientsSecretIsRefusedWithoutShowingTheSecretsPath
 	for _, mode := range []string{"auto", "on"} {
 		t.Run(mode, func(t *testing.T) {
 			cmd := executable(t, "server")
-			secret := filepath.Join(filepath.Dir(cmd), "pasted-S3CRET")
-			if err := os.WriteFile(secret, []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			secret := fileIn(t, filepath.Dir(cmd), "pasted-S3CRET")
 			cfg := isolationCfg(t, mode)
 			cfg.UpstreamCommand = []string{cmd}
 			cfg.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`"}]}`, 0o600)

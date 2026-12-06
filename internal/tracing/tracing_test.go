@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/testutil/otelenv"
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -49,11 +50,9 @@ func restoreGlobals(t *testing.T) {
 }
 
 func clearOTELEnv(t *testing.T) {
-	for _, kv := range os.Environ() {
-		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "OTEL_") {
-			t.Setenv(k, "")
-			_ = os.Unsetenv(k)
-		}
+	for _, k := range otelenv.Variables() {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
 	}
 }
 
