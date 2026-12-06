@@ -404,6 +404,28 @@ func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 	}
 }
 
+// A command whose directory holds a static client's secret file is refused naming the file by what
+// it is, never its path, which a secret pasted where the path belongs would be (#846).
+func TestACommandBesideAStaticClientsSecretIsRefusedWithoutShowingTheSecretsPath(t *testing.T) {
+	for _, mode := range []string{"auto", "on"} {
+		t.Run(mode, func(t *testing.T) {
+			cmd := executable(t, "server")
+			secret := filepath.Join(filepath.Dir(cmd), "pasted-S3CRET")
+			if err := os.WriteFile(secret, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := isolationCfg(t, mode)
+			cfg.UpstreamCommand = []string{cmd}
+			cfg.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`"}]}`, 0o600)
+			_, _, err := planIsolation(cfg, testHost(t, 9))
+			const want = "overlaps static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE, so isolation cannot allow it"
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "S3CRET") {
+				t.Fatalf("%v, want a refusal containing %q and not the secret file's path", err, want)
+			}
+		})
+	}
+}
+
 // One of byward's own paths under a default path: on refuses; auto isolates, with a doctor failure
 // on every start (decision 5).
 func TestAnOwnPathUnderADefaultPathFailsDoctorUnderAutoAndRefusesUnderOn(t *testing.T) {
