@@ -103,7 +103,10 @@ Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) ยง1โ
       - static client secrets must be at least 32 bytes;
       - with `OTEL_TRACES_EXPORTER=otlp`, the trace exporter's client key
         (`OTEL_EXPORTER_OTLP_CLIENT_KEY` or `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`), if the
-        collector requires a client certificate.
+        collector requires a client certificate;
+      - with the PostgreSQL store, the driver's client key, password file and service file,
+        wherever the connection string, a `PG*` variable or the defaults under `HOME` name them
+        ([PostgreSQL how-to](postgres.md#2-give-the-proxy-the-connection-string)).
 
       An inline secret refuses to start unless `--dev` is set. So does a secret file with any
       permission for its group or others (make it mode `0600` or `0400`, owned by the proxy's

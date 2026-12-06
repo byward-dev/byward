@@ -27,6 +27,12 @@ What changed in each byward release, for the operators who run it. The format fo
   This covers every URL setting and a static client's redirect URI, which stop startup, and a stored
   DCR registration, which no longer loads so its client registers again. A zero-width space was
   already refused; now U+034F, U+FE0F, U+3164 and the other default-ignorable characters are too.
+- **With the PostgreSQL store, the driver's secret files must be private** ([#851](https://github.com/byward-dev/byward/issues/851)).
+  The client key (`sslkey`), the password file (`passfile`, `~/.pgpass` by default) and the service
+  file are checked wherever the connection string, a `PG*` variable or the defaults under `HOME`
+  name them. One that its group or others can read stops startup, `check --offline` and `doctor`,
+  unless `--dev` is set or it is on a read-only mount. See
+  [upgrading to v0.7](docs/how-to/upgrade.md#v07-stdio-isolation-by-default).
 
 ### Added
 

@@ -50,12 +50,20 @@ BYWARD_STORE_POSTGRES_DSN_FILE=/run/secrets/byward-postgres
   `--dev` accepts less, and logs it as a relaxation.
 - **The `PG*` environment variables, a service file and `~/.pgpass` are read too.** The TLS rule is
   checked on the result, so none of them can weaken it.
+- **The files that hold a secret must be private.** These are the client key (`sslkey`), the
+  password file (`passfile`, `~/.pgpass` by default, read only when no password is given) and the
+  service file (`servicefile`, `~/.pg_service.conf` by default, read only when a service is named).
+  Each counts wherever it is named: in the string, by a `PG*` variable, by the service's section,
+  or by default under the proxy's `HOME`. One that its group or others can read refuses to start,
+  unless `--dev` is set or it is on a read-only mount; the message names the file and where it was
+  named. Client and root certificates (`sslcert`, `sslrootcert`) are public and not checked.
 - **Pool settings go in the string:** `pool_max_conns` (default: 4, or the number of CPUs if that
   is larger), `pool_max_conn_lifetime` and so on.
 - **The string is never logged.** The startup log names the host, port, database and TLS mode, and
   an error about the string never repeats it.
 
-`byward check --offline` parses the string and applies the TLS rule without connecting.
+`byward check --offline` parses the string and applies the TLS rule without connecting, and it and
+`byward doctor` refuse the same secret files as startup.
 
 ## 3. Start the replicas
 

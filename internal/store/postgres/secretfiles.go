@@ -143,3 +143,9 @@ func merge(sets ...map[string]setting) map[string]setting {
 	}
 	return s
 }
+
+// FileVariables are the PG* variables that name a file pgx reads (parseEnvSettings): the secret
+// ones SecretFiles resolves, and the client and root certificates, which are public.
+func FileVariables() []string {
+	return []string{"PGPASSFILE", "PGSSLKEY", "PGSSLCERT", "PGSSLROOTCERT", "PGSERVICEFILE"}
+}
