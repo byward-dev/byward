@@ -15,6 +15,8 @@ import (
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/fspath"
 	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/tracing"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
@@ -23,7 +25,7 @@ type isolationHost struct {
 	abi     func() (int, error)          // isolation.ABI
 	resolve func(string) (string, error) // filepath.EvalSymlinks
 	tempDir string                       // the parent of every session directory
-	lookup  func(string) (string, bool)  // byward's environment, for the command's PATH
+	lookup  func(string) (string, bool)  // byward's environment, for the command's PATH and the OTLP client key
 	goos    string
 }
 
@@ -89,8 +91,21 @@ func landlockCause(goos string, err error) string {
 	return "the Landlock system call was refused (" + err.Error() + "), for example by a seccomp profile older than Docker 23.0's"
 }
 
-// ownPath is one of byward's own paths, resolved, and what it is.
-type ownPath struct{ what, path string }
+// ownPath is one of byward's own paths, resolved, and what it is. hidden marks a path no setting's
+// shape vouches for, a static client's secret file or the OTLP client key, which a secret pasted where
+// its path belongs would be: messages name it by what it is only (security invariant 2, #461).
+type ownPath struct {
+	what, path string
+	hidden     bool
+}
+
+// named is the own path as messages show it.
+func (o ownPath) named() string {
+	if o.hidden {
+		return o.what
+	}
+	return o.path + " (" + o.what + ")"
+}
 
 // planIsolation decides isolation for cfg's stdio upstream on host h (ADR-0003 as amended for #182):
 // the Isolation to give the manager (nil for none), the findings to report, or the error that
@@ -112,7 +127,10 @@ func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []iso
 			message: "stdio upstream processes run without isolation, because Landlock is unavailable: " + cause,
 			fix:     "run byward on a Linux kernel with Landlock (5.13 or later, with landlock in its LSM list), or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)"}}, nil
 	}
-	own := ownPaths(cfg, h)
+	own, err := ownPaths(cfg, h)
+	if err != nil {
+		return nil, nil, err
+	}
 	iso := &stdio.Isolation{}
 	var findings []isolationFinding
 	for _, p := range cfg.StdioIsolationPaths {
@@ -121,7 +139,7 @@ func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []iso
 			return nil, nil, fmt.Errorf("%s: %s cannot be allowed: %w", pathsName, p.Path, unwrapPath(err))
 		}
 		if o, ok := overlapping(r, own); ok {
-			return nil, nil, fmt.Errorf("%s: %s overlaps %s (%s), which an upstream process must not reach: remove it", pathsName, p.Path, o.path, o.what)
+			return nil, nil, fmt.Errorf("%s: %s overlaps %s, which an upstream process must not reach: remove it", pathsName, p.Path, o.named())
 		}
 		access := isolation.ReadExecUnix
 		if p.Write {
@@ -143,7 +161,7 @@ func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []iso
 				continue
 			}
 			if cfg.StdioIsolation == "on" {
-				return nil, nil, fmt.Errorf("%s is on, but %s (%s) is under %s, which every isolated upstream process can read: move it out of %s", modeName, o.path, o.what, d.Path, d.Path)
+				return nil, nil, fmt.Errorf("%s is on, but %s is under %s, which every isolated upstream process can read: move it out of %s", modeName, o.named(), d.Path, d.Path)
 			}
 			findings = append(findings, underDefault(o, d.Path, modeName))
 		}
@@ -162,7 +180,7 @@ func planIsolation(cfg *config.Config, h isolationHost) (*stdio.Isolation, []iso
 // path, so every upstream process can read it.
 func underDefault(o ownPath, def, modeName string) isolationFinding {
 	f := isolationFinding{status: doctor.Fail, setting: modeName,
-		message: "every isolated upstream process can read " + o.path + " (" + o.what + "), because it is under " + def + ", which isolation allows",
+		message: "every isolated upstream process can read " + o.named() + ", because it is under " + def + ", which isolation allows",
 		fix:     "move it out of " + def + "; with it moved, set on to refuse a start that would leave one reachable"}
 	if o.what == tempDirWhat {
 		f.message += "; it holds every session directory, so each upstream process can read the others' files"
@@ -204,7 +222,7 @@ func commandDirs(cfg *config.Config, h isolationHost, own []ownPath, rules []iso
 		case overlaps && cp.Hidden: // o.path could show part of the hidden directory
 			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s, so isolation cannot allow it: move the command out", shown, o.what)
 		case overlaps:
-			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s (%s), so isolation cannot allow it: move the command out", shown, o.path, o.what)
+			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s, so isolation cannot allow it: move the command out", shown, o.named())
 		case cfg.StdioIsolation == "on":
 			return nil, nil, fmt.Errorf("%s is on, but the command runs from %s, which no isolation rule allows: add it to %s", modeName, shown, pathsName)
 		}
@@ -246,31 +264,43 @@ func resolvedDefaults(h isolationHost) []isolation.Rule {
 const tempDirWhat = "byward's temporary directory, TMPDIR"
 
 // ownPaths are byward's own paths that no upstream process may reach (decision 5), resolved.
-func ownPaths(cfg *config.Config, h isolationHost) []ownPath {
+func ownPaths(cfg *config.Config, h isolationHost) ([]ownPath, error) {
 	named := []ownPath{
-		{"the sealing keys, " + cfg.Values.NameAsGiven("keys-dir"), cfg.KeysDir},
-		{"the identity assertion keys, " + cfg.Values.NameAsGiven("assertion-keys-dir"), cfg.AssertionKeysDir},
-		{"the TLS key, " + cfg.Values.NameAsGiven("tls-key-file"), cfg.TLSKeyFile},
-		{"the federated token, " + cfg.Values.NameAsGiven("entra-federated-token-file"), cfg.EntraFederatedTokenFile},
-		{"the store, " + cfg.Values.NameAsGiven("store-dir"), cfg.StoreDir},
-		{"the store's counter, " + cfg.Values.NameAsGiven("store-counter-file"), cfg.StoreCounterFile},
-		{"the static clients, " + cfg.Values.NameAsGiven("static-clients-file"), cfg.StaticClientsFile},
-		{tempDirWhat, h.tempDir},
+		{what: "the sealing keys, " + cfg.Values.NameAsGiven("keys-dir"), path: cfg.KeysDir},
+		{what: "the identity assertion keys, " + cfg.Values.NameAsGiven("assertion-keys-dir"), path: cfg.AssertionKeysDir},
+		{what: "the TLS key, " + cfg.Values.NameAsGiven("tls-key-file"), path: cfg.TLSKeyFile},
+		{what: "the federated token, " + cfg.Values.NameAsGiven("entra-federated-token-file"), path: cfg.EntraFederatedTokenFile},
+		{what: "the store, " + cfg.Values.NameAsGiven("store-dir"), path: cfg.StoreDir},
+		{what: "the store's counter, " + cfg.Values.NameAsGiven("store-counter-file"), path: cfg.StoreCounterFile},
+		{what: "the static clients, " + cfg.Values.NameAsGiven("static-clients-file"), path: cfg.StaticClientsFile},
+		{what: tempDirWhat, path: h.tempDir},
 	}
 	var secrets []config.SecretFile
 	if cfg.Values != nil { // nil only in a Config built by hand
 		secrets = cfg.Values.SecretFiles()
 	}
 	for _, f := range secrets {
-		named = append(named, ownPath{"a secret file, " + f.From, f.Path})
+		named = append(named, ownPath{what: "a secret file, " + f.From, path: f.Path})
+	}
+	for _, k := range tracing.ClientKeyFiles(h.lookup) {
+		named = append(named, ownPath{what: "the OTLP client key, " + k.Variable, path: k.Path, hidden: true})
+	}
+	if !cfg.NoAuth && cfg.StaticClientsFile != "" { // without authentication byward reads no static clients
+		files, err := registration.StaticSecretFiles(cfg.StaticClientsFile, os.ReadFile, staticClientsOptions(cfg)...)
+		if err != nil { // the start fails on it anyway: no client's secret is left out unnoticed
+			return nil, staticClientsError(cfg, err)
+		}
+		for _, f := range files {
+			named = append(named, ownPath{what: "static client " + f.Client + "'s client_secret_file, " + cfg.Values.NameAsGiven("static-clients-file"), path: f.Path, hidden: true})
+		}
 	}
 	var out []ownPath
 	for _, o := range named {
 		if o.path != "" {
-			out = append(out, ownPath{o.what, resolveMissing(h, o.path)})
+			out = append(out, ownPath{o.what, resolveMissing(h, o.path), o.hidden})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // resolveMissing is p made absolute with its symbolic links resolved; a path that does not exist yet (a store not created)

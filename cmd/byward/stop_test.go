@@ -195,7 +195,6 @@ func TestAStopDuringStartupExits0(t *testing.T) {
 func TestAfterAStopAHangingTracingFlushTakesOnlyTheBudgetsReserve(t *testing.T) {
 	// The tracing setup of TestATracingErrorReachesTheLogAtWarnLevel (main_test.go), to a collector
 	// that never answers.
-	blankOTELEnv(t)
 	for _, kv := range os.Environ() { // the exporter reads the process environment: a developer's proxy too
 		if k, _, _ := strings.Cut(kv, "="); strings.HasSuffix(strings.ToUpper(k), "_PROXY") {
 			t.Setenv(k, "")

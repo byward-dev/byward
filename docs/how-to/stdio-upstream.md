@@ -244,7 +244,9 @@ naming it; list the directory in `BYWARD_STDIO_ISOLATION_PATHS` to accept it and
 Under `on`, startup refuses. Files the server reads only once it runs are not checked.
 
 **byward's own files.** byward refuses an extra path, or a command directory, that holds or sits
-inside its keys, store, secret files or temporary directory. Keep those out of `/etc`, `/opt` and
+inside its keys, store, secret files or temporary directory. The secret files include each static
+client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace exporter's client key
+(`OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`). Keep those out of `/etc`, `/opt` and
 `/usr` too: a file there is readable by every process. Under `auto` byward then isolates anyway and
 names the file at every start and in `doctor`; under `on` it refuses to start. Mount secrets under a
 path such as `/run/secrets/byward/` ([Deploy](deploy.md)).

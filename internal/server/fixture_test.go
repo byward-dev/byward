@@ -32,6 +32,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/clientdocs"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/otelenv"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 	"github.com/byward-dev/byward/internal/testutil/rerun"
 	"github.com/byward-dev/byward/internal/testutil/sealingkey"
@@ -302,6 +303,11 @@ func TestMain(m *testing.M) {
 	// for every request; rerun's children set their own (rerun.ProxyEnv).
 	if !rerun.Child() {
 		for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+			_ = os.Unsetenv(k)
+		}
+		// A developer's OTEL_* settings too: startup checks the trace exporter's client key (#846), and
+		// a test that needs one sets its own.
+		for _, k := range otelenv.Variables() {
 			_ = os.Unsetenv(k)
 		}
 	}

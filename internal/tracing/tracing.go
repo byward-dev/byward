@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/contrib/exporters/autoexport"
@@ -95,6 +96,38 @@ func NewExporter(ctx context.Context, getenv func(string) string, log *slog.Logg
 		return nil, err // not autoexport's typed nil, whose Shutdown would panic
 	}
 	return exp, nil
+}
+
+// FileVariables are the variables the OTLP trace exporters read a file from when tracing is on:
+// otlptracehttp's and otlptracegrpc's internal/otlpconfig/envconfig.go, v1.47.0. autoexport reads them
+// from the process environment. A test requires byward to decide for each whether it is a secret.
+func FileVariables() []string {
+	return []string{
+		"OTEL_EXPORTER_OTLP_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE",
+		"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE",
+		"OTEL_EXPORTER_OTLP_CLIENT_KEY", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY",
+	}
+}
+
+// KeyFile is a client private key file the trace exporter reads, and the variable that names it.
+type KeyFile struct{ Variable, Path string }
+
+// ClientKeyFiles are the client private key files the trace exporter reads, as lookup gives the
+// environment: none unless OTEL_TRACES_EXPORTER is otlp, the only exporter autoexport (v0.72.0) builds
+// that reads one; "none" and "console" read none. A path is trimmed and a blank one is unset, as the
+// exporter reads it (otlpconfig's envconfig.go, v1.47.0). Stdio isolation keeps them from upstream
+// processes, and startup refuses one others can read (ADR-0018 §11).
+func ClientKeyFiles(lookup func(string) (string, bool)) []KeyFile {
+	if v, _ := lookup("OTEL_TRACES_EXPORTER"); v != "otlp" {
+		return nil
+	}
+	var out []KeyFile
+	for _, name := range []string{"OTEL_EXPORTER_OTLP_CLIENT_KEY", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY"} {
+		if p, _ := lookup(name); strings.TrimSpace(p) != "" {
+			out = append(out, KeyFile{Variable: name, Path: strings.TrimSpace(p)})
+		}
+	}
+	return out
 }
 
 // errorHandler logs OpenTelemetry's errors in place of its default, which prints them to stderr as

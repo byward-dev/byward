@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, and 2026-12-04 (#182)
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182) and 2026-12-05 (#846)
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -173,9 +173,18 @@ in the issue's Evidence section.
      - the sealing keys and assertion keys directories;
      - every secret file (`_FILE` settings) and the TLS key;
      - the store directory, its counter file and the static clients file;
+     - each static client's `client_secret_file`, read from the static clients file, which then
+       must be readable, as at startup;
+     - the trace exporter's client key, `OTEL_EXPORTER_OTLP_CLIENT_KEY` or
+       `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`, when `OTEL_TRACES_EXPORTER` is `otlp`, the one
+       exporter that reads it;
      - the temporary directory that holds every `{session_dir}`.
 
-     Public CA certificates are not secret and are not checked.
+     Public CA certificates are not secret and are not checked. Neither are client certificates
+     (`OTEL_EXPORTER_OTLP_[TRACES_]CLIENT_CERTIFICATE`), which the server they authenticate to is
+     sent. 2026-12-05 (#846): the static clients' secret files and the trace exporter's client
+     key were added, since no path setting names them. byward's messages name these two by what
+     they are, never by their path, which a secret pasted where the path belongs would be.
    - **An extra path that overlaps one of them is refused in every mode**, naming the setting and
      the entry (Q4). The operator chose that path, and dropping it fixes the overlap.
    - **A default path that contains one of them** depends on the mode. Examples: a secret under
