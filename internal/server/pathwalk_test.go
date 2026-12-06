@@ -1,12 +1,19 @@
 package server
 
 import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/store/postgres"
+	"github.com/byward-dev/byward/internal/testutil/pgtest"
 	"github.com/byward-dev/byward/internal/tracing"
 )
 
@@ -191,5 +198,183 @@ func TestAnOTLPKeyIsIgnoredUnlessTheExporterIsOTLP(t *testing.T) {
 				t.Errorf("own paths %v include the key of an exporter that reads none", own)
 			}
 		})
+	}
+}
+
+// pgxExempt are the PostgreSQL driver's file variables that hold no secret.
+var pgxExempt = map[string]string{
+	"PGSSLCERT":     "the client's certificate, public: the server is sent it",
+	"PGSSLROOTCERT": "a CA certificate, public",
+}
+
+// pgxFile loads a config with the PostgreSQL store, whose DSN names no file, and the driver's file
+// variable name set to a new file others can read, beside what the driver needs to read it, with
+// extra settings; and returns the config and the refusal the file should get. The home is empty
+// and no other PG* variable is set (pgtest.ClearEnvKeepDefaults).
+func pgxFile(t *testing.T, name string, extra ...string) (*config.Config, string) {
+	t.Helper()
+	pgtest.ClearEnvKeepDefaults(t)
+	rows := map[string]struct {
+		content, what, setting string
+		env                    []string
+	}{
+		"PGPASSFILE":    {"*:*:*:*:s3cret\n", "the PostgreSQL password file", "passfile", nil},
+		"PGSSLKEY":      {"x", "the PostgreSQL client key", "sslkey", []string{"PGSSLCERT=/nonexistent/client.crt"}},
+		"PGSERVICEFILE": {"[svc]\n", "the PostgreSQL service file", "servicefile", []string{"PGSERVICE=svc"}},
+	}
+	row, ok := rows[name]
+	if !ok {
+		t.Fatalf("no row says how the driver reads %s: add one", name)
+	}
+	p := fileOf(t, row.content, 0o644)
+	for _, kv := range append(row.env, name+"="+p) {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	return pgxConfig(t, "host=db.example sslmode=verify-full", extra...), fmt.Sprintf("%s %s (%s, from %s): secret file has mode 0644, so other users", row.what, p, row.setting, name)
+}
+
+// pgxConfig loads a config with the PostgreSQL store on dsn, from a private DSN file, with extra
+// settings.
+func pgxConfig(t *testing.T, dsn string, extra ...string) *config.Config {
+	t.Helper()
+	cfg, _, err := config.Load(nil, append(append(servedEnv(t, "BYWARD_STORE_DIR"), "BYWARD_STORE_POSTGRES_DSN_FILE="+fileOf(t, dsn, 0o600)), extra...), os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+// Every file the PostgreSQL driver reads from a PG* variable that holds a secret is refused at
+// start when others can read it, named with its path and variable, and --dev relaxes it; or it is
+// exempt with its reason (ADR-0018 §11, #851). The driver's files from the DSN, a service and the
+// defaults under HOME are resolved the same way (postgres.SecretFiles), against pgx itself.
+//
+// None is one of byward's own paths: stdio isolation runs only beside a stdio upstream, and the
+// PostgreSQL store is refused there (TestThePostgreSQLStoreNeverRunsBesideStdioIsolation).
+//
+// Other files a dependency reads from the environment are out of this class: Go 1.27.4 reads no
+// SSLKEYLOGFILE; SSL_CERT_FILE and SSL_CERT_DIR (crypto/x509) name root certificates, which are
+// public; and byward links neither gRPC's xDS nor Google's credentials, which read the files
+// GRPC_XDS_BOOTSTRAP and GOOGLE_APPLICATION_CREDENTIALS name.
+func TestEveryPostgreSQLFileVariableIsCheckedAsASecretFileUnlessExempt(t *testing.T) {
+	walkVariables(t, postgres.FileVariables(), pgxExempt, func(t *testing.T, name string) {
+		cfg, want := pgxFile(t, name)
+		if errs := looseSecretFiles(cfg); len(errs) != 1 || !strings.HasPrefix(errs[0].Error(), want) {
+			t.Fatalf("a %s others can read gives %v, want only %q: check it in looseSecretFiles, or exempt it here with the reason", name, errs, want)
+		}
+		if cfg, _ := pgxFile(t, name, "BYWARD_DEV=true"); len(looseSecretFiles(cfg)) != 0 {
+			t.Errorf("with --dev, a %s others can read gives %v, want it relaxed", name, looseSecretFiles(cfg))
+		}
+	})
+}
+
+// A loose secret file of the PostgreSQL driver is refused with where its setting came from: the
+// DSN, by the setting that gave it and never with the DSN's contents; a service's section; or the
+// default under HOME (#851). The variables are walked above.
+func TestALoosePostgreSQLSecretFileIsRefusedWithWhereItsSettingCameFrom(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// setup writes the files and returns the DSN and the loose file.
+		setup func(t *testing.T, home string) (dsn, loose string)
+		want  string // with <loose> for the loose file
+	}{
+		{
+			name: "the DSN",
+			setup: func(t *testing.T, _ string) (string, string) {
+				key := fileOf(t, "x", 0o644)
+				return "host=db.example sslmode=verify-full password=s3cretpw sslcert=/nonexistent/client.crt sslkey=" + key, key
+			},
+			want: "the PostgreSQL client key <loose> (sslkey, from the DSN, BYWARD_STORE_POSTGRES_DSN_FILE): secret file has mode 0644, so other users",
+		},
+		{
+			name: "the DSN, a loose file after a private one",
+			setup: func(t *testing.T, _ string) (string, string) {
+				pass := fileOf(t, "*:*:*:*:s3cret\n", 0o644)
+				return "host=db.example sslmode=verify-full sslcert=/nonexistent/client.crt sslkey=" + fileOf(t, "x", 0o600) + " passfile=" + pass, pass
+			},
+			want: "the PostgreSQL password file <loose> (passfile, from the DSN, BYWARD_STORE_POSTGRES_DSN_FILE): secret file has mode 0644, so other users",
+		},
+		{
+			name: "a service",
+			setup: func(t *testing.T, _ string) (string, string) {
+				key := fileOf(t, "x", 0o644)
+				t.Setenv("PGSERVICEFILE", fileOf(t, "[svc]\nsslcert=/nonexistent/client.crt\nsslkey="+key+"\n", 0o600))
+				return "service=svc", key
+			},
+			want: "the PostgreSQL client key <loose> (sslkey, from service svc): secret file has mode 0644, so other users",
+		},
+		{
+			name: "the default",
+			setup: func(t *testing.T, home string) (string, string) {
+				dir := filepath.Join(home, ".postgresql")
+				if err := os.Mkdir(dir, 0o700); err != nil { //nolint:gosec // G703: the test's own HOME (pgtest.ClearEnvKeepDefaults)
+					t.Fatal(err)
+				}
+				fileAt(t, filepath.Join(dir, "postgresql.crt"), "x", 0o644)
+				return "host=db.example sslmode=verify-full", fileAt(t, filepath.Join(dir, "postgresql.key"), "x", 0o644)
+			},
+			want: "the PostgreSQL client key <loose> (sslkey, the default under HOME): secret file has mode 0644, so other users",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pgtest.ClearEnvKeepDefaults(t)
+			dsn, loose := tc.setup(t, os.Getenv("HOME"))
+			errs := looseSecretFiles(pgxConfig(t, dsn))
+			want := strings.ReplaceAll(tc.want, "<loose>", loose)
+			if len(errs) != 1 || !strings.HasPrefix(errs[0].Error(), want) {
+				t.Fatalf("looseSecretFiles = %v, want only %q", errs, want)
+			}
+			if strings.Contains(errs[0].Error(), "s3cretpw") {
+				t.Errorf("the refusal %q quotes the DSN", errs[0])
+			}
+		})
+	}
+}
+
+// The PostgreSQL store never runs beside stdio isolation: it is refused beside a stdio upstream
+// (ADR-0007 §4), so the driver's secret files need not be own paths. If this ever passes a start,
+// add them to ownPaths (#851).
+func TestThePostgreSQLStoreNeverRunsBesideStdioIsolation(t *testing.T) {
+	env, _ := stdioEnv(t, stdioAuthEnv(t))
+	dsn := fileOf(t, "host=db.example sslmode=verify-full", 0o600)
+	_, _, err := config.Load(nil, append(env, "BYWARD_STORE_POSTGRES_DSN_FILE="+dsn), os.ReadFile)
+	if err == nil || !strings.Contains(err.Error(), "BYWARD_STORE_POSTGRES_DSN_FILE: the PostgreSQL store is for several replicas") {
+		t.Fatalf("the PostgreSQL store beside a stdio upstream: %v, want it refused", err)
+	}
+}
+
+// A PostgreSQL password file others can read, at the default under HOME, is refused by check
+// --offline and doctor as at startup, named with its path (#851).
+func TestALoosePostgreSQLPasswordFileIsRefusedByCheckAndDoctorAsAtStartup(t *testing.T) {
+	pgtest.ClearEnvKeepDefaults(t)
+	cfg := pgxConfig(t, "host=db.example sslmode=verify-full")
+	pgpass := fileAt(t, filepath.Join(os.Getenv("HOME"), ".pgpass"), "*:*:*:*:s3cret\n", 0o644)
+	_, checkErr := checkOffline(cfg)
+	_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
+	s, startErr := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
+	if s != nil && s.closeStore != nil {
+		t.Cleanup(func() { _ = s.closeStore() })
+	}
+	want := "the PostgreSQL password file " + pgpass + " (passfile, the default under HOME): secret file has mode 0644"
+	for surface, err := range map[string]error{"check --offline": checkErr, "doctor": doctorErr, "startup": startErr} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", surface, err, want)
+		}
+	}
+}
+
+// Without the PostgreSQL store byward never runs the driver, so its files are not checked: a loose
+// ~/.pgpass or PG* file does not stop a SQLite store's start (#851).
+func TestThePostgreSQLDriversFilesAreNotCheckedWithoutItsStore(t *testing.T) {
+	pgtest.ClearEnvKeepDefaults(t)
+	fileAt(t, filepath.Join(os.Getenv("HOME"), ".pgpass"), "*:*:*:*:s3cret\n", 0o644)
+	t.Setenv("PGSSLCERT", "/nonexistent/client.crt")
+	t.Setenv("PGSSLKEY", fileOf(t, "x", 0o644))
+	if errs := looseSecretFiles(pgxConfig(t, "host=db.example sslmode=verify-full")); len(errs) != 2 {
+		t.Fatalf("with the PostgreSQL store, the setup gives %v, want both files refused", errs)
+	}
+	if errs := looseSecretFiles(loadConfig(t, "https://mcp.example.com/mcp")); len(errs) != 0 {
+		t.Fatalf("looseSecretFiles with the SQLite store = %v, want none", errs)
 	}
 }

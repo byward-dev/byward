@@ -38,11 +38,16 @@ func oidcServed() []string {
 // fileOf writes content into a new file with mode, set whatever the umask.
 func fileOf(t testing.TB, content string, mode os.FileMode) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "f")
-	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+	return fileAt(t, filepath.Join(t.TempDir(), "f"), content, mode)
+}
+
+// fileAt writes content into the file p with mode, set whatever the umask, and returns p.
+func fileAt(t testing.TB, p, content string, mode os.FileMode) string {
+	t.Helper()
+	if err := os.WriteFile(p, []byte(content), mode); err != nil { //nolint:gosec // G703: a test's own path
 		t.Fatal(err)
 	}
-	if err := os.Chmod(p, mode); err != nil {
+	if err := os.Chmod(p, mode); err != nil { //nolint:gosec // G703, G302: a test's own path, the mode under test
 		t.Fatal(err)
 	}
 	return p

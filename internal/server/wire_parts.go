@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/secretfile"
+	"github.com/byward-dev/byward/internal/store/postgres"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/byward-dev/byward/internal/tracing"
 )
@@ -233,9 +234,10 @@ func secretCheck(cfg *config.Config) func(string) error {
 	return secretfile.Check
 }
 
-// looseSecretFiles is one error per secret file that secretCheck refuses (the TLS key's and the trace
-// exporter's client key included), named by its setting or variable, and for the federated token file
-// (read at each request, not at start) one if it is missing.
+// looseSecretFiles is one error per secret file that secretCheck refuses (the TLS key's, the trace
+// exporter's client key and the PostgreSQL driver's files included), named by its setting or
+// variable, and for the federated token file (read at each request, not at start) one if it is
+// missing.
 func looseSecretFiles(cfg *config.Config) []error {
 	check := secretCheck(cfg)
 	var loose []error
@@ -256,6 +258,18 @@ func looseSecretFiles(cfg *config.Config) []error {
 			loose = append(loose, fmt.Errorf("%s: %w", k.Variable, logging.FileError(err)))
 		}
 	}
+	// The secret files the PostgreSQL driver reads, named by the DSN, a PG* variable, a service's
+	// section or the default under HOME (#851). Their paths are shown: they are where the operator
+	// keeps them, never a value pasted where a path belongs. A service file the driver cannot read
+	// is left to the store's own DSN check, which fails on it as pgx does.
+	if cfg.StorePostgresDSN != "" {
+		files, _ := postgres.SecretFiles(cfg.StorePostgresDSN, os.LookupEnv, os.UserHomeDir)
+		for _, f := range files {
+			if err := check(f.Path); err != nil {
+				loose = append(loose, fmt.Errorf("%s: %w", storeSecretName(cfg, f), logging.FileError(err)))
+			}
+		}
+	}
 	// A federated token is a credential too, though it is read at each request, not at start.
 	if f := cfg.EntraFederatedTokenFile; f != "" {
 		// It must exist even in --dev, as every other secret file must to be read at start.
@@ -266,4 +280,27 @@ func looseSecretFiles(cfg *config.Config) []error {
 		}
 	}
 	return loose
+}
+
+// storeSecretName names a secret file of the PostgreSQL driver by what it is, its path and where
+// its setting came from, such as "the PostgreSQL password file /home/b/.pgpass (passfile, the
+// default under HOME)".
+func storeSecretName(cfg *config.Config, f postgres.SecretFile) string {
+	what := "the PostgreSQL " + f.Setting
+	switch f.Setting {
+	case "sslkey":
+		what = "the PostgreSQL client key"
+	case "passfile":
+		what = "the PostgreSQL password file"
+	case "servicefile":
+		what = "the PostgreSQL service file"
+	}
+	from := "from " + f.Source
+	switch f.Source {
+	case "the DSN":
+		from = "from the DSN, " + cfg.Values.NameAsGiven("store-postgres-dsn")
+	case "the default":
+		from = "the default under HOME"
+	}
+	return fmt.Sprintf("%s %s (%s, %s)", what, f.Path, f.Setting, from)
 }
