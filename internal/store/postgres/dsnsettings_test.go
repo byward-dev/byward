@@ -98,6 +98,10 @@ func TestSecretFilesNamesTheFilesPgxReads(t *testing.T) {
 		{"URL, an @ in the query before any /", "postgres://db.example?sslmode=require&sslkey=a@b.example?sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"URL, IPv6 host", "postgres://[2001:db8::1]:5432/d?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"URL, no path", "postgres://db.example?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"URL, uppercase escapes", "postgres://db.example/d?sslmode=require&sslcert=$DIR/cert&sslkey=$DIR/k%2Fe%4A%6a", nil, nil, "sslkey", "the DSN", "$DIR/k/eJj"},
+		{"keyword/value, tab separators", "host=db.example\tsslmode=require\tsslcert=$DIR/cert\tsslkey\t=\t$DIR/key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"keyword/value quoted, then a newline", tls + "sslkey='$DIR/key'\n", nil, nil, "sslkey", "the DSN", "$DIR/key"},
+		{"keyword/value, a backslash at the end", tls + "sslkey=$DIR/key\\", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"relative, from the working directory", tls + "sslkey=key", nil, nil, "sslkey", "the DSN", "$DIR/key"},
 		{"PGSSLKEY", "host=db.example sslmode=require", map[string]string{"PGSSLCERT": "$DIR/cert", "PGSSLKEY": "$DIR/key"}, nil, "sslkey", "PGSSLKEY", "$DIR/key"},
 		{"the DSN over PGSSLKEY", tls + "sslkey=$DIR/key", map[string]string{"PGSSLKEY": "$DIR/env"}, nil, "sslkey", "the DSN", "$DIR/key"},
@@ -140,6 +144,9 @@ func TestSecretFilesNamesTheFilesPgxReads(t *testing.T) {
 		{"none with a password in the DSN", "host=db.example sslmode=require password=given", nil, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "", ""},
 		{"none with a password in the URL", "postgres://u:given@db.example/d?sslmode=require", nil, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "", ""},
 		{"none with PGPASSWORD", "host=db.example sslmode=require", map[string]string{"PGPASSWORD": "given"}, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "", ""},
+		{"the default password file beside a service", "host=db.example sslmode=require service=svc", nil,
+			map[string]string{"$HOME/.pg_service.conf": "[svc]\nhost=db.example\n", "$HOME/.pgpass": "the default"}, "passfile", "the default", "$HOME/.pgpass"},
+		{"an empty password at the end of the DSN", "host=db.example sslmode=require password=", nil, map[string]string{"$HOME/.pgpass": "the default"}, "passfile", "the default", "$HOME/.pgpass"},
 		{"none when the file does not exist", "host=db.example sslmode=require passfile=$DIR/none", nil, nil, "passfile", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,6 +255,8 @@ func FuzzSecretFilesAgreesWithPgx(f *testing.F) {
 		"host=db.example sslmode=require passfile=/nonexistent/p password=x",
 		"postgres://@db.example/d?sslkey=/k&sslcert=/c&sslmode=require&sslcertmode=disable",
 		"user= dbname = d sslkey=\\",
+		"host=db.example sslkey='/k",
+		"host=db.example sslkey='/k\\",
 	} {
 		f.Add(s)
 	}

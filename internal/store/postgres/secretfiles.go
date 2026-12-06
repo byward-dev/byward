@@ -25,10 +25,10 @@ type SecretFile struct {
 // variables, then the named service's section of the service file, then the DSN, each overriding
 // the one before. lookup and home are the process's: pgx reads os.LookupEnv and os.UserHomeDir.
 //
-//   - sslkey is read once set, with sslcert, unless sslcertmode is disable; the default is
+//   - sslkey is read once set (pgx refuses it without sslcert), unless sslcertmode is disable; the default is
 //     ~/.postgresql/postgresql.key, only when it and postgresql.crt both exist.
 //   - passfile is read only when no password is given, and listed only when it is a regular file
-//     (pgx skips one it cannot read, and /dev/null holds nothing); the default is ~/.pgpass.
+//     (a device such as /dev/null holds no secret); the default is ~/.pgpass.
 //   - servicefile is read only when a service is named; the default is ~/.pg_service.conf.
 //
 // A service file that cannot be read fails, as pgx fails; the error names the file, never the DSN.
@@ -52,8 +52,7 @@ func SecretFiles(dsn string, lookup func(string) (string, bool), home func() (st
 		}
 	}
 	if s["password"].value == "" && s["passfile"].value != "" {
-		// pgx skips a passfile it cannot read; a device such as /dev/null, which turns the default
-		// off, holds no secret.
+		// A device such as /dev/null, which turns the default off, holds no secret.
 		if fi, err := os.Stat(s["passfile"].value); err == nil && fi.Mode().IsRegular() {
 			if err := add("passfile"); err != nil {
 				return nil, err

@@ -308,18 +308,11 @@ func TestALoosePostgreSQLSecretFileIsRefusedWithWhereItsSettingCameFrom(t *testi
 			name: "the default",
 			setup: func(t *testing.T, home string) (string, string) {
 				dir := filepath.Join(home, ".postgresql")
-				if err := os.Mkdir(dir, 0o700); err != nil { //nolint:gosec // G703: the test's own HOME (pgtest.ClearEnv)
+				if err := os.Mkdir(dir, 0o700); err != nil { //nolint:gosec // G703: the test's own HOME (pgtest.ClearEnvKeepDefaults)
 					t.Fatal(err)
 				}
-				for name, mode := range map[string]os.FileMode{"postgresql.crt": 0o644, "postgresql.key": 0o644} {
-					if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil { //nolint:gosec // G703: the test's own HOME (pgtest.ClearEnv)
-						t.Fatal(err)
-					}
-					if err := os.Chmod(filepath.Join(dir, name), mode); err != nil { //nolint:gosec // G302: the mode under test
-						t.Fatal(err)
-					}
-				}
-				return "host=db.example sslmode=verify-full", filepath.Join(dir, "postgresql.key")
+				fileAt(t, filepath.Join(dir, "postgresql.crt"), "x", 0o644)
+				return "host=db.example sslmode=verify-full", fileAt(t, filepath.Join(dir, "postgresql.key"), "x", 0o644)
 			},
 			want: "the PostgreSQL client key <loose> (sslkey, the default under HOME): secret file has mode 0644, so other users",
 		},
@@ -354,15 +347,9 @@ func TestThePostgreSQLStoreNeverRunsBesideStdioIsolation(t *testing.T) {
 // A PostgreSQL password file others can read, at the default under HOME, is refused by check
 // --offline and doctor as at startup, named with its path (#851).
 func TestALoosePostgreSQLPasswordFileIsRefusedByCheckAndDoctorAsAtStartup(t *testing.T) {
-	cfg, _ := pgxFile(t, "PGPASSFILE")
-	t.Setenv("PGPASSFILE", "")
-	pgpass := filepath.Join(os.Getenv("HOME"), ".pgpass")
-	if err := os.WriteFile(pgpass, []byte("*:*:*:*:s3cret\n"), 0o600); err != nil { //nolint:gosec // G703: the test's own HOME (pgtest.ClearEnv)
-		t.Fatal(err)
-	}
-	if err := os.Chmod(pgpass, 0o644); err != nil { //nolint:gosec // G302: the mode under test
-		t.Fatal(err)
-	}
+	pgtest.ClearEnvKeepDefaults(t)
+	cfg := pgxConfig(t, "host=db.example sslmode=verify-full")
+	pgpass := fileAt(t, filepath.Join(os.Getenv("HOME"), ".pgpass"), "*:*:*:*:s3cret\n", 0o644)
 	_, checkErr := checkOffline(cfg)
 	_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
 	s, startErr := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
@@ -381,15 +368,12 @@ func TestALoosePostgreSQLPasswordFileIsRefusedByCheckAndDoctorAsAtStartup(t *tes
 // ~/.pgpass or PG* file does not stop a SQLite store's start (#851).
 func TestThePostgreSQLDriversFilesAreNotCheckedWithoutItsStore(t *testing.T) {
 	pgtest.ClearEnvKeepDefaults(t)
-	pgpass := filepath.Join(os.Getenv("HOME"), ".pgpass")
-	if err := os.WriteFile(pgpass, []byte("*:*:*:*:s3cret\n"), 0o600); err != nil { //nolint:gosec // G703: the test's own HOME (pgtest.ClearEnv)
-		t.Fatal(err)
-	}
-	if err := os.Chmod(pgpass, 0o644); err != nil { //nolint:gosec // G302: the mode under test
-		t.Fatal(err)
-	}
+	fileAt(t, filepath.Join(os.Getenv("HOME"), ".pgpass"), "*:*:*:*:s3cret\n", 0o644)
 	t.Setenv("PGSSLCERT", "/nonexistent/client.crt")
 	t.Setenv("PGSSLKEY", fileOf(t, "x", 0o644))
+	if errs := looseSecretFiles(pgxConfig(t, "host=db.example sslmode=verify-full")); len(errs) != 2 {
+		t.Fatalf("with the PostgreSQL store, the setup gives %v, want both files refused", errs)
+	}
 	if errs := looseSecretFiles(loadConfig(t, "https://mcp.example.com/mcp")); len(errs) != 0 {
 		t.Fatalf("looseSecretFiles with the SQLite store = %v, want none", errs)
 	}
