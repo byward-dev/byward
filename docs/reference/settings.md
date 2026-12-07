@@ -23,12 +23,14 @@ the cause, never by its path.
 - [Operations](#operations)
 - [Consent page](#consent-page)
 - [Development and trying it out](#development-and-trying-it-out)
+- [Resources file](#resources-file)
 
 ## Endpoint
 
 | Flag | Environment | Default | Description |
 |---|---|---|---|
 | `--public-url` | `BYWARD_PUBLIC_URL` | — | public URL of the MCP endpoint as users enter it, e.g. https://mcp.example.com/mcp, with its host as browsers write it, since they rewrite any other spelling: a host name in lower case (mcp.example.com, not MCP.Example.com); an internationalized host in its ASCII (xn--) form; an IP address as browsers write it (127.0.0.1, not 127.1; [2001:db8::1], not [2001:DB8:0::1]); no other host ending in a number (mcp.10), which browsers refuse; a host name of letters, digits, - . and _ only; and no default port (https://mcp.example.com, not https://mcp.example.com:443), which browsers drop |
+| `--resources-file` | `BYWARD_RESOURCES_FILE` | — | several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable; not served yet, so the proxy refuses to start with it, while check --offline and --print-config read it (ADR-0035, docs/reference/settings.md#resources-file) *(path)* |
 | `--listen` | `BYWARD_LISTEN` | 127.0.0.1:8080 | address to listen on, as host:port, a host name of letters, digits, - . and _ only; public addresses only when configured |
 | `--tls-cert-file` | `BYWARD_TLS_CERT_FILE` | — | serve TLS on the listener: an absolute path to the PEM certificate, followed by any intermediates; with tls-key-file; needs an https public-url; a replaced file is served from the next connection on, with no restart (docs/how-to/tls.md) *(path)* |
 | `--tls-key-file` | `BYWARD_TLS_KEY_FILE` | — | serve TLS on the listener: an absolute path to the certificate's unencrypted PEM private key, with no permission for its group or others, or on a read-only mount; with tls-cert-file (docs/how-to/tls.md) *(path)* |
@@ -186,6 +188,52 @@ the cause, never by its path.
 |---|---|---|---|
 | `--insecure-no-auth` | `BYWARD_INSECURE_NO_AUTH` | false | no authentication at all, for trying the proxy out and for tests; loopback only (ADR-0027) |
 | `--dev` | `BYWARD_DEV` | false | development mode: enables the relaxations it logs at startup |
+
+## Resources file
+
+Not served yet: the proxy refuses to start with it, while `check --offline` and `--print-config` read it (ADR-0035).
+
+`--resources-file` names a JSON file of several protected resources, each its own MCP endpoint and upstream. Beside it,
+`--public-url` is the origin only, and every setting in the table below comes from the file, never a flag or variable.
+A resource's key it leaves out takes the setting's default, never another resource's value. Lists are JSON arrays,
+`""` and `null` are refused, and a secret comes only from its `-file` key, a path relative to the file's directory or
+absolute. Errors name the file, the resource and the key, such as `--resources-file: resource graph: upstream-url`.
+Its JSON Schema, generated from the registry, is [resources-file.schema.json](resources-file.schema.json).
+
+```json
+{"resources": [
+  {"name": "graph", "path": "/graph/mcp", "upstream-url": "http://graph:9000/mcp", "upstream-credential-file": "graph.key"},
+  {"name": "tools", "path": "/tools", "upstream-command": ["/usr/local/bin/tools", "--stdio"]}
+]}
+```
+
+| Key | Setting | Default |
+|---|---|---|
+| `name` | — | required: 1 to 32 characters a to z, 0 to 9 and -, unique |
+| `path` | — | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics |
+| `upstream-url` | [`--upstream-url`](#upstream-http) | — |
+| `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | 5m |
+| `upstream-credential-file` | [`--upstream-credential`](#upstream-http) | — |
+| `upstream-credential-header` | [`--upstream-credential-header`](#upstream-http) | Authorization |
+| `upstream-strip-headers` | [`--upstream-strip-headers`](#upstream-http) | — |
+| `upstream-command` | [`--upstream-command`](#upstream-stdio) | — |
+| `upstream-env-file` | [`--upstream-env`](#upstream-stdio) | — |
+| `stdio-stream-idle-timeout` | [`--stdio-stream-idle-timeout`](#upstream-stdio) | 10m |
+| `stdio-request-timeout` | [`--stdio-request-timeout`](#upstream-stdio) | 5m |
+| `stdio-isolation` | [`--stdio-isolation`](#upstream-stdio) | auto |
+| `stdio-isolation-paths` | [`--stdio-isolation-paths`](#upstream-stdio) | — |
+| `scope` | [`--scope`](#endpoint) | mcp |
+| `resource-name` | [`--resource-name`](#endpoint) | — |
+| `resource-documentation` | [`--resource-documentation`](#endpoint) | — |
+| `assertion-header` | [`--assertion-header`](#identity-to-the-upstream) | Authorization |
+| `identity-headers` | [`--identity-headers`](#identity-to-the-upstream) | false |
+| `obo-scopes` | [`--obo-scopes`](#downstream-tokens-on-behalf-of) | — |
+| `obo-audience` | [`--obo-audience`](#downstream-tokens-on-behalf-of) | — |
+| `obo-header` | [`--obo-header`](#downstream-tokens-on-behalf-of) | X-Byward-Downstream-Token |
+| `obo-header-value` | [`--obo-header-value`](#downstream-tokens-on-behalf-of) | bearer |
+| `assertion-claims` | [`--assertion-claims`](#identity-to-the-upstream) | roles |
+| `assertion-unverified-email` | [`--assertion-unverified-email`](#identity-to-the-upstream) | false |
+| `scope-description` | [`--scope-description`](#consent-page) | — |
 
 ## Actions, commands and exit codes
 

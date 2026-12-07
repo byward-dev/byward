@@ -47,8 +47,10 @@ type OfflineReport struct {
 // what the proxy would log at startup, and the report also describes the client credential the
 // proxy would use (#306), naming no secret.
 func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
-	if err := checkUpstream(cfg); err != nil {
-		return OfflineReport{}, err
+	for _, v := range cfg.Views() {
+		if err := checkUpstream(v); err != nil {
+			return OfflineReport{}, err
+		}
 	}
 	if cfg.NoAuth {
 		if err := errors.Join(looseSecretFiles(cfg)...); err != nil {
@@ -60,7 +62,7 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 		}
 		tlsWarnings := servingCertWarnings(cfg, pair, time.Now())
 		cfgWarnings, _ := configWarnings(cfg, nil)
-		return OfflineReport{Warnings: append(append(append(append([]Warning{{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}}, tlsWarnings...), offlineHop(cfg)...), isolationWarnings(cfg)...), cfgWarnings...)}, nil
+		return OfflineReport{Warnings: append(append(append([]Warning{{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}}, tlsWarnings...), upstreamWarnings(cfg)...), cfgWarnings...)}, nil
 	}
 	parts, err := loadAuthParts(cfg, nil)
 	if err != nil {
@@ -78,8 +80,18 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 		return OfflineReport{}, err
 	}
 	tlsWarnings := servingCertWarnings(cfg, pair, time.Now())
-	return OfflineReport{Warnings: append(append(append(append(cfgWarnings, parts.idp.startWarningsAt(time.Now())...), tlsWarnings...), offlineHop(cfg)...), isolationWarnings(cfg)...),
+	return OfflineReport{Warnings: append(append(append(cfgWarnings, parts.idp.startWarningsAt(time.Now())...), tlsWarnings...), upstreamWarnings(cfg)...),
 		ClientCredentialDesc: parts.idp.credentialDesc}, nil
+}
+
+// upstreamWarnings are each resource's upstream warnings without the network: the plain-http hop and
+// the stdio isolation's.
+func upstreamWarnings(cfg *config.Config) []Warning {
+	var w []Warning
+	for _, v := range cfg.Views() {
+		w = append(append(w, offlineHop(v)...), isolationWarnings(v)...)
+	}
+	return w
 }
 
 // offlineHop is the plain-http upstream warning without the network: only an upstream given as an
@@ -147,6 +159,9 @@ const relaxationFix = "for trying byward out only: run production without BYWARD
 // Doctor is `byward doctor` (ADR-0021 §11): the offline checks, a self-probe of the running proxy
 // at its public URL, and the IdP's checks. The error is a configuration error, before any check.
 func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Report, error) {
+	if err := notServedYet(cfg); err != nil {
+		return doctor.Report{}, err
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}

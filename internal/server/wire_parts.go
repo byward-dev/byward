@@ -93,13 +93,22 @@ func warningFix(w Warning) string {
 // upstream's strip list. The error is the store's configuration error.
 func configWarnings(cfg *config.Config, parts *authParts) ([]Warning, error) {
 	if parts == nil {
-		return append(redundantStrips(cfg), listWarnings(cfg)...), nil
+		return append(viewsRedundantStrips(cfg), listWarnings(cfg)...), nil
 	}
 	store, err := checkStore(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return append(append(append(slices.Clone(parts.warnings), store...), redundantStrips(cfg)...), listWarnings(cfg)...), nil
+	return append(append(append(slices.Clone(parts.warnings), store...), viewsRedundantStrips(cfg)...), listWarnings(cfg)...), nil
+}
+
+// viewsRedundantStrips are redundantStrips for each resource (Config.Views).
+func viewsRedundantStrips(cfg *config.Config) []Warning {
+	var w []Warning
+	for _, v := range cfg.Views() {
+		w = append(w, redundantStrips(v)...)
+	}
+	return w
 }
 
 // listWarnings are the host lists' entries their checks cannot tell apart once folded (ADR-0032 R7).
@@ -180,11 +189,8 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	for _, w := range gateWarnings {
 		p.warnings = append(p.warnings, Warning{Message: w})
 	}
-	if cfg.UpstreamCommand == nil { // a stdio upstream gets no assertion and no email (ADR-0016 §6)
-		p.warnings = append(p.warnings, emailWarnings(cfg, p.idp.gateIdP == gate.Entra)...)
-		if cfg.IdentityHeaders { // they ride on the assertion (ADR-0016 §5); config refuses them otherwise
-			p.warnings = append(p.warnings, identityHeadersWarning)
-		}
+	for _, v := range cfg.Views() { // each resource's own; the flat settings' one is cfg itself
+		p.warnings = append(p.warnings, resourceWarnings(v, p.idp.gateIdP == gate.Entra)...)
 	}
 	if cfg.AppTokens == "entra" {
 		if p.idp.appTokens == nil {
@@ -194,16 +200,32 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 			return nil, gateError(cfg, err)
 		}
 	}
+	return p, nil
+}
+
+// resourceWarnings are the startup warnings about one resource's settings, v being cfg as that
+// resource sees it (Config.Views): the emails and plain headers its assertion carries, its stdio
+// processes' memory, and its consent wording.
+func resourceWarnings(v *config.Config, entra bool) []Warning {
+	var w []Warning
+	if v.UpstreamCommand == nil { // a stdio upstream gets no assertion and no email (ADR-0016 §6)
+		w = append(w, emailWarnings(v, entra)...)
+		if v.IdentityHeaders { // they ride on the assertion (ADR-0016 §5); config refuses them otherwise
+			named := identityHeadersWarning
+			named.Setting = v.Values.Named("identity-headers")
+			w = append(w, named)
+		}
+	}
 	// Landlock isolation closes another process's memory too (a tracee must be in its tracer's
 	// domain), so the host's ptrace setting matters only for processes byward does not isolate.
-	if w := isolationWarning(cfg, hostPtraceWarning); w != nil && !landlockIsolates(cfg) {
-		p.warnings = append(p.warnings, *w)
+	if p := isolationWarning(v, hostPtraceWarning); p != nil && !landlockIsolates(v) {
+		w = append(w, *p)
 	}
-	if cfg.ScopeDescription == "" {
-		p.warnings = append(p.warnings, Warning{Message: "consent page uses generic wording", Setting: "BYWARD_SCOPE_DESCRIPTION",
-			Fix: "set it to say in plain words what the " + cfg.Scope + " scope lets an app do (ADR-0010 §4)"})
+	if v.ScopeDescription == "" {
+		w = append(w, Warning{Message: "consent page uses generic wording", Setting: v.Values.Named("scope-description"),
+			Fix: "set it to say in plain words what the " + v.Scope + " scope lets an app do (ADR-0010 §4)"})
 	}
-	return p, nil
+	return w
 }
 
 // staticClientsOptions are the options the static clients file is read with, for the clients and for
@@ -241,7 +263,7 @@ func secretCheck(cfg *config.Config) func(string) error {
 func looseSecretFiles(cfg *config.Config) []error {
 	check := secretCheck(cfg)
 	var loose []error
-	for _, f := range cfg.Values.SecretFiles() {
+	for _, f := range cfg.SecretFiles() {
 		if err := check(f.Path); err != nil { // no path: a secret pasted where its file's path belongs would show (#461)
 			loose = append(loose, fmt.Errorf("%s: %w", f.From, logging.FileError(err)))
 		}

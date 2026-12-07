@@ -56,6 +56,11 @@ type Setting struct {
 	// given (a CIMD host list once it holds an entry), so a new member is refused with no other code
 	// (#658). It names one of familyEnablers (checkEnablers, at init).
 	EnabledBy string
+	// PerResource marks a setting each protected resource sets for itself (ADR-0035 §2): with a
+	// resources file it is given only there, as a resource's key (Setting.ResourceKey), and refused as a
+	// flag or variable; without one it is read as today. Only a setting of an endpoint, upstream,
+	// identity, downstream-token or consent group may be one (checkPerResource, at init).
+	PerResource bool
 	// shape decides how the value is shown (ADR-0031 §3); secretShape also means the value is read
 	// only from a file. Every registry entry has one (checkShapes, at init).
 	shape *shape
@@ -179,7 +184,7 @@ type SecretFile struct{ From, Path string }
 func (v *Values) SecretFiles() []SecretFile {
 	var out []SecretFile
 	for _, n := range v.order {
-		if val := v.byKey[n]; val.Source == SourceFile {
+		if val := v.byKey[n]; val.Source == SourceFile && (v.resource == "" || val.Setting.PerResource) { // a resource's Values list only its own
 			out = append(out, SecretFile{From: val.From, Path: val.Path})
 		}
 	}
@@ -240,6 +245,9 @@ type Values struct {
 	byKey map[string]Value
 	// command is the stdio upstream's argv given after --; its Value shows it for display only.
 	command []string
+	// resource is the name of the resource of the resources file whose keys these Values hold, beside
+	// the proxy's own settings; "" for the proxy's own Values (ADR-0035 §2).
+	resource string
 }
 
 // value is the named setting's Value, for its parser. It panics on a name these Values do not hold,
@@ -252,7 +260,7 @@ func (v *Values) value(name string) Value {
 		panic("config: no setting " + name)
 	}
 	if v.refusedOffMode(name) {
-		return Value{Setting: val.Setting, Given: NewOpaque(val.Setting.Default), Source: SourceDefault}
+		return Value{Setting: val.Setting, Given: NewOpaque(val.Setting.Default), Source: SourceDefault, From: val.From}
 	}
 	return val
 }
@@ -324,10 +332,10 @@ func (v *Values) given(name string) bool {
 // (refusedFormAs).
 func (val Value) nameAsGiven() string {
 	switch {
+	case val.From != "": // a secret's file setting, or a resource's key, given or not (ADR-0035 §2)
+		return val.From
 	case val.Source == SourceDefault || val.Source == "":
 		return val.Setting.EnvToSet()
-	case val.From != "":
-		return val.From
 	case val.Source == SourceFlag:
 		return "--" + val.Setting.Name
 	}

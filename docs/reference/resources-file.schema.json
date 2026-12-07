@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Generated from the settings registry (internal/config); do not edit by hand. See docs/reference/settings.md#resources-file.",
+  "properties": {
+    "resources": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "assertion-claims": {
+            "description": "comma-separated optional claims in the identity assertion: roles, groups, email, name; or none (ADR-0016 §1, docs/reference/identity-assertion.md)",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "assertion-header": {
+            "description": "request header that carries the identity assertion to the HTTP upstream, as Bearer \u003cJWT\u003e; inbound copies are always removed (ADR-0016 §2)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "assertion-unverified-email": {
+            "description": "with email in BYWARD_ASSERTION_CLAIMS: also assert an email the IdP has not verified (Entra never verifies one), marked email_verified false; never authorize on it (docs/how-to/identity-assertion.md)",
+            "type": "boolean"
+          },
+          "identity-headers": {
+            "description": "also send the HTTP upstream the user in plain headers (X-Byward-Subject, X-Byward-Client-Id, X-Byward-Principal-Type, and X-Byward-Roles, -Groups, -Email, -Email-Verified, -Name for the assertion's claims), percent-encoded; safe only when the upstream is reachable through this proxy alone (ADR-0016 §5, docs/how-to/plain-identity-headers.md)",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "the resource's name, unique in the file: 1 to 32 characters a to z, 0 to 9 and -",
+            "pattern": "^[a-z0-9-]{1,32}$",
+            "type": "string"
+          },
+          "obo-audience": {
+            "description": "with an oidc IdP: the downstream API as the IdP names it (a Keycloak client ID, an Auth0 API identifier); setting it turns on the RFC 8693 token exchange by byward's sign-in client, or by BYWARD_OBO_CLIENT_ID, for a downstream token delivered as with On-Behalf-Of; refused with entra, google and okta (ADR-0033, docs/how-to/downstream-apis.md)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "obo-header": {
+            "description": "On-Behalf-Of: request header that carries the downstream API token to the HTTP upstream, as Bearer \u003ctoken\u003e, or the token alone with BYWARD_OBO_HEADER_VALUE=bare; inbound copies are always removed (ADR-0017 §3); not for a stdio upstream",
+            "minLength": 1,
+            "type": "string"
+          },
+          "obo-header-value": {
+            "description": "On-Behalf-Of: the form of the downstream token in BYWARD_OBO_HEADER: bearer, Bearer \u003ctoken\u003e; or bare, the token alone, for an upstream that adds Bearer itself, such as argocd-mcp's x-argocd-api-token or mcp-grafana's X-Grafana-Service-Account-Token; the identity assertion keeps Bearer \u003cJWT\u003e; not for a stdio upstream (docs/how-to/downstream-apis.md)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "obo-scopes": {
+            "description": "On-Behalf-Of: space-separated scopes of one downstream API; with entra, its scope URIs, e.g. https://graph.microsoft.com/User.Read, and setting them turns On-Behalf-Of on; with an oidc IdP, plain scope names for the token exchange BYWARD_OBO_AUDIENCE turns on (Keycloak: the client scope that adds the audience). The HTTP upstream then gets a downstream token in BYWARD_OBO_HEADER on every request, a stdio upstream on its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) (ADR-0017, ADR-0033, docs/how-to/downstream-apis.md)",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "path": {
+            "description": "the resource's MCP endpoint path on the public URL's origin, unique in the file: absolute, without a trailing slash, not under a path byward serves itself",
+            "maxLength": 256,
+            "pattern": "^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]$",
+            "type": "string"
+          },
+          "resource-documentation": {
+            "description": "documentation URL in protected resource metadata",
+            "minLength": 1,
+            "type": "string"
+          },
+          "resource-name": {
+            "description": "human-readable resource name in protected resource metadata",
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope": {
+            "description": "the scope advertised in protected resource metadata and 401 challenges",
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope-description": {
+            "description": "what the scope lets an app do, in plain words for the consent page, e.g. Read and query your team's dashboards",
+            "minLength": 1,
+            "type": "string"
+          },
+          "stdio-isolation": {
+            "description": "stdio upstream: confine each upstream process with Landlock, so it reaches only its own session directory, the system's read-only paths and BYWARD_STDIO_ISOLATION_PATHS, never another user's process or byward's keys, store and secrets: auto isolates where the kernel has Landlock and warns on every start where it has not; on refuses to start without it; off does not isolate (ADR-0003, docs/how-to/stdio-upstream.md)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "stdio-isolation-paths": {
+            "description": "stdio upstream, with isolation: comma-separated absolute paths an upstream process may also read and execute, each with :rw to let it write there too, such as /ms-playwright,/dev/shm:rw; each must exist at startup, and none may hold or sit inside byward's keys, store, secret files or temporary directory",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "stdio-request-timeout": {
+            "description": "stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "stdio-stream-idle-timeout": {
+            "description": "stdio upstream: a process kept busy only by open streams (a legacy GET stream, a subscriptions/listen) that has had no traffic for this long can be stopped when a process cap is full; 0 keeps such processes however long they are quiet, otherwise at least 1m",
+            "minLength": 1,
+            "type": "string"
+          },
+          "upstream-command": {
+            "description": "stdio upstream: the command as a JSON array, e.g. [\"/usr/local/bin/server\",\"--flag\"], never run through a shell; or give it after -- on the command line (docs/how-to/stdio-upstream.md)",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "upstream-credential-file": {
+            "description": "the path of a file holding upstream-credential, relative to the resources file's directory or absolute: HTTP upstream: a header value the proxy sends with every upstream request, such as an API key the upstream needs from the proxy itself; never the user's or the client's token; read at start, never logged (ADR-0016 §7, docs/how-to/upstream-credential.md)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "upstream-credential-header": {
+            "description": "the header that carries upstream-credential; inbound copies are always removed; it never shares a header with the identity assertion, so with Authorization here set assertion-header to another header (ADR-0016 §7)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "upstream-env-file": {
+            "description": "the path of a file holding upstream-env, relative to the resources file's directory or absolute: stdio upstream: KEY=VALUE lines set in the environment of each upstream process, besides the inherited PATH, HOME, USER, LOGNAME, TMPDIR, TZ, LANG, LC_ALL, LC_CTYPE and LC_MESSAGES (ADR-0016 §6); values are never logged",
+            "minLength": 1,
+            "type": "string"
+          },
+          "upstream-header-timeout": {
+            "description": "how long the HTTP upstream may take to send its response headers; a request that waits longer gets a JSON-RPC timeout error, and a streamed response is not limited once its headers arrive; 1s to 1h (ADR-0018 §7)",
+            "minLength": 1,
+            "type": "string"
+          },
+          "upstream-strip-headers": {
+            "description": "HTTP upstream: comma-separated request headers removed before every upstream request, besides the built-in ones, compared in any case with _ read as -: the headers an upstream takes its settings or credentials from, such as x-argocd-base-url; exact names only, so list a family such as X-Atlassian-*-Url name by name; MCP's own headers are refused (docs/how-to/harden-a-deployment.md)",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "upstream-url": {
+            "description": "URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only; or set a stdio upstream with upstream-command",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "type": "object"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "resources"
+  ],
+  "title": "byward resources file",
+  "type": "object"
+}

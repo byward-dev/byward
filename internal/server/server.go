@@ -111,10 +111,23 @@ func Handler(cfg *config.Config, log *slog.Logger, up http.Handler, v resource.V
 // slow resolver delays the start this long at most.
 const startupResolveTimeout = 2 * time.Second
 
+// notServedYet refuses resources the server cannot serve yet: any but the flat settings' one
+// (ADR-0035 slice 1; #860 serves them). check --offline and --print-config read them. A Config built
+// by hand has no Resources and is served from its own fields, until #860 moves them into a Resource.
+func notServedYet(cfg *config.Config) error {
+	if cfg.DefaultResource != nil || len(cfg.Resources) == 0 {
+		return nil
+	}
+	return ConfigError{fmt.Errorf("%s: several resources are not served yet; check --offline and --print-config read the file (ADR-0035)", cfg.Values.NameAsGiven("resources-file"))}
+}
+
 // New wires the proxy and returns the hardened servers. WriteTimeout stays 0 so streams can run;
 // per-request deadlines are set where needed through http.ResponseController. Errors are
 // configuration problems (a key directory, a clients file, IdP settings).
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, error) {
+	if err := notServedYet(cfg); err != nil {
+		return nil, err
+	}
 	m := metrics.New()
 	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m}
 	var h http.Handler

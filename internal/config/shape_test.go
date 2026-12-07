@@ -32,7 +32,7 @@ var shapesOfSettings = []shapeSettings{
 		"gate-hosted-domains", "cimd-trusted-hosts", "cimd-allowed-hosts", "app-roles", "app-client-ids"}},
 	{"command", commandShape, []string{"upstream-command"}},
 	{"path", pathShape, []string{
-		"tls-cert-file", "tls-key-file", "entra-federated-token-file", "data-dir", "keys-dir", "assertion-keys-dir",
+		"resources-file", "tls-cert-file", "tls-key-file", "entra-federated-token-file", "data-dir", "keys-dir", "assertion-keys-dir",
 		"static-clients-file", "store-dir", "store-counter-file"}},
 	{"as given", asGivenShape, []string{
 		"upstream-header-timeout", "upstream-credential-header", "stdio-max-processes", "stdio-max-processes-per-user",

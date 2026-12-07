@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -113,6 +114,20 @@ func walkSurfaces(t *testing.T) []walkSurface {
 	// printConfig is --print-config with v in setting, after prefix.
 	printConfig := func(setting, prefix string) func(string) (int, string) {
 		return func(v string) (int, string) { return proxy([]string{"--print-config"}, setting)(prefix + v) }
+	}
+	// resourcesKey is args with v in a resource's key of a resources file, after prefix: the file is
+	// written as JSON, so any value reaches the key's own check (ADR-0035 §2).
+	originEnv := append(without(without(entra, "BYWARD_UPSTREAM_URL="), "BYWARD_PUBLIC_URL="), "BYWARD_PUBLIC_URL=https://m.example")
+	resourcesKey := func(args []string, key, prefix string) func(string) (int, string) {
+		return func(v string) (int, string) {
+			file, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "a", "path": "/a", "upstream-url": "http://127.0.0.1:9/mcp", key: prefix + v}}}) // strings always marshal
+			path := filepath.Join(t.TempDir(), "resources.json")
+			if err := os.WriteFile(path, file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, stdout, stderr := runDone(args, append(withFormat(slices.Clone(originEnv), "json"), "BYWARD_RESOURCES_FILE="+path)...)
+			return code, stdout + stderr
+		}
 	}
 	cli := func(args func(v string) []string, env ...string) func(string) (int, string) {
 		return func(v string) (int, string) {
@@ -227,6 +242,10 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		{"--print-config, a list setting's entry", "", "", printConfig("BYWARD_ALLOWED_HOSTS", "a.example,")},
 		{"--print-config, a URL list setting's entry", "", "", printConfig("BYWARD_CLIENT_DENYLIST", "https://a.example/")},
 		{"--print-config, a path setting", "", "", printConfig("BYWARD_STORE_COUNTER_FILE", "/tmp/")},
+		{"--print-config, a resources file's free-text key", "", "", resourcesKey([]string{"--print-config"}, "resource-name", "")},
+		{"--print-config, a resources file's URL key's path", "", "", resourcesKey([]string{"--print-config"}, "resource-documentation", "https://docs.example/")},
+		{"check --offline, a resources file's free-text key", "", "", resourcesKey([]string{"check", "--offline"}, "resource-name", "")},
+		{"startup log, a resources file's free-text key", "", "", resourcesKey(nil, "resource-name", "")},
 		{"--print-config, the stdio upstream's program", "", "", func(v string) (int, string) {
 			code, stdout, stderr := runDone([]string{"--print-config", "--", v, "arg"}, withFormat(slices.Clone(stdio), "json")...)
 			return code, stdout + stderr

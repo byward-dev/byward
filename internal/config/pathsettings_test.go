@@ -23,11 +23,13 @@ var pathFields = map[string]string{
 	"StaticClientsFile":       "static-clients-file",
 	"StoreDir":                "store-dir",
 	"StoreCounterFile":        "store-counter-file",
+	"ResourcesFile":           "resources-file",
 }
 
-// notOpened are the pathFields the proxy never hands to a file opener itself: the data directory is
-// only where the other paths default to.
-var notOpened = []string{"DataDir"}
+// notOpened are the pathFields the proxy never hands to a file opener outside this package: the data
+// directory is only where the other paths default to, and the resources file is read by Load itself,
+// through the readFile it is given.
+var notOpened = []string{"DataDir", "ResourcesFile"}
 
 // fileOpeners are the calls that read, write or stat what a path names, as package.Name: the os
 // package's, and the loaders the wiring hands a configured path to.
@@ -84,7 +86,7 @@ func TestASettingOrFieldNamedAsAPathIsAPathSetting(t *testing.T) {
 // order, and nothing else: the leak test needs a scenario for each.
 func TestPathVariablesAreThePathAndSecretFileVariables(t *testing.T) {
 	want := []string{
-		"BYWARD_UPSTREAM_CREDENTIAL_FILE", "BYWARD_UPSTREAM_ENV_FILE", "BYWARD_TLS_CERT_FILE", "BYWARD_TLS_KEY_FILE",
+		"BYWARD_RESOURCES_FILE", "BYWARD_UPSTREAM_CREDENTIAL_FILE", "BYWARD_UPSTREAM_ENV_FILE", "BYWARD_TLS_CERT_FILE", "BYWARD_TLS_KEY_FILE",
 		"BYWARD_ENTRA_CLIENT_SECRET_FILE", "BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE", "BYWARD_ENTRA_FEDERATED_TOKEN_FILE",
 		"BYWARD_OIDC_CLIENT_SECRET_FILE", "BYWARD_OIDC_CLIENT_KEY_FILE", "BYWARD_DATA_DIR", "BYWARD_KEYS_DIR",
 		"BYWARD_ASSERTION_KEYS_DIR", "BYWARD_OBO_CLIENT_SECRET_FILE", "BYWARD_OBO_CLIENT_KEY_FILE", "BYWARD_STATIC_CLIENTS_FILE", "BYWARD_STORE_DIR", "BYWARD_STORE_POSTGRES_DSN_FILE",

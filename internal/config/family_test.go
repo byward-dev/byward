@@ -219,7 +219,7 @@ func TestEveryFamilyEnablerRefusesANewMemberWhileItIsOffAndTakesTheMembersVariab
 					t.Errorf("%s=%s, a member %s: resolve: %v", lookup(enabler).Env(), value, tc.given, err)
 					continue
 				}
-				_, err = validate(v, false, false)
+				_, err = validate(v, nil, false, false)
 				if tc.named == "" {
 					if err != nil {
 						t.Errorf("%s=%s, a member %s: err = %v, want it unset, loading", lookup(enabler).Env(), value, tc.given, err)

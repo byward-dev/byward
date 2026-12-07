@@ -89,10 +89,10 @@ func assertedClaims(cfg *config.Config) broker.Asserted {
 // emailWarnings say, at every start, which emails the identity assertion leaves out or carries
 // unverified (ADR-0016, 2026-11-07 amendment).
 func emailWarnings(cfg *config.Config, entra bool) []Warning {
-	const setting = "BYWARD_ASSERTION_UNVERIFIED_EMAIL"
+	setting := cfg.Values.Named("assertion-unverified-email")
 	switch email := slices.Contains(cfg.AssertionClaims, "email"); {
 	case !email && cfg.AssertionUnverifiedEmail:
-		return []Warning{{Message: setting + " has no effect", Setting: "BYWARD_ASSERTION_CLAIMS", Fix: "add email to it, or remove " + setting}}
+		return []Warning{{Message: setting + " has no effect", Setting: cfg.Values.Named("assertion-claims"), Fix: "add email to it, or remove " + setting}}
 	case email && cfg.AssertionUnverifiedEmail:
 		return []Warning{{Message: "the identity assertion carries emails the IdP has not verified, marked email_verified false", Setting: setting,
 			Fix: "the upstream must never authorize on email; use sub"}}

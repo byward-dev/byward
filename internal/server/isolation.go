@@ -273,13 +273,10 @@ func ownPaths(cfg *config.Config, h isolationHost) ([]ownPath, error) {
 		{what: "the store, " + cfg.Values.NameAsGiven("store-dir"), path: cfg.StoreDir},
 		{what: "the store's counter, " + cfg.Values.NameAsGiven("store-counter-file"), path: cfg.StoreCounterFile},
 		{what: "the static clients, " + cfg.Values.NameAsGiven("static-clients-file"), path: cfg.StaticClientsFile},
+		{what: "the resources file, " + cfg.Values.NameAsGiven("resources-file"), path: cfg.ResourcesFile},
 		{what: tempDirWhat, path: h.tempDir},
 	}
-	var secrets []config.SecretFile
-	if cfg.Values != nil { // nil only in a Config built by hand
-		secrets = cfg.Values.SecretFiles()
-	}
-	for _, f := range secrets {
+	for _, f := range cfg.SecretFiles() {
 		named = append(named, ownPath{what: "a secret file, " + f.From, path: f.Path})
 	}
 	for _, k := range tracing.ClientKeyFiles(h.lookup) {

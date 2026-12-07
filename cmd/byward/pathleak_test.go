@@ -144,7 +144,23 @@ func pathLeakScenarios() []pathLeakScenario {
 		missingSecretFile("BYWARD_OBO_CLIENT_SECRET_FILE", "obo-client-secret"),
 		missingSecretFile("BYWARD_OBO_CLIENT_KEY_FILE", "obo-client-key"),
 		missingSecretFile("BYWARD_STORE_POSTGRES_DSN_FILE", "store-postgres-dsn"),
+		{"a missing resources file", "BYWARD_RESOURCES_FILE", []string{"BYWARD_RESOURCES_FILE: want the path of the resources file, such as /etc/byward/resources.json; got a value (", "not shown): it cannot be read: no such file or directory"},
+			func(_ *testing.T, dir string) []string {
+				return append(besideResources(), "BYWARD_RESOURCES_FILE="+filepath.Join(dir, "resources.json"))
+			}, nil},
+		// A resource's secret file is read from the resources file's directory (ADR-0035 §2).
+		{"a missing resource's secret file", "BYWARD_RESOURCES_FILE", []string{"BYWARD_RESOURCES_FILE: resource a: upstream-credential-file: want the path of a file holding the secret, such as /run/secrets/upstream-credential; got a value (", "not shown): it cannot be read: no such file or directory"},
+			func(t *testing.T, dir string) []string {
+				file := writeFile(t, filepath.Join(dir, "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp","upstream-credential-file":"credential","assertion-header":"X-Byward-Identity"}]}`, 0o600)
+				return append(besideResources(), "BYWARD_RESOURCES_FILE="+file)
+			}, nil},
 	}
+}
+
+// besideResources are the settings a resources file goes with: the public URL as an origin, and no
+// flat upstream, set to nothing so it is unset (#428).
+func besideResources() []string {
+	return []string{"BYWARD_PUBLIC_URL=https://m.example", "BYWARD_UPSTREAM_URL="}
 }
 
 // missingSecretFile is the scenario of a secret whose file, given as env, is missing; setting is the
@@ -187,11 +203,11 @@ func TestAFileThatCannotBeUsedIsNamedByItsSettingNeverItsPath(t *testing.T) {
 			if err := os.Mkdir(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			companions := 0 // settings it sets beside breaks, each to a file that works
+			companions := 0 // path settings it sets beside breaks, each to a file that works
 			env := append(authEnv(t), serveEnv("https://m.example/mcp", "127.0.0.1:0")...)
 			for _, kv := range tc.env(t, dir) {
 				name, _, _ := strings.Cut(kv, "=")
-				if v := kv[len(name)+1:]; v != "" && name != tc.breaks {
+				if v := kv[len(name)+1:]; v != "" && name != tc.breaks && slices.Contains(config.PathVariables(), name) {
 					companions++
 				}
 				env = append(without(env, name+"="), kv)
@@ -360,6 +376,7 @@ func TestEveryPathVariableHasALeakScenario(t *testing.T) {
 				name, v, _ := strings.Cut(kv, "=")
 				switch {
 				case v == "":
+				case !slices.Contains(config.PathVariables(), name): // a setting that holds no path, such as the public URL's origin beside a resources file
 				case !strings.Contains(v, pathCanary):
 					t.Fatalf("it sets %s to %q, not named with the canary: a line that shows it would be a leak the leak test misses", name, v)
 				case name == tc.breaks:

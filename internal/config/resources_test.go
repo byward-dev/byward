@@ -1,0 +1,380 @@
+package config
+
+import (
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// resourcesBase is base with a resources file in place of the flat endpoint and upstream: the public
+// URL is the origin only (ADR-0035 §3).
+var resourcesBase = []string{
+	"BYWARD_PUBLIC_URL=https://mcp.example.com",
+	"BYWARD_RESOURCES_FILE=/etc/byward/resources.json",
+	"BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000001",
+	"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000002",
+	"BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra",
+}
+
+// twoResources is a resources file with an HTTP resource whose credential file is relative to the
+// file's directory, and a stdio resource whose env file is absolute.
+const twoResources = `{"resources": [
+  {"name": "graph", "path": "/graph/mcp", "upstream-url": "http://graph:9000/mcp", "upstream-credential-file": "graph.key",
+   "upstream-credential-header": "X-Api-Key", "upstream-strip-headers": ["X-Tenant", "X-Base-Url"], "scope": "graph",
+   "resource-name": "Graph", "assertion-header": "X-Byward-Identity", "assertion-claims": ["roles", "groups"],
+   "identity-headers": true, "obo-scopes": ["https://graph.microsoft.com/User.Read", "https://graph.microsoft.com/Mail.Read"]},
+  {"name": "tools", "path": "/tools", "upstream-command": ["/usr/bin/tool", "--token", "abc"], "upstream-env-file": "/run/secrets/tools.env",
+   "stdio-request-timeout": "2m", "stdio-isolation": "on", "stdio-isolation-paths": ["/opt/tool", "/dev/shm:rw"]}
+]}`
+
+// loadResources loads resourcesBase and env with the resources file holding file, beside the secret
+// files base names and extra.
+func loadResources(t *testing.T, file string, extra map[string]string, env ...string) (*Config, error) {
+	t.Helper()
+	read := func(p string) ([]byte, error) {
+		switch {
+		case p == "/etc/byward/resources.json":
+			return []byte(file), nil
+		case extra[p] != "":
+			return []byte(extra[p]), nil
+		}
+		return baseFiles(p)
+	}
+	c, _, err := Load(nil, append(slices.Clone(resourcesBase), env...), read)
+	return c, err
+}
+
+var twoResourcesFiles = map[string]string{"/etc/byward/graph.key": "Bearer k3y\n", "/run/secrets/tools.env": "API_KEY=x\n"}
+
+func TestAResourcesFileMakesOneResourcePerEntryEachWithItsOwnSettings(t *testing.T) {
+	c, err := loadResources(t, twoResources, twoResourcesFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Resources) != 2 || c.ResourcesFile != "/etc/byward/resources.json" || c.DefaultResource != nil {
+		t.Fatalf("resources = %d, file %q", len(c.Resources), c.ResourcesFile)
+	}
+	g, tools := c.Resources[0], c.Resources[1]
+	if g.Name != "graph" || g.Path != "/graph/mcp" || g.UpstreamURL.String() != "http://graph:9000/mcp" || g.UpstreamCommand != nil ||
+		g.UpstreamCredential != "Bearer k3y" || g.UpstreamCredentialHeader != "X-Api-Key" || !slices.Equal(g.UpstreamStripHeaders, []string{"X-Tenant", "X-Base-Url"}) ||
+		g.Scope != "graph" || g.ResourceName != "Graph" || g.AssertionHeader != "X-Byward-Identity" ||
+		!slices.Equal(g.AssertionClaims, []string{"roles", "groups"}) || !g.IdentityHeaders || len(g.OBOScopes) != 2 || g.UpstreamHeaderTimeout != 5*time.Minute {
+		t.Errorf("graph = %+v", g)
+	}
+	if tools.Name != "tools" || tools.Path != "/tools" || tools.UpstreamURL != nil || !slices.Equal(tools.UpstreamCommand, []string{"/usr/bin/tool", "--token", "abc"}) ||
+		tools.UpstreamEnv["API_KEY"] != "x" || tools.StdioRequestTimeout != 2*time.Minute || tools.StdioIsolation != "on" || len(tools.StdioIsolationPaths) != 2 ||
+		tools.Scope != "mcp" || tools.AssertionHeader != "Authorization" || len(tools.OBOScopes) != 0 || tools.UpstreamCredential != "" {
+		t.Errorf("tools = %+v (a key a resource leaves out takes the registry's default, never another resource's value)", tools)
+	}
+	want := []SecretFile{{From: "BYWARD_ENTRA_CLIENT_SECRET_FILE", Path: "/run/secrets/entra"},
+		{From: "BYWARD_RESOURCES_FILE: resource graph: upstream-credential-file", Path: "/etc/byward/graph.key"},
+		{From: "BYWARD_RESOURCES_FILE: resource tools: upstream-env-file", Path: "/run/secrets/tools.env"}}
+	if got := c.SecretFiles(); !slices.Equal(got, want) {
+		t.Errorf("SecretFiles() = %v, want %v: a relative secret file is read from the resources file's directory", got, want)
+	}
+	var shown []string
+	for _, v := range g.Settings {
+		shown = append(shown, v.nameAsGiven()+"="+v.Display()+" ("+string(v.Source)+")")
+	}
+	for _, line := range []string{
+		"BYWARD_RESOURCES_FILE: resource graph: upstream-url=http://graph:9000/mcp (resources-file)",
+		"BYWARD_RESOURCES_FILE: resource graph: upstream-credential-file=<redacted> (file)",
+		"BYWARD_RESOURCES_FILE: resource graph: upstream-header-timeout=5m (default)",
+	} {
+		if !slices.Contains(shown, line) {
+			t.Errorf("graph's settings lack %q: %q", line, shown)
+		}
+	}
+	for _, v := range g.Settings {
+		if !v.Setting.PerResource {
+			t.Errorf("graph's settings hold %s, the proxy's own", v.Setting.Name)
+		}
+	}
+}
+
+func TestTheFlatSettingsMakeOneUnnamedResourceAtThePublicURLsPath(t *testing.T) {
+	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_SCOPE=files", "BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/up", "BYWARD_ASSERTION_HEADER=X-Id"),
+		func(p string) ([]byte, error) {
+			if p == "/run/secrets/up" {
+				return []byte("k3y"), nil
+			}
+			return baseFiles(p)
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Resources) != 1 || c.ResourcesFile != "" || c.DefaultResource != &c.Resources[0] {
+		t.Fatalf("resources = %+v", c.Resources)
+	}
+	r := c.Resources[0]
+	if r.Name != "" || r.Path != "/mcp" || r.UpstreamURL != c.UpstreamURL || r.Scope != "files" || r.UpstreamCredential != "k3y" ||
+		r.AssertionHeader != "X-Id" || r.Settings != nil || r.SecretFiles != nil {
+		t.Errorf("the flat settings' resource = %+v", r)
+	}
+	if got := c.SecretFiles(); len(got) != 2 {
+		t.Errorf("SecretFiles() = %v, want the proxy's two, each once", got)
+	}
+}
+
+func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
+	const ok = `{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}`
+	file := func(entries ...string) string { return `{"resources": [` + strings.Join(entries, ",") + `]}` }
+	cases := []struct {
+		name, file string
+		env        []string
+		want       string
+	}{
+		{"a flat per-resource setting beside it", file(ok), []string{"BYWARD_UPSTREAM_URL=http://x:9000/mcp"},
+			"BYWARD_UPSTREAM_URL is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-url of a resource in the file, and remove it here"},
+		{"a flat secret beside it", file(ok), []string{"BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/entra"},
+			"BYWARD_UPSTREAM_CREDENTIAL_FILE is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-credential-file"},
+		{"a public URL with a path", file(ok), []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp"},
+			"BYWARD_PUBLIC_URL: want the origin only, such as https://mcp.example.com, beside a resources file; got a path"},
+		{"app-only callers", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"},
+			"BYWARD_APP_TOKENS is set, but app-only callers are not served beside BYWARD_RESOURCES_FILE yet (ADR-0035 §8)"},
+		{"a relative file", file(ok), []string{"BYWARD_RESOURCES_FILE=resources.json"}, "BYWARD_RESOURCES_FILE: want an absolute path"},
+		{"not JSON", `{"resources": [`, nil, "BYWARD_RESOURCES_FILE: want a JSON object with the key resources; got a file where JSON that does not parse"},
+		{"an array at the top", `[]`, nil, "got a file where a value that is not a JSON object"},
+		{"a key twice", `{"resources": [], "resources": []}`, nil, "got a file where an object that holds a key twice"},
+		{"data after it", file(ok) + `{}`, nil, "got a file where data after the JSON object"},
+		{"an unknown top key", `{"resource": []}`, nil, "BYWARD_RESOURCES_FILE: want keys it takes; got an unknown key (8 characters, not shown) (did you mean resources?)"},
+		{"no resources key", `{}`, nil, "got one without it"},
+		{"resources not an array", `{"resources": {}}`, nil, "BYWARD_RESOURCES_FILE: resources: want an array of resources; got an object"},
+		{"no resource", `{"resources": []}`, nil, "want at least one resource; got an empty array"},
+		{"a resource not an object", file(`"a"`), nil, "BYWARD_RESOURCES_FILE: resource 1 of 1: want a JSON object; got a value that is not a JSON object"},
+		{"no name", file(`{"path": "/a", "upstream-url": "http://a:9000/mcp"}`), nil, "BYWARD_RESOURCES_FILE: resource 1 of 1: name: want a name of 1 to 32 characters a to z, 0 to 9 and -, such as graph; got none"},
+		{"a name in upper case", file(`{"name": "Graph", "path": "/a"}`), nil, "resource 1 of 1: name: want a name of 1 to 32 characters a to z, 0 to 9 and -, such as graph; got a value (5 characters, not shown): it has a character other than a to z, 0 to 9 and -"},
+		{"a long name", file(`{"name": "` + strings.Repeat("a", 33) + `", "path": "/a"}`), nil, "it is 33 characters long"},
+		{"an empty name", file(`{"name": "", "path": "/a"}`), nil, "resource 1 of 1: name: want a name of 1 to 32 characters a to z, 0 to 9 and -, such as graph; got nothing"},
+		{"a name that is a number", file(`{"name": 1, "path": "/a"}`), nil, "resource 1 of 1: name: want a name of 1 to 32 characters a to z, 0 to 9 and -, such as graph; got a number"},
+		{"a name twice", file(ok, `{"name": "a", "path": "/b", "upstream-url": "http://b:9000/mcp"}`), nil, "BYWARD_RESOURCES_FILE: resource a: name: want a name no other resource has; got a again"},
+		{"a path twice", file(ok, `{"name": "b", "path": "/a", "upstream-url": "http://b:9000/mcp"}`), nil, "BYWARD_RESOURCES_FILE: resource b: path: want a path no other resource has; got /a again"},
+		{"no path", file(`{"name": "a"}`), nil, "BYWARD_RESOURCES_FILE: resource a: path: want an absolute path without a trailing slash, such as /graph/mcp; got none"},
+		{"a relative path", file(`{"name": "a", "path": "a"}`), nil, "resource a: path: want an absolute path without a trailing slash, such as /graph/mcp; got a value (1 character, not shown): it does not start with /"},
+		{"the root", file(`{"name": "a", "path": "/"}`), nil, "it is /, the whole origin"},
+		{"a trailing slash", file(`{"name": "a", "path": "/a/"}`), nil, "it ends in /"},
+		{"an empty segment", file(`{"name": "a", "path": "/a//b"}`), nil, "it has an empty segment (//)"},
+		{"a dot-dot segment", file(`{"name": "a", "path": "/a/../b"}`), nil, "it has a . or .. segment"},
+		{"a pattern character", file(`{"name": "a", "path": "/a/{x}"}`), nil, "it has a character other than letters, digits, - . _ and ~"},
+		{"a percent sign", file(`{"name": "a", "path": "/a%2Fb"}`), nil, "it has a character other than letters, digits, - . _ and ~"},
+		{"a long path", file(`{"name": "a", "path": "/` + strings.Repeat("a", 256) + `"}`), nil, "it is 257 characters long, more than 256"},
+		{"an unknown key", file(`{"name": "a", "path": "/a", "upstrem-url": "http://a:9000/mcp"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (11 characters, not shown) (did you mean upstream-url?)"},
+		{"a secret given inline", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-credential": "Bearer x"}`), nil,
+			"got an unknown key (19 characters, not shown) (secrets come from a file: did you mean upstream-credential-file?)"},
+		{"a proxy's own setting", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "listen": "127.0.0.1:1"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (6 characters, not shown)"},
+		{"an empty string", file(`{"name": "a", "path": "/a", "upstream-url": ""}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-url: want a string; got a value (2 characters, not shown): it is an empty string"},
+		{"null", file(`{"name": "a", "path": "/a", "upstream-url": null}`), nil, "resource a: upstream-url: want a string; got a value (4 characters, not shown): it is null"},
+		{"a number", file(`{"name": "a", "path": "/a", "upstream-url": 9000}`), nil, "resource a: upstream-url: want a string; got a value (4 characters, not shown): it is a number"},
+		{"a string for a boolean", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "identity-headers": "true"}`), nil,
+			"resource a: identity-headers: want true or false; got a value (6 characters, not shown): it is a string"},
+		{"a boolean for a string", file(`{"name": "a", "path": "/a", "upstream-url": true}`), nil, "resource a: upstream-url: want a string; got a value (4 characters, not shown): it is a boolean"},
+		{"a string for a list", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-strip-headers": "X-A,X-B"}`), nil,
+			`resource a: upstream-strip-headers: want an array of strings, none empty or holding "," or white space at either end; got a value (9 characters, not shown): it is a string`},
+		{"a list entry with the separator", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-strip-headers": ["X-A", "X-B,X-C"]}`), nil,
+			`resource a: upstream-strip-headers: want an array of strings, none empty or holding "," or white space at either end; got entry 2 of 2 (7 characters, not shown): it is empty, holds the separator or has white space at an end`},
+		{"a scope with a space", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "obo-scopes": ["https://graph.microsoft.com/User.Read Mail.Read"]}`), nil,
+			`resource a: obo-scopes: want an array of strings, none empty or holding " " or white space at either end; got entry 1 of 1`},
+		{"an empty list", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "assertion-claims": []}`), nil, "resource a: assertion-claims: want an array of strings"},
+		{"an array for a string", file(`{"name": "a", "path": "/a", "upstream-url": ["http://a:9000/mcp"]}`), nil, "resource a: upstream-url: want a string; got a value (21 characters, not shown): it is an array"},
+		{"no upstream", file(`{"name": "a", "path": "/a"}`), nil, "BYWARD_RESOURCES_FILE: resource a: upstream-url is required (or BYWARD_RESOURCES_FILE: resource a: upstream-command)"},
+		{"a bad URL, named by its key", file(`{"name": "a", "path": "/a", "upstream-url": "ftp://a/x?key=S3CRET"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-url: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (20 characters, not shown)"},
+		{"both upstreams", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-command": ["/bin/x"]}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-url and BYWARD_RESOURCES_FILE: resource a: upstream-command are both set: an upstream is either HTTP or stdio"},
+		{"an HTTP key beside a stdio upstream, advised in the file's terms", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"], "upstream-credential-file": "/run/secrets/entra"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-credential-file is for an HTTP upstream; give a stdio upstream its credential with upstream-env-file"},
+		{"an assertion key beside a stdio upstream", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"], "assertion-header": "X-Id"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: assertion-header is set, but the upstream is stdio: it applies only to an HTTP upstream (upstream-url); remove it"},
+		{"a stdio key beside an HTTP upstream", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "stdio-isolation": "on"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: stdio-isolation is set, but the upstream is HTTP: it applies only to a stdio upstream (upstream-command); remove it"},
+		{"a missing secret file, named by its key", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-credential-file": "nope"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-credential-file: want the path of a file holding the secret, such as /run/secrets/upstream-credential; got a value (16 characters, not shown): it cannot be read"},
+		{"a secret's file not a string", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-credential-file": 1}`), nil,
+			"resource a: upstream-credential-file: want the path of a file holding the secret, relative to the resources file's directory or absolute; got a value (1 character, not shown): it is a number"},
+		{"a secret in a key that is not one", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "resource-name": "ghp_` + strings.Repeat("Q7", 18) + `"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: resource-name: want a value that is not a secret (give a secret only in a secret setting's file); got a value (40 characters, not shown): it looks like a GitHub token"},
+		{"a header clash in one resource", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-credential-file": "/run/secrets/entra", "upstream-credential-header": "x_api_key", "assertion-header": "X-Api-Key"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-credential-header and BYWARD_RESOURCES_FILE: resource a: assertion-header name the same header"},
+		{"a stdio cap with no stdio resource", file(ok), []string{"BYWARD_STDIO_MAX_PROCESSES=4"},
+			"BYWARD_STDIO_MAX_PROCESSES is set, but no resource in BYWARD_RESOURCES_FILE is stdio: it applies only to a stdio upstream; remove it"},
+		{"assertion keys with no HTTP resource", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"]}`), []string{"BYWARD_ASSERTION_KEYS_DIR=/k"},
+			"BYWARD_ASSERTION_KEYS_DIR is set, but no resource in BYWARD_RESOURCES_FILE is HTTP: it applies only to an HTTP upstream; remove it"},
+		{"too many resources", file(slices.Repeat([]string{ok}, 101)...), nil, "BYWARD_RESOURCES_FILE: resources: want at most 100 resources; got 101"},
+		{"a file too large", `{"resources": [` + strings.Repeat(" ", 1<<20) + `]}`, nil, "BYWARD_RESOURCES_FILE: want a file of at most 1048576 bytes; got 1048593 bytes"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadResources(t, tc.file, nil, tc.env...)
+			if err == nil || !isConfigError(err) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v\nwant a config error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A resource's path may not equal or sit under a path byward serves itself (ADR-0035 §3).
+func TestAResourcesPathIsRefusedOnOrUnderAPathTheProxyServes(t *testing.T) {
+	for _, r := range ReservedPaths {
+		for _, p := range []string{r, r + "/x"} {
+			t.Run(p, func(t *testing.T) {
+				_, err := loadResources(t, `{"resources": [{"name": "a", "path": "`+p+`", "upstream-url": "http://a:9000/mcp"}]}`, nil)
+				want := "BYWARD_RESOURCES_FILE: resource a: path: want an absolute path without a trailing slash, such as /graph/mcp; got " + p + ": byward serves " + r + " itself"
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("got %v, want %q", err, want)
+				}
+			})
+		}
+	}
+	// A path that only starts like a reserved one is not under it.
+	if _, err := loadResources(t, `{"resources": [{"name": "a", "path": "/tokens", "upstream-url": "http://a:9000/mcp"}]}`, nil); err != nil {
+		t.Errorf("/tokens: %v", err)
+	}
+}
+
+// Without a resources file nothing changes (ADR-0035 §10): a deployment's settings load as before,
+// and the file's own setting is the only new one.
+func TestWithoutAResourcesFileThePublicURLStillNeedsItsPath(t *testing.T) {
+	_, err := load(t, nil, "BYWARD_PUBLIC_URL=https://mcp.example.com")
+	if err == nil || !strings.Contains(err.Error(), "BYWARD_PUBLIC_URL: want the MCP endpoint's path without a trailing slash") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The token exchange's client is the proxy's own; it is refused once when no resource exchanges a
+// token, never once per resource.
+func TestAnExchangeClientWithNoResourceExchangingIsRefusedOnce(t *testing.T) {
+	file := `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}, {"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp"}]}`
+	read := func(p string) ([]byte, error) {
+		switch p {
+		case "/etc/byward/resources.json":
+			return []byte(file), nil
+		case "/run/secrets/oidc", "/run/secrets/obo":
+			return []byte("s3cret"), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	env := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE=/etc/byward/resources.json", "BYWARD_IDP=keycloak",
+		"BYWARD_OIDC_ISSUER=https://kc.example.com/realms/r", "BYWARD_OIDC_CLIENT_ID=byward", "BYWARD_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc",
+		"BYWARD_GATE_ROLES=r", "BYWARD_OBO_CLIENT_ID=x", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/obo"}
+	_, _, err := Load(nil, env, read)
+	const want = "BYWARD_OBO_CLIENT_ID is for the token exchange, which a resource's obo-audience turns on, and no resource in BYWARD_RESOURCES_FILE sets one"
+	if err == nil || strings.Count(err.Error(), want) != 1 {
+		t.Fatalf("got %v, want %q once", err, want)
+	}
+	file = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "obo-audience": "api", "obo-scopes": ["api-scope"]}, {"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp"}]}`
+	if _, _, err := Load(nil, env, read); err != nil {
+		t.Fatalf("with one resource exchanging: %v", err)
+	}
+}
+
+// Every per-resource setting is a key of a resource, and parsed there as its flat form is: the
+// shape, parser and refusal are the setting's own, named by the key.
+func TestEveryPerResourceSettingIsAKeyOfAResource(t *testing.T) {
+	keys := resourceSettings()
+	n := 0
+	for _, s := range registry {
+		if !s.PerResource {
+			continue
+		}
+		n++
+		if got, ok := keys[s.ResourceKey()]; !ok || got.Name != s.Name {
+			t.Errorf("%s: no resource key %s", s.Name, s.ResourceKey())
+		}
+		if resourceOwnKeys[s.ResourceKey()] {
+			t.Errorf("%s: its key is one of a resource's own", s.Name)
+		}
+	}
+	if n != len(keys) || n == 0 {
+		t.Errorf("%d per-resource settings, %d keys", n, len(keys))
+	}
+}
+
+// A per-resource setting of the proxy's own group, or one keyed as a resource's own name or path,
+// stops the program at init.
+func TestAPerResourceSettingOutsideAResourcesGroupsPanics(t *testing.T) {
+	cases := []struct {
+		s    Setting
+		want string
+	}{
+		{Setting{Name: "probe", Group: GroupIdP, PerResource: true}, "config: setting probe is in group IdP, which is the proxy's own: drop PerResource"},
+		{Setting{Name: "path", Group: GroupEndpoint, PerResource: true, shape: pathShape}, "config: setting path has the resource key path, which is a resource's own"},
+		{Setting{Name: "probe", Group: GroupIdP}, ""},
+		{Setting{Name: "probe", Group: GroupIdentity, PerResource: true, shape: asGivenShape}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != tc.want && (r != nil || tc.want != "") {
+					t.Errorf("checkPerResource panicked with %#v, want %q (none when empty)", r, tc.want)
+				}
+			}()
+			checkPerResource([]Setting{tc.s})
+		})
+	}
+	checkPerResource(registry)
+}
+
+// A one-entry resources file is not the flat settings: its resource is named and mounted at its own
+// path, and there is no default resource (ADR-0035 §11).
+func TestAOneEntryResourcesFileHasNoDefaultResource(t *testing.T) {
+	c, err := loadResources(t, `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Resources) != 1 || c.DefaultResource != nil || c.Resources[0].Name != "a" {
+		t.Errorf("resources %+v, default %v", c.Resources, c.DefaultResource)
+	}
+}
+
+// While Config keeps its own per-resource fields (until #860), the flat settings' Resource is a copy
+// of them: every Resource field but its name, path and settings has a Config field of the same name,
+// type and value, for an HTTP and a stdio upstream with every field away from its default where one
+// can be.
+func TestTheFlatResourceIsConfigsOwnFields(t *testing.T) {
+	read := func(p string) ([]byte, error) {
+		switch p {
+		case "/run/secrets/up":
+			return []byte("k3y"), nil
+		case "/run/secrets/env":
+			return []byte("A=b"), nil
+		}
+		return baseFiles(p)
+	}
+	http := append(slices.Clone(base), "BYWARD_UPSTREAM_HEADER_TIMEOUT=7s", "BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/up",
+		"BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Key", "BYWARD_UPSTREAM_STRIP_HEADERS=X-A", "BYWARD_SCOPE=files", "BYWARD_SCOPE_DESCRIPTION=Files",
+		"BYWARD_RESOURCE_NAME=Files", "BYWARD_RESOURCE_DOCUMENTATION=https://docs.example.com", "BYWARD_ASSERTION_HEADER=X-Id",
+		"BYWARD_ASSERTION_CLAIMS=roles,groups", "BYWARD_ASSERTION_UNVERIFIED_EMAIL=true", "BYWARD_IDENTITY_HEADERS=true",
+		"BYWARD_OBO_SCOPES=api://x/.default", "BYWARD_OBO_HEADER=X-Down", "BYWARD_OBO_HEADER_VALUE=bare")
+	stdio := slices.DeleteFunc(slices.Clone(base), func(e string) bool { return strings.HasPrefix(e, "BYWARD_UPSTREAM_URL=") })
+	stdio = append(stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/x","-v"]`, "BYWARD_UPSTREAM_ENV_FILE=/run/secrets/env", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT=2m",
+		"BYWARD_STDIO_REQUEST_TIMEOUT=9s", "BYWARD_STDIO_ISOLATION=on", "BYWARD_STDIO_ISOLATION_PATHS=/opt/x")
+	own := map[string]bool{"Name": true, "Path": true, "Settings": true, "SecretFiles": true, "values": true}
+	for name, env := range map[string][]string{"http": http, "stdio": stdio} {
+		t.Run(name, func(t *testing.T) {
+			c, _, err := Load(nil, env, read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, cv := reflect.ValueOf(*c.DefaultResource), reflect.ValueOf(*c)
+			for i := range r.NumField() {
+				f := r.Type().Field(i)
+				if own[f.Name] {
+					continue
+				}
+				cf := cv.FieldByName(f.Name)
+				switch {
+				case !cf.IsValid() || cf.Type() != f.Type:
+					t.Errorf("Resource.%s has no Config field of its name and type", f.Name)
+				case !reflect.DeepEqual(r.Field(i).Interface(), cf.Interface()):
+					t.Errorf("Resource.%s = %v, Config's %v", f.Name, r.Field(i), cf)
+				}
+			}
+		})
+	}
+}

@@ -160,6 +160,19 @@ type Config struct {
 	// with its own network namespace; host networking does not count (see ownNetwork).
 	InContainer bool
 
+	// Resources are the protected resources the proxy serves (ADR-0035), never none: the flat settings
+	// make one, named "", at the public URL's path; a resources file makes one per entry. ResourcesFile
+	// is that file's path, "" without one. With a file, Config's own per-resource fields are left at
+	// their defaults: read them from Resources. Those fields are temporary: they duplicate the flat
+	// settings' Resource until #860 removes them (TestTheFlatResourceIsConfigsOwnFields pins the copy).
+	Resources     []Resource
+	ResourcesFile string
+	// DefaultResource is the flat settings' one resource, Resources[0], and nil with a resources file,
+	// even a one-entry one (ADR-0035 §11): the resource a request that names none gets, and the one
+	// whose metadata is also served at the root. Code outside config reads it, never ResourcesFile, to
+	// tell the two forms apart.
+	DefaultResource *Resource
+
 	Values *Values
 	// ListWarnings are the host lists' entries that their check cannot tell apart once folded (ADR-0032
 	// R7): two that name the same host or origin, or one that names a host always allowed anyway (the
@@ -193,7 +206,7 @@ func Load(args, environ []string, readFile readFileFunc) (*Config, Actions, erro
 	if act.Version {
 		return nil, act, nil
 	}
-	c, err := validate(vals, inContainer(readFile), true)
+	c, err := validate(vals, readFile, inContainer(readFile), true)
 	return c, act, err
 }
 
@@ -205,7 +218,7 @@ func LoadEnvironment(environ []string, readFile readFileFunc) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return validate(vals, inContainer(readFile), false)
+	return validate(vals, readFile, inContainer(readFile), false)
 }
 
 // authSettings validate authenticated mode's settings, in this order; a feature with settings of its
@@ -229,9 +242,12 @@ var dependentAuthSettings = []func(*Config, *Values) []error{
 	(*Config).onBehalfOf,
 }
 
-// validate checks the resolved settings. container says byward runs in a container; dashes says the
-// command takes a stdio upstream command after --, so an error may suggest one.
-func validate(v *Values, container, dashes bool) (*Config, error) {
+// validate checks the resolved settings. readFile reads the resources file and its secret files;
+// container says byward runs in a container; dashes says the command takes a stdio upstream command
+// after --, so an error may suggest one. With a resources file, every per-resource setting is read for
+// each resource there (Config.resources), and the flat ones, all at their defaults, are not checked.
+func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config, error) {
+	withFile := !v.empty("resources-file")
 	if errs := parseSecretKinds(v); len(errs) > 0 { // before any parser reads the value, or anything shows it
 		return nil, joinErrors(errs)
 	}
@@ -266,7 +282,7 @@ func validate(v *Values, container, dashes bool) (*Config, error) {
 		c.Relaxations = append(c.Relaxations, relaxed)
 	}
 
-	c.PublicURL, err = parsePublicURL(v.value("public-url"))
+	c.PublicURL, err = parsePublicURLAs(v.value("public-url"), withFile)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -279,7 +295,9 @@ func validate(v *Values, container, dashes bool) (*Config, error) {
 			}
 		}
 	}
-	errs = append(errs, c.upstream(v, dashes)...)
+	if !withFile {
+		errs = append(errs, c.upstream(v, dashes)...)
+	}
 	errs = append(errs, c.tls(v)...)
 
 	if c.Listen, err = parseListen(v.value("listen"), "host:port such as 127.0.0.1:8080"); err != nil {
@@ -316,7 +334,7 @@ func validate(v *Values, container, dashes bool) (*Config, error) {
 	if c.NoAuth && c.PublicURL != nil {
 		errs = append(errs, checkNoAuth(c, v)...)
 	}
-	if c.NoAuth && v.stdioUpstream() {
+	if c.NoAuth && v.stdioUpstream() { // with a resources file, Config.resources says it for any stdio resource
 		c.Relaxations = append(c.Relaxations, "stdio upstream without authentication: anyone who can reach the proxy starts upstream processes, bounded only by "+
 			v.NameAsGiven("stdio-max-processes")+", and every process runs as the same anonymous user")
 	}
@@ -327,16 +345,36 @@ func validate(v *Values, container, dashes bool) (*Config, error) {
 		c.ListWarnings = append(c.ListWarnings, c.serverListWarnings()...) // a refused entry makes validate return no Config
 	}
 	errs = append(errs, c.upstreamCredential(v)...)
-	if !c.NoAuth {
+	if !c.NoAuth && !withFile {
 		for _, check := range dependentAuthSettings {
 			errs = append(errs, check(c, v)...)
 		}
 	}
 	errs = append(errs, c.headerClashes()...)
+	if withFile {
+		errs = append(errs, uniqueErrors(c.resources(v, readFile))...)
+	} else if c.PublicURL != nil {
+		c.Resources = []Resource{resourceOf("", c.PublicURL.Path, c, v)}
+		c.DefaultResource = &c.Resources[0]
+	}
 	if len(errs) > 0 {
 		return nil, joinErrors(errs)
 	}
 	return c, nil
+}
+
+// uniqueErrors is errs without a refusal said twice: a setting of the proxy's own that each resource's
+// checks read, such as an exchange client's, is refused once per resource (Config.resources).
+func uniqueErrors(errs []error) []error {
+	seen := map[string]bool{}
+	out := errs[:0:0]
+	for _, e := range errs {
+		if !seen[e.Error()] {
+			seen[e.Error()] = true
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // Origin is the public URL's origin as browsers send it (browserOrigin).

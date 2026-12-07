@@ -261,6 +261,7 @@ var contextOf = map[string]string{
 	"obo-client-key":     "oidc, an exchange client's ID",
 	"obo-client-key-alg": "oidc, an exchange client's key",
 	"obo-client-key-id":  "oidc, an exchange client's key",
+	"resources-file":     "entra, an origin", // the flat upstream is refused beside it
 }
 
 // leakContext is the context a setting is tried in: one where it applies, so config refuses a value
@@ -320,10 +321,12 @@ func leakContexts(t *testing.T, program string) map[string][]string {
 		"google":                            append(slices.Clone(oidcBase), "BYWARD_IDP=google", "BYWARD_OIDC_CLIENT_ID=abc", "BYWARD_GATE_ALLOW_EMPTY=true"),
 		"stdio":                             append(append(stdioAuthEnv(t), listen...), "BYWARD_UPSTREAM_COMMAND="+string(command)),
 		"app":                               append(slices.Clone(entra), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"),
+		"entra, an origin":                  append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN=192.0.2.1:8080", "BYWARD_INTERNAL_LISTEN="),
 	}
 	// These need the setting tried in them, so config refuses each alone; every other loads as it is.
 	needsItsSetting := map[string]bool{"entra, no secret": true, "oidc, no secret": true,
-		"entra, a TLS key": true, "entra, a TLS certificate": true, "oidc, an exchange client's secret": true, "oidc, an exchange client's ID": true}
+		"entra, a TLS key": true, "entra, a TLS certificate": true, "oidc, an exchange client's secret": true, "oidc, an exchange client's ID": true,
+		"entra, an origin": true}
 	for name, env := range contexts {
 		if _, _, err := config.Load(nil, env, os.ReadFile); (err != nil) != needsItsSetting[name] {
 			t.Fatalf("the %s context: Load = %v, want it refused alone %v", name, err, needsItsSetting[name])
@@ -622,4 +625,81 @@ func flagNames(fs *flag.FlagSet) []string {
 	var names []string
 	fs.VisitAll(func(f *flag.Flag) { names = append(names, f.Name) })
 	return names
+}
+
+// Every form above, given as a per-resource key in a resources file, is shown by no command, and a
+// refusal of it names the file, the resource and the key (ADR-0035 §2, ADR-0031): the walk above for
+// the values a resources file holds. A secret's key names a file holding the form.
+func TestNoCommandShowsAResourcesKeysHiddenOrRefusedValue(t *testing.T) {
+	pgtest.ClearEnv(t)
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve := []string{"BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN=192.0.2.1:8080", "BYWARD_INTERNAL_LISTEN=", "BYWARD_LOG_FORMAT=json"}
+	httpEnv, stdioEnv := append(authEnv(t), serve...), append(stdioAuthEnv(t), serve...)
+	commands := [][]string{nil, {"check", "--offline"}, {"--print-config"}}
+	keys := 0
+	for _, s := range allSettings(t, leakContexts(t, program)["entra"]) {
+		if !s.PerResource {
+			continue
+		}
+		keys++
+		key := s.Name
+		if s.Secret() {
+			key = strings.TrimPrefix(s.FileFlag(), "--")
+		}
+		for _, form := range append(slices.Clone(secretForms), hostForm) {
+			dir := t.TempDir()
+			value := any(given(s, form.value, program))
+			switch {
+			case s.Secret():
+				if err := os.WriteFile(filepath.Join(dir, "value"), []byte(form.value), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				value = "value"
+			case s.Name == "upstream-command":
+				value = []string{program, form.value}
+			case s.IsList() || s.Name == "obo-scopes" || s.Name == "stdio-isolation-paths":
+				value = []string{form.value}
+			}
+			resource := map[string]any{"name": "a", "path": "/a", key: value}
+			if s.Group == config.GroupStdioUpstream && s.Name != "upstream-command" {
+				resource["upstream-command"] = []string{program}
+			} else if s.Group != config.GroupStdioUpstream && s.Name != "upstream-url" {
+				resource["upstream-url"] = "http://127.0.0.1:9/mcp"
+			}
+			file, _ := json.Marshal(map[string]any{"resources": []any{resource}}) // maps of strings always marshal
+			path := filepath.Join(dir, "resources.json")
+			if err := os.WriteFile(path, file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env := httpEnv
+			if s.Group == config.GroupStdioUpstream {
+				env = stdioEnv
+			}
+			cellEnv := append(slices.Clone(env), "BYWARD_RESOURCES_FILE="+path)
+			named := "BYWARD_RESOURCES_FILE: resource a: " + key
+			_, _, loadErr := config.Load(nil, cellEnv, os.ReadFile)
+			if loadErr != nil && shows(loadErr.Error()) {
+				t.Errorf("%s (%s): config's refusal shows a secret: %v", named, form.name, loadErr)
+			}
+			for _, args := range commands {
+				code, stdout, stderr := runDone(args, cellEnv...)
+				// As above: an accepted URL shows its host, and an accepted value of a setting that does not
+				// hide it shows the value.
+				accepted := loadErr == nil && (form == hostForm || !slices.Contains(hidingSettings, s.Name))
+				if got := stdout + stderr; shows(got) && !accepted {
+					t.Errorf("%s (%s), %v: exit %d, a secret is shown:\n%s", named, form.name, args, code, got)
+				} else if loadErr != nil && (code != exitConfig || !strings.Contains(got, "BYWARD_RESOURCES_FILE: resource a: ")) {
+					t.Errorf("%s (%s), %v: exit %d, want %d naming the resource:\n%s", named, form.name, args, code, exitConfig, got)
+				} else if loadErr == nil && len(args) == 1 && (code != exitOK || !strings.Contains(got, "\n"+named+"=")) {
+					t.Errorf("%s (%s), --print-config: exit %d, want the key's line:\n%s", named, form.name, code, got)
+				}
+			}
+		}
+	}
+	if keys == 0 {
+		t.Fatal("no per-resource setting was tried")
+	}
 }
