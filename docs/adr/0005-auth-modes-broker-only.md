@@ -1,6 +1,6 @@
 # ADR-0005: Auth modes — broker only in v0.1
 
-- Status: Accepted; amended by ADR-0027
+- Status: Accepted; amended by ADR-0027; amended by ADR-0035 (proposed)
 - Date: 2026-11-05
 - Issue: #4 (F3)
 
@@ -33,6 +33,9 @@ oauth2-proxy #3167, asks for MCP auth in front of Keycloak — which a broker al
 4. **A missing `resource` parameter at our `/authorize` and `/token` means our own resource
    URL.** We front exactly one resource, and Claude Code omits it (#90497). This is a named
    client-quirk leniency with its own test.
+   _Amended by ADR-0035 (proposed, planned for v0.7):_ with a resources file, a missing `resource` at `/authorize` is
+   inferred from a scope only one resource has, else `invalid_target`; at `/token` and refresh it means
+   the grant's resource. There is no default resource.
 
 ## Considered options
 

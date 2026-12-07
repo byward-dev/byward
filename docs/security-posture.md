@@ -7,7 +7,8 @@ enforced and tested. This page describes `main`; v0.6.0 is the latest release. I
 
 ## What it is
 
-An **auth-only** proxy in front of one **upstream** MCP server. To MCP clients it acts as a
+An **auth-only** proxy in front of one **upstream** MCP server (several, each its own protected
+resource, are **planned** for v0.7: ADR-0035). To MCP clients it acts as a
 protected resource (RFC 9728) and as an OAuth 2.1 authorization server (the **broker**). It signs
 users in at an **IdP** and then relays MCP traffic to the upstream
 ([ADR-0001](adr/0001-scope-auth-only-proxy-entra-first-class.md),
@@ -95,7 +96,7 @@ memory are readable. And a compromised IdP or IdP tenant admin.
 ## Security invariants
 
 Every change must keep these invariants (AGENTS.md, CONTRIBUTING.md); this table is their only full
-list. Status on `main`:
+list. Status on `main`; rows marked **planned** are not built yet:
 
 | # | Invariant | Enforced in | Tested by |
 |---|---|---|---|
@@ -119,6 +120,10 @@ list. Status on `main`:
 | 18 | Every `http.Server` timeout and `MaxHeaderBytes` is set; builds use the latest Go patch release; `govulncheck` is green (ADR-0018). | `internal/server/run.go` (`hardened`); Go pinned in `mise.toml`, with a weekly `go-version.yml` check; `govulncheck` (pinned) runs for linux and darwin in `mise run check`, so in CI, and weekly | `TestNewConfiguresHardenedLimitsAndLoopbackBind`, `mise run vuln` |
 | 19 | The proxy never sends its own IdP credential on a caller's behalf; app-only tokens are accepted only with a pinned issuer and audience, `idtyp=app` and a required app role (ADR-0022). | `/token` offers no `client_credentials`, jwt-bearer or token-exchange grant (`internal/broker/token.go`). App-only tokens, opt-in (`BYWARD_APP_TOKENS=entra`), are chosen by format, never by fallback (`resource.Dispatch`), and checked with a pinned issuer, audience, `RS256`, `typ: JWT`, `idtyp=app`, no `scp` and a required app role on every request (`internal/idp/entra/app.go`, `internal/gate/app.go`, `internal/apptoken`) | `TestTokenEndpointRechecks`, `TestAnAppTokenIsRefusedAtEveryOAuthEndpoint`, `TestTheValidatorIsChosenByFormatAndNeverFallsBack`, `FuzzTheValidatorIsChosenByFormatAndNeverFallsBack`, `TestAnAppOnlyTokenFailingAnyCheckIsRefused`, `TestAUsersEntraTokenIsRefusedAtTheMCPEndpoint`, `TestAnAppWithoutTheRoleIsForbiddenAndNeverReachesTheUpstream` |
 | 20 | On Linux, no other process of byward's uid, its stdio upstream processes among them, can read byward's environment (`/proc/<pid>/environ`) or memory (`/proc/<pid>/mem`), or see what its fds are (`/proc/<pid>/fd/<n>`). | `internal/server/dumpable_linux.go` (`NonDumpable`: `prctl(PR_SET_DUMPABLE, 0)`), called first in `cmd/byward/main.go` (`run`) for every command, which exits 1 if it fails. The environ and fd reads need a ptrace READ check and the memory read an ATTACH check, and a non-dumpable process fails both for a caller without `CAP_SYS_PTRACE`. Its `/proc/<pid>` files then belong to root, so a non-root process cannot list its fds either, and a root one lists only their numbers. A child's `execve` sets its own flag again, so upstream processes are unaffected. Costs: no core dump, and the operator cannot read the environment or attach a debugger as the same uid either | `TestAStdioUpstreamCannotReadBywardsEnvironmentOrMemory`, `TestAChildCannotReadBywardOnceItIsNotDumpable` (with a control run that shows the reads are open otherwise, and byward's own `/proc` reads still working), `TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy`, `TestBywardIsNotDumpableAfterAnyCommand`, `TestBywardRefusesToStartWhenItCannotBecomeNonDumpable`, `TestNonDumpableMakesOneCallAndReportsItsRefusal` |
+| 21 | **planned** for v0.7 (ADR-0035): with several protected resources, a proxy token for one resource is refused at every other. | Planned: each resource's endpoint opens tokens with its own resource URL as associated data (`internal/token`, as invariant 6 does for today's one resource) | Planned: an HTTP-level test with two resources |
+| 22 | **planned** for v0.7 (ADR-0035): each upstream gets only its own resource's credential, assertion and downstream token. | Planned: per-resource relay and On-Behalf-Of settings (`internal/server` wiring) | Planned |
+| 23 | **planned** for v0.7 (ADR-0035): a refresh stays on its grant's resource; a refresh naming another resource gets `invalid_target`. | Planned: the refresh mints for the grant's stored resource (`internal/broker/refresh.go`) | Planned |
+| 24 | **planned** for v0.7 (ADR-0035): with stdio isolation in effect, a stdio process reaches only its own resource's secrets and downstream token. | Planned: the process key includes the resource; the token socket answers only its resource's token; Landlock keeps every other resource's secret files and session directories out of reach (`internal/upstream/stdio`) | Planned: a cross-resource test in Linux CI |
 
 ## Secure defaults
 
