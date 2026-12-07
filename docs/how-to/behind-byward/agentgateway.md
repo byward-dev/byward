@@ -40,29 +40,47 @@ MCP client ──► byward ─────────────────�
 | One MCP endpoint for several servers; tool names prefixed with the server's name (`a_whoami`) | no | yes |
 | One exchange per MCP server | no | yes (`backendAuth.oauthTokenExchange` per target) |
 
-> **Limits.** Read these before you choose this design.
-> - **Revocation waits for the second hop's tokens to expire.** byward keeps each user's downstream
->   token until a minute before it expires. agentgateway caches each exchanged token until 15 s
->   before it expires (source: `http/auth/oauth/cache.rs`). The IdP refuses a new exchange at once
->   after the user's session ends, so access lasts until the cached second-hop token expires.
->   - **Keycloak:** the second-hop tokens lasted 5 minutes, Keycloak's default. A user whose
->     session was ended kept full access on the cached tokens; every call failed by 5 min 49 s
->     after the logout **(run)**.
->   - **Entra:** the second-hop tokens lasted about an hour in the run **(run**, from their `exp`).
->     Expect a revoked user to keep access for up to that long **(not run)**.
->   - **Shorter:** `cache: { maxEntries: 0 }` on each target turns agentgateway's cache off, so
->     every call is exchanged again at the IdP **(not run)**.
-> - **The client sees a bare 400.** Every refused second-hop exchange in the runs (a 400 from the
->   IdP) reached the client as HTTP 400 "invalid request", without the IdP's error code **(run)**.
->   - That covers a missing permission or resource and, by agentgateway's code, a Conditional
->     Access or MFA claims challenge, which Entra answers with 400 **(source**: a 4xx other than
->     401 and 403 from the token endpoint becomes `InvalidRequest`, and the IdP's body is logged
->     only at debug level, `http/auth/oauth/transport.rs`).
->   - A 401 or 403, such as a wrong agentgateway client secret, takes another error path
->     **(source**; not run).
->   - A client cannot answer the challenge.
-> - **On Entra, `sub` differs per app.** The user's `sub` at an MCP server is not the one byward
->   or agentgateway sees. Use `oid` and `tid` as the user's key **(run)**.
+## When this setup is useful
+
+- **Useful when:** several MCP servers each need a token for the user, for their own API
+  (On-Behalf-Of on Entra, token exchange on Keycloak), and clients should see them behind one
+  endpoint.
+- **Not the best fit when:**
+  - **One MCP server:** byward alone gets the user a token for its API
+    ([downstream APIs](../downstream-apis.md)).
+  - **Revocation must take effect at once:** a revoked user keeps access until the cached
+    second-hop token expires ([Limits](#limits)).
+  - **Clients need the IdP's error or MFA challenge:** they get a bare 400 (for an MFA challenge,
+    by agentgateway's code; [Limits](#limits)).
+- **What it costs:**
+  - a second service to run and secure, reachable only by byward ([step 2](#2-configure-byward));
+  - an app or client per MCP server at the IdP ([step 1](#1-register-agentgateway-and-the-mcp-servers-with-the-idp));
+  - the [Limits](#limits) below.
+
+## Limits
+
+- **Revocation waits for the second hop's tokens to expire.** byward keeps each user's downstream
+  token until a minute before it expires. agentgateway caches each exchanged token until 15 s
+  before it expires (source: `http/auth/oauth/cache.rs`). The IdP refuses a new exchange at once
+  after the user's session ends, so access lasts until the cached second-hop token expires.
+  - **Keycloak:** the second-hop tokens lasted 5 minutes, Keycloak's default. A user whose
+    session was ended kept full access on the cached tokens; every call failed by 5 min 49 s
+    after the logout **(run)**.
+  - **Entra:** the second-hop tokens lasted about an hour in the run **(run**, from their `exp`).
+    Expect a revoked user to keep access for up to that long **(not run)**.
+  - **Shorter:** `cache: { maxEntries: 0 }` on each target turns agentgateway's cache off, so
+    every call is exchanged again at the IdP **(not run)**.
+- **The client sees a bare 400.** Every refused second-hop exchange in the runs (a 400 from the
+  IdP) reached the client as HTTP 400 "invalid request", without the IdP's error code **(run)**.
+  - That covers a missing permission or resource and, by agentgateway's code, a Conditional
+    Access or MFA claims challenge, which Entra answers with 400 **(source**: a 4xx other than
+    401 and 403 from the token endpoint becomes `InvalidRequest`, and the IdP's body is logged
+    only at debug level, `http/auth/oauth/transport.rs`).
+  - A 401 or 403, such as a wrong agentgateway client secret, takes another error path
+    **(source**; not run).
+  - A client cannot answer the challenge.
+- **On Entra, `sub` differs per app.** The user's `sub` at an MCP server is not the one byward
+  or agentgateway sees. Use `oid` and `tid` as the user's key **(run)**.
 
 ## 1. Register agentgateway and the MCP servers with the IdP
 
