@@ -1,6 +1,6 @@
 # ADR-0020: Configuration — flags and env, secrets from files, one registry
 
-- Status: Accepted; amended 2026-11-17 (#458); amended by ADR-0031 (§4, §6), ADR-0032 (§4)
+- Status: Accepted; amended 2026-11-17 (#458); amended by ADR-0031 (§4, §6), ADR-0032 (§4); amended by ADR-0035 (proposed)
 - Date: 2026-11-06
 - Issue: #19 (F18)
 
@@ -36,6 +36,9 @@ variables.
      adds a file and restarts;
    - static clients from one JSON file, `--static-clients-file` (client ID, authentication method,
      redirect URIs, secret file; ADR-0008).
+   _Amended by ADR-0035 (proposed, planned for v0.7):_ per-resource settings may come from one JSON file,
+   `--resources-file`; with it, the flat form of a per-resource setting is refused. A relative secret
+   file path in it resolves against the file's directory, as the static clients file's do.
 4. **One registry in code** holds every setting: name, env, flag, default, secret or not, version
    introduced, deprecation. It generates the docs reference, `--help` and `--help-config <KEY>`, and
    drives validation and redaction. _Amended by ADR-0031._ _Amended by ADR-0032._

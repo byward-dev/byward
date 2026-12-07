@@ -1,6 +1,6 @@
 # ADR-0007: State and storage — one store interface, embedded SQLite by default
 
-- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365)
+- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365); amended by ADR-0035 (proposed)
 - Date: 2026-11-05
 - Issue: #6 (F5)
 
@@ -44,6 +44,8 @@ history; rotating the sealing key (ADR-0006) does not touch stored refresh token
    so a login is single use on the server too and not only by the browser deleting its cookie.
 4. **Several replicas only for HTTP upstreams.** stdio upstream processes live on one replica
    (ADR-0003); a multi-replica store with a stdio upstream is rejected at startup.
+   _Amended by ADR-0035 (proposed, planned for v0.7):_ with a resources file, the PostgreSQL store is refused when any
+   resource is stdio.
 5. **Keys never live in the store.** They come from a file or env with a key ID and a list of
    previous keys; generating and persisting keys is allowed only in an explicit single-node
    development mode, into a separate `0600` key file. A KMS key-unwrapping seam (Azure Key Vault
