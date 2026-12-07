@@ -74,6 +74,8 @@ Then, for every deployment:
   each signed-in user's own roles on every tool call.
 - [mcpproxy-go behind byward](how-to/behind-byward/mcpproxy.md): many MCP servers and tool search
   behind one endpoint, which only byward can reach.
+- [agentgateway behind byward](how-to/behind-byward/agentgateway.md): many MCP servers behind one
+  endpoint, each getting its own token for the user by a second On-Behalf-Of or token exchange.
 - [Argo CD MCP behind byward](how-to/behind-byward/argocd-mcp.md): every user signs in first, and
   only byward holds the server's token; all users act as one read-only Argo CD account.
 - [Slack behind byward](how-to/behind-byward/slack-mcp.md): one shared bot token, with sign-in and

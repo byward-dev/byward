@@ -37,6 +37,23 @@ MCP client ──► byward ──► mcpproxy ──► MCP server 1
 > the user too, forward byward's identity assertion through mcpproxy
 > ([step 4](#4-optional-tell-upstream-servers-who-the-user-is)).
 
+## When this setup is useful
+
+- **Useful when:** many MCP servers' tools should sit behind one endpoint, with tool search
+  (`retrieve_tools`), quarantine of new servers and changed tools, and tool tiers (`call_tool_read`,
+  `call_tool_write`, `call_tool_destructive`), and the servers need no token of the user's own.
+- **Not the best fit when:**
+  - **One MCP server:** put it behind byward alone; there are no other servers' tools to search
+    or collect.
+  - **Each server needs the user's own token:** mcpproxy keeps one shared session per upstream
+    server. It forwards a client header only with `tools/call`, and never forwards `Authorization`
+    ([step 3](#3-configure-byward), [step 4](#4-optional-tell-upstream-servers-who-the-user-is)).
+    Use [agentgateway behind byward](agentgateway.md) instead: it exchanges a token per server.
+- **What it costs:**
+  - a second service to run and secure, reachable only by byward ([step 1](#1-run-mcpproxy-where-only-byward-reaches-it));
+  - an agent token to replace before it expires ([step 2](#2-create-the-agent-token));
+  - one caller at mcpproxy: its activity log names byward, never the user (above).
+
 ## 1. Run mcpproxy where only byward reaches it
 
 ```json
