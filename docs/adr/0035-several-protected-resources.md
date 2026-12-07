@@ -179,11 +179,14 @@ audience is that resource. What clients actually do differs:
       broker and its store, keys, IdP and rate limits, and also the validator, the MCP session binder, the
       assertion minter and downstream tokens; `Handler` adds the host checks. They are split. One build
       makes what the whole authorization server shares: the store, keys and JWKS, the IdP, the broker, the
-      registrar, the deny list, rate limits, host checks and admission limits. Then `buildResource(config.Resource, *authServer)` runs once
+      registrar, the deny list, rate limits and host checks. Then `buildResource(config.Resource, *authServer)` runs once
       per resource and returns a plain struct: the mount path, metadata and challenge, the validator (with
       its own sealer), the MCP session binder, the relay or stdio handler, downstream tokens, the assertion
-      minter (its own `aud`, the shared keys) and gate rules. Admission (`MaxInFlight`, `MaxStreams`) stays
-      one shared limit, so N resources do not multiply it. `Handler`
+      minter (its own `aud`, the shared keys), gate rules and admission. Admission (`MaxInFlight` 64,
+      `MaxStreams` 256) is per unit, as ADR-0018 §7 already caps in-flight requests per upstream: a shared
+      limit would let one stuck upstream hold every slot and stall the other resources. The total is N times
+      each cap, and N is fixed in config. The in-flight and stream metrics gain the `resource` label (named
+      resources only) in slice 6. `Handler`
       (`internal/server/server.go`), which today mounts one endpoint from `cfg.PublicURL`, loops over the
       units. There are no base types and no new package for "several": existing packages are instantiated
       once per resource (`token.Sealer`, `assertion.Minter`, the downstream token cache, the relay).
