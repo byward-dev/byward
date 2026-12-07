@@ -117,14 +117,11 @@ func walkSurfaces(t *testing.T) []walkSurface {
 	}
 	// resourcesKey is args with v in a resource's key of a resources file, after prefix: the file is
 	// written as JSON, so any value reaches the key's own check (ADR-0035 §2).
-	originEnv := append(without(without(entra, "BYWARD_UPSTREAM_URL="), "BYWARD_PUBLIC_URL="), "BYWARD_PUBLIC_URL=https://m.example")
+	originEnv := contexts["entra, an origin"]
 	resourcesKey := func(args []string, key, prefix string) func(string) (int, string) {
 		return func(v string) (int, string) {
 			file, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "a", "path": "/a", "upstream-url": "http://127.0.0.1:9/mcp", key: prefix + v}}}) // strings always marshal
-			path := filepath.Join(t.TempDir(), "resources.json")
-			if err := os.WriteFile(path, file, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			path := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), string(file), 0o600)
 			code, stdout, stderr := runDone(args, append(withFormat(slices.Clone(originEnv), "json"), "BYWARD_RESOURCES_FILE="+path)...)
 			return code, stdout + stderr
 		}

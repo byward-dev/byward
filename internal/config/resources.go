@@ -133,7 +133,7 @@ const (
 // ReservedPaths are the paths byward serves itself, on the public listener or the internal one: a
 // resource's path may not equal or sit under one (ADR-0035 §3). /callback covers every IdP's
 // callback, /assets the stylesheet, /.well-known the metadata and the JWKS.
-var ReservedPaths = []string{"/.well-known", "/authorize", "/consent", "/assets", "/callback", "/token", "/revoke", "/register", "/metrics"}
+var ReservedPaths = []string{"/.well-known", "/authorize", "/consent", "/assets", "/callback", "/token", "/revoke", "/register", "/metrics", "/livez", "/readyz"}
 
 // resourceFileKeys are the keys of the resources file's top level.
 var resourceFileKeys = map[string]bool{"resources": true}
@@ -394,6 +394,14 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	rc.Values = rv
 	errs = rc.resourceSettings(rv)
 	r := resourceOf(name, mount, &rc, rv)
+	// Two of the proxy's own settings are read by a resource's checks, as the flat checks read them:
+	// the stdio caps by a stdio upstream's (upstream), the exchange client by the token exchange's
+	// (tokenExchange). Every resource reads them alike; keep them on the proxy's Config
+	// (TestAOneEntryFileKeepsTheProxysOwnSettingsAsTheFlatSettingsDo).
+	if rc.UpstreamCommand != nil {
+		c.StdioMaxProcesses, c.StdioMaxPerUser = rc.StdioMaxProcesses, rc.StdioMaxPerUser
+	}
+	c.OBOClientID, c.OBOClientSecret, c.OBOClientKey, c.OBOClientKeyID, c.OBOClientKeyAlg = rc.OBOClientID, rc.OBOClientSecret, rc.OBOClientKey, rc.OBOClientKeyID, rc.OBOClientKeyAlg
 	return &r, errs
 }
 
@@ -662,11 +670,16 @@ func parseScopeDescription(val Value) (string, error) { return parseWording(val,
 
 // SecretFiles lists the files secrets were read from: the proxy's own, then each resource's
 // (Values.SecretFiles). The server checks their permissions, and keeps a stdio upstream process
-// out of them.
+// out of them. It is the same list from c and from each of c's Views: a resource's Values hold the
+// proxy's own settings too, and only its own per-resource ones.
 func (c *Config) SecretFiles() []SecretFile {
 	var files []SecretFile
-	if c.Values != nil { // nil only in a Config built by hand
-		files = c.Values.SecretFiles()
+	if v := c.Values; v != nil { // nil only in a Config built by hand
+		for _, n := range v.order {
+			if val := v.byKey[n]; val.Source == SourceFile && (v.resource == "" || !val.Setting.PerResource) {
+				files = append(files, SecretFile{From: val.From, Path: val.Path})
+			}
+		}
 	}
 	for _, r := range c.Resources {
 		files = append(files, r.SecretFiles...)

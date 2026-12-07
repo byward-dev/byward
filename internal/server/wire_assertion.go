@@ -51,11 +51,11 @@ func ExportJWKS(cfg *config.Config) ([]byte, error) {
 }
 
 // assertionKeys loads the identity assertion's signing keys from BYWARD_ASSERTION_KEYS_DIR. A stdio
-// upstream gets no assertion (ADR-0016 §2, §6), so with one it reads nothing and returns nil keys
-// and no error. loadAuthParts (the proxy, check and doctor) and `byward jwks` both decide here
+// upstream gets no assertion (ADR-0016 §2, §6), so when every resource's upstream is stdio it reads
+// nothing and returns nil keys and no error. loadAuthParts (the proxy, check and doctor) and `byward jwks` both decide here
 // (#429).
 func assertionKeys(cfg *config.Config) (*assertion.Keys, error) {
-	if cfg.UpstreamCommand != nil {
+	if !slices.ContainsFunc(cfg.Views(), func(v *config.Config) bool { return v.UpstreamCommand == nil }) {
 		return nil, nil
 	}
 	keys, err := assertion.LoadKeys(cfg.AssertionKeysDir, secretCheck(cfg))

@@ -1,24 +1,23 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// originServe is where a proxy with a resources file serves in these tests: the public URL as the
+// origin only (ADR-0035 §3), and a listen address startup cannot bind, so it serves nothing.
+var originServe = []string{"BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN=192.0.2.1:8080", "BYWARD_INTERNAL_LISTEN="}
 
 // With a resources file (ADR-0035 slice 1), --print-config lists each resource's path and keys named
 // by the file, the resource and the key, and none of the flat per-resource settings; check --offline
 // judges each resource's upstream; the proxy and doctor refuse to start, as the resources are not
 // served yet.
 func TestAResourcesFileIsReadByPrintConfigAndCheckButNotServed(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "resources.json")
-	if err := os.WriteFile(file, []byte(`{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp","scope":"files"},
-		{"name":"b","path":"/b/mcp","upstream-url":"http://127.0.0.1:9/b"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN=192.0.2.1:8080", "BYWARD_INTERNAL_LISTEN=", "BYWARD_RESOURCES_FILE="+file)
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp","scope":"files"},
+		{"name":"b","path":"/b/mcp","upstream-url":"http://127.0.0.1:9/b"}]}`, 0o600)
+	env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
 
 	code, stdout, stderr := runDone([]string{"--print-config"}, env...)
 	if code != exitOK {
@@ -50,13 +49,9 @@ func TestAResourcesFileIsReadByPrintConfigAndCheckButNotServed(t *testing.T) {
 // never a flat variable the file replaced: a plain-http upstream by a public address, and the
 // consent page's generic wording of a resource that sets no scope-description.
 func TestCheckOfflineJudgesEachResourcesUpstream(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "resources.json")
-	if err := os.WriteFile(file, []byte(`{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp"},
-		{"name":"b","path":"/b","upstream-url":"http://203.0.113.7:9/mcp"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example", "BYWARD_RESOURCES_FILE="+file)
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp"},
+		{"name":"b","path":"/b","upstream-url":"http://203.0.113.7:9/mcp"}]}`, 0o600)
+	env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
 	code, stdout, stderr := runDone([]string{"check", "--offline"}, env...)
 	got := stdout + stderr
 	if code != exitOK {
@@ -72,5 +67,16 @@ func TestCheckOfflineJudgesEachResourcesUpstream(t *testing.T) {
 		if strings.Contains(got, flat) {
 			t.Errorf("check --offline names %s:\n%s", flat, got)
 		}
+	}
+}
+
+// A stdio upstream gets no identity assertion (ADR-0016 §6), so a resources file of stdio resources
+// alone needs no assertion keys, as the flat stdio settings need none: check --offline passes
+// without them.
+func TestAResourcesFileOfStdioResourcesNeedsNoAssertionKeys(t *testing.T) {
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-command":["/bin/sh"],"stdio-isolation":"off"}]}`, 0o600)
+	env := append(append(stdioAuthEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
+	if code, stdout, stderr := runDone([]string{"check", "--offline"}, env...); code != exitOK {
+		t.Errorf("check --offline: exit %d:\n%s%s", code, stdout, stderr)
 	}
 }

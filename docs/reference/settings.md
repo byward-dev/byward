@@ -210,7 +210,7 @@ Its JSON Schema, generated from the registry, is [resources-file.schema.json](re
 | Key | Setting | Default |
 |---|---|---|
 | `name` | — | required: 1 to 32 characters a to z, 0 to 9 and -, unique |
-| `path` | — | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics |
+| `path` | — | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics, /livez, /readyz |
 | `upstream-url` | [`--upstream-url`](#upstream-http) | — |
 | `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | 5m |
 | `upstream-credential-file` | [`--upstream-credential`](#upstream-http) | — |

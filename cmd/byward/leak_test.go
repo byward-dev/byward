@@ -321,7 +321,7 @@ func leakContexts(t *testing.T, program string) map[string][]string {
 		"google":                            append(slices.Clone(oidcBase), "BYWARD_IDP=google", "BYWARD_OIDC_CLIENT_ID=abc", "BYWARD_GATE_ALLOW_EMPTY=true"),
 		"stdio":                             append(append(stdioAuthEnv(t), listen...), "BYWARD_UPSTREAM_COMMAND="+string(command)),
 		"app":                               append(slices.Clone(entra), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"),
-		"entra, an origin":                  append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN=192.0.2.1:8080", "BYWARD_INTERNAL_LISTEN="),
+		"entra, an origin":                  append(authEnv(t), originServe...),
 	}
 	// These need the setting tried in them, so config refuses each alone; every other loads as it is.
 	needsItsSetting := map[string]bool{"entra, no secret": true, "oidc, no secret": true,
@@ -636,27 +636,30 @@ func TestNoCommandShowsAResourcesKeysHiddenOrRefusedValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serve := []string{"BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN=192.0.2.1:8080", "BYWARD_INTERNAL_LISTEN=", "BYWARD_LOG_FORMAT=json"}
+	serve := append(slices.Clone(originServe), "BYWARD_LOG_FORMAT=json")
 	httpEnv, stdioEnv := append(authEnv(t), serve...), append(stdioAuthEnv(t), serve...)
+	// The token exchange's audience is an oidc IdP's (Entra refuses it), as in the "oidc" context.
+	oidcEnv := append(append(oidcAuthEnv(authEnv(t)), "BYWARD_IDP=oidc", "BYWARD_OIDC_ISSUER=https://idp.example", "BYWARD_OIDC_CLIENT_ID=abc",
+		"BYWARD_GATE_ALLOW_EMPTY=true"), serve...)
 	commands := [][]string{nil, {"check", "--offline"}, {"--print-config"}}
 	keys := 0
+	acceptedHiding, perResource := map[string]int{}, map[string]bool{} // a hiding key's accepted cells, so its hiding is checked
 	for _, s := range allSettings(t, leakContexts(t, program)["entra"]) {
 		if !s.PerResource {
 			continue
 		}
 		keys++
+		perResource[s.Name] = true
 		key := s.Name
 		if s.Secret() {
-			key = strings.TrimPrefix(s.FileFlag(), "--")
+			key = s.FileFlag()
 		}
 		for _, form := range append(slices.Clone(secretForms), hostForm) {
 			dir := t.TempDir()
 			value := any(given(s, form.value, program))
 			switch {
 			case s.Secret():
-				if err := os.WriteFile(filepath.Join(dir, "value"), []byte(form.value), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeFile(t, filepath.Join(dir, "value"), form.value, 0o600)
 				value = "value"
 			case s.Name == "upstream-command":
 				value = []string{program, form.value}
@@ -669,18 +672,30 @@ func TestNoCommandShowsAResourcesKeysHiddenOrRefusedValue(t *testing.T) {
 			} else if s.Group != config.GroupStdioUpstream && s.Name != "upstream-url" {
 				resource["upstream-url"] = "http://127.0.0.1:9/mcp"
 			}
-			file, _ := json.Marshal(map[string]any{"resources": []any{resource}}) // maps of strings always marshal
-			path := filepath.Join(dir, "resources.json")
-			if err := os.WriteFile(path, file, 0o600); err != nil {
-				t.Fatal(err)
+			// The companions a key needs to be accepted: the credential its header carries, which takes
+			// Authorization from the assertion (as in the "entra, a credential" context).
+			if s.Group != config.GroupStdioUpstream && s.Name != "assertion-header" {
+				resource["assertion-header"] = "X-Byward-Identity"
 			}
+			if s.Name == "upstream-credential-header" {
+				writeFile(t, filepath.Join(dir, "credential"), "k-123", 0o600)
+				resource["upstream-credential-file"] = "credential"
+			}
+			file, _ := json.Marshal(map[string]any{"resources": []any{resource}}) // maps of strings always marshal
+			path := writeFile(t, filepath.Join(dir, "resources.json"), string(file), 0o600)
 			env := httpEnv
-			if s.Group == config.GroupStdioUpstream {
+			switch {
+			case s.Group == config.GroupStdioUpstream:
 				env = stdioEnv
+			case s.Name == "obo-audience":
+				env = oidcEnv
 			}
 			cellEnv := append(slices.Clone(env), "BYWARD_RESOURCES_FILE="+path)
 			named := "BYWARD_RESOURCES_FILE: resource a: " + key
 			_, _, loadErr := config.Load(nil, cellEnv, os.ReadFile)
+			if loadErr == nil && slices.Contains(hidingSettings, s.Name) && form != hostForm {
+				acceptedHiding[s.Name]++
+			}
 			if loadErr != nil && shows(loadErr.Error()) {
 				t.Errorf("%s (%s): config's refusal shows a secret: %v", named, form.name, loadErr)
 			}
@@ -701,5 +716,10 @@ func TestNoCommandShowsAResourcesKeysHiddenOrRefusedValue(t *testing.T) {
 	}
 	if keys == 0 {
 		t.Fatal("no per-resource setting was tried")
+	}
+	for _, name := range hidingSettings {
+		if perResource[name] && acceptedHiding[name] == 0 {
+			t.Errorf("config accepted no form for the key of %s, so its hiding in a resources file was not checked: give its cells the companions it needs", name)
+		}
 	}
 }

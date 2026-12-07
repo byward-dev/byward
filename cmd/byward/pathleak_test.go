@@ -148,10 +148,11 @@ func pathLeakScenarios() []pathLeakScenario {
 			func(_ *testing.T, dir string) []string {
 				return append(besideResources(), "BYWARD_RESOURCES_FILE="+filepath.Join(dir, "resources.json"))
 			}, nil},
-		// A resource's secret file is read from the resources file's directory (ADR-0035 §2).
+		// A resource's secret file is read from the resources file's directory (ADR-0035 §2); its name as
+		// given carries the canary too, so a refusal that shows it is seen.
 		{"a missing resource's secret file", "BYWARD_RESOURCES_FILE", []string{"BYWARD_RESOURCES_FILE: resource a: upstream-credential-file: want the path of a file holding the secret, such as /run/secrets/upstream-credential; got a value (", "not shown): it cannot be read: no such file or directory"},
 			func(t *testing.T, dir string) []string {
-				file := writeFile(t, filepath.Join(dir, "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp","upstream-credential-file":"credential","assertion-header":"X-Byward-Identity"}]}`, 0o600)
+				file := writeFile(t, filepath.Join(dir, "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp","upstream-credential-file":"`+pathCanary+`-credential","assertion-header":"X-Byward-Identity"}]}`, 0o600)
 				return append(besideResources(), "BYWARD_RESOURCES_FILE="+file)
 			}, nil},
 	}

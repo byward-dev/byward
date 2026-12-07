@@ -156,6 +156,9 @@ func (v *Values) refusedOffMode(name string) bool {
 	if v.resource != "" && !s.PerResource { // the proxy's own setting, checked against every resource (modeAcrossResources)
 		return false
 	}
+	if v.resource == "" && s.PerResource && !v.byKey["resources-file"].Given.empty() { // beside a resources file, refused by Config.resources; its file is never read
+		return true
+	}
 	switch {
 	case v.httpUpstream():
 		return s.Group == GroupStdioUpstream
