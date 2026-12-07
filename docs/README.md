@@ -17,6 +17,8 @@ Find your role below. Each page appears once, under the reader who needs it firs
   - [OpenSSF Best Practices, silver](security/bestpractices-silver.md);
   - [OpenSSF Scorecard checks below 10](security/scorecard.md).
 - [Scope and non-goals](adr/0001-scope-auth-only-proxy-entra-first-class.md): what byward will not do.
+- [Comparison](comparison.md): when byward fits, and how it compares with MCP proxies and gateways
+  (last checked 2026-12-07).
 - [Packaging](reference/packaging.md): images, archives, signatures and build provenance.
 
 ## Running byward: pick your IdP
