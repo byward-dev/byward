@@ -157,6 +157,66 @@ audience is that resource. What clients actually do differs:
 10. **Opt-in.** Nothing changes for a deployment without a resources file. The upgrade guide gets a
     migration example, and `check --offline` names the flat settings to move into the file.
 
+11. **Module boundaries.** Every slice builds to this one shape.
+    - **One code path.** `internal/config` always produces `Config.Resources []Resource`, never empty.
+      Without a resources file the flat settings become exactly one `Resource`; a file gives one per entry.
+      Outside `internal/config` no code asks whether a file was given, and none special-cases
+      `len(Resources) > 1`: one resource runs the code N resources run. Where the two forms differ, config
+      decides once and hands the result over as data: `Config.DefaultResource` is the flat settings' one
+      resource and is unset with a file. The broker uses it for a missing `resource` (§4), and discovery and
+      `doctor` serve and expect the root metadata only for it (§5). A one-entry file has no default resource.
+    - **The unnamed resource.** The flat settings' one `Resource` has `Name` `""`. An unnamed resource
+      adds no `resource` audit field. A metric's label names are fixed when it is defined
+      (`client_golang`), so the metrics wiring defines the `resource` label only when the configured
+      resources are named, which it reads from the config once at startup. A deployment without a
+      resources file thus keeps today's audit records and metrics exactly. A file's names are required (§3),
+      so `""` never comes from a file.
+    - **`config.Resource` holds only per-resource fields:** the upstream and its credential, scope and
+      names, assertion, On-Behalf-Of, gate rules and stdio settings. It never points to the whole `Config`;
+      global settings stay on `Config`.
+    - **The authorization server and the resource unit, composed in `internal/server`.** Wiring splits in
+      two. Today `buildAuth` and its `auth` struct (`internal/server/wire.go`) build both halves: the
+      broker and its store, keys, IdP and rate limits, and also the validator, the MCP session binder, the
+      assertion minter and downstream tokens; `Handler` adds the host checks. They are split. One build
+      makes what the whole authorization server shares: the store, keys and JWKS, the IdP, the broker, the
+      registrar, the deny list, rate limits, host checks and admission limits. Then `buildResource(config.Resource, *authServer)` runs once
+      per resource and returns a plain struct: the mount path, metadata and challenge, the validator (with
+      its own sealer), the MCP session binder, the relay or stdio handler, downstream tokens, the assertion
+      minter (its own `aud`, the shared keys) and gate rules. Admission (`MaxInFlight`, `MaxStreams`) stays
+      one shared limit, so N resources do not multiply it. `Handler`
+      (`internal/server/server.go`), which today mounts one endpoint from `cfg.PublicURL`, loops over the
+      units. There are no base types and no new package for "several": existing packages are instantiated
+      once per resource (`token.Sealer`, `assertion.Minter`, the downstream token cache, the relay).
+    - **The broker stays authorization-server-wide.** Its one `Resource`, `Scope` and `Gate`
+      (`broker.Config`, `internal/broker/broker.go`) become a lookup over the configured resources, by
+      resource URL or by scope. The lookup gives every per-resource field the broker reads today: the name,
+      display name, scope text, sealer (access tokens and codes), gate, assertion claims, the access-token
+      lifetime cap On-Behalf-Of sets (`CapAccessToIdPToken`) and the JWKS URI. It takes the narrowest
+      interface slice 2 needs.
+    - **The resource travels in the request context.** The unit's first middleware attaches the resource
+      name, as the server already does for the identity, the assertion and the downstream token. Audit,
+      metrics and the error log read it from there; no signature grows a resource parameter only to pass it
+      along.
+    - **stdio: one `stdio.Manager`.** Today a `Manager` holds one command, environment, isolation and
+      `DownstreamToken` func (`stdio.Config`, `internal/upstream/stdio/stdio.go`), and a `Bridge` holds the
+      request timeout. The `Manager` stays one instance, so the per-user and overall caps count every
+      resource; it gains the per-resource process settings, the resource is part of the process key and of
+      the caps (§7), and each resource's `DownstreamToken` func is bound to that resource, so the token
+      socket answers only its own resource's token. Each resource gets its own `Bridge`.
+    - **The gate.** The global gate and a resource's rules compose into one value that implements the
+      broker's existing `Gate` interface (an AND). The broker sees one gate per grant. This adds an
+      implementation, not an interface.
+    - **Each slice:**
+      - adds a new interface or abstraction only at its third caller (AGENTS.md);
+      - keeps the single-resource tests' assertions unchanged and green. Tests that set flat settings stay
+        as they are. Tests that build or assign `Config` fields by hand (`config.Config{` literals in
+        `internal/server`, `Config{` literals and field assignments in `internal/config` and elsewhere)
+        move the per-resource fields into the one `Resource`, and keep their assertions;
+      - keeps each package named after a `CONTEXT.md` concept;
+      - updates `CONTEXT.md` in slice 7, or in the first slice that needs the terms. **Protected
+        resource** becomes one of several per proxy (the glossary keeps "resource" alone as a term to
+        avoid), **proxy token** is bound to its protected resource, and **resources file** is added.
+
 ## Consequences
 
 - **ADR-0001 §4 is narrowed, not dropped.** "Routing/aggregation of multiple upstreams" stays a non-goal except in
