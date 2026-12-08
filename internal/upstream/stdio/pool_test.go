@@ -131,3 +131,39 @@ func TestOneUpstreamsShutdownLeavesTheOthersProcesses(t *testing.T) {
 	p.b.m.Kill()
 	waitDone(t, b1)
 }
+
+// A process held only by quiet streams is evictable by its own upstream's StreamIdleTimeout, not by
+// that of the upstream that needs the room: b's 0 keeps b's stream from a start in a whose timeout
+// would allow it, and b's timeout lets a start in a whose own 0 would not.
+func TestAQuietStreamIsEvictableByItsOwnUpstreamsStreamIdleTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		idleA, idleB time.Duration
+		evicted      bool
+	}{
+		{"b keeps it", streamIdle, 0, false},
+		{"b gives it up", 0, streamIdle, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPooled(t, 1, 8, 0)
+			p.a.m.cfg.StreamIdleTimeout, p.b.m.cfg.StreamIdleTimeout = tc.idleA, tc.idleB // before any process
+			bob1, _ := p.b.stream(t, "b1", bob)
+			p.a.clk.Advance(2 * streamIdle) // quiet for longer than either timeout
+			_, release, err := p.a.m.Get(context.Background(), "a1", alice)
+			if !tc.evicted {
+				if !errors.Is(err, errBusy) || isDone(bob1) {
+					t.Fatalf("Get in a = %v, b's stream done = %v; want errBusy and false", err, isDone(bob1))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Get in a: %v", err)
+			}
+			release()
+			waitDone(t, bob1)
+			if got := p.evB.wait(t, 1); got[0] != bob.Subject || p.evB.streams[0] != 1 {
+				t.Fatalf("b evicted %v with %v open streams, want bob's with 1", got, p.evB.streams)
+			}
+		})
+	}
+}

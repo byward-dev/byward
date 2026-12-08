@@ -241,17 +241,17 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 
 // buildMounts builds each resource's upstream, with what its unit (units[i], nil without
 // authentication) gives it, and logs the plain-http upstream warning for each. Every stdio upstream
-// shares one process pool, whose caps count them all (ADR-0035 §7); stdio is their lifecycle, as
+// shares one process pool, whose caps count them all (ADR-0035 §7); stdios is their lifecycle, as
 // one, and empty without a stdio upstream.
 func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, stdios upstream, err error) {
 	pool := stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
 	var ups []*upstream
-	for i := range cfg.Resources {
+	for i, u := range units { // one per resource
 		r := &cfg.Resources[i]
 		m := mount{resource: r, validator: resource.NoTokens{}}
 		var minter *assertion.Minter
 		var down *downstreamTokens
-		if u := units[i]; u != nil {
+		if u != nil {
 			m.validator, m.sessions, minter, down = u.validator, u.sessions, u.minter, u.downstream
 		}
 		up, err := newUpstream(cfg, r, pool, log, o, minter, down)

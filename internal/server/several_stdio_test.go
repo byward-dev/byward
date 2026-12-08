@@ -1,14 +1,19 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/mcpsession"
@@ -157,5 +162,110 @@ func TestAStdioProcessReachesOnlyItsOwnResourcesSecretsAndDownstreamToken(t *tes
 		if got := e.probe(a, "open", theirs); !strings.HasPrefix(got, "error ") {
 			t.Errorf("a's process opened b's %s: %q", theirs, got)
 		}
+	}
+}
+
+// Every stdio upstream's lifecycle is the proxy's (ADR-0035 §7): each is drained and killed, and
+// each is stopped at once, so one's stop does not wait for another's to end; their stop errors are
+// all returned. None is no lifecycle at all.
+func TestTheProxysStdioLifecycleReachesEveryStdioUpstream(t *testing.T) {
+	if got := allUpstreams(nil); got.drain != nil || got.shutdown != nil || got.kill != nil {
+		t.Fatal("no stdio upstream has a lifecycle")
+	}
+	var mu sync.Mutex
+	calls := map[string]int{}
+	count := func(what string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls[what]++
+	}
+	var arrived sync.WaitGroup // both stops have started
+	arrived.Add(2)
+	errA := errors.New("a timed out")
+	fake := func(name string, err error) *upstream {
+		return &upstream{
+			drain: func() { count("drain " + name) },
+			shutdown: func(ctx context.Context) error {
+				count("shutdown " + name)
+				arrived.Done()
+				both := make(chan struct{})
+				go func() { arrived.Wait(); close(both) }()
+				select { // one stop after the other would wait here until ctx ends
+				case <-both:
+					return err
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
+			kill: func() { count("kill " + name) },
+		}
+	}
+	all := allUpstreams([]*upstream{fake("a", errA), fake("b", nil)})
+	all.drain()
+	all.kill()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := all.shutdown(ctx); !errors.Is(err, errA) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("shutdown = %v, want a's error alone: both stops at once", err)
+	}
+	want := map[string]int{"drain a": 1, "drain b": 1, "kill a": 1, "kill b": 1, "shutdown a": 1, "shutdown b": 1}
+	if !maps.Equal(calls, want) {
+		t.Errorf("calls %v, want %v", calls, want)
+	}
+}
+
+// The stdio caps count every stdio resource's processes (ADR-0035 §7): the user's cap, reached by
+// a session at b, evicts the user's process at a, and an upstream's own cap
+// (stdio-max-processes-per-resource) evicts its own resource's process only. Each eviction is
+// audited with its tier's reason and ends the evicted MCP session.
+func TestTheStdioCapsCountEveryResourcesProcesses(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		o       severalOptions
+		second  string // where the user's second session starts
+		reason  string
+		evicted bool // whether the first session, at a, ends
+	}{
+		{"the user's cap, across resources", severalOptions{env: []string{"BYWARD_STDIO_MAX_PROCESSES_PER_USER=1"}}, resourceB, "user_cap", true},
+		{"a's own cap", severalOptions{keys: map[string]map[string]any{"a": {"stdio-max-processes-per-resource": "1"}}}, resourceA, "resource_cap", true},
+		{"a's own cap leaves b alone", severalOptions{keys: map[string]map[string]any{"a": {"stdio-max-processes-per-resource": "1"}}}, resourceB, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.o.stdio = true
+			e := severalServerWith(t, tc.o)
+			first := e.openStdio(resourceA)
+			e.openStdio(tc.second)
+			h := mcpHeader(first.access)
+			h.Set(mcpsession.Header, first.id)
+			if !tc.evicted {
+				if w := e.rpcWith(resourceA, h, `{"jsonrpc":"2.0","id":1,"method":"env"}`); w.Code != http.StatusOK {
+					t.Fatalf("a's session: %d %s, want it served", w.Code, w.Body)
+				}
+				if _, ok := auditRecord(t, e.logs.String(), "process_evicted"); ok {
+					t.Fatalf("an eviction was audited:\n%s", e.logs)
+				}
+				return
+			}
+			var rec struct{ Reason string }
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				if line, ok := auditRecord(t, e.logs.String(), "process_evicted"); ok {
+					if err := json.Unmarshal([]byte(line), &rec); err != nil {
+						t.Fatal(err)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("no process_evicted audit record")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if rec.Reason != tc.reason {
+				t.Errorf("eviction audited with reason %q, want %q", rec.Reason, tc.reason)
+			}
+			if w := e.rpcWith(resourceA, h, `{"jsonrpc":"2.0","id":1,"method":"env"}`); w.Code != http.StatusNotFound {
+				t.Fatalf("the evicted session at a: %d, want 404", w.Code)
+			}
+		})
 	}
 }

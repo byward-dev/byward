@@ -67,6 +67,8 @@ type severalOptions struct {
 	// stdio makes both resources stdio, each the fake stdio upstream (legacy MCP) with its own
 	// environment file, which sets SECRET_A or SECRET_B (stdioSecret); ups is then empty.
 	stdio bool
+	// env are more of the proxy's own settings.
+	env []string
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
@@ -163,7 +165,7 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	if err := os.WriteFile(file, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := loadResourcesFile(t, env, file)
+	cfg := loadResourcesFile(t, append(env, o.env...), file)
 	logs := &logsink.Buffer{}
 	srv, err := New(context.Background(), cfg, logging.New(logs, "json"))
 	if err != nil {

@@ -217,6 +217,8 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"BYWARD_RESOURCES_FILE: resource a: upstream-credential-header and BYWARD_RESOURCES_FILE: resource a: assertion-header name the same header"},
 		{"a stdio cap with no stdio resource", file(ok), []string{"BYWARD_STDIO_MAX_PROCESSES=4"},
 			"BYWARD_STDIO_MAX_PROCESSES is set, but no resource in BYWARD_RESOURCES_FILE is stdio: it applies only to a stdio upstream; remove it"},
+		{"a resource's process cap above the proxy's", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"], "stdio-max-processes-per-resource": "5"}`), []string{"BYWARD_STDIO_MAX_PROCESSES=4"},
+			"BYWARD_RESOURCES_FILE: resource a: stdio-max-processes-per-resource (5) must not exceed BYWARD_STDIO_MAX_PROCESSES (4)"},
 		{"assertion keys with no HTTP resource", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"]}`), []string{"BYWARD_ASSERTION_KEYS_DIR=/k"},
 			"BYWARD_ASSERTION_KEYS_DIR is set, but no resource in BYWARD_RESOURCES_FILE is HTTP: it applies only to an HTTP upstream; remove it"},
 		{"too many resources", file(slices.Repeat([]string{ok}, 101)...), nil, "BYWARD_RESOURCES_FILE: resources: want at most 100 resources; got 101"},
