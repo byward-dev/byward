@@ -232,14 +232,33 @@ func TestAResourcesGateNarrowsTheProxysAndNeverWidensIt(t *testing.T) {
 	if empty, err := NewResource(Rules{}, entraOpts()); empty != nil || err != nil || global.And(empty) != global {
 		t.Errorf("an empty resource gate: %v, %v; want none, and And to keep the proxy's gate", empty, err)
 	}
-	// Each rule kind narrows: a resource's tenant rule refuses another tenant the proxy's empty gate admits.
+	// A rule kind the proxy's gate does not use narrows too: a resource's tenant rule refuses another
+	// tenant the proxy's empty gate admits.
 	open := mustGate(t, Rules{}, entraOpts())
 	tenants, err := NewResource(Rules{Tenants: []string{tenant}}, entraOpts())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := open.And(tenants).Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Claims["tid"] = other })); !errors.As(err, new(*Denied)) {
-		t.Errorf("another tenant at a resource naming one: %v, want denied", err)
+	var d *Denied
+	if err := open.And(tenants).Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Claims["tid"] = other })); !errors.As(err, &d) || d.Rule != RuleTenant {
+		t.Errorf("another tenant at a resource naming one: %v, want denied by the tenant rule", err)
+	}
+	// The proxy's gate decides first: a user failing both is denied by the proxy's rule.
+	if err := global.And(tenants).Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Claims["tid"] = other; id.Roles = nil })); !errors.As(err, &d) || d.Rule != RuleRole {
+		t.Errorf("a user failing the proxy's role and the resource's tenant: %v, want denied by the role rule", err)
+	}
+	// A gate narrowed twice keeps both narrowings.
+	twice := both.And(tenants)
+	for name, mod := range map[string]func(*idp.Identity){
+		"without the resource's role": func(id *idp.Identity) { id.Roles = []string{"MCP.User"} },
+		"from another tenant":         func(id *idp.Identity) { id.Roles = []string{"MCP.User", "MCP.Admin"}; id.Claims["tid"] = other },
+	} {
+		if err := twice.Allow(context.Background(), entraUser(mod)); !errors.As(err, new(*Denied)) {
+			t.Errorf("narrowed twice, a user %s: %v, want denied", name, err)
+		}
+	}
+	if err := twice.Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Roles = []string{"MCP.User", "MCP.Admin"} })); err != nil {
+		t.Errorf("narrowed twice, a user passing all three: %v, want admitted", err)
 	}
 }
 

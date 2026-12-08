@@ -217,6 +217,8 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"resource a: upstream-credential-file: want the path of a file holding the secret, relative to the resources file's directory or absolute; got a value (1 character, not shown): it is a number"},
 		{"a secret in a key that is not one", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "resource-name": "ghp_` + strings.Repeat("Q7", 18) + `"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: resource-name: want a value that is not a secret (give a secret only in a secret setting's file); got a value (40 characters, not shown): it looks like a GitHub token"},
+		{"a secret in a resource's gate rule list", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-roles": ["ghp_` + strings.Repeat("Q7", 18) + `"]}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: gate-roles: want a value that is not a secret (give a secret only in a secret setting's file); got a value (40 characters, not shown): it looks like a GitHub token"},
 		{"a header clash in one resource", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-credential-file": "/run/secrets/entra", "upstream-credential-header": "x_api_key", "assertion-header": "X-Api-Key"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: upstream-credential-header and BYWARD_RESOURCES_FILE: resource a: assertion-header name the same header"},
 		{"a stdio cap with no stdio resource", file(ok), []string{"BYWARD_STDIO_MAX_PROCESSES=4"},

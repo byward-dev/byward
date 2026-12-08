@@ -29,11 +29,9 @@ func resourceGates(cfg *config.Config, global *gate.Gate, o gate.Options) (map[s
 	var errs []error
 	for i := range cfg.Resources {
 		r := &cfg.Resources[i]
-		own, err := gate.NewResource(gate.Rules{Tenants: r.Gate.Tenants, Roles: r.Gate.Roles, Groups: r.Gate.Groups,
-			EmailDomains: r.Gate.EmailDomains, HostedDomains: r.Gate.HostedDomains}, o)
+		own, err := gate.NewResource(gate.Rules(r.Gate), o) // a list on one side only fails to compile
 		if err != nil {
-			label := cfg.ResourceLabel(r)
-			errs = append(errs, namedGateError(func(setting string) string { return label + ": " + setting }, err))
+			errs = append(errs, namedGateError(cfg.ValuesOf(r).NameAsGiven, err))
 			continue
 		}
 		gates[cfg.URL(r).String()] = global.And(own)

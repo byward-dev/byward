@@ -38,7 +38,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 - **Gate rules per protected resource:** in a resources file, a resource's `gate-tenants`,
   `gate-roles`, `gate-groups`, `gate-email-domains` and `gate-hosted-domains` narrow the access gate
-  for that resource, at sign-in and at every refresh ([#862](https://github.com/byward-dev/byward/issues/862)).
+  for that resource, at sign-in and at every refresh ([#877](https://github.com/byward-dev/byward/pull/877), [#862](https://github.com/byward-dev/byward/issues/862)).
 - `BYWARD_STDIO_ISOLATION` (`auto`, `on`, `off`) and `BYWARD_STDIO_ISOLATION_PATHS`, with a
   `stdio isolation` check in `doctor` that names the Landlock ABI ([#795](https://github.com/byward-dev/byward/pull/795), [#182](https://github.com/byward-dev/byward/issues/182)).
 - **An audit record for each MCP request that authentication admits:** `mcp_request_handled` names the user, the client, the

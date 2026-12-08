@@ -14,7 +14,7 @@ import (
 func parseSecretKinds(v *Values) []error {
 	var errs []error
 	for _, val := range v.Effective() {
-		if val.Setting.Secret() || val.Source == SourceDefault || (v.resource != "" && !val.Setting.PerResource) { // a resource's Values check only its own keys
+		if val.Setting.Secret() || val.Source == SourceDefault || (v.resource != "" && !val.Setting.resourceKey()) { // a resource's Values check only its own keys
 			continue
 		}
 		var kind string
