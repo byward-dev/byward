@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846) and 2026-12-06 (#851); amended by ADR-0035 (proposed)
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846) and 2026-12-06 (#851); amended by ADR-0035 (proposed); amended by ADR-0036 (proposed)
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -48,11 +48,17 @@ entities.
    always removed (no token passthrough). The upstream receives the authenticated user's
    identity per F13, which is a v1 requirement (ADR-0004). _Amended by ADR-0025:_ an upstream 401
    or 403 is answered as a JSON-RPC response, which needs the request's `id`.
+   _Amended by ADR-0036 (proposed, built after v0.7):_ byte-transparent in direct mode only. A resource in gateway mode
+   reads, rewrites and routes MCP bodies to several upstreams; the inbound `Authorization` is still never
+   forwarded.
 2. **Invariant: an upstream process never serves more than one user.**
    _Amended by ADR-0035 (proposed, planned for v0.7):_ nor more than one protected resource.
 3. **Legacy-era traffic (2025-11-25): one upstream process per MCP session.** JSON-RPC is relayed
    unchanged — no id rewriting, no `initialize` cache; server→client requests and notifications
    behave as the server intends.
+   _Amended by ADR-0036 (proposed, built after v0.7):_ in gateway mode a stdio upstream's process is keyed by
+   principal type, user, resource and upstream, and for a legacy-era upstream also by the client's
+   capabilities; gateway mode translates instead of relaying unchanged (ADR-0036 §3, §14).
 4. **Modern-era traffic (2026-07-28): one upstream process per user** (keyed by the IdP subject),
    used only when the stdio server answers a `server/discover` probe. JSON-RPC ids are rewritten
    only to separate that user's concurrent MCP clients.
