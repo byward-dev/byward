@@ -1,6 +1,6 @@
 # ADR-0001: Scope — auth-only proxy, public OSS, Entra as first-class
 
-- Status: Accepted; amended 2026-11-06; amended by ADR-0035 (proposed)
+- Status: Accepted; amended 2026-11-06; amended by ADR-0035 (proposed); amended by ADR-0036 (proposed)
 - Date: 2026-11-05
 
 ## Context
@@ -32,6 +32,9 @@ Hub), resource-server-only (Envoy Agent Router, Azure APIM, Kong), language-boun
    _Amended by ADR-0035 (proposed, planned for v0.7):_ several protected resources on one byward are no longer a non-goal
    in one narrow form: fixed mounts, each its own protected resource with its own upstream, still
    byte-transparent. Aggregation, merged tools, routing by content and a policy language stay non-goals.
+   _Amended by ADR-0036 (proposed, built after v0.7):_ a resource in gateway mode routes and aggregates several upstreams
+   behind one protected resource, with merged, prefixed names, and may apply tool permissions: plain allow
+   lists by caller set. A policy language, rate limiting of MCP traffic and credential vaulting stay non-goals.
 
 ## Consequences
 

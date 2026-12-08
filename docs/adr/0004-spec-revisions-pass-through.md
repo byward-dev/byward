@@ -1,6 +1,7 @@
 # ADR-0004: Spec revisions — serve both eras, pass through, never translate
 
-- Status: Accepted; amended by ADR-0007, and 2026-11-06 (#61), 2026-11-07 (#168)
+- Status: Accepted; amended by ADR-0007, and 2026-11-06 (#61), 2026-11-07 (#168); superseded for resources in
+  gateway mode by ADR-0036 (proposed)
 - Date: 2026-11-05
 - Issue: #3 (F2)
 
@@ -26,6 +27,9 @@ reserved, so it is the proxy's design choice (F13).
 
 1. **One endpoint serves both eras.** The proxy recognises the era per request only to do auth
    work; it never translates between revisions. Client and upstream negotiate through the proxy.
+   _Superseded for gateway mode by ADR-0036 (proposed, built after v0.7):_ this ADR holds for resources in direct mode. A resource in
+   gateway mode translates: a core in 2026-07-28 terms, with an adapter per era at the client and at each
+   upstream (ADR-0036 §3).
 2. **Legacy era:** the proxy binds the `Mcp-Session-Id` the upstream issues on `initialize`
    to the authenticated user; a request presenting another user's session is rejected. GET and
    DELETE are forwarded, not answered by the proxy. _Amended by ADR-0007:_ the binding is

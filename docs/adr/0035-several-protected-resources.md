@@ -1,7 +1,7 @@
 # ADR-0035: Several protected resources on one byward — a resources file, one upstream per resource
 
 - Status: Proposed; to be built for v0.7, which waits for it. §11 amended 2026-12-08 (#872). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
-  ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. §3 (path or host) is open.
+  ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. §3 (path or host) is open. Amended by ADR-0036 (proposed).
 - Date: 2026-12-07
 - Issue: none yet; the slices below are filed once this ADR is agreed
 
@@ -55,6 +55,8 @@ audience is that resource. What clients actually do differs:
    resource's traffic to that resource's upstream only. There is no aggregation, no merged `tools/list`,
    no routing by method or tool, and no policy language. Without a resources file byward behaves as today:
    one resource at the public URL.
+   _Amended by ADR-0036 (proposed, built after v0.7):_ this describes a resource in direct mode. A resource in gateway
+   mode merges several upstreams' lists and routes by name (ADR-0036 §1).
 
 2. **A resources file, `--resources-file` / `BYWARD_RESOURCES_FILE` (JSON).** It is exclusive: with the
    file, every per-resource setting comes from it, and the same setting given flat (flag or env) is refused
@@ -65,6 +67,8 @@ audience is that resource. What clients actually do differs:
      generated from the registry.
    - **Secrets only from files:** a per-resource secret is given only by its `*-file` key; an inline
      secret is refused, `--dev` included.
+     _Amended by ADR-0036 (proposed, built after v0.7):_ or by its `-env` key, which names an environment
+     variable; exactly one of the two. An inline secret is still refused.
    - **Secret files may be relative:** a relative `*-file` path resolves against the resources file's own
      directory, as the static clients file already does for its secret files
      (`internal/registration/static.go`). The resources file's own path is absolute, so no path is relative
@@ -137,9 +141,14 @@ audience is that resource. What clients actually do differs:
      kernel without it, or `off`), processes share byward's uid, as today's known gap says. A
      cross-resource test runs in Linux CI.
    - **The PostgreSQL store** is refused when any resource is stdio (ADR-0007 §4).
+   _Amended by ADR-0036 (proposed, built after v0.7):_ in gateway mode one level finer: the process key adds the
+   upstream and the principal type; timeouts, isolation and the token socket are per upstream; a
+   gateway resource's stdio upstreams may not outnumber `stdio-max-processes-per-user` (ADR-0036 §14).
 
 8. **App-only callers are refused with a resources file in v0.7.** Startup refuses `BYWARD_APP_TOKENS`
    other than `off` beside a resources file. App roles per resource can be added later without breaking.
+   _Amended by ADR-0036 (proposed, built after v0.7):_ app-only callers are admitted by a resource whose gate names an
+   app caller set (`callers`); the flat app settings are refused beside a resources file (ADR-0036 §7).
 
 9. **Operations.**
    - **Audit:** request and grant events carry `resource` (the `name`); server-wide events do not. The
@@ -253,6 +262,9 @@ audience is that resource. What clients actually do differs:
 - **ADR-0001 §4 is narrowed, not dropped.** "Routing/aggregation of multiple upstreams" stays a non-goal except in
   this form: fixed mounts, each its own protected resource, byte-transparent. Aggregation, merged tools,
   routing by content and a policy language stay gateways' work.
+  _Amended by ADR-0036 (proposed, built after v0.7):_ a resource in gateway mode aggregates several upstreams, with
+  merged, prefixed names and routing by name, and may apply tool permissions. A policy language stays a
+  non-goal.
 - **New security invariants** (planned for v0.7 in `docs/security-posture.md`, #21 to #24):
   - a token for one resource is refused at every other;
   - each upstream gets only its own resource's credential, assertion and downstream token;
