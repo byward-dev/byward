@@ -60,7 +60,8 @@ func staticFields() []string {
 
 // didYouMean is " (did you mean <field>?)" for the documented field closest to name, an unknown
 // field of the file, or "" when none is close; name itself is never shown, as it could be a secret
-// pasted in the wrong place.
+// pasted in the wrong place. It is a copy of config's suggest rule (registry.go), which this
+// package cannot import.
 func didYouMean(name string) string {
 	best, bestD := "", len(name)/3+1
 	for _, f := range staticFields() {

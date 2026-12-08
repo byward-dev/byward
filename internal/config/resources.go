@@ -369,7 +369,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 			errs = append(errs, refusedFormAs(from, s, whole, string(entry[k]), "the path of a file holding the secret, relative to the resources file's directory or absolute", "it is "+jsonKind(entry[k])))
 			continue
 		}
-		if !filepath.IsAbs(file) {
+		if !filepath.IsAbs(file) { // as registration.resolve does for the static clients file
 			file = filepath.Join(filepath.Dir(path), file)
 		}
 		val := Value{Setting: s, Given: NewOpaque(""), Source: SourceFile, Path: file, From: from}
@@ -423,6 +423,7 @@ func (c *Config) resourceSettings(v *Values) []error {
 	}
 	errs = append(errs, c.upstream(v, false)...)
 	if c.NoAuth {
+		// A second copy of checkNoAuth's loop, for a resource's own keys.
 		for _, val := range v.Effective() {
 			if val.Setting.PerResource && val.Setting.Auth == ForAuth && val.Source != SourceDefault && !v.refusedOffMode(val.Setting.Name) {
 				errs = append(errs, errorf("%s cannot be combined with %s: remove one of them", v.NameAsGiven("insecure-no-auth"), val.nameAsGiven()))

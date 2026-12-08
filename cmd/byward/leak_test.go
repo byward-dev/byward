@@ -628,7 +628,7 @@ func flagNames(fs *flag.FlagSet) []string {
 }
 
 // Every form above, given as a per-resource key in a resources file, is shown by no command, and a
-// refusal of it names the file, the resource and the key (ADR-0035 §2, ADR-0031): the walk above for
+// refusal of it names the file and the resource (ADR-0035 §2, ADR-0031): the walk above for
 // the values a resources file holds. A secret's key names a file holding the form.
 func TestNoCommandShowsAResourcesKeysHiddenOrRefusedValue(t *testing.T) {
 	pgtest.ClearEnv(t)

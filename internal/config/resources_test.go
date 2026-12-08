@@ -2,7 +2,7 @@ package config
 
 import (
 	"encoding/json"
-	"os"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -33,20 +33,28 @@ const twoResources = `{"resources": [
    "stdio-request-timeout": "2m", "stdio-isolation": "on", "stdio-isolation-paths": ["/opt/tool", "/dev/shm:rw"]}
 ]}`
 
+// oidcBeside is oidcBase's IdP beside a resources file: the public URL and the resources file come
+// first, then a gate and the IdP's settings. oidcExchange adds a token exchange client, and
+// oidcSecrets holds its secret and the IdP's.
+var (
+	oidcBeside = append([]string{"BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE=/etc/byward/resources.json", "BYWARD_GATE_ROLES=r"},
+		slices.DeleteFunc(slices.Clone(oidcBase), func(e string) bool {
+			return strings.HasPrefix(e, "BYWARD_PUBLIC_URL=") || strings.HasPrefix(e, "BYWARD_UPSTREAM_URL=")
+		})...)
+	oidcExchange = []string{"BYWARD_OBO_CLIENT_ID=x", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/obo"}
+	oidcSecrets  = map[string]string{"/run/secrets/oidc": "s3cret", "/run/secrets/obo": "s3cret"}
+)
+
 // loadResources loads resourcesBase and env with the resources file holding file, beside the secret
 // files base names and extra.
 func loadResources(t *testing.T, file string, extra map[string]string, env ...string) (*Config, error) {
 	t.Helper()
-	read := func(p string) ([]byte, error) {
-		switch {
-		case p == "/etc/byward/resources.json":
-			return []byte(file), nil
-		case extra[p] != "":
-			return []byte(extra[p]), nil
-		}
-		return baseFiles(p)
+	files := maps.Clone(extra)
+	if files == nil {
+		files = map[string]string{}
 	}
-	c, _, err := Load(nil, append(slices.Clone(resourcesBase), env...), read)
+	files["/etc/byward/resources.json"] = file
+	c, _, err := Load(nil, append(slices.Clone(resourcesBase), env...), filesOver(files))
 	return c, err
 }
 
@@ -105,12 +113,7 @@ func TestAResourcesFileMakesOneResourcePerEntryEachWithItsOwnSettings(t *testing
 
 func TestTheFlatSettingsMakeOneUnnamedResourceAtThePublicURLsPath(t *testing.T) {
 	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_SCOPE=files", "BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/up", "BYWARD_ASSERTION_HEADER=X-Id"),
-		func(p string) ([]byte, error) {
-			if p == "/run/secrets/up" {
-				return []byte("k3y"), nil
-			}
-			return baseFiles(p)
-		})
+		filesOver(map[string]string{"/run/secrets/up": "k3y"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +253,8 @@ func TestAResourcesPathIsRefusedOnOrUnderAPathTheProxyServes(t *testing.T) {
 	}
 }
 
-// Without a resources file nothing changes (ADR-0035 §10): a deployment's settings load as before,
-// and the file's own setting is the only new one.
+// Without a resources file nothing changes (ADR-0035 §10): the public URL still needs the MCP
+// endpoint's path.
 func TestWithoutAResourcesFileThePublicURLStillNeedsItsPath(t *testing.T) {
 	_, err := load(t, nil, "BYWARD_PUBLIC_URL=https://mcp.example.com")
 	if err == nil || !strings.Contains(err.Error(), "BYWARD_PUBLIC_URL: want the MCP endpoint's path without a trailing slash") {
@@ -262,26 +265,18 @@ func TestWithoutAResourcesFileThePublicURLStillNeedsItsPath(t *testing.T) {
 // The token exchange's client is the proxy's own; it is refused once when no resource exchanges a
 // token, never once per resource.
 func TestAnExchangeClientWithNoResourceExchangingIsRefusedOnce(t *testing.T) {
-	file := `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}, {"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp"}]}`
-	read := func(p string) ([]byte, error) {
-		switch p {
-		case "/etc/byward/resources.json":
-			return []byte(file), nil
-		case "/run/secrets/oidc", "/run/secrets/obo":
-			return []byte("s3cret"), nil
-		}
-		return nil, os.ErrNotExist
+	read := func(file string) readFileFunc {
+		files := maps.Clone(oidcSecrets)
+		files["/etc/byward/resources.json"] = file
+		return filesOver(files)
 	}
-	env := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE=/etc/byward/resources.json", "BYWARD_IDP=keycloak",
-		"BYWARD_OIDC_ISSUER=https://kc.example.com/realms/r", "BYWARD_OIDC_CLIENT_ID=byward", "BYWARD_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc",
-		"BYWARD_GATE_ROLES=r", "BYWARD_OBO_CLIENT_ID=x", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/obo"}
-	_, _, err := Load(nil, env, read)
+	env := append(slices.Clone(oidcBeside), oidcExchange...)
+	_, _, err := Load(nil, env, read(`{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}, {"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp"}]}`))
 	const want = "BYWARD_OBO_CLIENT_ID is for the token exchange, which a resource's obo-audience turns on, and no resource in BYWARD_RESOURCES_FILE sets one"
 	if err == nil || strings.Count(err.Error(), want) != 1 {
 		t.Fatalf("got %v, want %q once", err, want)
 	}
-	file = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "obo-audience": "api", "obo-scopes": ["api-scope"]}, {"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp"}]}`
-	if _, _, err := Load(nil, env, read); err != nil {
+	if _, _, err := Load(nil, env, read(`{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "obo-audience": "api", "obo-scopes": ["api-scope"]}, {"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp"}]}`)); err != nil {
 		t.Fatalf("with one resource exchanging: %v", err)
 	}
 }
@@ -332,28 +327,17 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 		"obo-header":                 {with(http, "obo-header", "X-Down"), http, false},
 		"obo-header-value":           {with(http, "obo-header-value", "bare"), http, false},
 	}
-	oidc := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE=/etc/byward/resources.json", "BYWARD_IDP=keycloak",
-		"BYWARD_OIDC_ISSUER=https://kc.example.com/realms/r", "BYWARD_OIDC_CLIENT_ID=byward", "BYWARD_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc", "BYWARD_GATE_ROLES=r"}
 	resource := func(t *testing.T, entry obj, withOIDC bool) Resource {
 		t.Helper()
 		file, err := json.Marshal(obj{"resources": []obj{with(entry, "name", "a", "path", "/a")}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		read := func(p string) ([]byte, error) {
-			switch p {
-			case "/etc/byward/resources.json":
-				return file, nil
-			case "/run/secrets/up", "/run/secrets/oidc":
-				return []byte("s3cret"), nil
-			case "/run/secrets/env":
-				return []byte("A=b"), nil
-			}
-			return baseFiles(p)
-		}
+		read := filesOver(map[string]string{"/etc/byward/resources.json": string(file),
+			"/run/secrets/up": "s3cret", "/run/secrets/oidc": "s3cret", "/run/secrets/env": "A=b"})
 		env := resourcesBase
 		if withOIDC {
-			env = oidc
+			env = oidcBeside
 		}
 		c, _, err := Load(nil, env, read)
 		if err != nil {
@@ -413,8 +397,8 @@ func TestAPerResourceSettingOutsideAResourcesGroupsPanics(t *testing.T) {
 	checkPerResource(registry)
 }
 
-// A one-entry resources file is not the flat settings: its resource is named and mounted at its own
-// path, and there is no default resource (ADR-0035 §11).
+// A one-entry resources file is not the flat settings: its resource is named, and there is no
+// default resource (ADR-0035 §11).
 func TestAOneEntryResourcesFileHasNoDefaultResource(t *testing.T) {
 	c, err := loadResources(t, `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`, nil)
 	if err != nil {
@@ -430,15 +414,9 @@ func TestAOneEntryResourcesFileHasNoDefaultResource(t *testing.T) {
 // type and value, for an HTTP and a stdio upstream with every field away from its default where one
 // can be.
 func TestTheFlatResourceIsConfigsOwnFields(t *testing.T) {
-	read := func(p string) ([]byte, error) {
-		switch p {
-		case "/run/secrets/up":
-			return []byte("k3y"), nil
-		case "/run/secrets/env":
-			return []byte("A=b"), nil
-		}
-		return baseFiles(p)
-	}
+	files := maps.Clone(oidcSecrets)
+	files["/run/secrets/up"], files["/run/secrets/env"] = "k3y", "A=b"
+	read := filesOver(files)
 	http := append(slices.Clone(base), "BYWARD_UPSTREAM_HEADER_TIMEOUT=7s", "BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/up",
 		"BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Key", "BYWARD_UPSTREAM_STRIP_HEADERS=X-A", "BYWARD_SCOPE=files", "BYWARD_SCOPE_DESCRIPTION=Files",
 		"BYWARD_RESOURCE_NAME=Files", "BYWARD_RESOURCE_DOCUMENTATION=https://docs.example.com", "BYWARD_ASSERTION_HEADER=X-Id",
@@ -447,8 +425,10 @@ func TestTheFlatResourceIsConfigsOwnFields(t *testing.T) {
 	stdio := slices.DeleteFunc(slices.Clone(base), func(e string) bool { return strings.HasPrefix(e, "BYWARD_UPSTREAM_URL=") })
 	stdio = append(stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/x","-v"]`, "BYWARD_UPSTREAM_ENV_FILE=/run/secrets/env", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT=2m",
 		"BYWARD_STDIO_REQUEST_TIMEOUT=9s", "BYWARD_STDIO_ISOLATION=on", "BYWARD_STDIO_ISOLATION_PATHS=/opt/x")
+	exchange := append(slices.Clone(oidcBase), append(slices.Clone(oidcExchange), "BYWARD_GATE_ROLES=r", "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope")...)
 	own := map[string]bool{"Name": true, "Path": true, "Settings": true, "SecretFiles": true, "values": true}
-	for name, env := range map[string][]string{"http": http, "stdio": stdio} {
+	set := map[string]bool{}
+	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {
 			c, _, err := Load(nil, env, read)
 			if err != nil {
@@ -467,49 +447,59 @@ func TestTheFlatResourceIsConfigsOwnFields(t *testing.T) {
 				case !reflect.DeepEqual(r.Field(i).Interface(), cf.Interface()):
 					t.Errorf("Resource.%s = %v, Config's %v", f.Name, r.Field(i), cf)
 				}
+				set[f.Name] = set[f.Name] || !r.Field(i).IsZero()
 			}
 		})
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[Resource]()) {
+		if !own[f.Name] && !set[f.Name] {
+			t.Errorf("no case here sets Resource.%s, so it is not compared away from its zero value: add one", f.Name)
+		}
 	}
 }
 
 // The proxy's own settings load the same beside a resources file as beside the flat settings: every
 // Config field that is not a resource's is equal for a deployment given both ways, a stdio upstream
 // with its caps and an exchange client, whose settings a resource's checks read (Config.resource).
+// The exchange client authenticates with its secret, or with its key, key ID and algorithm.
 func TestAOneEntryFileKeepsTheProxysOwnSettingsAsTheFlatSettingsDo(t *testing.T) {
-	read := func(p string) ([]byte, error) {
-		switch p {
-		case "/etc/byward/resources.json":
-			return []byte(`{"resources": [{"name": "a", "path": "/mcp", "upstream-command": ["/bin/x"], "obo-audience": "api", "obo-scopes": ["api-scope"]}]}`), nil
-		case "/run/secrets/oidc", "/run/secrets/obo":
-			return []byte("s3cret"), nil
-		}
-		return nil, os.ErrNotExist
-	}
-	proxy := []string{"BYWARD_IDP=keycloak", "BYWARD_OIDC_ISSUER=https://kc.example.com/realms/r", "BYWARD_OIDC_CLIENT_ID=byward",
-		"BYWARD_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc", "BYWARD_GATE_ROLES=r", "BYWARD_OBO_CLIENT_ID=x", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/obo",
-		"BYWARD_STDIO_MAX_PROCESSES=7", "BYWARD_STDIO_MAX_PROCESSES_PER_USER=3"}
-	flat, _, err := Load(nil, append(slices.Clone(proxy), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", `BYWARD_UPSTREAM_COMMAND=["/bin/x"]`,
-		"BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope"), read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file, _, err := Load(nil, append(slices.Clone(proxy), "BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE=/etc/byward/resources.json"), read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if file.OBOClientSecret != "s3cret" || file.StdioMaxProcesses != 7 {
-		t.Errorf("beside the file: exchange client secret set %v, stdio cap %d", file.OBOClientSecret != "", file.StdioMaxProcesses)
-	}
-	skip := map[string]bool{"Values": true, "PublicURL": true, "Resources": true, "ResourcesFile": true, "DefaultResource": true}
-	for f := range reflect.TypeFor[Resource]().Fields() {
-		skip[f.Name] = true
-	}
-	fv, cv := reflect.ValueOf(*flat), reflect.ValueOf(*file)
-	for i := range fv.NumField() {
-		f := fv.Type().Field(i)
-		if !skip[f.Name] && f.IsExported() && !reflect.DeepEqual(fv.Field(i).Interface(), cv.Field(i).Interface()) {
-			t.Errorf("Config.%s differs beside a resources file", f.Name) // values not shown: some are secrets
-		}
+	files := maps.Clone(oidcSecrets)
+	files["/run/secrets/key.pem"] = "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"
+	files["/etc/byward/resources.json"] = `{"resources": [{"name": "a", "path": "/mcp", "upstream-command": ["/bin/x"], "obo-audience": "api", "obo-scopes": ["api-scope"]}]}`
+	read := filesOver(files)
+	byKey := []string{"BYWARD_OBO_CLIENT_ID=x", "BYWARD_OBO_CLIENT_KEY_FILE=/run/secrets/key.pem", "BYWARD_OBO_CLIENT_KEY_ID=kid", "BYWARD_OBO_CLIENT_KEY_ALG=RS256"}
+	for name, client := range map[string][]string{"by secret": oidcExchange, "by key": byKey} {
+		t.Run(name, func(t *testing.T) {
+			// The proxy's own settings: oidcBeside's without its public URL and resources file.
+			proxy := append(slices.Clone(oidcBeside[2:]), append(slices.Clone(client), "BYWARD_STDIO_MAX_PROCESSES=7", "BYWARD_STDIO_MAX_PROCESSES_PER_USER=3")...)
+			flat, _, err := Load(nil, append(slices.Clone(proxy), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", `BYWARD_UPSTREAM_COMMAND=["/bin/x"]`,
+				"BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope"), read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, _, err := Load(nil, append(slices.Clone(proxy), "BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE=/etc/byward/resources.json"), read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := file.OBOClientSecret != ""
+			if name == "by key" {
+				client = file.OBOClientKey != "" && file.OBOClientKeyID == "kid" && file.OBOClientKeyAlg == "RS256"
+			}
+			if !client || file.StdioMaxProcesses != 7 {
+				t.Errorf("beside the file: exchange client %v, stdio cap %d", client, file.StdioMaxProcesses)
+			}
+			skip := map[string]bool{"Values": true, "PublicURL": true, "Resources": true, "ResourcesFile": true, "DefaultResource": true}
+			for f := range reflect.TypeFor[Resource]().Fields() {
+				skip[f.Name] = true
+			}
+			fv, cv := reflect.ValueOf(*flat), reflect.ValueOf(*file)
+			for i := range fv.NumField() {
+				f := fv.Type().Field(i)
+				if !skip[f.Name] && f.IsExported() && !reflect.DeepEqual(fv.Field(i).Interface(), cv.Field(i).Interface()) {
+					t.Errorf("Config.%s differs beside a resources file", f.Name) // values not shown: some are secrets
+				}
+			}
+		})
 	}
 }
 
@@ -600,12 +590,7 @@ func obj(key, value string) map[string]json.RawMessage {
 // authentication, a resource's key that configures it, beside the relaxation a stdio resource adds.
 func TestAResourcesFileIsRefusedForWhatComesWithIt(t *testing.T) {
 	read := func(file string) readFileFunc {
-		return func(p string) ([]byte, error) {
-			if p == "/etc/byward/resources.json" {
-				return []byte(file), nil
-			}
-			return baseFiles(p)
-		}
+		return filesOver(map[string]string{"/etc/byward/resources.json": file})
 	}
 	const httpFile = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`
 	_, _, err := Load([]string{"--", "/bin/x"}, resourcesBase, read(httpFile))
@@ -633,31 +618,51 @@ func TestAResourcesFileIsRefusedForWhatComesWithIt(t *testing.T) {
 }
 
 // Each of Views is Config as its resource's upstream sees it: every Resource field but its name,
-// path and settings equals Config's field of the same name in that resource's view (Config.view),
-// for an HTTP and a stdio resource whose fields are away from their defaults.
+// path and settings equals Config's field of the same name in that resource's view (Config.view).
+// The resources are an HTTP and a stdio one under Entra, and one exchanging tokens by audience under
+// an oidc IdP; every field differs from Config's own in at least one of them, so a field the view
+// does not copy fails.
 func TestEachViewHoldsItsResourcesFields(t *testing.T) {
-	c, err := loadResources(t, twoResources, twoResourcesFiles)
+	entra, err := loadResources(t, twoResources, twoResourcesFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := maps.Clone(oidcSecrets)
+	files["/etc/byward/resources.json"] = `{"resources": [{"name": "exchange", "path": "/x", "upstream-url": "http://x:9000/mcp", "obo-audience": "api", "obo-scopes": ["api-scope"]}]}`
+	oidc, _, err := Load(nil, append(slices.Clone(oidcBeside), oidcExchange...), filesOver(files))
 	if err != nil {
 		t.Fatal(err)
 	}
 	own := map[string]bool{"Name": true, "Path": true, "Settings": true, "SecretFiles": true, "values": true}
-	views := c.Views()
-	if len(views) != len(c.Resources) {
-		t.Fatalf("%d views of %d resources", len(views), len(c.Resources))
+	moved := map[string]bool{}
+	for _, c := range []*Config{entra, oidc} {
+		views := c.Views()
+		if len(views) != len(c.Resources) {
+			t.Fatalf("%d views of %d resources", len(views), len(c.Resources))
+		}
+		for i, r := range c.Resources {
+			rv, vv, cv := reflect.ValueOf(r), reflect.ValueOf(*views[i]), reflect.ValueOf(*c)
+			for j := range rv.NumField() {
+				f := rv.Type().Field(j)
+				if own[f.Name] {
+					continue
+				}
+				if !reflect.DeepEqual(rv.Field(j).Interface(), vv.FieldByName(f.Name).Interface()) {
+					t.Errorf("resource %s: its view's %s is not the resource's", r.Name, f.Name)
+				}
+				moved[f.Name] = moved[f.Name] || !reflect.DeepEqual(rv.Field(j).Interface(), cv.FieldByName(f.Name).Interface())
+			}
+			if got := views[i].Values.Named("upstream-url"); got != "BYWARD_RESOURCES_FILE: resource "+r.Name+": upstream-url" {
+				t.Errorf("resource %s: its view names upstream-url %q", r.Name, got)
+			}
+		}
 	}
-	for i, r := range c.Resources {
-		rv, cv := reflect.ValueOf(r), reflect.ValueOf(*views[i])
-		for j := range rv.NumField() {
-			f := rv.Type().Field(j)
-			if own[f.Name] {
-				continue
-			}
-			if !reflect.DeepEqual(rv.Field(j).Interface(), cv.FieldByName(f.Name).Interface()) {
-				t.Errorf("resource %s: its view's %s is not the resource's", r.Name, f.Name)
-			}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[Resource]()) {
+		if !own[f.Name] && !moved[f.Name] {
+			t.Errorf("no resource here sets %s away from Config's own, so its view is not tested for it: add one", f.Name)
 		}
-		if got := views[i].Values.Named("upstream-url"); got != "BYWARD_RESOURCES_FILE: resource "+r.Name+": upstream-url" {
-			t.Errorf("resource %s: its view names upstream-url %q", r.Name, got)
-		}
+	}
+	if !oidc.Views()[0].DownstreamTokens() {
+		t.Error("the view of a resource with obo-audience exchanges no token")
 	}
 }
