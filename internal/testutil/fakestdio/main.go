@@ -22,7 +22,8 @@
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
 // progress notification and is then held, like "hold", until a "release"; a subscriptions/listen with
 // params.tag "holdack" is held the same way, unacknowledged, writing "holding listen" to stderr. With
-// -mcp, a tools/call is held, silently, until a "release". Flag -mcp makes it a 2025-11-25
+// -mcp, a tools/call is held, silently, until a "release", except a call to the tool "elicit",
+// which asks the client. Flag -mcp makes it a 2025-11-25
 // JSON-RPC server instead (see serveMCP); with -stubborn as well, it then
 // keeps running after stdin closes, ignoring SIGTERM. Flag -init=error, -init=exit or -init=hold
 // makes initialize fail with a JSON-RPC error, exit the process, or be answered only on SIGUSR1 (writing
@@ -278,6 +279,9 @@ func hang() {
 	}
 }
 
+// methodNotFound is the JSON-RPC error for a method, or a modern tool, the fake does not serve.
+var methodNotFound = json.RawMessage(`{"code":-32601,"message":"Method not found"}`)
+
 type message struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -298,6 +302,9 @@ type message struct {
 //	             written as given, as its progressToken (none when params.token is absent), then the
 //	             result "ok"
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
+//	tools/call   of the tool "elicit": an elicitation/create request to the client with
+//	             params.arguments as its params; the result is the client's answer. Any other tool
+//	             is held like "hold", silently
 //	hold         no answer until a later "release" request
 //	release      answers itself and every held request
 //	announce     the result, then a notifications/message after 50 ms (outside any request)
@@ -306,11 +313,11 @@ type message struct {
 //	env          the environment as the result
 //	asklater     the result, then a sampling/createMessage request after 50 ms (outside any request)
 //	floodlater   the result, then params.n notifications/message with params.i = 0..n-1 (outside any request)
-//	last         the last client response that matched no "ask", or null
+//	last         the last client response that matched no "ask" or "elicit" tools/call, or null
 //	crash        exit with status 3
 //	closestdout  close stdout and keep reading stdin
 //
-// A response from the client is matched to an "ask" by id; others are kept for "last".
+// A response from the client is matched to an "ask" or an "elicit" tools/call by id; others are kept for "last".
 // Notifications are ignored.
 // silentDiscover (flag -silentdiscover) makes serveMCP never answer server/discover, like a legacy
 // server that ignores unknown requests.
@@ -468,8 +475,20 @@ func serveMCP() {
 		case "hold":
 			held = append(held, m.ID)
 			fmt.Fprintln(os.Stderr, "holding")
-		case "tools/call": // held like "hold", silently, until a "release"
-			held = append(held, m.ID)
+		case "tools/call":
+			var call struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			_ = json.Unmarshal(m.Params, &call)
+			if call.Name != "elicit" {
+				held = append(held, m.ID)
+				break
+			}
+			n++ // as "ask"
+			id := json.RawMessage(fmt.Sprintf(`"srv-%d"`, n))
+			asks[string(id)] = m.ID
+			write(message{ID: id, Method: "elicitation/create", Params: call.Arguments})
 		case "release":
 			for _, id := range held {
 				result(id, "released")
@@ -520,7 +539,7 @@ func serveMCP() {
 		case "closestdout":
 			_ = os.Stdout.Close()
 		default:
-			write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)})
+			write(message{ID: m.ID, Error: methodNotFound})
 		}
 	}
 }
@@ -564,6 +583,10 @@ func serveMCP() {
 //	scribeself  a notification whose subscription id is this request's, then the result
 //	dupresult   a result object with a repeated key, under the request's id
 //	dupid       a response with the id repeated
+//	tools/call  of the tool "elicit": without params.requestState, an input_required result
+//	            asking, as "who", for an elicitation/create with params.arguments as its params,
+//	            with the requestState "step=1"; with it, a complete result whose structuredContent
+//	            holds params.requestState and params.inputResponses as received
 func serveModern() {
 	out := bufio.NewWriter(os.Stdout)
 	var mu sync.Mutex
@@ -663,6 +686,30 @@ func serveModern() {
 					"capabilities": map[string]any{}, "ttlMs": 0, "cacheScope": "public"})
 			case "echo":
 				write(message{ID: id, Result: m.Params})
+			case "tools/call":
+				var call struct {
+					Name           string          `json:"name"`
+					Arguments      json.RawMessage `json:"arguments"`
+					RequestState   json.RawMessage `json:"requestState"`
+					InputResponses json.RawMessage `json:"inputResponses"`
+				}
+				_ = json.Unmarshal(m.Params, &call)
+				for _, v := range []*json.RawMessage{&call.Arguments, &call.InputResponses} {
+					if *v == nil { // absent: null, so the result built around it is still JSON and is written
+						*v = json.RawMessage("null")
+					}
+				}
+				if call.Name != "elicit" { // any other tool is not found, as the default case answers
+					write(message{ID: id, Error: methodNotFound})
+					return
+				}
+				if call.RequestState == nil {
+					write(message{ID: id, Result: json.RawMessage(`{"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":` +
+						string(call.Arguments) + `}},"requestState":"step=1"}`)})
+					return
+				}
+				write(message{ID: id, Result: json.RawMessage(`{"resultType":"complete","content":[],"structuredContent":{"requestState":` +
+					string(call.RequestState) + `,"inputResponses":` + string(call.InputResponses) + `}}`)})
 			case "progress":
 				for i := range 3 {
 					time.Sleep(time.Duration(1+k%3) * time.Millisecond)
@@ -812,7 +859,7 @@ func serveModern() {
 				write(message{Method: "notifications/tools/list_changed"})
 				result(id, "ok")
 			default:
-				write(message{ID: id, Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)})
+				write(message{ID: id, Error: methodNotFound})
 			}
 		}()
 	}
