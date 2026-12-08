@@ -80,17 +80,17 @@ func allResourceWarnings(cfg *config.Config) []Warning {
 func TestCheckOfflineChecksEachResourcesUpstream(t *testing.T) {
 	const http = `{"name":"h","path":"/h","upstream-url":"http://u/h"}`
 	missing := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+http+`,{"name":"a","path":"/a","upstream-command":["/nonexistent/x"],"stdio-isolation":"off"}]}`, 0o600)
-	if _, err := CheckOfflineReport(loadResourcesFile(t, authEnv(t), missing)); err == nil || !strings.Contains(err.Error(), "BYWARD_RESOURCES_FILE: resource a: upstream-command") {
+	if _, err := checkOffline(loadResourcesFile(t, authEnv(t), missing)); err == nil || !strings.Contains(err.Error(), "BYWARD_RESOURCES_FILE: resource a: upstream-command") {
 		t.Errorf("a missing command: got %v, want it refused naming resource a's upstream-command", err)
 	}
 	unisolated := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+http+`,{"name":"a","path":"/a","upstream-command":["/bin/sh"],"stdio-isolation":"off"}]}`, 0o600)
-	r, err := CheckOfflineReport(loadResourcesFile(t, authEnv(t), unisolated))
+	warnings, err := checkOffline(loadResourcesFile(t, authEnv(t), unisolated))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(r.Warnings, func(w Warning) bool {
+	if !slices.ContainsFunc(warnings, func(w Warning) bool {
 		return strings.Contains(w.Setting, "BYWARD_RESOURCES_FILE: resource a: stdio-isolation")
 	}) {
-		t.Errorf("warnings %v, want one for resource a's stdio-isolation", r.Warnings)
+		t.Errorf("warnings %v, want one for resource a's stdio-isolation", warnings)
 	}
 }

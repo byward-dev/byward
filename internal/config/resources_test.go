@@ -2,13 +2,15 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 // resourcesBase is base with a resources file in place of the flat endpoint and upstream: the public
@@ -512,113 +514,100 @@ func TestAFlatSecretBesideAResourcesFileIsRefusedUnread(t *testing.T) {
 	}
 }
 
-// The generated schema accepts what config accepts: its name and path patterns take every name and
-// path config takes, and refuse those config refuses for a character or a slash; each key's type is
-// a JSON kind its parser reads (jsonForm), and a value its lengths and counts refuse, config refuses
-// too. An editor checking a file against the schema never flags a file byward loads.
+// The generated schema accepts what config accepts, as a JSON Schema validator reads it: every name,
+// path and key value config reads, and every file config loads, at its limits too (a path of
+// maxResourcePath characters, maxResources resources, a stdio resource, secret files), validates;
+// a name or path config refuses for a character, a slash or its length does not. An editor checking
+// a file against the schema never flags a file byward loads.
 func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
-	var schema struct {
-		Properties struct {
-			Resources struct {
-				Items struct {
-					Properties map[string]schemaKey `json:"properties"`
-				} `json:"items"`
-			} `json:"resources"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal([]byte(resourcesSchema()), &schema); err != nil {
+	var s jsonschema.Schema
+	if err := json.Unmarshal([]byte(resourcesSchema()), &s); err != nil {
 		t.Fatal(err)
 	}
-	props := schema.Properties.Resources.Items.Properties
+	schema, err := s.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validates := func(file string) error {
+		var v any
+		if err := json.Unmarshal([]byte(file), &v); err != nil {
+			t.Fatal(err)
+		}
+		return schema.Validate(v)
+	}
+	fileOf := func(entry map[string]any) string {
+		b, err := json.Marshal(map[string]any{"resources": []any{entry}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	longest := "/" + strings.Repeat("a", maxResourcePath-1)
 	for _, tc := range []struct {
 		key      string
 		accepted []string
 		refused  []string
 	}{
 		{"name", []string{"graph", "a-1", strings.Repeat("a", 32)}, []string{"Graph", "", strings.Repeat("a", 33), "a_b"}},
-		{"path", []string{"/a", "/graph/mcp", "/A_b-c~", "/a.b", "/v1.2/mcp"}, []string{"/", "/a/", "/a b", "/é", "/a%2Fb", "/{x}", "a"}},
+		{"path", []string{"/a", "/graph/mcp", "/A_b-c~", "/a.b", "/v1.2/mcp", longest}, []string{"/", "/a/", "/a b", "/é", "/a%2Fb", "/{x}", "a", longest + "a"}},
 	} {
-		re := regexp.MustCompile(props[tc.key].Pattern)
-		read := resourceName
+		read, entry := resourceName, func(v string) map[string]any { return map[string]any{"name": v, "path": "/a"} }
 		if tc.key == "path" {
-			read = resourcePath
+			read, entry = resourcePath, func(v string) map[string]any { return map[string]any{"name": "a", "path": v} }
 		}
 		for _, v := range tc.accepted {
 			if _, err := read("", obj(tc.key, v)); err != nil {
 				t.Fatalf("config refuses the %s %q: fix the test", tc.key, v)
 			}
-			if !re.MatchString(v) {
-				t.Errorf("the schema's %s pattern refuses %q, which config accepts", tc.key, v)
+			if err := validates(fileOf(entry(v))); err != nil {
+				t.Errorf("the schema refuses the %s %q, which config accepts: %v", tc.key, v, err)
 			}
 		}
 		for _, v := range tc.refused {
 			if _, err := read("", obj(tc.key, v)); err == nil {
 				t.Fatalf("config accepts the %s %q: fix the test", tc.key, v)
 			}
-			if re.MatchString(v) {
-				t.Errorf("the schema's %s pattern accepts %q, which config refuses", tc.key, v)
+			if validates(fileOf(entry(v))) == nil {
+				t.Errorf("the schema accepts the %s %q, which config refuses", tc.key, v)
 			}
 		}
 	}
-	for key, s := range resourceSettings() {
-		sample := map[string]string{"string": `"x"`, "boolean": `true`, "array": `["x"]`}[props[key].Type]
-		if sample == "" {
-			t.Errorf("%s: the schema's type %q is not one config reads", key, props[key].Type)
-			continue
-		}
-		if s.Secret() {
-			continue // a secret's key is a path, a string
-		}
-		if _, err := jsonForm(s, key, json.RawMessage(sample)); err != nil && strings.Contains(err.Error(), ": it is a") {
-			t.Errorf("%s: the schema says %s, which config refuses: %v", key, props[key].Type, err)
-		}
+	for key, st := range resourceSettings() {
+		reads := 0
 		for _, v := range []string{`"x"`, `""`, `true`, `["x"]`, `[]`, `[""]`, `["x",""]`} {
-			_, err := jsonForm(s, key, json.RawMessage(v))
-			if err == nil && key == commandSetting {
-				_, err = parseUpstreamCommand(Value{Setting: s, Given: NewOpaque(v)}, nil) // the program is checked after the form
+			var err error
+			if st.Secret() { // a secret's key is the path of its file, a string that is not empty
+				var path string
+				if json.Unmarshal([]byte(v), &path) != nil || path == "" {
+					continue
+				}
+			} else if _, err = jsonForm(st, key, json.RawMessage(v)); err == nil && key == commandSetting {
+				_, err = parseUpstreamCommand(Value{Setting: st, Given: NewOpaque(v)}, nil) // the program is checked after the form
 			}
-			if err == nil && !props[key].accepts(t, v) {
-				t.Errorf("%s: the schema refuses %s, which config reads", key, v)
+			if err != nil {
+				continue
 			}
-		}
-	}
-}
-
-// schemaKey is the part of a key's schema that says which values it takes.
-type schemaKey struct {
-	Type      string `json:"type"`
-	Pattern   string `json:"pattern"`
-	MinLength int    `json:"minLength"`
-	MinItems  int    `json:"minItems"`
-	Items     struct {
-		MinLength int `json:"minLength"`
-	} `json:"items"`
-}
-
-// accepts reports whether the JSON value v has k's type and meets its lengths and counts.
-func (k schemaKey) accepts(t *testing.T, v string) bool {
-	t.Helper()
-	var val any
-	if err := json.Unmarshal([]byte(v), &val); err != nil {
-		t.Fatal(err)
-	}
-	switch val := val.(type) {
-	case string:
-		return k.Type == "string" && len(val) >= k.MinLength
-	case bool:
-		return k.Type == "boolean"
-	case []any:
-		if k.Type != "array" || len(val) < k.MinItems {
-			return false
-		}
-		for _, e := range val {
-			if s, ok := e.(string); !ok || len(s) < k.Items.MinLength {
-				return false
+			reads++
+			if err := validates(fileOf(map[string]any{"name": "a", "path": "/a", key: json.RawMessage(v)})); err != nil {
+				t.Errorf("%s: the schema refuses %s, which config reads: %v", key, v, err)
 			}
 		}
-		return true
+		if reads == 0 {
+			t.Errorf("%s: config reads none of the samples: add one it reads", key)
+		}
 	}
-	return false
+	most := make([]string, maxResources)
+	for i := range most {
+		most[i] = fmt.Sprintf(`{"name": "r%d", "path": "/r%d", "upstream-url": "http://u/mcp"}`, i, i)
+	}
+	for name, file := range map[string]string{"two resources, one stdio, with secret files": twoResources, "maxResources resources": `{"resources": [` + strings.Join(most, ", ") + `]}`} {
+		if _, err := loadResources(t, file, twoResourcesFiles); err != nil {
+			t.Fatalf("%s: config refuses it: fix the test: %v", name, err)
+		}
+		if err := validates(file); err != nil {
+			t.Errorf("%s: the schema refuses a file config loads: %v", name, err)
+		}
+	}
 }
 
 // obj is a resource entry holding key: value.
