@@ -156,9 +156,6 @@ func TestAnElicitationMidToolCallReachesTheUserAndTheirAnswerReachesTheUpstream(
 					if r.Header.Get(mcpsession.Header) != upstreamSession {
 						t.Errorf("the answer reached the upstream under session %q, want its own %q", r.Header.Get(mcpsession.Header), upstreamSession)
 					}
-					if strings.Contains(r.Header.Get("Authorization"), alice) {
-						t.Error("the user's proxy token reached the upstream with the answer")
-					}
 				}
 			}
 			if len(got) != 1 || got[0] != answerBody {

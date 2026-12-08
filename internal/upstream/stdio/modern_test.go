@@ -712,11 +712,14 @@ func TestLogMessagesReachARequestOnlyWhenItIsTheOnlyOneAskingForThem(t *testing.
 	}
 }
 
+// The upstream's request (any method: elicitation/create as much as roots/list) never reaches the
+// client: the request's only event is its result, which carries the error the upstream got.
 func TestUpstreamRequestsInTheModernEraAreAnsweredWithAnError(t *testing.T) {
 	b := newModernBridge(t, nil)
-	_, res := lastResult(t, readEvents(t, b.modern(t, "alice", modernBody(`1`, "ask", "", ""))))
-	if !strings.Contains(string(res), `"code":-32603`) {
-		t.Fatalf("the upstream's request got %s, want a -32603 error", res)
+	events := readEvents(t, b.modern(t, "alice", modernBody(`1`, "ask", "", "")))
+	_, res := lastResult(t, events)
+	if len(events) != 1 || !strings.Contains(string(res), `"code":-32603`) {
+		t.Fatalf("events %q; want only the result, carrying the -32603 error the upstream's request got", events)
 	}
 }
 
