@@ -541,6 +541,14 @@ func serveMCP() {
 	}
 }
 
+// orNull is v, or null when it is absent, so a result built around it is still JSON and is written.
+func orNull(v json.RawMessage) string {
+	if v == nil {
+		return "null"
+	}
+	return string(v)
+}
+
 // serveModern is a 2026-07-28 server: it answers server/discover and handles each request in its
 // own goroutine, so answers and notifications for concurrent requests interleave. Methods:
 //
@@ -580,7 +588,7 @@ func serveMCP() {
 //	scribeself  a notification whose subscription id is this request's, then the result
 //	dupresult   a result object with a repeated key, under the request's id
 //	dupid       a response with the id repeated
-//	tools/call  without params.requestState, an input_required result asking, as "who", for an
+//	tools/call  of the tool "elicit": without params.requestState, an input_required result asking, as "who", for an
 //	            elicitation/create with params.arguments as its params, with the requestState
 //	            "step=1"; with it, a complete result whose structuredContent holds params.requestState
 //	            and params.inputResponses as received
@@ -685,18 +693,23 @@ func serveModern() {
 				write(message{ID: id, Result: m.Params})
 			case "tools/call":
 				var call struct {
+					Name           string          `json:"name"`
 					Arguments      json.RawMessage `json:"arguments"`
 					RequestState   json.RawMessage `json:"requestState"`
 					InputResponses json.RawMessage `json:"inputResponses"`
 				}
 				_ = json.Unmarshal(m.Params, &call)
+				if call.Name != "elicit" { // any other tool is not found, as before
+					write(message{ID: id, Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)})
+					return
+				}
 				if call.RequestState == nil {
 					write(message{ID: id, Result: json.RawMessage(`{"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":` +
-						string(call.Arguments) + `}},"requestState":"step=1"}`)})
+						orNull(call.Arguments) + `}},"requestState":"step=1"}`)})
 					return
 				}
 				write(message{ID: id, Result: json.RawMessage(`{"resultType":"complete","content":[],"structuredContent":{"requestState":` +
-					string(call.RequestState) + `,"inputResponses":` + string(call.InputResponses) + `}}`)})
+					string(call.RequestState) + `,"inputResponses":` + orNull(call.InputResponses) + `}}`)})
 			case "progress":
 				for i := range 3 {
 					time.Sleep(time.Duration(1+k%3) * time.Millisecond)
