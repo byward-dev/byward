@@ -1,6 +1,6 @@
 # ADR-0035: Several protected resources on one byward — a resources file, one upstream per resource
 
-- Status: Proposed; to be built for v0.7, which waits for it. Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
+- Status: Proposed; to be built for v0.7, which waits for it. §11 amended 2026-12-08. Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
   ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. §3 (path or host) is open.
 - Date: 2026-12-07
 - Issue: none yet; the slices below are filed once this ADR is agreed
@@ -209,6 +209,33 @@ audience is that resource. What clients actually do differs:
     - **The gate.** The global gate and a resource's rules compose into one value that implements the
       broker's existing `Gate` interface (an AND). The broker sees one gate per grant. This adds an
       implementation, not an interface.
+    - _Amended 2026-12-08:_ two seams in the resource unit. Both are data and composition only; no
+      behaviour changes.
+      - **S1, each mount's request pipeline is a list,** built in #860. Today `Handler`
+        (`internal/server/server.go`) nests the MCP route's middleware in one fixed expression:
+        `noStore`, `origin.Origins`, `mcpMethods`, the guard, `auditRequests`, `limitBody`, `admit`,
+        then the session binder and the upstream. One function in `internal/server` builds each
+        mount's pipeline as an ordered list of steps of the type the code already uses,
+        `func(http.Handler) http.Handler`, each closed over its arguments as the guard already is,
+        the first entry outermost. `Handler` applies it per mount, with authentication and without it
+        (`BYWARD_INSECURE_NO_AUTH`) alike; without it, the guard step passes the request through, as
+        it does today. The order and behaviour stay as they are. A later step is one more entry in
+        the list. No new interface.
+      - **S2, one upstream is one value,** built in #860. A struct `config.Upstream`, held in the
+        named field `Resource.Upstream` (`internal/config/resources.go`), groups the fields of one
+        upstream: the URL and its header timeout, or the command with its environment and stdio
+        settings; the upstream credential and its header; the header strips; the assertion settings
+        and identity headers; and On-Behalf-Of. The upstream adapter is built from that value, and
+        `buildResource` takes the assertion minter and downstream tokens from it. Scope and its
+        description, the names and documentation stay on `Resource`, and so will gate rules when
+        slice 4 adds them. This is a grouping of fields only. Should a later ADR let one protected
+        resource have several upstreams, it would hold several `Upstream` values; that ADR decides
+        everything else, such as routing and the broker's per-resource lookups.
+      - **Later directions.** Per-user tool permissions, and aggregating several upstreams behind
+        one protected resource (a gateway), are possible later directions. Each needs its own ADR:
+        tool permissions would amend ADR-0015 §1 and §6 (and must meet §6's bar), and a gateway would
+        amend ADR-0001 §4, ADR-0003 §1 (byte-transparent relay) and ADR-0004. These seams prepare
+        for neither beyond this grouping, and nothing is built for them.
     - **Each slice:**
       - adds a new interface or abstraction only at its third caller (AGENTS.md);
       - keeps the single-resource tests' assertions unchanged and green. Tests that set flat settings stay
