@@ -279,6 +279,9 @@ func hang() {
 	}
 }
 
+// methodNotFound is the JSON-RPC error for a method, or a modern tool, the fake does not serve.
+var methodNotFound = json.RawMessage(`{"code":-32601,"message":"Method not found"}`)
+
 type message struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -536,17 +539,9 @@ func serveMCP() {
 		case "closestdout":
 			_ = os.Stdout.Close()
 		default:
-			write(message{ID: m.ID, Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)})
+			write(message{ID: m.ID, Error: methodNotFound})
 		}
 	}
-}
-
-// orNull is v, or null when it is absent, so a result built around it is still JSON and is written.
-func orNull(v json.RawMessage) string {
-	if v == nil {
-		return "null"
-	}
-	return string(v)
 }
 
 // serveModern is a 2026-07-28 server: it answers server/discover and handles each request in its
@@ -588,10 +583,10 @@ func orNull(v json.RawMessage) string {
 //	scribeself  a notification whose subscription id is this request's, then the result
 //	dupresult   a result object with a repeated key, under the request's id
 //	dupid       a response with the id repeated
-//	tools/call  of the tool "elicit": without params.requestState, an input_required result asking, as "who", for an
-//	            elicitation/create with params.arguments as its params, with the requestState
-//	            "step=1"; with it, a complete result whose structuredContent holds params.requestState
-//	            and params.inputResponses as received
+//	tools/call  of the tool "elicit": without params.requestState, an input_required result
+//	            asking, as "who", for an elicitation/create with params.arguments as its params,
+//	            with the requestState "step=1"; with it, a complete result whose structuredContent
+//	            holds params.requestState and params.inputResponses as received
 func serveModern() {
 	out := bufio.NewWriter(os.Stdout)
 	var mu sync.Mutex
@@ -699,17 +694,22 @@ func serveModern() {
 					InputResponses json.RawMessage `json:"inputResponses"`
 				}
 				_ = json.Unmarshal(m.Params, &call)
-				if call.Name != "elicit" { // any other tool is not found, as before
-					write(message{ID: id, Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)})
+				for _, v := range []*json.RawMessage{&call.Arguments, &call.InputResponses} {
+					if *v == nil { // absent: null, so the result built around it is still JSON and is written
+						*v = json.RawMessage("null")
+					}
+				}
+				if call.Name != "elicit" { // any other tool is not found, as the default case answers
+					write(message{ID: id, Error: methodNotFound})
 					return
 				}
 				if call.RequestState == nil {
 					write(message{ID: id, Result: json.RawMessage(`{"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":` +
-						orNull(call.Arguments) + `}},"requestState":"step=1"}`)})
+						string(call.Arguments) + `}},"requestState":"step=1"}`)})
 					return
 				}
 				write(message{ID: id, Result: json.RawMessage(`{"resultType":"complete","content":[],"structuredContent":{"requestState":` +
-					string(call.RequestState) + `,"inputResponses":` + orNull(call.InputResponses) + `}}`)})
+					string(call.RequestState) + `,"inputResponses":` + string(call.InputResponses) + `}}`)})
 			case "progress":
 				for i := range 3 {
 					time.Sleep(time.Duration(1+k%3) * time.Millisecond)
@@ -859,7 +859,7 @@ func serveModern() {
 				write(message{Method: "notifications/tools/list_changed"})
 				result(id, "ok")
 			default:
-				write(message{ID: id, Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)})
+				write(message{ID: id, Error: methodNotFound})
 			}
 		}()
 	}
