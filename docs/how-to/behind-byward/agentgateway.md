@@ -82,6 +82,46 @@ MCP client ──► byward ─────────────────�
 - **On Entra, `sub` differs per app.** The user's `sub` at an MCP server is not the one byward
   or agentgateway sees. Use `oid` and `tid` as the user's key **(run)**.
 
+## Who may use which MCP server
+
+- **byward's [access gate](../access-gate.md) decides who may use the gateway as a whole.** It is
+  checked at sign-in and at every refresh, for byward's one protected resource, whose upstream here
+  is agentgateway's MCP endpoint. It cannot allow a user server A and refuse them server B behind
+  agentgateway.
+- **Per-server access is decided behind byward,** in one of two places:
+  - **At each MCP server's own app at the IdP,** for example **Assignment required** or app roles
+    on that server's Entra app registration, which the server would then check in the token it
+    receives **(not run)**.
+    - **Entra (not run):** whether the second On-Behalf-Of exchange is refused for a user who is
+      not assigned to a server app with **Assignment required** was not tried. Neither was an
+      app-role check in the server.
+    - A refusal that the IdP answers with 400 reaches the client as a bare 400, and `failureMode`
+      decides whether the other servers keep working ([Limits](#limits),
+      [step 3](#3-configure-agentgateway)).
+  - **In agentgateway's own policy** **(source**, agentgateway 1.8.1):
+    - **`condition` on a target:** a CEL expression evaluated per request, with the authenticated
+      request and `mcp.target.name`. A target that evaluates to `false` is left out before it is
+      initialized or contacted, so no exchange is made for it. It needs at least two targets
+      (`mcp/README.md`, "Target conditions"; `mcp/upstream/mod.rs`; `types/local.rs`).
+    - **`mcpAuthorization` rules on the route:** CEL rules per tool, prompt or resource, which can
+      use the token's claims (`jwt.…`) and `mcp.tool.name`. Tools a user may not use drop out of
+      `tools/list` (`examples/mcp-authorization/README.md`; `mcp/rbac.rs`). They are checked after
+      a server has answered, so agentgateway still contacts every server, and a refused exchange
+      still follows `failureMode`. Only `condition` avoids the exchange.
+    - **The claims both see** are those of the token byward sent, whose `aud` is agentgateway's
+      API: `mcpAuthentication` checks it and keeps its claims for these rules (`mcp/router.rs`,
+      `mcp/auth.rs`). A role or group must therefore be in that token, not only in each server's
+      app.
+    - **Write allow rules.** A CEL expression that fails, for example on a missing claim, counts
+      as false: a `condition` then leaves the target out, but a `deny` rule denies nothing
+      (`cel/types.rs`, `http/authorization.rs`).
+    - Neither `condition` nor `mcpAuthorization` was tried in the runs on this page **(not run)**.
+- **Per-server gates on byward itself** are planned for v0.7 in
+  [ADR-0035](../../adr/0035-several-protected-resources.md) (proposed): several protected resources
+  on one byward, each with its own upstream and optional gate rules that a user must pass as well
+  as the global gate. Each gated server is then its own resource at byward; servers merged behind
+  one agentgateway endpoint still share one resource and one gate.
+
 ## 1. Register agentgateway and the MCP servers with the IdP
 
 ### Entra
