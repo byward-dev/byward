@@ -22,7 +22,8 @@
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
 // progress notification and is then held, like "hold", until a "release"; a subscriptions/listen with
 // params.tag "holdack" is held the same way, unacknowledged, writing "holding listen" to stderr. With
-// -mcp, a tools/call is held, silently, until a "release". Flag -mcp makes it a 2025-11-25
+// -mcp, a tools/call is held, silently, until a "release", but a call to the tool "elicit", which
+// asks the client. Flag -mcp makes it a 2025-11-25
 // JSON-RPC server instead (see serveMCP); with -stubborn as well, it then
 // keeps running after stdin closes, ignoring SIGTERM. Flag -init=error, -init=exit or -init=hold
 // makes initialize fail with a JSON-RPC error, exit the process, or be answered only on SIGUSR1 (writing
@@ -298,6 +299,9 @@ type message struct {
 //	             written as given, as its progressToken (none when params.token is absent), then the
 //	             result "ok"
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
+//	tools/call   of the tool "elicit": an elicitation/create request to the client with
+//	             params.arguments as its params; the result is the client's answer. Any other tool
+//	             is held like "hold", silently
 //	hold         no answer until a later "release" request
 //	release      answers itself and every held request
 //	announce     the result, then a notifications/message after 50 ms (outside any request)
@@ -468,8 +472,20 @@ func serveMCP() {
 		case "hold":
 			held = append(held, m.ID)
 			fmt.Fprintln(os.Stderr, "holding")
-		case "tools/call": // held like "hold", silently, until a "release"
-			held = append(held, m.ID)
+		case "tools/call":
+			var call struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			_ = json.Unmarshal(m.Params, &call)
+			if call.Name != "elicit" {
+				held = append(held, m.ID)
+				break
+			}
+			n++ // as "ask"
+			id := json.RawMessage(fmt.Sprintf(`"srv-%d"`, n))
+			asks[string(id)] = m.ID
+			write(message{ID: id, Method: "elicitation/create", Params: call.Arguments})
 		case "release":
 			for _, id := range held {
 				result(id, "released")
