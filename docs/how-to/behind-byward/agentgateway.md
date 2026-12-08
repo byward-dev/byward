@@ -1,7 +1,8 @@
 # agentgateway behind byward: On-Behalf-Of per MCP server
 
-> Verified on 2026-12-07 with agentgateway 1.8.1 (released 2026-12-01), Keycloak 26.8.2,
-> Microsoft Entra ID and byward built from `main`, as described in
+> Verified on 2026-12-07, and on 2026-12-08 for Assignment required on Entra, with agentgateway
+> 1.8.1 (released 2026-12-01), Keycloak 26.8.2, Microsoft Entra ID and byward built from `main`, as
+> described in
 > [How this was verified](#how-this-was-verified). Small test MCP servers stood behind agentgateway.
 > Not run:
 > - on Entra: revocation and a Conditional Access or MFA challenge at the second hop;
@@ -89,15 +90,30 @@ MCP client ──► byward ─────────────────�
   is agentgateway's MCP endpoint. It cannot allow a user server A and refuse them server B behind
   agentgateway.
 - **Per-server access is decided behind byward,** in one of two places:
-  - **At each MCP server's own app at the IdP,** for example **Assignment required** or app roles
-    on that server's Entra app registration, which the server would then check in the token it
-    receives **(not run)**.
-    - **Entra (not run):** whether the second On-Behalf-Of exchange is refused for a user who is
-      not assigned to a server app with **Assignment required** was not tried. Neither was an
-      app-role check in the server.
-    - A refusal that the IdP answers with 400 reaches the client as a bare 400, and `failureMode`
-      decides whether the other servers keep working ([Limits](#limits),
-      [step 3](#3-configure-agentgateway)).
+  - **At each MCP server's own app at the IdP,** for example **Assignment required** on that
+    server's Entra app registration. On Entra, with a direct user assignment **(run**, 2026-12-08):
+    - **An unassigned user:** Entra refuses the second On-Behalf-Of exchange with 400
+      `invalid_grant`, AADSTS50105, for `.default` and for a named scope alike. The first hop is not
+      affected, because agentgateway's app does not require assignment. At its default log level,
+      agentgateway logs only "invalid request", without the AADSTS code (Entra's answer is logged
+      only at debug level, [Limits](#limits)).
+    - **`failClosed`:** the client's `initialize` gets HTTP 400 "invalid request", and the whole
+      session fails, including the servers the user could use.
+    - **`failOpen`:** `initialize` succeeds, and `tools/list` shows only the other servers' tools;
+      the refused server's tools are dropped without a message to the client, and agentgateway logs
+      a warning that the target failed. Calling one of them anyway gets 400. To an operator, this
+      can look like that server being down.
+    - **After the user was assigned** (Default Access), the exchange worked about 30 s later, with
+      agentgateway's cache emptied by a restart. A token cached before an assignment is removed
+      should keep working until it expires, as in [Limits](#limits) **(not run)**.
+    - Not run: assignment through a group, app roles checked in the server, and a Conditional
+      Access policy on the server's app.
+  - **byward's gate cannot see a server's assignment.** It checks the user's sign-in at byward's
+    own app. To turn users away at sign-in, with a clear page, rather than with a bare 400 later,
+    either give the same users or groups an app role on byward's app and set `BYWARD_GATE_ROLES`
+    to it, or gate on the same groups with `BYWARD_GATE_GROUPS`. A Default Access assignment
+    carries no role ([access gate](../access-gate.md#entra-recommended-setup)). The two lists are
+    kept in step by hand. The MCP client itself sees no error page: its sign-in times out.
   - **In agentgateway's own policy** **(source**, agentgateway 1.8.1):
     - **`condition` on a target:** a CEL expression evaluated per request, with the authenticated
       request and `mcp.target.name`. A target that evaluates to `false` is left out before it is
@@ -116,11 +132,20 @@ MCP client ──► byward ─────────────────�
       as false: a `condition` then leaves the target out, but a `deny` rule denies nothing
       (`cel/types.rs`, `http/authorization.rs`).
     - Neither `condition` nor `mcpAuthorization` was tried in the runs on this page **(not run)**.
+- **Every target needs its own exchange.** A target with no `backendAuth` gets no `Authorization`
+  header at all; with `failClosed`, its 401 fails the whole session **(run**, 2026-12-08). Never use
+  `backendAuth.passthrough: {}`: it forwards the token byward sent, for agentgateway's API, to the
+  MCP server **(source**, `http/auth/mod.rs`; in the run, a passthrough target answered). That is
+  the token passthrough the
+  [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+  forbids.
 - **Per-server gates on byward itself** are planned for v0.7 in
   [ADR-0035](../../adr/0035-several-protected-resources.md) (proposed): several protected resources
   on one byward, each with its own upstream and optional gate rules that a user must pass as well
   as the global gate. Each gated server is then its own resource at byward; servers merged behind
-  one agentgateway endpoint still share one resource and one gate.
+  one agentgateway endpoint still share one resource and one gate. If built as proposed, a server
+  mounted as its own resource at byward can carry gate rules on the role or group that matches its
+  assignment, read from byward's sign-in as the global gate is.
 
 ## 1. Register agentgateway and the MCP servers with the IdP
 
@@ -371,6 +396,14 @@ and called tools.
    had sent got 200.
 4. **byward's audit:** `mcp_request_handled` for every request, with the user key, the grant and the
    status, a 400 included.
+5. **Assignment required on Entra** (2026-12-08): **Assignment required** on the MCP server app, two
+   users without an assignment, then one of them directly assigned. The unassigned case ran with
+   `failClosed` and with `failOpen`; agentgateway was restarted before each case, to empty its
+   cache. A baseline with Assignment required off came first. Besides the two exchanging targets
+   (`.default` and a named scope), one target had no exchange: first with no `backendAuth`, then
+   with `backendAuth.passthrough`. The results are
+   in [Who may use which MCP server](#who-may-use-which-mcp-server). The tenant settings were
+   undone afterwards.
 
 To separate MCP servers by audience on Entra, give each its own app, as on Keycloak. The Entra run
 had one app for both servers **(run)**.
