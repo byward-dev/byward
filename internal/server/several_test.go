@@ -43,8 +43,10 @@ type severalEnv struct {
 	b      *testBrowser
 	ups    map[string]*fakeupstream.Server // by resource URL
 	public http.Handler
-	logs   *logsink.Buffer
-	cfg    *config.Config
+	// internal is the internal listener's handler, with severalOptions.internal.
+	internal http.Handler
+	logs     *logsink.Buffer
+	cfg      *config.Config
 }
 
 func severalServer(t *testing.T) *severalEnv {
@@ -69,6 +71,8 @@ type severalOptions struct {
 	stdio bool
 	// env are more of the proxy's own settings.
 	env []string
+	// internal opens the internal listener, for /metrics.
+	internal bool
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
@@ -98,6 +102,9 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 		app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/entra"}}
 		fake = fakeidp.New(t, fakeidp.Entra, append([]fakeidp.Option{fakeidp.WithClient(app)}, o.idp...)...)
 		useFakeEntra(t, fake, app)
+	}
+	if o.internal {
+		env = append(env, "BYWARD_INTERNAL_LISTEN=127.0.0.1:0")
 	}
 	ups := map[string]*fakeupstream.Server{}
 	dir := t.TempDir()
@@ -181,7 +188,11 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	})
 	h := httptest.NewServer(srv.Public.Handler)
 	t.Cleanup(h.Close)
-	return &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}
+	e := &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}
+	if srv.Internal != nil {
+		e.internal = srv.Internal.Handler
+	}
+	return e
 }
 
 // authorize sends an authorization request with extra parameters (resource, scope) and the cookies.

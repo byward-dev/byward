@@ -1,16 +1,21 @@
 package broker
 
 import (
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/token"
 )
 
 // Resource is one protected resource the broker issues tokens for (ADR-0035): its tokens are sealed
 // for its URL alone, and its grants, codes and remembered consents name it.
 type Resource struct {
+	// Name is the resource's name in the resources file (ADR-0035 §3), which its grant events'
+	// audit records carry; "" for the flat settings' unnamed resource.
+	Name   string
 	URL    *url.URL // the public MCP URL
 	Scope  string
 	Sealer *token.Sealer // proxy tokens: access and code
@@ -48,6 +53,12 @@ func validResources(rs []Resource) bool {
 		}
 	}
 	return len(rs) > 0 && defaults <= 1
+}
+
+// forResource is r carrying res's name, so every audit record made with it names the resource
+// (ADR-0035 §9): grant events from the point the broker knows the resource.
+func forResource(r *http.Request, res *Resource) *http.Request {
+	return r.WithContext(logging.WithResource(r.Context(), res.Name))
 }
 
 // resourceByURL is the resource whose URL is u.

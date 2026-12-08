@@ -12,9 +12,9 @@ var originServe = []string{"BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN
 
 // With a resources file (ADR-0035), --print-config lists each resource's path and keys named by the
 // file, the resource and the key, and none of the flat per-resource settings; check --offline judges
-// each resource's upstream; the proxy wires every resource and gets as far as its listener, while
-// doctor refuses, as it does not check several resources yet (#864).
-func TestAResourcesFileIsReadByPrintConfigAndCheckAndStartsTheProxyButNotDoctor(t *testing.T) {
+// each resource's upstream; the proxy wires every resource and gets as far as its listener. doctor's
+// checks of each resource run against a running proxy (internal/server, doctor_several_test.go).
+func TestAResourcesFileIsReadByPrintConfigAndCheckAndStartsTheProxy(t *testing.T) {
 	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp","scope":"files"},
 		{"name":"b","path":"/b/mcp","upstream-url":"http://127.0.0.1:9/b"}]}`, 0o600)
 	env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
@@ -39,10 +39,6 @@ func TestAResourcesFileIsReadByPrintConfigAndCheckAndStartsTheProxyButNotDoctor(
 	}
 	if code, _, stderr := runDone(nil, env...); code != exitRuntime || !strings.Contains(stderr, "192.0.2.1:8080") {
 		t.Errorf("the proxy: exit %d, want %d at its listener: %s", code, exitRuntime, stderr)
-	}
-	code, _, stderr = runDone([]string{"doctor"}, env...)
-	if want := "BYWARD_RESOURCES_FILE: doctor does not check several resources yet (ADR-0035, #864)"; code != exitConfig || !strings.Contains(stderr, want) {
-		t.Errorf("doctor: exit %d, want %d with %q: %s", code, exitConfig, want, stderr)
 	}
 }
 

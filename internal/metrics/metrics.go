@@ -35,10 +35,23 @@ type Metrics struct {
 	downstream  *prometheus.CounterVec
 	idpAlerts   *prometheus.CounterVec
 	refusals    *prometheus.CounterVec
+	// named is set when the protected resources have names (a resources file, ADR-0035 §9): then
+	// the request, admission, upstream refusal and downstream token metrics carry a resource label.
+	// Label names are fixed when a metric is defined, so without names the metrics are as before.
+	named bool
 }
 
 // New registers every metric; the build-info gauge is labelled from the binary's build info.
-func New() *Metrics {
+// resources are the protected resources' names, given only when they are named (a resources file):
+// then the per-resource metrics carry a resource label, and each resource's refusal series is
+// exported from the start.
+func New(resources ...string) *Metrics {
+	labels := func(names ...string) []string {
+		if len(resources) > 0 {
+			return append(names, "resource")
+		}
+		return names
+	}
 	version, goVersion := "unknown", "unknown"
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		version, goVersion = bi.Main.Version, bi.GoVersion
@@ -47,16 +60,16 @@ func New() *Metrics {
 		reg: prometheus.NewRegistry(),
 		requests: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "byward_http_request_duration_seconds",
 			Help: "HTTP request duration by route, status class and, for a response cut off after its headers, its cause.", Buckets: Buckets},
-			[]string{"route", "status_class", "error_type"}),
+			labels("route", "status_class", "error_type")),
 		idp: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "byward_idp_request_duration_seconds",
 			Help: "IdP call duration by IdP, operation and outcome (success, rejected, unavailable).", Buckets: Buckets},
 			[]string{"idp", "operation", "outcome"}),
 		inFlight: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "byward_upstream_in_flight",
-			Help: "Requests to the upstream in flight, by kind (request or stream)."}, []string{"kind"}),
+			Help: "Requests to the upstream in flight, by kind (request or stream)."}, labels("kind")),
 		busy: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_upstream_busy_total",
-			Help: "Requests refused with 503 because an upstream admission cap was full, by kind."}, []string{"kind"}),
+			Help: "Requests refused with 503 because an upstream admission cap was full, by kind."}, labels("kind")),
 		refusals: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_upstream_refusals_total",
-			Help: "Upstream refusals: requests the HTTP upstream answered with 401 or 403 (ADR-0025), by status."}, []string{"status"}),
+			Help: "Upstream refusals: requests the HTTP upstream answered with 401 or 403 (ADR-0025), by status."}, labels("status")),
 		auditEvents: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_audit_events_total",
 			Help: "Audit events by event name and outcome, including rate-limited ones that were not logged."},
 			[]string{"event", "outcome"}),
@@ -77,7 +90,7 @@ func New() *Metrics {
 			[]string{"outcome"}),
 		downstream: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_downstream_tokens_total",
 			Help: "On-Behalf-Of downstream tokens for upstream requests and stdio processes' asks by outcome (cached, issued, consent_required, interaction_required, unavailable, failed; for a stdio process also no_user, sign_in_expired)."},
-			[]string{"outcome"}),
+			labels("outcome")),
 		idpAlerts: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_idp_alerts_total",
 			Help: "IdP errors that need the operator, by IdP, operation (authorize, callback, refresh, on_behalf_of) and reason (credential_unusable, credential_rejected, protocol)."},
 			[]string{"idp", "operation", "reason"}),
@@ -87,8 +100,15 @@ func New() *Metrics {
 	build.WithLabelValues(version, goVersion).Set(1)
 	// Both statuses are exported at 0 from the start, so an alert rule on increase() sees the first
 	// refusal (a series that appears at 1 has no earlier sample to increase from).
-	m.refusals.WithLabelValues("401")
-	m.refusals.WithLabelValues("403")
+	m.named = len(resources) > 0
+	for _, r := range resources {
+		m.refusals.WithLabelValues("401", r)
+		m.refusals.WithLabelValues("403", r)
+	}
+	if !m.named {
+		m.refusals.WithLabelValues("401")
+		m.refusals.WithLabelValues("403")
+	}
 	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.auditEvents, m.rateLimited, m.cimdFetches, m.dcr, m.consent, m.appTokens, m.downstream, m.idpAlerts, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
@@ -99,15 +119,24 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{})
 }
 
-// Middleware times each request under route(r), which must return one of a fixed set of names.
-func (m *Metrics) Middleware(route func(*http.Request) string, next http.Handler) http.Handler {
+// with is values, and resource after them when the metrics carry the resource label.
+func (m *Metrics) with(resource string, values ...string) []string {
+	if m.named {
+		return append(values, resource)
+	}
+	return values
+}
+
+// Middleware times each request under route(r), which must return one of a fixed set of names, and
+// resource(r), the name of the protected resource whose endpoint route is ("" for any other).
+func (m *Metrics) Middleware(route, resource func(*http.Request) string, next http.Handler) http.Handler {
 	if m == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		logging.Observe(w, r, next, func(status int, cut logging.CutOff) {
-			m.requests.WithLabelValues(route(r), strconv.Itoa(status/100)+"xx", string(cut)).Observe(time.Since(start).Seconds())
+			m.requests.WithLabelValues(m.with(resource(r), route(r), strconv.Itoa(status/100)+"xx", string(cut))...).Observe(time.Since(start).Seconds())
 		})
 	})
 }
@@ -142,12 +171,12 @@ func (m *Metrics) IdPAlert(idp, operation, reason string) {
 	m.idpAlerts.WithLabelValues(idp, operation, reason).Inc()
 }
 
-// InFlight adjusts the upstream in-flight gauge for kind ("request" or "stream") by delta.
-func (m *Metrics) InFlight(kind string, delta float64) {
+// InFlight adjusts resource's upstream in-flight gauge for kind ("request" or "stream") by delta.
+func (m *Metrics) InFlight(resource, kind string, delta float64) {
 	if m == nil {
 		return
 	}
-	m.inFlight.WithLabelValues(kind).Add(delta)
+	m.inFlight.WithLabelValues(m.with(resource, kind)...).Add(delta)
 }
 
 // StdioProcesses exports n, the number of live stdio upstream processes, as a gauge read at scrape
@@ -160,20 +189,20 @@ func (m *Metrics) StdioProcesses(n func() int) {
 		Help: "Live stdio upstream processes, including starting and stopping ones."}, func() float64 { return float64(n()) }))
 }
 
-// Busy counts a 503 from an admission cap of kind.
-func (m *Metrics) Busy(kind string) {
+// Busy counts a 503 from resource's admission cap of kind.
+func (m *Metrics) Busy(resource, kind string) {
 	if m == nil {
 		return
 	}
-	m.busy.WithLabelValues(kind).Inc()
+	m.busy.WithLabelValues(m.with(resource, kind)...).Inc()
 }
 
-// UpstreamRefused counts one refusal by the HTTP upstream with status (401 or 403).
-func (m *Metrics) UpstreamRefused(status int) {
+// UpstreamRefused counts one refusal by resource's HTTP upstream with status (401 or 403).
+func (m *Metrics) UpstreamRefused(resource string, status int) {
 	if m == nil {
 		return
 	}
-	m.refusals.WithLabelValues(strconv.Itoa(status)).Inc()
+	m.refusals.WithLabelValues(m.with(resource, strconv.Itoa(status))...).Inc()
 }
 
 // RateLimited counts a request an OAuth endpoint refused over its budget.
@@ -201,12 +230,12 @@ func (m *Metrics) CIMDFetch(outcome string) {
 	m.cimdFetches.WithLabelValues(outcome).Inc()
 }
 
-// Downstream counts a downstream token for an upstream request by outcome (ADR-0017).
-func (m *Metrics) Downstream(outcome string) {
+// Downstream counts a downstream token for resource's upstream by outcome (ADR-0017).
+func (m *Metrics) Downstream(resource, outcome string) {
 	if m == nil {
 		return
 	}
-	m.downstream.WithLabelValues(outcome).Inc()
+	m.downstream.WithLabelValues(m.with(resource, outcome)...).Inc()
 }
 
 // Consent counts a consent decision for a client of a trust level (ADR-0010 §12); it has the

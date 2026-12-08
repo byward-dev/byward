@@ -42,7 +42,7 @@ type upstream struct {
 // pool is the process caps every stdio upstream shares.
 func newUpstream(cfg *config.Config, r *config.Resource, pool *stdio.Pool, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens) (*upstream, error) {
 	if r.Upstream.Command == nil {
-		countRefusals := relay.WithRefusalObserver(o.Metrics.UpstreamRefused)
+		countRefusals := relay.WithRefusalObserver(func(status int) { o.Metrics.UpstreamRefused(r.Name, status) })
 		if minter != nil {
 			return &upstream{handler: assertingUpstream(r, log, minter, down, countRefusals)}, nil
 		}

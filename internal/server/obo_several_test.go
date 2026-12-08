@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -91,11 +92,11 @@ func (e *severalEnv) lastHeader(res, name string) string {
 
 // On-Behalf-Of is a resource's own (ADR-0035 §2, §11): with it on for a only, a's access token is
 // capped at the IdP token's expiry and b's is not; a refusal of a's exchange is answered at a in
-// the proxy's name, its error line names resource a, and b, which has no downstream API, is
+// the proxy's name, its error line, audit record and metric name resource a, and b, which has no downstream API, is
 // still relayed, with no downstream token header.
 func TestOnBehalfOfIsOneResourcesOwn(t *testing.T) {
 	const idpLife = 20 * time.Minute
-	e := severalServerWith(t, severalOptions{idp: []fakeidp.Option{fakeidp.WithTokenLifetime(idpLife)}, keys: map[string]map[string]any{
+	e := severalServerWith(t, severalOptions{internal: true, idp: []fakeidp.Option{fakeidp.WithTokenLifetime(idpLife)}, keys: map[string]map[string]any{
 		"a": {"obo-scopes": []string{graphUserRead}},
 	}})
 	tokens := map[string]map[string]any{}
@@ -129,6 +130,12 @@ func TestOnBehalfOfIsOneResourcesOwn(t *testing.T) {
 	}
 	if reason, _ := line["reason"].(string); line["resource"] != "a" || !strings.HasPrefix(reason, "consent_required: ") {
 		t.Errorf("the refusal's error line %v, want resource a and the reason consent_required; log:\n%s", line, e.logs)
+	}
+	if refused := auditRecords(t, e.logs.String(), audit.DownstreamTokenRefused); len(refused) != 1 || refused[0]["resource"] != "a" {
+		t.Errorf("downstream_token_refused records %v, want one for resource a", refused)
+	}
+	if want := `byward_downstream_tokens_total{outcome="consent_required",resource="a"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
+		t.Errorf("/metrics has no %s", want)
 	}
 
 	if w := e.call(resourceB, accessB); w.Code != http.StatusOK {

@@ -105,6 +105,11 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 
 	hosts := append([]string{cfg.PublicURL.Host}, cfg.AllowedHosts...)
 	rt := routeOf(mux)
+	names := map[string]string{} // each mount's route pattern, its path, to its resource's name
+	for _, m := range mounts {
+		names[m.resource.Path] = m.resource.Name
+	}
+	resourceOf := func(r *http.Request) string { return names[rt(r)] }
 	// recoverer is innermost so a panic still gets its request log line, its 5xx metric and an error
 	// span: the wrappers above see the 500 it writes. An http.ErrAbortHandler is re-panicked to abort
 	// the response, as ReverseProxy does when a stream is cut off after its headers. Each wrapper
@@ -115,7 +120,7 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 	// ClientAddress is outermost but for HSTS: every layer below logs and limits by the same
 	// resolved address, and every answer, a refusal or a panic's 500 included, carries HSTS.
 	return strictTransport(cfg.PublicURL, logging.ClientAddress(cfg.TrustedProxies, logging.Middleware(log, tracing.Middleware(rt,
-		o.Metrics.Middleware(rt, recoverer(log, origin.Hosts(o.Audit, hosts, mux)))))))
+		o.Metrics.Middleware(rt, resourceOf, recoverer(log, origin.Hosts(o.Audit, hosts, mux)))))))
 }
 
 // metadataOf is r's protected resource metadata (RFC 9728), which its challenge names.
@@ -150,6 +155,18 @@ func steps(cfg *config.Config, m mount, origins []string, o Observability) []fun
 	return s
 }
 
+// resourceNames are the protected resources' names when they are named (a resources file), for the
+// metrics' resource label; none for the flat settings' unnamed resource (ADR-0035 §11).
+func resourceNames(cfg *config.Config) []string {
+	var names []string
+	for i := range cfg.Resources {
+		if n := cfg.Resources[i].Name; n != "" {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
 // named attaches the resource's name to the request context, first, for every layer after it
 // (ADR-0035 §11).
 func named(name string, next http.Handler) http.Handler {
@@ -166,7 +183,7 @@ const startupResolveTimeout = 2 * time.Second
 // per-request deadlines are set where needed through http.ResponseController. Errors are
 // configuration problems (a key directory, a clients file, IdP settings).
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, error) {
-	m := metrics.New()
+	m := metrics.New(resourceNames(cfg)...)
 	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m}
 	var checks []health.Check
 	var background func(context.Context)
@@ -350,10 +367,10 @@ func admit(maxRequests, maxStreams int, m *metrics.Metrics, next http.Handler) h
 		}
 		select {
 		case sem <- struct{}{}:
-			m.InFlight(kind, 1)
-			defer func() { <-sem; m.InFlight(kind, -1) }()
+			m.InFlight(logging.Resource(r.Context()), kind, 1)
+			defer func() { <-sem; m.InFlight(logging.Resource(r.Context()), kind, -1) }()
 		default:
-			m.Busy(kind)
+			m.Busy(logging.Resource(r.Context()), kind)
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "upstream busy", http.StatusServiceUnavailable)
 			return

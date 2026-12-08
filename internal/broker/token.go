@@ -185,6 +185,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_grant", "the authorization code is invalid or expired"})
 		return
 	}
+	r = forResource(r, res)
 	// Before the code is spent: a client that names another resource may retry with the right one.
 	if desc, other := otherResource(f.Get("resource"), res); other {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})

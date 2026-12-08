@@ -19,6 +19,7 @@ type proxy struct {
 	noIssParameter bool
 	misdirect      bool // 421 on everything
 	redirectRoot   bool // the root resource metadata redirects
+	noRoot         bool // the root resource metadata answers 404, as with a resources file
 	noChallenge    bool // the 401 has no WWW-Authenticate
 	challengeURL   string
 	openMCP        bool // the MCP endpoint answers 200 without a token
@@ -101,6 +102,10 @@ func (p proxy) handler(origin string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", prm)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
+		if p.noRoot {
+			http.NotFound(w, r)
+			return
+		}
 		if p.redirectRoot {
 			http.Redirect(w, r, "/elsewhere?state=s", http.StatusFound) // shown without its query
 			return
@@ -370,6 +375,43 @@ func TestAnAnswerTheClientRefusesIsReportedWithoutQuotingIt(t *testing.T) {
 			}
 			if !saw {
 				t.Fatalf("no result names %q: %+v", tc.names, results)
+			}
+		})
+	}
+}
+
+// With a resources file each resource is probed at its own URL and its results name it; the root
+// metadata must answer 404, and a document there fails, as something in front of the proxy serves it
+// (ADR-0035 §5).
+func TestSelfProbeOfAResourcesFileNamesEachResourceAndWantsNoRootMetadata(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		root   bool // the root metadata serves a document
+		status Status
+	}{
+		{"the root answers 404", false, Pass},
+		{"the root serves a document", true, Fail},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var origin string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				proxy{noRoot: !c.root}.handler(origin).ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			origin = srv.URL
+			res, _ := url.Parse(origin + "/mcp")
+			got := map[string]Result{}
+			for _, r := range SelfProbe(context.Background(), http.DefaultClient, Target{Resources: []NamedResource{{Name: "m", URL: res}}, Issuer: origin, HostsSetting: "HOSTS_SETTING"}) {
+				got[r.Name+"/"+r.Resource] = r
+			}
+			for _, name := range []string{prmInserted + "/m", challenge + "/m", asRFC8414 + "/", asOpenID + "/", hostHeader + "/"} {
+				if got[name].Status != Pass {
+					t.Errorf("%s: %+v, want pass", name, got[name])
+				}
+			}
+			root := got[prmRoot+"/"]
+			if root.Status != c.status || c.root && !strings.Contains(root.Fix, "something in front of it") {
+				t.Errorf("root metadata: %+v, want %s", root, c.status)
 			}
 		})
 	}

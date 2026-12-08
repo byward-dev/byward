@@ -151,6 +151,9 @@ func TestEveryAdmittedRequestToAnHTTPUpstreamIsAuditedOnceWithItsUserAndAssertio
 					t.Errorf("%s = %v, want %v; record %v", k, events[0][k], v, events[0])
 				}
 			}
+			if r, ok := events[0]["resource"]; ok {
+				t.Errorf("resource %v without a resources file: the flat settings name none", r)
+			}
 			if ms, ok := events[0]["duration_ms"].(float64); !ok || ms < tc.minMS {
 				t.Errorf("duration_ms %v, want at least %v", events[0]["duration_ms"], tc.minMS)
 			}

@@ -53,7 +53,7 @@ var samples = []Event{
 	{Name: SessionRejected, Outcome: Failure, Reason: "session of another user", UserKey: "tid:oid"},
 	{Name: ProcessEvicted, Outcome: Success, Reason: "user_cap", UserKey: "tid:oid"},
 	{Name: ProcessEvicted, Outcome: Success, Reason: "upstream_cap", UserKey: "tid:oid", OpenStreams: 1},
-	{Name: DownstreamTokenRefused, Outcome: Failure, Reason: "consent_required", ClientID: "client-1", UserKey: "tid:oid", GrantID: "grant-1", IdP: "entra"},
+	{Name: DownstreamTokenRefused, Outcome: Failure, Reason: "consent_required", ClientID: "client-1", UserKey: "tid:oid", GrantID: "grant-1", IdP: "entra", Resource: "files"},
 	{Name: MCPRequestHandled, Outcome: Success, ClientID: "client-1", UserKey: "tid:oid", PrincipalType: "user", GrantID: "grant-1", IdP: "entra",
 		MCPMethod: "tools/call", MCPName: "search", AssertionID: "AAECAwQFBgcICQoLDA0ODw", Status: 200, DurationMS: 42},
 	{Name: MCPRequestHandled, Outcome: Failure, ClientID: "client-1", UserKey: "tid:oid", PrincipalType: "user", GrantID: "grant-1", IdP: "entra",
@@ -274,6 +274,32 @@ func from(addr string) *http.Request {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.RemoteAddr = addr
 	return r
+}
+
+// A record names its resource (ADR-0035 §9): the event's own, else the one its request carries;
+// with neither, as with the flat settings, it has no resource field.
+func TestARecordNamesItsResource(t *testing.T) {
+	r := httptest.NewRequest("POST", "/a", nil)
+	named := r.WithContext(logging.WithResource(r.Context(), "a"))
+	for name, tc := range map[string]struct {
+		record func(*Log)
+		want   string // "" is no resource field
+	}{
+		"the request's resource":            {record: func(l *Log) { l.Record(named, Event{Name: MCPRequestHandled, Outcome: Success}) }, want: `"resource":"a"`},
+		"an unauthenticated request's":      {record: func(l *Log) { l.RecordUnauthenticated(named, Event{Name: AccessTokenRejected, Outcome: Failure}) }, want: `"resource":"a"`},
+		"the event's own, over the request": {record: func(l *Log) { l.Record(named, Event{Name: DownstreamTokenRefused, Outcome: Failure, Resource: "b"}) }, want: `"resource":"b"`},
+		"the event's own, with no request":  {record: func(l *Log) { l.Record(nil, Event{Name: DownstreamTokenRefused, Outcome: Failure, Resource: "b"}) }, want: `"resource":"b"`},
+		"none":                              {record: func(l *Log) { l.Record(r, Event{Name: MCPRequestHandled, Outcome: Success}) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, buf, _ := stoppedClockLog(nil)
+			tc.record(l)
+			line := buf.String()
+			if got := strings.Count(line, `"resource"`); tc.want == "" && got != 0 || tc.want != "" && (got != 1 || !strings.Contains(line, tc.want)) {
+				t.Fatalf("want %q once (none when empty): %s", tc.want, line)
+			}
+		})
+	}
 }
 
 // An audit record carries its request's ID, once, through the proxy's logger (which adds it from the

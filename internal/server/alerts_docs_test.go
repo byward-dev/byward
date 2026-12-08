@@ -355,8 +355,8 @@ func TestTheKnownLabelsAreTheMetricsOwn(t *testing.T) {
 	m.IdP("entra", broker.OpCallback, "success", time.Millisecond)
 	m.IdPAlert("entra", broker.OpRefresh, string(idp.AlertProtocol))
 	m.AuditEvent(audit.Login, audit.Success)
-	m.Busy("request")
-	m.InFlight("stream", 1)
+	m.Busy("", "request")
+	m.InFlight("", "stream", 1)
 	scrape := scrapeMetrics(t, m)
 	for metric, sets := range knownLabels(t) {
 		series := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(metric) + `(?:_count)?\{([^}]*)\}`).FindStringSubmatch(scrape)
