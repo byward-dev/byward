@@ -1,6 +1,6 @@
 # ADR-0035: Several protected resources on one byward — a resources file, one upstream per resource
 
-- Status: Proposed; to be built for v0.7, which waits for it. §11 amended 2026-12-08. Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
+- Status: Proposed; to be built for v0.7, which waits for it. §11 amended 2026-12-08 (#872). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
   ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. §3 (path or host) is open.
 - Date: 2026-12-07
 - Issue: none yet; the slices below are filed once this ADR is agreed
@@ -209,7 +209,7 @@ audience is that resource. What clients actually do differs:
     - **The gate.** The global gate and a resource's rules compose into one value that implements the
       broker's existing `Gate` interface (an AND). The broker sees one gate per grant. This adds an
       implementation, not an interface.
-    - _Amended 2026-12-08:_ two seams in the resource unit. Both are data and composition only; no
+    - _Amended 2026-12-08 (#872):_ two seams in the resource unit. Both are data and composition only; no
       behaviour changes.
       - **S1, each mount's request pipeline is a list,** built in #860. Today `Handler`
         (`internal/server/server.go`) nests the MCP route's middleware in one fixed expression:
@@ -228,14 +228,15 @@ audience is that resource. What clients actually do differs:
         and identity headers; and On-Behalf-Of. The upstream adapter is built from that value, and
         `buildResource` takes the assertion minter and downstream tokens from it. Scope and its
         description, the names and documentation stay on `Resource`, and so will gate rules when
-        slice 4 adds them. This is a grouping of fields only. Should a later ADR let one protected
-        resource have several upstreams, it would hold several `Upstream` values; that ADR decides
-        everything else, such as routing and the broker's per-resource lookups.
-      - **Later directions.** Per-user tool permissions, and aggregating several upstreams behind
-        one protected resource (a gateway), are possible later directions. Each needs its own ADR:
-        tool permissions would amend ADR-0015 §1 and §6 (and must meet §6's bar), and a gateway would
-        amend ADR-0001 §4, ADR-0003 §1 (byte-transparent relay) and ADR-0004. These seams prepare
-        for neither beyond this grouping, and nothing is built for them.
+        slice 4 adds them. This is a grouping of fields only. A resource in gateway mode, planned in a
+        later ADR, would hold several `Upstream` values; that ADR decides routing and the
+        per-upstream lookups.
+      - **Later directions.** A resource may later run in gateway mode instead: several upstreams
+        behind one protected resource, MCP-aware, with optional per-user tool permissions. A later
+        ADR decides it. It would amend ADR-0001 §4, ADR-0003 §1 (byte-transparent relay) and
+        ADR-0004, and, for tool permissions, ADR-0015 §1 and §6 (and must meet §6's bar). Until
+        then each resource relays to its one upstream (§1). These seams prepare for it only through
+        the S2 grouping, and nothing is built for it.
     - **Each slice:**
       - adds a new interface or abstraction only at its third caller (AGENTS.md);
       - keeps the single-resource tests' assertions unchanged and green. Tests that set flat settings stay
