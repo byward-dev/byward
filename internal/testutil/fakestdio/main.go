@@ -22,8 +22,8 @@
 // Flag -modern makes it a 2026-07-28 server (see serveModern), whose "progresshold" request sends one
 // progress notification and is then held, like "hold", until a "release"; a subscriptions/listen with
 // params.tag "holdack" is held the same way, unacknowledged, writing "holding listen" to stderr. With
-// -mcp, a tools/call is held, silently, until a "release", but a call to the tool "elicit", which
-// asks the client. Flag -mcp makes it a 2025-11-25
+// -mcp, a tools/call is held, silently, until a "release", except a call to the tool "elicit",
+// which asks the client. Flag -mcp makes it a 2025-11-25
 // JSON-RPC server instead (see serveMCP); with -stubborn as well, it then
 // keeps running after stdin closes, ignoring SIGTERM. Flag -init=error, -init=exit or -init=hold
 // makes initialize fail with a JSON-RPC error, exit the process, or be answered only on SIGUSR1 (writing
@@ -310,11 +310,11 @@ type message struct {
 //	env          the environment as the result
 //	asklater     the result, then a sampling/createMessage request after 50 ms (outside any request)
 //	floodlater   the result, then params.n notifications/message with params.i = 0..n-1 (outside any request)
-//	last         the last client response that matched no "ask", or null
+//	last         the last client response that matched no "ask" or "elicit" tools/call, or null
 //	crash        exit with status 3
 //	closestdout  close stdout and keep reading stdin
 //
-// A response from the client is matched to an "ask" by id; others are kept for "last".
+// A response from the client is matched to an "ask" or an "elicit" tools/call by id; others are kept for "last".
 // Notifications are ignored.
 // silentDiscover (flag -silentdiscover) makes serveMCP never answer server/discover, like a legacy
 // server that ignores unknown requests.
@@ -580,6 +580,10 @@ func serveMCP() {
 //	scribeself  a notification whose subscription id is this request's, then the result
 //	dupresult   a result object with a repeated key, under the request's id
 //	dupid       a response with the id repeated
+//	tools/call  without params.requestState, an input_required result asking, as "who", for an
+//	            elicitation/create with params.arguments as its params, with the requestState
+//	            "step=1"; with it, a complete result whose structuredContent holds params.requestState
+//	            and params.inputResponses as received
 func serveModern() {
 	out := bufio.NewWriter(os.Stdout)
 	var mu sync.Mutex
@@ -679,6 +683,20 @@ func serveModern() {
 					"capabilities": map[string]any{}, "ttlMs": 0, "cacheScope": "public"})
 			case "echo":
 				write(message{ID: id, Result: m.Params})
+			case "tools/call":
+				var call struct {
+					Arguments      json.RawMessage `json:"arguments"`
+					RequestState   json.RawMessage `json:"requestState"`
+					InputResponses json.RawMessage `json:"inputResponses"`
+				}
+				_ = json.Unmarshal(m.Params, &call)
+				if call.RequestState == nil {
+					write(message{ID: id, Result: json.RawMessage(`{"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":` +
+						string(call.Arguments) + `}},"requestState":"step=1"}`)})
+					return
+				}
+				write(message{ID: id, Result: json.RawMessage(`{"resultType":"complete","content":[],"structuredContent":{"requestState":` +
+					string(call.RequestState) + `,"inputResponses":` + string(call.InputResponses) + `}}`)})
 			case "progress":
 				for i := range 3 {
 					time.Sleep(time.Duration(1+k%3) * time.Millisecond)

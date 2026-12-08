@@ -17,10 +17,15 @@ import (
 	"github.com/byward-dev/byward/internal/token"
 )
 
-// The MCP elicitation examples of the 2025-11-25 specification (client/elicitation).
+// The MCP elicitation examples of the 2025-11-25 specification (client/elicitation), whose params
+// the 2026-07-28 input requests carry too.
 const (
-	elicitForm = `{"jsonrpc":"2.0","id":"elicit-1","method":"elicitation/create","params":{"mode":"form","message":"Please provide your GitHub username","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}}`
-	elicitURL  = `{"jsonrpc":"2.0","id":"elicit-1","method":"elicitation/create","params":{"mode":"url","elicitationId":"550e8400-e29b-41d4-a716-446655440000","url":"https://mcp.example.com/ui/set_api_key","message":"Please provide your API key to continue."}}`
+	formParams = `{"mode":"form","message":"Please provide your GitHub username","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}`
+	urlParams  = `{"mode":"url","elicitationId":"550e8400-e29b-41d4-a716-446655440000","url":"https://mcp.example.com/ui/set_api_key","message":"Please provide your API key to continue."}`
+	elicitForm = `{"jsonrpc":"2.0","id":"elicit-1","method":"elicitation/create","params":` + formParams + `}`
+	elicitURL  = `{"jsonrpc":"2.0","id":"elicit-1","method":"elicitation/create","params":` + urlParams + `}`
+	// elicitingInitialize declares both modes, as a client must before a server sends either.
+	elicitingInitialize = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"t","version":"0"}}}`
 )
 
 // A legacy-era server-to-client request through the whole wired proxy (New), with real proxy
@@ -69,7 +74,7 @@ func TestAnElicitationMidToolCallReachesTheUserAndTheirAnswerReachesTheUpstream(
 					case <-time.After(10 * time.Second):
 					}
 				case "": // the client's answer
-					_, body := getBody(t, a.internal, "127.0.0.1:9090", "/metrics")
+					_, body := getBody(t, a.internal, "127.0.0.1:9090", "/metrics") // not internalMetrics: no t.Fatal off the test goroutine
 					metricsAtAnswer <- body
 					answered <- m.Result
 					w.WriteHeader(http.StatusAccepted)
@@ -99,7 +104,7 @@ func TestAnElicitationMidToolCallReachesTheUserAndTheirAnswerReachesTheUpstream(
 				return res
 			}
 
-			initialized := post(context.Background(), alice, "", initializeBody)
+			initialized := post(context.Background(), alice, "", elicitingInitialize)
 			_ = initialized.Body.Close()
 			session := initialized.Header.Get(mcpsession.Header)
 			if initialized.StatusCode != http.StatusOK || !strings.HasPrefix(session, mcpsession.Prefix) {
@@ -116,7 +121,7 @@ func TestAnElicitationMidToolCallReachesTheUserAndTheirAnswerReachesTheUpstream(
 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			call := post(ctx, alice, session, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask","arguments":{}}}`)
+			call := post(ctx, alice, session, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"elicit","arguments":{}}}`)
 			defer func() { _ = call.Body.Close() }()
 			next := eventsOf(t, call.Body)
 			if call.StatusCode != http.StatusOK || call.Header.Get("Content-Type") != "text/event-stream" {
@@ -202,14 +207,14 @@ func eventsOf(t *testing.T, body io.Reader) func() string {
 // process sends elicitation/create in the middle of a tools/call, the user's client answers under
 // its session, and the process gets that answer, which it returns as the call's result.
 func TestAnElicitationMidToolCallReachesTheUserAndTheirAnswerReachesTheStdioUpstream(t *testing.T) {
-	const params = `{"mode":"form","message":"Please provide your GitHub username","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}`
+	const params = formParams
 	for _, tc := range []struct{ name, answer string }{
 		{"accepted", `{"action":"accept","content":{"name":"octocat"}}`},
 		{"declined", `{"action":"decline"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _, _ := stdioProxy(t)
-			res, _ := mcpPost(t, srv, "tok-alice", "", initializeBody)
+			res, _ := mcpPost(t, srv, "tok-alice", "", elicitingInitialize)
 			session := res.Header.Get(mcpsession.Header)
 			if res.StatusCode != http.StatusOK || session == "" {
 				t.Fatalf("initialize: %d, session %q", res.StatusCode, session)
@@ -232,6 +237,83 @@ func TestAnElicitationMidToolCallReachesTheUserAndTheirAnswerReachesTheStdioUpst
 			}
 			if got := next(); got != `{"jsonrpc":"2.0","id":7,"result":`+tc.answer+`}` {
 				t.Fatalf("then %s; want the call's result carrying the answer the process got", got)
+			}
+		})
+	}
+}
+
+// modernCall is a 2026-07-28 tools/call of the tool "elicit" with id and args as its arguments, and
+// retry ("" on the first call) after them: the requestState and inputResponses of a retry. The
+// client declares both elicitation modes.
+func modernCall(id, args, retry string) string {
+	return `{"jsonrpc":"2.0","id":` + id + `,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+		`"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{},"url":{}}}},"name":"elicit","arguments":` + args + retry + `}}`
+}
+
+// The 2026-07-28 shape (basic/patterns/mrtr) through the whole wired proxy (New), with a real proxy
+// token: the HTTP upstream answers tools/call with an input_required result asking for an
+// elicitation; the client retries the call with its inputResponses and the requestState echoed, and
+// the upstream gets that retry byte for byte, then returns the final result.
+func TestAnInputRequiredToolCallIsRetriedThroughTheProxyAsTheClientSentIt(t *testing.T) {
+	for _, tc := range []struct{ name, request, response string }{
+		{"form mode accepted", formParams, `{"action":"accept","content":{"name":"octocat"}}`},
+		{"URL mode declined", urlParams, `{"action":"decline"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAssertingLogged(t, "json")
+			inputRequired := `{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":` +
+				tc.request + `}},"requestState":"AEAD-protected blob"}}`
+			final := `{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"done"}]}}`
+			a.up.Handler = func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(string(b), `"requestState"`) {
+					_, _ = io.WriteString(w, final)
+					return
+				}
+				_, _ = io.WriteString(w, inputRequired)
+			}
+			header := http.Header{"Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {"tools/call"}, "Mcp-Name": {"elicit"}}
+			alice := token.Claims{GrantID: "g1", Subject: "tid:alice", ClientID: "claude-code"}
+
+			first := a.send(t, context.Background(), alice, modernCall(`1`, `{}`, ""), header)
+			if first.Code != http.StatusOK || first.Body.String() != inputRequired {
+				t.Fatalf("the first call: %d %s; want the upstream's input_required result as sent", first.Code, first.Body)
+			}
+			retry := modernCall(`2`, `{}`, `,"requestState":"AEAD-protected blob","inputResponses":{"who":`+tc.response+`}`)
+			second := a.send(t, context.Background(), alice, retry, header)
+			if second.Code != http.StatusOK || second.Body.String() != final {
+				t.Fatalf("the retry: %d %s; want the upstream's final result", second.Code, second.Body)
+			}
+			if reqs := a.up.Requests(); len(reqs) != 2 || string(reqs[1].Body) != retry {
+				t.Fatalf("the upstream got %d requests; want the retry as the client sent it:\n%s", len(reqs), retry)
+			}
+		})
+	}
+}
+
+// The same with a stdio upstream on the modern bridge, through Handler: the process asks for input,
+// the client retries, and the process gets the retry's requestState and inputResponses unchanged,
+// which it returns in its final result.
+func TestAnInputRequiredToolCallIsRetriedToTheStdioUpstreamAsTheClientSentIt(t *testing.T) {
+	for _, tc := range []struct{ name, request, response string }{
+		{"form mode accepted", formParams, `{"action":"accept","content":{"name":"octocat"}}`},
+		{"URL mode declined", urlParams, `{"action":"decline"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, _ := stdioProxyRunning(t, []string{"-modern"})
+			header := []string{"MCP-Protocol-Version", "2026-07-28", "Mcp-Method", "tools/call", "Mcp-Name", "elicit"}
+			res, events := mcpPost(t, srv, "tok-alice", "", modernCall(`1`, tc.request, ""), header...)
+			want := `{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":` +
+				tc.request + `}},"requestState":"step=1"}}`
+			if res.StatusCode != http.StatusOK || len(events) != 1 || events[0] != want {
+				t.Fatalf("the first call: %d %q; want the process's input_required result", res.StatusCode, events)
+			}
+			retry := `"requestState":"step=1","inputResponses":{"who":` + tc.response + `}`
+			res, events = mcpPost(t, srv, "tok-alice", "", modernCall(`2`, tc.request, ","+retry), header...)
+			want = `{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[],"structuredContent":{` + retry + `}}}`
+			if res.StatusCode != http.StatusOK || len(events) != 1 || events[0] != want {
+				t.Fatalf("the retry: %d %q; want the final result carrying what the process got", res.StatusCode, events)
 			}
 		})
 	}
