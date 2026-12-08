@@ -274,7 +274,7 @@ func redundantStrips(cfg *config.Config) []Warning {
 	for _, n := range cfg.UpstreamStripHeaders {
 		if relay.Strips(n, proxySetHeaders(cfg)...) {
 			out = append(out, Warning{Message: n + " is stripped from every upstream request already; the entry changes nothing",
-				Setting: config.Setting{Name: "upstream-strip-headers"}.Env(), Fix: "remove " + n + " from the list"})
+				Setting: cfg.Values.Named("upstream-strip-headers"), Fix: "remove " + n + " from the list"})
 		}
 	}
 	return out

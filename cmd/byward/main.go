@@ -112,16 +112,16 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 		printVersion(stdout, act.JSON)
 		return exitOK
 	case act.PrintConfig:
-		for _, v := range cfg.Values.Effective() {
-			_, _ = fmt.Fprintf(stdout, "%s=%s (%s)\n", v.Setting.Env(), v.Display(), v.Source)
+		for _, v := range cfg.Shown() {
+			_, _ = fmt.Fprintf(stdout, "%s=%s (%s)\n", v.Name, v.Value, v.Source)
 		}
 		return exitOK
 	}
 
 	log := logging.New(stderr, cfg.LogFormat)
 	log.Info("starting", "version", buildInfo().Version)
-	for _, v := range cfg.Values.Effective() {
-		log.Info("config", "setting", v.Setting.Env(), "value", v.Display(), "source", string(v.Source))
+	for _, v := range cfg.Shown() {
+		log.Info("config", "setting", v.Name, "value", v.Value, "source", v.Source)
 	}
 	for _, r := range cfg.Relaxations {
 		log.Warn("development mode relaxation", "relaxation", r)

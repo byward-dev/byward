@@ -7,7 +7,7 @@ func (c *Config) consent(v *Values) []error {
 	if c.OperatorName, err = parseWording(v.value("operator-name"), 80); err != nil {
 		errs = append(errs, err)
 	}
-	if c.ScopeDescription, err = parseWording(v.value("scope-description"), 200); err != nil {
+	if c.ScopeDescription, err = parseScopeDescription(v.value("scope-description")); err != nil {
 		errs = append(errs, err)
 	}
 	return errs

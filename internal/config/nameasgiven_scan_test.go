@@ -95,6 +95,9 @@ func TestNoRefusalNamesASettingByItsVariableWhateverTheSource(t *testing.T) {
 		"quickstart.go:EnvFile":              "writes the quickstart's env file",
 		"settings.go:Usage":                  "lists each setting's variable in --help",
 		"settings.go:reference":              "lists each setting's variable in the settings reference",
+		"resources.go:inTerms":               "rewrites a per-resource setting's variable in fixed advice into its key in the resources file",
+		"resources.go:Shown":                 "lists each setting's variable in --print-config and the startup log, as they always have",
+		"resources.go:Named":                 "names a setting in a startup warning by its variable, as warnings always have, or by its resource key",
 	}
 	variables := knownVariables(registry)
 	seen := map[string]bool{}

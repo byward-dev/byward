@@ -46,11 +46,14 @@ func isolationWarning(cfg *config.Config, host func() *Warning) *Warning {
 		return nil
 	}
 	w := host()
-	if w == nil || cfg.OBOAudience == "" {
-		return w
+	if w == nil {
+		return nil
 	}
 	named := *w
-	named.Setting = "BYWARD_OBO_AUDIENCE"
+	named.Setting = cfg.Values.Named("obo-scopes")
+	if cfg.OBOAudience != "" {
+		named.Setting = cfg.Values.Named("obo-audience")
+	}
 	return &named
 }
 

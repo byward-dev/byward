@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"unicode"
@@ -44,6 +45,56 @@ type staticEntry struct {
 	JWKSFile     string          `json:"jwks_file"`
 	// Present only to give inline secrets a clear error (ADR-0008 Consequences).
 	ClientSecret *string `json:"client_secret"`
+}
+
+// staticFields are the field names of the static clients file, at either level.
+func staticFields() []string {
+	var names []string
+	for _, t := range []reflect.Type{reflect.TypeFor[staticFile](), reflect.TypeFor[staticEntry]()} {
+		for f := range t.Fields() {
+			names = append(names, strings.Split(f.Tag.Get("json"), ",")[0])
+		}
+	}
+	return names
+}
+
+// didYouMean is " (did you mean <field>?)" for the documented field closest to name, an unknown
+// field of the file, or "" when none is close; name itself is never shown, as it could be a secret
+// pasted in the wrong place. It is a copy of config's suggest rule (registry.go), which this
+// package cannot import.
+func didYouMean(name string) string {
+	best, bestD := "", len(name)/3+1
+	for _, f := range staticFields() {
+		if d := distance(name, f); d < bestD && d < 4 {
+			best, bestD = f, d
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return " (did you mean " + best + "?)"
+}
+
+// distance is the Levenshtein edit distance; the second copy of config's (internal/config/registry.go
+// distance), which this package cannot import.
+func distance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 // StaticRegistry holds the operator's static clients.
@@ -172,8 +223,8 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 	if err := dec.Decode(&f); err != nil {
 		// encoding/json's unknown-field error is untyped and quotes the name from the input; its
 		// offset is the end of the object, so neither is reported.
-		if strings.HasPrefix(err.Error(), "json: unknown field ") {
-			return f, false, errors.New("static clients: unknown field (field names must match the documented format)")
+		if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return f, false, errors.New("static clients: unknown field" + didYouMean(strings.Trim(name, `"`)) + " (field names must match the documented format)")
 		}
 		return f, false, fmt.Errorf("static clients: %w", idp.JSONError(err))
 	}

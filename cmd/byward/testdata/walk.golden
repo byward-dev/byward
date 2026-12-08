@@ -149,6 +149,106 @@ startup log, a free-text setting | U+3164 Hangul filler | escaped
 --print-config, a path setting | U+034F combining grapheme joiner | escaped
 --print-config, a path setting | U+FE0F variation selector-16 | escaped
 --print-config, a path setting | U+3164 Hangul filler | escaped
+--print-config, a resources file's free-text key | userinfo | refused
+--print-config, a resources file's free-text key | DSN key=value | refused
+--print-config, a resources file's free-text key | GitHub token | refused
+--print-config, a resources file's free-text key | Slack token | refused
+--print-config, a resources file's free-text key | JWT | refused
+--print-config, a resources file's free-text key | GitHub token after a line break | refused
+--print-config, a resources file's free-text key | GitHub token percent-escaped | refused
+--print-config, a resources file's free-text key | opaque Bearer credential | shown
+--print-config, a resources file's free-text key | DSN in a JSON line | refused
+--print-config, a resources file's free-text key | password key after a vertical tab | refused
+--print-config, a resources file's free-text key | byward access token | refused
+--print-config, a resources file's free-text key | byward authorization code | refused
+--print-config, a resources file's free-text key | byward refresh token | refused
+--print-config, a resources file's free-text key | password key after an escaped backslash in a JSON line | refused
+--print-config, a resources file's free-text key | DSN with JSON-escaped slashes, outside JSON | shown
+--print-config, a resources file's free-text key | JSON line naming an origin, then an email | shown
+--print-config, a resources file's free-text key | password cut across JSON before the : | shown
+--print-config, a resources file's free-text key | password cut across JSON at the : | shown
+--print-config, a resources file's free-text key | password cut across JSON after an all-digit part | shown
+--print-config, a resources file's free-text key | password cut across JSON, text before the scheme | shown
+--print-config, a resources file's free-text key | password cut across JSON, a percent-encoded @ | shown
+--print-config, a resources file's free-text key | password cut across JSON, a password trimmed away | shown
+--print-config, a resources file's free-text key | U+034F combining grapheme joiner | escaped
+--print-config, a resources file's free-text key | U+FE0F variation selector-16 | escaped
+--print-config, a resources file's free-text key | U+3164 Hangul filler | escaped
+--print-config, a resources file's URL key's path | userinfo | kept out
+--print-config, a resources file's URL key's path | DSN key=value | refused
+--print-config, a resources file's URL key's path | GitHub token | refused
+--print-config, a resources file's URL key's path | Slack token | refused
+--print-config, a resources file's URL key's path | JWT | refused
+--print-config, a resources file's URL key's path | GitHub token after a line break | refused
+--print-config, a resources file's URL key's path | GitHub token percent-escaped | refused
+--print-config, a resources file's URL key's path | opaque Bearer credential | refused
+--print-config, a resources file's URL key's path | DSN in a JSON line | kept out
+--print-config, a resources file's URL key's path | password key after a vertical tab | refused
+--print-config, a resources file's URL key's path | byward access token | refused
+--print-config, a resources file's URL key's path | byward authorization code | refused
+--print-config, a resources file's URL key's path | byward refresh token | refused
+--print-config, a resources file's URL key's path | password key after an escaped backslash in a JSON line | shown
+--print-config, a resources file's URL key's path | DSN with JSON-escaped slashes, outside JSON | kept out
+--print-config, a resources file's URL key's path | JSON line naming an origin, then an email | kept out
+--print-config, a resources file's URL key's path | password cut across JSON before the : | kept out
+--print-config, a resources file's URL key's path | password cut across JSON at the : | kept out
+--print-config, a resources file's URL key's path | password cut across JSON after an all-digit part | kept out
+--print-config, a resources file's URL key's path | password cut across JSON, text before the scheme | kept out
+--print-config, a resources file's URL key's path | password cut across JSON, a percent-encoded @ | kept out
+--print-config, a resources file's URL key's path | password cut across JSON, a password trimmed away | kept out
+--print-config, a resources file's URL key's path | U+034F combining grapheme joiner | refused
+--print-config, a resources file's URL key's path | U+FE0F variation selector-16 | refused
+--print-config, a resources file's URL key's path | U+3164 Hangul filler | refused
+check --offline, a resources file's free-text key | userinfo | refused
+check --offline, a resources file's free-text key | DSN key=value | refused
+check --offline, a resources file's free-text key | GitHub token | refused
+check --offline, a resources file's free-text key | Slack token | refused
+check --offline, a resources file's free-text key | JWT | refused
+check --offline, a resources file's free-text key | GitHub token after a line break | refused
+check --offline, a resources file's free-text key | GitHub token percent-escaped | refused
+check --offline, a resources file's free-text key | opaque Bearer credential | kept out
+check --offline, a resources file's free-text key | DSN in a JSON line | refused
+check --offline, a resources file's free-text key | password key after a vertical tab | refused
+check --offline, a resources file's free-text key | byward access token | refused
+check --offline, a resources file's free-text key | byward authorization code | refused
+check --offline, a resources file's free-text key | byward refresh token | refused
+check --offline, a resources file's free-text key | password key after an escaped backslash in a JSON line | refused
+check --offline, a resources file's free-text key | DSN with JSON-escaped slashes, outside JSON | kept out
+check --offline, a resources file's free-text key | JSON line naming an origin, then an email | kept out
+check --offline, a resources file's free-text key | password cut across JSON before the : | kept out
+check --offline, a resources file's free-text key | password cut across JSON at the : | kept out
+check --offline, a resources file's free-text key | password cut across JSON after an all-digit part | kept out
+check --offline, a resources file's free-text key | password cut across JSON, text before the scheme | kept out
+check --offline, a resources file's free-text key | password cut across JSON, a percent-encoded @ | kept out
+check --offline, a resources file's free-text key | password cut across JSON, a password trimmed away | kept out
+check --offline, a resources file's free-text key | U+034F combining grapheme joiner | kept out
+check --offline, a resources file's free-text key | U+FE0F variation selector-16 | kept out
+check --offline, a resources file's free-text key | U+3164 Hangul filler | kept out
+startup log, a resources file's free-text key | userinfo | refused
+startup log, a resources file's free-text key | DSN key=value | refused
+startup log, a resources file's free-text key | GitHub token | refused
+startup log, a resources file's free-text key | Slack token | refused
+startup log, a resources file's free-text key | JWT | refused
+startup log, a resources file's free-text key | GitHub token after a line break | refused
+startup log, a resources file's free-text key | GitHub token percent-escaped | refused
+startup log, a resources file's free-text key | opaque Bearer credential | refused
+startup log, a resources file's free-text key | DSN in a JSON line | refused
+startup log, a resources file's free-text key | password key after a vertical tab | refused
+startup log, a resources file's free-text key | byward access token | refused
+startup log, a resources file's free-text key | byward authorization code | refused
+startup log, a resources file's free-text key | byward refresh token | refused
+startup log, a resources file's free-text key | password key after an escaped backslash in a JSON line | refused
+startup log, a resources file's free-text key | DSN with JSON-escaped slashes, outside JSON | shown
+startup log, a resources file's free-text key | JSON line naming an origin, then an email | shown
+startup log, a resources file's free-text key | password cut across JSON before the : | shown
+startup log, a resources file's free-text key | password cut across JSON at the : | shown
+startup log, a resources file's free-text key | password cut across JSON after an all-digit part | shown
+startup log, a resources file's free-text key | password cut across JSON, text before the scheme | shown
+startup log, a resources file's free-text key | password cut across JSON, a percent-encoded @ | shown
+startup log, a resources file's free-text key | password cut across JSON, a password trimmed away | shown
+startup log, a resources file's free-text key | U+034F combining grapheme joiner | escaped
+startup log, a resources file's free-text key | U+FE0F variation selector-16 | escaped
+startup log, a resources file's free-text key | U+3164 Hangul filler | escaped
 --print-config, the stdio upstream's program | userinfo | refused
 --print-config, the stdio upstream's program | DSN key=value | refused
 --print-config, the stdio upstream's program | GitHub token | refused

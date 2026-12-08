@@ -36,6 +36,16 @@ func baseFiles(p string) ([]byte, error) {
 	return nil, os.ErrNotExist
 }
 
+// filesOver reads the files in files by path, and any other path through baseFiles.
+func filesOver(files map[string]string) readFileFunc {
+	return func(p string) ([]byte, error) {
+		if f, ok := files[p]; ok {
+			return []byte(f), nil
+		}
+		return baseFiles(p)
+	}
+}
+
 func isConfigError(err error) bool {
 	var ce *configError
 	return errors.As(err, &ce)

@@ -153,6 +153,12 @@ func (v *Values) refusedOffMode(name string) bool {
 		return false
 	}
 	s := val.Setting
+	if v.resource != "" && !s.PerResource { // the proxy's own setting, checked against every resource (modeAcrossResources)
+		return false
+	}
+	if v.resource == "" && s.PerResource && !v.byKey["resources-file"].Given.empty() { // beside a resources file, refused by Config.resources; its file is never read
+		return true
+	}
 	switch {
 	case v.httpUpstream():
 		return s.Group == GroupStdioUpstream
@@ -170,13 +176,13 @@ func (v *Values) refusedOffMode(name string) bool {
 func offModeSettings(v *Values) []error {
 	// With an HTTP upstream, the stdio upstream's selector, not given here, is named as advice: the
 	// variable to set (EnvToSet), as #631's offmode_test pins it.
-	stdio, stdioSelector := v.stdioUpstream(), lookup("upstream-command").EnvToSet()
+	stdio, stdioSelector := v.stdioUpstream(), v.inTerms(lookup("upstream-command").EnvToSet())
 	var errs []error
 	for _, val := range v.Effective() {
 		switch s := val.Setting; {
 		case !v.refusedOffMode(s.Name):
 		case stdio: // the setting's StdioHint, or httpOnlyRefusal for an HTTP upstream's setting without one
-			errs = append(errs, errorf(cmp.Or(s.StdioHint, httpOnlyRefusal), val.nameAsGiven()))
+			errs = append(errs, errorf(v.inTerms(cmp.Or(s.StdioHint, httpOnlyRefusal)), val.nameAsGiven()))
 		default:
 			errs = append(errs, errorf("%s is set, but the upstream is HTTP: it applies only to a stdio upstream (%s); remove it", val.nameAsGiven(), stdioSelector))
 		}

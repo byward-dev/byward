@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -405,5 +406,33 @@ func TestAStdioUpstreamAdvertisesNoAssertionKeys(t *testing.T) {
 	s.Public.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://mcp.example.com/.well-known/openid-configuration", nil))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "jwks_uri") {
 		t.Fatalf("discovery %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// With a resources file, the assertion keys load when any resource is HTTP, wherever it stands in
+// the file; only a file of stdio resources alone needs none. The keys directory is left at its
+// default in the test's own data directory, where none is made, so loading them fails.
+func TestAssertionKeysLoadWhenAnyResourceIsHTTP(t *testing.T) {
+	const stdio = `{"name":"s","path":"/s","upstream-command":["/bin/sh"],"stdio-isolation":"off"}`
+	const http = `{"name":"h","path":"/h","upstream-url":"http://u/h"}`
+	for _, tc := range []struct {
+		name, resources string
+		load            bool
+	}{
+		{"stdio alone", stdio, false},
+		{"stdio, then HTTP", stdio + "," + http, true},
+		{"HTTP, then stdio", http + "," + stdio, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+tc.resources+`]}`, 0o600)
+			cfg := loadResourcesFile(t, stdioAuthEnv(t), file)
+			keys, err := assertionKeys(cfg)
+			switch {
+			case tc.load && (err == nil || !strings.Contains(err.Error(), "BYWARD_ASSERTION_KEYS_DIR")):
+				t.Errorf("got %v, want the keys loaded and refused for want of BYWARD_ASSERTION_KEYS_DIR", err)
+			case !tc.load && (keys != nil || err != nil):
+				t.Errorf("got keys %v, error %v, want none loaded", keys != nil, err)
+			}
+		})
 	}
 }

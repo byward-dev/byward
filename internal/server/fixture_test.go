@@ -118,6 +118,17 @@ func loadConfig(t testing.TB, publicURL string, extra ...string) *config.Config 
 	return cfg
 }
 
+// loadResourcesFile loads env beside the resources file at file, with the public URL the origin
+// https://mcp.example.com.
+func loadResourcesFile(t testing.TB, env []string, file string) *config.Config {
+	t.Helper()
+	cfg, _, err := config.Load(nil, append(env, "BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
 // noAuthEnv is the settings without authentication for the public URL http://127.0.0.1:8080/mcp
 // and upstreamURL, plus extra entries; an extra entry overrides a default one (a later entry wins).
 func noAuthEnv(upstreamURL string, extra ...string) []string {

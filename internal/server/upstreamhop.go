@@ -54,7 +54,7 @@ func plainHTTPUpstream(ctx context.Context, cfg *config.Config, resolve func(con
 	}
 	for _, a := range addrs {
 		if a = a.Unmap(); !notPublic(a) {
-			return Warning{Setting: "BYWARD_UPSTREAM_URL", Fix: fix,
+			return Warning{Setting: cfg.Values.Named("upstream-url"), Fix: fix,
 				Message: fmt.Sprintf("the upstream is reached over plain http at the public address %s (%s), so these travel in clear: %s", a, host, strings.Join(secrets, ", "))}, true
 		}
 	}

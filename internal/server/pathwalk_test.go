@@ -54,6 +54,8 @@ func pathSetting(t *testing.T, name string) (*config.Config, string) {
 		"BYWARD_STORE_DIR":                     {"x", func() []string { return servedEnv(t) }},
 		"BYWARD_STORE_POSTGRES_DSN_FILE":       {"x", func() []string { return servedEnv(t, "BYWARD_STORE_DIR") }},
 		"BYWARD_STORE_COUNTER_FILE":            {"x", func() []string { return servedEnv(t) }},
+		"BYWARD_RESOURCES_FILE": {`{"resources":[{"name":"a","path":"/a","upstream-url":"http://u/mcp"}]}`,
+			func() []string { return append(authEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com") }},
 	}
 	row, ok := rows[name]
 	if !ok {
@@ -114,6 +116,7 @@ func TestEveryPathSettingIsCheckedAsASecretFileUnlessExempt(t *testing.T) {
 		"BYWARD_STATIC_CLIENTS_FILE": "holds no secret: registration.LoadStatic checks each client_secret_file it names",
 		"BYWARD_STORE_DIR":           "a directory: the SQLite store creates it with mode 0700 and sets its database files to 0600 itself (ensureFile)",
 		"BYWARD_STORE_COUNTER_FILE":  "a count of the store's writes, no secret",
+		"BYWARD_RESOURCES_FILE":      "holds no secret: each resource's secret files are checked themselves (TestEveryResourcesSecretFileIsOwnAndChecked)",
 	}
 	walkVariables(t, config.PathVariables(), exempt, func(t *testing.T, name string) {
 		cfg, _ := pathSetting(t, name)
@@ -376,5 +379,36 @@ func TestThePostgreSQLDriversFilesAreNotCheckedWithoutItsStore(t *testing.T) {
 	}
 	if errs := looseSecretFiles(loadConfig(t, "https://mcp.example.com/mcp")); len(errs) != 0 {
 		t.Fatalf("looseSecretFiles with the SQLite store = %v, want none", errs)
+	}
+}
+
+// A resource's secret file, given in the resources file relative to its directory, is one of
+// byward's own paths and is refused when others can read it, named by the file, the resource and the
+// key (ADR-0035 §2): the two walks above, for the files a resources file names.
+func TestEveryResourcesSecretFileIsOwnAndChecked(t *testing.T) {
+	for _, tc := range []struct {
+		key, upstream, content string
+		env                    func(testing.TB) []string
+	}{
+		{"upstream-credential-file", `"upstream-url":"http://u/mcp","assertion-header":"X-Byward-Identity"`, "x", authEnv},
+		{"upstream-env-file", `"upstream-command":["/bin/sh"]`, "KEY=value", stdioAuthEnv},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			dir := t.TempDir()
+			secret := fileAt(t, filepath.Join(dir, "secret"), tc.content, 0o644)
+			file := fileAt(t, filepath.Join(dir, "resources.json"), `{"resources":[{"name":"a","path":"/a",`+tc.upstream+`,"`+tc.key+`":"secret"}]}`, 0o644)
+			cfg := loadResourcesFile(t, tc.env(t), file)
+			name := "BYWARD_RESOURCES_FILE: resource a: " + tc.key
+			own, err := ownPaths(cfg, testHost(t, 9))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(own, func(o ownPath) bool { return o.path == resolved(t, secret) && o.what == "a secret file, "+name }) {
+				t.Errorf("%s is not among byward's own paths %v", name, own)
+			}
+			if errs := looseSecretFiles(cfg); len(errs) != 1 || !strings.HasPrefix(errs[0].Error(), name+": secret file has mode 0644") {
+				t.Errorf("a %s others can read gives %v, want only its refusal", name, errs)
+			}
+		})
 	}
 }

@@ -115,7 +115,7 @@ func (c *Config) tokenExchange(v *Values) []error {
 	if c.OBOAudience, err = parseAudience(v.value("obo-audience"), "one audience, such as a Keycloak client ID"); err != nil {
 		return append(errs, err)
 	}
-	if c.OBOAudience == "" && (hasClientID || hasSecret || hasKey) {
+	if c.OBOAudience == "" && (hasClientID || hasSecret || hasKey) && v.resource == "" { // with a resources file, any resource's audience will do (modeAcrossResources)
 		errs = append(errs, errorf("%s and %s are for the token exchange, which %s turns on: set %s too, or leave them unset (ADR-0033 §4)",
 			clientIDName, credentialName, audienceName, audienceName))
 	}

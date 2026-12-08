@@ -48,9 +48,13 @@ func ParsePublicURL(raw string) (*url.URL, error) {
 }
 
 // parsePublicURL reads BYWARD_PUBLIC_URL by ParsePublicURL's rules, naming it as the operator gave it.
-func parsePublicURL(val Value) (*url.URL, error) {
+func parsePublicURL(val Value) (*url.URL, error) { return parsePublicURLAs(val, false) }
+
+// parsePublicURLAs is parsePublicURL; with origin (a resources file is set), the URL is the origin
+// only, with no path: each resource has its own (ADR-0035 §3).
+func parsePublicURLAs(val Value, origin bool) (*url.URL, error) {
 	raw := val.Given.raw()
-	u, err := parseURL("public-url", exampleMCPURL, raw, val.Source)
+	u, err := parseURL("public-url", exampleMCPURL, val)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +88,12 @@ func parsePublicURL(val Value) (*url.URL, error) {
 		errs = append(errs, refusedForm(val, whole, raw, "the MCP endpoint's URL with its port as browsers write it, such as "+exampleMCPURL,
 			"its port "+p+" is "+u.Scheme+"'s default, which browsers drop; write the URL without :"+p))
 	}
-	if u.Path == "" || strings.HasSuffix(u.Path, "/") {
+	switch {
+	case origin && u.Path != "":
+		errs = append(errs, refusedMeaning(val, whole, "a path", "the origin only, such as https://mcp.example.com, beside a resources file",
+			"each resource of the resources file has its own path; remove the path here"))
+	case origin:
+	case u.Path == "" || strings.HasSuffix(u.Path, "/"):
 		errs = append(errs, refusedMeaning(val, whole, "a path that is empty or ends in /", "the MCP endpoint's path without a trailing slash, such as "+exampleMCPURL,
 			"give the endpoint's path, without the trailing slash"))
 	}
@@ -111,7 +120,7 @@ func parseResourceDocumentation(val Value) (string, error) {
 	if val.Given.empty() {
 		return "", nil
 	}
-	if _, err := parseURL("resource-documentation", "https://docs.example.com/mcp", val.Given.raw(), val.Source); err != nil {
+	if _, err := parseURL("resource-documentation", "https://docs.example.com/mcp", val); err != nil {
 		return "", err
 	}
 	return val.Given.raw(), nil
@@ -130,7 +139,7 @@ func ParseUpstreamURL(raw string) (*url.URL, error) {
 func parseUpstreamURL(val Value) (*url.URL, error) {
 	raw := val.Given.raw()
 	const example = "http://127.0.0.1:9000/mcp"
-	u, err := parseURL("upstream-url", example, raw, val.Source)
+	u, err := parseURL("upstream-url", example, val)
 	if err != nil {
 		return nil, err
 	}
@@ -146,9 +155,11 @@ func parseUpstreamURL(val Value) (*url.URL, error) {
 // Values to take a Value from. A URL refused for its form is never shown (ADR-0031 §1), nor is
 // url.Parse's error, which holds the whole value: the refusal gives a fixed reason and example, a URL
 // of the kind of page the setting names.
-// The refusal names the setting as given from source: no source names its variable.
-func parseURL(name, example, raw string, source Source) (*url.URL, error) {
-	val := Value{Setting: lookup(name), Source: source}
+// The refusal names the setting as given (Value.nameAsGiven): val's source and From, which names a
+// secret's file or a resource's key, kept; no source names its variable.
+func parseURL(name, example string, given Value) (*url.URL, error) {
+	raw := given.Given.raw()
+	val := Value{Setting: lookup(name), Source: given.Source, From: given.From}
 	if raw == "" {
 		return nil, errorf("%s is required", val.nameAsGiven())
 	}

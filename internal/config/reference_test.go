@@ -24,6 +24,25 @@ func TestReferenceIsCurrent(t *testing.T) {
 	}
 }
 
+const resourcesSchemaPath = "../../docs/reference/resources-file.schema.json"
+
+// The resources file's schema is generated from the registry, as the reference is.
+func TestResourcesSchemaIsCurrent(t *testing.T) {
+	want := resourcesSchema()
+	if os.Getenv("BYWARD_UPDATE_REFERENCE") == "1" {
+		if err := os.WriteFile(resourcesSchemaPath, []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(resourcesSchemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("%s is stale; run BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/", resourcesSchemaPath)
+	}
+}
+
 // Every setting is listed under one of the reference's groups, and every group lists a setting: a
 // setting with no group, or a group no setting uses, would drop a row or leave an empty table.
 func TestEverySettingIsInAGroupAndEveryGroupHasASetting(t *testing.T) {
