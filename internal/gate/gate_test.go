@@ -249,16 +249,28 @@ func TestAResourcesGateNarrowsTheProxysAndNeverWidensIt(t *testing.T) {
 	}
 	// A gate narrowed twice keeps both narrowings.
 	twice := both.And(tenants)
-	for name, mod := range map[string]func(*idp.Identity){
-		"without the resource's role": func(id *idp.Identity) { id.Roles = []string{"MCP.User"} },
-		"from another tenant":         func(id *idp.Identity) { id.Roles = []string{"MCP.User", "MCP.Admin"}; id.Claims["tid"] = other },
+	for name, tc := range map[string]struct {
+		mod  func(*idp.Identity)
+		rule string
+	}{
+		"without the resource's role": {func(id *idp.Identity) { id.Roles = []string{"MCP.User"} }, RuleRole},
+		"from another tenant":         {func(id *idp.Identity) { id.Roles = []string{"MCP.User", "MCP.Admin"}; id.Claims["tid"] = other }, RuleTenant},
 	} {
-		if err := twice.Allow(context.Background(), entraUser(mod)); !errors.As(err, new(*Denied)) {
-			t.Errorf("narrowed twice, a user %s: %v, want denied", name, err)
+		if err := twice.Allow(context.Background(), entraUser(tc.mod)); !errors.As(err, &d) || d.Rule != tc.rule {
+			t.Errorf("narrowed twice, a user %s: %v, want denied by the %s rule", name, err, tc.rule)
 		}
 	}
 	if err := twice.Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Roles = []string{"MCP.User", "MCP.Admin"} })); err != nil {
 		t.Errorf("narrowed twice, a user passing all three: %v, want admitted", err)
+	}
+}
+
+// A multi-tenant app's gate with no tenants and another invalid list is refused for both, so the
+// operator fixes them in one go.
+func TestAMultiTenantGateWithoutTenantsNamesEveryOtherFaultToo(t *testing.T) {
+	_, _, err := New(Rules{Roles: []string{""}}, Options{IdP: Entra, Tenant: "organizations"})
+	if err == nil || !strings.Contains(err.Error(), "required with a multi-tenant") || !strings.Contains(err.Error(), "not a valid name") {
+		t.Fatalf("got %v, want both the tenants and the role refused", err)
 	}
 }
 

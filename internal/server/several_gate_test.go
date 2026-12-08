@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,17 +19,26 @@ import (
 // callback's status and, on a redirect, the code: 403 when the access gate refuses the user.
 func (e *severalEnv) signInStatus(res string) (int, string) {
 	e.t.Helper()
-	page := e.authorize(url.Values{"resource": {res}}, nil)
-	body := readAll(e.t, page)
-	if page.StatusCode != http.StatusOK {
-		e.t.Fatalf("authorize for %s: %d, want the consent page: %.300s", res, page.StatusCode, body)
-	}
-	back := e.b.viaIdP(e.fake, e.b.allow(page, body))
+	back := e.b.callback(e.fake, url.Values{"resource": {res}})
 	loc, _ := url.Parse(back.Header.Get("Location"))
 	if back.StatusCode != http.StatusFound {
 		return back.StatusCode, ""
 	}
 	return back.StatusCode, loc.Query().Get("code")
+}
+
+// resourcesAB writes a resources file of two HTTP resources, a at /a with no gate rules and b at
+// /b giving key as val, and returns its path.
+func resourcesAB(t *testing.T, key string, val any) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"resources": []map[string]any{
+		{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"},
+		{"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp", key: val},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
 }
 
 // withRoles makes the fake IdP's user, the same user, hold exactly roles from the next sign-in or
@@ -82,7 +90,7 @@ func TestAResourcesGateRulesNarrowTheProxysGateForThatResourceOnly(t *testing.T)
 	// The role B needs is taken away: B's grant ends at its next refresh, A's goes on.
 	withRoles(e.fake, "MCP.User")
 	if status, body := postRefresh(t, e.srv, refreshB); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
-		t.Errorf("refreshing B's grant without B's role: %d %v, want invalid_grant", status, body)
+		t.Errorf("refreshing B's grant without B's role: %d %v, want invalid_grant", status, body["error"])
 	}
 	status, body := postRefresh(t, e.srv, refreshA)
 	if access, _ := body["access_token"].(string); status != http.StatusOK || e.call(resourceA, access).Code != http.StatusOK {
@@ -121,16 +129,7 @@ func TestAResourcesGateRuleTheIdPCannotUseIsRefusedByItsKey(t *testing.T) {
 			"BYWARD_RESOURCES_FILE: resource b: gate-tenants: the configured tenant"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			file := filepath.Join(dir, "resources.json")
-			raw, _ := json.Marshal(map[string]any{"resources": []map[string]any{
-				{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"},
-				{"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp", tc.key: tc.val},
-			}})
-			if err := os.WriteFile(file, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			cfg := loadResourcesFile(t, authEnv(t), file)
+			cfg := loadResourcesFile(t, authEnv(t), resourcesAB(t, tc.key, tc.val))
 			_, err := New(context.Background(), cfg, discard)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "BYWARD_GATE_") {
 				t.Fatalf("got %v, want %q naming the resource's key only", err, tc.want)
@@ -141,7 +140,8 @@ func TestAResourcesGateRuleTheIdPCannotUseIsRefusedByItsKey(t *testing.T) {
 
 // Each of a resource's rule lists reaches its gate and narrows it (ADR-0035 §6, invariant 25): a user
 // who fails only that rule is refused at the resource that gives it, by that rule, and admitted at the
-// resource that gives none, under an open proxy gate and the IdP the rule is for.
+// resource that gives none, with the gates the proxy wires for the IdP the rule is for and its open
+// proxy gate.
 func TestEachOfAResourcesRuleListsNarrowsItsGate(t *testing.T) {
 	const other = "00000000-0000-0000-0000-0000000000ff"
 	entra := func(t *testing.T) []string { return authEnv(t) }
@@ -149,41 +149,28 @@ func TestEachOfAResourcesRuleListsNarrowsItsGate(t *testing.T) {
 	generic := func(t *testing.T) []string { return oidcEnv(t, "oidc", "https://idp.example.com", "c", "s3cret") }
 	for key, tc := range map[string]struct {
 		env  func(*testing.T) []string
-		kind string
 		list []string
 		user idp.Identity // fails only key's rule
 		rule string
 	}{
-		"gate-tenants": {entra, gate.Entra, []string{fixtureTenant},
+		"gate-tenants": {entra, []string{fixtureTenant},
 			idp.Identity{Subject: "u", Claims: map[string]any{"tid": other}}, gate.RuleTenant},
-		"gate-roles": {entra, gate.Entra, []string{"MCP.Admin"},
+		"gate-roles": {entra, []string{"MCP.Admin"},
 			idp.Identity{Subject: "u", Claims: map[string]any{"tid": fixtureTenant}, Roles: []string{"MCP.User"}}, gate.RuleRole},
-		"gate-groups": {entra, gate.Entra, []string{"00000000-0000-0000-0000-0000000000aa"},
+		"gate-groups": {entra, []string{"00000000-0000-0000-0000-0000000000aa"},
 			idp.Identity{Subject: "u", Claims: map[string]any{"tid": fixtureTenant}, Groups: []string{other}}, gate.RuleGroup},
-		"gate-email-domains": {generic, gate.Generic, []string{"example.com"},
+		"gate-email-domains": {generic, []string{"example.com"},
 			idp.Identity{Subject: "u", Email: "u@example.org", EmailVerified: true}, gate.RuleEmailDomain},
-		"gate-hosted-domains": {google, gate.Google, []string{"example.com"},
+		"gate-hosted-domains": {google, []string{"example.com"},
 			idp.Identity{Subject: "u", Claims: map[string]any{"hd": "example.org"}}, gate.RuleHostedDomain},
 	} {
 		t.Run(key, func(t *testing.T) {
-			file := filepath.Join(t.TempDir(), "resources.json")
-			raw, _ := json.Marshal(map[string]any{"resources": []map[string]any{
-				{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"},
-				{"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp", key: tc.list},
-			}})
-			if err := os.WriteFile(file, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			cfg := loadResourcesFile(t, tc.env(t), file)
-			o := gate.Options{IdP: tc.kind, Tenant: cfg.EntraTenant}
-			open, _, err := gate.New(gate.Rules{}, gate.Options{IdP: tc.kind, Tenant: cfg.EntraTenant, AllowEmpty: true})
+			cfg := loadResourcesFile(t, tc.env(t), resourcesAB(t, key, tc.list))
+			parts, err := loadAuthParts(cfg, http.DefaultClient)
 			if err != nil {
 				t.Fatal(err)
 			}
-			gates, err := resourceGates(cfg, open, o)
-			if err != nil {
-				t.Fatal(err)
-			}
+			gates := parts.gates
 			var d *gate.Denied
 			if err := gates[severalPublic+"/b"].Allow(context.Background(), tc.user); !errors.As(err, &d) || d.Rule != tc.rule {
 				t.Errorf("at b, which gives %s: %v, want denied by the %s rule", key, err, tc.rule)
