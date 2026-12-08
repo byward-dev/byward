@@ -172,6 +172,7 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 		{"a trailing slash", file(`{"name": "a", "path": "/a/"}`), nil, "it ends in /"},
 		{"an empty segment", file(`{"name": "a", "path": "/a//b"}`), nil, "it has an empty segment (//)"},
 		{"a dot-dot segment", file(`{"name": "a", "path": "/a/../b"}`), nil, "it has a . or .. segment"},
+		{"a dot segment", file(`{"name": "a", "path": "/a/./b"}`), nil, "it has a . or .. segment"},
 		{"a pattern character", file(`{"name": "a", "path": "/a/{x}"}`), nil, "it has a character other than letters, digits, - . _ and ~"},
 		{"a percent sign", file(`{"name": "a", "path": "/a%2Fb"}`), nil, "it has a character other than letters, digits, - . _ and ~"},
 		{"a long path", file(`{"name": "a", "path": "/` + strings.Repeat("a", 256) + `"}`), nil, "it is 257 characters long, more than 256"},

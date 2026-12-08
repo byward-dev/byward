@@ -3,6 +3,7 @@ package server
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/config"
@@ -16,15 +17,30 @@ func TestEachResourcesWarningsNameItsKey(t *testing.T) {
 	t.Cleanup(func() { hostPtraceWarning = orig })
 	hostPtraceWarning = func() *Warning { return &Warning{Message: "the host lets processes read each other"} }
 	const quiet = `{"name":"b","path":"/b","upstream-url":"http://u/b","scope-description":"Read files"}`
+	startup := func(cfg *config.Config) []Warning { // the configuration's startup warnings that name a setting, through configWarnings
+		parts, err := loadAuthParts(cfg, nil)
+		if err != nil {
+			return []Warning{{Setting: "loadAuthParts: " + err.Error()}}
+		}
+		w, err := configWarnings(cfg, parts)
+		if err != nil {
+			return []Warning{{Setting: "configWarnings: " + err.Error()}}
+		}
+		return slices.DeleteFunc(w, func(w Warning) bool { return w.Setting == "" })
+	}
+	oidc := func(t *testing.T) []string { return oidcEnv(t, "oidc", "https://idp.example.com", "byward", "s3cret") }
 	for _, tc := range []struct {
 		name, resource, key string
 		warnings            func(cfg *config.Config) []Warning
+		env                 func(t *testing.T) []string // nil for authEnv, under Entra
 	}{
-		{"a redundant strip", `"upstream-url":"http://u/a","upstream-strip-headers":["Authorization"]`, "upstream-strip-headers", viewsRedundantStrips},
-		{"plain identity headers", `"upstream-url":"http://u/a","identity-headers":true`, "identity-headers", allResourceWarnings},
-		{"an unverified email without email", `"upstream-url":"http://u/a","assertion-unverified-email":true`, "assertion-claims", allResourceWarnings},
-		{"generic consent wording", `"upstream-url":"http://u/a"`, "scope-description", allResourceWarnings},
-		{"stdio processes holding downstream tokens", `"upstream-command":["/bin/sh"],"stdio-isolation":"off","obo-scopes":["https://graph.microsoft.com/User.Read"]`, "obo-scopes", allResourceWarnings},
+		{"a redundant strip", `"upstream-url":"http://u/a","upstream-strip-headers":["Authorization"]`, "upstream-strip-headers", startup, nil},
+		{"plain identity headers", `"upstream-url":"http://u/a","identity-headers":true`, "identity-headers", allResourceWarnings, nil},
+		{"an unverified email without email", `"upstream-url":"http://u/a","assertion-unverified-email":true`, "assertion-claims", allResourceWarnings, nil},
+		{"unverified emails", `"upstream-url":"http://u/a","assertion-claims":["email"],"assertion-unverified-email":true`, "assertion-unverified-email", allResourceWarnings, nil},
+		{"generic consent wording", `"upstream-url":"http://u/a"`, "scope-description", allResourceWarnings, nil},
+		{"stdio processes holding downstream tokens", `"upstream-command":["/bin/sh"],"stdio-isolation":"off","obo-scopes":["https://graph.microsoft.com/User.Read"]`, "obo-scopes", allResourceWarnings, nil},
+		{"stdio processes holding tokens for an audience", `"upstream-command":["/bin/sh"],"stdio-isolation":"off","obo-audience":"api"`, "obo-audience", allResourceWarnings, oidc},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			description := `,"scope-description":"Read files"`
@@ -32,7 +48,11 @@ func TestEachResourcesWarningsNameItsKey(t *testing.T) {
 				description = ""
 			}
 			file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a",`+tc.resource+description+`},`+quiet+`]}`, 0o600)
-			cfg := loadResourcesFile(t, authEnv(t), file)
+			env := authEnv
+			if tc.env != nil {
+				env = func(t testing.TB) []string { return tc.env(t.(*testing.T)) }
+			}
+			cfg := loadResourcesFile(t, env(t), file)
 			want := "BYWARD_RESOURCES_FILE: resource a: " + tc.key
 			var named []string
 			for _, w := range tc.warnings(cfg) {
@@ -52,4 +72,25 @@ func allResourceWarnings(cfg *config.Config) []Warning {
 		w = append(w, resourceWarnings(v, true)...)
 	}
 	return w
+}
+
+// check --offline runs each resource's upstream checks and warnings, not the proxy's flat settings'
+// alone: a stdio resource after an HTTP one has its missing command refused, and its unisolated
+// processes warned of, both named by its key.
+func TestCheckOfflineChecksEachResourcesUpstream(t *testing.T) {
+	const http = `{"name":"h","path":"/h","upstream-url":"http://u/h"}`
+	missing := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+http+`,{"name":"a","path":"/a","upstream-command":["/nonexistent/x"],"stdio-isolation":"off"}]}`, 0o600)
+	if _, err := CheckOfflineReport(loadResourcesFile(t, authEnv(t), missing)); err == nil || !strings.Contains(err.Error(), "BYWARD_RESOURCES_FILE: resource a: upstream-command") {
+		t.Errorf("a missing command: got %v, want it refused naming resource a's upstream-command", err)
+	}
+	unisolated := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+http+`,{"name":"a","path":"/a","upstream-command":["/bin/sh"],"stdio-isolation":"off"}]}`, 0o600)
+	r, err := CheckOfflineReport(loadResourcesFile(t, authEnv(t), unisolated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Warnings, func(w Warning) bool {
+		return strings.Contains(w.Setting, "BYWARD_RESOURCES_FILE: resource a: stdio-isolation")
+	}) {
+		t.Errorf("warnings %v, want one for resource a's stdio-isolation", r.Warnings)
+	}
 }
