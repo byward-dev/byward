@@ -139,16 +139,18 @@ func TestOnBehalfOfIsOneResourcesOwn(t *testing.T) {
 	}
 }
 
-// A discovery document without the token-exchange grant (ADR-0033 §4) is warned about, at a
+// A discovery document without the token-exchange grant (ADR-0033 §4) is warned about, at each
 // resource's first exchange naming that resource's own obo-audience key, and by doctor's check
 // naming every resource's, never a flat variable the file replaced.
 func TestAnUnadvertisedExchangeNamesTheResourcesOwnSetting(t *testing.T) {
 	e := severalServerWith(t, severalOptions{exchange: true, idp: []fakeidp.Option{fakeidp.WithTokenExchangeUnadvertised(true)},
 		keys: map[string]map[string]any{"a": {"obo-audience": "api-a", "obo-scopes": []string{"api-a"}}, "b": {"obo-audience": "api-b", "obo-scopes": []string{"api-b"}}}})
 	const setting, settingB = "BYWARD_RESOURCES_FILE: resource a: obo-audience", "BYWARD_RESOURCES_FILE: resource b: obo-audience"
-	access, _ := e.tokenFor(resourceA)
-	if w := e.call(resourceA, access); w.Code != http.StatusOK {
-		t.Fatalf("a: %d %s", w.Code, w.Body)
+	for _, res := range []string{resourceA, resourceB} {
+		access, _ := e.tokenFor(res)
+		if w := e.call(res, access); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", res, w.Code, w.Body)
+		}
 	}
 	var warned []string
 	for _, r := range logsink.Records[struct{ Msg, Setting string }](t, e.logs.String()) {
@@ -156,8 +158,8 @@ func TestAnUnadvertisedExchangeNamesTheResourcesOwnSetting(t *testing.T) {
 			warned = append(warned, r.Setting)
 		}
 	}
-	if !slices.Equal(warned, []string{setting}) {
-		t.Errorf("a's first exchange warned naming %q, want only %s", warned, setting)
+	if !slices.Equal(warned, []string{setting, settingB}) {
+		t.Errorf("the first exchanges at a, then b, warned naming %q, want each its own key: %s, then %s", warned, setting, settingB)
 	}
 	ip, err := newIdentityProvider(e.cfg, nil)
 	if err != nil {
