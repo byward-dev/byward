@@ -32,8 +32,8 @@ const (
 	filesWording  = "Read and change your files"
 )
 
-// severalEnv is a wired server with two HTTP resources from a resources file, its fake Entra and a
-// browser at it.
+// severalEnv is a wired server with two HTTP resources from a resources file, its fake IdP (Entra,
+// or Keycloak with severalOptions.exchange) and a browser at it.
 type severalEnv struct {
 	t      *testing.T
 	fake   *fakeidp.IdP
@@ -73,7 +73,7 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	shared := o.shared
 	var fake *fakeidp.IdP
 	env := authEnv(t)
-	if o.exchange {
+	if o.exchange { // as newExchangeEnvWithKey's keycloak case sets the fake up
 		app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/keycloak"},
 			TokenExchange: true, ExchangeScopes: exchangeAudiences}
 		fake = fakeidp.New(t, fakeidp.Generic, append([]fakeidp.Option{fakeidp.WithClient(app)}, o.idp...)...)
@@ -178,17 +178,23 @@ func (e *severalEnv) post(endpoint string, form url.Values) (int, map[string]any
 // redeem redeems code, naming resource when it is not "", and returns the access and refresh tokens.
 func (e *severalEnv) redeem(code, res string) (access, refresh string) {
 	e.t.Helper()
+	body := e.redeemed(code, res)
+	refresh, _ = body["refresh_token"].(string)
+	return body["access_token"].(string), refresh
+}
+
+// redeemed redeems code as redeem does and returns the whole token response, which has an access token.
+func (e *severalEnv) redeemed(code, res string) map[string]any {
+	e.t.Helper()
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}}
 	if res != "" {
 		form.Set("resource", res)
 	}
 	status, body := e.token(form)
-	access, _ = body["access_token"].(string)
-	refresh, _ = body["refresh_token"].(string)
-	if status != http.StatusOK || access == "" {
+	if access, _ := body["access_token"].(string); status != http.StatusOK || access == "" {
 		e.t.Fatalf("redeeming the code: %d %v", status, body)
 	}
-	return access, refresh
+	return body
 }
 
 // tokenFor signs in for the resource res and returns its access and refresh tokens.

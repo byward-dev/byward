@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,21 +12,8 @@ import (
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
-
-// signInFor signs in for the resource res and returns the token response's access token and
-// expires_in.
-func (e *severalEnv) signInFor(res string) (access string, expiresIn float64) {
-	e.t.Helper()
-	code, _ := e.signIn(url.Values{"resource": {res}})
-	status, body := e.token(url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}})
-	access, _ = body["access_token"].(string)
-	expiresIn, _ = body["expires_in"].(float64)
-	if status != http.StatusOK || access == "" {
-		e.t.Fatalf("redeeming the code for %s: %d %v", res, status, body)
-	}
-	return access, expiresIn
-}
 
 // Invariant 22 (ADR-0035 §2): each resource's upstream gets only its own resource's downstream
 // token, in its own header, for its own downstream API, in both directions, for the same user, by
@@ -93,7 +79,7 @@ func TestEachUpstreamGetsOnlyItsOwnResourcesDownstreamToken(t *testing.T) {
 	}
 }
 
-// lastHeader is the header name of the last request res's upstream received.
+// lastHeader is the value of the header name on the last request res's upstream received.
 func (e *severalEnv) lastHeader(res, name string) string {
 	e.t.Helper()
 	last, ok := e.ups[res].Last()
@@ -112,8 +98,13 @@ func TestOnBehalfOfIsOneResourcesOwn(t *testing.T) {
 	e := severalServerWith(t, severalOptions{idp: []fakeidp.Option{fakeidp.WithTokenLifetime(idpLife)}, keys: map[string]map[string]any{
 		"a": {"obo-scopes": []string{graphUserRead}},
 	}})
-	accessA, lifeA := e.signInFor(resourceA)
-	accessB, lifeB := e.signInFor(resourceB)
+	tokens := map[string]map[string]any{}
+	for _, res := range []string{resourceA, resourceB} {
+		code, _ := e.signIn(url.Values{"resource": {res}})
+		tokens[res] = e.redeemed(code, "")
+	}
+	accessA, accessB := tokens[resourceA]["access_token"].(string), tokens[resourceB]["access_token"].(string)
+	lifeA, lifeB := tokens[resourceA]["expires_in"].(float64), tokens[resourceB]["expires_in"].(float64)
 	if lifeA > (idpLife - broker.IdPTokenMargin).Seconds() {
 		t.Errorf("a's access token lasts %vs: it outlives the IdP token its downstream token rides on", lifeA)
 	}
@@ -131,9 +122,9 @@ func TestOnBehalfOfIsOneResourcesOwn(t *testing.T) {
 		t.Error("a's refused request reached a's upstream")
 	}
 	var line map[string]any
-	for _, l := range strings.Split(e.logs.String(), "\n") {
-		if strings.Contains(l, "no downstream token for the upstream request") {
-			_ = json.Unmarshal([]byte(l), &line)
+	for _, r := range logsink.Records[map[string]any](t, e.logs.String()) {
+		if r["msg"] == "no downstream token for the upstream request; answered in the proxy's name" {
+			line = r
 		}
 	}
 	if reason, _ := line["reason"].(string); line["resource"] != "a" || !strings.HasPrefix(reason, "consent_required: ") {
@@ -148,19 +139,25 @@ func TestOnBehalfOfIsOneResourcesOwn(t *testing.T) {
 	}
 }
 
-// A discovery document without the token-exchange grant (ADR-0033 §4) is warned about, at the first
-// exchange and in doctor, naming the resource's own obo-audience key, never a flat variable the file
-// replaced.
+// A discovery document without the token-exchange grant (ADR-0033 §4) is warned about, at a
+// resource's first exchange naming that resource's own obo-audience key, and by doctor's check
+// naming every resource's, never a flat variable the file replaced.
 func TestAnUnadvertisedExchangeNamesTheResourcesOwnSetting(t *testing.T) {
 	e := severalServerWith(t, severalOptions{exchange: true, idp: []fakeidp.Option{fakeidp.WithTokenExchangeUnadvertised(true)},
-		keys: map[string]map[string]any{"a": {"obo-audience": "api-a", "obo-scopes": []string{"api-a"}}}})
-	const setting = "BYWARD_RESOURCES_FILE: resource a: obo-audience"
+		keys: map[string]map[string]any{"a": {"obo-audience": "api-a", "obo-scopes": []string{"api-a"}}, "b": {"obo-audience": "api-b", "obo-scopes": []string{"api-b"}}}})
+	const setting, settingB = "BYWARD_RESOURCES_FILE: resource a: obo-audience", "BYWARD_RESOURCES_FILE: resource b: obo-audience"
 	access, _ := e.tokenFor(resourceA)
 	if w := e.call(resourceA, access); w.Code != http.StatusOK {
 		t.Fatalf("a: %d %s", w.Code, w.Body)
 	}
-	if logs := e.logs.String(); !strings.Contains(logs, `"msg":"the IdP's discovery document does not list the token-exchange grant","setting":"`+setting+`"`) {
-		t.Errorf("the first exchange's warning does not name %s; log:\n%s", setting, logs)
+	var warned []string
+	for _, r := range logsink.Records[struct{ Msg, Setting string }](t, e.logs.String()) {
+		if r.Msg == "the IdP's discovery document does not list the token-exchange grant" {
+			warned = append(warned, r.Setting)
+		}
+	}
+	if !slices.Equal(warned, []string{setting}) {
+		t.Errorf("a's first exchange warned naming %q, want only %s", warned, setting)
 	}
 	ip, err := newIdentityProvider(e.cfg, nil)
 	if err != nil {
@@ -170,8 +167,8 @@ func TestAnUnadvertisedExchangeNamesTheResourcesOwnSetting(t *testing.T) {
 	for _, r := range ip.diagnose(context.Background(), time.Now()) {
 		if r.Name == doctor.CheckDiscovery.Name() {
 			found = true
-			if r.Status != doctor.Warn || !strings.Contains(r.Message, "the token-exchange grant "+setting+" needs") || strings.Contains(r.Message, "BYWARD_OBO_AUDIENCE") {
-				t.Errorf("doctor's discovery: %v %q, want a warning naming %s", r.Status, r.Message, setting)
+			if r.Status != doctor.Warn || !strings.Contains(r.Message, "the token-exchange grant "+setting+", "+settingB+" needs") || strings.Contains(r.Message, "BYWARD_OBO_AUDIENCE") {
+				t.Errorf("doctor's discovery: %v %q, want a warning naming %s and %s", r.Status, r.Message, setting, settingB)
 			}
 		}
 	}
