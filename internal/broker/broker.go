@@ -106,7 +106,9 @@ type Config struct {
 	// ObserveConsent is told each consent outcome (shown, granted, denied, remembered) with the
 	// client's trust level, for metrics (ADR-0010 §12); nil ignores them.
 	ObserveConsent func(trust, outcome string)
-	Gate           Gate
+	// Gate is the access gate of a resource that has none of its own (Resource.Gate); nil allows
+	// every signed-in user.
+	Gate Gate
 	// OperatorName is who runs the proxy, for the consent page (ADR-0010 §4); optional.
 	OperatorName string
 	// RefreshGrace is how long the previous refresh token may be presented again after a rotation

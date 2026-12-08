@@ -41,7 +41,7 @@ var groups = []Group{GroupEndpoint, GroupIdP, GroupEntra, GroupOIDC, GroupGate, 
 // registry is every setting the proxy reads, in the order the effective configuration is printed.
 var registry = []Setting{
 	{Name: "public-url", shape: urlShape, Group: GroupEndpoint, Auth: NotForAuth, BothUpstreams: true, Help: "public URL of the MCP endpoint as users enter it, e.g. https://mcp.example.com/mcp, with its host as browsers write it, since they rewrite any other spelling: a host name in lower case (mcp.example.com, not MCP.Example.com); an internationalized host in its ASCII (xn--) form; an IP address as browsers write it (127.0.0.1, not 127.1; [2001:db8::1], not [2001:DB8:0::1]); no other host ending in a number (mcp.10), which browsers refuse; a host name of letters, digits, - . and _ only; and no default port (https://mcp.example.com, not https://mcp.example.com:443), which browsers drop"},
-	{Name: "resources-file", shape: pathShape, Group: GroupEndpoint, Auth: NotForAuth, BothUpstreams: true, Help: "several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable; gate rules per resource are not served yet, and doctor does not check several resources yet (ADR-0035, docs/reference/settings.md#resources-file)"},
+	{Name: "resources-file", shape: pathShape, Group: GroupEndpoint, Auth: NotForAuth, BothUpstreams: true, Help: "several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable; doctor does not check several resources yet (ADR-0035, docs/reference/settings.md#resources-file)"},
 	{Name: "upstream-url", PerResource: true, shape: urlShape, Group: GroupHTTPUpstream, Auth: NotForAuth, Help: "URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only; or set a stdio upstream with upstream-command"},
 	{Name: "upstream-header-timeout", PerResource: true, shape: asGivenShape, Group: GroupHTTPUpstream, Auth: NotForAuth, Default: "5m", Help: "how long the HTTP upstream may take to send its response headers; a request that waits longer gets a JSON-RPC timeout error, and a streamed response is not limited once its headers arrive; 1s to 1h (ADR-0018 §7)"},
 	{Name: "upstream-credential", PerResource: true, shape: secretShape, Group: GroupHTTPUpstream, Auth: NotForAuth, StdioHint: "%[1]s is for an HTTP upstream; give a stdio upstream its credential with BYWARD_UPSTREAM_ENV_FILE",
@@ -109,11 +109,11 @@ var registry = []Setting{
 	{Name: "assertion-claims", PerResource: true, shape: listShape, Group: GroupIdentity, Auth: ForAuth, Default: "roles", StdioHint: httpOnlyRefusal, Help: "comma-separated optional claims in the identity assertion: roles, groups, email, name; or none (ADR-0016 §1, docs/reference/identity-assertion.md)"},
 	{Name: "assertion-unverified-email", PerResource: true, shape: asGivenShape, Group: GroupIdentity, Auth: ForAuth, Bool: true, Default: "false", StdioHint: httpOnlyRefusal, Help: "with email in BYWARD_ASSERTION_CLAIMS: also assert an email the IdP has not verified (Entra never verifies one), marked email_verified false; never authorize on it (docs/how-to/identity-assertion.md)"},
 	{Name: "static-clients-file", shape: pathShape, Group: GroupClientRegistration, Auth: ForAuth, BothUpstreams: true, Help: "JSON file of pre-registered MCP clients, an absolute path; default: clients.json in the data directory, optional while CIMD or DCR is on; a file you name must exist (docs/reference/static-clients.md)"},
-	{Name: "gate-tenants", shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated Entra tenant IDs allowed to sign in (docs/how-to/access-gate.md)"},
-	{Name: "gate-roles", shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated app roles; users need at least one (docs/how-to/access-gate.md)"},
-	{Name: "gate-groups", shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated group IDs; users need one, and groups overage denies (docs/how-to/access-gate.md)"},
-	{Name: "gate-email-domains", shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated domains of a verified email; oidc IdPs only, never Entra (docs/how-to/access-gate.md)"},
-	{Name: "gate-hosted-domains", shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated Google Workspace domains (hd claim); BYWARD_IDP=google only; with one domain it is also sent to Google as the hd hint (docs/how-to/access-gate.md)"},
+	{Name: "gate-tenants", NarrowedPerResource: true, shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated Entra tenant IDs allowed to sign in (docs/how-to/access-gate.md)"},
+	{Name: "gate-roles", NarrowedPerResource: true, shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated app roles; users need at least one (docs/how-to/access-gate.md)"},
+	{Name: "gate-groups", NarrowedPerResource: true, shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated group IDs; users need one, and groups overage denies (docs/how-to/access-gate.md)"},
+	{Name: "gate-email-domains", NarrowedPerResource: true, shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated domains of a verified email; oidc IdPs only, never Entra (docs/how-to/access-gate.md)"},
+	{Name: "gate-hosted-domains", NarrowedPerResource: true, shape: listShape, Group: GroupGate, Auth: ForAuth, BothUpstreams: true, Help: "access gate: comma-separated Google Workspace domains (hd claim); BYWARD_IDP=google only; with one domain it is also sent to Google as the hd hint (docs/how-to/access-gate.md)"},
 	{Name: "dcr", shape: asGivenShape, Group: GroupClientRegistration, Auth: ForAuth, BothUpstreams: true, Bool: true, Default: "true", Help: "accept Dynamic Client Registration at /register (Cursor, Gemini CLI) and advertise it; false turns it off (docs/how-to/dcr.md)"},
 	{Name: "client-denylist", shape: urlListShape, Group: GroupClientRegistration, Auth: ForAuth, BothUpstreams: true, Help: "comma-separated CIMD client IDs (https URLs) and redirect host names refused for CIMD and DCR clients (docs/how-to/dcr.md)"},
 	{Name: "cimd", shape: asGivenShape, Group: GroupClientRegistration, Auth: ForAuth, BothUpstreams: true, Bool: true, Default: "true", Help: "accept MCP clients identified by a Client ID Metadata Document URL (Claude, VS Code) and advertise it; false turns it off (docs/how-to/cimd.md)"},
@@ -219,10 +219,13 @@ var perResourceGroups = []Group{GroupEndpoint, GroupHTTPUpstream, GroupStdioUpst
 
 // checkPerResource panics on a PerResource setting of reg outside perResourceGroups, or one whose
 // resource key is a resource's own (name, path): a resources file would read it per resource while
-// the code that uses it reads the proxy's one value.
+// the code that uses it reads the proxy's one value. It also panics on a NarrowedPerResource setting
+// that is not a gate rule list: only those are narrowed per resource by code that reads them so.
 func checkPerResource(reg []Setting) {
 	for _, s := range reg {
 		switch {
+		case s.NarrowedPerResource && (s.PerResource || s.Group != GroupGate || s.shape != listShape):
+			panic("config: setting " + s.Name + " is NarrowedPerResource, which only the access gate's rule lists may be (ADR-0035 §6)")
 		case !s.PerResource:
 		case !slices.Contains(perResourceGroups, s.Group):
 			panic("config: setting " + s.Name + " is in group " + string(s.Group) + ", which is the proxy's own: drop PerResource")

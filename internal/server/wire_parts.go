@@ -40,6 +40,9 @@ type authParts struct {
 	assertionKeys *assertion.Keys
 	idp           *identityProvider
 	gate          *gate.Gate
+	// gates are each resource's access gate, by its URL: the proxy's gate, narrowed by the resource's
+	// own rules (ADR-0035 §6).
+	gates map[string]*gate.Gate
 	// appGate admits app-only callers; nil while BYWARD_APP_TOKENS is off.
 	appGate *gate.AppGate
 	// warnings are logged at every start and reported by check and doctor.
@@ -193,6 +196,9 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	}
 	for _, w := range gateWarnings {
 		p.warnings = append(p.warnings, Warning{Message: w})
+	}
+	if p.gates, err = resourceGates(cfg, p.gate, gate.Options{IdP: p.idp.gateIdP, Tenant: cfg.EntraTenant}); err != nil {
+		return nil, err
 	}
 	for i := range cfg.Resources {
 		p.warnings = append(p.warnings, resourceWarnings(cfg, &cfg.Resources[i], p.idp.gateIdP == gate.Entra)...)

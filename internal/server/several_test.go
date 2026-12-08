@@ -57,6 +57,8 @@ type severalOptions struct {
 	// shared makes both resources front one upstream, which opens an MCP session (Mcp-Session-Id)
 	// on every answer.
 	shared bool
+	// env adds the proxy's settings.
+	env []string
 	// keys adds keys to a resource's entry in the file, by resource name (a or b).
 	keys map[string]map[string]any
 	// idp are more options for the fake IdP.

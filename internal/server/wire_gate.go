@@ -21,8 +21,34 @@ var gateSettings = map[string]string{
 	gate.FieldAppClientIDs:  "app-client-ids",
 }
 
+// resourceGates are each resource's access gate, by its URL: global narrowed by the resource's own
+// rules (ADR-0035 §6), or global itself for a resource that gives none. A rule list refused for the
+// IdP is named by its resource and key.
+func resourceGates(cfg *config.Config, global *gate.Gate, o gate.Options) (map[string]*gate.Gate, error) {
+	gates := make(map[string]*gate.Gate, len(cfg.Resources))
+	var errs []error
+	for i := range cfg.Resources {
+		r := &cfg.Resources[i]
+		own, err := gate.NewResource(gate.Rules{Tenants: r.Gate.Tenants, Roles: r.Gate.Roles, Groups: r.Gate.Groups,
+			EmailDomains: r.Gate.EmailDomains, HostedDomains: r.Gate.HostedDomains}, o)
+		if err != nil {
+			label := cfg.ResourceLabel(r)
+			errs = append(errs, namedGateError(func(setting string) string { return label + ": " + setting }, err))
+			continue
+		}
+		gates[cfg.URL(r).String()] = global.And(own)
+	}
+	return gates, errors.Join(errs...)
+}
+
 // gateError names the setting at fault for each invalid gate rule list, as the operator gave it.
 func gateError(cfg *config.Config, err error) error {
+	return namedGateError(cfg.Values.NameAsGiven, err)
+}
+
+// namedGateError names the setting at fault for each invalid gate rule list by name, which gives a
+// setting as the operator gave it.
+func namedGateError(name func(setting string) string, err error) error {
 	errs := []error{err}
 	if j, ok := err.(interface{ Unwrap() []error }); ok {
 		errs = j.Unwrap()
@@ -31,7 +57,7 @@ func gateError(cfg *config.Config, err error) error {
 	for _, e := range errs {
 		var fe *gate.FieldError
 		if errors.As(e, &fe) && gateSettings[fe.Field] != "" {
-			msgs = append(msgs, cfg.Values.NameAsGiven(gateSettings[fe.Field])+": "+fe.Msg)
+			msgs = append(msgs, name(gateSettings[fe.Field])+": "+fe.Msg)
 			continue
 		}
 		msgs = append(msgs, "access gate: "+e.Error())

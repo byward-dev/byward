@@ -32,6 +32,10 @@ type Resource struct {
 	// Upstream is the MCP server the resource fronts, and what each request to it carries.
 	Upstream Upstream
 
+	// Gate is the resource's own gate rule lists (ADR-0035 §6), which a user must pass as well as the
+	// proxy's gate; empty for the flat settings' resource, and for one that adds no rules.
+	Gate GateRules
+
 	// settings are the resource's keys as the resources file gives them, or their defaults, in
 	// registry order, for --print-config and the startup log; secretFiles the files its secrets were
 	// read from. Both are empty for the flat settings' resource: Config.Values has those.
@@ -151,11 +155,16 @@ func (s Setting) ResourceKey() string {
 	return s.Name
 }
 
-// resourceSettings are the per-resource settings, by their key in a resource.
+// resourceKey reports whether a resource of the resources file gives s as its key: a per-resource
+// setting, or a gate rule list that narrows the proxy's (ADR-0035 §6).
+func (s Setting) resourceKey() bool { return s.PerResource || s.NarrowedPerResource }
+
+// resourceSettings are the settings a resource gives as its keys, by their key: the per-resource
+// ones and the gate rule lists that narrow the proxy's (ADR-0035 §6).
 func resourceSettings() map[string]Setting {
 	keys := map[string]Setting{}
 	for _, s := range registry {
-		if s.PerResource {
+		if s.resourceKey() {
 			keys[s.ResourceKey()] = s
 		}
 	}
@@ -342,7 +351,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 		switch {
 		case known[k]:
 		case slices.ContainsFunc(registry, func(s Setting) bool { return s.Name == k && s.Group == GroupGate }):
-			errs = append(errs, errorf("%s: %s: gate rules per resource are not served yet (ADR-0035, #862): use the proxy's own %s", label, k, v.NameAsGiven(k)))
+			errs = append(errs, errorf("%s: %s is the proxy's own setting, not a resource's: a resource narrows the gate only with its rule lists (ADR-0035 §6), and one that gives none adds no rules; set %s instead", label, k, v.NameAsGiven(k)))
 		default:
 			errs = append(errs, unknownKey(label, k, known, settings))
 		}
@@ -352,7 +361,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	}
 	rv := &Values{order: v.order, byKey: map[string]Value{}, resource: name}
 	for key, val := range v.byKey {
-		if val.Setting.PerResource {
+		if val.Setting.resourceKey() { // a gate rule list too: the resource's are its own, never the proxy's
 			val = Value{Setting: val.Setting, Given: NewOpaque(val.Setting.Default), Source: SourceDefault, From: label + ": " + val.Setting.ResourceKey()}
 		}
 		rv.byKey[key] = val
@@ -406,7 +415,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	// resource: the stdio caps (upstream) and the exchange client (tokenExchange).
 	r := &Resource{Name: name, Path: mount, secretFiles: rv.SecretFiles(), values: rv}
 	for _, val := range rv.Effective() {
-		if val.Setting.PerResource {
+		if val.Setting.resourceKey() {
 			r.settings = append(r.settings, val)
 		}
 	}
@@ -433,7 +442,7 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 	if c.NoAuth {
 		// A second copy of checkNoAuth's loop, for a resource's own keys.
 		for _, val := range v.Effective() {
-			if val.Setting.PerResource && val.Setting.Auth == ForAuth && val.Source != SourceDefault && !v.refusedOffMode(val.Setting.Name) {
+			if val.Setting.resourceKey() && val.Setting.Auth == ForAuth && val.Source != SourceDefault && !v.refusedOffMode(val.Setting.Name) {
 				errs = append(errs, errorf("%s cannot be combined with %s: remove one of them", v.NameAsGiven("insecure-no-auth"), val.nameAsGiven()))
 			}
 		}
@@ -442,6 +451,7 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 			errs = append(errs, err)
 		}
 		errs = append(errs, c.assertion(r, v)...)
+		errs = append(errs, c.gateLists(v, &r.Gate)...)
 	}
 	errs = append(errs, c.upstreamCredential(r, v)...)
 	if !c.NoAuth {

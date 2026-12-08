@@ -161,7 +161,8 @@ func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
 		r := &cfg.Resources[i]
 		u := cfg.URL(r)
 		rs[i] = broker.Resource{URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: assertedClaims(r),
-			UpstreamName: r.ResourceName, ScopeText: r.ScopeDescription, CapAccessToIdPToken: r.Upstream.DownstreamTokens(), Default: r == cfg.DefaultResource}
+			UpstreamName: r.ResourceName, ScopeText: r.ScopeDescription, CapAccessToIdPToken: r.Upstream.DownstreamTokens(), Default: r == cfg.DefaultResource,
+			Gate: parts.gates[u.String()]}
 	}
 	return rs
 }

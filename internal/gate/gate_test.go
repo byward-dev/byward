@@ -198,3 +198,73 @@ func TestInvalidRulesNameTheirList(t *testing.T) {
 		t.Fatalf("fields = %v (err %v)", fields, err)
 	}
 }
+
+// A resource's gate (ADR-0035 §6) narrows the proxy's: a user must pass both, the proxy's first, so a
+// refusal names the proxy's rule when both refuse. An empty resource gate is none, and the proxy's
+// gate is not changed by And.
+func TestAResourcesGateNarrowsTheProxysAndNeverWidensIt(t *testing.T) {
+	global := mustGate(t, Rules{Roles: []string{"MCP.User"}}, entraOpts())
+	own, err := NewResource(Rules{Roles: []string{"MCP.Admin"}}, entraOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := global.And(own)
+	for name, tc := range map[string]struct {
+		roles []string
+		want  string // the denied rule, "" for admitted
+	}{
+		"both roles":          {[]string{"MCP.User", "MCP.Admin"}, ""},
+		"the proxy's only":    {[]string{"MCP.User"}, RuleRole},
+		"the resource's only": {[]string{"MCP.Admin"}, RuleRole},
+		"neither":             {nil, RuleRole},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := both.Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Roles = tc.roles }))
+			var d *Denied
+			if tc.want == "" && err != nil || tc.want != "" && (!errors.As(err, &d) || d.Rule != tc.want) {
+				t.Fatalf("got %v, want denied by %q (none when empty)", err, tc.want)
+			}
+		})
+	}
+	if err := global.Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Roles = []string{"MCP.User"} })); err != nil {
+		t.Errorf("And changed the proxy's gate: %v", err)
+	}
+	if empty, err := NewResource(Rules{}, entraOpts()); empty != nil || err != nil || global.And(empty) != global {
+		t.Errorf("an empty resource gate: %v, %v; want none, and And to keep the proxy's gate", empty, err)
+	}
+	// Each rule kind narrows: a resource's tenant rule refuses another tenant the proxy's empty gate admits.
+	open := mustGate(t, Rules{}, entraOpts())
+	tenants, err := NewResource(Rules{Tenants: []string{tenant}}, entraOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := open.And(tenants).Allow(context.Background(), entraUser(func(id *idp.Identity) { id.Claims["tid"] = other })); !errors.As(err, new(*Denied)) {
+		t.Errorf("another tenant at a resource naming one: %v, want denied", err)
+	}
+}
+
+// A resource's rules are checked for the IdP as the proxy's are, but need no opt-in when empty and
+// no tenants with a multi-tenant app: the proxy's gate has those.
+func TestAResourcesRulesAreCheckedForTheIdP(t *testing.T) {
+	for name, tc := range map[string]struct {
+		r    Rules
+		o    Options
+		want string // "" for accepted
+	}{
+		"email domains with Entra":   {Rules{EmailDomains: []string{"example.com"}}, entraOpts(), FieldEmailDomains},
+		"hosted domains with Entra":  {Rules{HostedDomains: []string{"example.com"}}, entraOpts(), FieldHostedDomains},
+		"another tenant only":        {Rules{Tenants: []string{other}}, entraOpts(), FieldTenants},
+		"tenants with Google":        {Rules{Tenants: []string{tenant}}, Options{IdP: Google}, FieldTenants},
+		"roles, multi-tenant Entra":  {Rules{Roles: []string{"MCP.Admin"}}, Options{IdP: Entra, Tenant: organizations}, ""},
+		"empty, generic, no opt-in":  {Rules{}, Options{IdP: Generic}, ""},
+		"hosted domains with Google": {Rules{HostedDomains: []string{"example.com"}}, Options{IdP: Google}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewResource(tc.r, tc.o)
+			var fe *FieldError
+			if tc.want == "" && err != nil || tc.want != "" && (!errors.As(err, &fe) || fe.Field != tc.want) {
+				t.Fatalf("got %v, want a refusal of %q (none when empty)", err, tc.want)
+			}
+		})
+	}
+}

@@ -467,7 +467,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		b.page(w, r, http.StatusBadRequest, staleResourceTitle, staleResourceHint)
 		return
 	}
-	if err := b.cfg.Gate.Allow(ctx, id); err != nil {
+	if err := b.gate(res).Allow(ctx, id); err != nil {
 		var d Denial
 		if !errors.As(err, &d) {
 			failed(err)
