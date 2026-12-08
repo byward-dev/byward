@@ -425,10 +425,7 @@ func TestAssertionKeysLoadWhenAnyResourceIsHTTP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[`+tc.resources+`]}`, 0o600)
-			cfg, _, err := config.Load(nil, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
-			if err != nil {
-				t.Fatal(err)
-			}
+			cfg := loadResourcesFile(t, stdioAuthEnv(t), file)
 			keys, err := assertionKeys(cfg)
 			switch {
 			case tc.load && (err == nil || !strings.Contains(err.Error(), "BYWARD_ASSERTION_KEYS_DIR")):

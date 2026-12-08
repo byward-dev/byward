@@ -111,7 +111,6 @@
           "upstream-command": {
             "description": "stdio upstream: the command as a JSON array, e.g. [\"/usr/local/bin/server\",\"--flag\"], never run through a shell; or give it after -- on the command line (docs/how-to/stdio-upstream.md)",
             "items": {
-              "minLength": 1,
               "type": "string"
             },
             "minItems": 1,

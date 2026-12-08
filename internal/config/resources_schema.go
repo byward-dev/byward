@@ -48,7 +48,9 @@ func keySchema(s Setting) map[string]any {
 		k["description"] = "the path of a file holding " + s.Name + ", relative to the resources file's directory or absolute: " + s.Help
 	case s.Bool:
 		k["type"] = "boolean"
-	case s.Name == commandSetting, isList:
+	case s.Name == commandSetting: // an argument may be empty; config refuses an empty program
+		k["type"], k["minItems"], k["items"] = "array", 1, map[string]any{"type": "string"}
+	case isList:
 		k["type"], k["minItems"], k["items"] = "array", 1, nonEmpty
 	default:
 		k["type"], k["minLength"] = "string", 1

@@ -397,10 +397,7 @@ func TestEveryResourcesSecretFileIsOwnAndChecked(t *testing.T) {
 			dir := t.TempDir()
 			secret := fileAt(t, filepath.Join(dir, "secret"), tc.content, 0o644)
 			file := fileAt(t, filepath.Join(dir, "resources.json"), `{"resources":[{"name":"a","path":"/a",`+tc.upstream+`,"`+tc.key+`":"secret"}]}`, 0o644)
-			cfg, _, err := config.Load(nil, append(tc.env(t), "BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
-			if err != nil {
-				t.Fatal(err)
-			}
+			cfg := loadResourcesFile(t, tc.env(t), file)
 			name := "BYWARD_RESOURCES_FILE: resource a: " + tc.key
 			own, err := ownPaths(cfg, testHost(t, 9))
 			if err != nil {

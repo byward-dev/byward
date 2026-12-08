@@ -38,9 +38,7 @@ const twoResources = `{"resources": [
 // oidcSecrets holds its secret and the IdP's.
 var (
 	oidcBeside = append([]string{"BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE=/etc/byward/resources.json", "BYWARD_GATE_ROLES=r"},
-		slices.DeleteFunc(slices.Clone(oidcBase), func(e string) bool {
-			return strings.HasPrefix(e, "BYWARD_PUBLIC_URL=") || strings.HasPrefix(e, "BYWARD_UPSTREAM_URL=")
-		})...)
+		without("BYWARD_PUBLIC_URL", "BYWARD_UPSTREAM_URL")(slices.Clone(oidcBase))...)
 	oidcExchange = []string{"BYWARD_OBO_CLIENT_ID=x", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/obo"}
 	oidcSecrets  = map[string]string{"/run/secrets/oidc": "s3cret", "/run/secrets/obo": "s3cret"}
 )
@@ -481,12 +479,12 @@ func TestAOneEntryFileKeepsTheProxysOwnSettingsAsTheFlatSettingsDo(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			client := file.OBOClientSecret != ""
+			kept := file.OBOClientSecret != ""
 			if name == "by key" {
-				client = file.OBOClientKey != "" && file.OBOClientKeyID == "kid" && file.OBOClientKeyAlg == "RS256"
+				kept = file.OBOClientKey != "" && file.OBOClientKeyID == "kid" && file.OBOClientKeyAlg == "RS256"
 			}
-			if !client || file.StdioMaxProcesses != 7 {
-				t.Errorf("beside the file: exchange client %v, stdio cap %d", client, file.StdioMaxProcesses)
+			if !kept || file.StdioMaxProcesses != 7 {
+				t.Errorf("beside the file: exchange client kept %v, stdio cap %d", kept, file.StdioMaxProcesses)
 			}
 			skip := map[string]bool{"Values": true, "PublicURL": true, "Resources": true, "ResourcesFile": true, "DefaultResource": true}
 			for f := range reflect.TypeFor[Resource]().Fields() {
@@ -515,17 +513,14 @@ func TestAFlatSecretBesideAResourcesFileIsRefusedUnread(t *testing.T) {
 
 // The generated schema accepts what config accepts: its name and path patterns take every name and
 // path config takes, and refuse those config refuses for a character or a slash; each key's type is
-// a JSON kind its parser reads (jsonForm). An editor checking a file against the schema never flags
-// a file byward loads.
+// a JSON kind its parser reads (jsonForm), and a value its lengths and counts refuse, config refuses
+// too. An editor checking a file against the schema never flags a file byward loads.
 func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
 	var schema struct {
 		Properties struct {
 			Resources struct {
 				Items struct {
-					Properties map[string]struct {
-						Type    string `json:"type"`
-						Pattern string `json:"pattern"`
-					} `json:"properties"`
+					Properties map[string]schemaKey `json:"properties"`
 				} `json:"items"`
 			} `json:"resources"`
 		} `json:"properties"`
@@ -576,7 +571,53 @@ func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
 		if _, err := jsonForm(s, key, json.RawMessage(sample)); err != nil && strings.Contains(err.Error(), ": it is a") {
 			t.Errorf("%s: the schema says %s, which config refuses: %v", key, props[key].Type, err)
 		}
+		for _, v := range []string{`"x"`, `""`, `true`, `["x"]`, `[]`, `[""]`, `["x",""]`} {
+			_, err := jsonForm(s, key, json.RawMessage(v))
+			if err == nil && key == commandSetting {
+				_, err = parseUpstreamCommand(Value{Setting: s, Given: NewOpaque(v)}, nil) // the program is checked after the form
+			}
+			if err == nil && !props[key].accepts(t, v) {
+				t.Errorf("%s: the schema refuses %s, which config reads", key, v)
+			}
+		}
 	}
+}
+
+// schemaKey is the part of a key's schema that says which values it takes.
+type schemaKey struct {
+	Type      string `json:"type"`
+	Pattern   string `json:"pattern"`
+	MinLength int    `json:"minLength"`
+	MinItems  int    `json:"minItems"`
+	Items     struct {
+		MinLength int `json:"minLength"`
+	} `json:"items"`
+}
+
+// accepts reports whether the JSON value v has k's type and meets its lengths and counts.
+func (k schemaKey) accepts(t *testing.T, v string) bool {
+	t.Helper()
+	var val any
+	if err := json.Unmarshal([]byte(v), &val); err != nil {
+		t.Fatal(err)
+	}
+	switch val := val.(type) {
+	case string:
+		return k.Type == "string" && len(val) >= k.MinLength
+	case bool:
+		return k.Type == "boolean"
+	case []any:
+		if k.Type != "array" || len(val) < k.MinItems {
+			return false
+		}
+		for _, e := range val {
+			if s, ok := e.(string); !ok || len(s) < k.Items.MinLength {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // obj is a resource entry holding key: value.

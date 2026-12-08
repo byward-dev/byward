@@ -1,7 +1,6 @@
 package server
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -33,10 +32,7 @@ func TestEachResourcesWarningsNameItsKey(t *testing.T) {
 				description = ""
 			}
 			file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a",`+tc.resource+description+`},`+quiet+`]}`, 0o600)
-			cfg, _, err := config.Load(nil, append(authEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com", "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
-			if err != nil {
-				t.Fatal(err)
-			}
+			cfg := loadResourcesFile(t, authEnv(t), file)
 			want := "BYWARD_RESOURCES_FILE: resource a: " + tc.key
 			var named []string
 			for _, w := range tc.warnings(cfg) {
