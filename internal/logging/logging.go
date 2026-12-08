@@ -71,6 +71,9 @@ var allowed = map[string]bool{
 	// The public listener's TLS (#183): whether it is on, and the subject and end of a newly served
 	// certificate; never the files' paths (security invariant 2) or contents.
 	"tls": true, "subject": true, "not_after": true,
+	// The protected resource's name from the resources file (ADR-0035 §3), on a downstream token's
+	// refusal: [a-z0-9-], configured, never request data.
+	"resource": true,
 }
 
 // New returns a logger writing JSON (or text) to w. A line logged with a request's context (the

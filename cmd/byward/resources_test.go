@@ -47,14 +47,11 @@ func TestAResourcesFileIsReadByPrintConfigAndCheckAndStartsTheProxyButNotDoctor(
 }
 
 // What a later slice of ADR-0035 serves is refused in a resources file until then, naming the
-// resource and the issue, while check --offline still reads it: a stdio upstream (#863) and
-// On-Behalf-Of or the token exchange (#861).
+// resource and the issue, while check --offline still reads it: a stdio upstream (#863).
 func TestAResourcesFileRefusesWhatIsNotServedYet(t *testing.T) {
 	for _, tc := range []struct{ name, resource, want string }{
 		{"a stdio upstream", `{"name":"s","path":"/s","upstream-command":["/bin/cat"]}`,
 			"BYWARD_RESOURCES_FILE: resource s: a stdio upstream (BYWARD_RESOURCES_FILE: resource s: upstream-command) is not served yet (ADR-0035, #863)"},
-		{"On-Behalf-Of", `{"name":"o","path":"/o","upstream-url":"http://127.0.0.1:9/mcp","obo-scopes":["api://downstream/.default"]}`,
-			"BYWARD_RESOURCES_FILE: resource o: On-Behalf-Of and the token exchange (obo-scopes, obo-audience) are not served yet (ADR-0035, #861)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp"},`+tc.resource+`]}`, 0o600)

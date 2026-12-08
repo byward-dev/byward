@@ -28,7 +28,7 @@ func wireOBO(w *wiring, r *config.Resource, u *unit) error {
 			entraConsentURL(ip.entra, scopes), ip.name, w.broker.IdPAccessToken, w.log, w.o)
 		msg, reason = "On-Behalf-Of", "downstream API "+api
 	default:
-		u.downstream = newDownstreamTokens(warnUnadvertised(ip.oidc, w.log), downstream.Request{Audience: r.Upstream.OBOAudience, Scopes: r.Upstream.OBOScopes}, r.Upstream.OBOAudience,
+		u.downstream = newDownstreamTokens(warnUnadvertised(ip.oidc, w.cfg.ValuesOf(r).Named("obo-audience"), w.log), downstream.Request{Audience: r.Upstream.OBOAudience, Scopes: r.Upstream.OBOScopes}, r.Upstream.OBOAudience,
 			r.Upstream.OBOHeader, oidc.RefusesAudience, nil, ip.name, w.broker.IdPAccessToken, w.log, w.o)
 		msg, reason = "token exchange", "downstream API "+r.Upstream.OBOAudience
 		if len(r.Upstream.OBOScopes) > 0 {
@@ -54,12 +54,12 @@ func entraAPI(scopes []string) string { return scopes[0][:strings.LastIndex(scop
 const unadvertisedExchangeFix = "check that the IdP lets byward's client use the RFC 8693 token exchange (grant " + oidc.GrantTokenExchange +
 	"); an IdP may support it unlisted, as Okta's custom authorization server does"
 
-// warnUnadvertised is p's token exchange, which also warns once, after the first exchange that did
-// not find the IdP down, when the IdP's discovery document does not list the token-exchange grant
+// warnUnadvertised is p's token exchange, which also warns once, naming setting (the resource's
+// obo-audience), after the first exchange that did not find the IdP down, when the IdP's discovery document does not list the token-exchange grant
 // (ADR-0033 §4): a warning, not a refusal, since Okta's custom authorization server supports the
 // grant unlisted. The check reads the discovery the exchange fetched, so it costs no request and
 // holds no lock: an IdP that is down never queues one user's exchange behind another's.
-func warnUnadvertised(p *oidc.Provider, log *slog.Logger) downstream.Exchange {
+func warnUnadvertised(p *oidc.Provider, setting string, log *slog.Logger) downstream.Exchange {
 	var checked atomic.Bool
 	return func(ctx context.Context, userKey, idpToken string, req downstream.Request) (downstream.Token, error) {
 		tok, err := p.TokenExchange(ctx, userKey, idpToken, req)
@@ -67,7 +67,7 @@ func warnUnadvertised(p *oidc.Provider, log *slog.Logger) downstream.Exchange {
 			return tok, err // checked, or the IdP (its discovery perhaps) is down: try at a later exchange
 		}
 		if listed, aerr := p.AdvertisesTokenExchange(ctx); aerr == nil && checked.CompareAndSwap(false, true) && !listed {
-			Warning{Message: "the IdP's discovery document does not list the token-exchange grant", Setting: "BYWARD_OBO_AUDIENCE", Fix: unadvertisedExchangeFix}.log(log)
+			Warning{Message: "the IdP's discovery document does not list the token-exchange grant", Setting: setting, Fix: unadvertisedExchangeFix}.log(log)
 		}
 		return tok, err
 	}
