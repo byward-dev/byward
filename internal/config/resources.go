@@ -169,7 +169,7 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	fileName := v.NameAsGiven("resources-file")
 	var errs []error
 	for _, val := range v.Effective() {
-		if val.Setting.PerResource && val.Source != SourceDefault {
+		if val.Setting.PerResource && val.Source != SourceDefault && (v.command == nil || val.Setting.Name != commandSetting) { // a command after -- is refused below, in its own terms
 			errs = append(errs, errorf("%s is set, but with %s each resource sets it for itself: give it as the key %s of a resource in the file, and remove it here",
 				val.nameAsGiven(), fileName, val.Setting.ResourceKey()))
 		}

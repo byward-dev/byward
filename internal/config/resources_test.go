@@ -625,8 +625,8 @@ func TestAResourcesFileIsRefusedForWhatComesWithIt(t *testing.T) {
 	}
 	const httpFile = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`
 	_, _, err := Load([]string{"--", "/bin/x"}, resourcesBase, read(httpFile))
-	if want := "the command after -- is set, but with BYWARD_RESOURCES_FILE each resource sets its own upstream: give it as the key upstream-command"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("a command after --: got %v, want %q", err, want)
+	if want := "the command after -- is set, but with BYWARD_RESOURCES_FILE each resource sets its own upstream: give it as the key upstream-command"; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "--upstream-command") {
+		t.Errorf("a command after --: got %v, want only %q, not the flag it was not given by", err, want)
 	}
 
 	_, err = loadResources(t, `{"resources": [{"name": "a", "path": "/a", "upstream-command": ["/bin/x"], "upstream-credential-file": "/nonexistent/cred"}]}`, nil)
