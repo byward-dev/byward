@@ -65,6 +65,23 @@ func TestTheOverallCapReachedThroughOneUpstreamEvictsAnothersProcessThroughItsOw
 	if isDone(alice1) || p.a.m.Len() != 2 || p.b.m.Len() != 0 || p.a.m.pool.Len() != 2 {
 		t.Fatalf("a has %d, b %d, the pool %d; alice1 done = %v; want 2, 0, 2 and false", p.a.m.Len(), p.b.m.Len(), p.a.m.pool.Len(), isDone(alice1))
 	}
+	// The evicted key is gone from b's own keys: bob's next session there starts a new process.
+	got := make(chan error, 1)
+	go func() {
+		_, release, err := p.b.m.Get(context.Background(), "b1", bob)
+		if err == nil {
+			release()
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatalf("b's Get of the evicted key: %v", err)
+		}
+	case <-time.After(guard):
+		t.Fatal("b's Get of the evicted key never returned")
+	}
 }
 
 // The per-user cap counts the user's processes in every upstream of the pool: alice at her cap
