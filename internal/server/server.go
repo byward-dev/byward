@@ -57,40 +57,49 @@ const (
 	MaxStreams  = 256
 )
 
+// mount is one protected resource's MCP endpoint, as Handler serves it: the resource, its upstream
+// adapter, the validator of its tokens and its MCP session binder (nil without authentication).
+type mount struct {
+	resource  *config.Resource
+	up        http.Handler
+	validator resource.Validator
+	sessions  func(http.Handler) http.Handler
+}
+
 // Handler builds every route behind the Host check, request logging, metrics, the server span and
-// panic recovery; up is the upstream adapter. Each MCP request authentication admitted is audited
-// once it ends (auditRequests). register, when not nil, adds the broker's routes, and
-// sessions binds MCP sessions to the user (authenticated mode; both nil without authentication).
-// A middleware that wraps the http.ResponseWriter must give it an Unwrap: flushing a stream and the
-// relay's full duplex (#527) reach the server's writer through it.
-func Handler(cfg *config.Config, log *slog.Logger, up http.Handler, v resource.Validator, register func(*http.ServeMux), sessions func(http.Handler) http.Handler, o Observability) http.Handler {
-	meta := resource.Metadata{Resource: cfg.PublicURL, Issuer: cfg.Issuer(), Scope: cfg.Scope,
-		Name: cfg.ResourceName, Documentation: cfg.ResourceDocumentation}
+// panic recovery: each mount's MCP endpoint at its path, matched exactly, with its own metadata,
+// challenge and admission (ADR-0035 §5, §11). Each MCP request authentication admitted is audited
+// once it ends (auditRequests). register, when not nil, adds the broker's routes (authenticated
+// mode). A middleware that wraps the http.ResponseWriter must give it an Unwrap: flushing a stream
+// and the relay's full duplex (#527) reach the server's writer through it.
+func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func(*http.ServeMux), o Observability) http.Handler {
 	mux := http.NewServeMux()
-	// Without authentication there is no protected-resource metadata and no challenge: clients
-	// that find either start an OAuth flow that cannot succeed (ADR-0027).
-	guard := func(next http.Handler) http.Handler { return resource.Guard(meta, v, o.Audit, next) }
-	if cfg.NoAuth {
-		guard = func(next http.Handler) http.Handler { return next }
-	} else {
-		md := resource.MetadataHandler(meta)
-		for _, p := range meta.Paths() {
-			mux.Handle(p, md)
-		}
-	}
 	if register != nil {
 		register(mux)
-	}
-	if sessions != nil {
-		up = sessions(up)
 	}
 	// The proxy's own origin is same-origin and cannot be forged by another site (a DNS-rebinding
 	// page sends its own origin), so it is always allowed; the MCP conformance rebinding scenario
 	// expects it to be accepted.
 	origins := append([]string{cfg.Origin()}, cfg.AllowedOrigins...)
-	mux.Handle(cfg.PublicURL.Path, noStore(origin.Origins(o.Audit, origins,
-		mcpMethods(guard(auditRequests(o.Audit, cfg.IdP, auditedMethods(cfg),
-			limitBody(MaxMCPBody, admit(MaxInFlight, MaxStreams, o.Metrics, up))))))))
+	for _, m := range mounts {
+		if !cfg.NoAuth { // without authentication there is no metadata: clients that find it start an OAuth flow that cannot succeed (ADR-0027)
+			meta := metadataOf(cfg, m.resource)
+			md := resource.MetadataHandler(meta)
+			for _, p := range meta.Paths() {
+				// The root metadata belongs to the default resource alone: with a resources file
+				// it answers 404, so no client discovers the wrong resource (ADR-0035 §5).
+				if p != resource.WellKnownPath || m.resource == cfg.DefaultResource {
+					mux.Handle(p, md)
+				}
+			}
+		}
+		h := m.up
+		s := steps(cfg, m, origins, o)
+		for i := len(s) - 1; i >= 0; i-- {
+			h = s[i](h)
+		}
+		mux.Handle(m.resource.Path, h)
+	}
 
 	hosts := append([]string{cfg.PublicURL.Host}, cfg.AllowedHosts...)
 	rt := routeOf(mux)
@@ -107,18 +116,72 @@ func Handler(cfg *config.Config, log *slog.Logger, up http.Handler, v resource.V
 		o.Metrics.Middleware(rt, recoverer(log, origin.Hosts(o.Audit, hosts, mux)))))))
 }
 
+// metadataOf is r's protected resource metadata (RFC 9728), which its challenge names.
+func metadataOf(cfg *config.Config, r *config.Resource) resource.Metadata {
+	return resource.Metadata{Resource: cfg.URL(r), Issuer: cfg.Issuer(), Scope: r.Scope, Name: r.ResourceName, Documentation: r.ResourceDocumentation}
+}
+
+// steps are m's request pipeline, in order: each wraps everything after it, and m's upstream comes
+// last (ADR-0035 §11). Without authentication the guard lets every request through and there is
+// no session binder.
+func steps(cfg *config.Config, m mount, origins []string, o Observability) []func(http.Handler) http.Handler {
+	meta := metadataOf(cfg, m.resource)
+	guard := func(next http.Handler) http.Handler { return resource.Guard(meta, m.validator, o.Audit, next) }
+	if cfg.NoAuth {
+		guard = func(next http.Handler) http.Handler { return next }
+	}
+	s := []func(http.Handler) http.Handler{
+		func(next http.Handler) http.Handler { return named(m.resource.Name, next) },
+		noStore,
+		func(next http.Handler) http.Handler { return origin.Origins(o.Audit, origins, next) },
+		mcpMethods,
+		guard,
+		func(next http.Handler) http.Handler {
+			return auditRequests(o.Audit, cfg.IdP, auditedMethods(cfg), next)
+		},
+		func(next http.Handler) http.Handler { return limitBody(MaxMCPBody, next) },
+		func(next http.Handler) http.Handler { return admit(MaxInFlight, MaxStreams, o.Metrics, next) },
+	}
+	if m.sessions != nil {
+		s = append(s, m.sessions)
+	}
+	return s
+}
+
+// named attaches the resource's name to the request context, first, for every layer after it
+// (ADR-0035 §11).
+func named(name string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(logging.WithResource(r.Context(), name)))
+	})
+}
+
 // startupResolveTimeout bounds the lookup of the upstream's host for the plain-http warning, so a
 // slow resolver delays the start this long at most.
 const startupResolveTimeout = 2 * time.Second
 
-// notServedYet refuses resources the server cannot serve yet: any but the flat settings' one
-// (ADR-0035 slice 1; #860 serves them). check --offline and --print-config read them. A Config built
-// by hand has no Resources and is served from its own fields, until #860 moves them into a Resource.
+// notServedYet refuses what a resources file's resources may not use yet, each until the slice of
+// ADR-0035 that serves it: a stdio upstream (#863) and On-Behalf-Of or the token exchange (#861).
+// check --offline and --print-config read them.
 func notServedYet(cfg *config.Config) error {
-	if cfg.DefaultResource != nil || len(cfg.Resources) == 0 {
+	if cfg.DefaultResource != nil {
 		return nil
 	}
-	return ConfigError{fmt.Errorf("%s: several resources are not served yet; check --offline and --print-config read the file (ADR-0035)", cfg.Values.NameAsGiven("resources-file"))}
+	var errs []error
+	for i := range cfg.Resources {
+		r := &cfg.Resources[i]
+		label := cfg.ResourceLabel(r)
+		if r.Upstream.Command != nil {
+			errs = append(errs, fmt.Errorf("%s: a stdio upstream (%s) is not served yet (ADR-0035, #863); check --offline and --print-config read it", label, cfg.ValuesOf(r).Named("upstream-command")))
+		}
+		if r.Upstream.DownstreamTokens() {
+			errs = append(errs, fmt.Errorf("%s: On-Behalf-Of and the token exchange (obo-scopes, obo-audience) are not served yet (ADR-0035, #861); check --offline and --print-config read them", label))
+		}
+	}
+	if len(errs) > 0 {
+		return ConfigError{errors.Join(errs...)}
+	}
+	return nil
 }
 
 // New wires the proxy and returns the hardened servers. WriteTimeout stays 0 so streams can run;
@@ -130,7 +193,6 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	}
 	m := metrics.New()
 	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m}
-	var h http.Handler
 	var checks []health.Check
 	var background func(context.Context)
 	var closeStore func() error
@@ -145,50 +207,50 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 		// upstream's env file, the HTTP upstream's credential, the TLS key.
 		return nil, err
 	}
+	fail := func(err error) (*Servers, error) {
+		if a != nil {
+			_ = a.closeStore()
+		}
+		return nil, err
+	}
+	units := make([]*unit, len(cfg.Resources)) // each nil without authentication
+	for i := range cfg.Resources {
+		if a == nil {
+			break
+		}
+		var err error
+		if units[i], err = buildResource(&cfg.Resources[i], a); err != nil {
+			return fail(err)
+		}
+	}
 	tlsConfig, err := servingTLS(cfg, log, time.Now)
 	if err != nil {
-		if a != nil {
-			_ = a.closeStore()
-		}
-		return nil, err
+		return fail(err)
 	}
-	var minter *assertion.Minter
-	var down *downstreamTokens
-	if a != nil {
-		minter, down = a.minter, a.downstream
-	}
-	up, err := newUpstream(cfg, log, o, minter, down)
+	mounts, stdio, err := buildMounts(ctx, cfg, units, log, o)
 	if err != nil {
-		if a != nil {
-			_ = a.closeStore()
-		}
-		return nil, err
+		return fail(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, startupResolveTimeout)
-	if w, ok := plainHTTPUpstream(ctx, cfg, lookupNetIP); ok {
-		w.log(log)
-	}
-	cancel()
+	var register func(*http.ServeMux)
 	if a == nil {
 		warnings, _ := configWarnings(cfg, nil) // with authentication, buildAuth logs them
 		for _, w := range warnings {
 			w.log(log)
 		}
-		h = Handler(cfg, log, up.handler, resource.NoTokens{}, nil, nil, o)
 	} else {
-		register := a.register
+		register = a.register
 		if a.jwks != nil { // on both listeners: some upstreams reach only the internal one
 			register = func(mux *http.ServeMux) {
 				a.register(mux)
 				mux.Handle("GET "+jwksPath, a.jwks)
 			}
 		}
-		h = Handler(cfg, log, up.handler, a.validator, register, a.sessions, o)
 		checks = a.checks
 		background, closeStore = a.background, a.closeStore
 	}
+	h := Handler(cfg, log, mounts, register, o)
 	s := &Servers{Public: hardened(cfg.Listen, h, log), Health: health.New(log, checks...), background: background,
-		closeStore: closeStore, drainUpstream: up.drain, closeUpstream: up.shutdown, killUpstream: up.kill}
+		closeStore: closeStore, drainUpstream: stdio.drain, closeUpstream: stdio.shutdown, killUpstream: stdio.kill}
 	s.Public.TLSConfig = tlsConfig
 	if cfg.InternalListen != "" {
 		mux := http.NewServeMux()
@@ -200,6 +262,37 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 		s.Internal = hardened(cfg.InternalListen, origin.InternalHosts(o.Audit, cfg.AllowedHosts, mux), log)
 	}
 	return s, nil
+}
+
+// buildMounts builds each resource's upstream, with what its unit (units[i], nil without
+// authentication) gives it, and logs the plain-http upstream warning for each. stdio is the stdio
+// upstream's, which only the flat settings' resource may have yet (notServedYet); empty for HTTP
+// upstreams.
+func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, stdio upstream, err error) {
+	for i := range cfg.Resources {
+		r := &cfg.Resources[i]
+		m := mount{resource: r, validator: resource.NoTokens{}}
+		var minter *assertion.Minter
+		var down *downstreamTokens
+		if u := units[i]; u != nil {
+			m.validator, m.sessions, minter, down = u.validator, u.sessions, u.minter, u.downstream
+		}
+		up, err := newUpstream(cfg, r, log, o, minter, down)
+		if err != nil {
+			return nil, upstream{}, err
+		}
+		m.up = up.handler
+		if up.shutdown != nil {
+			stdio = *up
+		}
+		resolveCtx, cancel := context.WithTimeout(ctx, startupResolveTimeout)
+		if w, ok := plainHTTPUpstream(resolveCtx, cfg, r, lookupNetIP); ok {
+			w.log(log)
+		}
+		cancel()
+		mounts = append(mounts, m)
+	}
+	return mounts, stdio, nil
 }
 
 // limitBody bounds an MCP request body to n bytes. Unlike http.MaxBytesHandler it answers 413 at

@@ -47,8 +47,8 @@ type OfflineReport struct {
 // what the proxy would log at startup, and the report also describes the client credential the
 // proxy would use (#306), naming no secret.
 func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
-	for _, v := range cfg.Views() {
-		if err := checkUpstream(v); err != nil {
+	for i := range cfg.Resources {
+		if err := checkUpstream(cfg, &cfg.Resources[i]); err != nil {
 			return OfflineReport{}, err
 		}
 	}
@@ -88,16 +88,17 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 // the stdio isolation's.
 func upstreamWarnings(cfg *config.Config) []Warning {
 	var w []Warning
-	for _, v := range cfg.Views() {
-		w = append(append(w, offlineHop(v)...), isolationWarnings(v)...)
+	for i := range cfg.Resources {
+		r := &cfg.Resources[i]
+		w = append(append(w, offlineHop(cfg, r)...), isolationWarnings(cfg, r)...)
 	}
 	return w
 }
 
 // offlineHop is the plain-http upstream warning without the network: only an upstream given as an
 // address is judged.
-func offlineHop(cfg *config.Config) []Warning {
-	w, ok := plainHTTPUpstream(context.Background(), cfg, func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("offline") })
+func offlineHop(cfg *config.Config, r *config.Resource) []Warning {
+	w, ok := plainHTTPUpstream(context.Background(), cfg, r, func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("offline") })
 	if !ok {
 		return nil
 	}
@@ -159,8 +160,9 @@ const relaxationFix = "for trying byward out only: run production without BYWARD
 // Doctor is `byward doctor` (ADR-0021 §11): the offline checks, a self-probe of the running proxy
 // at its public URL, and the IdP's checks. The error is a configuration error, before any check.
 func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Report, error) {
-	if err := notServedYet(cfg); err != nil {
-		return doctor.Report{}, err
+	res := cfg.DefaultResource
+	if res == nil {
+		return doctor.Report{}, ConfigError{fmt.Errorf("%s: doctor does not check several resources yet (ADR-0035, #864); check --offline reads the file", cfg.Values.NameAsGiven("resources-file"))}
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -181,7 +183,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	}
 	// Configuration errors first: they stop doctor before any check (exit code 2).
 	var r doctor.Report
-	if err := checkUpstream(cfg); err != nil {
+	if err := checkUpstream(cfg, res); err != nil {
 		return r, err
 	}
 	if cfg.NoAuth {
@@ -200,10 +202,10 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		for _, w := range cfgWarnings {
 			r.Checks = append(r.Checks, w.result(doctor.CheckConfiguration))
 		}
-		r.Checks = append(r.Checks, upstreamResult(cfg, o.UpstreamProxy))
-		r.Checks = append(r.Checks, stdioIsolationResults(cfg)...)
+		r.Checks = append(r.Checks, upstreamResult(cfg, res, o.UpstreamProxy))
+		r.Checks = append(r.Checks, stdioIsolationResults(cfg, res)...)
 		r.Checks = append(r.Checks, doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
-		r.Checks = append(r.Checks, upstreamHopResult(ctx, cfg, o.Resolve)...)
+		r.Checks = append(r.Checks, upstreamHopResult(ctx, cfg, res, o.Resolve)...)
 		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
 		return r, nil
 	}
@@ -220,12 +222,12 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		return r, err
 	}
 	r.Checks = append(r.Checks, servingCertChecks(cfg, pair, o.Now())...)
-	r.Checks = append(r.Checks, upstreamResult(cfg, o.UpstreamProxy))
-	r.Checks = append(r.Checks, stdioIsolationResults(cfg)...)
+	r.Checks = append(r.Checks, upstreamResult(cfg, res, o.UpstreamProxy))
+	r.Checks = append(r.Checks, stdioIsolationResults(cfg, res)...)
 	r.Checks = append(r.Checks, doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
-	r.Checks = append(r.Checks, upstreamHopResult(ctx, cfg, o.Resolve)...)
-	if cfg.IdentityHeaders && cfg.UpstreamCommand == nil {
-		r.Checks = append(r.Checks, identityHeadersResult(ctx, cfg.UpstreamURL.Hostname(), o.Resolve))
+	r.Checks = append(r.Checks, upstreamHopResult(ctx, cfg, res, o.Resolve)...)
+	if res.Upstream.IdentityHeaders && res.Upstream.Command == nil {
+		r.Checks = append(r.Checks, identityHeadersResult(ctx, res.Upstream.URL.Hostname(), o.Resolve))
 	}
 	for _, x := range cfg.Relaxations { // as startup and check list them (security invariant 12)
 		r.Checks = append(r.Checks, doctor.CheckConfiguration.Result(doctor.Warn, "relaxation: "+x, relaxationFix))

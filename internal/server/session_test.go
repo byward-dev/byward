@@ -70,8 +70,8 @@ func TestALegacySessionIsBoundToTheUserWhoStartedIt(t *testing.T) {
 	}
 	plain, err := opensAt(time.Now().Add(broker.DefaultGrantLifetime - time.Hour))
 	var bound struct{ S, U, X string }
-	if err != nil || json.Unmarshal(plain, &bound) != nil || bound.U != "tid:alice" || bound.X != cfg.UpstreamURL.String() {
-		t.Fatalf("the session ID opens as %s (%v); want alice and %s with the mcp-session purpose", plain, err, cfg.UpstreamURL)
+	if err != nil || json.Unmarshal(plain, &bound) != nil || bound.U != "tid:alice" || bound.X != cfg.Resources[0].Upstream.URL.String() {
+		t.Fatalf("the session ID opens as %s (%v); want alice and %s with the mcp-session purpose", plain, err, cfg.Resources[0].Upstream.URL)
 	}
 	if _, err := opensAt(time.Now().Add(broker.DefaultGrantLifetime + time.Hour)); err == nil {
 		t.Fatal("the session ID outlives the grant lifetime")
@@ -120,7 +120,7 @@ func bindingProxy(t *testing.T, upstreamURL string, users twoUsers, extra ...str
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stop(t, a) })
-	srv := httptest.NewServer(Handler(cfg, discard, httpUpstream(cfg, discard), users, nil, a.sessions, Observability{}))
+	srv := httptest.NewServer(Handler(cfg, discard, []mount{{resource: &cfg.Resources[0], up: httpUpstream(&cfg.Resources[0], discard), validator: users, sessions: flatUnit(t, a).sessions}}, nil, Observability{}))
 	t.Cleanup(srv.Close)
 	return cfg, srv
 }

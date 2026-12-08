@@ -116,8 +116,7 @@ func TestAStreamCutOffAfterItsHeadersRecordsTheStatusItSentAndWhyThroughTheWhole
 			log := logging.New(logs, "json")
 			m := metrics.New()
 			// As serve does, so a request can tell the proxy shutting down from its client going away.
-			srv, shutDown := lifecycle.NewShutdownServer(t, Handler(cfg, log, httpUpstream(cfg, log), acceptGood{}, nil, nil,
-				Observability{Audit: audit.New(log, nil, time.Now), Metrics: m}))
+			srv, shutDown := lifecycle.NewShutdownServer(t, Handler(cfg, log, []mount{{resource: &cfg.Resources[0], up: httpUpstream(&cfg.Resources[0], log), validator: acceptGood{}}}, nil, Observability{Audit: audit.New(log, nil, time.Now), Metrics: m}))
 			var mu sync.Mutex
 			var states []http.ConnState
 			srv.Config.ConnState = func(_ net.Conn, s http.ConnState) { mu.Lock(); states = append(states, s); mu.Unlock() }

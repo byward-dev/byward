@@ -40,12 +40,12 @@ func TestStdioCommandIsReadFromAfterDoubleDashOrTheEnvironmentWithDefaultCapsAnd
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(c.UpstreamCommand, []string{"/usr/bin/server", "--flag", "-x"}) || c.UpstreamURL != nil {
-				t.Fatalf("command %q, URL %v", c.UpstreamCommand, c.UpstreamURL)
+			if !slices.Equal(c.Resources[0].Upstream.Command, []string{"/usr/bin/server", "--flag", "-x"}) || c.Resources[0].Upstream.URL != nil {
+				t.Fatalf("command %q, URL %v", c.Resources[0].Upstream.Command, c.Resources[0].Upstream.URL)
 			}
-			if c.StdioMaxProcesses != 64 || c.StdioMaxPerUser != 8 || c.StdioStreamIdleTimeout != 10*time.Minute || c.StdioRequestTimeout != 5*time.Minute {
+			if c.StdioMaxProcesses != 64 || c.StdioMaxPerUser != 8 || c.Resources[0].Upstream.StdioStreamIdleTimeout != 10*time.Minute || c.Resources[0].Upstream.StdioRequestTimeout != 5*time.Minute {
 				t.Fatalf("caps %d/%d, stream idle %s, request timeout %s; want the defaults 64/8, 10m and 5m",
-					c.StdioMaxProcesses, c.StdioMaxPerUser, c.StdioStreamIdleTimeout, c.StdioRequestTimeout)
+					c.StdioMaxProcesses, c.StdioMaxPerUser, c.Resources[0].Upstream.StdioStreamIdleTimeout, c.Resources[0].Upstream.StdioRequestTimeout)
 			}
 		})
 	}
@@ -58,8 +58,8 @@ func TestStdioEnvFileValuesAreParsedAndNeverDisplayed(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"API_KEY": "sk-live-1=2", "EMPTY": "", "SPACED": "a b"}
-	if !maps.Equal(c.UpstreamEnv, want) {
-		t.Fatalf("env %q, want %q", c.UpstreamEnv, want)
+	if !maps.Equal(c.Resources[0].Upstream.Env, want) {
+		t.Fatalf("env %q, want %q", c.Resources[0].Upstream.Env, want)
 	}
 	for _, v := range c.Values.Effective() {
 		if strings.Contains(v.Display(), "sk-live") {
@@ -110,11 +110,11 @@ func TestLoadEnvironmentLoadsWhatLoadLoadsWithoutArguments(t *testing.T) {
 		check    func(*Config, error) bool
 	}{
 		{"HTTP", base, baseFiles, func(c *Config, err error) bool {
-			return err == nil && c != nil && c.UpstreamURL.String() == "http://upstream:9000/mcp"
+			return err == nil && c != nil && c.Resources[0].Upstream.URL.String() == "http://upstream:9000/mcp"
 		}},
 		{"stdio", stdioBase(`BYWARD_UPSTREAM_COMMAND=["/usr/bin/server","--flag"]`), baseFiles,
 			func(c *Config, err error) bool {
-				return err == nil && c != nil && slices.Equal(c.UpstreamCommand, []string{"/usr/bin/server", "--flag"})
+				return err == nil && c != nil && slices.Equal(c.Resources[0].Upstream.Command, []string{"/usr/bin/server", "--flag"})
 			}},
 		{"no-auth in a container", append(slices.Clone(anon), "BYWARD_LISTEN=0.0.0.0:8080"), fakeHost("/.dockerenv", bridgeNetdev),
 			func(c *Config, err error) bool { return err == nil && c != nil && c.InContainer }},
@@ -213,8 +213,8 @@ func TestStreamIdleTimeoutAcceptsZeroAndDurationsOfAMinuteOrMore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.StdioStreamIdleTimeout != want {
-				t.Fatalf("got %s, want %s", c.StdioStreamIdleTimeout, want)
+			if c.Resources[0].Upstream.StdioStreamIdleTimeout != want {
+				t.Fatalf("got %s, want %s", c.Resources[0].Upstream.StdioStreamIdleTimeout, want)
 			}
 		})
 	}
@@ -254,8 +254,8 @@ func TestIsolationDefaultsToAutoAndReadsEachPathWithItsWriteSuffix(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.StdioIsolation != "auto" || c.StdioIsolationPaths != nil {
-		t.Fatalf("isolation %q, paths %v; want auto and none", c.StdioIsolation, c.StdioIsolationPaths)
+	if c.Resources[0].Upstream.StdioIsolation != "auto" || c.Resources[0].Upstream.StdioIsolationPaths != nil {
+		t.Fatalf("isolation %q, paths %v; want auto and none", c.Resources[0].Upstream.StdioIsolation, c.Resources[0].Upstream.StdioIsolationPaths)
 	}
 	if _, _, err = Load([]string{"--", "/bin/x"}, stdioBase("BYWARD_STDIO_ISOLATION_PATHS=/srv/a:rw/b"), baseFiles); err == nil {
 		t.Fatal(":rw in the middle of a path was taken")
@@ -265,7 +265,7 @@ func TestIsolationDefaultsToAutoAndReadsEachPathWithItsWriteSuffix(t *testing.T)
 		t.Fatal(err)
 	}
 	want := []IsolationPath{{Path: "/ms-playwright"}, {Path: "/dev/shm", Write: true}}
-	if c.StdioIsolation != "on" || !slices.Equal(c.StdioIsolationPaths, want) {
-		t.Fatalf("isolation %q, paths %v; want on and %v", c.StdioIsolation, c.StdioIsolationPaths, want)
+	if c.Resources[0].Upstream.StdioIsolation != "on" || !slices.Equal(c.Resources[0].Upstream.StdioIsolationPaths, want) {
+		t.Fatalf("isolation %q, paths %v; want on and %v", c.Resources[0].Upstream.StdioIsolation, c.Resources[0].Upstream.StdioIsolationPaths, want)
 	}
 }

@@ -358,7 +358,7 @@ func TestInitEntraScriptWritesAnEnvFileTheProxyLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("byward.env does not load: %v\n%s", err, strings.Join(lines, "\n"))
 	}
-	if cfg.PublicURL.String() != "https://flag.example/team/mcp" || cfg.UpstreamURL.String() != "http://127.0.0.1:3001/mcp" ||
+	if cfg.PublicURL.String() != "https://flag.example/team/mcp" || cfg.Resources[0].Upstream.URL.String() != "http://127.0.0.1:3001/mcp" ||
 		cfg.EntraTenant != tenant || cfg.EntraClientID != fakeaz.AppID || cfg.EntraClientSecret != fakeaz.Secret ||
 		cfg.EntraClientSecretExpiresAt.Before(time.Now().AddDate(2, 0, -2)) { // a date: up to a day early, and a run may cross midnight
 		t.Fatalf("settings %+v", cfg)

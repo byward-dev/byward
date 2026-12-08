@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/byward-dev/byward/internal/audit"
+
 	"github.com/byward-dev/byward/internal/host"
 	"github.com/byward-dev/byward/internal/invisible"
 	"github.com/byward-dev/byward/internal/logging"
@@ -42,8 +44,14 @@ type consentView struct {
 }
 
 func (b *Broker) renderConsent(w http.ResponseWriter, r *http.Request, status int, client registration.Client, l login, sealed, notice string) {
-	v := consentView{Client: displayName(client.Name(), client.ID()), Trust: trustLabel(client.Trust()), Upstream: b.upstreamName(),
-		IdP: displayName(b.cfg.IdPLabel, "your identity provider"), Operator: b.cfg.OperatorName, ScopeText: b.scopeText(), Lifetime: upTo(b.shownLifetime(l.Refresh)),
+	res, ok := b.loginResource(l)
+	if !ok {
+		b.refuseAuthorization(r, audit.Event{Reason: "invalid_target", ClientID: l.ClientID})
+		b.page(w, r, http.StatusBadRequest, staleResourceTitle, staleResourceHint)
+		return
+	}
+	v := consentView{Client: displayName(client.Name(), client.ID()), Trust: trustLabel(client.Trust()), Upstream: upstreamName(res),
+		IdP: displayName(b.cfg.IdPLabel, "your identity provider"), Operator: b.cfg.OperatorName, ScopeText: scopeText(res), Lifetime: upTo(b.shownLifetime(l.Refresh)),
 		Flow: sealed, Notice: notice, RequestID: logging.RequestID(r.Context()), Stylesheet: StylesheetPath, ContinueURL: "/consent"}
 	if b.remembers(client) {
 		v.Remembered = fmt.Sprintf("%d days", int(ConsentLifetime/(24*time.Hour)))
@@ -70,17 +78,28 @@ func (b *Broker) shownLifetime(allowsRefresh bool) time.Duration {
 	return b.cfg.AccessLifetime
 }
 
-// upstreamName is the operator's name for the upstream, or the public host when it is unset or
-// cleans down to nothing (only invisible characters).
-func (b *Broker) upstreamName() string {
-	return displayName(b.cfg.UpstreamName, b.cfg.Resource.Host)
+// The page for a login or consent flow whose resource this server does not serve.
+const (
+	staleResourceTitle = "This sign-in is for a server the proxy no longer serves."
+	staleResourceHint  = "Start again from your app."
+)
+
+// upstreamName is the operator's name for res's upstream, or when it is unset or cleans down to
+// nothing (only invisible characters) the public host, with the resource's path unless it is the
+// default resource, so two resources on one host are told apart (ADR-0035).
+func upstreamName(res *Resource) string {
+	fallback := res.URL.Host
+	if !res.Default {
+		fallback += res.URL.EscapedPath()
+	}
+	return displayName(res.UpstreamName, fallback)
 }
 
-func (b *Broker) scopeText() string {
-	if b.cfg.ScopeText != "" {
-		return b.cfg.ScopeText
+func scopeText(res *Resource) string {
+	if res.ScopeText != "" {
+		return res.ScopeText
 	}
-	return "Use " + b.upstreamName() + " as you, with everything you can do there."
+	return "Use " + upstreamName(res) + " as you, with everything you can do there."
 }
 
 // displayName strips control and format characters (bidi overrides among them) and the other

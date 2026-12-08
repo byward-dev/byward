@@ -41,12 +41,7 @@ func TestTheWiredServerRemembersAStaticClientsConsent(t *testing.T) {
 	}
 	allow := b.allow(page, body)
 	back := b.viaIdP(fake, allow)
-	var hint []*http.Cookie
-	for _, c := range back.Cookies() {
-		if strings.Contains(c.Name, "byw_hint_") && c.MaxAge > 0 {
-			hint = append(hint, c)
-		}
-	}
+	hint := hintCookies(back)
 	if back.StatusCode != http.StatusFound || len(hint) != 1 {
 		t.Fatalf("first callback: %d, hint cookies %d", back.StatusCode, len(hint))
 	}

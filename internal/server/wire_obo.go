@@ -6,41 +6,42 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/idp/oidc"
 )
 
-// wireOBO turns downstream tokens on: Entra's On-Behalf-Of for BYWARD_OBO_SCOPES (ADR-0017), or an
-// oidc IdP's token exchange for BYWARD_OBO_AUDIENCE (ADR-0033). Config refuses each with any other
-// IdP, so ip.entra or ip.oidc is set.
-func wireOBO(w *wiring, a *auth) error {
-	cfg, ip := w.cfg, w.parts.idp
+// wireOBO turns r's downstream tokens on: Entra's On-Behalf-Of for obo-scopes (ADR-0017), or an
+// oidc IdP's token exchange for obo-audience (ADR-0033). Config refuses each with any other IdP, so
+// ip.entra or ip.oidc is set.
+func wireOBO(w *wiring, r *config.Resource, u *unit) error {
+	ip := w.parts.idp
 	var msg, reason string
 	switch {
-	case !cfg.DownstreamTokens():
+	case !r.Upstream.DownstreamTokens():
 		return nil
 	case ip.entra != nil:
-		scopes := cfg.OBOScopes
+		scopes := r.Upstream.OBOScopes
 		api := entraAPI(scopes)
-		a.downstream = newDownstreamTokens(ip.entra.Exchange, downstream.Request{Scopes: scopes}, api, cfg.OBOHeader, entraConsentRequired,
+		u.downstream = newDownstreamTokens(ip.entra.Exchange, downstream.Request{Scopes: scopes}, api, r.Upstream.OBOHeader, entraConsentRequired,
 			entraConsentURL(ip.entra, scopes), ip.name, w.broker.IdPAccessToken, w.log, w.o)
 		msg, reason = "On-Behalf-Of", "downstream API "+api
 	default:
-		a.downstream = newDownstreamTokens(warnUnadvertised(ip.oidc, w.log), downstream.Request{Audience: cfg.OBOAudience, Scopes: cfg.OBOScopes}, cfg.OBOAudience,
-			cfg.OBOHeader, oidc.RefusesAudience, nil, ip.name, w.broker.IdPAccessToken, w.log, w.o)
-		msg, reason = "token exchange", "downstream API "+cfg.OBOAudience
-		if len(cfg.OBOScopes) > 0 {
-			reason += " with scopes " + strings.Join(cfg.OBOScopes, " ")
+		u.downstream = newDownstreamTokens(warnUnadvertised(ip.oidc, w.log), downstream.Request{Audience: r.Upstream.OBOAudience, Scopes: r.Upstream.OBOScopes}, r.Upstream.OBOAudience,
+			r.Upstream.OBOHeader, oidc.RefusesAudience, nil, ip.name, w.broker.IdPAccessToken, w.log, w.o)
+		msg, reason = "token exchange", "downstream API "+r.Upstream.OBOAudience
+		if len(r.Upstream.OBOScopes) > 0 {
+			reason += " with scopes " + strings.Join(r.Upstream.OBOScopes, " ")
 		}
 	}
-	a.downstream.bare = cfg.OBOHeaderValue == "bare"
+	u.downstream.bare = r.Upstream.OBOHeaderValue == "bare"
 	reason += "; access tokens are capped at the stored IdP token's expiry"
-	if cfg.UpstreamCommand != nil {
+	if r.Upstream.Command != nil {
 		w.log.Info(msg, "reason", reason+"; each stdio process asks its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET)")
 		return nil
 	}
-	w.log.Info(msg, "reason", reason, "setting", "BYWARD_OBO_HEADER", "value", cfg.OBOHeader)
+	w.log.Info(msg, "reason", reason, "setting", w.cfg.ValuesOf(r).Named("obo-header"), "value", r.Upstream.OBOHeader)
 	return nil
 }
 

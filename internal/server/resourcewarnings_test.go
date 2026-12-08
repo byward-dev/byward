@@ -68,8 +68,8 @@ func TestEachResourcesWarningsNameItsKey(t *testing.T) {
 // allResourceWarnings are resourceWarnings for each of cfg's resources, under Entra.
 func allResourceWarnings(cfg *config.Config) []Warning {
 	var w []Warning
-	for _, v := range cfg.Views() {
-		w = append(w, resourceWarnings(v, true)...)
+	for i := range cfg.Resources {
+		w = append(w, resourceWarnings(cfg, &cfg.Resources[i], true)...)
 	}
 	return w
 }

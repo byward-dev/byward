@@ -29,7 +29,7 @@ func TestRevocationListStaysFreshWhileTheServerRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		access := sealAccess(t, cfg, "g")
-		if _, err := a.validator.Validate(context.Background(), access); err != nil {
+		if _, err := flatUnit(t, a).validator.Validate(context.Background(), access); err != nil {
 			t.Fatalf("right after startup: %v (the list must be synced before serving)", err)
 		}
 
@@ -38,7 +38,7 @@ func TestRevocationListStaysFreshWhileTheServerRuns(t *testing.T) {
 		go func() { defer close(done); a.background(ctx) }()
 		time.Sleep(3 * denylist.MaxStaleness) // fake time inside the bubble
 		synctest.Wait()
-		if _, err := a.validator.Validate(context.Background(), access); err != nil {
+		if _, err := flatUnit(t, a).validator.Validate(context.Background(), access); err != nil {
 			t.Fatalf("after %v of serving: %v (the background sync is not running)", 3*denylist.MaxStaleness, err)
 		}
 		stop()

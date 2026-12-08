@@ -14,9 +14,9 @@ var headerSettings = []struct {
 	got     func(*Config) string
 	example string // the operator's own header that its errors suggest
 }{
-	{"BYWARD_ASSERTION_HEADER", nil, func(c *Config) string { return c.AssertionHeader }, "X-Byward-Identity"},
-	{"BYWARD_OBO_HEADER", nil, func(c *Config) string { return c.OBOHeader }, "X-Byward-Downstream-Token"},
-	{"BYWARD_UPSTREAM_CREDENTIAL_HEADER", []string{"BYWARD_UPSTREAM_CREDENTIAL_FILE=" + credFile}, func(c *Config) string { return c.UpstreamCredentialHeader }, "X-Api-Key"},
+	{"BYWARD_ASSERTION_HEADER", nil, func(c *Config) string { return c.Resources[0].Upstream.AssertionHeader }, "X-Byward-Identity"},
+	{"BYWARD_OBO_HEADER", nil, func(c *Config) string { return c.Resources[0].Upstream.OBOHeader }, "X-Byward-Downstream-Token"},
+	{"BYWARD_UPSTREAM_CREDENTIAL_HEADER", []string{"BYWARD_UPSTREAM_CREDENTIAL_FILE=" + credFile}, func(c *Config) string { return c.Resources[0].Upstream.CredentialHeader }, "X-Api-Key"},
 }
 
 // The upstream may read _ as - (invariant 16), so every setting naming a header the proxy sets

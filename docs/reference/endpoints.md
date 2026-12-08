@@ -9,8 +9,10 @@ of the `405` a method it does not take gets.
 - **Two listeners:** the public one (`BYWARD_LISTEN`, the address users and MCP clients reach) and
   the internal one (`BYWARD_INTERNAL_LISTEN`, default `127.0.0.1:9090`, empty to turn it off), for
   health, metrics and the JWKS ([observability](observability.md)).
-- **`{path}`** is the path of `BYWARD_PUBLIC_URL`, for example `/mcp`. **`{idp}`** is the identity
-  provider's name (`BYWARD_IDP`).
+- **`{path}`** is the path of `BYWARD_PUBLIC_URL`, for example `/mcp`; with a resources file
+  (`BYWARD_RESOURCES_FILE`), each resource's `path`, one MCP endpoint and one path-inserted metadata
+  document per resource ([ADR-0035](../adr/0035-several-protected-resources.md)). **`{idp}`** is the
+  identity provider's name (`BYWARD_IDP`).
 - **Without authentication** (`BYWARD_INSECURE_NO_AUTH`), only the MCP endpoint and the internal
   listener exist: no OAuth route, no metadata and no JWKS ([ADR-0027](../adr/0027-insecure-no-auth.md)).
 - **Rate limits** apply per client address to `/authorize`, `/consent`, `/callback/{idp}`,
@@ -26,7 +28,7 @@ of the `405` a method it does not take gets.
 |---|---|---|---|---|
 | `GET /.well-known/jwks.json` | public and internal | GET, HEAD | The public keys of the identity assertion, for an upstream to verify it | Only with an HTTP upstream (a stdio upstream gets no assertion). No authentication. [ADR-0016](../adr/0016-identity-propagation.md) §3; [identity assertion](identity-assertion.md) |
 | `/.well-known/oauth-authorization-server` | public | GET, HEAD, OPTIONS | Authorization server metadata | RFC 8414. No authentication; CORS for browser clients; cached 1 h. [ADR-0013](../adr/0013-discovery-and-errors.md) |
-| `/.well-known/oauth-protected-resource` | public | GET, HEAD, OPTIONS | Protected resource metadata, at the root | RFC 9728. No authentication; CORS; cached 1 h. [ADR-0013](../adr/0013-discovery-and-errors.md) |
+| `/.well-known/oauth-protected-resource` | public | GET, HEAD, OPTIONS | Protected resource metadata, at the root | RFC 9728. No authentication; CORS; cached 1 h. With a resources file, 404: no one resource owns it (ADR-0035 §5). [ADR-0013](../adr/0013-discovery-and-errors.md) |
 | `/.well-known/oauth-protected-resource{path}` | public | GET, HEAD, OPTIONS | The same document, path-inserted for the MCP endpoint | RFC 9728 §3.1. As the root one |
 | `/.well-known/openid-configuration` | public | GET, HEAD, OPTIONS | The authorization server metadata again, at the OpenID discovery path | OpenID Connect Discovery 1.0, for clients that look there. As above |
 | `/assets/page.css` | public | GET, HEAD | The stylesheet of byward's own pages (consent, errors) | No authentication. [ADR-0010](../adr/0010-consent-screen.md) |

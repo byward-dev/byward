@@ -39,10 +39,10 @@ type patternRoute struct {
 // neither a literal nor listed here, or a listed one found a different number of times, fails the
 // reference test: a new route cannot hide behind a name another route already uses.
 var patternRoutes = map[string]patternRoute{
-	"internal/broker/broker.go: StylesheetPath":     {1, []string{broker.StylesheetPath}},
-	"internal/broker/broker.go: b.callbackPath()":   {1, []string{"/callback/{idp}"}},
-	"internal/server/server.go: cfg.PublicURL.Path": {1, []string{"{path}"}},
-	`internal/server/server.go: "GET "+jwksPath`:    {2, []string{"GET " + jwksPath}}, // the public and the internal listener
+	"internal/broker/broker.go: StylesheetPath":   {1, []string{broker.StylesheetPath}},
+	"internal/broker/broker.go: b.callbackPath()": {1, []string{"/callback/{idp}"}},
+	"internal/server/server.go: m.resource.Path":  {1, []string{"{path}"}},
+	`internal/server/server.go: "GET "+jwksPath`:  {2, []string{"GET " + jwksPath}}, // the public and the internal listener
 	// The loop over resource.Metadata.Paths(): path-inserted, then the root.
 	"internal/server/server.go: p": {1, resource.Metadata{Resource: &url.URL{Path: "{path}"}}.Paths()},
 }

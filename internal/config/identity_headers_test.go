@@ -10,14 +10,14 @@ func TestPlainIdentityHeadersAreOffUntilSetTrue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.IdentityHeaders {
+	if c.Resources[0].Upstream.IdentityHeaders {
 		t.Fatal("plain identity headers are on by default")
 	}
 	c, err = load(t, nil, "BYWARD_IDENTITY_HEADERS=true")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.IdentityHeaders {
+	if !c.Resources[0].Upstream.IdentityHeaders {
 		t.Fatal("BYWARD_IDENTITY_HEADERS=true: want on")
 	}
 	// A bare flag turns it on, as for every other boolean setting.
@@ -25,7 +25,7 @@ func TestPlainIdentityHeadersAreOffUntilSetTrue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.IdentityHeaders {
+	if !c.Resources[0].Upstream.IdentityHeaders {
 		t.Fatal("--identity-headers: want on")
 	}
 }

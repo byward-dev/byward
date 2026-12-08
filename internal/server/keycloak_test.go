@@ -83,7 +83,7 @@ func TestIntegrationKeycloakSignsAUserInAndRefreshes(t *testing.T) {
 			t.Fatalf("token response %v, want an access and a refresh token", tok)
 		}
 		// The upstream's assertion is byward's, for Keycloak's subject, with the realm role.
-		c := verified(t, jwks(t, s.Public.Handler, ln.Addr().String()), mcpAssertion(t, public, "", up, tok["access_token"].(string)), cfg.UpstreamURL.String())
+		c := verified(t, jwks(t, s.Public.Handler, ln.Addr().String()), mcpAssertion(t, public, "", up, tok["access_token"].(string)), cfg.Resources[0].Upstream.URL.String())
 		if c["iss"] != public || c["sub"] == "" || c["sub"] == "alice" || c["client_id"] != "test-app" || !reflect.DeepEqual(c["roles"], []any{"mcp-user"}) {
 			t.Fatalf("assertion claims %v", c)
 		}

@@ -119,19 +119,19 @@ func suchAs(name, clashing string) string {
 // upstream credential, the On-Behalf-Of token and the plain identity headers each have their own
 // (ADR-0016 §4, §5, §7; ADR-0017 §3). Names are compared by CanonicalHeader, so X_Api_Key and
 // X-Api-Key are one header.
-func (c *Config) headerClashes() []error {
+func (c *Config) headerClashes(r *Resource, v *Values) []error {
 	var errs []error
-	assertionHeaderName, credentialHeaderName := c.Values.NameAsGiven("assertion-header"), c.Values.NameAsGiven("upstream-credential-header")
-	if c.UpstreamCredentialHeader != "" && sameHeader(c.UpstreamCredentialHeader, c.AssertionHeader) {
+	assertionHeaderName, credentialHeaderName := v.NameAsGiven("assertion-header"), v.NameAsGiven("upstream-credential-header")
+	if r.Upstream.CredentialHeader != "" && sameHeader(r.Upstream.CredentialHeader, r.Upstream.AssertionHeader) {
 		// The header is not shown: an accepted name can be any token.
 		errs = append(errs, errorf("%s and %s name the same header, but the credential and the identity assertion never share a header (ADR-0016 §7): set %s to a header of your own%s, and verify the assertion there",
-			credentialHeaderName, assertionHeaderName, assertionHeaderName, suchAs("assertion-header", c.AssertionHeader)))
+			credentialHeaderName, assertionHeaderName, assertionHeaderName, suchAs("assertion-header", r.Upstream.AssertionHeader)))
 	}
-	for _, u := range []struct{ name, header string }{{"assertion-header", c.AssertionHeader},
-		{"upstream-credential-header", c.UpstreamCredentialHeader}, {"obo-header", c.OBOHeader}} {
+	for _, u := range []struct{ name, header string }{{"assertion-header", r.Upstream.AssertionHeader},
+		{"upstream-credential-header", r.Upstream.CredentialHeader}, {"obo-header", r.Upstream.OBOHeader}} {
 		for _, plain := range IdentityHeaderNames {
 			if sameHeader(u.header, plain) { // shown by the fixed name it matches, never as given
-				errs = append(errs, refusedMeaning(c.Values.valueOf(u.name), whole, plain, headerNameWant(u.name),
+				errs = append(errs, refusedMeaning(v.valueOf(u.name), whole, plain, headerNameWant(u.name),
 					"it is one of the plain identity headers the proxy sets (docs/how-to/plain-identity-headers.md); use another header"))
 			}
 		}

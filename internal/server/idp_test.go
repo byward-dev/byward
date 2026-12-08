@@ -25,7 +25,7 @@ import (
 func oidcConfig(idpName string, change func(*config.Config)) *config.Config {
 	pub, _ := url.Parse("https://mcp.example.com/mcp")
 	c := &config.Config{PublicURL: pub, IdP: idpName, OIDCIssuer: "https://sso.example.com/realms/acme", OIDCClientID: "byward",
-		OIDCClientSecret: "s3cret", OIDCSubjectClaim: "sub"}
+		OIDCClientSecret: "s3cret", OIDCSubjectClaim: "sub", Resources: []config.Resource{{}}}
 	if change != nil {
 		change(c)
 	}
@@ -146,7 +146,7 @@ func TestAClientKeySignsInWithItsKeyIDAndAnUnusableOneNamesTheSetting(t *testing
 		t.Run(name, func(t *testing.T) {
 			c := oidcConfig("keycloak", func(c *config.Config) {
 				if tc.exchange {
-					c.OBOAudience, c.OBOClientID, c.OBOClientKey = "downstream-api", "exchange-client", tc.key
+					c.Resources[0].Upstream.OBOAudience, c.OBOClientID, c.OBOClientKey = "downstream-api", "exchange-client", tc.key
 					return
 				}
 				c.OIDCClientSecret, c.OIDCClientKey = "", tc.key
@@ -320,7 +320,7 @@ func TestAClientKeyAlgorithmTheKeyCannotUseRefusesToStart(t *testing.T) {
 			c := oidcConfig("keycloak", func(c *config.Config) {
 				if tc.exchange {
 					want = "BYWARD_OBO_CLIENT_KEY_ALG: "
-					c.OBOAudience, c.OBOClientID, c.OBOClientKey, c.OBOClientKeyAlg = "downstream-api", "exchange-client", tc.key, tc.alg
+					c.Resources[0].Upstream.OBOAudience, c.OBOClientID, c.OBOClientKey, c.OBOClientKeyAlg = "downstream-api", "exchange-client", tc.key, tc.alg
 					return
 				}
 				c.OIDCClientSecret, c.OIDCClientKey, c.OIDCClientKeyAlg = "", tc.key, tc.alg

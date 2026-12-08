@@ -105,6 +105,34 @@ func (b *testBrowser) allow(page *http.Response, body string) *http.Response {
 	return res
 }
 
+// signIn sends the authorization request authorizeQuery(extra), answers the consent page with
+// Allow and signs in at the fake IdP, and returns the callback's answer: a 302 to the client with
+// the code. It fails the test on any other answer along the way.
+func (b *testBrowser) signIn(fake *fakeidp.IdP, extra url.Values) *http.Response {
+	b.t.Helper()
+	page := b.send(http.MethodGet, "/authorize?"+authorizeQuery(extra).Encode(), nil, nil)
+	body := readAll(b.t, page)
+	if page.StatusCode != http.StatusOK {
+		b.t.Fatalf("authorize %v: %d, want the consent page: %.300s", extra, page.StatusCode, body)
+	}
+	back := b.viaIdP(fake, b.allow(page, body))
+	if loc, err := url.Parse(back.Header.Get("Location")); back.StatusCode != http.StatusFound || err != nil || loc.Query().Get("code") == "" {
+		b.t.Fatalf("callback: %d to %q, want the code", back.StatusCode, back.Header.Get("Location"))
+	}
+	return back
+}
+
+// hintCookies are the remembered-consent hint cookies res sets.
+func hintCookies(res *http.Response) []*http.Cookie {
+	var hint []*http.Cookie
+	for _, c := range res.Cookies() {
+		if strings.Contains(c.Name, "byw_hint_") && c.MaxAge > 0 {
+			hint = append(hint, c)
+		}
+	}
+	return hint
+}
+
 // An Allow sent before the consent delay gets the consent page again with clientsim.ConsentTooSoon,
 // and clientsim.AnswerAllow, on that real page, waits out the delay and sends Allow again, which the
 // broker then accepts: if the broker's words change, this fails, not a retry nobody sees (#598).

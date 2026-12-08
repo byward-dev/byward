@@ -92,8 +92,8 @@ func TestAScopeTokenIsThePrintableASCIIButSpaceQuoteAndBackslash(t *testing.T) {
 			switch {
 			case taken && err != nil:
 				t.Errorf("BYWARD_SCOPE=%q: %v, want it taken", scope, err)
-			case taken && c.Scope != scope:
-				t.Errorf("BYWARD_SCOPE=%q: got %q, want %q", scope, c.Scope, scope)
+			case taken && c.Resources[0].Scope != scope:
+				t.Errorf("BYWARD_SCOPE=%q: got %q, want %q", scope, c.Resources[0].Scope, scope)
 			case !taken && (!isConfigError(err) || !strings.Contains(err.Error(), want)):
 				t.Errorf("BYWARD_SCOPE=%q: %v, want %q", scope, err, want)
 			}

@@ -147,17 +147,16 @@ func TestDoctorAndCheckNameARedundantStripEntry(t *testing.T) {
 // identity header, the assertion's, the On-Behalf-Of token's and the credential's; one only the
 // list strips is not.
 func TestEveryHeaderTheRelayStripsAnywayIsNamedAsRedundant(t *testing.T) {
-	cfg := &config.Config{AssertionHeader: "X-Assert", OBOHeader: "X-Byward-Downstream-Token", UpstreamCredential: "k-123",
-		UpstreamCredentialHeader: "X-Api-Key", UpstreamStripHeaders: []string{"Dpop", "Keep-Alive", "X-Byward-Subject", "X-Assert",
-			"X-Byward-Downstream-Token", "X-Api-Key", "X-Argocd-Base-Url"}}
+	cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{AssertionHeader: "X-Assert", OBOHeader: "X-Byward-Downstream-Token", Credential: "k-123", CredentialHeader: "X-Api-Key", StripHeaders: []string{"Dpop", "Keep-Alive", "X-Byward-Subject", "X-Assert",
+		"X-Byward-Downstream-Token", "X-Api-Key", "X-Argocd-Base-Url"}}}}}
 	var named []string
-	for _, w := range redundantStrips(cfg) {
+	for _, w := range redundantStrips(cfg, &cfg.Resources[0]) {
 		named = append(named, strings.Fields(w.Message)[0])
 		if w.Setting != "BYWARD_UPSTREAM_STRIP_HEADERS" || w.Fix != "remove "+strings.Fields(w.Message)[0]+" from the list" {
 			t.Fatalf("%+v, want the setting and the fix naming the entry", w)
 		}
 	}
-	if want := cfg.UpstreamStripHeaders[:6]; !slices.Equal(named, want) {
+	if want := cfg.Resources[0].Upstream.StripHeaders[:6]; !slices.Equal(named, want) {
 		t.Fatalf("named %q, want %q", named, want)
 	}
 }

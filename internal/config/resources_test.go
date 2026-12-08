@@ -69,15 +69,15 @@ func TestAResourcesFileMakesOneResourcePerEntryEachWithItsOwnSettings(t *testing
 		t.Fatalf("resources = %d, file %q", len(c.Resources), c.ResourcesFile)
 	}
 	g, tools := c.Resources[0], c.Resources[1]
-	if g.Name != "graph" || g.Path != "/graph/mcp" || g.UpstreamURL.String() != "http://graph:9000/mcp" || g.UpstreamCommand != nil ||
-		g.UpstreamCredential != "Bearer k3y" || g.UpstreamCredentialHeader != "X-Api-Key" || !slices.Equal(g.UpstreamStripHeaders, []string{"X-Tenant", "X-Base-Url"}) ||
-		g.Scope != "graph" || g.ResourceName != "Graph" || g.AssertionHeader != "X-Byward-Identity" ||
-		!slices.Equal(g.AssertionClaims, []string{"roles", "groups"}) || !g.IdentityHeaders || len(g.OBOScopes) != 2 || g.UpstreamHeaderTimeout != 5*time.Minute {
+	if g.Name != "graph" || g.Path != "/graph/mcp" || g.Upstream.URL.String() != "http://graph:9000/mcp" || g.Upstream.Command != nil ||
+		g.Upstream.Credential != "Bearer k3y" || g.Upstream.CredentialHeader != "X-Api-Key" || !slices.Equal(g.Upstream.StripHeaders, []string{"X-Tenant", "X-Base-Url"}) ||
+		g.Scope != "graph" || g.ResourceName != "Graph" || g.Upstream.AssertionHeader != "X-Byward-Identity" ||
+		!slices.Equal(g.Upstream.AssertionClaims, []string{"roles", "groups"}) || !g.Upstream.IdentityHeaders || len(g.Upstream.OBOScopes) != 2 || g.Upstream.HeaderTimeout != 5*time.Minute {
 		t.Errorf("graph = %+v", g)
 	}
-	if tools.Name != "tools" || tools.Path != "/tools" || tools.UpstreamURL != nil || !slices.Equal(tools.UpstreamCommand, []string{"/usr/bin/tool", "--token", "abc"}) ||
-		tools.UpstreamEnv["API_KEY"] != "x" || tools.StdioRequestTimeout != 2*time.Minute || tools.StdioIsolation != "on" || len(tools.StdioIsolationPaths) != 2 ||
-		tools.Scope != "mcp" || tools.AssertionHeader != "Authorization" || len(tools.OBOScopes) != 0 || tools.UpstreamCredential != "" {
+	if tools.Name != "tools" || tools.Path != "/tools" || tools.Upstream.URL != nil || !slices.Equal(tools.Upstream.Command, []string{"/usr/bin/tool", "--token", "abc"}) ||
+		tools.Upstream.Env["API_KEY"] != "x" || tools.Upstream.StdioRequestTimeout != 2*time.Minute || tools.Upstream.StdioIsolation != "on" || len(tools.Upstream.StdioIsolationPaths) != 2 ||
+		tools.Scope != "mcp" || tools.Upstream.AssertionHeader != "Authorization" || len(tools.Upstream.OBOScopes) != 0 || tools.Upstream.Credential != "" {
 		t.Errorf("tools = %+v (a key a resource leaves out takes the registry's default, never another resource's value)", tools)
 	}
 	want := []SecretFile{{From: "BYWARD_ENTRA_CLIENT_SECRET_FILE", Path: "/run/secrets/entra"},
@@ -86,13 +86,8 @@ func TestAResourcesFileMakesOneResourcePerEntryEachWithItsOwnSettings(t *testing
 	if got := c.SecretFiles(); !slices.Equal(got, want) {
 		t.Errorf("SecretFiles() = %v, want %v: a relative secret file is read from the resources file's directory", got, want)
 	}
-	for _, v := range c.Views() { // each resource's upstream is kept out of every secret file, the proxy's own too
-		if got := v.SecretFiles(); !slices.Equal(got, want) {
-			t.Errorf("a view's SecretFiles() = %v, want %v", got, want)
-		}
-	}
 	var shown []string
-	for _, v := range g.Settings {
+	for _, v := range g.settings {
 		shown = append(shown, v.nameAsGiven()+"="+v.Display()+" ("+string(v.Source)+")")
 	}
 	for _, line := range []string{
@@ -104,7 +99,7 @@ func TestAResourcesFileMakesOneResourcePerEntryEachWithItsOwnSettings(t *testing
 			t.Errorf("graph's settings lack %q: %q", line, shown)
 		}
 	}
-	for _, v := range g.Settings {
+	for _, v := range g.settings {
 		if !v.Setting.PerResource {
 			t.Errorf("graph's settings hold %s, the proxy's own", v.Setting.Name)
 		}
@@ -121,8 +116,8 @@ func TestTheFlatSettingsMakeOneUnnamedResourceAtThePublicURLsPath(t *testing.T) 
 		t.Fatalf("resources = %+v", c.Resources)
 	}
 	r := c.Resources[0]
-	if r.Name != "" || r.Path != "/mcp" || r.UpstreamURL != c.UpstreamURL || r.Scope != "files" || r.UpstreamCredential != "k3y" ||
-		r.AssertionHeader != "X-Id" || r.Settings != nil || r.SecretFiles != nil {
+	if r.Name != "" || r.Path != "/mcp" || r.Upstream.URL.String() != "http://upstream:9000/mcp" || r.Scope != "files" || r.Upstream.Credential != "k3y" ||
+		r.Upstream.AssertionHeader != "X-Id" || r.settings != nil || r.secretFiles != nil {
 		t.Errorf("the flat settings' resource = %+v", r)
 	}
 	if got := c.SecretFiles(); len(got) != 2 {
@@ -184,6 +179,8 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"got an unknown key (19 characters, not shown) (secrets come from a file: did you mean upstream-credential-file?)"},
 		{"a proxy's own setting", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "listen": "127.0.0.1:1"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (6 characters, not shown)"},
+		{"a gate rule, not served per resource yet", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-roles": ["x"]}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: gate-roles: gate rules per resource are not served yet (ADR-0035, #862): use the proxy's own BYWARD_GATE_ROLES"},
 		{"an empty string", file(`{"name": "a", "path": "/a", "upstream-url": ""}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: upstream-url: want a string; got a value (2 characters, not shown): it is an empty string"},
 		{"null", file(`{"name": "a", "path": "/a", "upstream-url": null}`), nil, "resource a: upstream-url: want a string; got a value (4 characters, not shown): it is null"},
@@ -345,7 +342,7 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := c.Resources[0]
-		r.Settings, r.SecretFiles, r.values = nil, nil, nil
+		r.settings, r.secretFiles, r.values = nil, nil, nil
 		return r
 	}
 	for key := range resourceSettings() {
@@ -410,11 +407,10 @@ func TestAOneEntryResourcesFileHasNoDefaultResource(t *testing.T) {
 	}
 }
 
-// While Config keeps its own per-resource fields (until #860), the flat settings' Resource is a copy
-// of them: every Resource field but its name, path and settings has a Config field of the same name,
-// type and value, for an HTTP and a stdio upstream with every field away from its default where one
-// can be.
-func TestTheFlatResourceIsConfigsOwnFields(t *testing.T) {
+// The flat settings fill their one Resource, and only it: Config has no field of a Resource field's
+// name (ADR-0035 §11), and each Resource field is set away from its zero value by the flat settings of
+// an HTTP or a stdio upstream, or of an oidc exchange.
+func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	files := maps.Clone(oidcSecrets)
 	files["/run/secrets/up"], files["/run/secrets/env"] = "k3y", "A=b"
 	read := filesOver(files)
@@ -427,7 +423,7 @@ func TestTheFlatResourceIsConfigsOwnFields(t *testing.T) {
 	stdio = append(stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/x","-v"]`, "BYWARD_UPSTREAM_ENV_FILE=/run/secrets/env", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT=2m",
 		"BYWARD_STDIO_REQUEST_TIMEOUT=9s", "BYWARD_STDIO_ISOLATION=on", "BYWARD_STDIO_ISOLATION_PATHS=/opt/x")
 	exchange := append(slices.Clone(oidcBase), append(slices.Clone(oidcExchange), "BYWARD_GATE_ROLES=r", "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope")...)
-	own := map[string]bool{"Name": true, "Path": true, "Settings": true, "SecretFiles": true, "values": true}
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {
@@ -435,26 +431,27 @@ func TestTheFlatResourceIsConfigsOwnFields(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, cv := reflect.ValueOf(*c.DefaultResource), reflect.ValueOf(*c)
-			for i := range r.NumField() {
-				f := r.Type().Field(i)
-				if own[f.Name] {
-					continue
+			cv := reflect.ValueOf(*c)
+			// A resource's fields, and its upstream's (Resource.Upstream groups them).
+			for _, r := range []reflect.Value{reflect.ValueOf(*c.DefaultResource), reflect.ValueOf(c.DefaultResource.Upstream)} {
+				for i := range r.NumField() {
+					f := r.Type().Field(i)
+					if own[f.Name] {
+						continue
+					}
+					if cv.FieldByName(f.Name).IsValid() {
+						t.Errorf("Config has a field %s, a resource's: it belongs on Resource only", f.Name)
+					}
+					set[f.Name] = set[f.Name] || !r.Field(i).IsZero()
 				}
-				cf := cv.FieldByName(f.Name)
-				switch {
-				case !cf.IsValid() || cf.Type() != f.Type:
-					t.Errorf("Resource.%s has no Config field of its name and type", f.Name)
-				case !reflect.DeepEqual(r.Field(i).Interface(), cf.Interface()):
-					t.Errorf("Resource.%s = %v, Config's %v", f.Name, r.Field(i), cf)
-				}
-				set[f.Name] = set[f.Name] || !r.Field(i).IsZero()
 			}
 		})
 	}
-	for _, f := range reflect.VisibleFields(reflect.TypeFor[Resource]()) {
-		if !own[f.Name] && !set[f.Name] {
-			t.Errorf("no case here sets Resource.%s, so it is not compared away from its zero value: add one", f.Name)
+	for _, typ := range []reflect.Type{reflect.TypeFor[Resource](), reflect.TypeFor[Upstream]()} {
+		for _, f := range reflect.VisibleFields(typ) {
+			if !own[f.Name] && !set[f.Name] {
+				t.Errorf("no case here sets %s.%s, so it is not compared away from its zero value: add one", typ.Name(), f.Name)
+			}
 		}
 	}
 }
@@ -648,12 +645,9 @@ func TestAResourcesFileIsRefusedForWhatComesWithIt(t *testing.T) {
 	}
 }
 
-// Each of Views is Config as its resource's upstream sees it: every Resource field but its name,
-// path and settings equals Config's field of the same name in that resource's view (Config.view).
-// The resources are an HTTP and a stdio one under Entra, and one exchanging tokens by audience under
-// an oidc IdP; every field differs from Config's own in at least one of them, so a field the view
-// does not copy fails.
-func TestEachViewHoldsItsResourcesFields(t *testing.T) {
+// Each resource's settings are named as its keys in the file, through the Values it was read from
+// (Config.ValuesOf), under Entra and under an oidc IdP exchanging tokens by audience.
+func TestEachResourcesSettingsAreNamedAsItsKeys(t *testing.T) {
 	entra, err := loadResources(t, twoResources, twoResourcesFiles)
 	if err != nil {
 		t.Fatal(err)
@@ -664,36 +658,15 @@ func TestEachViewHoldsItsResourcesFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := map[string]bool{"Name": true, "Path": true, "Settings": true, "SecretFiles": true, "values": true}
-	moved := map[string]bool{}
 	for _, c := range []*Config{entra, oidc} {
-		views := c.Views()
-		if len(views) != len(c.Resources) {
-			t.Fatalf("%d views of %d resources", len(views), len(c.Resources))
-		}
-		for i, r := range c.Resources {
-			rv, vv, cv := reflect.ValueOf(r), reflect.ValueOf(*views[i]), reflect.ValueOf(*c)
-			for j := range rv.NumField() {
-				f := rv.Type().Field(j)
-				if own[f.Name] {
-					continue
-				}
-				if !reflect.DeepEqual(rv.Field(j).Interface(), vv.FieldByName(f.Name).Interface()) {
-					t.Errorf("resource %s: its view's %s is not the resource's", r.Name, f.Name)
-				}
-				moved[f.Name] = moved[f.Name] || !reflect.DeepEqual(rv.Field(j).Interface(), cv.FieldByName(f.Name).Interface())
-			}
-			if got := views[i].Values.Named("upstream-url"); got != "BYWARD_RESOURCES_FILE: resource "+r.Name+": upstream-url" {
-				t.Errorf("resource %s: its view names upstream-url %q", r.Name, got)
+		for i := range c.Resources {
+			r := &c.Resources[i]
+			if got := c.ValuesOf(r).Named("upstream-url"); got != "BYWARD_RESOURCES_FILE: resource "+r.Name+": upstream-url" {
+				t.Errorf("resource %s names upstream-url %q", r.Name, got)
 			}
 		}
 	}
-	for _, f := range reflect.VisibleFields(reflect.TypeFor[Resource]()) {
-		if !own[f.Name] && !moved[f.Name] {
-			t.Errorf("no resource here sets %s away from Config's own, so its view is not tested for it: add one", f.Name)
-		}
-	}
-	if !oidc.Views()[0].DownstreamTokens() {
-		t.Error("the view of a resource with obo-audience exchanges no token")
+	if !oidc.Resources[0].Upstream.DownstreamTokens() {
+		t.Error("a resource with obo-audience exchanges no token")
 	}
 }

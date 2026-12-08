@@ -97,7 +97,7 @@ func TestPlainIdentityHeadersCarryTheAssertionsClaimsAndNeverAClientsCopies(t *t
 				}
 			}
 			raw, _ := strings.CutPrefix(got.Header.Get("Authorization"), "Bearer ")
-			c := verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.UpstreamURL.String())
+			c := verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.Resources[0].Upstream.URL.String())
 			for claim, header := range headerOfClaim {
 				if d, want := decoded(t, got.Header, header), asStrings(c[claim]); !reflect.DeepEqual(d, want) || len(want) == 0 {
 					t.Errorf("%s = %q, the assertion's %s = %q", header, d, claim, want)

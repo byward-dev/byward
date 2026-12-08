@@ -55,7 +55,7 @@ func ExportJWKS(cfg *config.Config) ([]byte, error) {
 // nothing and returns nil keys and no error. loadAuthParts (the proxy, check and doctor) and `byward jwks` both decide here
 // (#429).
 func assertionKeys(cfg *config.Config) (*assertion.Keys, error) {
-	if !slices.ContainsFunc(cfg.Views(), func(v *config.Config) bool { return v.UpstreamCommand == nil }) {
+	if !slices.ContainsFunc(cfg.Resources, func(r config.Resource) bool { return r.Upstream.Command == nil }) {
 		return nil, nil
 	}
 	keys, err := assertion.LoadKeys(cfg.AssertionKeysDir, secretCheck(cfg))
@@ -67,16 +67,16 @@ func assertionKeys(cfg *config.Config) (*assertion.Keys, error) {
 }
 
 // assertedClaims maps BYWARD_ASSERTION_CLAIMS to the claims the broker seals into access tokens.
-func assertedClaims(cfg *config.Config) broker.Asserted {
+func assertedClaims(r *config.Resource) broker.Asserted {
 	var a broker.Asserted
-	for _, c := range cfg.AssertionClaims {
+	for _, c := range r.Upstream.AssertionClaims {
 		switch c {
 		case "roles":
 			a.Roles = true
 		case "groups":
 			a.Groups = true
 		case "email":
-			a.Email, a.UnverifiedEmail = true, cfg.AssertionUnverifiedEmail
+			a.Email, a.UnverifiedEmail = true, r.Upstream.AssertionUnverifiedEmail
 		case "name":
 			a.Name = true
 		default: // config.AssertionClaimNames and this switch must list the same names
@@ -88,12 +88,12 @@ func assertedClaims(cfg *config.Config) broker.Asserted {
 
 // emailWarnings say, at every start, which emails the identity assertion leaves out or carries
 // unverified (ADR-0016, 2026-11-07 amendment).
-func emailWarnings(cfg *config.Config, entra bool) []Warning {
-	setting := cfg.Values.Named("assertion-unverified-email")
-	switch email := slices.Contains(cfg.AssertionClaims, "email"); {
-	case !email && cfg.AssertionUnverifiedEmail:
-		return []Warning{{Message: setting + " has no effect", Setting: cfg.Values.Named("assertion-claims"), Fix: "add email to it, or remove " + setting}}
-	case email && cfg.AssertionUnverifiedEmail:
+func emailWarnings(cfg *config.Config, r *config.Resource, entra bool) []Warning {
+	setting := cfg.ValuesOf(r).Named("assertion-unverified-email")
+	switch email := slices.Contains(r.Upstream.AssertionClaims, "email"); {
+	case !email && r.Upstream.AssertionUnverifiedEmail:
+		return []Warning{{Message: setting + " has no effect", Setting: cfg.ValuesOf(r).Named("assertion-claims"), Fix: "add email to it, or remove " + setting}}
+	case email && r.Upstream.AssertionUnverifiedEmail:
 		return []Warning{{Message: "the identity assertion carries emails the IdP has not verified, marked email_verified false", Setting: setting,
 			Fix: "the upstream must never authorize on email; use sub"}}
 	case email && entra:
@@ -106,19 +106,18 @@ func emailWarnings(cfg *config.Config, entra bool) []Warning {
 	return nil
 }
 
-// wireAssertion is the identity assertion for an HTTP upstream (ADR-0016): its minter and the
-// JWKS of its keys; nothing for a stdio upstream.
-func wireAssertion(w *wiring, a *auth) error {
+// wireAssertion is the identity assertion for r's HTTP upstream (ADR-0016): a minter with the shared
+// keys and the upstream as aud; nothing for a stdio upstream.
+func wireAssertion(w *wiring, r *config.Resource, u *unit) error {
 	k := w.parts.assertionKeys
-	if k == nil {
+	if k == nil || r.Upstream.Command != nil {
 		return nil
 	}
 	var err error
-	if a.minter, err = assertion.NewMinter(k, w.cfg.Issuer(), w.cfg.UpstreamURL.String(), time.Now); err != nil {
+	if u.minter, err = assertion.NewMinter(k, w.cfg.Issuer(), r.Upstream.URL.String(), time.Now); err != nil {
 		return err
 	}
-	a.jwks = k.JWKSHandler()
 	w.log.Info("identity assertion", "reason", "signing with key "+k.SigningKeyID()+", keys "+strings.Join(k.KeyIDs(), " "),
-		"setting", "BYWARD_ASSERTION_HEADER", "value", w.cfg.AssertionHeader)
+		"setting", w.cfg.ValuesOf(r).Named("assertion-header"), "value", r.Upstream.AssertionHeader)
 	return nil
 }

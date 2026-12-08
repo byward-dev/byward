@@ -10,20 +10,20 @@ var AssertionClaimNames = []string{"roles", "groups", "email", "name"}
 
 // assertion reads the identity assertion settings: a header that is a valid token and not one the
 // proxy relies on, and claims from AssertionClaimNames (or none).
-func (c *Config) assertion(v *Values) []error {
+func (c *Config) assertion(r *Resource, v *Values) []error {
 	var errs []error
 	var err error
-	if c.AssertionHeader, err = parseHeaderName(v.value("assertion-header")); err != nil {
+	if r.Upstream.AssertionHeader, err = parseHeaderName(v.value("assertion-header")); err != nil {
 		errs = append(errs, err)
 	}
-	if c.IdentityHeaders, err = v.boolean("identity-headers"); err != nil {
+	if r.Upstream.IdentityHeaders, err = v.boolean("identity-headers"); err != nil {
 		errs = append(errs, err)
 	}
-	if c.AssertionUnverifiedEmail, err = v.boolean("assertion-unverified-email"); err != nil {
+	if r.Upstream.AssertionUnverifiedEmail, err = v.boolean("assertion-unverified-email"); err != nil {
 		errs = append(errs, err)
 	}
 	claims, claimErrs := parseAssertionClaims(v.value("assertion-claims"))
-	c.AssertionClaims = claims
+	r.Upstream.AssertionClaims = claims
 	return append(errs, claimErrs...)
 }
 

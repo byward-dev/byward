@@ -31,13 +31,13 @@ func scopeSlash(s string) int {
 // and a header of its own for an HTTP upstream, with the token's form in it. A stdio upstream asks a
 // socket for its token instead, so a header or form set for it would have no effect: their StdioHints
 // refuse them.
-func (c *Config) onBehalfOf(v *Values) []error {
+func (c *Config) onBehalfOf(r *Resource, v *Values) []error {
 	oboHeaderName := v.NameAsGiven("obo-header")
 	var errs []error
 	switch c.IdP {
 	case "", "entra": // a refused IdP has its own error, and its scopes are read as Entra's
 		var scopeErrs []error
-		c.OBOScopes, scopeErrs = parseOBOScopes(v.value("obo-scopes"))
+		r.Upstream.OBOScopes, scopeErrs = parseOBOScopes(v.value("obo-scopes"))
 		errs = append(errs, scopeErrs...)
 		if c.IdP == "entra" && v.given("obo-audience") {
 			errs = append(errs, errorf("%s is set, but Entra addresses the downstream API by its scope URIs in %s, not an audience: leave %s unset (ADR-0033 §4)",
@@ -50,25 +50,25 @@ func (c *Config) onBehalfOf(v *Values) []error {
 			}
 		}
 	default:
-		errs = append(errs, c.tokenExchange(v)...)
+		errs = append(errs, c.tokenExchange(r, v)...)
 	}
 	form, err := parseWord(v.value("obo-header-value"), "bearer", "bare")
 	if err != nil {
 		errs = append(errs, err)
 	}
-	c.OBOHeaderValue = form
+	r.Upstream.OBOHeaderValue = form
 	h, err := parseHeaderName(v.value("obo-header"))
 	if err != nil {
 		return append(errs, err)
 	}
-	c.OBOHeader = h
+	r.Upstream.OBOHeader = h
 	// Authorization is allowed once the assertion and the upstream credential use other headers:
 	// the client's own Authorization is always removed before byward sets its headers (#195).
 	switch {
-	case sameHeader(h, c.AssertionHeader):
+	case sameHeader(h, r.Upstream.AssertionHeader):
 		errs = append(errs, errorf("%s names the header that already carries the identity assertion (%s); move the assertion to a header of its own%s, or use another header here%s",
 			oboHeaderName, v.NameAsGiven("assertion-header"), suchAs("assertion-header", h), suchAs("obo-header", h)))
-	case sameHeader(h, c.UpstreamCredentialHeader):
+	case sameHeader(h, r.Upstream.CredentialHeader):
 		errs = append(errs, errorf("%s names the header that already carries the operator's upstream credential (%s); use a header of its own%s", oboHeaderName, v.NameAsGiven("upstream-credential-header"), suchAs("obo-header", h)))
 	}
 	return errs
@@ -77,11 +77,11 @@ func (c *Config) onBehalfOf(v *Values) []error {
 // tokenExchange reads an oidc IdP's token exchange settings (ADR-0033 §4): the audience that turns it
 // on, the scopes, plain names, and the exchange client, when it is not the sign-in client. Each IdP
 // that cannot exchange as configured is refused with the fix.
-func (c *Config) tokenExchange(v *Values) []error {
+func (c *Config) tokenExchange(r *Resource, v *Values) []error {
 	audienceName, scopesName, idpName := v.NameAsGiven("obo-audience"), v.NameAsGiven("obo-scopes"), v.NameAsGiven("idp")
 	clientIDName, secretName, keyName := v.NameAsGiven("obo-client-id"), v.NameAsGiven("obo-client-secret"), v.NameAsGiven("obo-client-key")
 	var errs []error
-	c.OBOScopes, errs = parseExchangeScopes(v.value("obo-scopes"))
+	r.Upstream.OBOScopes, errs = parseExchangeScopes(v.value("obo-scopes"))
 	c.OBOClientID, c.OBOClientSecret = parseText(v.value("obo-client-id")), parseText(v.value("obo-client-secret"))
 	c.OBOClientKey, c.OBOClientKeyID = parseText(v.value("obo-client-key")), parseText(v.value("obo-client-key-id"))
 	for _, name := range []string{"obo-client-secret", "obo-client-key"} {
@@ -112,18 +112,18 @@ func (c *Config) tokenExchange(v *Values) []error {
 	} else if c.OBOClientKeyAlg, err = parseKeyAlg(v.value("obo-client-key-alg")); err != nil {
 		errs = append(errs, err)
 	}
-	if c.OBOAudience, err = parseAudience(v.value("obo-audience"), "one audience, such as a Keycloak client ID"); err != nil {
+	if r.Upstream.OBOAudience, err = parseAudience(v.value("obo-audience"), "one audience, such as a Keycloak client ID"); err != nil {
 		return append(errs, err)
 	}
-	if c.OBOAudience == "" && (hasClientID || hasSecret || hasKey) && v.resource == "" { // with a resources file, any resource's audience will do (modeAcrossResources)
+	if r.Upstream.OBOAudience == "" && (hasClientID || hasSecret || hasKey) && v.resource == "" { // with a resources file, any resource's audience will do (modeAcrossResources)
 		errs = append(errs, errorf("%s and %s are for the token exchange, which %s turns on: set %s too, or leave them unset (ADR-0033 §4)",
 			clientIDName, credentialName, audienceName, audienceName))
 	}
 	switch {
-	case c.OBOAudience == "" && len(c.OBOScopes) > 0:
+	case r.Upstream.OBOAudience == "" && len(r.Upstream.OBOScopes) > 0:
 		errs = append(errs, errorf("%s is set without %s: with %s=%s, the downstream API's scopes go with its audience; set %s too, or leave %s unset (ADR-0033 §4)",
 			scopesName, audienceName, idpName, c.IdP, audienceName, scopesName))
-	case c.OBOAudience == "":
+	case r.Upstream.OBOAudience == "":
 	case c.IdP == "google":
 		errs = append(errs, errorf("%s is set, but Google has no user token exchange: leave %s unset (ADR-0033 §1)", audienceName, audienceName))
 	case c.IdP == "okta":
@@ -138,7 +138,7 @@ func (c *Config) tokenExchange(v *Values) []error {
 			errs = append(errs, errorf("%s is set without %s: without it Auth0 gives byward's sign-in an opaque access token, which it cannot exchange; set %s to the identifier of byward's Auth0 API (docs/how-to/auth0.md)",
 				audienceName, v.NameAsGiven("oidc-audience"), v.NameAsGiven("oidc-audience")))
 		}
-	case c.IdP == "keycloak" && len(c.OBOScopes) == 0:
+	case c.IdP == "keycloak" && len(r.Upstream.OBOScopes) == 0:
 		errs = append(errs, errorf("%s is set without %s: Keycloak answers \"Requested audience not available\" unless the client scope that adds the audience is requested; set %s to that client scope (docs/how-to/keycloak.md)",
 			audienceName, scopesName, scopesName))
 	}

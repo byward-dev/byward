@@ -87,10 +87,10 @@ func TestServerUsesTheSQLiteStoreInTheStateDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stop(t, a) })
-	if _, err := a.validator.Validate(context.Background(), sealAccess(t, cfg, "revoked")); err != resource.ErrInvalid {
+	if _, err := flatUnit(t, a).validator.Validate(context.Background(), sealAccess(t, cfg, "revoked")); err != resource.ErrInvalid {
 		t.Fatalf("token of a grant revoked in the store before the start: %v, want refused", err)
 	}
-	if _, err := a.validator.Validate(context.Background(), sealAccess(t, cfg, "live")); err != nil {
+	if _, err := flatUnit(t, a).validator.Validate(context.Background(), sealAccess(t, cfg, "live")); err != nil {
 		t.Fatalf("token of a live grant: %v", err)
 	}
 }

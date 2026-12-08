@@ -81,15 +81,15 @@ func TestOfflineChecksRefuseATempDirTooLongForTheTokenSocketOnlyWithOnBehalfOf(t
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", "/"+strings.Repeat("d", 120)) // after the configs: t.TempDir reads it too
-	err = checkUpstream(obo)
+	err = checkUpstream(obo, &obo.Resources[0])
 	if !errors.Is(err, stdio.ErrTempDirTooLong) || !strings.HasPrefix(err.Error(), "stdio upstream (BYWARD_OBO_SCOPES): ") ||
 		!strings.Contains(err.Error(), "TMPDIR") || strings.Contains(err.Error(), "BYWARD_UPSTREAM_COMMAND") {
 		t.Fatalf("with On-Behalf-Of: %v, want the token socket's path refused under BYWARD_OBO_SCOPES, naming TMPDIR and not the command settings", err)
 	}
-	if err := checkUpstream(exchange); !errors.Is(err, stdio.ErrTempDirTooLong) || !strings.HasPrefix(err.Error(), "stdio upstream (BYWARD_OBO_AUDIENCE): ") {
+	if err := checkUpstream(exchange, &exchange.Resources[0]); !errors.Is(err, stdio.ErrTempDirTooLong) || !strings.HasPrefix(err.Error(), "stdio upstream (BYWARD_OBO_AUDIENCE): ") {
 		t.Fatalf("with a token exchange: %v, want the token socket's path refused under BYWARD_OBO_AUDIENCE", err)
 	}
-	if err := checkUpstream(plain); err != nil {
+	if err := checkUpstream(plain, &plain.Resources[0]); err != nil {
 		t.Fatalf("without On-Behalf-Of: %v, want none", err)
 	}
 }

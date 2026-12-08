@@ -14,7 +14,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -76,10 +75,11 @@ func (AllowAll) Allow(context.Context, idp.Identity) error { return nil }
 
 // Config wires a Broker.
 type Config struct {
-	Issuer    string   // derived once from the public URL (ADR-0013 §2)
-	Origin    string   // the public URL's origin; consent answers must carry exactly this Origin
-	Resource  *url.URL // the public MCP URL
-	Scope     string
+	Issuer string // derived once from the public URL (ADR-0013 §2)
+	Origin string // the public URL's origin; consent answers must carry exactly this Origin
+	// Resources are the protected resources the broker issues tokens for (ADR-0035): at least one,
+	// each URL once.
+	Resources []Resource
 	IdPName   string // "entra": the callback path is /callback/{IdPName}
 	IdPLabel  string // "Microsoft Entra", for pages
 	IdPScopes string // the scopes asked of the IdP, listed on the consent page
@@ -97,10 +97,9 @@ type Config struct {
 	IdP                 IdP
 	Clients             registration.Registry
 	Store               store.Store
-	Sealer              *token.Sealer // proxy tokens: access and code
-	LoginBox            *token.Box    // the login-in-progress cookie
-	ConsentBox          *token.Box    // the consent flow in the consent page's form
-	IdPTokenBox         *token.Box    // IdP tokens at rest
+	LoginBox            *token.Box // the login-in-progress cookie
+	ConsentBox          *token.Box // the consent flow in the consent page's form
+	IdPTokenBox         *token.Box // IdP tokens at rest
 	// ConsentHintBox seals the remembered-consent hint cookie (ADR-0010 §3); nil asks every client
 	// every time.
 	ConsentHintBox *token.Box
@@ -108,13 +107,7 @@ type Config struct {
 	// client's trust level, for metrics (ADR-0010 §12); nil ignores them.
 	ObserveConsent func(trust, outcome string)
 	Gate           Gate
-	// Assert selects the optional identity claims access tokens carry for the upstream's
-	// assertion (ADR-0016 §1).
-	Assert Asserted
-	// Consent page wording (ADR-0010 §4): the upstream's name (default: the public host), what the
-	// scope lets an app do in plain words, and who runs the proxy. All optional.
-	UpstreamName string
-	ScopeText    string
+	// OperatorName is who runs the proxy, for the consent page (ADR-0010 §4); optional.
 	OperatorName string
 	// RefreshGrace is how long the previous refresh token may be presented again after a rotation
 	// (a lost response); 0 disables it. At most MaxRefreshGrace.
@@ -127,10 +120,6 @@ type Config struct {
 	AccessLifetime      time.Duration
 	GrantLifetime       time.Duration
 	RefreshIdleLifetime time.Duration
-	// CapAccessToIdPToken caps every access token at the grant's IdP access token expiry minus
-	// IdPTokenMargin, so the token On-Behalf-Of presents is valid while the access token is
-	// (ADR-0017 amendment 2026-11-07). The server sets it when On-Behalf-Of is on.
-	CapAccessToIdPToken bool
 	// SecureCookies is false only in development mode on loopback http (ADR-0010 §10).
 	SecureCookies bool
 	Log           *slog.Logger
@@ -175,8 +164,8 @@ type Broker struct {
 
 // New checks cfg.
 func New(cfg Config) (*Broker, error) {
-	if cfg.Issuer == "" || cfg.Resource == nil || cfg.Scope == "" || cfg.IdPName == "" || cfg.IdP == nil ||
-		cfg.Clients == nil || cfg.Store == nil || cfg.Sealer == nil || cfg.LoginBox == nil || cfg.IdPTokenBox == nil || cfg.ConsentBox == nil || cfg.Origin == "" || cfg.Log == nil {
+	if cfg.Issuer == "" || !validResources(cfg.Resources) || cfg.IdPName == "" || cfg.IdP == nil ||
+		cfg.Clients == nil || cfg.Store == nil || cfg.LoginBox == nil || cfg.IdPTokenBox == nil || cfg.ConsentBox == nil || cfg.Origin == "" || cfg.Log == nil {
 		return nil, errors.New("broker: incomplete configuration")
 	}
 	if cfg.Gate == nil {

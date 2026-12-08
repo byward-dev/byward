@@ -154,7 +154,7 @@ func TestTheUpstreamGetsAnAssertionItCanVerifyInsteadOfTheClientsToken(t *testin
 	if !ok || strings.HasPrefix(raw, token.AccessPrefix) {
 		t.Fatalf("upstream Authorization %q", got.Header.Get("Authorization"))
 	}
-	c := verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.UpstreamURL.String())
+	c := verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.Resources[0].Upstream.URL.String())
 	if c["sub"] != "tid:oid" || c["client_id"] != "claude-code" || c["iss"] != "https://mcp.example.com" ||
 		!reflect.DeepEqual(c["roles"], []any{"byward.user"}) {
 		t.Fatalf("claims %v", c)
@@ -183,7 +183,7 @@ func TestAClientCannotSupplyTheAssertionHeader(t *testing.T) {
 		t.Fatalf("the client's token reached the upstream: %q", auth)
 	}
 	raw := strings.TrimPrefix(got.Header.Get("X-Byward-Identity"), "Bearer ")
-	verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.UpstreamURL.String())
+	verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.Resources[0].Upstream.URL.String())
 }
 
 // Without an assertion key the proxy does not start (ADR-0016 §10), naming the setting.
@@ -239,7 +239,7 @@ func TestEachAssertionClaimNameSelectsItsOwnClaim(t *testing.T) {
 			env = append(env, "BYWARD_ASSERTION_UNVERIFIED_EMAIL=true")
 		}
 		cfg := loadConfig(t, "https://mcp.example.com/mcp", env...)
-		if got := assertedClaims(cfg); got != tc.want {
+		if got := assertedClaims(&cfg.Resources[0]); got != tc.want {
 			t.Errorf("%s, unverified %v: %+v, want %+v", tc.claims, tc.unverified, got, tc.want)
 		}
 	}
@@ -267,7 +267,8 @@ func TestStartupSaysWhichEmailsTheAssertionLeavesOutOrCarriesUnverified(t *testi
 			want: optInSetting + " has no effect", setting: claimsSetting, fix: "add email to it"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ws := emailWarnings(&config.Config{AssertionClaims: strings.Split(tc.claims, ","), AssertionUnverifiedEmail: tc.unverified}, tc.entra)
+			cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{AssertionClaims: strings.Split(tc.claims, ","), AssertionUnverifiedEmail: tc.unverified}}}}
+			ws := emailWarnings(cfg, &cfg.Resources[0], tc.entra)
 			if tc.want == "" {
 				if len(ws) != 0 {
 					t.Fatalf("warnings %v, want none", ws)
@@ -385,7 +386,7 @@ func TestAVerifierUsingDiscoveryFindsTheAssertionKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := verified(t, jwks(t, a.public, u.Host), raw, a.cfg.UpstreamURL.String())
+	c := verified(t, jwks(t, a.public, u.Host), raw, a.cfg.Resources[0].Upstream.URL.String())
 	if c["iss"] != doc.Issuer {
 		t.Fatalf("iss %v, want the discovered issuer %s", c["iss"], doc.Issuer)
 	}

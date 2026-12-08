@@ -24,8 +24,10 @@ import (
 // authParts is what authenticated mode builds from configuration alone, with no network access and
 // no writes; check --offline stops here (ADR-0020 §7).
 type authParts struct {
-	ring                                  *token.KeyRing
-	sealer                                *token.Sealer
+	ring *token.KeyRing
+	// sealers seal each resource's proxy tokens and codes, bound to its URL (invariant 6), by
+	// that URL.
+	sealers                               map[string]*token.Sealer
 	loginBox, idpBox, consentBox, hintBox *token.Box
 	sessionBox                            *token.Box
 	static                                *registration.StaticRegistry
@@ -102,11 +104,11 @@ func configWarnings(cfg *config.Config, parts *authParts) ([]Warning, error) {
 	return append(append(append(slices.Clone(parts.warnings), store...), viewsRedundantStrips(cfg)...), listWarnings(cfg)...), nil
 }
 
-// viewsRedundantStrips are redundantStrips for each resource (Config.Views).
+// viewsRedundantStrips are redundantStrips for each resource.
 func viewsRedundantStrips(cfg *config.Config) []Warning {
 	var w []Warning
-	for _, v := range cfg.Views() {
-		w = append(w, redundantStrips(v)...)
+	for i := range cfg.Resources {
+		w = append(w, redundantStrips(cfg, &cfg.Resources[i])...)
 	}
 	return w
 }
@@ -137,9 +139,12 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 		// No key generation (ADR-0007 §5): the operator creates the first key.
 		return nil, fmt.Errorf("%s: %w (see docs/how-to/sealing-keys.md)", cfg.Values.NameAsGiven("keys-dir"), err)
 	}
-	p := &authParts{ring: ring}
-	if p.sealer, err = token.NewSealer(ring, cfg.PublicURL.String()); err != nil {
-		return nil, err
+	p := &authParts{ring: ring, sealers: map[string]*token.Sealer{}}
+	for i := range cfg.Resources {
+		u := cfg.URL(&cfg.Resources[i]).String()
+		if p.sealers[u], err = token.NewSealer(ring, u); err != nil {
+			return nil, err
+		}
 	}
 	for _, b := range []struct {
 		box     **token.Box
@@ -189,8 +194,8 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	for _, w := range gateWarnings {
 		p.warnings = append(p.warnings, Warning{Message: w})
 	}
-	for _, v := range cfg.Views() { // each resource's own; the flat settings' one is cfg itself
-		p.warnings = append(p.warnings, resourceWarnings(v, p.idp.gateIdP == gate.Entra)...)
+	for i := range cfg.Resources {
+		p.warnings = append(p.warnings, resourceWarnings(cfg, &cfg.Resources[i], p.idp.gateIdP == gate.Entra)...)
 	}
 	if cfg.AppTokens == "entra" {
 		if p.idp.appTokens == nil {
@@ -203,27 +208,26 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	return p, nil
 }
 
-// resourceWarnings are the startup warnings about one resource's settings, v being cfg as that
-// resource sees it (Config.Views): the emails and plain headers its assertion carries, its stdio
-// processes' memory, and its consent wording.
-func resourceWarnings(v *config.Config, entra bool) []Warning {
+// resourceWarnings are the startup warnings about resource r's settings: the emails and plain
+// headers its assertion carries, its stdio processes' memory, and its consent wording.
+func resourceWarnings(cfg *config.Config, r *config.Resource, entra bool) []Warning {
 	var w []Warning
-	if v.UpstreamCommand == nil { // a stdio upstream gets no assertion and no email (ADR-0016 §6)
-		w = append(w, emailWarnings(v, entra)...)
-		if v.IdentityHeaders { // they ride on the assertion (ADR-0016 §5); config refuses them otherwise
+	if r.Upstream.Command == nil { // a stdio upstream gets no assertion and no email (ADR-0016 §6)
+		w = append(w, emailWarnings(cfg, r, entra)...)
+		if r.Upstream.IdentityHeaders { // they ride on the assertion (ADR-0016 §5); config refuses them otherwise
 			named := identityHeadersWarning
-			named.Setting = v.Values.Named("identity-headers")
+			named.Setting = cfg.ValuesOf(r).Named("identity-headers")
 			w = append(w, named)
 		}
 	}
 	// Landlock isolation closes another process's memory too (a tracee must be in its tracer's
 	// domain), so the host's ptrace setting matters only for processes byward does not isolate.
-	if p := isolationWarning(v, hostPtraceWarning); p != nil && !landlockIsolates(v) {
+	if p := isolationWarning(cfg, r, hostPtraceWarning); p != nil && !landlockIsolates(cfg, r) {
 		w = append(w, *p)
 	}
-	if v.ScopeDescription == "" {
-		w = append(w, Warning{Message: "consent page uses generic wording", Setting: v.Values.Named("scope-description"),
-			Fix: "set it to say in plain words what the " + v.Scope + " scope lets an app do (ADR-0010 §4)"})
+	if r.ScopeDescription == "" {
+		w = append(w, Warning{Message: "consent page uses generic wording", Setting: cfg.ValuesOf(r).Named("scope-description"),
+			Fix: "set it to say in plain words what the " + r.Scope + " scope lets an app do (ADR-0010 §4)"})
 	}
 	return w
 }
