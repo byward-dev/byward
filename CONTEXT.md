@@ -111,7 +111,7 @@ The **operator**'s rule for which **users** may use the proxy at all (tenant, ap
 _Avoid_: policy, ACL, authorization rules (alone)
 
 **Tool permission** (proposed, ADR-0036):
-A rule, per **upstream** of a resource in **gateway mode**, saying which **caller sets** may see and use which of its tools, prompts and resources; decided on every MCP request from the roles and groups in the **proxy token** (or an **app-only token**'s app roles), and what it refuses is hidden.
+A rule, per **upstream** of a resource in **gateway mode**, saying which **caller sets** may see and use which of its tools, prompts and resources; decided on every MCP request from the roles and groups in the **proxy token** (or an **app-only token**'s app roles or client ID), and what it refuses is hidden.
 _Avoid_: policy, ACL, RBAC (alone), scope
 
 **Caller set** (proposed, ADR-0036):

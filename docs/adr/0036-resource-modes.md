@@ -10,7 +10,7 @@
 
 **Where byward stands.** ADR-0035 lets one byward front several protected resources, each a fixed
 mount with one upstream, byte-transparent; its resources file is built (#866), and per-resource tokens,
-consent and refresh are in progress (#860). ADR-0035 §11, as #872 proposes to amend it, adds two seams built in
+consent and refresh are in progress (#860). ADR-0035 §11, as amended by #872, adds two seams built in
 #860: **S1**, each mount's request pipeline is an ordered list of steps; **S2**, one upstream's settings
 are one value, `config.Upstream`, held by the resource.
 
@@ -121,7 +121,8 @@ decides something):
    resources).
    - Gateway mode serves 2025-11-25 and 2026-07-28 on both sides. The core works in 2026-07-28
      terms; a client adapter and an upstream adapter per era translate at the edges.
-   - **Legacy upstream sessions** live in memory, keyed by the principal type, the user (issuer and
+   - **Legacy upstream sessions** live in memory, keyed by the principal type (ADR-0022's rule: MCP sessions
+     and stdio processes are keyed by it, so a user and an app never share one), the user (issuer and
      subject), the resource, the upstream and the client's capabilities. They are never shared across
      users, and in v1 never put in the client's session ID (§10 may seal them there later).
    - **A legacy client session this byward does not hold** (after a restart) gets 404, as the
@@ -222,12 +223,14 @@ decides something):
    - An upstream that needs a user's sign-in at a third party does its own OAuth through URL-mode
      elicitation (SEP-1036, 2025-11-25), and byward carries it. In direct mode that is pass-through
      today. In gateway mode, a legacy upstream's in-call `elicitation/create` reaches a modern client only
-     through parked calls (§3); its `-32042` URL-elicitation-required error needs no parking, since the
-     call has already ended.
+     through parked calls (§3); its `-32042` `URLElicitationRequiredError` needs no parking, since the
+     call has already ended: 2025-11-25's elicitation page (§URL Elicitation Required Error) defines it as
+     an error that lists the URL elicitations to complete "before the original can be retried".
    - The upstream checks that the user who opens the URL is the one it asked, from the identity
      assertion, or by the stdio process being that user's alone.
-   - Clients differ. VS Code, Claude Code and the MCP Inspector support URL mode. claude.ai chat, ChatGPT
-     and Cursor publish only form mode.
+   - Clients differ. VS Code 1.107 or later, Claude Code 2.1.281 or later (2.1.287 in the record's second
+     source) and the MCP Inspector support URL mode. claude.ai chat, ChatGPT and Cursor publish only form
+     mode.
    - _Why:_ byward never holds third-party credentials, and the spec already defines the flow.
    - _Rejected:_ a token vault in byward (ADR-0001 §4); passing a user's token through (invariant 1).
 
@@ -258,7 +261,8 @@ decides something):
       A parked elicitation needs replica affinity.
     - **Pairs with a legacy client** (with a legacy or a modern upstream) are lifted by sealing the
       resumable part of the client session in its `Mcp-Session-Id`: the user, the protocol version, the
-      capabilities, the log level and the subscriptions. Its open streams stay replica-local.
+      capabilities, the log level and the subscriptions. Its open streams stay replica-local. Where the
+      legacy-client, modern-upstream pair falls in the order above is open (Consequences).
     - Sealing the client session does not lose `list_changed` for legacy clients: they hold one GET
       stream, through whichever replica serves it.
     - _Why:_ no peer moves live upstream sessions between replicas; owner pinning (ContextForge, Obot),
@@ -273,15 +277,17 @@ decides something):
       app-only token's app roles and client ID (§7).
     - **What the proxy token carries.** The broker always seals into the proxy token the roles and groups
       that some caller set in the configuration names, and only those: the intersection of the user's
-      claims with the configured values, whatever `assertion-claims` says. With Entra group overage the
-      token carries no groups, so a rule by group denies.
+      claims with the configured values, whatever `assertion-claims` says. Following from an existing rule
+      (ADR-0015 §1: overage denies), with Entra group overage the token carries no groups, so a rule by
+      group denies.
       - _Why:_ up to 200 Entra groups are about 8 KB of GUIDs, about 10 to 11 KB once sealed and
         base64-encoded in the `Authorization` header. Ingress header buffers of 8 KB are common, so a
         token of every group risks being refused before it reaches byward. The intersection also leaks
         less.
       - _Cost, documented:_ a role or group added to a caller set takes effect at each user's next
         refresh, within one access-token lifetime, as §12 describes.
-      - The identity assertion sent to upstreams still follows `assertion-claims`, unchanged.
+      - Following from existing rules, not decided here: the identity assertion sent to upstreams still
+        follows `assertion-claims`, unchanged.
     - A refused name is hidden from every list. A call to it answers JSON-RPC `-32602` "Unknown tool:
       <name>", as 2026-07-28's tools page defines for an unknown tool (and the spec's
       own message for a prompt or resource). Never a 403.
@@ -357,7 +363,7 @@ decides something):
 16. **One gateway at today's URL.** A resources file with one gateway-mode resource at `path` `"/mcp"`
     serves the same URL as today's single resource in direct mode; ADR-0035 §3 allows `/mcp` as a path.
     - It is also the safe choice while anthropics/claude-ai-mcp#878 (claude.ai and MCP URLs whose path is
-      not `/mcp`) is open; the Bundle A sitting tests it.
+      not `/mcp`) is open; the Bundle A sitting tests it (ADR-0035 §3).
     - Gateway mode needs the resources file: there is no gateway in flat settings, since per-resource
       settings come from flat settings or the file, never both (ADR-0035 §2).
     - `path` stays required. `byward init resources` writes `"/mcp"` for the first resource.
@@ -408,7 +414,9 @@ decides something):
 - **Open:**
   - how a permission change reaches an open session beyond §12 (agentgateway #4569);
   - whether `--dev`'s inline secret (ADR-0020 §2) stays beside the `-env` form (§2);
-  - the order of lifting the legacy-client pairs (§10).
+  - whether `app-tokens` stays the global switch that turns app-only tokens on (§7);
+  - where the legacy-client, modern-upstream pair falls in §10's order of lifts (modern-modern first,
+    legacy-legacy next and modern client with legacy upstream last are decided).
 
 ## Considered options
 
