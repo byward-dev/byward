@@ -63,7 +63,7 @@ func keySchema(s Setting) map[string]any {
 func resourcesReference() string {
 	var b strings.Builder
 	b.WriteString("\n## Resources file\n\n")
-	b.WriteString("Not served yet: the proxy refuses to start with it, while `check --offline` and `--print-config` read it (ADR-0035).\n\n")
+	b.WriteString("Served for HTTP resources, On-Behalf-Of and the token exchange included. A stdio resource and gate rules per resource are not served yet: the proxy refuses to start with them, while `check --offline` and `--print-config` read them (ADR-0035).\n\n")
 	b.WriteString("`--resources-file` names a JSON file of several protected resources, each its own MCP endpoint and upstream. Beside it,\n")
 	b.WriteString("`--public-url` is the origin only, and every setting in the table below comes from the file, never a flag or variable.\n")
 	b.WriteString("A resource's key it leaves out takes the setting's default, never another resource's value. Lists are JSON arrays,\n")

@@ -280,6 +280,9 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 			if c.failure.Claims != "" && strings.Contains(logs, "polids") {
 				t.Error("the claims challenge reached the log")
 			}
+			if strings.Contains(logs, `"resource":`) {
+				t.Error("the flat settings' unnamed resource is named in the log")
+			}
 			if c.failure == &fakeidp.ConsentRequired && !strings.Contains(logs, "/"+e.fake.TenantID()+"/v2.0/adminconsent") {
 				t.Error("the admin-consent URL is not for the user's tenant")
 			}

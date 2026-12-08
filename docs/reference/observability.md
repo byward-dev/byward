@@ -244,6 +244,8 @@ starts` means it could not, and such a response can be held back or cut: it is a
 IdP sign-in and refresh failures (the `the IdP ended the session; grant revoked` line among them) and refused On-Behalf-Of and token exchanges log the IdP's error code (`idp_error_code`, the
 AADSTS number for Entra), `trace_id` and `correlation_id`, each only when the IdP sent it;
 with Entra, `correlation_id` equals our `request_id`, so a user's reference finds both logs.
+With a resources file, a refused On-Behalf-Of or token exchange's error line also carries `resource`, the
+resource's `name`; the flat settings' one resource adds none.
 
 An IdP error counted in `byward_idp_alerts_total` is also logged once, at error level, as its own line
 `IdP alert: the operator must act` with `request_id`, `idp`, `operation`, `alert` (the reason, as in the metric) and the fix in `reason`

@@ -12,6 +12,7 @@ import (
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/idp/entra"
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
@@ -182,6 +183,9 @@ func (d *downstreamTokens) record(ctx context.Context, r *http.Request, id resou
 		reason = outcome + ": " + ie.Fix()
 	}
 	attrs := []any{"reason", reason, "error", err}
+	if name := logging.Resource(ctx); name != "" { // the unnamed resource of the flat settings adds none
+		attrs = append(attrs, "resource", name)
+	}
 	if isIdP {
 		attrs = append(attrs, ie.LogAttrs()...)
 		if ie.Alert != "" { // the IdP refuses the proxy itself: no user can fix it (#204)

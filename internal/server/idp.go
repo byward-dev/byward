@@ -312,14 +312,19 @@ func describeClientAssertion(info idp.AssertionInfo) string {
 // diagnoseExchangeDiscovery adds to a passing discovery result, with the token exchange on, a warning
 // when the document does not list its grant (ADR-0033 §4): a finding, never a refusal.
 func diagnoseExchangeDiscovery(ctx context.Context, cfg *config.Config, p *oidc.Provider, results []doctor.Result) []doctor.Result {
-	exchanges := slices.ContainsFunc(cfg.Resources, func(r config.Resource) bool { return r.Upstream.OBOAudience != "" })
-	if !exchanges || len(results) != 1 || results[0].Status != doctor.Pass {
+	var settings []string // each resource's obo-audience that turns the exchange on
+	for i := range cfg.Resources {
+		if r := &cfg.Resources[i]; r.Upstream.OBOAudience != "" {
+			settings = append(settings, cfg.ValuesOf(r).Named("obo-audience"))
+		}
+	}
+	if len(settings) == 0 || len(results) != 1 || results[0].Status != doctor.Pass {
 		return results
 	}
 	if listed, err := p.AdvertisesTokenExchange(ctx); err == nil && !listed {
 		r := &results[0]
 		r.Status = doctor.Warn
-		r.Message += "; it does not list the token-exchange grant BYWARD_OBO_AUDIENCE needs"
+		r.Message += "; it does not list the token-exchange grant " + strings.Join(settings, ", ") + " needs"
 		r.Fix = unadvertisedExchangeFix
 	}
 	return results

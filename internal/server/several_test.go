@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // The two resources of severalServer: a at /a, named "Files", with the scope files, its wording
@@ -39,17 +41,50 @@ type severalEnv struct {
 	b      *testBrowser
 	ups    map[string]*fakeupstream.Server // by resource URL
 	public http.Handler
+	logs   *logsink.Buffer
+	cfg    *config.Config
 }
 
-func severalServer(t *testing.T) *severalEnv { t.Helper(); return severalServerOn(t, false) }
-
-// severalServerOn is severalServer; with shared, both resources front one upstream, which opens an
-// MCP session (Mcp-Session-Id) on every answer.
-func severalServerOn(t *testing.T, shared bool) *severalEnv {
+func severalServer(t *testing.T) *severalEnv {
 	t.Helper()
-	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/entra"}}
-	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app))
-	useFakeEntra(t, fake, app)
+	return severalServerWith(t, severalOptions{})
+}
+
+// severalOptions vary severalServer.
+type severalOptions struct {
+	// shared makes both resources front one upstream, which opens an MCP session (Mcp-Session-Id)
+	// on every answer.
+	shared bool
+	// keys adds keys to a resource's entry in the file, by resource name (a or b).
+	keys map[string]map[string]any
+	// idp are more options for the fake IdP.
+	idp []fakeidp.Option
+	// exchange signs in at a fake Keycloak instead of Entra, whose client byward may exchange a
+	// token for each of exchangeAudiences, each by the client scope of the same name (ADR-0033).
+	exchange bool
+}
+
+// exchangeAudiences are the downstream APIs the fake Keycloak of severalOptions.exchange exchanges for.
+var exchangeAudiences = map[string]string{"api-a": "api-a", "api-b": "api-b"}
+
+// severalServerWith is severalServer, varied by o.
+func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
+	t.Helper()
+	shared := o.shared
+	var fake *fakeidp.IdP
+	env := authEnv(t)
+	if o.exchange {
+		app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/keycloak"},
+			TokenExchange: true, ExchangeScopes: exchangeAudiences}
+		fake = fakeidp.New(t, fakeidp.Generic, append([]fakeidp.Option{fakeidp.WithClient(app)}, o.idp...)...)
+		fake.Set(fakeidp.WithIssuer(fake.URL() + "/realms/byward"))
+		// The fake serves http on loopback, which only development mode accepts for an issuer.
+		env = oidcEnv(t, "keycloak", fake.Issuer(), app.ID, app.Secrets[0], "BYWARD_DEV=true")
+	} else {
+		app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/entra"}}
+		fake = fakeidp.New(t, fakeidp.Entra, append([]fakeidp.Option{fakeidp.WithClient(app)}, o.idp...)...)
+		useFakeEntra(t, fake, app)
+	}
 	ups := map[string]*fakeupstream.Server{}
 	dir := t.TempDir()
 	var entries []map[string]any
@@ -88,6 +123,7 @@ func severalServerOn(t *testing.T, shared bool) *severalEnv {
 		if r.claims != nil {
 			e["assertion-claims"] = r.claims
 		}
+		maps.Copy(e, o.keys[r.name])
 		entries = append(entries, e)
 	}
 	file := filepath.Join(dir, "resources.json")
@@ -95,15 +131,16 @@ func severalServerOn(t *testing.T, shared bool) *severalEnv {
 	if err := os.WriteFile(file, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := loadResourcesFile(t, authEnv(t), file)
-	srv, err := New(context.Background(), cfg, discard)
+	cfg := loadResourcesFile(t, env, file)
+	logs := &logsink.Buffer{}
+	srv, err := New(context.Background(), cfg, logging.New(logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.closeStore() })
 	h := httptest.NewServer(srv.Public.Handler)
 	t.Cleanup(h.Close)
-	return &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler}
+	return &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}
 }
 
 // authorize sends an authorization request with extra parameters (resource, scope) and the cookies.
@@ -164,8 +201,14 @@ func (e *severalEnv) tokenFor(res string) (access, refresh string) {
 // call posts an MCP request with the bearer token to the resource URL res and returns the response.
 func (e *severalEnv) call(res, bearer string) *httptest.ResponseRecorder {
 	e.t.Helper()
+	return e.callWith(res, mcpHeader(bearer))
+}
+
+// callWith is call with the request header h.
+func (e *severalEnv) callWith(res string, h http.Header) *httptest.ResponseRecorder {
+	e.t.Helper()
 	r := httptest.NewRequest(http.MethodPost, res, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	r.Header = mcpHeader(bearer)
+	r.Header = h
 	w := httptest.NewRecorder()
 	e.public.ServeHTTP(w, r)
 	return w
@@ -472,7 +515,7 @@ func TestRevokingAnAccessTokenOfAnyResourceEndsItsGrant(t *testing.T) {
 // sealed session ID, presented at B by the same user with B's token, gets 404 and never reaches the
 // upstream; at A it is accepted.
 func TestTwoResourcesOnOneUpstreamRefuseEachOthersSessions(t *testing.T) {
-	e := severalServerOn(t, true)
+	e := severalServerWith(t, severalOptions{shared: true})
 	accessA, _ := e.tokenFor(resourceA)
 	accessB, _ := e.tokenFor(resourceB)
 	opened := e.call(resourceA, accessA)

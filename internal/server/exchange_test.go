@@ -388,7 +388,9 @@ func TestTheUnadvertisedGrantCheckAddsNoDiscoveryFetchWhileTheIdPIsDown(t *testi
 	}
 	logs := &logsink.Buffer{}
 	bare := fetches(func(p *oidc.Provider) downstream.Exchange { return p.TokenExchange })
-	wrapped := fetches(func(p *oidc.Provider) downstream.Exchange { return warnUnadvertised(p, logging.New(logs, "json")) })
+	wrapped := fetches(func(p *oidc.Provider) downstream.Exchange {
+		return warnUnadvertised(p, "BYWARD_OBO_AUDIENCE", logging.New(logs, "json"))
+	})
 	if bare == 0 || wrapped != bare {
 		t.Fatalf("discovery fetched %d times through warnUnadvertised, %d by the bare exchange; want the same", wrapped, bare)
 	}
@@ -411,7 +413,7 @@ func TestTheUnadvertisedGrantIsWarnedOnceDiscoveryIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := &logsink.Buffer{}
-	exchange := warnUnadvertised(p, logging.New(logs, "json"))
+	exchange := warnUnadvertised(p, "BYWARD_OBO_AUDIENCE", logging.New(logs, "json"))
 	for i, discovery := range []bool{false, true, true} {
 		open.Store(discovery)
 		if _, err := exchange(context.Background(), "user", "", downstream.Request{Audience: "downstream-api"}); err == nil || idp.ClassOf(err) != idp.Fatal {

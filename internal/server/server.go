@@ -160,9 +160,8 @@ func named(name string, next http.Handler) http.Handler {
 // slow resolver delays the start this long at most.
 const startupResolveTimeout = 2 * time.Second
 
-// notServedYet refuses what a resources file's resources may not use yet, each until the slice of
-// ADR-0035 that serves it: a stdio upstream (#863) and On-Behalf-Of or the token exchange (#861).
-// check --offline and --print-config read them.
+// notServedYet refuses what a resources file's resources may not use yet, until the slice of
+// ADR-0035 that serves it: a stdio upstream (#863). check --offline and --print-config read it.
 func notServedYet(cfg *config.Config) error {
 	if cfg.DefaultResource != nil {
 		return nil
@@ -173,9 +172,6 @@ func notServedYet(cfg *config.Config) error {
 		label := cfg.ResourceLabel(r)
 		if r.Upstream.Command != nil {
 			errs = append(errs, fmt.Errorf("%s: a stdio upstream (%s) is not served yet (ADR-0035, #863); check --offline and --print-config read it", label, cfg.ValuesOf(r).Named("upstream-command")))
-		}
-		if r.Upstream.DownstreamTokens() {
-			errs = append(errs, fmt.Errorf("%s: On-Behalf-Of and the token exchange (obo-scopes, obo-audience) are not served yet (ADR-0035, #861); check --offline and --print-config read them", label))
 		}
 	}
 	if len(errs) > 0 {
