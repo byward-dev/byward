@@ -112,7 +112,7 @@ func (b *Broker) tokenGrant(ctx context.Context, tok string, now time.Time) (gra
 		}
 		return rt.GrantID, rt.ClientID, err
 	case strings.HasPrefix(tok, token.AccessPrefix):
-		claims, err := b.cfg.Sealer.Open(token.Access, tok)
+		claims, _, err := b.open(token.Access, tok)
 		if err != nil {
 			return "", "", nil
 		}

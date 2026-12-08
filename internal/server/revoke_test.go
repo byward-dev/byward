@@ -60,7 +60,7 @@ func valid(t *testing.T, cfg *config.Config, tok string) bool {
 		t.Fatal(err)
 	}
 	defer stop(t, replica)
-	_, err = replica.validator.Validate(context.Background(), tok)
+	_, err = flatUnit(t, replica).validator.Validate(context.Background(), tok)
 	if err != nil && !errors.Is(err, resource.ErrInvalid) {
 		t.Fatalf("validate: %v", err)
 	}

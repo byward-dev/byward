@@ -12,31 +12,12 @@ import (
 
 // Config is the validated configuration.
 type Config struct {
-	PublicURL   *url.URL
-	UpstreamURL *url.URL // nil for a stdio upstream
-	// UpstreamHeaderTimeout bounds the wait for the HTTP upstream's response headers.
-	UpstreamHeaderTimeout time.Duration
-	// UpstreamCredential is the operator's header value for the HTTP upstream, sent in
-	// UpstreamCredentialHeader (ADR-0016 §7); "" when there is none. Never logged.
-	UpstreamCredential, UpstreamCredentialHeader string
-	// UpstreamStripHeaders are the operator's extra request headers the relay removes, canonical.
-	UpstreamStripHeaders []string
-	// A stdio upstream (ADR-0003): its argv, the operator env of its processes (a secret setting's
-	// values: the proxy puts none in an error or a log, though the upstream's own stderr is logged as
-	// written) and its caps.
-	UpstreamCommand                    []string
-	UpstreamEnv                        map[string]string
+	PublicURL *url.URL
+	// StdioMaxProcesses and StdioMaxPerUser cap the stdio upstream processes of every resource
+	// (ADR-0003 §5, ADR-0035 §7).
 	StdioMaxProcesses, StdioMaxPerUser int
-	// StdioStreamIdleTimeout lets the stdio caps evict a process held only by quiet streams; 0 never.
-	StdioStreamIdleTimeout time.Duration
-	// StdioRequestTimeout bounds the wait for a stdio upstream's first answer to a request.
-	StdioRequestTimeout time.Duration
-	// StdioIsolation is auto, on or off: whether each stdio upstream process is confined with
-	// Landlock (ADR-0003 as amended for #182). StdioIsolationPaths are the operator's extra paths.
-	StdioIsolation      string
-	StdioIsolationPaths []IsolationPath
-	Listen              string
-	InternalListen      string // "" when the internal listener is off
+	Listen                             string
+	InternalListen                     string // "" when the internal listener is off
 	// AllowedOrigins are origins as browsers serialize them (browserOrigin, host.Origin), the form
 	// origin.Origins compares a browser's Origin header in once folded the same way (ADR-0032 A3).
 	AllowedOrigins []string
@@ -50,12 +31,9 @@ type Config struct {
 	TLSCertFile, TLSKeyFile string
 
 	// OAuthRateLimits is requests per minute per client address, by endpoint name.
-	OAuthRateLimits       map[string]int
-	Scope                 string
-	ResourceName          string
-	ResourceDocumentation string
-	LogFormat             string
-	Dev                   bool
+	OAuthRateLimits map[string]int
+	LogFormat       string
+	Dev             bool
 	// NoAuth serves the upstream with no authentication (ADR-0027).
 	NoAuth bool
 	// The broker (slice 1.2): Entra as the IdP, static clients.
@@ -96,35 +74,20 @@ type Config struct {
 	OIDCRolesClaim, OIDCGroupsClaim string
 	OIDCName                        string
 	KeysDir                         string
-	// The identity assertion for the HTTP upstream (ADR-0016): its signing keys, the header that
-	// carries it and the optional claims it asserts (a subset of AssertionClaimNames).
+	// AssertionKeysDir holds the identity assertion's signing keys (ADR-0016); each resource has its
+	// own header and claims.
 	AssertionKeysDir string
-	AssertionHeader  string
-	AssertionClaims  []string
 	// AuditAllMCPMethods records every MCP request as mcp_request_handled; otherwise only those whose
 	// Mcp-Method is in AuditMCPMethods, none when it is empty (BYWARD_AUDIT_MCP_METHODS).
 	AuditAllMCPMethods bool
 	AuditMCPMethods    []string
-	// IdentityHeaders also sends the user in the plain IdentityHeaderNames headers (ADR-0016 §5).
-	IdentityHeaders bool
-	// AssertionUnverifiedEmail asserts an opted-in email the IdP does not vouch for, too.
-	AssertionUnverifiedEmail bool
-	// OBOScopes are the downstream API's scopes: Entra's On-Behalf-Of (ADR-0017), where empty means
-	// off, or the token exchange's (ADR-0033).
-	OBOScopes []string
-	// OBOAudience is the token exchange's audience (ADR-0033); set only with an oidc IdP, where it
-	// turns the exchange on.
-	OBOAudience string
 	// OBOClientID and OBOClientSecret are the exchange client, when it is not the sign-in client
 	// (ADR-0033 §4); set together, and only with OBOAudience. OBOClientKey (PEM), with OBOClientKeyID
 	// and OBOClientKeyAlg, is its private_key_jwt credential instead of the secret (#775), read as
 	// OIDCClientKey is.
 	OBOClientID, OBOClientSecret                  string
 	OBOClientKey, OBOClientKeyID, OBOClientKeyAlg string
-	// OBOHeader carries the downstream token to the HTTP upstream; OBOHeaderValue is its form, bearer
-	// (Bearer <token>) or bare (the token alone, for an upstream that adds Bearer itself, #827).
-	OBOHeader, OBOHeaderValue string
-	StaticClientsFile         string
+	StaticClientsFile                             string
 	// StaticClientsFileNamed: the operator set the path, so the file must exist; the default may be
 	// absent when CIMD or DCR is on.
 	StaticClientsFileNamed bool
@@ -136,8 +99,7 @@ type Config struct {
 	AppRoles, AppClientIDs []string
 	GateAllowEmpty         bool
 	// Consent page wording (ADR-0010 §4).
-	OperatorName     string
-	ScopeDescription string
+	OperatorName string
 	// The store (slice 1.3): SQLite in StoreDir, its restore counter in StoreCounterFile. The
 	// key, client and store paths default to paths in DataDir.
 	DataDir          string
@@ -162,9 +124,8 @@ type Config struct {
 
 	// Resources are the protected resources the proxy serves (ADR-0035), never none: the flat settings
 	// make one, named "", at the public URL's path; a resources file makes one per entry. ResourcesFile
-	// is that file's path, "" without one. With a file, Config's own per-resource fields are left at
-	// their defaults: read them from Resources. Those fields are temporary: they duplicate the flat
-	// settings' Resource until #860 removes them (TestTheFlatResourceIsConfigsOwnFields pins the copy).
+	// is that file's path, "" without one. Every per-resource setting is read from Resources: Config
+	// has no field of a resource's (TestTheFlatSettingsFillTheOneResourceAndNoConfigField).
 	Resources     []Resource
 	ResourcesFile string
 	// DefaultResource is the flat settings' one resource, Resources[0], and nil with a resources file,
@@ -222,23 +183,29 @@ func LoadEnvironment(environ []string, readFile readFileFunc) (*Config, error) {
 }
 
 // authSettings validate authenticated mode's settings, in this order; a feature with settings of its
-// own adds its check here.
-var authSettings = []func(*Config, *Values) []error{
+// own adds its check here. A check of the proxy's own settings ignores the Resource; one of a
+// resource's fills it.
+var authSettings = []func(*Config, *Resource, *Values) []error{
 	(*Config).consent,
-	(*Config).idp,
-	(*Config).gate,
-	(*Config).appTokens,
-	(*Config).paths,
-	(*Config).storeBackend,
-	(*Config).refreshGrace,
-	(*Config).lifetimes,
+	proxyOwn((*Config).idp),
+	proxyOwn((*Config).gate),
+	proxyOwn((*Config).appTokens),
+	proxyOwn((*Config).paths),
+	proxyOwn((*Config).storeBackend),
+	proxyOwn((*Config).refreshGrace),
+	proxyOwn((*Config).lifetimes),
 	(*Config).assertion,
-	(*Config).clientSources,
+	proxyOwn((*Config).clientSources),
+}
+
+// proxyOwn is a check of the proxy's own settings as an authSettings entry.
+func proxyOwn(check func(*Config, *Values) []error) func(*Config, *Resource, *Values) []error {
+	return func(c *Config, _ *Resource, v *Values) []error { return check(c, v) }
 }
 
 // dependentAuthSettings run after every header setting, the upstream credential's included, for
 // checks that compare against them.
-var dependentAuthSettings = []func(*Config, *Values) []error{
+var dependentAuthSettings = []func(*Config, *Resource, *Values) []error{
 	(*Config).onBehalfOf,
 }
 
@@ -251,13 +218,16 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 	if errs := parseSecretKinds(v); len(errs) > 0 { // before any parser reads the value, or anything shows it
 		return nil, joinErrors(errs)
 	}
-	c := &Config{Values: v, ResourceName: parseText(v.value("resource-name")), InContainer: container}
+	c := &Config{Values: v, InContainer: container}
+	// The flat settings' resource: served without a resources file; beside one, its settings are all
+	// at their defaults and only checked, as before, and each resource of the file is read for itself.
+	flat := &Resource{ResourceName: parseText(v.value("resource-name"))}
 	var errs []error
 	var errWord error
 	if c.LogFormat, errWord = parseWord(v.value("log-format"), "json", "text"); errWord != nil {
 		errs = append(errs, errWord)
 	}
-	if c.Scope, errWord = parseScope(v.value("scope")); errWord != nil {
+	if flat.Scope, errWord = parseScope(v.value("scope")); errWord != nil {
 		errs = append(errs, errWord)
 	}
 	// Parsed straight into the field: --dev is read only as Config.Dev, where the guard test counts
@@ -296,7 +266,7 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 		}
 	}
 	if !withFile {
-		errs = append(errs, c.upstream(v, dashes)...)
+		errs = append(errs, c.upstream(flat, v, dashes)...)
 	}
 	errs = append(errs, c.tls(v)...)
 
@@ -328,7 +298,7 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 	if c.PublicURL != nil { // a refused entry makes validate return no Config, so no place is ever wrong
 		c.ListWarnings = append(c.ListWarnings, c.browserListWarnings()...)
 	}
-	if c.ResourceDocumentation, err = parseResourceDocumentation(v.value("resource-documentation")); err != nil {
+	if flat.ResourceDocumentation, err = parseResourceDocumentation(v.value("resource-documentation")); err != nil {
 		errs = append(errs, err)
 	}
 	if c.NoAuth && c.PublicURL != nil {
@@ -340,21 +310,22 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 	}
 	if !c.NoAuth {
 		for _, check := range authSettings {
-			errs = append(errs, check(c, v)...)
+			errs = append(errs, check(c, flat, v)...)
 		}
 		c.ListWarnings = append(c.ListWarnings, c.serverListWarnings()...) // a refused entry makes validate return no Config
 	}
-	errs = append(errs, c.upstreamCredential(v)...)
+	errs = append(errs, c.upstreamCredential(flat, v)...)
 	if !c.NoAuth && !withFile {
 		for _, check := range dependentAuthSettings {
-			errs = append(errs, check(c, v)...)
+			errs = append(errs, check(c, flat, v)...)
 		}
 	}
-	errs = append(errs, c.headerClashes()...)
+	errs = append(errs, c.headerClashes(flat, v)...)
 	if withFile {
 		errs = append(errs, uniqueErrors(c.resources(v, readFile))...)
 	} else if c.PublicURL != nil {
-		c.Resources = []Resource{resourceOf("", c.PublicURL.Path, c, v)}
+		flat.Path = c.PublicURL.Path
+		c.Resources = []Resource{*flat}
 		c.DefaultResource = &c.Resources[0]
 	}
 	if len(errs) > 0 {
@@ -380,14 +351,14 @@ func uniqueErrors(errs []error) []error {
 // Origin is the public URL's origin as browsers send it (browserOrigin).
 func (c *Config) Origin() string { return browserOrigin(c.PublicURL) }
 
-// ShownUpstreamURL is the HTTP upstream's URL as doctor names it: through BYWARD_UPSTREAM_URL's
+// ShownUpstreamURL is r's HTTP upstream URL as doctor names it: through BYWARD_UPSTREAM_URL's
 // shape, as the proxy parsed it, not as given (Values.display), so it is the URL the identity
 // assertion's aud names. A Config built by hand, without Values, shows it as Hidden.
-func (c *Config) ShownUpstreamURL() string {
-	if !c.Values.holds("upstream-url") || c.UpstreamURL == nil {
+func (c *Config) ShownUpstreamURL(r *Resource) string {
+	if !c.ValuesOf(r).holds("upstream-url") || r.Upstream.URL == nil {
 		return logging.Hidden
 	}
-	return lookup("upstream-url").shape.display(c.UpstreamURL.String())
+	return lookup("upstream-url").shape.display(r.Upstream.URL.String())
 }
 
 // ShownIssuer is the oidc IdP's issuer as doctor names it: through BYWARD_OIDC_ISSUER's shape, or,
@@ -404,7 +375,3 @@ func (c *Config) ShownIssuer() string {
 
 // Issuer is the broker's issuer, derived once from the public URL: its scheme, host and port.
 func (c *Config) Issuer() string { return c.PublicURL.Scheme + "://" + c.PublicURL.Host }
-
-// DownstreamTokens reports whether the upstream gets a downstream token: Entra's On-Behalf-Of
-// (scopes) or an oidc IdP's token exchange (an audience).
-func (c *Config) DownstreamTokens() bool { return len(c.OBOScopes) > 0 || c.OBOAudience != "" }

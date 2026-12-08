@@ -60,11 +60,12 @@ func run(addr string) error {
 	clock := fakeclock.New(time.Now()) // the broker's time, moved only by the tests
 	box := func(purpose string) *token.Box { b, _ := token.NewBox(ring, purpose, clock.Now); return b }
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	b, err := broker.New(broker.Config{Issuer: origin, Origin: origin, Resource: resource, Scope: "mcp", IdPName: "entra",
+	b, err := broker.New(broker.Config{Issuer: origin, Origin: origin, IdPName: "entra",
+		Resources: []broker.Resource{{URL: resource, Scope: "mcp", Sealer: sealer, UpstreamName: "Team dashboards",
+			ScopeText: "Read and query your team's dashboards.", Default: true}},
 		IdPLabel: "Microsoft Entra", IdPScopes: "openid profile email offline_access api://00000000-0000-0000-0000-000000000001/access_as_user",
-		IdP: stubIdP{origin: origin}, Clients: clients{}, Store: memory.New(), Sealer: sealer, LoginBox: box("login"),
-		IdPTokenBox: box("idp-tokens"), ConsentBox: box("consent"), UpstreamName: "Team dashboards",
-		ScopeText: "Read and query your team's dashboards.", OperatorName: "Contoso IT", Log: log, Now: clock.Now})
+		IdP: stubIdP{origin: origin}, Clients: clients{}, Store: memory.New(), LoginBox: box("login"),
+		IdPTokenBox: box("idp-tokens"), ConsentBox: box("consent"), OperatorName: "Contoso IT", Log: log, Now: clock.Now})
 	if err != nil {
 		return err
 	}

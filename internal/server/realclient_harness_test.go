@@ -174,7 +174,7 @@ func newRealClientEnv(t *testing.T) *realClientEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.upstreamURL, env.proxy = cfg.UpstreamURL.String(), s.Public.Handler
+	env.upstreamURL, env.proxy = cfg.Resources[0].Upstream.URL.String(), s.Public.Handler
 	t.Cleanup(func() {
 		if s.closeStore != nil {
 			_ = s.closeStore()

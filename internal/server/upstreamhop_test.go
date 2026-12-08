@@ -45,13 +45,18 @@ func withResolver(t *testing.T, resolve func(context.Context, string) ([]netip.A
 	t.Cleanup(func() { lookupNetIP = prev })
 }
 
+// plainHTTPUpstream1 is plainHTTPUpstream for cfg's one resource.
+func plainHTTPUpstream1(ctx context.Context, cfg *config.Config, resolve func(context.Context, string) ([]netip.Addr, error)) (Warning, bool) {
+	return plainHTTPUpstream(ctx, cfg, &cfg.Resources[0], resolve)
+}
+
 func hopConfig(t *testing.T, upstream string, edit func(*config.Config)) *config.Config {
 	t.Helper()
 	u, err := url.Parse(upstream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{UpstreamURL: u}
+	cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{URL: u}}}}
 	if edit != nil {
 		edit(cfg)
 	}
@@ -75,7 +80,7 @@ func authHopConfig(t *testing.T, upstream string) *config.Config {
 // clear; one the internet cannot reach directly, one reached over https, one that does not
 // resolve and one that gets no secret are not.
 func TestAPlainHTTPUpstreamAtAPublicAddressIsWarnedAbout(t *testing.T) {
-	withCredential := func(c *config.Config) { c.UpstreamCredential = "s3cret-credential" }
+	withCredential := func(c *config.Config) { c.Resources[0].Upstream.Credential = "s3cret-credential" }
 	for _, tc := range []struct {
 		name     string
 		upstream string
@@ -88,9 +93,12 @@ func TestAPlainHTTPUpstreamAtAPublicAddressIsWarnedAbout(t *testing.T) {
 		{"public as a mapped address", "http://mcp.example.com/mcp", resolvesTo("mcp.example.com", "::ffff:203.0.113.7"), nil, "public address 203.0.113.7 "},
 		{"public literal", "http://203.0.113.7:8080/mcp", nil, nil, "203.0.113.7"},
 		{"public IPv6 literal", "http://[2001:db8::7]/mcp", nil, nil, "2001:db8::7"},
-		{"every secret", "http://203.0.113.7/mcp", nil, func(c *config.Config) { withCredential(c); c.OBOScopes = []string{"api://x/.default"} },
+		{"every secret", "http://203.0.113.7/mcp", nil, func(c *config.Config) {
+			withCredential(c)
+			c.Resources[0].Upstream.OBOScopes = []string{"api://x/.default"}
+		},
 			"travel in clear: the identity assertion, the upstream credential, an On-Behalf-Of token for a downstream API"},
-		{"a token exchange", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.OBOAudience = "downstream-api" },
+		{"a token exchange", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.Resources[0].Upstream.OBOAudience = "downstream-api" },
 			"travel in clear: the identity assertion, a token-exchange token for a downstream API"},
 		{"only the credential", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.NoAuth = true; withCredential(c) }, "travel in clear: the upstream credential"},
 		{"private", "http://mcp.internal/mcp", resolvesTo("mcp.internal", "10.0.0.7", "192.168.1.7"), nil, ""},
@@ -102,7 +110,7 @@ func TestAPlainHTTPUpstreamAtAPublicAddressIsWarnedAbout(t *testing.T) {
 		{"unresolvable", "http://mcp.example.com/mcp", resolvesTo("other.example.com", "203.0.113.7"), nil, ""},
 		{"https", "https://mcp.example.com/mcp", nil, nil, ""},
 		{"no secret", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.NoAuth = true }, ""},
-		{"stdio", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.UpstreamCommand = []string{"server"} }, ""},
+		{"stdio", "http://203.0.113.7/mcp", nil, func(c *config.Config) { c.Resources[0].Upstream.Command = []string{"server"} }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolve := tc.resolve
@@ -112,7 +120,7 @@ func TestAPlainHTTPUpstreamAtAPublicAddressIsWarnedAbout(t *testing.T) {
 					return nil, nil
 				}
 			}
-			w, ok := plainHTTPUpstream(context.Background(), hopConfig(t, tc.upstream, tc.edit), resolve)
+			w, ok := plainHTTPUpstream1(context.Background(), hopConfig(t, tc.upstream, tc.edit), resolve)
 			if tc.want == "" {
 				if ok {
 					t.Fatalf("warned %q, want no warning", w.Message)
@@ -132,7 +140,7 @@ func TestAPlainHTTPUpstreamAtAPublicAddressIsWarnedAbout(t *testing.T) {
 
 // The warning's fix points at a guide section that exists.
 func TestThePlainHTTPWarningPointsAtTheHardeningGuide(t *testing.T) {
-	w, ok := plainHTTPUpstream(context.Background(), hopConfig(t, "http://203.0.113.7/mcp", nil), nil)
+	w, ok := plainHTTPUpstream1(context.Background(), hopConfig(t, "http://203.0.113.7/mcp", nil), nil)
 	m := regexp.MustCompile(`(docs/how-to/[a-z-]+\.md), "([^"]+)"`).FindStringSubmatch(w.Fix)
 	if !ok || m == nil {
 		t.Fatalf("fix %q names no guide section", w.Fix)
@@ -146,7 +154,7 @@ func TestThePlainHTTPWarningPointsAtTheHardeningGuide(t *testing.T) {
 // A lookup of the upstream's host that hangs is bounded: the resolver is given a deadline.
 func TestALookupOfTheUpstreamsHostThatHangsIsBounded(t *testing.T) {
 	var bounded bool
-	plainHTTPUpstream(context.Background(), hopConfig(t, "http://mcp.example.com/mcp", nil), func(ctx context.Context, _ string) ([]netip.Addr, error) {
+	plainHTTPUpstream1(context.Background(), hopConfig(t, "http://mcp.example.com/mcp", nil), func(ctx context.Context, _ string) ([]netip.Addr, error) {
 		_, bounded = ctx.Deadline()
 		return nil, errors.New("timed out")
 	})
@@ -297,7 +305,7 @@ func TestDoctorWarnsOfThePlainHTTPHop(t *testing.T) {
 				t.Fatal(err)
 			}
 			hop := checkNamed(t, rep, "upstream hop")
-			w, ok := plainHTTPUpstream(context.Background(), tc.cfg, resolvesTo("mcp.example.com", "203.0.113.7"))
+			w, ok := plainHTTPUpstream1(context.Background(), tc.cfg, resolvesTo("mcp.example.com", "203.0.113.7"))
 			want := doctor.Result{Class: doctor.ClassProxy, Name: "upstream hop", Status: doctor.Warn, Message: w.Message, Fix: "BYWARD_UPSTREAM_URL: " + w.Fix}
 			if !ok || !strings.Contains(hop.Message, tc.want) || hop != want {
 				t.Fatalf("upstream hop %+v\nwant %+v, with %q", hop, want, tc.want)

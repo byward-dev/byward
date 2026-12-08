@@ -180,9 +180,14 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
 		return
 	}
-	claims, err := b.cfg.Sealer.Open(token.Code, f.Get("code"))
+	claims, res, err := b.open(token.Code, f.Get("code"))
 	if err != nil || !now.Before(claims.ExpiresAt) {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_grant", "the authorization code is invalid or expired"})
+		return
+	}
+	// Before the code is spent: a client that names another resource may retry with the right one.
+	if desc, other := otherResource(f.Get("resource"), res); other {
+		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
 		return
 	}
 	pc, err := b.cfg.Store.ConsumeCode(ctx, claims.GrantID, now)
@@ -258,7 +263,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.recordUse(ctx, client, now)
-	b.issue(w, r, client.ID(), claims.GrantID, claims.Subject, asserted, idpExpiry, now, expires, scopes, refresh)
+	b.issue(w, r, res, client.ID(), claims.GrantID, claims.Subject, asserted, idpExpiry, now, expires, scopes, refresh)
 }
 
 // grantClaims are the identity claims kept with a grant at sign-in, for its first access token,
@@ -275,13 +280,13 @@ func (b *Broker) grantClaims(ctx context.Context, grantID string) (assertedClaim
 	return s.Claims, s.Tokens.Expiry, err
 }
 
-// issue seals an access token (capped at the grant's expiry and, with CapAccessToIdPToken, at the
-// IdP access token's) carrying the client and the asserted identity claims, and writes the token
-// response.
-func (b *Broker) issue(w http.ResponseWriter, r *http.Request, clientID, grantID, subject string, asserted assertedClaims, idpExpiry, now, grantExpires time.Time, scopes []string, refresh string) {
+// issue seals an access token for res (capped at the grant's expiry and, with CapAccessToIdPToken,
+// at the IdP access token's) carrying the client and the asserted identity claims, and writes the
+// token response.
+func (b *Broker) issue(w http.ResponseWriter, r *http.Request, res *Resource, clientID, grantID, subject string, asserted assertedClaims, idpExpiry, now, grantExpires time.Time, scopes []string, refresh string) {
 	ctx := r.Context()
 	exp := minTime(now.Add(b.cfg.AccessLifetime), grantExpires)
-	if b.cfg.CapAccessToIdPToken && !idpExpiry.IsZero() {
+	if res.CapAccessToIdPToken && !idpExpiry.IsZero() {
 		// On-Behalf-Of presents the stored IdP token; an access token that outlived it would reach
 		// the upstream without a downstream token (ADR-0017 amendment 2026-11-07).
 		// An IdP token that ends within the margin plus MinCappedLifetime is not a cap: the code or refresh token is
@@ -293,13 +298,13 @@ func (b *Broker) issue(w http.ResponseWriter, r *http.Request, clientID, grantID
 		}
 	}
 	c := token.Claims{GrantID: grantID, Subject: subject, IssuedAt: now, ExpiresAt: exp, ClientID: clientID, Claims: resource.Claims(asserted)}
-	access, err := b.cfg.Sealer.Seal(token.Access, c)
+	access, err := res.Sealer.Seal(token.Access, c)
 	if errors.Is(err, token.ErrTooLong) && len(c.Groups) > 0 {
 		// Too many groups for a token: assert none rather than fail the sign-in; the upstream then
 		// sees no groups claim, as with Entra's groups overage.
 		b.cfg.Log.WarnContext(ctx, "the user's groups do not fit in an access token; the assertion carries no groups", "groups", len(c.Groups), "setting", "BYWARD_ASSERTION_CLAIMS")
 		c.Groups = nil
-		access, err = b.cfg.Sealer.Seal(token.Access, c)
+		access, err = res.Sealer.Seal(token.Access, c)
 	}
 	if err != nil {
 		b.cfg.Log.ErrorContext(ctx, "sealing an access token failed", "error", err)
@@ -353,7 +358,7 @@ func assertionSubject(jwt string) string {
 // it stands for too. Only the code's own client's grant is revoked, as refresh does; the grant is
 // read, not the code consumed, so another client's code is left to its own redemption.
 func (b *Broker) revokeForRefusedCode(r *http.Request, clientID string, now time.Time, why string) {
-	claims, err := b.cfg.Sealer.Open(token.Code, r.PostForm.Get("code"))
+	claims, _, err := b.open(token.Code, r.PostForm.Get("code"))
 	if err != nil {
 		return
 	}
@@ -409,15 +414,6 @@ func allowPost(w http.ResponseWriter, r *http.Request) bool {
 		methodNotAllowed(w, "POST, OPTIONS")
 	}
 	return false
-}
-
-// foreignResource reports whether res, an RFC 8707 resource parameter, names another resource
-// than ours, with the invalid_target description to send. A missing resource means ours (ADR-0005 §4).
-func (b *Broker) foreignResource(res string) (desc string, foreign bool) {
-	if res == "" || res == b.cfg.Resource.String() {
-		return "", false
-	}
-	return "this server only issues tokens for " + b.cfg.Resource.String(), true
 }
 
 func (b *Broker) tokenFail(w http.ResponseWriter, r *http.Request, e tokenError) {

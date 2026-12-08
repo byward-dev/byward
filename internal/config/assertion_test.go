@@ -11,8 +11,8 @@ func TestAssertionSettingsDefaultToAuthorizationWithRolesInTheDataDirectory(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.AssertionHeader != "Authorization" || !slices.Equal(c.AssertionClaims, []string{"roles"}) || c.AssertionKeysDir != "/srv/byward/assertion-keys" || c.AssertionUnverifiedEmail {
-		t.Fatalf("header %q claims %v keys %q unverified email %v", c.AssertionHeader, c.AssertionClaims, c.AssertionKeysDir, c.AssertionUnverifiedEmail)
+	if c.Resources[0].Upstream.AssertionHeader != "Authorization" || !slices.Equal(c.Resources[0].Upstream.AssertionClaims, []string{"roles"}) || c.AssertionKeysDir != "/srv/byward/assertion-keys" || c.Resources[0].Upstream.AssertionUnverifiedEmail {
+		t.Fatalf("header %q claims %v keys %q unverified email %v", c.Resources[0].Upstream.AssertionHeader, c.Resources[0].Upstream.AssertionClaims, c.AssertionKeysDir, c.Resources[0].Upstream.AssertionUnverifiedEmail)
 	}
 }
 
@@ -36,8 +36,8 @@ func TestAssertionClaimsAndHeaderAreRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.AssertionHeader != tc.header || !slices.Equal(c.AssertionClaims, tc.claims) {
-				t.Fatalf("header %q claims %v", c.AssertionHeader, c.AssertionClaims)
+			if c.Resources[0].Upstream.AssertionHeader != tc.header || !slices.Equal(c.Resources[0].Upstream.AssertionClaims, tc.claims) {
+				t.Fatalf("header %q claims %v", c.Resources[0].Upstream.AssertionHeader, c.Resources[0].Upstream.AssertionClaims)
 			}
 		})
 	}

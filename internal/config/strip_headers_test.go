@@ -12,15 +12,15 @@ func TestTheUpstreamStripListIsReadAsCanonicalHeaderNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.UpstreamStripHeaders) != 0 {
-		t.Fatalf("default %q, want none", c.UpstreamStripHeaders)
+	if len(c.Resources[0].Upstream.StripHeaders) != 0 {
+		t.Fatalf("default %q, want none", c.Resources[0].Upstream.StripHeaders)
 	}
 	c, err = load(t, nil, "BYWARD_UPSTREAM_STRIP_HEADERS= x-argocd-base-url, TFE_TOKEN ,,opensearch-url,mcp-params,x-tenant-param-id")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"X-Argocd-Base-Url", "Tfe-Token", "Opensearch-Url", "Mcp-Params", "X-Tenant-Param-Id"}; !slices.Equal(c.UpstreamStripHeaders, want) {
-		t.Fatalf("got %q, want %q", c.UpstreamStripHeaders, want)
+	if want := []string{"X-Argocd-Base-Url", "Tfe-Token", "Opensearch-Url", "Mcp-Params", "X-Tenant-Param-Id"}; !slices.Equal(c.Resources[0].Upstream.StripHeaders, want) {
+		t.Fatalf("got %q, want %q", c.Resources[0].Upstream.StripHeaders, want)
 	}
 }
 

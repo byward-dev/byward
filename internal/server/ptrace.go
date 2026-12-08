@@ -41,8 +41,8 @@ func ptraceWarning(goos string, read func(string) ([]byte, error)) *Warning {
 // isolationWarning is host's ptrace warning when downstream tokens are handed to stdio processes,
 // which then hold them in memory, naming the setting that turns them on; nil for an HTTP upstream
 // or without downstream tokens.
-func isolationWarning(cfg *config.Config, host func() *Warning) *Warning {
-	if !cfg.DownstreamTokens() || cfg.UpstreamCommand == nil {
+func isolationWarning(cfg *config.Config, r *config.Resource, host func() *Warning) *Warning {
+	if !r.Upstream.DownstreamTokens() || r.Upstream.Command == nil {
 		return nil
 	}
 	w := host()
@@ -50,9 +50,9 @@ func isolationWarning(cfg *config.Config, host func() *Warning) *Warning {
 		return nil
 	}
 	named := *w
-	named.Setting = cfg.Values.Named("obo-scopes")
-	if cfg.OBOAudience != "" {
-		named.Setting = cfg.Values.Named("obo-audience")
+	named.Setting = cfg.ValuesOf(r).Named("obo-scopes")
+	if r.Upstream.OBOAudience != "" {
+		named.Setting = cfg.ValuesOf(r).Named("obo-audience")
 	}
 	return &named
 }

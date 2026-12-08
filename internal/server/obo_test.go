@@ -132,18 +132,8 @@ func (e *oboEnv) upstreamHeaders() []http.Header {
 func (e *oboEnv) signIn(t *testing.T) map[string]any {
 	t.Helper()
 	b := newTestBrowser(t, e.srv.URL, oboPublic)
-	page := b.send(http.MethodGet, "/authorize?"+authorizeQuery(url.Values{"redirect_uri": {"http://127.0.0.1:7777/callback"},
-		"state": {"s"}, "scope": {"mcp"}}).Encode(), nil, nil)
-	pageBody := readAll(t, page)
-	if page.StatusCode != http.StatusOK {
-		t.Fatalf("consent page: status %d\n%s", page.StatusCode, pageBody)
-	}
-	allow := b.allow(page, pageBody)
-	back := b.viaIdP(e.fake, allow)
+	back := b.signIn(e.fake, url.Values{"redirect_uri": {"http://127.0.0.1:7777/callback"}, "state": {"s"}, "scope": {"mcp"}})
 	ret, _ := url.Parse(back.Header.Get("Location"))
-	if back.StatusCode != http.StatusFound || ret.Query().Get("code") == "" {
-		t.Fatalf("callback: %d %q", back.StatusCode, back.Header.Get("Location"))
-	}
 	tok := b.send(http.MethodPost, "/token", url.Values{"grant_type": {"authorization_code"}, "code": {ret.Query().Get("code")},
 		"client_id": {"test-app"}, "redirect_uri": {"http://127.0.0.1:7777/callback"}, "code_verifier": {testVerifier}}, nil)
 	var body map[string]any
@@ -714,9 +704,8 @@ func jwtClaims(t *testing.T, tok string) map[string]any {
 
 // doctor names the downstream API, the header and the consent it needs.
 func TestDoctorDescribesOnBehalfOf(t *testing.T) {
-	cfg := &config.Config{UpstreamURL: mustURL(t, "https://upstream.example/mcp"), AssertionHeader: "Authorization",
-		OBOScopes: []string{graphUserRead}, OBOHeader: "X-Byward-Downstream-Token"}
-	msg := upstreamResult(cfg, noProxy).Message
+	cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{URL: mustURL(t, "https://upstream.example/mcp"), AssertionHeader: "Authorization", OBOScopes: []string{graphUserRead}, OBOHeader: "X-Byward-Downstream-Token"}}}}
+	msg := upstreamResult(cfg, &cfg.Resources[0], noProxy).Message
 	for _, want := range []string{"On-Behalf-Of", graphUserRead, "X-Byward-Downstream-Token", "admin consent"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("doctor says %q, missing %q", msg, want)
@@ -725,8 +714,8 @@ func TestDoctorDescribesOnBehalfOf(t *testing.T) {
 }
 
 func TestDoctorDescribesOnBehalfOfForAStdioUpstream(t *testing.T) {
-	cfg := &config.Config{UpstreamCommand: []string{"/usr/bin/server"}, OBOScopes: []string{graphUserRead}}
-	msg := upstreamResult(cfg, noProxy).Message
+	cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{Command: []string{"/usr/bin/server"}, OBOScopes: []string{graphUserRead}}}}}
+	msg := upstreamResult(cfg, &cfg.Resources[0], noProxy).Message
 	for _, want := range []string{"BYWARD_DOWNSTREAM_TOKEN_SOCKET", graphUserRead, "admin consent"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("doctor says %q, missing %q", msg, want)
@@ -738,10 +727,10 @@ func TestDoctorDescribesOnBehalfOfForAStdioUpstream(t *testing.T) {
 // for either kind of upstream.
 func TestDoctorDescribesTheTokenExchange(t *testing.T) {
 	for name, cfg := range map[string]*config.Config{
-		"HTTP":  {UpstreamURL: mustURL(t, "https://upstream.example/mcp"), AssertionHeader: "Authorization", OBOAudience: "downstream-api", OBOHeader: "X-Byward-Downstream-Token"},
-		"stdio": {UpstreamCommand: []string{"/usr/bin/server"}, OBOAudience: "downstream-api"},
+		"HTTP":  {Resources: []config.Resource{{Upstream: config.Upstream{URL: mustURL(t, "https://upstream.example/mcp"), AssertionHeader: "Authorization", OBOAudience: "downstream-api", OBOHeader: "X-Byward-Downstream-Token"}}}},
+		"stdio": {Resources: []config.Resource{{Upstream: config.Upstream{Command: []string{"/usr/bin/server"}, OBOAudience: "downstream-api"}}}},
 	} {
-		msg := upstreamResult(cfg, noProxy).Message
+		msg := upstreamResult(cfg, &cfg.Resources[0], noProxy).Message
 		if !strings.Contains(msg, "a token-exchange token for downstream-api") || !strings.Contains(msg, "(set up the IdP for the token exchange") ||
 			strings.Contains(msg, "admin consent") || strings.Contains(msg, "On-Behalf-Of") {
 			t.Errorf("%s upstream: doctor says %q", name, msg)
@@ -867,18 +856,18 @@ func TestWithOBOInAuthorizationTheUpstreamGetsTheDownstreamTokenOrNothing(t *tes
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":7,"result":{}}`)
 	}
 	t.Cleanup(up.Close)
-	cfg := &config.Config{UpstreamURL: mustURL(t, up.URL+"/mcp"), AssertionHeader: "X-Byward-Assertion", OBOHeader: "Authorization", UpstreamHeaderTimeout: time.Minute}
+	cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{URL: mustURL(t, up.URL+"/mcp"), AssertionHeader: "X-Byward-Assertion", OBOHeader: "Authorization", HeaderTimeout: time.Minute}}}}
 	log := slog.New(slog.DiscardHandler)
 	d := &downstreamTokens{
 		cache: downstream.New(func(context.Context, string, string, downstream.Request) (downstream.Token, error) {
 			return downstream.Token{AccessToken: "downstream-token", ExpiresAt: time.Now().Add(time.Hour)}, nil
 		}, downstream.Request{Scopes: []string{graphUserRead}}, 0, time.Now),
-		header: cfg.OBOHeader, resource: "https://graph.microsoft.com", log: log,
+		header: cfg.Resources[0].Upstream.OBOHeader, resource: "https://graph.microsoft.com", log: log,
 		idpToken: func(context.Context, string) (string, time.Time, error) {
 			return "idp-token", time.Now().Add(time.Hour), nil
 		},
 	}
-	relayTo := httpUpstream(cfg, log, relay.WithInject(d.inject))
+	relayTo := httpUpstream(&cfg.Resources[0], log, relay.WithInject(d.inject))
 	for _, c := range []struct {
 		name string
 		id   resource.Identity

@@ -231,7 +231,7 @@ startup log, a resources file's free-text key | Slack token | refused
 startup log, a resources file's free-text key | JWT | refused
 startup log, a resources file's free-text key | GitHub token after a line break | refused
 startup log, a resources file's free-text key | GitHub token percent-escaped | refused
-startup log, a resources file's free-text key | opaque Bearer credential | refused
+startup log, a resources file's free-text key | opaque Bearer credential | redacted
 startup log, a resources file's free-text key | DSN in a JSON line | refused
 startup log, a resources file's free-text key | password key after a vertical tab | refused
 startup log, a resources file's free-text key | byward access token | refused

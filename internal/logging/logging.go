@@ -278,6 +278,22 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, ctxKey{}, id)
 }
 
+type resourceKey struct{}
+
+// WithResource stores the name of the protected resource a request is for (ADR-0035 §11): the
+// server stores it first, so audit, metrics and the error log can read it. The flat settings'
+// resource is unnamed, "".
+func WithResource(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, resourceKey{}, name)
+}
+
+// Resource returns the name WithResource stored in ctx; "" when none was, or for the unnamed
+// resource.
+func Resource(ctx context.Context) string {
+	name, _ := ctx.Value(resourceKey{}).(string)
+	return name
+}
+
 // newRequestID returns a random (version 4) UUID. Entra takes it as `client-request-id` only in
 // GUID form and returns it as `correlation_id`, so one ID matches across both logs (ADR-0021 §2).
 func newRequestID() string {

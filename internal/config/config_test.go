@@ -62,7 +62,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Listen != "127.0.0.1:8080" || c.LogFormat != "json" || c.Scope != "mcp" || c.Dev {
+	if c.Listen != "127.0.0.1:8080" || c.LogFormat != "json" || c.Resources[0].Scope != "mcp" || c.Dev {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 	if c.Issuer() != "https://mcp.example.com" {
@@ -334,8 +334,8 @@ func TestConsentWordingLoadsUpToItsLimitCountedAsCharacters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.OperatorName != strings.Repeat("é", 80) || c.ScopeDescription != strings.Repeat("é", 200) {
-		t.Fatalf("operator %q, scope description %q", c.OperatorName, c.ScopeDescription)
+	if c.OperatorName != strings.Repeat("é", 80) || c.Resources[0].ScopeDescription != strings.Repeat("é", 200) {
+		t.Fatalf("operator %q, scope description %q", c.OperatorName, c.Resources[0].ScopeDescription)
 	}
 }
 
@@ -821,13 +821,13 @@ func TestTheUpstreamTimeoutsDefaultToFiveMinutesWithinBounds(t *testing.T) {
 	}{
 		{"BYWARD_UPSTREAM_HEADER_TIMEOUT",
 			func(env ...string) (*Config, error) { c, _, err := Load(nil, noAuthEnv(env...), nil); return c, err },
-			func(c *Config) time.Duration { return c.UpstreamHeaderTimeout }},
+			func(c *Config) time.Duration { return c.Resources[0].Upstream.HeaderTimeout }},
 		{"BYWARD_STDIO_REQUEST_TIMEOUT",
 			func(env ...string) (*Config, error) {
 				c, _, err := Load([]string{"--", "/bin/x"}, stdioBase(env...), baseFiles)
 				return c, err
 			},
-			func(c *Config) time.Duration { return c.StdioRequestTimeout }},
+			func(c *Config) time.Duration { return c.Resources[0].Upstream.StdioRequestTimeout }},
 	} {
 		refused := setting.name + ": want a duration from 1s to 1h, such as 5m; got "
 		cases := []struct {
@@ -1399,8 +1399,8 @@ func TestAListenAddressSetToNothingIsTheDefault(t *testing.T) {
 // upstream URL and issuer as Hidden: never as nothing a caller could take for unset, nor as given.
 func TestValuesThatDoNotHoldTheSettingShowTheUpstreamURLAndIssuerAsHidden(t *testing.T) {
 	for name, got := range map[string]string{
-		"its upstream URL":                (&Config{UpstreamURL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}}).ShownUpstreamURL(),
-		"Values without the upstream URL": (&Config{UpstreamURL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}, Values: &Values{}}).ShownUpstreamURL(),
+		"its upstream URL":                (&Config{}).ShownUpstreamURL(&Resource{Upstream: Upstream{URL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}}}),
+		"Values without the upstream URL": (&Config{Values: &Values{}}).ShownUpstreamURL(&Resource{Upstream: Upstream{URL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}}}),
 		"its issuer":                      (&Config{OIDCIssuer: "https://u:" + canaryText + "@idp.example"}).ShownIssuer(),
 		"Values without the issuer":       (&Config{OIDCIssuer: "https://idp.example/x?k=" + canaryText, Values: &Values{}}).ShownIssuer(),
 	} {
@@ -1425,7 +1425,7 @@ func TestTheUpstreamURLIsShownAsParsedThroughItsShapeOrAsHiddenForAStdioUpstream
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := c.ShownUpstreamURL(); got != tc.want {
+			if got := c.ShownUpstreamURL(&c.Resources[0]); got != tc.want {
 				t.Errorf("shown as %q, want %q", got, tc.want)
 			}
 		})

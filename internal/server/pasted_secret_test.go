@@ -47,7 +47,7 @@ func TestDoctorNamesAURLSettingWithoutTheParts(t *testing.T) {
 		cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL=https://up.example/mcp?api_key="+key)
 		want := "HTTP upstream https://up.example/mcp?…; doctor checks the proxy in front of it, not the upstream itself; " +
 			"requests carry the identity assertion in Authorization, with aud https://up.example/mcp?…"
-		if got := upstreamResult(cfg, noProxy).Message; got != want {
+		if got := upstreamResult(cfg, &cfg.Resources[0], noProxy).Message; got != want {
 			t.Errorf("doctor says %q, want %q", got, want)
 		}
 	})

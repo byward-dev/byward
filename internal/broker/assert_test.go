@@ -25,7 +25,7 @@ func (e *env) opened(t *testing.T, body map[string]any) token.Claims {
 	return c
 }
 
-func withAssert(a Asserted) func(*Config) { return func(c *Config) { c.Assert = a } }
+func withAssert(a Asserted) func(*Config) { return func(c *Config) { c.Resources[0].Assert = a } }
 
 // The access token carries the client and exactly the identity claims the operator opted in to;
 // the user's other attributes stay out (ADR-0016 §1, ADR-0021 §4).

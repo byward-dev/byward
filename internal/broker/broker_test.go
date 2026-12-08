@@ -239,8 +239,8 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	consent, _ := token.NewBox(ring, "consent", clock)
 	e.idpBox, _ = token.NewBox(ring, "idp-tokens", clock)
 	// The production loggers, so tests see only the attributes their allowlist keeps.
-	cfg := Config{Issuer: issuer, Origin: issuer, Resource: res, Scope: "mcp", IdPName: "entra", IdPLabel: "Microsoft Entra",
-		IdPScopes: prov.Scope(), IdP: prov, Clients: e.reg, Store: e.st, Sealer: e.sealer, LoginBox: login, IdPTokenBox: e.idpBox,
+	cfg := Config{Issuer: issuer, Origin: issuer, Resources: []Resource{{URL: res, Scope: "mcp", Sealer: e.sealer, Default: true}}, IdPName: "entra", IdPLabel: "Microsoft Entra",
+		IdPScopes: prov.Scope(), IdP: prov, Clients: e.reg, Store: e.st, LoginBox: login, IdPTokenBox: e.idpBox,
 		ConsentBox: consent, SecureCookies: true, Log: logging.New(e.logs, "json"),
 		Audit: audit.New(logging.New(e.audit, "json"), nil, clock), Now: clock,
 		ObserveIdP:      func(op, outcome string, _ time.Duration) { e.idpOps = append(e.idpOps, op+" "+outcome) },
@@ -891,7 +891,7 @@ func TestTokenAndRevokeReadAFormOfUpTo64KiB(t *testing.T) {
 
 func TestForeignResource(t *testing.T) {
 	ours, _ := url.Parse("https://mcp.example.com/mcp")
-	b := &Broker{cfg: Config{Resource: ours}}
+	b := &Broker{cfg: Config{Resources: []Resource{{URL: ours, Default: true}}}}
 	for res, want := range map[string]bool{"": false, "https://mcp.example.com/mcp": false, "https://mcp.example.com/mcp/": true,
 		"https://other.example/mcp": true, "https://mcp.example.com": true} {
 		desc, foreign := b.foreignResource(res)

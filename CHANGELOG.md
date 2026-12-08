@@ -63,6 +63,9 @@ What changed in each byward release, for the operators who run it. The format fo
   `BYWARD_AUDIT_MCP_METHODS=none` to turn it off ([#783](https://github.com/byward-dev/byward/pull/783)).
 - The startup warning that a stdio upstream process could attach to byward with ptrace is given
   only where Landlock does not isolate the processes ([#795](https://github.com/byward-dev/byward/pull/795)).
+- **A refresh token ends when `BYWARD_PUBLIC_URL` changes,** as its access tokens already did: a grant
+  is refreshed only for the resource it was consented for, so its client signs in again
+  ([#875](https://github.com/byward-dev/byward/pull/875), [#860](https://github.com/byward-dev/byward/issues/860)).
 
 ### Security
 

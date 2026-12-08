@@ -26,8 +26,8 @@ func TestNoUpstreamCredentialByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.UpstreamCredential != "" || c.UpstreamCredentialHeader != "" {
-		t.Fatalf("credential %q in %q", c.UpstreamCredential, c.UpstreamCredentialHeader)
+	if c.Resources[0].Upstream.Credential != "" || c.Resources[0].Upstream.CredentialHeader != "" {
+		t.Fatalf("credential %q in %q", c.Resources[0].Upstream.Credential, c.Resources[0].Upstream.CredentialHeader)
 	}
 }
 
@@ -59,8 +59,8 @@ func TestTheUpstreamCredentialFileFillsTheChosenHeaderAndIsRedacted(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.UpstreamCredential != tc.want || c.UpstreamCredentialHeader != tc.wantHeader {
-				t.Fatalf("header %q", c.UpstreamCredentialHeader)
+			if c.Resources[0].Upstream.Credential != tc.want || c.Resources[0].Upstream.CredentialHeader != tc.wantHeader {
+				t.Fatalf("header %q", c.Resources[0].Upstream.CredentialHeader)
 			}
 			neverShown(t, c)
 		})
@@ -74,8 +74,8 @@ func TestWithoutAuthenticationTheCredentialMayUseAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.UpstreamCredential != "Bearer k-123" || c.UpstreamCredentialHeader != "Authorization" {
-		t.Fatalf("header %q", c.UpstreamCredentialHeader)
+	if c.Resources[0].Upstream.Credential != "Bearer k-123" || c.Resources[0].Upstream.CredentialHeader != "Authorization" {
+		t.Fatalf("header %q", c.Resources[0].Upstream.CredentialHeader)
 	}
 	neverShown(t, c)
 }
@@ -205,7 +205,7 @@ func TestAnUpstreamCredentialOfTheLimitIsTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.UpstreamCredential != cred {
+	if c.Resources[0].Upstream.Credential != cred {
 		t.Fatalf("want the credential of %d bytes taken", maxUpstreamCredential)
 	}
 }

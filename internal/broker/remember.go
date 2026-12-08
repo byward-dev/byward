@@ -44,9 +44,15 @@ func (b *Broker) remembers(client registration.Client) bool {
 // 1.0 §3.1.2.1 prompt=consent). Other prompt values are ignored.
 func forcesConsent(prompt string) bool { return slices.Contains(promptValues(prompt), "consent") }
 
+// consentKey is the remembered consent's key for l: per user, client, redirect and resource
+// (ADR-0035). A login whose resource this server does not serve never reaches it with a page
+// shown or a grant made (renderConsent, callback).
 func (b *Broker) consentKey(h hint, l login) store.ConsentKey {
-	return store.ConsentKey{Issuer: h.Issuer, Subject: h.Subject, ClientID: l.ClientID, Redirect: registration.RedirectKey(l.RedirectURI),
-		Resource: b.cfg.Resource.String()}
+	key := store.ConsentKey{Issuer: h.Issuer, Subject: h.Subject, ClientID: l.ClientID, Redirect: registration.RedirectKey(l.RedirectURI)}
+	if res, ok := b.loginResource(l); ok {
+		key.Resource = res.URL.String()
+	}
+	return key
 }
 
 // remembered reports whether a live consent of h covers l's request: same key, every scope the page

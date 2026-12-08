@@ -269,7 +269,7 @@ func (s *oidcSession) refresh(t *testing.T) {
 func (s *oidcSession) assertion(t *testing.T) map[string]any {
 	t.Helper()
 	raw := mcpAssertion(t, s.h.URL, "mcp.example.com", s.up, s.access)
-	return verified(t, jwks(t, s.srv.Public.Handler, "mcp.example.com"), raw, s.cfg.UpstreamURL.String())
+	return verified(t, jwks(t, s.srv.Public.Handler, "mcp.example.com"), raw, s.cfg.Resources[0].Upstream.URL.String())
 }
 
 // A stdio process for an OIDC user runs under byward's issuer with the IdP's subject, as an Entra

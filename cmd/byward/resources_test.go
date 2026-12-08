@@ -10,11 +10,11 @@ import (
 // origin only (ADR-0035 §3), and a listen address startup cannot bind, so it serves nothing.
 var originServe = []string{"BYWARD_PUBLIC_URL=https://m.example", "BYWARD_LISTEN=192.0.2.1:8080", "BYWARD_INTERNAL_LISTEN="}
 
-// With a resources file (ADR-0035 slice 1), --print-config lists each resource's path and keys named
-// by the file, the resource and the key, and none of the flat per-resource settings; check --offline
-// judges each resource's upstream; the proxy and doctor refuse to start, as the resources are not
-// served yet.
-func TestAResourcesFileIsReadByPrintConfigAndCheckButNotServed(t *testing.T) {
+// With a resources file (ADR-0035), --print-config lists each resource's path and keys named by the
+// file, the resource and the key, and none of the flat per-resource settings; check --offline judges
+// each resource's upstream; the proxy wires every resource and gets as far as its listener, while
+// doctor refuses, as it does not check several resources yet (#864).
+func TestAResourcesFileIsReadByPrintConfigAndCheckAndStartsTheProxyButNotDoctor(t *testing.T) {
 	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp","scope":"files"},
 		{"name":"b","path":"/b/mcp","upstream-url":"http://127.0.0.1:9/b"}]}`, 0o600)
 	env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
@@ -37,11 +37,35 @@ func TestAResourcesFileIsReadByPrintConfigAndCheckButNotServed(t *testing.T) {
 	if code, _, stderr := runDone([]string{"check", "--offline"}, env...); code != exitOK {
 		t.Errorf("check --offline: exit %d: %s", code, stderr)
 	}
-	for _, args := range [][]string{nil, {"doctor"}} {
-		code, _, stderr := runDone(args, env...)
-		if want := "BYWARD_RESOURCES_FILE: several resources are not served yet"; code != exitConfig || !strings.Contains(stderr, want) {
-			t.Errorf("%v: exit %d, want %d with %q: %s", args, code, exitConfig, want, stderr)
-		}
+	if code, _, stderr := runDone(nil, env...); code != exitRuntime || !strings.Contains(stderr, "192.0.2.1:8080") {
+		t.Errorf("the proxy: exit %d, want %d at its listener: %s", code, exitRuntime, stderr)
+	}
+	code, _, stderr = runDone([]string{"doctor"}, env...)
+	if want := "BYWARD_RESOURCES_FILE: doctor does not check several resources yet (ADR-0035, #864)"; code != exitConfig || !strings.Contains(stderr, want) {
+		t.Errorf("doctor: exit %d, want %d with %q: %s", code, exitConfig, want, stderr)
+	}
+}
+
+// What a later slice of ADR-0035 serves is refused in a resources file until then, naming the
+// resource and the issue, while check --offline still reads it: a stdio upstream (#863) and
+// On-Behalf-Of or the token exchange (#861).
+func TestAResourcesFileRefusesWhatIsNotServedYet(t *testing.T) {
+	for _, tc := range []struct{ name, resource, want string }{
+		{"a stdio upstream", `{"name":"s","path":"/s","upstream-command":["/bin/cat"]}`,
+			"BYWARD_RESOURCES_FILE: resource s: a stdio upstream (BYWARD_RESOURCES_FILE: resource s: upstream-command) is not served yet (ADR-0035, #863)"},
+		{"On-Behalf-Of", `{"name":"o","path":"/o","upstream-url":"http://127.0.0.1:9/mcp","obo-scopes":["api://downstream/.default"]}`,
+			"BYWARD_RESOURCES_FILE: resource o: On-Behalf-Of and the token exchange (obo-scopes, obo-audience) are not served yet (ADR-0035, #861)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp"},`+tc.resource+`]}`, 0o600)
+			env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
+			if code, stdout, stderr := runDone([]string{"check", "--offline"}, env...); code != exitOK {
+				t.Errorf("check --offline: exit %d, want %d: %s%s", code, exitOK, stdout, stderr)
+			}
+			if code, _, stderr := runDone(nil, env...); code != exitConfig || !strings.Contains(stderr, tc.want) {
+				t.Errorf("the proxy: exit %d, want %d with %q: %s", code, exitConfig, tc.want, stderr)
+			}
+		})
 	}
 }
 

@@ -276,7 +276,7 @@ func TestAServerRefusalNamesEachSettingAsGiven(t *testing.T) {
 		_, err := New(context.Background(), cfg, logging.New(io.Discard, "json"))
 		return err
 	}
-	upstream := func(cfg *config.Config) error { return checkUpstream(cfg) }
+	upstream := func(cfg *config.Config) error { return checkUpstream(cfg, &cfg.Resources[0]) }
 	for _, tc := range []struct {
 		name   string
 		args   []string

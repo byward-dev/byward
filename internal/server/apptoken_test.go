@@ -120,7 +120,7 @@ func TestAnAppWithTheRoleReachesTheUpstreamAsAClientPrincipal(t *testing.T) {
 	if raw == tok {
 		t.Fatal("the caller's token reached the upstream")
 	}
-	c := verified(t, jwks(t, p.public, "mcp.example.com"), raw, p.cfg.UpstreamURL.String())
+	c := verified(t, jwks(t, p.public, "mcp.example.com"), raw, p.cfg.Resources[0].Upstream.URL.String())
 	if c["iss"] != "https://mcp.example.com" || c["sub"] != fixtureTenant+":"+p.withRole.ServicePrincipalID || c["client_id"] != p.withRole.ID ||
 		c["principal_type"] != "client" || !reflect.DeepEqual(c["roles"], []any{"MCP.Invoke"}) {
 		t.Fatalf("assertion claims %v", c)
@@ -304,18 +304,18 @@ func TestRevokeUserCutsAnAppOffAtOnce(t *testing.T) {
 		t.Cleanup(func() { stop(t, a) })
 		return a
 	}
-	if _, err := replica().validator.Validate(context.Background(), before); err != nil {
+	if _, err := flatUnit(t, replica()).validator.Validate(context.Background(), before); err != nil {
 		t.Fatalf("before revoke-user: %v", err)
 	}
 	key := fixtureTenant + ":" + p.withRole.ServicePrincipalID
 	if user, _, err := RevokeUser(context.Background(), p.cfg, discard, key); err != nil || user != key {
 		t.Fatalf("RevokeUser = %q, %v", user, err)
 	}
-	if _, err := replica().validator.Validate(context.Background(), before); !errors.Is(err, resource.ErrInvalid) {
+	if _, err := flatUnit(t, replica()).validator.Validate(context.Background(), before); !errors.Is(err, resource.ErrInvalid) {
 		t.Fatalf("after revoke-user: %v, want invalid", err)
 	}
 	p.fake.Set(fakeidp.WithClock(func() time.Time { return time.Now().Add(2 * time.Second) }))
-	if _, err := replica().validator.Validate(context.Background(), p.token(t, p.withRole)); err != nil {
+	if _, err := flatUnit(t, replica()).validator.Validate(context.Background(), p.token(t, p.withRole)); err != nil {
 		t.Fatalf("a token issued after the cut-off: %v", err)
 	}
 }

@@ -56,13 +56,13 @@ func TestThePtraceWarningIsGivenOnlyForOnBehalfOfWithAStdioUpstream(t *testing.T
 		hostWarns bool
 		setting   string // the setting the warning names, the one that turns downstream tokens on; "" for none
 	}{
-		{name: "On-Behalf-Of with a stdio upstream warns", cfg: config.Config{OBOScopes: []string{graphUserRead}, UpstreamCommand: []string{"/bin/server"}}, hostWarns: true, setting: "BYWARD_OBO_SCOPES"},
-		{name: "On-Behalf-Of with an HTTP upstream is quiet", cfg: config.Config{OBOScopes: []string{graphUserRead}}, hostWarns: true},
-		{name: "a token exchange with a stdio upstream warns", cfg: config.Config{OBOAudience: "downstream-api", UpstreamCommand: []string{"/bin/server"}}, hostWarns: true, setting: "BYWARD_OBO_AUDIENCE"},
-		{name: "a token exchange with its client scope and a stdio upstream names the audience", cfg: config.Config{OBOAudience: "downstream-api", OBOScopes: []string{"downstream-api"}, UpstreamCommand: []string{"/bin/server"}}, hostWarns: true, setting: "BYWARD_OBO_AUDIENCE"},
-		{name: "a token exchange on a host that restricts ptrace is quiet", cfg: config.Config{OBOAudience: "downstream-api", UpstreamCommand: []string{"/bin/server"}}},
-		{name: "a stdio upstream without On-Behalf-Of is quiet", cfg: config.Config{UpstreamCommand: []string{"/bin/server"}}, hostWarns: true},
-		{name: "a host that restricts ptrace is quiet", cfg: config.Config{OBOScopes: []string{graphUserRead}, UpstreamCommand: []string{"/bin/server"}}},
+		{name: "On-Behalf-Of with a stdio upstream warns", cfg: config.Config{Resources: []config.Resource{{Upstream: config.Upstream{OBOScopes: []string{graphUserRead}, Command: []string{"/bin/server"}}}}}, hostWarns: true, setting: "BYWARD_OBO_SCOPES"},
+		{name: "On-Behalf-Of with an HTTP upstream is quiet", cfg: config.Config{Resources: []config.Resource{{Upstream: config.Upstream{OBOScopes: []string{graphUserRead}}}}}, hostWarns: true},
+		{name: "a token exchange with a stdio upstream warns", cfg: config.Config{Resources: []config.Resource{{Upstream: config.Upstream{OBOAudience: "downstream-api", Command: []string{"/bin/server"}}}}}, hostWarns: true, setting: "BYWARD_OBO_AUDIENCE"},
+		{name: "a token exchange with its client scope and a stdio upstream names the audience", cfg: config.Config{Resources: []config.Resource{{Upstream: config.Upstream{OBOAudience: "downstream-api", OBOScopes: []string{"downstream-api"}, Command: []string{"/bin/server"}}}}}, hostWarns: true, setting: "BYWARD_OBO_AUDIENCE"},
+		{name: "a token exchange on a host that restricts ptrace is quiet", cfg: config.Config{Resources: []config.Resource{{Upstream: config.Upstream{OBOAudience: "downstream-api", Command: []string{"/bin/server"}}}}}},
+		{name: "a stdio upstream without On-Behalf-Of is quiet", cfg: config.Config{Resources: []config.Resource{{Upstream: config.Upstream{Command: []string{"/bin/server"}}}}}, hostWarns: true},
+		{name: "a host that restricts ptrace is quiet", cfg: config.Config{Resources: []config.Resource{{Upstream: config.Upstream{OBOScopes: []string{graphUserRead}, Command: []string{"/bin/server"}}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host := func() *Warning {
@@ -71,7 +71,7 @@ func TestThePtraceWarningIsGivenOnlyForOnBehalfOfWithAStdioUpstream(t *testing.T
 				}
 				return nil
 			}
-			got := isolationWarning(&tc.cfg, host)
+			got := isolationWarning(&tc.cfg, &tc.cfg.Resources[0], host)
 			if (got != nil) != (tc.setting != "") || got != nil && (got.Setting != tc.setting || got.Message != warn.Message || got.Fix != warn.Fix) {
 				t.Fatalf("warning %+v, want the host's, naming %q", got, tc.setting)
 			}

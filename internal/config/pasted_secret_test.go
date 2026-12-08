@@ -225,11 +225,11 @@ func TestAURLSettingIsShownWithoutItsQueryButUsedWhole(t *testing.T) {
 			t.Errorf("%s is shown as %q, want %q", name, shown[name], want)
 		}
 	}
-	if got := c.UpstreamURL.String(); got != "https://up.example/mcp?api_key="+pasted {
+	if got := c.Resources[0].Upstream.URL.String(); got != "https://up.example/mcp?api_key="+pasted {
 		t.Errorf("the proxy's upstream URL is %q, want it whole", got)
 	}
-	if c.ResourceDocumentation != "https://docs.example/mcp;s="+pasted+"?k="+pasted+"#"+pasted {
-		t.Errorf("the resource documentation is %q, want it whole", c.ResourceDocumentation)
+	if c.Resources[0].ResourceDocumentation != "https://docs.example/mcp;s="+pasted+"?k="+pasted+"#"+pasted {
+		t.Errorf("the resource documentation is %q, want it whole", c.Resources[0].ResourceDocumentation)
 	}
 	// The public URL and the issuer refuse a query and a fragment, but take path parameters.
 	c, err = load(t, nil, "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp;s="+pasted)
@@ -571,8 +571,8 @@ func TestTheUpstreamCommandIsShownByItsProgramAndArgumentCount(t *testing.T) {
 			if got := displayed(c, "upstream-command"); got != "/usr/local/bin/server (2 arguments not shown)" {
 				t.Errorf("the command is shown as %q", got)
 			}
-			if !slices.Equal(c.UpstreamCommand, argv) {
-				t.Errorf("the proxy runs %q, want %q", c.UpstreamCommand, argv)
+			if !slices.Equal(c.Resources[0].Upstream.Command, argv) {
+				t.Errorf("the proxy runs %q, want %q", c.Resources[0].Upstream.Command, argv)
 			}
 		})
 	}

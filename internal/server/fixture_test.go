@@ -386,3 +386,14 @@ func failureLogged(log string) bool {
 	}
 	return false
 }
+
+// flatUnit is what buildResource builds on a for its configuration's first resource: the flat
+// settings' one.
+func flatUnit(t testing.TB, a *auth) *unit {
+	t.Helper()
+	u, err := buildResource(&a.w.cfg.Resources[0], a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}

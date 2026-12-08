@@ -84,7 +84,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 	logs := &logsink.Buffer{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))
 	o := Observability{Audit: audit.New(log, nil, time.Now)}
-	up, err := newUpstream(cfg, log, o, nil, nil)
+	up, err := newUpstream(cfg, &cfg.Resources[0], log, o, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stop(t, a) })
-	srv := httptest.NewServer(Handler(cfg, log, up.handler, twoUsers{"tok-alice": "tid:alice", "tok-bob": "tid:bob"}, nil, a.sessions, o))
+	srv := httptest.NewServer(Handler(cfg, log, []mount{{resource: &cfg.Resources[0], up: up.handler, validator: twoUsers{"tok-alice": "tid:alice", "tok-bob": "tid:bob"}, sessions: flatUnit(t, a).sessions}}, nil, o))
 	t.Cleanup(srv.Close)
 	return srv, cfg, logs
 }
@@ -599,7 +599,7 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen = built{}
-		up, err := newUpstream(cfg, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+		up, err := newUpstream(cfg, &cfg.Resources[0], slog.New(slog.DiscardHandler), Observability{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -636,7 +636,7 @@ func TestEachStdioEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
 	}
 	logs := &logsink.Buffer{}
 	log := logging.New(logs, "json") // the production logger: it drops any field it does not allow
-	sc := stdioConfig(cfg, "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
+	sc := stdioConfig(cfg, &cfg.Resources[0], "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
 	sc.Evicted(stdio.Eviction{ID: stdio.Identity{Subject: "tid:alice"}, Reason: "upstream_cap", OpenStreams: 2})
 	line, ok := auditRecord(t, logs.String(), "process_evicted")
 	var rec struct {

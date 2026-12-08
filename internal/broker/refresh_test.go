@@ -977,7 +977,7 @@ func (e *env) rotateKeys(t *testing.T, add, remove []string) {
 	cfg := e.cfg
 	e.sealer, _ = token.NewSealer(ring, resourceID)
 	e.idpBox, _ = token.NewBox(ring, "idp-tokens", clock)
-	cfg.Sealer, cfg.IdPTokenBox = e.sealer, e.idpBox
+	cfg.Resources[0].Sealer, cfg.IdPTokenBox = e.sealer, e.idpBox
 	cfg.LoginBox, _ = token.NewBox(ring, "login", clock)
 	cfg.ConsentBox, _ = token.NewBox(ring, "consent", clock)
 	e.start(t, cfg)
@@ -1154,7 +1154,7 @@ func TestAccessTokensAreCappedAtTheIdPTokenWhenOnBehalfOfIsOn(t *testing.T) {
 		{"on, the shortest cap", true, IdPTokenMargin + MinCappedLifetime, MinCappedLifetime, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e := newEnv(t, func(cfg *Config) { cfg.CapAccessToIdPToken = c.cap })
+			e := newEnv(t, func(cfg *Config) { cfg.Resources[0].CapAccessToIdPToken = c.cap })
 			e.fake.Set(fakeidp.WithTokenLifetime(c.idpLife))
 			body := e.offline(t)
 			if got := body["expires_in"].(float64); got != c.want.Seconds() {
@@ -1401,4 +1401,22 @@ type failingRegistry struct{}
 
 func (failingRegistry) Client(context.Context, string) (registration.Client, error) {
 	return nil, fmt.Errorf("%w: refetch timed out", registration.ErrUnavailable)
+}
+
+// A grant whose resource this server no longer serves is refused at refresh, even when the one
+// resource served now is the default: the grant may have been consented for another resource (a
+// resources file's, before a return to the flat settings), and a grant belongs to one resource
+// (ADR-0035 §4).
+func TestARefreshOfAGrantForAResourceNoLongerServedIsRefused(t *testing.T) {
+	e := newEnv(t)
+	rt := e.offline(t)["refresh_token"].(string)
+	other := anotherResource(t, "https://mcp.example.com/a", "mcp")
+	other.Default = true
+	cfg := e.cfg
+	cfg.Resources = []Resource{other}
+	e.start(t, cfg)
+	res, body := e.refresh(t, rt, "")
+	if res.StatusCode != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Fatalf("refresh of a grant for %s at a server serving only %s: %d %v; want 400 invalid_grant", resourceID, other.URL, res.StatusCode, body["error"])
+	}
 }

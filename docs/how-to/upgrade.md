@@ -31,6 +31,9 @@ a new image.
    ([commands](../reference/commands.md#byward-doctor)). It checks the proxy as a client would, the
    IdP, and the host.
 
+Changing `BYWARD_PUBLIC_URL` (or a resource's path) signs clients out at their next refresh; they
+sign in again.
+
 ### Roll back
 
 - **Without a schema migration** between the two versions, start the older image again.

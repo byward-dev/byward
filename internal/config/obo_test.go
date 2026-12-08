@@ -12,8 +12,8 @@ func TestOnBehalfOfSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.OBOScopes) != 0 || c.OBOHeader != "X-Byward-Downstream-Token" {
-		t.Fatalf("defaults: scopes %q, header %q, want off and X-Byward-Downstream-Token", c.OBOScopes, c.OBOHeader)
+	if len(c.Resources[0].Upstream.OBOScopes) != 0 || c.Resources[0].Upstream.OBOHeader != "X-Byward-Downstream-Token" {
+		t.Fatalf("defaults: scopes %q, header %q, want off and X-Byward-Downstream-Token", c.Resources[0].Upstream.OBOScopes, c.Resources[0].Upstream.OBOHeader)
 	}
 	for name, scopes := range map[string][]string{
 		"Microsoft Graph":         {"https://graph.microsoft.com/User.Read", "https://graph.microsoft.com/Mail.Read"},
@@ -30,8 +30,8 @@ func TestOnBehalfOfSettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(c.OBOScopes, scopes) || c.OBOHeader != header {
-				t.Fatalf("got scopes %q header %q, want %q %q", c.OBOScopes, c.OBOHeader, scopes, header)
+			if !slices.Equal(c.Resources[0].Upstream.OBOScopes, scopes) || c.Resources[0].Upstream.OBOHeader != header {
+				t.Fatalf("got scopes %q header %q, want %q %q", c.Resources[0].Upstream.OBOScopes, c.Resources[0].Upstream.OBOHeader, scopes, header)
 			}
 		})
 	}
@@ -71,8 +71,8 @@ func TestTheDownstreamTokensFormIsBearerOrBare(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.OBOHeaderValue != c.want {
-				t.Fatalf("OBOHeaderValue %q, want %q", got.OBOHeaderValue, c.want)
+			if got.Resources[0].Upstream.OBOHeaderValue != c.want {
+				t.Fatalf("OBOHeaderValue %q, want %q", got.Resources[0].Upstream.OBOHeaderValue, c.want)
 			}
 		})
 	}
@@ -109,8 +109,8 @@ func TestOnBehalfOfMayUseAuthorizationOnceTheAssertionHasMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.OBOHeader != "Authorization" || c.AssertionHeader != "X-Byward-Assertion" {
-		t.Fatalf("OBO header %q, assertion header %q, want Authorization and X-Byward-Assertion", c.OBOHeader, c.AssertionHeader)
+	if c.Resources[0].Upstream.OBOHeader != "Authorization" || c.Resources[0].Upstream.AssertionHeader != "X-Byward-Assertion" {
+		t.Fatalf("OBO header %q, assertion header %q, want Authorization and X-Byward-Assertion", c.Resources[0].Upstream.OBOHeader, c.Resources[0].Upstream.AssertionHeader)
 	}
 }
 
@@ -196,8 +196,8 @@ func TestOnBehalfOfLoadsWithAStdioUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.OBOScopes) != 1 || c.UpstreamCommand == nil {
-		t.Fatalf("scopes %q, command %q; want On-Behalf-Of with the stdio upstream", c.OBOScopes, c.UpstreamCommand)
+	if len(c.Resources[0].Upstream.OBOScopes) != 1 || c.Resources[0].Upstream.Command == nil {
+		t.Fatalf("scopes %q, command %q; want On-Behalf-Of with the stdio upstream", c.Resources[0].Upstream.OBOScopes, c.Resources[0].Upstream.Command)
 	}
 }
 
@@ -285,8 +285,8 @@ func TestTheTokenExchangeIsReadAndRefusedWhereItCannotWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if on := cfg.OBOAudience != ""; cfg.DownstreamTokens() != on || on && cfg.OBOAudience != "downstream-api" || !slices.Equal(cfg.OBOScopes, c.scopes) {
-				t.Fatalf("audience %q, scopes %q, downstream tokens %v; want scopes %q", cfg.OBOAudience, cfg.OBOScopes, cfg.DownstreamTokens(), c.scopes)
+			if on := cfg.Resources[0].Upstream.OBOAudience != ""; cfg.Resources[0].Upstream.DownstreamTokens() != on || on && cfg.Resources[0].Upstream.OBOAudience != "downstream-api" || !slices.Equal(cfg.Resources[0].Upstream.OBOScopes, c.scopes) {
+				t.Fatalf("audience %q, scopes %q, downstream tokens %v; want scopes %q", cfg.Resources[0].Upstream.OBOAudience, cfg.Resources[0].Upstream.OBOScopes, cfg.Resources[0].Upstream.DownstreamTokens(), c.scopes)
 			}
 			wantClient, wantSecret, wantSignIn := "", "", ""
 			if slices.Contains(c.env, client) {

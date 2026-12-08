@@ -61,7 +61,7 @@ func TestTheUpstreamGetsTheOperatorCredentialAndTheAssertionNeverTheClientsCopie
 			if !ok {
 				t.Fatalf("%s at the upstream: %q, want the assertion", tc.assertionHeader, got.Header.Get(tc.assertionHeader))
 			}
-			if c := verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.UpstreamURL.String()); c["sub"] != "tid:oid" {
+			if c := verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.Resources[0].Upstream.URL.String()); c["sub"] != "tid:oid" {
 				t.Fatalf("assertion claims %v", c)
 			}
 			if strings.Contains(a.logs.String(), "op-key-7f3a") {

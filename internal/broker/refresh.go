@@ -82,12 +82,25 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, invalid)
 		return
 	}
+	// No fallback to the default resource: a grant whose resource is no longer served may have been
+	// consented for another one (a resources file's, before a return to the flat settings), and a
+	// grant belongs to one resource (ADR-0035 §4). A flat grant made before a change of the public
+	// URL so ends at its next refresh, as its access tokens already did.
+	res, ok := b.resourceByURL(g.Resource)
+	if !ok {
+		b.tokenFail(w, r, invalid)
+		return
+	}
+	if desc, other := otherResource(f.Get("resource"), res); other {
+		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
+		return
+	}
 	scopes, ok := narrowScopes(f.Get("scope"), g.Scopes)
 	if !ok {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_scope", "the requested scope exceeds the grant"})
 		return
 	}
-	sealed, asserted, idpExpiry, e, ok := b.refreshIdP(r, g, now)
+	sealed, asserted, idpExpiry, e, ok := b.refreshIdP(r, g, res, now)
 	if !ok && e == requestEnded {
 		if shutdown.AnswerIfEnded(w, r) {
 			return
@@ -120,7 +133,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.recordUse(ctx, client, now)
-	b.issue(w, r, client.ID(), g.ID, g.Subject, asserted, idpExpiry, now, g.ExpiresAt, scopes, next)
+	b.issue(w, r, res, client.ID(), g.ID, g.Subject, asserted, idpExpiry, now, g.ExpiresAt, scopes, next)
 }
 
 // idpUnavailable is the answer to a refresh the IdP could not serve for now.
@@ -143,7 +156,7 @@ var requestEnded = tokenError{}
 // until its request ended); when the IdP says the user must sign in
 // again, or the identity no longer matches or passes the gate, the grant is revoked. When the gate
 // cannot decide, it returns the error together with the sealed new tokens, for the caller to keep.
-func (b *Broker) refreshIdP(r *http.Request, g store.Grant, now time.Time) ([]byte, assertedClaims, time.Time, tokenError, bool) {
+func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now time.Time) ([]byte, assertedClaims, time.Time, tokenError, bool) {
 	ctx := r.Context()
 	signInAgain := tokenError{http.StatusBadRequest, "invalid_grant", "sign in again"}
 	// end revokes the grant; revoke logs why, with the IdP's name and attrs when attrs are given.
@@ -211,7 +224,7 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, now time.Time) ([]by
 			ClientID: g.ClientID, UserKey: id.Subject, IdP: b.cfg.IdPName, GrantID: g.ID})
 		return end("the access gate refused the user on refresh; grant revoked")
 	}
-	asserted := b.cfg.Assert.claimsOf(*id)
+	asserted := res.Assert.claimsOf(*id)
 	sealed, err := b.sealIdPTokens(ctx, g, fresh, asserted)
 	if err != nil {
 		// The IdP's new tokens are lost: nothing safe is left to store. With an IdP whose refresh

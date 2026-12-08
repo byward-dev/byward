@@ -28,7 +28,7 @@ func TestATrailerNamedLikeAProxySetHeaderNeverReachesTheUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	// X-Not-Ours: the drop covers every name, not only the ones the proxy strips.
-	names := append([]string{a.cfg.AssertionHeader, "X-Api-Key", "X-Not-Ours"}, config.IdentityHeaderNames...)
+	names := append([]string{a.cfg.Resources[0].Upstream.AssertionHeader, "X-Api-Key", "X-Not-Ours"}, config.IdentityHeaderNames...)
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", io.NopCloser(strings.NewReader(body))) // no length: chunked, with trailers
@@ -58,7 +58,7 @@ func TestATrailerNamedLikeAProxySetHeaderNeverReachesTheUpstream(t *testing.T) {
 			t.Errorf("%s at the upstream: %q, want at most the proxy's own value", n, v)
 		}
 	}
-	if got.Header.Get("X-Api-Key") != upstreamCredential || !strings.HasPrefix(got.Header.Get(a.cfg.AssertionHeader), "Bearer ") {
-		t.Fatalf("credential %q, assertion %q: the proxy's own headers are missing", got.Header.Get("X-Api-Key"), got.Header.Get(a.cfg.AssertionHeader))
+	if got.Header.Get("X-Api-Key") != upstreamCredential || !strings.HasPrefix(got.Header.Get(a.cfg.Resources[0].Upstream.AssertionHeader), "Bearer ") {
+		t.Fatalf("credential %q, assertion %q: the proxy's own headers are missing", got.Header.Get("X-Api-Key"), got.Header.Get(a.cfg.Resources[0].Upstream.AssertionHeader))
 	}
 }

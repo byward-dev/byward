@@ -44,7 +44,7 @@ func (b *Broker) metadataHandler() http.Handler {
 		// refresh token to any client that registered the refresh_token grant, with or without it
 		// (ADR-0006 §4, amended for #287). It is never in the challenge or the protected resource
 		// metadata, which the spec advises against.
-		"scopes_supported": SupportedScopes(b.cfg.Scope),
+		"scopes_supported": SupportedScopes(b.cfg.Resources...),
 		"authorization_response_iss_parameter_supported": true,
 		"client_id_metadata_document_supported":          b.cfg.CIMD, // ADR-0008 §1
 	}
@@ -95,6 +95,9 @@ type login struct {
 	// lifetime ("up to 30 days" by default) for a client that registered the refresh_token grant. The callback grants refresh
 	// tokens and remembers the consent by it, not by the registration it reads later (#287).
 	Refresh bool `json:"rt,omitempty"`
+	// Resource is the URL of the resource the login is for (ADR-0035); empty for the default one,
+	// so the flat settings' cookie is as it was.
+	Resource string `json:"rs,omitempty"`
 }
 
 func (b *Broker) cookieName(idpState string) string {
@@ -155,17 +158,21 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 		fail(refusedInvalidRequest, "invalid_request", "prompt=none cannot be combined with other prompt values (OIDC Core 1.0 §3.1.2.1)")
 		return
 	}
-	if desc, foreign := b.foreignResource(q.Get("resource")); foreign {
+	res, desc, ok := b.requestedResource(q.Get("resource"), q.Get("scope"))
+	if !ok {
 		fail("invalid_target", "invalid_target", desc)
 		return
 	}
-	scopes, ok := b.scopes(q.Get("scope"))
+	scopes, ok := scopesFor(q.Get("scope"), res)
 	if !ok {
-		fail("invalid_scope", "invalid_scope", "supported scopes: "+strings.Join(SupportedScopes(b.cfg.Scope), " "))
+		fail("invalid_scope", "invalid_scope", "supported scopes: "+strings.Join(SupportedScopes(*res), " "))
 		return
 	}
 	l := login{ClientID: client.ID(), RedirectURI: redirect, State: q.Get("state"), Challenge: q.Get("code_challenge"),
 		Scopes: scopes, IdPState: randomID() + randomID(), Nonce: randomID(), Verifier: randomID() + randomID(), Refresh: client.AllowsRefresh()}
+	if !res.Default {
+		l.Resource = res.URL.String()
+	}
 	// Refused now rather than lost later: a browser drops a cookie over 4 KB, which would surface
 	// only at the callback as an expired sign-in.
 	if _, err := encodeLogin(l); err != nil {
@@ -325,21 +332,18 @@ func validChallenge(c string) bool {
 // offlineAccess is the scope that stands for a grant's refresh tokens (ADR-0006 §4).
 const offlineAccess = "offline_access"
 
-// SupportedScopes are the scopes the broker serves with resource scope scope: the metadata's
-// scopes_supported, what /authorize accepts, and what a DCR client may register.
-func SupportedScopes(scope string) []string { return []string{scope, offlineAccess} }
-
 // withoutOffline returns a copy of scopes without offline_access.
 func withoutOffline(scopes []string) []string {
 	return slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return s == offlineAccess })
 }
 
-// scopes returns the requested scopes, defaulting to the resource scope; unknown scopes fail.
-func (b *Broker) scopes(raw string) ([]string, bool) {
+// scopesFor returns the scopes requested of res, defaulting to its scope; any other scope fails,
+// another resource's included.
+func scopesFor(raw string, res *Resource) ([]string, bool) {
 	if strings.TrimSpace(raw) == "" {
-		return []string{b.cfg.Scope}, true
+		return []string{res.Scope}, true
 	}
-	supported := SupportedScopes(b.cfg.Scope)
+	supported := SupportedScopes(*res)
 	var out []string
 	for _, s := range strings.Fields(raw) {
 		if !slices.Contains(supported, s) {
@@ -453,6 +457,16 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		b.cfg.Log.ErrorContext(ctx, "broker error", "error", err)
 		b.refuseSilently(w, r, "", l, "server_error", "the proxy could not finish the sign-in; try again")
 	}
+	res, ok := b.loginResource(l)
+	if !ok {
+		b.refuseAuthorization(r, audit.Event{Reason: "invalid_target", ClientID: l.ClientID})
+		if l.Silent {
+			b.refuseSilently(w, r, "", l, "invalid_target", staleResourceTitle)
+			return
+		}
+		b.page(w, r, http.StatusBadRequest, staleResourceTitle, staleResourceHint)
+		return
+	}
 	if err := b.cfg.Gate.Allow(ctx, id); err != nil {
 		var d Denial
 		if !errors.As(err, &d) {
@@ -482,7 +496,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		remembered = c
 	}
 	now := b.cfg.Now()
-	sealedTokens, err := b.cfg.IdPTokenBox.Seal(marshalSecrets(toks, b.cfg.Assert.claimsOf(id)), now.Add(b.cfg.GrantLifetime))
+	sealedTokens, err := b.cfg.IdPTokenBox.Seal(marshalSecrets(toks, res.Assert.claimsOf(id)), now.Add(b.cfg.GrantLifetime))
 	if err != nil {
 		failed(err)
 		return
@@ -493,7 +507,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 	g, err := b.cfg.Store.CreateGrant(ctx, store.Grant{ID: randomID(), ClientID: l.ClientID, Subject: id.Subject, Issuer: id.Issuer,
 		// Short-lived until the code is redeemed (token.go extends it), so an abandoned login does
 		// not leave a 30-day grant holding IdP tokens.
-		Resource: b.cfg.Resource.String(), Scopes: grantScopes, IdPTokens: []byte(sealedTokens), CreatedAt: now, ExpiresAt: now.Add(LoginLifetime)})
+		Resource: res.URL.String(), Scopes: grantScopes, IdPTokens: []byte(sealedTokens), CreatedAt: now, ExpiresAt: now.Add(LoginLifetime)})
 	if err != nil {
 		failed(err)
 		return
@@ -503,7 +517,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		failed(err)
 		return
 	}
-	code, err := b.cfg.Sealer.Seal(token.Code, token.Claims{GrantID: g.ID, Subject: id.Subject, IssuedAt: now, ExpiresAt: now.Add(CodeLifetime)})
+	code, err := res.Sealer.Seal(token.Code, token.Claims{GrantID: g.ID, Subject: id.Subject, IssuedAt: now, ExpiresAt: now.Add(CodeLifetime)})
 	if err != nil {
 		failed(err)
 		return

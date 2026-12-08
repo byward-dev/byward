@@ -12,6 +12,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/denylist"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/mcpsession"
@@ -26,28 +27,39 @@ import (
 // maxRateLimitKeys bounds the client addresses each OAuth endpoint tracks (ADR-0018 §8).
 const maxRateLimitKeys = 100000
 
-// auth is what authenticated mode adds: the broker's routes, the access-token validator and the
-// readiness checks for its keys and store.
+// auth is the authorization server, which every resource shares (ADR-0035 §11): the broker's routes,
+// the readiness checks for its keys and store, and what buildResource builds each resource from.
 type auth struct {
-	register  func(*http.ServeMux)
-	validator resource.Validator
-	checks    []health.Check
+	register func(*http.ServeMux)
+	checks   []health.Check
 	// background runs until ctx ends: it keeps the revocation list fresh (ADR-0006 §3) and removes
 	// expired store rows (ADR-0007 §1).
 	background func(ctx context.Context)
 	// closeStore releases the store; Run calls it after the background work has stopped.
 	closeStore func() error
+	// jwks serves the identity assertion's keys; nil when no resource's upstream is HTTP.
+	jwks http.Handler
+	w    *wiring
+	deny *denylist.List
+	// app validates app-only tokens (ADR-0022); nil while they are off.
+	app resource.Validator
+}
+
+// unit is what one resource adds to the authorization server (ADR-0035 §11): its access-token
+// validator, with its own sealer, its MCP session binder, and what its upstream presents.
+type unit struct {
+	validator resource.Validator
 	// sessions binds legacy-era MCP sessions to the user (ADR-0004 §2, invariant 13).
 	sessions func(http.Handler) http.Handler
-	// minter signs the identity assertion and jwks serves its keys; both nil for a stdio upstream.
+	// minter signs the identity assertion, with the resource's upstream as aud; nil for a stdio
+	// upstream.
 	minter *assertion.Minter
 	// downstream is On-Behalf-Of (ADR-0017); nil when it is off.
 	downstream *downstreamTokens
-	jwks       http.Handler
 }
 
-// buildAuth wires the broker: sealing keys, Entra, static clients, the access gate and the SQLite
-// store. Errors name the file or setting at fault.
+// buildAuth wires the authorization server: sealing keys, the IdP, client registration, the access
+// gate, the store and the broker. Errors name the file or setting at fault.
 func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Observability) (_ *auth, err error) {
 	logPaths(cfg, log)
 	parts, err := loadAuthParts(cfg, idpHTTPClient)
@@ -57,7 +69,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	if err := parts.idp.refusal(time.Now()); err != nil {
 		return nil, err
 	}
-	ring, sealer, ip, static, g := parts.ring, parts.sealer, parts.idp, parts.static, parts.gate
+	ring, ip, static, g := parts.ring, parts.idp, parts.static, parts.gate
 	auditStartup(o.Audit, ring, static.IDs())
 	log.Info("client sources", "static_clients", len(static.IDs()), "cimd", cfg.CIMD, "dcr", cfg.DCR)
 	// What check and doctor report too, the PostgreSQL store's need for the same keys included.
@@ -82,7 +94,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 			_ = st.Close()
 		}
 	}()
-	w := &wiring{cfg: cfg, log: log, o: o, parts: parts, store: st,
+	w := &wiring{cfg: cfg, log: log, o: o, parts: parts, store: st, resources: brokerResources(cfg, parts),
 		guard: ssrfguard.New(ssrfguard.Config{})} // every client-supplied URL (CIMD documents, jwks_uri) goes through it
 	clients := registration.Chain{static}
 	var registrar broker.Registrar
@@ -99,19 +111,19 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		}
 	}
 	ops := broker.IdPOperations
-	if cfg.DownstreamTokens() {
+	if slices.ContainsFunc(cfg.Resources, func(r config.Resource) bool { return r.Upstream.DownstreamTokens() }) {
 		ops = append(slices.Clone(ops), opOnBehalfOf)
 	}
 	o.Metrics.SeedIdPAlerts(ip.name, ops, alertReasons())
-	b, err := newBroker(broker.Config{Issuer: cfg.Issuer(), Origin: cfg.Origin(), Resource: cfg.PublicURL, Scope: cfg.Scope,
+	b, err := newBroker(broker.Config{Issuer: cfg.Issuer(), Origin: cfg.Origin(), Resources: w.resources,
 		IdPName: ip.name, IdPLabel: ip.label, IdPScopes: ip.scope, IdP: ip.adapter, Clients: clients, CIMD: cfg.CIMD, Registrar: registrar, ObserveRegistration: o.Metrics.DCRRegistration,
-		Store: st, Sealer: sealer, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, Gate: g,
-		UpstreamName: cfg.ResourceName, ScopeText: cfg.ScopeDescription, OperatorName: cfg.OperatorName, CapAccessToIdPToken: cfg.DownstreamTokens(),
+		Store: st, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, Gate: g,
+		OperatorName:  cfg.OperatorName,
 		SecureCookies: cfg.PublicURL.Scheme == "https", Log: log,
 		Audit: o.Audit, Limiter: ratelimit.New(cfg.OAuthRateLimits, maxRateLimitKeys, time.Now, o.Metrics.RateLimited),
 		ObserveIdP:      func(op, outcome string, d time.Duration) { o.Metrics.IdP(ip.name, op, outcome, d) },
 		ObserveIdPAlert: func(op, reason string) { o.Metrics.IdPAlert(ip.name, op, reason) },
-		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, Assert: assertedClaims(cfg), JWKSURI: assertionJWKSURI(cfg, parts)})
+		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: assertionJWKSURI(cfg, parts)})
 	if err != nil {
 		return nil, err
 	}
@@ -128,47 +140,73 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	if err := deny.Sync(syncCtx); err != nil {
 		return nil, fmt.Errorf("loading the revocation list: %w", err)
 	}
-	sealed, err := token.NewValidator(sealer, deny, parts.clientDeny, nil)
-	if err != nil {
-		return nil, err
-	}
 	app, err := wireAppTokens(w, deny)
 	if err != nil {
 		return nil, err
 	}
-	v := resource.Dispatch(token.Prefix, sealed, app)
 	log.Info("broker ready", "reason", "keys "+fmt.Sprint(len(ring.KeyIDs()))+", signing with "+ring.SigningKeyID()+"")
-	a := &auth{register: b.Register, validator: v, checks: readiness(ring, st), background: func(ctx context.Context) { runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit)) }, closeStore: st.Close,
-		sessions: func(next http.Handler) http.Handler {
-			return mcpsession.Bind(mcpsession.Config{Box: parts.sessionBox, Upstream: upstreamID(cfg), User: signedInUser,
-				Lifetime: b.GrantLifetime(), Audit: o.Audit, Log: log}, next)
-		}}
 	w.broker = b
-	for _, feature := range authFeatures {
-		if err := feature(w, a); err != nil {
-			return nil, err
-		}
+	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context) { runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit)) }, closeStore: st.Close,
+		w: w, deny: deny, app: app}
+	if k := parts.assertionKeys; k != nil {
+		a.jwks = k.JWKSHandler()
 	}
 	return a, nil
 }
 
+// brokerResources are the resources the broker issues tokens for, each with its own sealer.
+func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
+	rs := make([]broker.Resource, len(cfg.Resources))
+	for i := range cfg.Resources {
+		r := &cfg.Resources[i]
+		u := cfg.URL(r)
+		rs[i] = broker.Resource{URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: assertedClaims(r),
+			UpstreamName: r.ResourceName, ScopeText: r.ScopeDescription, CapAccessToIdPToken: r.Upstream.DownstreamTokens(), Default: r == cfg.DefaultResource}
+	}
+	return rs
+}
+
+// buildResource wires what resource r adds to the authorization server a (ADR-0035 §11): a
+// validator that opens only r's tokens, the MCP session binder, and, for its upstream, the
+// identity assertion's minter and On-Behalf-Of.
+func buildResource(r *config.Resource, a *auth) (*unit, error) {
+	w := a.w
+	sealed, err := token.NewValidator(w.parts.sealers[w.cfg.URL(r).String()], a.deny, w.parts.clientDeny, nil)
+	if err != nil {
+		return nil, err
+	}
+	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, a.app),
+		sessions: func(next http.Handler) http.Handler {
+			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: upstreamID(r), User: signedInUser,
+				Lifetime: w.broker.GrantLifetime(), Audit: w.o.Audit, Log: w.log}, next)
+		}}
+	for _, feature := range resourceFeatures {
+		if err := feature(w, r, u); err != nil {
+			return nil, err
+		}
+	}
+	return u, nil
+}
+
 // wiring is what buildAuth has built so far, for the feature files' wiring steps.
 type wiring struct {
-	cfg    *config.Config
-	log    *slog.Logger
-	o      Observability
-	parts  *authParts
-	store  openedStore
-	guard  *ssrfguard.Fetcher
-	broker *broker.Broker // set once the broker is built, before authFeatures run
+	cfg   *config.Config
+	log   *slog.Logger
+	o     Observability
+	parts *authParts
+	store openedStore
+	guard *ssrfguard.Fetcher
+	// resources are what the broker knows of each resource.
+	resources []broker.Resource
+	broker    *broker.Broker // set once the broker is built, before any resource is
 }
 
 // clientSources add client registries after the static clients, in this order; each returns nil
 // when its feature is off, and the registry that also registers clients (DCR) as the Registrar.
 var clientSources = []func(*wiring) (registration.Registry, broker.Registrar, error){wireCIMD, wireDCR}
 
-// authFeatures complete auth once the broker is built, in this order.
-var authFeatures = []func(*wiring, *auth) error{wireAssertion, wireOBO}
+// resourceFeatures complete a resource's unit, in this order.
+var resourceFeatures = []func(*wiring, *config.Resource, *unit) error{wireAssertion, wireOBO}
 
 // auditStartup records the keys and static clients the proxy starts with (ADR-0021 §3).
 func auditStartup(rec *audit.Log, ring *token.KeyRing, staticClients []string) {
@@ -204,12 +242,12 @@ var idpHTTPClient *http.Client
 var newBroker = broker.New
 
 // logPaths logs the absolute paths the proxy uses, defaults resolved (ADR-0007 §6); the assertion
-// keys' only for an HTTP upstream, and the SQLite store's only when it is the store.
+// keys' only when a resource's upstream is HTTP, and the SQLite store's only when it is the store.
 func logPaths(cfg *config.Config, log *slog.Logger) {
 	paths := []struct{ setting, value string }{
 		{"BYWARD_DATA_DIR", cfg.DataDir}, {"BYWARD_KEYS_DIR", cfg.KeysDir}, {"BYWARD_STATIC_CLIENTS_FILE", cfg.StaticClientsFile},
 	}
-	if cfg.UpstreamCommand == nil {
+	if slices.ContainsFunc(cfg.Resources, func(r config.Resource) bool { return r.Upstream.Command == nil }) { // as assertionKeys decides
 		paths = append(paths, struct{ setting, value string }{"BYWARD_ASSERTION_KEYS_DIR", cfg.AssertionKeysDir})
 	}
 	if cfg.StorePostgresDSN == "" {

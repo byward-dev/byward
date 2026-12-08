@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,99 +25,96 @@ import (
 type Resource struct {
 	Name, Path string
 
-	UpstreamURL                                  *url.URL // nil for a stdio upstream
-	UpstreamHeaderTimeout                        time.Duration
-	UpstreamCredential, UpstreamCredentialHeader string
-	UpstreamStripHeaders                         []string
-	UpstreamCommand                              []string
-	UpstreamEnv                                  map[string]string
-	StdioStreamIdleTimeout, StdioRequestTimeout  time.Duration
-	StdioIsolation                               string
-	StdioIsolationPaths                          []IsolationPath
-
+	// Scope is advertised in the resource's metadata and 401 challenges; ScopeDescription words it on
+	// the consent page (ADR-0010 §4); ResourceName and ResourceDocumentation are its metadata's.
 	Scope, ScopeDescription, ResourceName, ResourceDocumentation string
 
-	AssertionHeader                           string
-	AssertionClaims                           []string
-	AssertionUnverifiedEmail, IdentityHeaders bool
+	// Upstream is the MCP server the resource fronts, and what each request to it carries.
+	Upstream Upstream
 
-	OBOScopes                              []string
-	OBOAudience, OBOHeader, OBOHeaderValue string
-
-	// Settings are the resource's keys as the resources file gives them, or their defaults, in
-	// registry order, for --print-config and the startup log; SecretFiles the files its secrets were
+	// settings are the resource's keys as the resources file gives them, or their defaults, in
+	// registry order, for --print-config and the startup log; secretFiles the files its secrets were
 	// read from. Both are empty for the flat settings' resource: Config.Values has those.
-	Settings    []Value
-	SecretFiles []SecretFile
+	settings    []Value
+	secretFiles []SecretFile
 
 	values *Values // the resource's keys over the proxy's own settings; nil for the flat settings' resource
 }
 
-// resourceOf is the Resource called name at path, its fields copied from c, whose per-resource fields
-// were filled from v: the flat settings, or one resource's keys over the proxy's own settings.
-func resourceOf(name, path string, c *Config, v *Values) Resource {
-	r := Resource{Name: name, Path: path,
-		UpstreamURL: c.UpstreamURL, UpstreamHeaderTimeout: c.UpstreamHeaderTimeout,
-		UpstreamCredential: c.UpstreamCredential, UpstreamCredentialHeader: c.UpstreamCredentialHeader,
-		UpstreamStripHeaders: c.UpstreamStripHeaders, UpstreamCommand: c.UpstreamCommand, UpstreamEnv: c.UpstreamEnv,
-		StdioStreamIdleTimeout: c.StdioStreamIdleTimeout, StdioRequestTimeout: c.StdioRequestTimeout,
-		StdioIsolation: c.StdioIsolation, StdioIsolationPaths: c.StdioIsolationPaths,
-		Scope: c.Scope, ScopeDescription: c.ScopeDescription, ResourceName: c.ResourceName, ResourceDocumentation: c.ResourceDocumentation,
-		AssertionHeader: c.AssertionHeader, AssertionClaims: c.AssertionClaims,
-		AssertionUnverifiedEmail: c.AssertionUnverifiedEmail, IdentityHeaders: c.IdentityHeaders,
-		OBOScopes: c.OBOScopes, OBOAudience: c.OBOAudience, OBOHeader: c.OBOHeader, OBOHeaderValue: c.OBOHeaderValue}
-	if v.resource != "" {
-		for _, val := range v.Effective() {
-			if val.Setting.PerResource {
-				r.Settings = append(r.Settings, val)
-			}
-		}
-		r.SecretFiles = v.SecretFiles()
-		r.values = v
+// Upstream is one upstream (CONTEXT.md): the MCP server a resource fronts, HTTP or stdio, and what
+// byward sends it: the operator's credential, the identity assertion and a downstream token (ADR-0035
+// §11). Its fields are filled from the per-resource settings of the same names.
+type Upstream struct {
+	URL *url.URL // nil for a stdio upstream
+	// HeaderTimeout bounds the wait for the HTTP upstream's response headers.
+	HeaderTimeout time.Duration
+	// Credential is the operator's header value for the HTTP upstream, sent in
+	// CredentialHeader (ADR-0016 §7); "" when there is none. Never logged.
+	Credential, CredentialHeader string
+	// StripHeaders are the operator's extra request headers the relay removes, canonical.
+	StripHeaders []string
+	// A stdio upstream (ADR-0003): its argv and the operator env of its processes (a secret setting's
+	// values: the proxy puts none in an error or a log, though the upstream's own stderr is logged as
+	// written).
+	Command []string
+	Env     map[string]string
+	// StdioStreamIdleTimeout lets the stdio caps evict a process held only by quiet streams; 0 never.
+	StdioStreamIdleTimeout time.Duration
+	// StdioRequestTimeout bounds the wait for a stdio upstream's first answer to a request.
+	StdioRequestTimeout time.Duration
+	// StdioIsolation is auto, on or off: whether each stdio upstream process is confined with
+	// Landlock (ADR-0003 as amended for #182). StdioIsolationPaths are the operator's extra paths.
+	StdioIsolation      string
+	StdioIsolationPaths []IsolationPath
+
+	// The identity assertion (ADR-0016): the header that carries it and the optional claims it asserts
+	// (a subset of AssertionClaimNames). AssertionUnverifiedEmail asserts an opted-in email the IdP
+	// does not vouch for, too; IdentityHeaders also sends the user in the plain IdentityHeaderNames
+	// headers (ADR-0016 §5).
+	AssertionHeader                           string
+	AssertionClaims                           []string
+	AssertionUnverifiedEmail, IdentityHeaders bool
+
+	// OBOScopes are the downstream API's scopes: Entra's On-Behalf-Of (ADR-0017), where empty means
+	// off, or the token exchange's (ADR-0033). OBOAudience is the token exchange's audience, set only
+	// with an oidc IdP, where it turns the exchange on. OBOHeader carries the downstream token to the
+	// HTTP upstream; OBOHeaderValue is its form, bearer (Bearer <token>) or bare (the token alone, for
+	// an upstream that adds Bearer itself, #827).
+	OBOScopes                              []string
+	OBOAudience, OBOHeader, OBOHeaderValue string
+}
+
+// DownstreamTokens reports whether the upstream gets a downstream token: Entra's On-Behalf-Of
+// (scopes) or an oidc IdP's token exchange (an audience).
+func (u *Upstream) DownstreamTokens() bool { return len(u.OBOScopes) > 0 || u.OBOAudience != "" }
+
+// ValuesOf are the Values r's settings were read from, which name them as the operator gave them:
+// the resource's keys over the proxy's own settings, or c's for the flat settings' resource.
+func (c *Config) ValuesOf(r *Resource) *Values {
+	if r.values != nil {
+		return r.values
 	}
-	return r
+	return c.Values
+}
+
+// URL is r's resource URL: the public URL's origin and r's path (ADR-0035 §3). For the flat
+// settings' resource it is the public URL.
+func (c *Config) URL(r *Resource) *url.URL {
+	u := *c.PublicURL
+	if r.Path != u.Path { // the flat resource's URL is the public URL, as written
+		u.Path, u.RawPath = r.Path, ""
+	}
+	return &u
 }
 
 // Named is how a warning names the setting called name: its variable, as for the flat settings,
-// or, in a resource's Views, the resources file's name, the resource and the key (ADR-0035 §2).
+// or, in a resource's Values (Config.ValuesOf), the resources file's name, the resource and the key
+// (ADR-0035 §2).
 func (v *Values) Named(name string) string {
 	if val := v.valueOf(name); v != nil && v.resource != "" && val.From != "" {
 		return val.From
 	}
 	return lookup(name).Env()
-}
-
-// Views are c as each resource's upstream sees it, for check --offline: c itself for the flat
-// settings (or a Config built by hand, which has no Resources), else per resource of the file c with
-// that resource's fields, its settings named as its keys. Temporary, with Config's own per-resource
-// fields: #860 removes both, and the server takes a Resource.
-func (c *Config) Views() []*Config {
-	if c.DefaultResource != nil || len(c.Resources) == 0 {
-		return []*Config{c}
-	}
-	views := make([]*Config, 0, len(c.Resources))
-	for _, r := range c.Resources {
-		views = append(views, c.view(r))
-	}
-	return views
-}
-
-// view is c with r's per-resource fields and r's settings (Views).
-func (c *Config) view(r Resource) *Config {
-	v := *c
-	v.UpstreamURL, v.UpstreamHeaderTimeout = r.UpstreamURL, r.UpstreamHeaderTimeout
-	v.UpstreamCredential, v.UpstreamCredentialHeader = r.UpstreamCredential, r.UpstreamCredentialHeader
-	v.UpstreamStripHeaders, v.UpstreamCommand, v.UpstreamEnv = r.UpstreamStripHeaders, r.UpstreamCommand, r.UpstreamEnv
-	v.StdioStreamIdleTimeout, v.StdioRequestTimeout = r.StdioStreamIdleTimeout, r.StdioRequestTimeout
-	v.StdioIsolation, v.StdioIsolationPaths = r.StdioIsolation, r.StdioIsolationPaths
-	v.Scope, v.ScopeDescription, v.ResourceName, v.ResourceDocumentation = r.Scope, r.ScopeDescription, r.ResourceName, r.ResourceDocumentation
-	v.AssertionHeader, v.AssertionClaims = r.AssertionHeader, r.AssertionClaims
-	v.AssertionUnverifiedEmail, v.IdentityHeaders = r.AssertionUnverifiedEmail, r.IdentityHeaders
-	v.OBOScopes, v.OBOAudience, v.OBOHeader, v.OBOHeaderValue = r.OBOScopes, r.OBOAudience, r.OBOHeader, r.OBOHeaderValue
-	if r.values != nil {
-		v.Values = r.values
-	}
-	return &v
 }
 
 // SourceResource is a value given as a key of a resource in the resources file.
@@ -199,7 +197,7 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		if r == nil {
 			continue
 		}
-		label := fileName + ": resource " + r.Name
+		label := resourceLabel(fileName, r.Name)
 		switch {
 		case seenName[r.Name]:
 			errs = append(errs, errorf("%s: name: want a name no other resource has; got %s again", label, r.Name))
@@ -210,9 +208,9 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		if len(rErrs) > 0 {
 			continue
 		}
-		anyHTTP = anyHTTP || r.UpstreamURL != nil
-		anyStdio = anyStdio || r.UpstreamCommand != nil
-		anyAudience = anyAudience || r.OBOAudience != ""
+		anyHTTP = anyHTTP || r.Upstream.URL != nil
+		anyStdio = anyStdio || r.Upstream.Command != nil
+		anyAudience = anyAudience || r.Upstream.OBOAudience != ""
 		c.Resources = append(c.Resources, *r)
 	}
 	if len(errs) > 0 {
@@ -315,7 +313,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	if err != nil {
 		errs = append(errs, err)
 	} else {
-		label = fileName + ": resource " + name
+		label = resourceLabel(fileName, name)
 	}
 	mount, err := resourcePath(label, entry)
 	if err != nil {
@@ -330,7 +328,11 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 		known[k] = true
 	}
 	for _, k := range order {
-		if !known[k] {
+		switch {
+		case known[k]:
+		case slices.ContainsFunc(registry, func(s Setting) bool { return s.Name == k && s.Group == GroupGate }):
+			errs = append(errs, errorf("%s: %s: gate rules per resource are not served yet (ADR-0035, #862): use the proxy's own %s", label, k, v.NameAsGiven(k)))
+		default:
 			errs = append(errs, unknownKey(label, k, known, settings))
 		}
 	}
@@ -388,40 +390,35 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	if len(errs) > 0 {
 		return &Resource{Name: name, Path: mount}, errs
 	}
-	// The resource's checks run on a copy of the proxy's Config, so they read its IdP and other
-	// settings of its own as the flat checks do; only the per-resource fields are kept.
-	rc := *c
-	rc.Values = rv
-	errs = rc.resourceSettings(rv)
-	r := resourceOf(name, mount, &rc, rv)
-	// Two of the proxy's own settings are read by a resource's checks, as the flat checks read them:
-	// the stdio caps by a stdio upstream's (upstream), the exchange client by the token exchange's
-	// (tokenExchange). Every resource reads them alike; keep them on the proxy's Config
-	// (TestAOneEntryFileKeepsTheProxysOwnSettingsAsTheFlatSettingsDo).
-	if rc.UpstreamCommand != nil {
-		c.StdioMaxProcesses, c.StdioMaxPerUser = rc.StdioMaxProcesses, rc.StdioMaxPerUser
+	// A resource's checks read the proxy's IdP and other settings of its own from c, as the flat
+	// checks do, and fill only r; two of them also read proxy-level settings into c, alike for every
+	// resource: the stdio caps (upstream) and the exchange client (tokenExchange).
+	r := &Resource{Name: name, Path: mount, secretFiles: rv.SecretFiles(), values: rv}
+	for _, val := range rv.Effective() {
+		if val.Setting.PerResource {
+			r.settings = append(r.settings, val)
+		}
 	}
-	c.OBOClientID, c.OBOClientSecret, c.OBOClientKey, c.OBOClientKeyID, c.OBOClientKeyAlg = rc.OBOClientID, rc.OBOClientSecret, rc.OBOClientKey, rc.OBOClientKeyID, rc.OBOClientKeyAlg
-	return &r, errs
+	return r, c.resourceSettings(r, rv)
 }
 
 // resourceSettings reads a resource's settings from its Values, by the same parsers and checks as
 // the proxy's own (validate): only the resource's keys are checked for a secret's kind, and, without
 // authentication, refused when they configure it.
-func (c *Config) resourceSettings(v *Values) []error {
+func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 	errs := parseSecretKinds(v)
 	if len(errs) > 0 {
 		return errs
 	}
 	var err error
-	c.ResourceName = parseText(v.value("resource-name"))
-	if c.Scope, err = parseScope(v.value("scope")); err != nil {
+	r.ResourceName = parseText(v.value("resource-name"))
+	if r.Scope, err = parseScope(v.value("scope")); err != nil {
 		errs = append(errs, err)
 	}
-	if c.ResourceDocumentation, err = parseResourceDocumentation(v.value("resource-documentation")); err != nil {
+	if r.ResourceDocumentation, err = parseResourceDocumentation(v.value("resource-documentation")); err != nil {
 		errs = append(errs, err)
 	}
-	errs = append(errs, c.upstream(v, false)...)
+	errs = append(errs, c.upstream(r, v, false)...)
 	if c.NoAuth {
 		// A second copy of checkNoAuth's loop, for a resource's own keys.
 		for _, val := range v.Effective() {
@@ -430,16 +427,16 @@ func (c *Config) resourceSettings(v *Values) []error {
 			}
 		}
 	} else {
-		if c.ScopeDescription, err = parseScopeDescription(v.value("scope-description")); err != nil {
+		if r.ScopeDescription, err = parseScopeDescription(v.value("scope-description")); err != nil {
 			errs = append(errs, err)
 		}
-		errs = append(errs, c.assertion(v)...)
+		errs = append(errs, c.assertion(r, v)...)
 	}
-	errs = append(errs, c.upstreamCredential(v)...)
+	errs = append(errs, c.upstreamCredential(r, v)...)
 	if !c.NoAuth {
-		errs = append(errs, c.onBehalfOf(v)...)
+		errs = append(errs, c.onBehalfOf(r, v)...)
 	}
-	return append(errs, c.headerClashes()...)
+	return append(errs, c.headerClashes(r, v)...)
 }
 
 // resourceName reads a resource's name: [a-z0-9-], 1 to maxResourceName characters (ADR-0035 §3).
@@ -671,8 +668,7 @@ func parseScopeDescription(val Value) (string, error) { return parseWording(val,
 
 // SecretFiles lists the files secrets were read from: the proxy's own, then each resource's
 // (Values.SecretFiles). The server checks their permissions, and keeps a stdio upstream process
-// out of them. It is the same list from c and from each of c's Views: a resource's Values hold the
-// proxy's own settings too, and only its own per-resource ones.
+// out of them.
 func (c *Config) SecretFiles() []SecretFile {
 	var files []SecretFile
 	if v := c.Values; v != nil { // nil only in a Config built by hand
@@ -683,7 +679,7 @@ func (c *Config) SecretFiles() []SecretFile {
 		}
 	}
 	for _, r := range c.Resources {
-		files = append(files, r.SecretFiles...)
+		files = append(files, r.secretFiles...)
 	}
 	return files
 }
@@ -735,10 +731,19 @@ func (c *Config) Shown() []ShownSetting {
 	}
 	file := c.Values.NameAsGiven("resources-file")
 	for _, r := range c.Resources {
-		out = append(out, ShownSetting{file + ": resource " + r.Name + ": path", r.Path, string(SourceResource)})
-		for _, v := range r.Settings {
+		out = append(out, ShownSetting{resourceLabel(file, r.Name) + ": path", r.Path, string(SourceResource)})
+		for _, v := range r.settings {
 			out = append(out, ShownSetting{v.nameAsGiven(), v.Display(), string(v.Source)})
 		}
 	}
 	return out
+}
+
+// resourceLabel names resource name of the resources file named file, as every refusal and listing
+// does: "BYWARD_RESOURCES_FILE: resource graph".
+func resourceLabel(file, name string) string { return file + ": resource " + name }
+
+// ResourceLabel names r as the resources file's refusals do, for the server's own.
+func (c *Config) ResourceLabel(r *Resource) string {
+	return resourceLabel(c.Values.NameAsGiven("resources-file"), r.Name)
 }
