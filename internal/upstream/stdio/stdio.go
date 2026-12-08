@@ -378,14 +378,15 @@ func (m *Manager) releaser(e *entry, kind leaseKind) func() {
 	}
 }
 
-// admitLocked decides whether id may start a process now. The caps are tried in order: at the
-// user's own cap, counted across the pool, only that user's processes are candidates; else at this
-// upstream's own cap (MaxForUpstream), only this upstream's; else at the pool's overall cap,
-// anyone's. A
+// admitLocked decides whether id may start a process now. Three caps count the pool's processes:
+// the user's own, counted across the pool; this upstream's own (MaxForUpstream); and the pool's
+// overall cap. Where several are full, the candidates are the processes that free a slot under each
+// of them, such as the user's own processes of this upstream, so one eviction makes the room; only
+// when none of those can go are the candidates those of the first full cap alone, in that order. A
 // candidate that is already stopping is waited for; otherwise the least recently used idle one is
-// evicted and waited for. Only when no candidate is idle may one held by streams alone, quiet for
-// StreamIdleTimeout, be evicted: the one quiet longest. Nothing to wait for fails with errBusy.
-// Callers hold m.mu.
+// evicted and waited for. Only when no candidate is idle may one held by streams alone, quiet for its
+// upstream's StreamIdleTimeout, be evicted: the one quiet longest. Nothing to wait for fails with
+// errBusy. The eviction is reported for the first full cap. Callers hold m.mu.
 func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
 	user := id.user()
 	mine, ours := 0, 0
@@ -397,26 +398,40 @@ func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
 			ours++
 		}
 	}
-	tier := capNone
-	switch {
-	case mine >= m.pool.maxPerUser:
-		tier = capUser
-	case m.cfg.MaxForUpstream > 0 && ours >= m.cfg.MaxForUpstream:
-		tier = capUpstream
-	case len(m.pool.live) >= m.pool.maxProcesses:
-		tier = capOverall
-	default:
+	var full []capTier // in order
+	if mine >= m.pool.maxPerUser {
+		full = append(full, capUser)
+	}
+	if m.cfg.MaxForUpstream > 0 && ours >= m.cfg.MaxForUpstream {
+		full = append(full, capUpstream)
+	}
+	if len(m.pool.live) >= m.pool.maxProcesses {
+		full = append(full, capOverall)
+	}
+	if len(full) == 0 {
 		return nil, nil
 	}
-	wait, victim := m.victimLocked(func(e *entry) bool {
-		switch tier {
+	frees := func(t capTier, e *entry) bool { // whether e's exit frees a slot under t
+		switch t {
 		case capUser:
 			return e.id.user() == user
 		case capUpstream:
 			return e.m == m
 		}
 		return true
+	}
+	tier := full[0]
+	wait, victim := m.victimLocked(func(e *entry) bool {
+		for _, t := range full {
+			if !frees(t, e) {
+				return false
+			}
+		}
+		return true
 	})
+	if wait == nil && victim == nil && len(full) > 1 {
+		wait, victim = m.victimLocked(func(e *entry) bool { return frees(tier, e) })
+	}
 	if wait != nil {
 		return wait, nil // its slot frees once it has exited
 	}
@@ -490,14 +505,13 @@ func quietStreamsLocked(e *entry, now time.Time) (time.Time, bool) {
 	return since, now.Sub(since) >= idle
 }
 
-// capTier is the cap admitLocked has reached, in the order it tries them.
+// capTier is a cap admitLocked may find full, in the order it reports them.
 type capTier int
 
 const (
-	capNone     capTier = iota
-	capUser             // the user's own, across the pool
-	capUpstream         // this upstream's own (MaxForUpstream)
-	capOverall          // the pool's
+	capUser     capTier = iota // the user's own, across the pool
+	capUpstream                // this upstream's own (MaxForUpstream)
+	capOverall                 // the pool's
 )
 
 // awaitExit waits until e's process has exited, or ctx ends.

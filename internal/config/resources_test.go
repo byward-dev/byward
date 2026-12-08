@@ -219,8 +219,8 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"BYWARD_STDIO_MAX_PROCESSES is set, but no resource in BYWARD_RESOURCES_FILE is stdio: it applies only to a stdio upstream; remove it"},
 		{"a resource's process cap above the proxy's", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"], "stdio-max-processes-per-resource": "5"}`), []string{"BYWARD_STDIO_MAX_PROCESSES=4"},
 			"BYWARD_RESOURCES_FILE: resource a: stdio-max-processes-per-resource (5) must not exceed BYWARD_STDIO_MAX_PROCESSES (4)"},
-		{"assertion keys with no HTTP resource", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"]}`), []string{"BYWARD_ASSERTION_KEYS_DIR=/k"},
-			"BYWARD_ASSERTION_KEYS_DIR is set, but no resource in BYWARD_RESOURCES_FILE is HTTP: it applies only to an HTTP upstream; remove it"},
+		{"a resource's process cap of 0", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"], "stdio-max-processes-per-resource": "0"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: stdio-max-processes-per-resource: want a whole number from 1 to 10000; got 0: it is out of range"},
 		{"too many resources", file(slices.Repeat([]string{ok}, 101)...), nil, "BYWARD_RESOURCES_FILE: resources: want at most 100 resources; got 101"},
 		{"a file too large", `{"resources": [` + strings.Repeat(" ", 1<<20) + `]}`, nil, "BYWARD_RESOURCES_FILE: want a file of at most 1048576 bytes; got 1048593 bytes"},
 	}

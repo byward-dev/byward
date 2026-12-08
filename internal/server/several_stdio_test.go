@@ -89,7 +89,7 @@ func (e *severalEnv) probe(s stdioSession, method, path string) string {
 }
 
 // Invariant 24 (ADR-0035 §7): a stdio process reaches only its own resource's secrets and downstream
-// token. Each resource's process has its own environment file's values only, and its token socket
+// token. A's MCP session is refused at b. Each resource's process has its own environment file's values only, and its token socket
 // gives its own resource's downstream token; asked by a process of the other resource, a socket
 // refuses. With Landlock (Linux, as on CI), a process of a can open neither b's environment file nor
 // b's session directory, which b's own process can.
@@ -100,6 +100,11 @@ func TestAStdioProcessReachesOnlyItsOwnResourcesSecretsAndDownstreamToken(t *tes
 		"b": {"obo-scopes": []string{"api://" + files.ID + "/Files.Read"}},
 	}})
 	a, b := e.openStdio(resourceA), e.openStdio(resourceB)
+	h := mcpHeader(b.access) // b's token with a's session: never a's process
+	h.Set(mcpsession.Header, a.id)
+	if w := e.rpcWith(resourceB, h, `{"jsonrpc":"2.0","id":1,"method":"env"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("a's MCP session at b: %d %s, want 404", w.Code, w.Body)
+	}
 	envA, envB := e.environ(a), e.environ(b)
 	if envA["SECRET_A"] != stdioSecret("a") || envB["SECRET_B"] != stdioSecret("b") {
 		t.Fatalf("a's process has SECRET_A %q, b's SECRET_B %q: each wants its own file's", envA["SECRET_A"], envB["SECRET_B"])
@@ -181,7 +186,7 @@ func TestTheProxysStdioLifecycleReachesEveryStdioUpstream(t *testing.T) {
 	}
 	var arrived sync.WaitGroup // both stops have started
 	arrived.Add(2)
-	errA := errors.New("a timed out")
+	errA, errB := errors.New("a timed out"), errors.New("b timed out")
 	fake := func(name string, err error) *upstream {
 		return &upstream{
 			drain: func() { count("drain " + name) },
@@ -200,13 +205,13 @@ func TestTheProxysStdioLifecycleReachesEveryStdioUpstream(t *testing.T) {
 			kill: func() { count("kill " + name) },
 		}
 	}
-	all := allUpstreams([]*upstream{fake("a", errA), fake("b", nil)})
+	all := allUpstreams([]*upstream{fake("a", errA), fake("b", errB)})
 	all.drain()
 	all.kill()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := all.shutdown(ctx); !errors.Is(err, errA) || errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("shutdown = %v, want a's error alone: both stops at once", err)
+	if err := all.shutdown(ctx); !errors.Is(err, errA) || !errors.Is(err, errB) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("shutdown = %v, want a's and b's errors alone: both stops at once", err)
 	}
 	want := map[string]int{"drain a": 1, "drain b": 1, "kill a": 1, "kill b": 1, "shutdown a": 1, "shutdown b": 1}
 	if !maps.Equal(calls, want) {
@@ -247,7 +252,7 @@ func TestTheStdioCapsCountEveryResourcesProcesses(t *testing.T) {
 				return
 			}
 			var rec struct{ Reason string }
-			deadline := time.Now().Add(10 * time.Second)
+			deadline := time.Now().Add(10 * time.Second) // as TestEvictionAtTheUserCapIsAuditedAndEndsTheEvictedMCPSession waits
 			for {
 				if line, ok := auditRecord(t, e.logs.String(), "process_evicted"); ok {
 					if err := json.Unmarshal([]byte(line), &rec); err != nil {
@@ -265,6 +270,47 @@ func TestTheStdioCapsCountEveryResourcesProcesses(t *testing.T) {
 			}
 			if w := e.rpcWith(resourceA, h, `{"jsonrpc":"2.0","id":1,"method":"env"}`); w.Code != http.StatusNotFound {
 				t.Fatalf("the evicted session at a: %d, want 404", w.Code)
+			}
+		})
+	}
+}
+
+// Stopping the proxy reaches every stdio resource's processes (ADR-0035 §7), by its graceful stop
+// and by its kill alike: with a session at a and one at b, none of the two processes is left.
+func TestStoppingTheProxyEndsEveryStdioResourcesProcesses(t *testing.T) {
+	for _, stop := range []string{"shutdown", "kill"} {
+		t.Run(stop, func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{stdio: true})
+			if e.srv.Internal == nil {
+				t.Fatal("no internal listener to read the processes gauge from")
+			}
+			gauge := func() string {
+				for _, line := range strings.Split(internalMetrics(t, e.srv.Internal.Handler), "\n") {
+					if strings.HasPrefix(line, "byward_stdio_processes ") {
+						return line
+					}
+				}
+				return "no byward_stdio_processes"
+			}
+			e.openStdio(resourceA)
+			e.openStdio(resourceB)
+			if got := gauge(); got != "byward_stdio_processes 2" {
+				t.Fatalf("gauge %q with a session at each resource, want 2", got)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if stop == "shutdown" {
+				if err := e.srv.closeUpstream(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				e.srv.killUpstream()
+			}
+			for got := gauge(); got != "byward_stdio_processes 0"; got = gauge() {
+				if ctx.Err() != nil {
+					t.Fatalf("gauge %q after the %s, want 0: a resource's processes were left", got, stop)
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
 		})
 	}

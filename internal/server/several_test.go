@@ -254,11 +254,7 @@ func (e *severalEnv) call(res, bearer string) *httptest.ResponseRecorder {
 // callWith is call with the request header h.
 func (e *severalEnv) callWith(res string, h http.Header) *httptest.ResponseRecorder {
 	e.t.Helper()
-	r := httptest.NewRequest(http.MethodPost, res, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	r.Header = h
-	w := httptest.NewRecorder()
-	e.public.ServeHTTP(w, r)
-	return w
+	return e.rpcWith(res, h, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 }
 
 // A token for one resource opens at that resource only (ADR-0035 §4, invariant 6): at the other it

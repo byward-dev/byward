@@ -547,7 +547,7 @@ func serveMCP() {
 				result(m.ID, askTokenAt(p.Path))
 				continue
 			}
-			f, err := os.Open(p.Path) //nolint:gosec // G304: the test names the path it probes
+			f, err := os.Open(p.Path) //nolint:gosec // G304: the test names the path it probes; as the line mode's open
 			if err == nil {
 				_ = f.Close()
 			}
