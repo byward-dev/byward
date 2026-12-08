@@ -42,7 +42,7 @@ ADR itself, with its issue. The last column lists both.
 | [0032](0032-one-host-rule.md) | One host rule: one parser, a rule per setting class, one host-name character set | F17, F18 | 2026-11-21 (#521, §6); 2026-11-26 (#524, §2 class S); 2026-11-26 (#644, §2); 2026-11-26 (#656, §2) |
 | [0033](0033-downstream-tokens-token-exchange.md) | Downstream tokens by RFC 8693 token exchange | F14 | — |
 | [0034](0034-enterprise-managed-authorization-id-jag.md) | Enterprise-Managed Authorization: the broker redeems ID-JAGs, built when a mainstream client ships it | F15 | — |
-| [0035](0035-several-protected-resources.md) | Several protected resources on one byward: a resources file, one upstream per resource (proposed, v0.7) | F1 | — |
+| [0035](0035-several-protected-resources.md) | Several protected resources on one byward: a resources file, one upstream per resource (proposed, v0.7) | F1 | 2026-12-08 (#872, §11 seams) |
 
 ## Writing a new ADR
 
