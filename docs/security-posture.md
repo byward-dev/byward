@@ -7,9 +7,8 @@ enforced and tested. This page describes `main`; v0.6.0 is the latest release. I
 
 ## What it is
 
-An **auth-only** proxy in front of one **upstream** MCP server, or of several HTTP upstreams from a
-resources file, each its own protected resource at its own path (ADR-0035; stdio in a file is
-**planned** for v0.7). To MCP clients it acts as a
+An **auth-only** proxy in front of one **upstream** MCP server, or of several upstreams, HTTP or stdio,
+from a resources file, each its own protected resource at its own path (ADR-0035). To MCP clients it acts as a
 protected resource (RFC 9728) and as an OAuth 2.1 authorization server (the **broker**). It signs
 users in at an **IdP** and then relays MCP traffic to the upstream
 ([ADR-0001](adr/0001-scope-auth-only-proxy-entra-first-class.md),
@@ -124,7 +123,7 @@ list. Status on `main`; rows marked **planned** are not built yet:
 | 21 | With several protected resources (ADR-0035), a proxy token for one resource is refused at every other, and so is an MCP session of one resource, even when both front one upstream. | Each resource's endpoint opens tokens with its own resource URL as associated data: one sealer per resource (`internal/server/wire.go`, `buildResource`; `internal/token`, as invariant 6); a sealed session ID names its resource (`internal/server/upstream.go`, `upstreamID`) | `TestATokenForOneResourceIsRefusedAtAnotherAndEachUpstreamGetsOnlyItsOwn`, `TestOneResourcesConsentDoesNotCoverAnother`, `TestTwoResourcesOnOneUpstreamRefuseEachOthersSessions` |
 | 22 | Each upstream gets only its own resource's credential, identity assertion (its own `aud` and claims) and downstream token (On-Behalf-Of or token exchange for its own downstream API, in its own header). | One relay per resource from its own settings (`internal/server/wire.go`, `buildResource`; `wire_assertion.go`); one downstream-token cache and middleware per resource (`internal/server/wire_obo.go`, `wireOBO`) | `TestATokenForOneResourceIsRefusedAtAnotherAndEachUpstreamGetsOnlyItsOwn`, `TestEachUpstreamGetsOnlyItsOwnResourcesDownstreamToken`, `TestOnBehalfOfIsOneResourcesOwn` |
 | 23 | A refresh stays on its grant's resource (ADR-0035): a refresh or code naming another resource gets `invalid_target`, and a grant whose resource is no longer served gets `invalid_grant`. | The refresh mints for the grant's stored resource, with no fallback to another (`internal/broker/refresh.go`); a code is opened by its own resource's sealer (`internal/broker/token.go`) | `TestARefreshOrCodeStaysOnItsGrantsResource`, `TestARefreshOfAGrantForAResourceNoLongerServedIsRefused` |
-| 24 | **planned** for v0.7 (ADR-0035): with stdio isolation in effect, a stdio process reaches only its own resource's secrets and downstream token. | Planned: the process key includes the resource; the token socket answers only its resource's token; Landlock keeps every other resource's secret files and session directories out of reach (`internal/upstream/stdio`) | Planned: a cross-resource test in Linux CI |
+| 24 | With several protected resources (ADR-0035) and stdio isolation in effect, a stdio process reaches only its own resource's secrets and downstream token. | Each stdio resource has its own `stdio.Manager`, with its own environment file and its own `DownstreamToken` func, and each `Manager` keys its own processes, so a process is never another resource's (`internal/server/server.go`, `buildMounts`; `internal/upstream/stdio/stdio.go`). The token socket answers only its own process and its descendants (the peer row below). Landlock keeps every resource's secret files (`ownPaths`, from `Config.SecretFiles`, `internal/server/isolation.go`) and every other process's session directory out of reach. Without Landlock, processes share byward's uid (Known gaps) | `TestAStdioProcessReachesOnlyItsOwnResourcesSecretsAndDownstreamToken` (its Landlock half runs on Linux and is required on CI) |
 
 ## Secure defaults
 

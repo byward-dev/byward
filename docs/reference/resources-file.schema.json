@@ -98,6 +98,11 @@
             "minItems": 1,
             "type": "array"
           },
+          "stdio-max-processes-per-resource": {
+            "description": "stdio upstream: most upstream processes of this protected resource alive at once, at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7)",
+            "minLength": 1,
+            "type": "string"
+          },
           "stdio-request-timeout": {
             "description": "stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)",
             "minLength": 1,

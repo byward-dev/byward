@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
@@ -62,7 +64,14 @@ type severalOptions struct {
 	// exchange signs in at a fake Keycloak instead of Entra, whose client byward may exchange a
 	// token for each of exchangeAudiences, each by the client scope of the same name (ADR-0033).
 	exchange bool
+	// stdio makes both resources stdio, each the fake stdio upstream (legacy MCP) with its own
+	// environment file, which sets SECRET_A or SECRET_B (stdioSecret); ups is then empty.
+	stdio bool
 }
+
+// stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
+// SECRET_<NAME>.
+func stdioSecret(name string) string { return "secret-of-" + name }
 
 // exchangeAudiences are the downstream APIs the fake Keycloak of severalOptions.exchange exchanges for.
 var exchangeAudiences = map[string]string{"api-a": "api-a", "api-b": "api-b"}
@@ -73,6 +82,9 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	shared := o.shared
 	var fake *fakeidp.IdP
 	env := authEnv(t)
+	if o.stdio { // no HTTP resource reads the assertion's keys
+		env = stdioAuthEnv(t)
+	}
 	if o.exchange { // as newExchangeEnvWithKey's keycloak case sets the fake up
 		app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/keycloak"},
 			TokenExchange: true, ExchangeScopes: exchangeAudiences}
@@ -87,6 +99,16 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	}
 	ups := map[string]*fakeupstream.Server{}
 	dir := t.TempDir()
+	var bin string
+	if o.stdio {
+		var err error
+		if bin, err = fakeStdio(); err != nil {
+			t.Fatal(err)
+		}
+		// Each process's token socket lives under the temporary directory, which a long TMPDIR would
+		// push over the socket path limit (#307).
+		t.Setenv("TMPDIR", faketokensocket.Dir(t))
+	}
 	var entries []map[string]any
 	for _, r := range []struct {
 		url, name, path, scope, credential, display, wording string
@@ -95,6 +117,16 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 		{resourceA, "a", "/a", "files", "key-for-a", "Files", filesWording, []string{"name"}},
 		{resourceB, "b", "/b/mcp", "mail", "key-for-b", "", "", nil},
 	} {
+		if o.stdio {
+			envFile := filepath.Join(dir, r.name+".env")
+			if err := os.WriteFile(envFile, []byte("SECRET_"+strings.ToUpper(r.name)+"="+stdioSecret(r.name)+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e := map[string]any{"name": r.name, "path": r.path, "scope": r.scope, "upstream-command": []string{bin, "-mcp"}, "upstream-env-file": envFile}
+			maps.Copy(e, o.keys[r.name])
+			entries = append(entries, e)
+			continue
+		}
 		up := ups[resourceA]
 		if up == nil || !shared {
 			up = fakeupstream.New()
@@ -137,7 +169,14 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.closeStore() })
+	t.Cleanup(func() {
+		if srv.closeUpstream != nil { // before the store: as Run stops them
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = srv.closeUpstream(ctx)
+		}
+		_ = srv.closeStore()
+	})
 	h := httptest.NewServer(srv.Public.Handler)
 	t.Cleanup(h.Close)
 	return &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}

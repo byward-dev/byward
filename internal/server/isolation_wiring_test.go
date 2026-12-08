@@ -69,7 +69,7 @@ func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
 	for name, cfg := range isolationWiringConfigs(t) {
 		t.Run(name, func(t *testing.T) {
 			logs := &logsink.Buffer{}
-			up, err := newUpstream(cfg, &cfg.Resources[0], slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
+			up, err := newUpstream(cfg, &cfg.Resources[0], testPool(cfg), slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +102,7 @@ func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
 			if _, err := checkOffline(&on); err == nil || !strings.Contains(err.Error(), refusal) {
 				t.Errorf("check --offline under on: %v, want the refusal", err)
 			}
-			if _, err := newUpstream(&on, &on.Resources[0], slog.New(slog.DiscardHandler), Observability{}, nil, nil); err == nil || !strings.Contains(err.Error(), refusal) {
+			if _, err := newUpstream(&on, &on.Resources[0], testPool(&on), slog.New(slog.DiscardHandler), Observability{}, nil, nil); err == nil || !strings.Contains(err.Error(), refusal) {
 				t.Errorf("startup under on: %v, want the refusal", err)
 			}
 		})
@@ -122,7 +122,7 @@ func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
 	for name, cfg := range isolationWiringConfigs(t) {
 		t.Run(name, func(t *testing.T) {
 			logs := &logsink.Buffer{}
-			up, err := newUpstream(cfg, &cfg.Resources[0], slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
+			up, err := newUpstream(cfg, &cfg.Resources[0], testPool(cfg), slog.New(slog.NewJSONHandler(logs, nil)), Observability{}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +202,7 @@ func TestAnUpstreamEnvSettingHomeIsRefusedByCheckAndDoctorAsAtStartupWhereIsolat
 			}
 			_, checkErr := checkOffline(cfg)
 			_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
-			up, startErr := newUpstream(cfg, &cfg.Resources[0], slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+			up, startErr := newUpstream(cfg, &cfg.Resources[0], testPool(cfg), slog.New(slog.DiscardHandler), Observability{}, nil, nil)
 			if startErr == nil {
 				t.Cleanup(func() { _ = up.shutdown(context.Background()) })
 			}
@@ -249,7 +249,7 @@ func TestAnExtraPathHoldingASecretNoSettingNamesIsRefusedByCheckAndDoctorAsAtSta
 			}
 			_, checkErr := checkOffline(cfg)
 			_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
-			up, startErr := newUpstream(cfg, &cfg.Resources[0], slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+			up, startErr := newUpstream(cfg, &cfg.Resources[0], testPool(cfg), slog.New(slog.DiscardHandler), Observability{}, nil, nil)
 			if startErr == nil {
 				t.Cleanup(func() { _ = up.shutdown(context.Background()) })
 			}

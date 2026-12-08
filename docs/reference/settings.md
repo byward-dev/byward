@@ -30,7 +30,7 @@ the cause, never by its path.
 | Flag | Environment | Default | Description |
 |---|---|---|---|
 | `--public-url` | `BYWARD_PUBLIC_URL` | — | public URL of the MCP endpoint as users enter it, e.g. https://mcp.example.com/mcp, with its host as browsers write it, since they rewrite any other spelling: a host name in lower case (mcp.example.com, not MCP.Example.com); an internationalized host in its ASCII (xn--) form; an IP address as browsers write it (127.0.0.1, not 127.1; [2001:db8::1], not [2001:DB8:0::1]); no other host ending in a number (mcp.10), which browsers refuse; a host name of letters, digits, - . and _ only; and no default port (https://mcp.example.com, not https://mcp.example.com:443), which browsers drop |
-| `--resources-file` | `BYWARD_RESOURCES_FILE` | — | several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable; a stdio resource and gate rules per resource are not served yet, and doctor does not check several resources yet (ADR-0035, docs/reference/settings.md#resources-file) *(path)* |
+| `--resources-file` | `BYWARD_RESOURCES_FILE` | — | several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable; gate rules per resource are not served yet, and doctor does not check several resources yet (ADR-0035, docs/reference/settings.md#resources-file) *(path)* |
 | `--listen` | `BYWARD_LISTEN` | 127.0.0.1:8080 | address to listen on, as host:port, a host name of letters, digits, - . and _ only; public addresses only when configured |
 | `--tls-cert-file` | `BYWARD_TLS_CERT_FILE` | — | serve TLS on the listener: an absolute path to the PEM certificate, followed by any intermediates; with tls-key-file; needs an https public-url; a replaced file is served from the next connection on, with no restart (docs/how-to/tls.md) *(path)* |
 | `--tls-key-file` | `BYWARD_TLS_KEY_FILE` | — | serve TLS on the listener: an absolute path to the certificate's unencrypted PEM private key, with no permission for its group or others, or on a read-only mount; with tls-cert-file (docs/how-to/tls.md) *(path)* |
@@ -122,6 +122,7 @@ the cause, never by its path.
 | `--upstream-env-file` | `BYWARD_UPSTREAM_ENV_FILE` | — | stdio upstream: KEY=VALUE lines set in the environment of each upstream process, besides the inherited PATH, HOME, USER, LOGNAME, TMPDIR, TZ, LANG, LC_ALL, LC_CTYPE and LC_MESSAGES (ADR-0016 §6); values are never logged |
 | `--stdio-max-processes` | `BYWARD_STDIO_MAX_PROCESSES` | 64 | stdio upstream: most upstream processes alive at once; when full, the least recently used idle one is stopped (ADR-0003 §5) |
 | `--stdio-max-processes-per-user` | `BYWARD_STDIO_MAX_PROCESSES_PER_USER` | 8 | stdio upstream: most upstream processes one user has alive at once; when full, that user's least recently used idle one is stopped |
+| `--stdio-max-processes-per-resource` | `BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE` | — | stdio upstream: most upstream processes of this protected resource alive at once, at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7) |
 | `--stdio-stream-idle-timeout` | `BYWARD_STDIO_STREAM_IDLE_TIMEOUT` | 10m | stdio upstream: a process kept busy only by open streams (a legacy GET stream, a subscriptions/listen) that has had no traffic for this long can be stopped when a process cap is full; 0 keeps such processes however long they are quiet, otherwise at least 1m |
 | `--stdio-request-timeout` | `BYWARD_STDIO_REQUEST_TIMEOUT` | 5m | stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7) |
 | `--stdio-isolation` | `BYWARD_STDIO_ISOLATION` | auto | stdio upstream: confine each upstream process with Landlock, so it reaches only its own session directory, the system's read-only paths and BYWARD_STDIO_ISOLATION_PATHS, never another user's process or byward's keys, store and secrets: auto isolates where the kernel has Landlock and warns on every start where it has not; on refuses to start without it; off does not isolate (ADR-0003, docs/how-to/stdio-upstream.md) |
@@ -191,7 +192,7 @@ the cause, never by its path.
 
 ## Resources file
 
-Served for HTTP resources, On-Behalf-Of and the token exchange included. A stdio resource and gate rules per resource are not served yet: the proxy refuses to start with them, while `check --offline` and `--print-config` read them (ADR-0035).
+Served for HTTP and stdio resources, On-Behalf-Of and the token exchange included. Gate rules per resource are not served yet: the proxy refuses to start with them, while `check --offline` and `--print-config` read them (ADR-0035).
 
 `--resources-file` names a JSON file of several protected resources, each its own MCP endpoint and upstream. Beside it,
 `--public-url` is the origin only, and every setting in the table below comes from the file, never a flag or variable.
@@ -218,6 +219,7 @@ Its JSON Schema, generated from the registry, is [resources-file.schema.json](re
 | `upstream-strip-headers` | [`--upstream-strip-headers`](#upstream-http) | — |
 | `upstream-command` | [`--upstream-command`](#upstream-stdio) | — |
 | `upstream-env-file` | [`--upstream-env`](#upstream-stdio) | — |
+| `stdio-max-processes-per-resource` | [`--stdio-max-processes-per-resource`](#upstream-stdio) | — |
 | `stdio-stream-idle-timeout` | [`--stdio-stream-idle-timeout`](#upstream-stdio) | 10m |
 | `stdio-request-timeout` | [`--stdio-request-timeout`](#upstream-stdio) | 5m |
 | `stdio-isolation` | [`--stdio-isolation`](#upstream-stdio) | auto |

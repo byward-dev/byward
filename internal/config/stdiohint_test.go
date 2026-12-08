@@ -231,3 +231,38 @@ func TestASecretsFileIsOpenedOnlyWhenItsSettingIsNotRefused(t *testing.T) {
 		})
 	}
 }
+
+// In a resources file with an HTTP and a stdio resource, each of the proxy's own settings with a
+// StdioHint is walked: one only an HTTP upstream reads (httpOnlyRefusal) loads, as the HTTP resource
+// reads it; one with a hint of its own, which no stdio upstream can run beside (the PostgreSQL store,
+// ADR-0007 §4), is refused with its hint, naming the stdio resource. In a file of HTTP resources
+// alone, each loads. A new such setting with no valid value here fails.
+func TestEveryGlobalWithAStdioHintInAFileWithAStdioResource(t *testing.T) {
+	valid := map[string]string{"assertion-keys-dir": "/k", "store-postgres-dsn": "/run/secrets/pg"}
+	files := map[string]string{"/run/secrets/pg": "postgres://u:p@db/byward"}
+	const mixed = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}, {"name": "b", "path": "/b", "upstream-command": ["/bin/x"]}]}`
+	const httpOnly = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`
+	for _, s := range registry {
+		if s.StdioHint == "" || s.PerResource {
+			continue
+		}
+		value, ok := valid[s.Name]
+		if !ok {
+			t.Errorf("%s: give it a valid value in this test", s.Name)
+			continue
+		}
+		form := givenForms(s, value)[0]
+		t.Run(s.Name, func(t *testing.T) {
+			_, err := loadResources(t, mixed, files, form.env...)
+			switch want := pinnedHint(s.Name, form.from) + " (resource b in BYWARD_RESOURCES_FILE is stdio)"; {
+			case s.StdioHint == httpOnlyRefusal && err != nil:
+				t.Errorf("beside an HTTP and a stdio resource: %v, want it to load", err)
+			case s.StdioHint != httpOnlyRefusal && (!isConfigError(err) || err.Error() != want):
+				t.Errorf("beside an HTTP and a stdio resource: err = %v, want a config error that is exactly %q", err, want)
+			}
+			if _, err := loadResources(t, httpOnly, files, form.env...); err != nil {
+				t.Errorf("beside an HTTP resource alone: %v, want it to load", err)
+			}
+		})
+	}
+}

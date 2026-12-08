@@ -84,7 +84,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 	logs := &logsink.Buffer{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))
 	o := Observability{Audit: audit.New(log, nil, time.Now)}
-	up, err := newUpstream(cfg, &cfg.Resources[0], log, o, nil, nil)
+	up, err := newUpstream(cfg, &cfg.Resources[0], testPool(cfg), log, o, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,11 +576,12 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 			}
 			return u.c.Isolation.Paths
 		}, []isolation.Rule{{Path: extraResolved, Access: isolation.Full}}},
-		"upstream-env":                 {envFile, func(u built) any { return u.c.Env["WALK"] }, "732"},
-		"stdio-max-processes":          {"99", func(u built) any { return u.c.MaxProcesses }, 99},
-		"stdio-max-processes-per-user": {"5", func(u built) any { return u.c.MaxPerUser }, 5},
-		"stdio-stream-idle-timeout":    {"15m", func(u built) any { return u.c.StreamIdleTimeout }, 15 * time.Minute},
-		"stdio-request-timeout":        {"2m", func(u built) any { return u.b.RequestTimeout }, 2 * time.Minute},
+		"upstream-env":                     {envFile, func(u built) any { return u.c.Env["WALK"] }, "732"},
+		"stdio-max-processes":              {"99", func(u built) any { n, _ := u.c.Pool.Caps(); return n }, 99},
+		"stdio-max-processes-per-user":     {"5", func(u built) any { _, n := u.c.Pool.Caps(); return n }, 5},
+		"stdio-max-processes-per-resource": {"3", func(u built) any { return u.c.MaxForUpstream }, 3},
+		"stdio-stream-idle-timeout":        {"15m", func(u built) any { return u.c.StreamIdleTimeout }, 15 * time.Minute},
+		"stdio-request-timeout":            {"2m", func(u built) any { return u.b.RequestTimeout }, 2 * time.Minute},
 	}
 	var seen built
 	origManager, origBridge := newStdio, newStdioBridge
@@ -599,7 +600,7 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen = built{}
-		up, err := newUpstream(cfg, &cfg.Resources[0], slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+		_, up, err := buildMounts(context.Background(), cfg, make([]*unit, 1), slog.New(slog.DiscardHandler), Observability{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -636,7 +637,7 @@ func TestEachStdioEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
 	}
 	logs := &logsink.Buffer{}
 	log := logging.New(logs, "json") // the production logger: it drops any field it does not allow
-	sc := stdioConfig(cfg, &cfg.Resources[0], "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
+	sc := stdioConfig(&cfg.Resources[0], testPool(cfg), "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
 	sc.Evicted(stdio.Eviction{ID: stdio.Identity{Subject: "tid:alice"}, Reason: "upstream_cap", OpenStreams: 2})
 	line, ok := auditRecord(t, logs.String(), "process_evicted")
 	var rec struct {
@@ -650,4 +651,10 @@ func TestEachStdioEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
 	if rec.Reason != "upstream_cap" || rec.UserKey != "tid:alice" || rec.OpenStreams != 2 {
 		t.Fatalf("record %+v, want upstream_cap for tid:alice with 2 open streams", rec)
 	}
+}
+
+// testPool is the process pool buildMounts makes from cfg's caps, for a test that builds one
+// upstream itself.
+func testPool(cfg *config.Config) *stdio.Pool {
+	return stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
 }

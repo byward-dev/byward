@@ -39,7 +39,8 @@ type upstream struct {
 // command that does not exist fails here, at startup. With minter (authentication on), every
 // request to an HTTP upstream carries the identity assertion (ADR-0016); with down, a downstream
 // API token too, which a stdio process asks its token socket for instead (ADR-0017).
-func newUpstream(cfg *config.Config, r *config.Resource, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens) (*upstream, error) {
+// pool is the process caps every stdio upstream shares.
+func newUpstream(cfg *config.Config, r *config.Resource, pool *stdio.Pool, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens) (*upstream, error) {
 	if r.Upstream.Command == nil {
 		countRefusals := relay.WithRefusalObserver(o.Metrics.UpstreamRefused)
 		if minter != nil {
@@ -48,7 +49,7 @@ func newUpstream(cfg *config.Config, r *config.Resource, log *slog.Logger, o Obs
 		return &upstream{handler: httpUpstream(r, log, countRefusals)}, nil
 	}
 	name := stdioName(r)
-	sc := stdioConfig(cfg, r, name, log, o)
+	sc := stdioConfig(r, pool, name, log, o)
 	if down != nil {
 		sc.DownstreamToken = down.forProcess
 	}
@@ -65,7 +66,6 @@ func newUpstream(cfg *config.Config, r *config.Resource, log *slog.Logger, o Obs
 	if err != nil {
 		return nil, err
 	}
-	o.Metrics.StdioProcesses(m.Len)
 	b := newStdioBridge(stdioBridgeConfig(cfg, r, m, log.With("upstream", name)))
 	var h http.Handler = b
 	if down != nil {
@@ -77,10 +77,10 @@ func newUpstream(cfg *config.Config, r *config.Resource, log *slog.Logger, o Obs
 	return &upstream{handler: h, drain: b.Drain, shutdown: m.Shutdown, kill: m.Kill}, nil
 }
 
-// stdioConfig is the stdio upstream's settings from cfg, with each eviction audited.
-func stdioConfig(cfg *config.Config, r *config.Resource, name string, log *slog.Logger, o Observability) stdio.Config {
-	return stdio.Config{Name: name, Command: r.Upstream.Command, Env: r.Upstream.Env,
-		MaxProcesses: cfg.StdioMaxProcesses, MaxPerUser: cfg.StdioMaxPerUser, StreamIdleTimeout: r.Upstream.StdioStreamIdleTimeout, Log: log,
+// stdioConfig is r's stdio upstream's settings, in pool, with each eviction audited.
+func stdioConfig(r *config.Resource, pool *stdio.Pool, name string, log *slog.Logger, o Observability) stdio.Config {
+	return stdio.Config{Name: name, Command: r.Upstream.Command, Env: r.Upstream.Env, Pool: pool, MaxForUpstream: r.Upstream.StdioMaxProcessesPerResource,
+		StreamIdleTimeout: r.Upstream.StdioStreamIdleTimeout, Log: log,
 		Evicted: func(ev stdio.Eviction) {
 			o.Audit.Record(nil, audit.Event{Name: audit.ProcessEvicted, Outcome: audit.Success, Reason: ev.Reason, UserKey: ev.ID.Subject,
 				OpenStreams: ev.OpenStreams})

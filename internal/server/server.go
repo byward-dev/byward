@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/byward-dev/byward/internal/assertion"
@@ -19,6 +20,7 @@ import (
 	"github.com/byward-dev/byward/internal/origin"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/tracing"
+	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
 // Observability is what the routes report to: the audit stream and metrics (ADR-0021). The zero
@@ -160,33 +162,10 @@ func named(name string, next http.Handler) http.Handler {
 // slow resolver delays the start this long at most.
 const startupResolveTimeout = 2 * time.Second
 
-// notServedYet refuses what a resources file's resources may not use yet, until the slice of
-// ADR-0035 that serves it: a stdio upstream (#863). check --offline and --print-config read it.
-func notServedYet(cfg *config.Config) error {
-	if cfg.DefaultResource != nil {
-		return nil
-	}
-	var errs []error
-	for i := range cfg.Resources {
-		r := &cfg.Resources[i]
-		label := cfg.ResourceLabel(r)
-		if r.Upstream.Command != nil {
-			errs = append(errs, fmt.Errorf("%s: a stdio upstream (%s) is not served yet (ADR-0035, #863); check --offline and --print-config read it", label, cfg.ValuesOf(r).Named("upstream-command")))
-		}
-	}
-	if len(errs) > 0 {
-		return ConfigError{errors.Join(errs...)}
-	}
-	return nil
-}
-
 // New wires the proxy and returns the hardened servers. WriteTimeout stays 0 so streams can run;
 // per-request deadlines are set where needed through http.ResponseController. Errors are
 // configuration problems (a key directory, a clients file, IdP settings).
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, error) {
-	if err := notServedYet(cfg); err != nil {
-		return nil, err
-	}
 	m := metrics.New()
 	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m}
 	var checks []health.Check
@@ -223,7 +202,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	if err != nil {
 		return fail(err)
 	}
-	mounts, stdio, err := buildMounts(ctx, cfg, units, log, o)
+	mounts, stdios, err := buildMounts(ctx, cfg, units, log, o)
 	if err != nil {
 		return fail(err)
 	}
@@ -246,7 +225,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	}
 	h := Handler(cfg, log, mounts, register, o)
 	s := &Servers{Public: hardened(cfg.Listen, h, log), Health: health.New(log, checks...), background: background,
-		closeStore: closeStore, drainUpstream: stdio.drain, closeUpstream: stdio.shutdown, killUpstream: stdio.kill}
+		closeStore: closeStore, drainUpstream: stdios.drain, closeUpstream: stdios.shutdown, killUpstream: stdios.kill}
 	s.Public.TLSConfig = tlsConfig
 	if cfg.InternalListen != "" {
 		mux := http.NewServeMux()
@@ -261,10 +240,12 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 }
 
 // buildMounts builds each resource's upstream, with what its unit (units[i], nil without
-// authentication) gives it, and logs the plain-http upstream warning for each. stdio is the stdio
-// upstream's, which only the flat settings' resource may have yet (notServedYet); empty for HTTP
-// upstreams.
-func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, stdio upstream, err error) {
+// authentication) gives it, and logs the plain-http upstream warning for each. Every stdio upstream
+// shares one process pool, whose caps count them all (ADR-0035 §7); stdio is their lifecycle, as
+// one, and empty without a stdio upstream.
+func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, stdios upstream, err error) {
+	pool := stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
+	var ups []*upstream
 	for i := range cfg.Resources {
 		r := &cfg.Resources[i]
 		m := mount{resource: r, validator: resource.NoTokens{}}
@@ -273,13 +254,13 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 		if u := units[i]; u != nil {
 			m.validator, m.sessions, minter, down = u.validator, u.sessions, u.minter, u.downstream
 		}
-		up, err := newUpstream(cfg, r, log, o, minter, down)
+		up, err := newUpstream(cfg, r, pool, log, o, minter, down)
 		if err != nil {
 			return nil, upstream{}, err
 		}
 		m.up = up.handler
 		if up.shutdown != nil {
-			stdio = *up
+			ups = append(ups, up)
 		}
 		resolveCtx, cancel := context.WithTimeout(ctx, startupResolveTimeout)
 		if w, ok := plainHTTPUpstream(resolveCtx, cfg, r, lookupNetIP); ok {
@@ -288,7 +269,42 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 		cancel()
 		mounts = append(mounts, m)
 	}
-	return mounts, stdio, nil
+	if len(ups) > 0 {
+		o.Metrics.StdioProcesses(pool.Len)
+	}
+	return mounts, allUpstreams(ups), nil
+}
+
+// allUpstreams is the lifecycle of every stdio upstream of ups as one: each drained, each stopped at
+// once within the same ctx, so one's grace periods do not delay another's stop, and each killed.
+// Empty for none.
+func allUpstreams(ups []*upstream) upstream {
+	if len(ups) == 0 {
+		return upstream{}
+	}
+	return upstream{
+		drain: func() {
+			for _, u := range ups {
+				u.drain()
+			}
+		},
+		shutdown: func(ctx context.Context) error {
+			errs := make([]error, len(ups))
+			var wg sync.WaitGroup
+			for i, u := range ups {
+				wg.Go(func() { errs[i] = u.shutdown(ctx) })
+			}
+			wg.Wait()
+			return errors.Join(errs...)
+		},
+		kill: func() {
+			var wg sync.WaitGroup // each waits for a start under way, up to its spawn timeout
+			for _, u := range ups {
+				wg.Go(u.kill)
+			}
+			wg.Wait()
+		},
+	}
 }
 
 // limitBody bounds an MCP request body to n bytes. Unlike http.MaxBytesHandler it answers 413 at

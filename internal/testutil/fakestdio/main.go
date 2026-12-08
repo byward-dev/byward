@@ -316,6 +316,8 @@ type message struct {
 //	last         the last client response that matched no "ask" or "elicit" tools/call, or null
 //	crash        exit with status 3
 //	closestdout  close stdout and keep reading stdin
+//	open         "ok" if params.path opens, else "error" and why
+//	tokenat      the answer of the token socket at params.path, or "error" and why
 //
 // A response from the client is matched to an "ask" or an "elicit" tools/call by id; others are kept for "last".
 // Notifications are ignored.
@@ -538,6 +540,18 @@ func serveMCP() {
 			os.Exit(3)
 		case "closestdout":
 			_ = os.Stdout.Close()
+		case "open", "tokenat":
+			var p struct{ Path string }
+			_ = json.Unmarshal(m.Params, &p)
+			if m.Method == "tokenat" {
+				result(m.ID, askTokenAt(p.Path))
+				continue
+			}
+			f, err := os.Open(p.Path) //nolint:gosec // G304: the test names the path it probes
+			if err == nil {
+				_ = f.Close()
+			}
+			result(m.ID, outcome(err))
 		default:
 			write(message{ID: m.ID, Error: methodNotFound})
 		}

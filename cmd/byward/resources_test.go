@@ -46,23 +46,17 @@ func TestAResourcesFileIsReadByPrintConfigAndCheckAndStartsTheProxyButNotDoctor(
 	}
 }
 
-// What a later slice of ADR-0035 serves is refused in a resources file until then, naming the
-// resource and the issue, while check --offline still reads it: a stdio upstream (#863).
-func TestAResourcesFileRefusesWhatIsNotServedYet(t *testing.T) {
-	for _, tc := range []struct{ name, resource, want string }{
-		{"a stdio upstream", `{"name":"s","path":"/s","upstream-command":["/bin/cat"]}`,
-			"BYWARD_RESOURCES_FILE: resource s: a stdio upstream (BYWARD_RESOURCES_FILE: resource s: upstream-command) is not served yet (ADR-0035, #863)"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp"},`+tc.resource+`]}`, 0o600)
-			env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
-			if code, stdout, stderr := runDone([]string{"check", "--offline"}, env...); code != exitOK {
-				t.Errorf("check --offline: exit %d, want %d: %s%s", code, exitOK, stdout, stderr)
-			}
-			if code, _, stderr := runDone(nil, env...); code != exitConfig || !strings.Contains(stderr, tc.want) {
-				t.Errorf("the proxy: exit %d, want %d with %q: %s", code, exitConfig, tc.want, stderr)
-			}
-		})
+// A resources file with stdio resources beside an HTTP one (ADR-0035 §7, #863) is read by check
+// --offline, and the proxy wires every resource and gets as far as its listener.
+func TestAResourcesFileWithStdioResourcesStartsTheProxy(t *testing.T) {
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp"},
+		{"name":"s","path":"/s","upstream-command":["/bin/cat"],"stdio-max-processes-per-resource":"2"},{"name":"t","path":"/t","upstream-command":["/bin/cat"]}]}`, 0o600)
+	env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file)
+	if code, stdout, stderr := runDone([]string{"check", "--offline"}, env...); code != exitOK {
+		t.Errorf("check --offline: exit %d, want %d: %s%s", code, exitOK, stdout, stderr)
+	}
+	if code, _, stderr := runDone(nil, env...); code != exitRuntime || !strings.Contains(stderr, "192.0.2.1:8080") {
+		t.Errorf("the proxy: exit %d, want %d at its listener: %s", code, exitRuntime, stderr)
 	}
 }
 

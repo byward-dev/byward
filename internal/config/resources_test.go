@@ -301,29 +301,30 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 		given, without obj
 		oidc           bool // with an oidc IdP that exchanges tokens, not Entra
 	}{
-		"upstream-url":               {with(http, "upstream-url", "http://b:9000/mcp"), http, false},
-		"upstream-header-timeout":    {with(http, "upstream-header-timeout", "7s"), http, false},
-		"upstream-credential-file":   {with(http, "upstream-credential-file", "/run/secrets/up", "assertion-header", "X-Id"), with(http, "assertion-header", "X-Id"), false},
-		"upstream-credential-header": {with(with(http, "upstream-credential-header", "X-Key"), mapPairs(credential)...), with(http, mapPairs(credential)...), false},
-		"upstream-strip-headers":     {with(http, "upstream-strip-headers", []string{"X-A"}), http, false},
-		"upstream-command":           {with(stdio, "upstream-command", []string{"/bin/y"}), stdio, false},
-		"upstream-env-file":          {with(stdio, "upstream-env-file", "/run/secrets/env"), stdio, false},
-		"stdio-stream-idle-timeout":  {with(stdio, "stdio-stream-idle-timeout", "2m"), stdio, false},
-		"stdio-request-timeout":      {with(stdio, "stdio-request-timeout", "9s"), stdio, false},
-		"stdio-isolation":            {with(stdio, "stdio-isolation", "on"), stdio, false},
-		"stdio-isolation-paths":      {with(stdio, "stdio-isolation-paths", []string{"/opt/x"}), stdio, false},
-		"scope":                      {with(http, "scope", "files"), http, false},
-		"scope-description":          {with(http, "scope-description", "Read your files"), http, false},
-		"resource-name":              {with(http, "resource-name", "Files"), http, false},
-		"resource-documentation":     {with(http, "resource-documentation", "https://docs.example.com"), http, false},
-		"assertion-header":           {with(http, "assertion-header", "X-Id"), http, false},
-		"assertion-claims":           {with(http, "assertion-claims", []string{"groups"}), http, false},
-		"assertion-unverified-email": {with(http, "assertion-unverified-email", true), http, false},
-		"identity-headers":           {with(http, "identity-headers", true), http, false},
-		"obo-scopes":                 {with(http, "obo-scopes", []string{"https://graph.microsoft.com/User.Read"}), http, false},
-		"obo-audience":               {with(exchange, "obo-audience", "api"), http, true},
-		"obo-header":                 {with(http, "obo-header", "X-Down"), http, false},
-		"obo-header-value":           {with(http, "obo-header-value", "bare"), http, false},
+		"upstream-url":                     {with(http, "upstream-url", "http://b:9000/mcp"), http, false},
+		"upstream-header-timeout":          {with(http, "upstream-header-timeout", "7s"), http, false},
+		"upstream-credential-file":         {with(http, "upstream-credential-file", "/run/secrets/up", "assertion-header", "X-Id"), with(http, "assertion-header", "X-Id"), false},
+		"upstream-credential-header":       {with(with(http, "upstream-credential-header", "X-Key"), mapPairs(credential)...), with(http, mapPairs(credential)...), false},
+		"upstream-strip-headers":           {with(http, "upstream-strip-headers", []string{"X-A"}), http, false},
+		"upstream-command":                 {with(stdio, "upstream-command", []string{"/bin/y"}), stdio, false},
+		"upstream-env-file":                {with(stdio, "upstream-env-file", "/run/secrets/env"), stdio, false},
+		"stdio-max-processes-per-resource": {with(stdio, "stdio-max-processes-per-resource", "3"), stdio, false},
+		"stdio-stream-idle-timeout":        {with(stdio, "stdio-stream-idle-timeout", "2m"), stdio, false},
+		"stdio-request-timeout":            {with(stdio, "stdio-request-timeout", "9s"), stdio, false},
+		"stdio-isolation":                  {with(stdio, "stdio-isolation", "on"), stdio, false},
+		"stdio-isolation-paths":            {with(stdio, "stdio-isolation-paths", []string{"/opt/x"}), stdio, false},
+		"scope":                            {with(http, "scope", "files"), http, false},
+		"scope-description":                {with(http, "scope-description", "Read your files"), http, false},
+		"resource-name":                    {with(http, "resource-name", "Files"), http, false},
+		"resource-documentation":           {with(http, "resource-documentation", "https://docs.example.com"), http, false},
+		"assertion-header":                 {with(http, "assertion-header", "X-Id"), http, false},
+		"assertion-claims":                 {with(http, "assertion-claims", []string{"groups"}), http, false},
+		"assertion-unverified-email":       {with(http, "assertion-unverified-email", true), http, false},
+		"identity-headers":                 {with(http, "identity-headers", true), http, false},
+		"obo-scopes":                       {with(http, "obo-scopes", []string{"https://graph.microsoft.com/User.Read"}), http, false},
+		"obo-audience":                     {with(exchange, "obo-audience", "api"), http, true},
+		"obo-header":                       {with(http, "obo-header", "X-Down"), http, false},
+		"obo-header-value":                 {with(http, "obo-header-value", "bare"), http, false},
 	}
 	resource := func(t *testing.T, entry obj, withOIDC bool) Resource {
 		t.Helper()
@@ -420,7 +421,7 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 		"BYWARD_ASSERTION_CLAIMS=roles,groups", "BYWARD_ASSERTION_UNVERIFIED_EMAIL=true", "BYWARD_IDENTITY_HEADERS=true",
 		"BYWARD_OBO_SCOPES=api://x/.default", "BYWARD_OBO_HEADER=X-Down", "BYWARD_OBO_HEADER_VALUE=bare")
 	stdio := slices.DeleteFunc(slices.Clone(base), func(e string) bool { return strings.HasPrefix(e, "BYWARD_UPSTREAM_URL=") })
-	stdio = append(stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/x","-v"]`, "BYWARD_UPSTREAM_ENV_FILE=/run/secrets/env", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT=2m",
+	stdio = append(stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/x","-v"]`, "BYWARD_UPSTREAM_ENV_FILE=/run/secrets/env", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT=2m", "BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE=3",
 		"BYWARD_STDIO_REQUEST_TIMEOUT=9s", "BYWARD_STDIO_ISOLATION=on", "BYWARD_STDIO_ISOLATION_PATHS=/opt/x")
 	exchange := append(slices.Clone(oidcBase), append(slices.Clone(oidcExchange), "BYWARD_GATE_ROLES=r", "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope")...)
 	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true}

@@ -35,7 +35,7 @@ var shapesOfSettings = []shapeSettings{
 		"resources-file", "tls-cert-file", "tls-key-file", "entra-federated-token-file", "data-dir", "keys-dir", "assertion-keys-dir",
 		"static-clients-file", "store-dir", "store-counter-file"}},
 	{"as given", asGivenShape, []string{
-		"upstream-header-timeout", "upstream-credential-header", "stdio-max-processes", "stdio-max-processes-per-user",
+		"upstream-header-timeout", "upstream-credential-header", "stdio-max-processes", "stdio-max-processes-per-user", "stdio-max-processes-per-resource",
 		"stdio-stream-idle-timeout", "stdio-request-timeout", "stdio-isolation", "listen", "scope", "resource-name", "log-format", "internal-listen",
 		"idp", "entra-tenant", "entra-client-id", "entra-client-secret-expires-at", "oidc-client-id",
 		"oidc-client-key-alg", "oidc-client-key-id", "oidc-audience", "oidc-subject-claim", "oidc-roles-claim",
