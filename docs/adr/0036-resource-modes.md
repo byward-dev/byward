@@ -85,25 +85,34 @@ decides something):
      in two processes with two configs); tool permissions in direct mode (needs the body parsing that is
      gateway mode's whole cost).
 
-2. **Secrets: from a file or a named environment variable, exactly one** (amends ADR-0020 §2 and
-   ADR-0035 §2).
-   - A secret is given by its `-file` key (a path) or its `-env` key (the name of an environment variable
-     that holds it), never both, in flat settings and in the resources file alike. Files stay the
-     documented default; the docs steer Docker to Compose `secrets:` and systemd to `LoadCredential=`.
+2. **Secrets: from a file or an environment variable, exactly one source each** (amends ADR-0020 §2
+   and ADR-0035 §2). Two forms, each where it fits:
+   - **Flat settings:** the setting's own variable holds the secret directly, such as
+     `BYWARD_ENTRA_CLIENT_SECRET=<value>`, as Kubernetes `secretKeyRef` and PaaS platforms produce it.
+     This is the secrets research's recommendation C: one fixed, named variable per scalar secret. The
+     `…_FILE` form stays the preferred one.
+   - **The resources file:** a `…-env` key names the variable that holds the secret (Dex's `secretEnv`),
+     because a per-upstream secret has no fixed variable name.
+   - **Both:** exactly one source per secret, the same guardrails, and only the variable's name is ever
+     logged. Files stay the documented default; the docs steer Docker to Compose `secrets:` and systemd to `LoadCredential=`.
    - Never `${VAR}` expansion; never a secret inline in the resources file.
    - File-only stay: the key directories, TLS and other PEM keys, the OTLP client key, the static clients
      file and `upstream-env` (given by its file, `BYWARD_UPSTREAM_ENV_FILE`).
-   - **Guardrails:** the registry marks each setting that takes `-env`, and a registry walk checks it;
+   - **Guardrails:** the registry marks each secret that may come from the environment, and a registry
+     walk checks it;
      the variable is read once and then unset; a source scan checks that no child process starts with an
      inherited environment; a secret read from the environment is a relaxation, logged at startup by the
      variable's name, never its value (invariants 2 and 12); `doctor` hints at the file form.
-   - The `-env` key names any variable, not one fixed variable per secret, so a per-upstream secret in
-     the resources file can use it too. A secret in byward's environment stays out of stdio upstream
+   - A secret in byward's environment stays out of stdio upstream
      processes (invariants 1 and 20), so each process still reaches only its own upstream's secrets
      (§14).
    - _Why:_ platforms that offer secrets only as variables can run byward without `--dev`, and the leak
-     ADR-0020 cited (into child processes) is already closed by invariants 1 and 20.
-   - _Rejected:_ `${VAR}` expansion (a second grammar, and `$` inside a secret breaks it); an in-process
+     ADR-0020 cited (into child processes) is already closed by invariants 1 and 20. A fixed variable
+     per flat secret is what those platforms produce and what the registry already names; a key that
+     names the variable is the only form that works for per-upstream secrets.
+   - _Rejected:_ a `…-env` key for flat settings too (one more setting per secret, where the setting's
+     own variable already serves); fixed variable names for per-upstream secrets (the registry would
+     need a name per upstream); `${VAR}` expansion (a second grammar, and `$` inside a secret breaks it); an in-process
      vault client (dependency and outage surface; sidecars that write files do the same); stdin or a
      socket (no platform convention); auto-discovering systemd's credentials directory (`%d` in a
      `-file` setting does the same in one line).
@@ -140,7 +149,8 @@ decides something):
      that upstream lists one of its caller sets and the name, or `"*"`.
    - **Deny by default once rules exist:** an upstream with any rule denies every tool, prompt and
      resource no rule allows. An upstream with no rules exposes everything to everyone the gate admits,
-     as a direct resource does today.
+     as a direct resource does today. Why one default for all three kinds: per-kind defaults would leave
+     resources open in silence after a rule that names only tools.
    - **Lists are filtered by the same rule as calls,** and a hidden name answers exactly as a missing one
      (§11).
    - A caller set a rule names but `callers` does not define refuses startup; one that no rule uses
@@ -261,8 +271,17 @@ decides something):
 11. **Tool permissions decide on claims, never on scopes; refused means unknown.**
     - The decision reads, per request, the roles and groups in the proxy token (`rol`, `grp`), or an
       app-only token's app roles and client ID (§7).
-    - The broker seals the roles and groups that tool permissions need, whatever `assertion-claims`
-      says. With Entra group overage the token carries no groups, so a rule by group denies.
+    - **What the proxy token carries.** The broker always seals into the proxy token the roles and groups
+      that some caller set in the configuration names, and only those: the intersection of the user's
+      claims with the configured values, whatever `assertion-claims` says. With Entra group overage the
+      token carries no groups, so a rule by group denies.
+      - _Why:_ up to 200 Entra groups are about 8 KB of GUIDs, about 10 to 11 KB once sealed and
+        base64-encoded in the `Authorization` header. Ingress header buffers of 8 KB are common, so a
+        token of every group risks being refused before it reaches byward. The intersection also leaks
+        less.
+      - _Cost, documented:_ a role or group added to a caller set takes effect at each user's next
+        refresh, within one access-token lifetime, as §12 describes.
+      - The identity assertion sent to upstreams still follows `assertion-claims`, unchanged.
     - A refused name is hidden from every list. A call to it answers JSON-RPC `-32602` "Unknown tool:
       <name>", as 2026-07-28's tools page defines for an unknown tool (and the spec's
       own message for a prompt or resource). Never a 403.
@@ -318,7 +337,9 @@ decides something):
       `stdio-max-processes-per-user` (default 8); otherwise startup is refused, naming the resource, the
       count and the setting, since the user's own processes would evict each other. The docs size
       `stdio-max-processes` (default 64) at concurrent users times stdio upstreams, and `check --offline`
-      prints that product.
+      prints that product. One user whose clients declare different capabilities can hold one process
+      per variant per legacy-era stdio upstream, so the check assumes one variant; there is no code
+      rule for it.
     - _Why:_ ADR-0003's one user per process, and its isolation, carry over unchanged.
     - _Rejected:_ one shared process per upstream serving every user (ADR-0003); tool lists declared in
       config to avoid starting a process (only if asked).

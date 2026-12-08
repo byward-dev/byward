@@ -31,11 +31,11 @@ variables.
    with `--dev` and logs a warning. _Amended 2026-11-21 (#590):_ a secret given inline, not empty,
    beside its `*_FILE` or `--*-file` is refused, even with `--dev`, naming both settings and never
    the value: the file would win in silence.
-   _Amended by ADR-0036 (proposed, built after v0.7):_ a secret comes from its `-file` setting or its `-env` setting,
-   which names an environment variable that holds it, exactly one, in flat settings and the resources file
-   alike. Files stay the documented default. A secret read from the environment is a logged relaxation
-   naming the variable. Key directories, PEM keys, the OTLP client key, the static clients file and
-   `upstream-env-file` stay file-only. No `${VAR}` expansion.
+   _Amended by ADR-0036 (proposed, built after v0.7):_ a secret comes from a file or from the environment, exactly
+   one source. A flat setting's own variable may hold it directly (`BYWARD_ENTRA_CLIENT_SECRET`); in the
+   resources file a `-env` key names the variable. Files stay the documented default. A secret read from
+   the environment is a logged relaxation naming the variable, never the value. Key directories, PEM
+   keys, the OTLP client key, the static clients file and `upstream-env` stay file-only. No `${VAR}` expansion.
 3. **Structured settings come from files:**
    - signing and sealing keys from a directory, the file name being the key ID (ADR-0007); rotation
      adds a file and restarts;
