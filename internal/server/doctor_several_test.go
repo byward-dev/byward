@@ -102,13 +102,7 @@ func doctorChecksEachResource(t *testing.T, e *severalEnv, checks []string) {
 func TestDoctorNamesEveryGatesAppRoles(t *testing.T) {
 	e := severalServerWith(t, severalOptions{env: []string{"BYWARD_GATE_ROLES=MCP.User"}, keys: map[string]map[string]any{
 		"a": {"gate-roles": []string{"MCP.User"}}, "b": {"gate-roles": []string{"MCP.Admin"}}}})
-	for _, c := range e.doctor(t).Checks {
-		if c.Name == "entra app roles" {
-			if !strings.Contains(c.Fix, "must include MCP.User, MCP.Admin") {
-				t.Errorf("entra app roles: %q, want the proxy's role and b's, each once", c.Fix)
-			}
-			return
-		}
+	if fix := checkNamed(t, e.doctor(t), "entra app roles").Fix; !strings.Contains(fix, "must include MCP.User, MCP.Admin") {
+		t.Errorf("entra app roles: %q, want the proxy's role and b's, each once", fix)
 	}
-	t.Fatal("no entra app roles check")
 }

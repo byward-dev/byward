@@ -218,12 +218,14 @@ func oidcLabel(cfg *config.Config) string {
 // gateRoles are the app roles any access gate names, the proxy's and each resource's own (ADR-0035
 // §6), each once: the app registration must define them all.
 func gateRoles(cfg *config.Config) []string {
-	roles := slices.Clone(cfg.GateRoles)
+	var roles []string
+	lists := [][]string{cfg.GateRoles}
 	for _, r := range cfg.Resources {
-		for _, role := range r.Gate.Roles {
-			if !slices.Contains(roles, role) {
-				roles = append(roles, role)
-			}
+		lists = append(lists, r.Gate.Roles)
+	}
+	for _, role := range slices.Concat(lists...) {
+		if !slices.Contains(roles, role) {
+			roles = append(roles, role)
 		}
 	}
 	return roles
