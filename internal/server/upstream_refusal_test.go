@@ -38,7 +38,7 @@ func TestAnUpstreamRefusalIsCountedWithoutAuthentication(t *testing.T) {
 	t.Cleanup(up.Close)
 	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+up.URL+"/mcp")
 	m := metrics.New()
-	u, err := newUpstream(cfg, &cfg.Resources[0], slog.New(slog.DiscardHandler), Observability{Metrics: m}, nil, nil)
+	u, err := newUpstream(cfg, &cfg.Resources[0], testPool(cfg), slog.New(slog.DiscardHandler), Observability{Metrics: m}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -117,7 +117,7 @@ func (h *harness) saidOnStderr(t *testing.T, line string) {
 func (h *harness) killAll(t *testing.T) {
 	h.m.mu.Lock()
 	var ps []*Process
-	for e := range h.m.live { // not procs: an evicted process leaves procs before it has exited
+	for _, e := range h.m.entriesLocked() { // not procs: an evicted process leaves procs before it has exited
 		if e.p != nil {
 			ps = append(ps, e.p)
 		}

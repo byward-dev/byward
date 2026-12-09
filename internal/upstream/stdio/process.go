@@ -41,6 +41,7 @@ type stopReason string
 const (
 	stopIdle               stopReason = "idle"
 	stopEvictedUserCap     stopReason = "evicted_user_cap"
+	stopEvictedResourceCap stopReason = "evicted_resource_cap"
 	stopEvictedUpstreamCap stopReason = "evicted_upstream_cap"
 	stopClosed             stopReason = "closed"
 	stopShutdown           stopReason = "shutdown"

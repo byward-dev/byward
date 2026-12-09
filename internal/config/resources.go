@@ -58,6 +58,9 @@ type Upstream struct {
 	// written).
 	Command []string
 	Env     map[string]string
+	// StdioMaxProcessesPerResource caps the stdio upstream's own live processes, below the proxy's
+	// Config.StdioMaxProcesses; 0 sets no cap of its own.
+	StdioMaxProcessesPerResource int
 	// StdioStreamIdleTimeout lets the stdio caps evict a process held only by quiet streams; 0 never.
 	StdioStreamIdleTimeout time.Duration
 	// StdioRequestTimeout bounds the wait for a stdio upstream's first answer to a request.
@@ -190,7 +193,8 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		return append(errs, err)
 	}
 	seenName, seenPath := map[string]bool{}, map[string]bool{}
-	anyHTTP, anyStdio, anyAudience := false, false, false
+	anyHTTP, anyAudience := false, false
+	stdioName := "" // the first stdio resource's
 	for i, raw := range entries {
 		r, rErrs := c.resource(v, fileName, path, i, len(entries), raw, readFile)
 		errs = append(errs, rErrs...)
@@ -209,30 +213,37 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 			continue
 		}
 		anyHTTP = anyHTTP || r.Upstream.URL != nil
-		anyStdio = anyStdio || r.Upstream.Command != nil
+		if stdioName == "" && r.Upstream.Command != nil {
+			stdioName = r.Name
+		}
 		anyAudience = anyAudience || r.Upstream.OBOAudience != ""
 		c.Resources = append(c.Resources, *r)
 	}
 	if len(errs) > 0 {
 		return errs
 	}
-	if anyStdio && c.NoAuth {
+	if stdioName != "" && c.NoAuth {
 		c.Relaxations = append(c.Relaxations, "stdio upstream without authentication: anyone who can reach the proxy starts upstream processes, bounded only by "+
 			v.NameAsGiven("stdio-max-processes")+", and every process runs as the same anonymous user")
 	}
-	return append(errs, c.modeAcrossResources(v, fileName, anyHTTP, anyStdio, anyAudience)...)
+	return append(errs, c.modeAcrossResources(v, fileName, anyHTTP, stdioName, anyAudience)...)
 }
 
 // modeAcrossResources refuses each of the proxy's own settings that no resource can use: one for a
 // stdio upstream when no resource is stdio, one for an HTTP upstream only when no resource is HTTP,
-// and the token exchange's client when no resource exchanges a token. A resource checks only its own
-// keys for its mode (Values.refusedOffMode).
-func (c *Config) modeAcrossResources(v *Values, fileName string, anyHTTP, anyStdio, anyAudience bool) []error {
+// and the token exchange's client when no resource exchanges a token. It also refuses a setting that
+// no stdio upstream can run beside, one with a StdioHint of its own (the PostgreSQL store, ADR-0007
+// §4), when any resource is stdio: stdioName names the first, "" when none is. A resource checks
+// only its own keys for its mode (Values.refusedOffMode).
+func (c *Config) modeAcrossResources(v *Values, fileName string, anyHTTP bool, stdioName string, anyAudience bool) []error {
+	anyStdio := stdioName != ""
 	var errs []error
 	for _, val := range v.Effective() {
 		s := val.Setting
 		switch {
 		case s.PerResource || val.Source == SourceDefault:
+		case anyStdio && s.StdioHint != "" && s.StdioHint != httpOnlyRefusal:
+			errs = append(errs, errorf("%s (resource %s in %s is stdio)", fmt.Sprintf(s.StdioHint, val.nameAsGiven()), stdioName, fileName))
 		case s.Group == GroupStdioUpstream && !anyStdio:
 			errs = append(errs, errorf("%s is set, but no resource in %s is stdio: it applies only to a stdio upstream; remove it", val.nameAsGiven(), fileName))
 		case (s.Group == GroupHTTPUpstream || s.StdioHint != "") && !anyHTTP:

@@ -95,12 +95,12 @@ func (r *stdioRig) process(t *testing.T) *Process {
 		r.m.mu.Lock()
 		defer r.m.mu.Unlock()
 		p = nil
-		for e := range r.m.live {
+		for _, e := range r.m.entriesLocked() {
 			if e.p != nil {
 				p = e.p
 			}
 		}
-		return p != nil && len(r.m.live) == 1
+		return p != nil && len(r.m.entriesLocked()) == 1
 	})
 	return p
 }
@@ -122,7 +122,7 @@ type held struct {
 func (r *stdioRig) held() held {
 	var h held
 	r.m.mu.Lock()
-	h.live = len(r.m.live)
+	h.live = len(r.m.entriesLocked())
 	for _, e := range r.m.procs {
 		h.leases += e.leases
 		h.streams += e.streams
@@ -242,7 +242,7 @@ func (r *stdioRig) crashLogged(t *testing.T) {
 func (r *stdioRig) stopping() bool {
 	r.m.mu.Lock()
 	defer r.m.mu.Unlock()
-	for e := range r.m.live {
+	for _, e := range r.m.entriesLocked() {
 		if p := e.p; p != nil {
 			p.mu.Lock()
 			s := p.stopping && !p.exited

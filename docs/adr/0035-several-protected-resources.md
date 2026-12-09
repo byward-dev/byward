@@ -215,6 +215,14 @@ audience is that resource. What clients actually do differs:
       resource; it gains the per-resource process settings, the resource is part of the process key and of
       the caps (§7), and each resource's `DownstreamToken` func is bound to that resource, so the token
       socket answers only its own resource's token. Each resource gets its own `Bridge`.
+      _Amended 2026-12-08 (#863):_ the caps and the live processes are one shared `stdio.Pool`, and each
+      stdio resource has its own `Manager` (its command, environment, timeouts, isolation and
+      `DownstreamToken` func) and its own `Bridge`. The per-user and overall caps count every
+      `Manager` of the pool, so the accounting is still one; a `Manager`'s own key map makes the
+      resource part of the process key. A cap reached through one resource may evict another's
+      process, which that resource's own `Manager` stops and audits. The resource cap is
+      `stdio-max-processes-per-resource`, unset by default (no resource tier), at most
+      `stdio-max-processes`.
     - **The gate.** The global gate and a resource's rules compose into one value that implements the
       broker's existing `Gate` interface (an AND). The broker sees one gate per grant. This adds an
       implementation, not an interface.

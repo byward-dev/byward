@@ -107,7 +107,7 @@ func TestTheOtherIdPsSettingsAreThoseOfItsGroup(t *testing.T) {
 func TestTheSettingsThatDoNotConfigureAuthenticationAreExactlyThese(t *testing.T) {
 	want := []string{
 		"public-url", "resources-file", "upstream-url", "upstream-header-timeout", "upstream-credential", "upstream-credential-header",
-		"upstream-strip-headers", "upstream-command", "upstream-env", "stdio-max-processes", "stdio-max-processes-per-user",
+		"upstream-strip-headers", "upstream-command", "upstream-env", "stdio-max-processes", "stdio-max-processes-per-user", "stdio-max-processes-per-resource",
 		"stdio-stream-idle-timeout", "stdio-request-timeout", "stdio-isolation", "stdio-isolation-paths", "listen", "tls-cert-file", "tls-key-file", "allowed-origins", "allowed-hosts", "scope",
 		"resource-name", "resource-documentation", "log-format", "trusted-proxies", "oauth-rate-limits", "audit-mcp-methods", "internal-listen",
 		"insecure-no-auth", "dev",

@@ -231,3 +231,53 @@ func TestASecretsFileIsOpenedOnlyWhenItsSettingIsNotRefused(t *testing.T) {
 		})
 	}
 }
+
+// Each of the proxy's own settings with a StdioHint is walked in three resources files. One only an
+// HTTP upstream reads (httpOnlyRefusal) loads beside an HTTP and a stdio resource, as the HTTP one
+// reads it, and is refused as no resource's beside stdio resources alone. One with a hint of its own,
+// which no stdio upstream can run beside (the PostgreSQL store, ADR-0007 §4), is refused with its
+// hint, naming the stdio resource, wherever a resource is stdio. Beside HTTP resources alone, each
+// loads. A new such setting with no valid value here fails.
+func TestEveryGlobalWithAStdioHintIsRefusedBesideAStdioResourceUnlessAnHTTPOneReadsIt(t *testing.T) {
+	valid := map[string]string{"assertion-keys-dir": "/k", "store-postgres-dsn": "/run/secrets/pg"}
+	files := map[string]string{"/run/secrets/pg": "postgres://u:p@db/byward"}
+	const (
+		mixed     = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}, {"name": "b", "path": "/b", "upstream-command": ["/bin/x"]}]}`
+		stdioOnly = `{"resources": [{"name": "b", "path": "/b", "upstream-command": ["/bin/x"]}]}`
+		httpOnly  = `{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`
+	)
+	for _, s := range registry {
+		if s.StdioHint == "" || s.PerResource {
+			continue
+		}
+		value, ok := valid[s.Name]
+		if !ok {
+			t.Errorf("%s: give it a valid value in this test", s.Name)
+			continue
+		}
+		form := givenForms(s, value)[0]
+		t.Run(s.Name, func(t *testing.T) {
+			own := pinnedHint(s.Name, form.from) + " (resource b in BYWARD_RESOURCES_FILE is stdio)"
+			noHTTP := form.from + " is set, but no resource in BYWARD_RESOURCES_FILE is HTTP: it applies only to an HTTP upstream; remove it"
+			for _, c := range []struct {
+				name, file, want string // want "" loads
+			}{
+				{"beside an HTTP and a stdio resource", mixed, own},
+				{"beside a stdio resource alone", stdioOnly, own},
+				{"beside an HTTP resource alone", httpOnly, ""},
+			} {
+				want := c.want
+				if s.StdioHint == httpOnlyRefusal && c.file != httpOnly {
+					want = map[string]string{mixed: "", stdioOnly: noHTTP}[c.file]
+				}
+				_, err := loadResources(t, c.file, files, form.env...)
+				switch {
+				case want == "" && err != nil:
+					t.Errorf("%s: %v, want it to load", c.name, err)
+				case want != "" && (!isConfigError(err) || err.Error() != want):
+					t.Errorf("%s: err = %v, want a config error that is exactly %q", c.name, err, want)
+				}
+			}
+		})
+	}
+}
