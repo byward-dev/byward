@@ -30,13 +30,13 @@ connect over HTTP with OAuth. byward's cells describe `main`; anything not in a 
 
 Two tables, one for how MCP clients sign in and one for what reaches the MCP servers. The products
 are in the order of the [versions table](#versions-and-licences). Auth-only peers are the open-source
-proxies that, like byward, front one MCP server and have had a release since 2026-09-08.
+proxies that, like byward, front MCP servers one by one, without merging them, and have had a release since 2026-09-08.
 
 ### Signing clients in
 
 | Product | Who issues the client's token | CIMD / DCR | Refresh tokens | Consent and revocation | Access control |
 |---|---|---|---|---|---|
-| **byward** | byward, as its own OAuth 2.1 authorization server | Both, own registry; static clients too | The client holds byward's, rotated with reuse detection. The IdP's stays in byward, encrypted | Consent page per client. `/revoke` (RFC 7009), `revoke-user`, `revoke-all`, client deny list | Gate on tenant, app roles, groups, verified email domain or Workspace domain, at sign-in and every refresh. No per-tool policy |
+| **byward** | byward, as its own OAuth 2.1 authorization server | Both, own registry; static clients too | The client holds byward's, rotated with reuse detection. The IdP's stays in byward, encrypted | Consent page per client. `/revoke` (RFC 7009), `revoke-user`, `revoke-all`, client deny list | Gate on tenant, app roles, groups, verified email domain or Workspace domain, at sign-in and every refresh; with several protected resources, each may narrow it with rules of its own (on main, in v0.7). No per-tool policy |
 | **agentgateway** | The IdP; agentgateway validates its JWTs and proxies its metadata | No CIMD of its own (the IdP's passes through). DCR proxied to the IdP, or a fixed answer with one shared client ID when `clientId` is set | The client holds the IdP's | The IdP's; none of its own | CEL rules on token claims, per request, per tool, prompt or resource |
 | **LiteLLM** | A LiteLLM key; or LiteLLM's own authorization server for its aggregate `/mcp`; or an IdP JWT (enterprise licence) | No CIMD. DCR of its own, stateless | Its own, rotated. Stores per-user upstream tokens, encrypted | Sign-in, then a consent page per server. `/revoke` (RFC 7009) | Keys, teams, organizations; per-key servers and tools |
 | **IBM ContextForge** | The IdP, or ContextForge's own JWTs (session or API tokens) | None inbound (its DCR is toward upstream servers) | The client holds the IdP's | No consent page found. Revokes its own API tokens; no RFC 7009 endpoint found | Roles, teams, visibility, token scopes |

@@ -51,8 +51,9 @@ The stdio isolation below is only for a **stdio upstream** (`BYWARD_UPSTREAM_COM
 after `--`). The two changes at the end of this section apply to every deployment. No schema
 migration: rolling back to v0.6.0 needs no restore, only the removal of the new settings
 (`BYWARD_STDIO_ISOLATION`, `BYWARD_STDIO_ISOLATION_PATHS`, `BYWARD_AUDIT_MCP_METHODS`,
-`BYWARD_OBO_HEADER_VALUE`, `BYWARD_OBO_CLIENT_KEY_FILE`, `BYWARD_OBO_CLIENT_KEY_ID` and
-`BYWARD_OBO_CLIENT_KEY_ALG`).
+`BYWARD_OBO_HEADER_VALUE`, `BYWARD_OBO_CLIENT_KEY_FILE`, `BYWARD_OBO_CLIENT_KEY_ID`,
+`BYWARD_OBO_CLIENT_KEY_ALG`, `BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE` and `BYWARD_RESOURCES_FILE`,
+with the settings in a resources file given flat again).
 
 ### What breaks
 
