@@ -106,10 +106,7 @@ func TestTheAlertRulesInTheDocsQueryExportedMetrics(t *testing.T) {
 			t.Errorf("%s queries no byward_ metric; the scan found nothing", doc)
 		}
 		for _, name := range names {
-			base := name
-			for _, suffix := range []string{"_bucket", "_sum", "_count"} {
-				base = strings.TrimSuffix(base, suffix)
-			}
+			base := histogramBase(name)
 			if !exported[base] && !exported[name] {
 				t.Errorf("%s queries %s, which the proxy does not export", doc, name)
 			}
@@ -251,10 +248,7 @@ func groupedExpr(code string, start, end int) string {
 func badLabels(labels []ruleLabel, known map[string]map[string][]string) []string {
 	var errs []string
 	for _, l := range labels {
-		base := l.metric
-		for _, suffix := range []string{"_bucket", "_sum", "_count"} {
-			base = strings.TrimSuffix(base, suffix)
-		}
+		base := histogramBase(l.metric)
 		sets, ok := known[base]
 		switch {
 		case !ok:

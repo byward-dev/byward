@@ -52,6 +52,37 @@ func (table Table) Sync(t testing.TB, keys []string, row func(key string, old []
 	}
 }
 
+// Keys reads the table's key column, each cell without backticks, in order: for a test that
+// checks names used elsewhere (a dashboard, an example) against the reference page.
+func (table Table) Keys(t testing.TB) []string {
+	t.Helper()
+	b, err := os.ReadFile(table.Path) //nolint:gosec // G304: a reference page the calling test names
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := keys(string(b), table.Heading, table.KeyCol)
+	if err != nil {
+		t.Fatalf("%s: %v", table.Path, err)
+	}
+	return k
+}
+
+// keys is the key column of the table under heading in doc, each cell without backticks.
+func keys(doc, heading string, keyCol int) ([]string, error) {
+	lines := strings.Split(doc, "\n")
+	start, end, err := tableAfter(lines, heading)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range lines[start+2 : end] {
+		if c := cells(line); keyCol < len(c) {
+			out = append(out, strings.Trim(c[keyCol], "`"))
+		}
+	}
+	return out, nil
+}
+
 // render is doc with the table that follows the line heading rebuilt: one row per key, in order.
 // The header and everything outside the table stay as they are.
 func render(doc, heading string, keyCol int, keys []string, row func(key string, old []string) []string) (string, error) {
