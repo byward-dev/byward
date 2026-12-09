@@ -48,7 +48,7 @@ sign in again.
 ## v0.7: stdio isolation by default
 
 The stdio isolation below is only for a **stdio upstream** (`BYWARD_UPSTREAM_COMMAND`, or a command
-after `--`). The four changes at the end of this section apply to every deployment. No schema
+after `--`). The five changes at the end of this section apply to every deployment. No schema
 migration: rolling back to v0.6.0 needs no restore, only the removal of the new settings
 (`BYWARD_STDIO_ISOLATION`, `BYWARD_STDIO_ISOLATION_PATHS`, `BYWARD_AUDIT_MCP_METHODS`,
 `BYWARD_OBO_HEADER_VALUE`, `BYWARD_OBO_CLIENT_KEY_FILE`, `BYWARD_OBO_CLIENT_KEY_ID`,
@@ -80,7 +80,7 @@ Where the kernel has no Landlock (macOS, Docker Desktop before 4.60, and the oth
 § 7), `auto` starts the processes unconfined as before, with a warning at every start and a `doctor`
 failure.
 
-Four more changes, for every deployment, HTTP upstreams included:
+Five more changes, for every deployment, HTTP upstreams included:
 
 - On Linux, byward makes itself non-dumpable at startup, and exits 1 if the call (`prctl`) is refused. The
   default seccomp profiles of Docker and containerd allow it; a custom profile must too.
@@ -90,6 +90,11 @@ Four more changes, for every deployment, HTTP upstreams included:
   default) or service file that the driver reads stops startup when it has any permission for its
   group or others. Make it mode `0600`, owned by the proxy's user, or mount it read-only. `check --offline` names
   the file and where it was named ([PostgreSQL how-to](postgres.md#2-give-the-proxy-the-connection-string)).
+- A static clients file (`BYWARD_STATIC_CLIENTS_FILE`) with a key given twice in one object, such
+  as two `redirect_uris` in one client's entry (in any case: `Redirect_URIs` counts), stops startup, `check --offline` and `doctor`. v0.6
+  kept the last value without a word. The error names the client and the field, for example
+  `static clients: claude-code: redirect_uris: given twice; give each key once`; keep the value you
+  mean and remove the other ([#882](https://github.com/byward-dev/byward/issues/882)).
 
 - With OTLP tracing (`OTEL_TRACES_EXPORTER=otlp`), a client key named by
   `OTEL_EXPORTER_OTLP_CLIENT_KEY` or `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY` stops startup,

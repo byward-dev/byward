@@ -85,5 +85,8 @@ single-use `jti` (ADR-0008 §6).
 
 ## Limits
 
-At most 1000 clients and 1 MiB per file. Errors name the client (or its position) and the field, and
-never contain a secret.
+At most 1000 clients and 1 MiB per file. Each key appears once in each object: a key given twice,
+in an entry, at the top level or inside `jwks`, is a startup error, since JSON readers would keep the
+last value without a word. Field names that differ only in case, such as `redirect_uris` and
+`Redirect_URIs`, count as one key, since the proxy reads field names regardless of case. Errors name the client (or its position) and the field, and never contain
+a secret.

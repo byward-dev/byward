@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/logging"
@@ -35,6 +37,9 @@ type staticFile struct {
 	Clients []staticEntry `json:"clients"`
 }
 
+// staticEntry is one client of staticFile. A new field holding an object decoded by encoding/json
+// needs its case in duplicateKey's decodedByEncodingJSON, or keys there that differ only in case
+// would pass as two.
 type staticEntry struct {
 	ClientID     string          `json:"client_id"`
 	ClientName   string          `json:"client_name"`
@@ -206,7 +211,8 @@ func StaticSecretFiles(path string, readFile func(string) ([]byte, error), opts 
 }
 
 // readStatic reads and decodes the static clients file at path. ok is false with no error for a
-// missing file that o allows, and false with the error for one that cannot be read or decoded.
+// missing file that o allows, and false with the error for one that cannot be read or decoded or
+// that gives a key twice in one object.
 func readStatic(path string, readFile func(string) ([]byte, error), o loadOptions) (f staticFile, ok bool, err error) {
 	data, err := readFile(path)
 	switch {
@@ -231,7 +237,158 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return f, false, errors.New("static clients: unexpected data after the JSON object")
 	}
+	if at, key, found := duplicateKey(data); found {
+		return f, false, duplicateKeyError(f, at, key)
+	}
 	return f, true, nil
+}
+
+// duplicateKey finds a key given twice in one object of the JSON document data, at any depth, which a
+// JSON reader reads as its last value, in silence. In the objects encoding/json decodes (the top
+// level, an entry, and an entry's jwks, whose keys idp.ParseJWKS reads), it matches field names
+// regardless of case, so keys there count as the same when they fold alike; inside a JWK, go-jose's
+// own reader matches exactly. Of several, it reports the first in the shallowest object, so every
+// key on the path to it is given once and the path leads into values the decoder kept. at is that
+// path: its keys, and array indexes in decimal; key is the first spelling. data must be valid JSON.
+// It is the static clients file's copy of the rule config's jsonObject (resources.go) applies to the
+// resources file's objects; config imports this package, so the two cannot share it. Its frame walk
+// is stdio's locate's (rewrite.go), which checks only the objects on the way to its targeted paths;
+// registration, a core package, cannot import an upstream adapter (AGENTS.md rule 3).
+func duplicateKey(data []byte) (at []string, key string, found bool) {
+	type frame struct {
+		object, expectKey, fold bool
+		seen                    map[string]string // by the key as compared, its first spelling
+		key                     string            // in an object, the key whose value is being read
+		next, index             int               // in an array, the index of the next value and of this one
+	}
+	var stack []*frame
+	valueDone := func() {
+		if len(stack) > 0 && stack[len(stack)-1].object {
+			stack[len(stack)-1].expectKey = true
+		}
+	}
+	// decodedByEncodingJSON reports whether an object opened at the current depth is one of the
+	// file's struct-decoded objects; the decoder has already refused any other shape on that path.
+	decodedByEncodingJSON := func() bool {
+		switch len(stack) {
+		case 0:
+			return true
+		case 2:
+			return stack[0].fold && strings.EqualFold(stack[0].key, "clients")
+		case 3:
+			return stack[2].fold && strings.EqualFold(stack[2].key, "jwks")
+		}
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return at, key, found // the end, or JSON the decoder has already refused
+		}
+		if len(stack) > 0 {
+			top := stack[len(stack)-1]
+			if top.object && top.expectKey {
+				if tok == json.Delim('}') {
+					stack = stack[:len(stack)-1]
+					valueDone()
+					continue
+				}
+				k, _ := tok.(string)
+				cmp := k
+				if top.fold {
+					cmp = foldName(k)
+				}
+				if first, dup := top.seen[cmp]; dup {
+					if len(stack) == 1 {
+						return nil, first, true
+					}
+					if !found || len(stack)-1 < len(at) {
+						at = at[:0]
+						for _, f := range stack[:len(stack)-1] {
+							if f.object {
+								at = append(at, f.key)
+							} else {
+								at = append(at, strconv.Itoa(f.index))
+							}
+						}
+						key, found = first, true
+					}
+				}
+				top.seen[cmp], top.key, top.expectKey = k, k, false
+				continue
+			}
+			if !top.object {
+				if tok == json.Delim(']') {
+					stack = stack[:len(stack)-1]
+					valueDone()
+					continue
+				}
+				top.index, top.next = top.next, top.next+1
+			}
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &frame{object: true, expectKey: true, fold: decodedByEncodingJSON(), seen: map[string]string{}})
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+		default:
+			valueDone()
+		}
+	}
+}
+
+// foldName is encoding/json's (fold.go): ASCII letters to upper case, and every other rune to the
+// least rune of its simple case-folding orbit, so two names fold alike exactly when encoding/json
+// would match them to one field.
+func foldName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case 'a' <= r && r <= 'z':
+			r -= 'a' - 'A'
+		case r >= utf8.RuneSelf:
+			for {
+				r2 := unicode.SimpleFold(r)
+				if r2 <= r {
+					r = r2
+					break
+				}
+				r = r2
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// duplicateKeyError names where duplicateKey found key: the entry, by entryName (by its index when the
+// key is client_id, whose value is then in doubt), and the key when it is a field of the file. A key
+// inside a field's value, such as a JWK's in jwks, is not shown: it could be a secret pasted in the
+// wrong place. Every field is a documented one here, since the decoder refuses unknown fields first.
+func duplicateKeyError(f staticFile, at []string, key string) error {
+	const fix = "; give each key once"
+	if len(at) == 0 {
+		return errors.New("static clients: " + key + ": given twice" + fix)
+	}
+	i := -1
+	if len(at) >= 2 && strings.EqualFold(at[0], "clients") {
+		if n, err := strconv.Atoi(at[1]); err == nil {
+			i = n
+		}
+	}
+	if i < 0 || i >= len(f.Clients) { // not inside an entry: the decoder refuses any other shape
+		return errors.New("static clients: a key given twice" + fix)
+	}
+	name := entryName(f.Clients[i], i)
+	if len(at) == 2 && strings.EqualFold(key, "client_id") {
+		name = fmt.Sprintf("clients[%d]", i)
+	}
+	if len(at) == 2 {
+		return fmt.Errorf("static clients: %s: %s: given twice%s", name, key, fix)
+	}
+	return fmt.Errorf("static clients: %s: %s: holds a key given twice%s", name, at[2], fix)
 }
 
 // entryName names the i-th entry in errors and labels: its client ID, or clients[i] when that is not

@@ -153,6 +153,90 @@ func TestLoadStaticRejects(t *testing.T) {
 	}
 }
 
+// A key given twice in any object of the file is refused, at any depth, by both readers of the file
+// (startup and check through LoadStatic, the isolation plan through StaticSecretFiles): encoding/json
+// would keep its last value in silence (#882). Where encoding/json matches field names regardless of
+// case, keys that fold alike are one key; of several, the one in the shallowest object is named. The refusal names the entry and the field, never a key inside a field's value, nor any
+// value. The same key in two objects is no duplicate, and nor are a JWK's members in two cases.
+func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
+	const secretish = "dGhpcy1pcy1hLXNlY3JldC12YWx1ZQ"
+	c := `"client_id":"c","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"]`
+	d := `"client_id":"d","token_endpoint_auth_method":"none","redirect_uris":["https://b.example/cb"]`
+	jwt := `"client_id":"c","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":`
+	for _, tc := range []struct{ name, file, want string }{
+		{"at the top level", `{"clients":[{` + c + `}],"clients":[{` + d + `}]}`,
+			"static clients: clients: given twice; give each key once"},
+		{"at the top level, before one inside the first copy", `{"clients":[{` + c + `,"client_name":"x","client_name":"y"}],"clients":[{` + d + `}]}`,
+			"static clients: clients: given twice; give each key once"},
+		{"at the top level, before one in an entry only the first copy has", `{"clients":[{` + c + `},{` + d + `,"client_name":"x","client_name":"y"}],"clients":[{` + c + `}]}`,
+			"static clients: clients: given twice; give each key once"},
+		{"in an entry", `{"clients":[{` + c + `,"redirect_uris":["https://evil.example/cb"]}]}`,
+			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"in an entry, with the same value", `{"clients":[{` + c + `,"token_endpoint_auth_method":"none"}]}`,
+			"static clients: c: token_endpoint_auth_method: given twice; give each key once"},
+		{"in the second entry", `{"clients":[{` + c + `},{` + d + `,"client_name":"x","client_name":"y"}]}`,
+			"static clients: d: client_name: given twice; give each key once"},
+		{"client_id itself, named by the entry's index", `{"clients":[{` + c + `},{` + d + `,"client_id":"e"}]}`,
+			"static clients: clients[1]: client_id: given twice; give each key once"},
+		{"in two entries, the first named", `{"clients":[{` + c + `,"client_name":"x","client_name":"y"},{` + d + `,"client_name":"x","client_name":"y"}]}`,
+			"static clients: c: client_name: given twice; give each key once"},
+		{"in an entry, before one in its jwks", `{"clients":[{` + jwt + `{"keys":[],"keys":[]},"client_id":"e"}]}`,
+			"static clients: clients[0]: client_id: given twice; give each key once"},
+		{"jwks itself, before one inside the first copy", `{"clients":[{` + jwt + `{"keys":[],"keys":[]},"jwks":{"keys":[]}}]}`,
+			"static clients: c: jwks: given twice; give each key once"},
+		{"in a nested object", `{"clients":[{` + jwt + `{"keys":[],"keys":[]}}]}`,
+			"static clients: c: jwks: holds a key given twice; give each key once"},
+		{"in an object in a nested array", `{"clients":[{` + jwt + `{"keys":[{"kty":"RSA"},{"kty":"RSA","kty":"EC"}]}}]}`,
+			"static clients: c: jwks: holds a key given twice; give each key once"},
+		{"a secret-like key in a nested object, not shown", `{"clients":[{` + jwt + `{"keys":[{"` + secretish + `":1,"` + secretish + `":2}]}}]}`,
+			"static clients: c: jwks: holds a key given twice; give each key once"},
+		{"an entry whose client_id is not a valid one, by its index", `{"clients":[{"client_id":"a b","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"],"client_name":"x","client_name":"y"}]}`,
+			"static clients: clients[0]: client_name: given twice; give each key once"},
+		// encoding/json matches field names regardless of case, Unicode simple folds included.
+		{"at the top level, in another case", `{"clients":[{` + c + `}],"Clients":[{` + d + `}]}`,
+			"static clients: clients: given twice; give each key once"},
+		{"in an entry, in another case", `{"clients":[{` + c + `,"Redirect_URIs":["https://evil.example/cb"]}]}`,
+			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"in an entry, in another case from its first letter", `{"clients":[{` + c + `,"Token_Endpoint_Auth_Method":"client_secret_post"}]}`,
+			"static clients: c: token_endpoint_auth_method: given twice; give each key once"},
+		{"in an entry, by a Unicode case fold", `{"clients":[{` + c + `,"redirect_uriſ":["https://evil.example/cb"]}]}`,
+			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"client_id in another case, named by the entry's index", `{"clients":[{` + c + `,"CLIENT_ID":"e"}]}`,
+			"static clients: clients[0]: client_id: given twice; give each key once"},
+		{"client_id in another case, written first", `{"clients":[{"CLIENT_ID":"c","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"],"client_id":"e"}]}`,
+			"static clients: clients[0]: CLIENT_ID: given twice; give each key once"},
+		{"in an entry, under clients in another case", `{"Clients":[{` + c + `,"Redirect_URIs":["https://evil.example/cb"]}]}`,
+			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"in jwks in another case, in another case", `{"clients":[{"client_id":"c","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"JWKS":{"keys":[],"Keys":[]}}]}`,
+			"static clients: c: JWKS: holds a key given twice; give each key once"},
+		{"in jwks, in another case", `{"clients":[{` + jwt + `{"keys":[],"Keys":[]}}]}`,
+			"static clients: c: jwks: holds a key given twice; give each key once"},
+		{"the same keys in two entries and two JWKs: no duplicate", `{"clients":[{` + c + `},{` + d + `,"jwks":{"keys":[{"kty":"RSA"},{"kty":"EC"}]}}]}`, ""},
+		// go-jose reads a JWK's members by their exact names, so case variants there are two members.
+		{"a JWK's members in two cases: no duplicate", `{"clients":[{` + c + `},{` + d + `,"jwks":{"keys":[{"kty":"RSA","KTY":"EC"}]}}]}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := files{"/etc/mcp/clients.json": tc.file}
+			_, err := StaticSecretFiles("/etc/mcp/clients.json", fs.read)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("StaticSecretFiles: %v, want no error", err)
+				}
+				return
+			}
+			_, loadErr := load(t, fs)
+			for _, e := range []error{err, loadErr} {
+				if e == nil || e.Error() != tc.want {
+					t.Fatalf("err = %v, want %q", e, tc.want)
+				}
+				if strings.Contains(e.Error(), secretish) || strings.Contains(e.Error(), "evil") {
+					t.Fatalf("error %q shows the input", e)
+				}
+			}
+		})
+	}
+}
+
 func manyRedirects(n int) string {
 	out := make([]string, n)
 	for i := range out {
