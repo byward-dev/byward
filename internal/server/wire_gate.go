@@ -39,6 +39,19 @@ func resourceGates(cfg *config.Config, global *gate.Gate, o gate.Options) (map[s
 	return gates, errors.Join(errs...)
 }
 
+// gateResources are a resources file's resources as the proxy's gate sees them (gate.Options.Resources):
+// whether each adds rules of its own. Nil for the flat settings, whose one resource has the proxy's gate.
+func gateResources(cfg *config.Config) []gate.Resource {
+	if cfg.DefaultResource != nil {
+		return nil
+	}
+	out := make([]gate.Resource, len(cfg.Resources))
+	for i, r := range cfg.Resources {
+		out[i] = gate.Resource{Name: r.Name, Narrowed: !gate.Rules(r.Gate).Empty()}
+	}
+	return out
+}
+
 // gateError names the setting at fault for each invalid gate rule list, as the operator gave it.
 func gateError(cfg *config.Config, err error) error {
 	return namedGateError(cfg.Values.NameAsGiven, err)

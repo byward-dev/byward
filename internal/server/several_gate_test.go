@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/gate"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // signInStatus signs in for the resource res as the fake IdP's current user and returns the
@@ -190,6 +191,50 @@ func TestEachOfAResourcesRuleListsNarrowsItsGate(t *testing.T) {
 			}
 			if err := gates[severalPublic+"/a"].Allow(context.Background(), tc.user); err != nil {
 				t.Errorf("at a, which gives no rules: %v, want admitted by the open proxy gate", err)
+			}
+		})
+	}
+}
+
+// An empty proxy gate warns, at startup and in doctor, once for each resource it is the whole gate
+// of, by name: not for a resource whose own rules narrow it (ADR-0035 §6, #881). gate-allow-empty
+// still acknowledges an empty gate, for each resource it applies to.
+func TestAnEmptyGateWarnsForEachResourceWithoutRulesOfItsOwn(t *testing.T) {
+	roles := map[string]any{"gate-roles": []string{"MCP.User"}}
+	for _, tc := range []struct {
+		name string
+		o    severalOptions
+		want []string // each warning's start, in order
+	}{
+		{"every resource gated", severalOptions{keys: map[string]map[string]any{"a": roles, "b": roles}}, nil},
+		{"one resource gated", severalOptions{keys: map[string]map[string]any{"a": roles}},
+			[]string{"access gate is empty at resource b: all users of tenant "}},
+		{"the proxy's gate set", severalOptions{env: []string{"BYWARD_GATE_ROLES=MCP.User"}}, nil},
+		{"allowed explicitly", severalOptions{exchange: true}, // oidcEnv sets gate-allow-empty
+			[]string{"access gate is empty at resource a and allowed explicitly", "access gate is empty at resource b and allowed explicitly"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := severalServerWith(t, tc.o)
+			var startup, doctored []string
+			for _, m := range logsink.Records[struct{ Level, Msg string }](t, e.logs.String()) {
+				if m.Level == "WARN" && strings.HasPrefix(m.Msg, "access gate is empty") {
+					startup = append(startup, m.Msg)
+				}
+			}
+			for _, c := range e.doctor(t).Checks {
+				if c.Name == "configuration" && strings.HasPrefix(c.Message, "access gate is empty") {
+					doctored = append(doctored, c.Message)
+				}
+			}
+			for where, got := range map[string][]string{"startup": startup, "doctor": doctored} {
+				if len(got) != len(tc.want) {
+					t.Fatalf("%s warns %q, want %q", where, got, tc.want)
+				}
+				for i, w := range tc.want {
+					if !strings.HasPrefix(got[i], w) {
+						t.Errorf("%s warning %d: %q, want %q", where, i, got[i], w)
+					}
+				}
 			}
 		})
 	}

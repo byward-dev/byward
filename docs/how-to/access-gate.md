@@ -66,6 +66,11 @@ one with `MCP.Admin` alone can use neither.
   [Okta §4](okta.md#4-who-may-sign-in), [Google §3](google.md#3-who-may-sign-in), and for Auth0 or
   another IdP the [OIDC how-to §4](oidc.md#4-who-may-sign-in).
 
+With a resources file, the proxy's empty gate counts only at the resources that give no rules of
+their own: each one gets its own warning, or, with an OIDC IdP, is named in the refusal. A resource
+whose own rules narrow the gate needs neither, so a file whose every resource gives rules starts
+without `BYWARD_GATE_ALLOW_EMPTY` and warns about nothing.
+
 ## Entra: recommended setup
 
 1. In the enterprise application, set **Assignment required** to **Yes**. Users who are not

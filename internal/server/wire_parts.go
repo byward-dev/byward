@@ -190,7 +190,7 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	var gateWarnings []string
 	p.gate, gateWarnings, err = gate.New(gate.Rules{Tenants: cfg.GateTenants, Roles: cfg.GateRoles, Groups: cfg.GateGroups,
 		EmailDomains: cfg.GateEmailDomains, HostedDomains: cfg.GateHostedDomains},
-		gate.Options{IdP: p.idp.gateIdP, Tenant: cfg.EntraTenant, AllowEmpty: cfg.GateAllowEmpty})
+		gate.Options{IdP: p.idp.gateIdP, Tenant: cfg.EntraTenant, AllowEmpty: cfg.GateAllowEmpty, Resources: gateResources(cfg)})
 	if err != nil {
 		return nil, gateError(cfg, err)
 	}
