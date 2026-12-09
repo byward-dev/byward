@@ -83,7 +83,8 @@ type Event struct {
 	// PrincipalType is user, or client for an app-only caller (ADR-0022 §5).
 	PrincipalType string
 	// Resource is the protected resource's name (ADR-0035 §9), for an event recorded without a
-	// request that carries it (logging.WithResource): a stdio process's ask on its token socket. A
+	// request that carries it (logging.WithResource): a stdio process's ask on its token socket, or its
+	// eviction. A
 	// request's own resource is read from its context; "" for the flat settings' unnamed resource.
 	Resource string
 	// MCP request (mcp_request_handled): the Mcp-Method header, Mcp-Name as MCPName shows it, the jti

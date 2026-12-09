@@ -96,7 +96,7 @@ func (e *severalEnv) lastHeader(res, name string) string {
 // still relayed, with no downstream token header.
 func TestOnBehalfOfIsOneResourcesOwn(t *testing.T) {
 	const idpLife = 20 * time.Minute
-	e := severalServerWith(t, severalOptions{internal: true, idp: []fakeidp.Option{fakeidp.WithTokenLifetime(idpLife)}, keys: map[string]map[string]any{
+	e := severalServerWith(t, severalOptions{env: []string{internalListen}, idp: []fakeidp.Option{fakeidp.WithTokenLifetime(idpLife)}, keys: map[string]map[string]any{
 		"a": {"obo-scopes": []string{graphUserRead}},
 	}})
 	tokens := map[string]map[string]any{}

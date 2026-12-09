@@ -13,7 +13,7 @@ import (
 // events and a refresh to the MCP request, and the request and upstream refusal metrics carry a
 // resource label (ADR-0035 §9).
 func TestARequestAndItsGrantAreAuditedAndCountedForTheirResource(t *testing.T) {
-	e := severalServerWith(t, severalOptions{internal: true})
+	e := severalServerWith(t, severalOptions{env: []string{internalListen}})
 	_, refresh := e.tokenFor(resourceA)
 	status, body := postRefresh(t, e.srv, refresh)
 	access, _ := body["access_token"].(string)

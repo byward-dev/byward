@@ -43,7 +43,7 @@ type severalEnv struct {
 	b      *testBrowser
 	ups    map[string]*fakeupstream.Server // by resource URL
 	public http.Handler
-	// internal is the internal listener's handler, with severalOptions.internal.
+	// internal is the internal listener's handler, with internalListen among severalOptions.env.
 	internal http.Handler
 	logs     *logsink.Buffer
 	cfg      *config.Config
@@ -71,13 +71,14 @@ type severalOptions struct {
 	stdio bool
 	// env are more of the proxy's own settings.
 	env []string
-	// internal opens the internal listener, for /metrics.
-	internal bool
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
 // SECRET_<NAME>.
 func stdioSecret(name string) string { return "secret-of-" + name }
+
+// internalListen opens the internal listener, for /metrics, given in severalOptions.env.
+const internalListen = "BYWARD_INTERNAL_LISTEN=127.0.0.1:0"
 
 // exchangeAudiences are the downstream APIs the fake Keycloak of severalOptions.exchange exchanges for.
 var exchangeAudiences = map[string]string{"api-a": "api-a", "api-b": "api-b"}
@@ -102,9 +103,6 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 		app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/entra"}}
 		fake = fakeidp.New(t, fakeidp.Entra, append([]fakeidp.Option{fakeidp.WithClient(app)}, o.idp...)...)
 		useFakeEntra(t, fake, app)
-	}
-	if o.internal {
-		env = append(env, "BYWARD_INTERNAL_LISTEN=127.0.0.1:0")
 	}
 	ups := map[string]*fakeupstream.Server{}
 	dir := t.TempDir()

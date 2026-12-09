@@ -222,7 +222,7 @@ func TestTheProxysStdioLifecycleReachesEveryStdioUpstream(t *testing.T) {
 // The stdio caps count every stdio resource's processes (ADR-0035 §7): the user's cap, reached by
 // a session at b, evicts the user's process at a, and an upstream's own cap
 // (stdio-max-processes-per-resource) evicts its own resource's process only. Each eviction is
-// audited with its tier's reason and ends the evicted MCP session.
+// audited with its tier's reason and the evicted process's resource, and ends the evicted MCP session.
 func TestTheStdioCapsCountEveryResourcesProcesses(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -251,7 +251,7 @@ func TestTheStdioCapsCountEveryResourcesProcesses(t *testing.T) {
 				}
 				return
 			}
-			var rec struct{ Reason string }
+			var rec struct{ Reason, Resource string }
 			deadline := time.Now().Add(10 * time.Second) // as TestEvictionAtTheUserCapIsAuditedAndEndsTheEvictedMCPSession waits
 			for {
 				if line, ok := auditRecord(t, e.logs.String(), "process_evicted"); ok {
@@ -265,8 +265,8 @@ func TestTheStdioCapsCountEveryResourcesProcesses(t *testing.T) {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			if rec.Reason != tc.reason {
-				t.Errorf("eviction audited with reason %q, want %q", rec.Reason, tc.reason)
+			if rec.Reason != tc.reason || rec.Resource != "a" {
+				t.Errorf("eviction audited with reason %q and resource %q, want %q and a, the evicted process's", rec.Reason, rec.Resource, tc.reason)
 			}
 			if w := e.rpcWith(resourceA, h, `{"jsonrpc":"2.0","id":1,"method":"env"}`); w.Code != http.StatusNotFound {
 				t.Fatalf("the evicted session at a: %d, want 404", w.Code)

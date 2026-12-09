@@ -83,7 +83,7 @@ func stdioConfig(r *config.Resource, pool *stdio.Pool, name string, log *slog.Lo
 		StreamIdleTimeout: r.Upstream.StdioStreamIdleTimeout, Log: log,
 		Evicted: func(ev stdio.Eviction) {
 			o.Audit.Record(nil, audit.Event{Name: audit.ProcessEvicted, Outcome: audit.Success, Reason: ev.Reason, UserKey: ev.ID.Subject,
-				OpenStreams: ev.OpenStreams})
+				OpenStreams: ev.OpenStreams, Resource: r.Name}) // the evicted process's resource: Evicted is the victim's own
 		}}
 }
 
