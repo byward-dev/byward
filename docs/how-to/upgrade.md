@@ -161,7 +161,7 @@ BYWARD_RESOURCES_FILE=/etc/byward/resources.json
 - **A client must find the resource.** The root `/.well-known/oauth-protected-resource` answers 404
   with a resources file, so clients use the path-inserted document their 401 names. A client that
   sends no `resource` parameter is matched by the scope it asks for, and gets `invalid_target`
-  when no one resource has that scope.
+  unless exactly one resource has that scope.
 - **To roll back,** remove `BYWARD_RESOURCES_FILE` and give the settings flat again, with the path back
   in `BYWARD_PUBLIC_URL`.
 

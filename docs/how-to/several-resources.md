@@ -47,8 +47,9 @@ it. This file serves `tickets` at `https://mcp.example.com/mcp` and `finance` at
   the value of a flag, a variable or another resource. The keys are in the
   [settings reference](../reference/settings.md#resources-file), and a JSON Schema is in
   [resources-file.schema.json](../reference/resources-file.schema.json).
-- **Values are JSON strings**, numbers and durations included (`"16"`, `"5m"`). A list is an array
-  of strings. `""` and `null` are refused.
+- **Values are JSON strings**, numbers and durations included (`"16"`, `"5m"`). A true-or-false
+  key (`identity-headers`, `assertion-unverified-email`) takes `true` or `false`, a list and
+  `upstream-command` an array of strings. `""` and `null` are refused.
 - **Secrets come from files:** `upstream-credential-file`, and `upstream-env-file` for a stdio
   server. A relative path is read from the resources file's own directory; here
   `finance-credential` sits beside the file. An inline secret is refused.
@@ -71,7 +72,7 @@ every resource. With the file set:
   (`/callback/<idp>`) stay on that origin, so the IdP registration does not change.
 - **Every per-resource setting given as a flag or variable is refused**, and the error names the key
   to use instead, for example `BYWARD_UPSTREAM_URL is set, but with BYWARD_RESOURCES_FILE each
-  resource sets it for itself: give it as the key upstream-url of a resource in the file`.
+  resource sets it for itself: give it as the key upstream-url of a resource in the file, and remove it here`.
 - **`BYWARD_APP_TOKENS` other than `off` is refused:** app-only callers are not served beside a
   resources file in v0.7 (ADR-0035 §8).
 
@@ -80,11 +81,11 @@ In a container, mount the file and its secret files read-only into one directory
 
 ## 3. Decide who may use which server
 
-The proxy's gate (`BYWARD_GATE_*`) still decides who may use byward at all. A resource's own rule
+The proxy's gate (`BYWARD_GATE_ROLES` and the other gate settings) still decides who may use byward at all. A resource's own rule
 lists, with the same keys (`gate-roles`, `gate-groups`, `gate-tenants`, `gate-email-domains`,
 `gate-hosted-domains`), narrow it for that resource: a user must pass both, at sign-in to that
 resource and at every refresh of its grant. A resource that gives none adds none
-([access gate](access-gate.md#per-protected-resource), security invariant 25).
+([access gate](access-gate.md), security invariant 25).
 
 **With Entra, give each server an app role** on byward's one app registration, such as
 `Tickets.User` and `Finance.User`, and assign them to the users or groups who need each server.
@@ -131,9 +132,10 @@ A resource is stdio when it gives `upstream-command` instead of `upstream-url`:
 - **The caps are checked in order:** the user's processes across every resource
   (`BYWARD_STDIO_MAX_PROCESSES_PER_USER`, 8 by default), then the resource's own
   (`stdio-max-processes-per-resource`, unset by default, at most `BYWARD_STDIO_MAX_PROCESSES`), then
-  every process (`BYWARD_STDIO_MAX_PROCESSES`, 64 by default). When one is full, the least recently
-  used idle process under it is stopped, and `process_evicted` records `user_cap`, `resource_cap`
-  or `upstream_cap` (`internal/upstream/stdio/stdio.go`).
+  every process (`BYWARD_STDIO_MAX_PROCESSES`, 64 by default). When a cap is full, byward stops a
+  least recently used idle process that frees a slot under it, and `process_evicted` records
+  `user_cap`, `resource_cap` or `upstream_cap`; when none can be stopped, the request is refused as
+  busy (`internal/upstream/stdio/stdio.go`).
 - **Isolation:** with Landlock in effect, a process reaches no other resource's secret files or
   session directory (security invariant 24). Without it, processes share byward's uid, as the
   [security posture](../security-posture.md#known-gaps) says.
@@ -142,8 +144,8 @@ A resource is stdio when it gives `upstream-command` instead of `upstream-url`:
 
 ## 6. Check it
 
-- **`byward check --offline`** reads the file as startup does, and checks each resource's upstream
-  or command and its secret files. Every error names the place, such as
+- **`byward check --offline`** reads the file and its secret files as startup does, and checks
+  each resource's upstream or command. Every error names the place, such as
   `BYWARD_RESOURCES_FILE: resource finance: upstream-url`.
 - **`byward --print-config`** shows the global settings, then each resource's path and keys.
 - **`byward doctor`** checks each resource: its metadata, its 401 challenge and its upstream. Each
