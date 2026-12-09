@@ -137,32 +137,43 @@ func TestAnUpstreamAtItsOwnCapEvictsOnlyItsOwnProcesses(t *testing.T) {
 	noEviction(t, "b", p.evB)
 }
 
-// Shutdown and Kill end only their own upstream's processes: the pool's other upstream serves on.
-// Its own Kill then ends its own.
-func TestOneUpstreamsShutdownLeavesTheOthersProcesses(t *testing.T) {
-	p := newPooled(t, 10, 8, 0)
-	a1 := p.a.get(t, "a1", alice)
-	b1 := p.b.get(t, "b1", bob)
-	ctx, cancel := context.WithTimeout(context.Background(), guard)
-	defer cancel()
-	a2 := p.a.get(t, "a2", alice)
-	p.a.m.Kill()
-	waitDone(t, a2)
-	if isDone(b1) {
-		t.Fatal("a's Kill ended b's process")
+// Shutdown and Kill each end their own upstream's processes and only those: the pool's other
+// upstream serves on. Its own Kill then ends its own.
+func TestOneUpstreamsShutdownAndKillLeaveTheOthersProcesses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(*Manager) error
+	}{
+		{"shutdown", func(m *Manager) error {
+			ctx, cancel := context.WithTimeout(context.Background(), guard)
+			defer cancel()
+			return m.Shutdown(ctx)
+		}},
+		{"kill", func(m *Manager) error { m.Kill(); return nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPooled(t, 10, 8, 0)
+			a1 := p.a.get(t, "a1", alice)
+			b1 := p.b.get(t, "b1", bob)
+			if err := tc.stop(p.a.m); err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, a1)
+			select { // Kill returns before the exit: give a wrongly stopped b1 the time to show
+			case <-b1.Done():
+				t.Fatalf("a's %s ended b's process", tc.name)
+			case <-time.After(100 * time.Millisecond):
+			}
+			if p.b.m.Len() != 1 {
+				t.Fatalf("b has %d processes, want 1", p.b.m.Len())
+			}
+			if _, _, err := p.b.m.Get(context.Background(), "b2", bob); err != nil {
+				t.Fatalf("b after a's %s: %v", tc.name, err)
+			}
+			p.b.m.Kill()
+			waitDone(t, b1)
+		})
 	}
-	if err := p.a.m.Shutdown(ctx); err != nil {
-		t.Fatal(err)
-	}
-	waitDone(t, a1)
-	if isDone(b1) || p.b.m.Len() != 1 {
-		t.Fatalf("b's process done = %v, b has %d; want false and 1", isDone(b1), p.b.m.Len())
-	}
-	if _, _, err := p.b.m.Get(context.Background(), "b2", bob); err != nil {
-		t.Fatalf("b after a's shutdown: %v", err)
-	}
-	p.b.m.Kill()
-	waitDone(t, b1)
 }
 
 // A process held only by quiet streams is evictable by its own upstream's StreamIdleTimeout, not by
@@ -203,7 +214,7 @@ func TestAQuietStreamIsEvictableByItsOwnUpstreamsStreamIdleTimeout(t *testing.T)
 // With the user's cap and a's own cap both full, one eviction makes the room: the user's own process
 // of a, which frees a slot under both, though the user's process of b is less recently used and
 // another user's process of a is there too. Only when no process frees both is one evicted per cap.
-func TestWhereTwoCapsAreFullOneEvictionFreesBoth(t *testing.T) {
+func TestWhereTheUsersCapAndAnUpstreamsCapAreFullTheUsersOwnProcessOfItGoes(t *testing.T) {
 	p := newPooled(t, 10, 2, 2)
 	aliceB := p.b.getAt(t, "b1", alice) // the least recently used of all
 	bobA := p.a.getAt(t, "a1", bob)
@@ -254,5 +265,23 @@ func TestWhereNoProcessFreesBothCapsOneGoesPerCap(t *testing.T) {
 	}
 	if got := p.evA.wait(t, 1); got[0] != bob.Subject || p.evA.reasons[0] != "resource_cap" {
 		t.Fatalf("a evicted %v for %v, want bob's process for resource_cap", got, p.evA.reasons)
+	}
+}
+
+// When no process frees both full caps and one of them has nothing to evict or wait for, nothing is
+// evicted: a start the other cap would refuse anyway spends no one's process, nor cuts a stream.
+func TestWhereOneFullCapHasNothingToFreeNothingIsEvicted(t *testing.T) {
+	p := newPooled(t, 10, 1, 1)
+	aliceB := p.b.getAt(t, "b1", alice)   // idle, and the only candidate for alice's cap
+	_, release := p.a.lease(t, "a1", bob) // busy: a's cap has nothing to free
+	defer release()
+
+	if _, _, err := p.a.m.Get(context.Background(), "a2", alice); !errors.Is(err, errBusy) {
+		t.Fatalf("Get in a with a's only process busy = %v, want errBusy", err)
+	}
+	noEviction(t, "b", p.evB)
+	noEviction(t, "a", p.evA)
+	if isDone(aliceB) {
+		t.Fatal("alice's process of b was stopped for a start that was refused")
 	}
 }

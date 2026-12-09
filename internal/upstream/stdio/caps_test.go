@@ -67,6 +67,28 @@ func (h *harness) getAt(t *testing.T, key string, id Identity) *Process {
 	return p
 }
 
+// With the user's cap and the overall cap both full, the user's own least recently used process goes
+// for the user's cap, though another user's process is less recently used.
+func TestWhereTheUsersCapAndTheOverallCapAreFullTheUsersOwnProcessGoes(t *testing.T) {
+	ev := newEvictions()
+	h := newHarness(t, capped(2, 3, ev))
+	bob1 := h.getAt(t, "b1", bob) // the least recently used overall
+	alice1 := h.getAt(t, "a1", alice)
+	alice2 := h.getAt(t, "a2", alice)
+
+	h.get(t, "a3", alice)
+	waitDone(t, alice1)
+	if got := ev.wait(t, 1); got[0] != alice.Subject || ev.reasons[0] != "user_cap" {
+		t.Fatalf("evicted %v for %v, want alice's process for user_cap", got, ev.reasons)
+	}
+	if stops := h.log.with("stopping upstream process"); len(stops) != 1 || stops[0].attrs["reason"] != "evicted_user_cap" {
+		t.Fatalf("stop records = %v, want one with reason=evicted_user_cap", stops)
+	}
+	if isDone(bob1) || isDone(alice2) || h.m.Len() != 3 {
+		t.Fatalf("bob's done = %v, alice's newer done = %v, Len = %d; want false, false, 3", isDone(bob1), isDone(alice2), h.m.Len())
+	}
+}
+
 func TestUserAtTheirCapEvictsTheirOwnLeastRecentlyUsedProcess(t *testing.T) {
 	ev := newEvictions()
 	h := newHarness(t, capped(2, 10, ev))

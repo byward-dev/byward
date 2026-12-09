@@ -382,7 +382,9 @@ func (m *Manager) releaser(e *entry, kind leaseKind) func() {
 // the user's own, counted across the pool; this upstream's own (MaxForUpstream); and the pool's
 // overall cap. Where several are full, the candidates are the processes that free a slot under each
 // of them, such as the user's own processes of this upstream, so one eviction makes the room; only
-// when none of those can go are the candidates those of the first full cap alone, in that order. A
+// when none of those can go are the candidates those of the first full cap alone, in that order, and
+// then only if every other full cap has a candidate too, so no eviction is spent on a start the next
+// cap would refuse. A
 // candidate that is already stopping is waited for; otherwise the least recently used idle one is
 // evicted and waited for. Only when no candidate is idle may one held by streams alone, quiet for its
 // upstream's StreamIdleTimeout, be evicted: the one quiet longest. Nothing to wait for fails with
@@ -430,6 +432,11 @@ func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
 		return true
 	})
 	if wait == nil && victim == nil && len(full) > 1 {
+		for _, t := range full[1:] {
+			if w, v := m.victimLocked(func(e *entry) bool { return frees(t, e) }); w == nil && v == nil {
+				return nil, errBusy // evicting for the first cap would not make room under this one
+			}
+		}
 		wait, victim = m.victimLocked(func(e *entry) bool { return frees(tier, e) })
 	}
 	if wait != nil {

@@ -284,7 +284,7 @@ func TestStoppingTheProxyEndsEveryStdioResourcesProcesses(t *testing.T) {
 			if e.srv.Internal == nil {
 				t.Fatal("no internal listener to read the processes gauge from")
 			}
-			gauge := func() string {
+			gauge := func() string { // as TestStdioUpstreamWithoutAuthenticationRunsAsTheAnonymousUserAndStopsWithRun reads it
 				for _, line := range strings.Split(internalMetrics(t, e.srv.Internal.Handler), "\n") {
 					if strings.HasPrefix(line, "byward_stdio_processes ") {
 						return line
