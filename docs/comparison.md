@@ -21,7 +21,8 @@ connect over HTTP with OAuth. byward's cells describe `main`; anything not in a 
 | Your situation | What fits |
 |---|---|
 | One MCP server, HTTP or stdio. Users on claude.ai, ChatGPT, VS Code, Cursor or Claude Code. Entra ID or another OpenID Connect IdP. IdP tokens kept on the server. | **byward alone.** It is the authorization server the clients sign in to, so they need no IdP support for CIMD or DCR. See the [README](../README.md#how-it-works). |
-| Several MCP servers, each needing a per-user token with its own audience (On-Behalf-Of or token exchange). | **byward in front of a gateway.** byward signs the user in and exchanges the user's token for one whose audience is the gateway. The gateway exchanges that token again for each server's audience. Verified on Keycloak and Entra with agentgateway 1.8.1 ([#854](https://github.com/byward-dev/byward/issues/854)); see [agentgateway behind byward](how-to/behind-byward/agentgateway.md). Several servers without per-user tokens: one byward per server, or a gateway behind one byward ([mcpproxy-go](how-to/behind-byward/mcpproxy.md)). |
+| Several MCP servers, each its own trust boundary: its own URL, consent and access rules, and its own per-user token (On-Behalf-Of or token exchange) where it needs one. | **byward alone, with a resources file** (on main, in v0.7): each server is its own protected resource, and a token for one is refused at the others. See [several MCP servers](how-to/several-resources.md). |
+| Several MCP servers behind one URL, each needing a per-user token with its own audience. | **byward in front of a gateway.** byward signs the user in and exchanges the user's token for one whose audience is the gateway. The gateway exchanges that token again for each server's audience. Verified on Keycloak and Entra with agentgateway 1.8.1 ([#854](https://github.com/byward-dev/byward/issues/854)); see [agentgateway behind byward](how-to/behind-byward/agentgateway.md). Without per-user tokens: a gateway behind one byward ([mcpproxy-go](how-to/behind-byward/mcpproxy.md)). |
 | Tool aggregation, per-tool policy, or platform features (admin UI, Kubernetes controller, LLM gateway), with MCP clients that can sign in at your IdP directly. | **A gateway alone.** |
 | Routing or aggregation of several upstreams, a policy language, rate limiting of MCP traffic, or a vault of per-user credentials for third-party services. | **Not byward.** These are permanent non-goals ([ADR-0001](adr/0001-scope-auth-only-proxy-entra-first-class.md), Decision 4). |
 
@@ -29,13 +30,13 @@ connect over HTTP with OAuth. byward's cells describe `main`; anything not in a 
 
 Two tables, one for how MCP clients sign in and one for what reaches the MCP servers. The products
 are in the order of the [versions table](#versions-and-licences). Auth-only peers are the open-source
-proxies that, like byward, front one MCP server and have had a release since 2026-09-08.
+proxies that, like byward, front MCP servers one by one, without merging them, and have had a release since 2026-09-08.
 
 ### Signing clients in
 
 | Product | Who issues the client's token | CIMD / DCR | Refresh tokens | Consent and revocation | Access control |
 |---|---|---|---|---|---|
-| **byward** | byward, as its own OAuth 2.1 authorization server | Both, own registry; static clients too | The client holds byward's, rotated with reuse detection. The IdP's stays in byward, encrypted | Consent page per client. `/revoke` (RFC 7009), `revoke-user`, `revoke-all`, client deny list | Gate on tenant, app roles, groups, verified email domain or Workspace domain, at sign-in and every refresh. No per-tool policy |
+| **byward** | byward, as its own OAuth 2.1 authorization server | Both, own registry; static clients too | The client holds byward's, rotated with reuse detection. The IdP's stays in byward, encrypted | Consent page per client. `/revoke` (RFC 7009), `revoke-user`, `revoke-all`, client deny list | Gate on tenant, app roles, groups, verified email domain or Workspace domain, at sign-in and every refresh; with several protected resources, each may narrow it with rules of its own (on main, in v0.7). No per-tool policy |
 | **agentgateway** | The IdP; agentgateway validates its JWTs and proxies its metadata | No CIMD of its own (the IdP's passes through). DCR proxied to the IdP, or a fixed answer with one shared client ID when `clientId` is set | The client holds the IdP's | The IdP's; none of its own | CEL rules on token claims, per request, per tool, prompt or resource |
 | **LiteLLM** | A LiteLLM key; or LiteLLM's own authorization server for its aggregate `/mcp`; or an IdP JWT (enterprise licence) | No CIMD. DCR of its own, stateless | Its own, rotated. Stores per-user upstream tokens, encrypted | Sign-in, then a consent page per server. `/revoke` (RFC 7009) | Keys, teams, organizations; per-key servers and tools |
 | **IBM ContextForge** | The IdP, or ContextForge's own JWTs (session or API tokens) | None inbound (its DCR is toward upstream servers) | The client holds the IdP's | No consent page found. Revokes its own API tokens; no RFC 7009 endpoint found | Roles, teams, visibility, token scopes |
@@ -53,7 +54,7 @@ proxies that, like byward, front one MCP server and have had a release since 202
 
 | Product | Per-user downstream token for each server | Identity passed to the MCP server | stdio, per user, isolation | Aggregation |
 |---|---|---|---|---|
-| **byward** | One per user for its one upstream: Entra On-Behalf-Of or RFC 8693 token exchange. For several servers, see [When to use byward](#when-to-use-byward) | Signed identity assertion to an HTTP upstream (JWT, `aud` = the upstream); a stdio upstream gets the user in its environment; plain headers opt-in; the client's token never | Yes: one process per MCP session (MCP 2025-11-25) or per user (2026-07-28). Landlock isolation by default where the kernel has it (Linux 5.13 or later), on main, in v0.7 | No |
+| **byward** | One per user for each upstream: Entra On-Behalf-Of or RFC 8693 token exchange. Several upstreams, each its own protected resource with its own audience, on main, in v0.7 ([several MCP servers](how-to/several-resources.md)) | Signed identity assertion to an HTTP upstream (JWT, `aud` = the upstream); a stdio upstream gets the user in its environment; plain headers opt-in; the client's token never | Yes: one process per MCP session (MCP 2025-11-25) or per user (2026-07-28). Landlock isolation by default where the kernel has it (Linux 5.13 or later), on main, in v0.7 | No |
 | **agentgateway** | RFC 8693 or RFC 7523 exchange per target; ID-JAG. Entra On-Behalf-Of behind byward (run) | The exchanged token, passthrough of the client's token, or a CEL-computed value. Other inbound headers go to every target | Yes, one process per MCP session; no isolation found | Yes |
 | **LiteLLM** | RFC 8693, Entra On-Behalf-Of, ID-JAG, stored per-user OAuth, per-user API key | The exchanged or stored token, passthrough, or a signed JWT (optional guardrail) | Yes, off by default; one process per call; no isolation found | Yes |
 | **IBM ContextForge** | RFC 8693 per gateway; stored per-user OAuth | The exchanged or stored token, or a separate `X-Upstream-Authorization` header passed on as `Authorization`; user headers off by default, optionally signed (HS256) | Not as a gateway backend; a separate bridge shares one process | Yes |
@@ -99,14 +100,15 @@ it is no longer maintained).
 What the others do and byward does not. The first four are non-goals by design
 ([ADR-0001](adr/0001-scope-auth-only-proxy-entra-first-class.md)); the last is a current limit:
 
-- **Aggregation.** byward fronts one MCP server. Several servers need one byward each, or a gateway
-  behind byward.
+- **Aggregation.** byward fronts each MCP server at its own URL, never several behind one. To merge
+  them into one endpoint, put a gateway behind byward.
 - **Per-tool policy.** byward decides who may sign in, at sign-in and at every refresh
   ([access gate](how-to/access-gate.md)); the MCP server decides what each user may do. agentgateway,
   Pomerium, Obot, LiteLLM and Microsoft's gateway decide per tool, and most per request.
-- **Several downstream tokens per user.** byward makes one downstream token, for its one upstream.
-  LiteLLM, ContextForge and agentgateway exchange per server, and Pomerium, Obot, LiteLLM,
-  ContextForge, Cloudflare and Azure API Management store a per-user OAuth connection to each server.
+- **A per-user OAuth connection to each server.** byward makes downstream tokens only from the
+  user's IdP token, by On-Behalf-Of or token exchange, one per user for each upstream. Pomerium,
+  Obot, LiteLLM, ContextForge, Cloudflare and Azure API Management store a per-user OAuth
+  connection to each server.
 - **Platform features**: admin UI, Kubernetes controller, server catalogue, LLM gateway, guardrails,
   rate limiting of MCP traffic.
 - **stdio across replicas.** byward runs stdio processes on one replica only

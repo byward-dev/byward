@@ -371,8 +371,8 @@ decides something):
 
 16. **One gateway at today's URL.** A resources file with one gateway-mode resource at `path` `"/mcp"`
     serves the same URL as today's single resource in direct mode; ADR-0035 §3 allows `/mcp` as a path.
-    - It is also the safe choice while anthropics/claude-ai-mcp#878 (claude.ai and MCP URLs whose path is
-      not `/mcp`) is open; the Bundle A sitting tests it (ADR-0035 §3).
+    - claude.ai also works at another path: verified on 2026-12-09 despite anthropics/claude-ai-mcp#878
+      (ADR-0035 §3).
     - Gateway mode needs the resources file: there is no gateway in flat settings, since per-resource
       settings come from flat settings or the file, never both (ADR-0035 §2).
     - `path` stays required. `byward init resources` writes `"/mcp"` for the first resource.

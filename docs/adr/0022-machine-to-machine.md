@@ -1,6 +1,6 @@
 # ADR-0022: Machine-to-machine — accept Entra app-only tokens, opt-in, in v0.1
 
-- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64); amended by ADR-0034 (§10); amended by ADR-0035 (proposed)
+- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64); amended by ADR-0034 (§10); amended by ADR-0035
 - Date: 2026-11-06
 - Issue: #16 (F15)
 
@@ -49,7 +49,7 @@ Runtime (2026-11-06):
 
 1. **The MCP endpoint accepts Entra app-only tokens**, off by default
    (`BYWARD_APP_TOKENS=entra`), Entra only.
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ refused at startup beside a resources file, for v0.7.
+   _Amended by ADR-0035:_ refused at startup beside a resources file, for v0.7.
 2. **The validator is chosen by token format, never by fallback:** our type prefix → sealed path
    (ADR-0014); a three-part JWT → the app-only path, only when enabled; anything else → 401.
 3. **App-only path checks:** signature from the tenant's JWKS; `alg` `RS256` and `typ` `JWT` pinned;

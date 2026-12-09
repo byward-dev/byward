@@ -36,8 +36,10 @@ MCP client ──OAuth 2.1──▶ byward ──sign-in──▶ your IdP (Entr
   ([postgres](docs/how-to/postgres.md)), rate limits on the OAuth endpoints, a structured
   audit stream, Prometheus metrics, and `byward doctor` to check a deployment.
 
-Not a gateway: no routing or aggregation of several servers, and no policy language. byward
-authenticates and gates access; your MCP server decides what each user may do
+Not a gateway: no aggregation of several servers into one, and no policy language. One byward can
+front several MCP servers, each at its own URL with its own sign-in and consent
+([several MCP servers](docs/how-to/several-resources.md), on `main`, in v0.7). byward authenticates
+and gates access; your MCP server decides what each user may do
 ([scope and non-goals](docs/adr/0001-scope-auth-only-proxy-entra-first-class.md)).
 
 ## Verified clients
@@ -102,6 +104,7 @@ Images and archives are signed with cosign and carry build provenance; how to ve
 | Connect my identity provider | [Entra quickstart](docs/how-to/quickstart-entra.md) · [Okta](docs/how-to/okta.md) · [Keycloak](docs/how-to/keycloak.md) · [Google](docs/how-to/google.md) · [Auth0](docs/how-to/auth0.md) · [several identity providers](docs/how-to/several-identity-providers.md) |
 | Deploy it | [deploy](docs/how-to/deploy.md) · [hardening checklist](docs/how-to/harden-a-deployment.md) |
 | Put a stdio MCP server behind it | [stdio upstreams](docs/how-to/stdio-upstream.md) |
+| Serve several MCP servers from one byward | [several MCP servers](docs/how-to/several-resources.md) |
 | Control who gets in, and revoke access | [access gate](docs/how-to/access-gate.md) · [revoke access](docs/how-to/revoke-access.md) |
 | Call downstream APIs as the user | [downstream APIs (On-Behalf-Of)](docs/how-to/downstream-apis.md) |
 | Look up a setting, command or metric | [settings](docs/reference/settings.md) · [commands](docs/reference/commands.md) · [observability](docs/reference/observability.md) |

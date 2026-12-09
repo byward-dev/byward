@@ -1,9 +1,9 @@
 # ADR-0035: Several protected resources on one byward — a resources file, one upstream per resource
 
-- Status: Proposed; to be built for v0.7, which waits for it. §11 amended 2026-12-08 (#872). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
-  ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. §3 (path or host) is open. Amended by ADR-0036 (proposed).
+- Status: Accepted; built for v0.7 (#859 to #865), resources told apart by path. §11 amended 2026-12-08 (#872, #863). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
+  ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. Amended by ADR-0036 (proposed).
 - Date: 2026-12-07
-- Issue: none yet; the slices below are filed once this ADR is agreed
+- Issue: #859 to #865, one per slice below
 
 ## Context
 
@@ -41,9 +41,8 @@ audience is that resource. What clients actually do differs:
   resource metadata whose `resource` is a prefix of the server URL. If the root metadata named the origin,
   such a client would ask for `resource=` the origin for every server, and one token would carry every
   audience.
-- **claude.ai is the open risk.** In anthropics/claude-ai-mcp#878 (open), a setup like this fails for every
-  path except `/mcp`. Only a live run settles it: the Bundle A sitting tests it, and records which
-  `resource` and `scope` each client sends at each step.
+- **claude.ai was the open risk.** In anthropics/claude-ai-mcp#878, a setup like this fails for every
+  path except `/mcp`. A live run on 2026-12-09 did not show it (§3).
 - **A missing `resource`.** ADR-0005 §4 reads a request without `resource` as the one resource, because
   Claude Code omitted it (#90497). With several resources there is no one resource to default to.
 
@@ -101,10 +100,13 @@ audience is that resource. What clients actually do differs:
      the two never collide.
    - **`public-url`** is the origin only when a resources file is set; a path in it is refused with a hint.
      The issuer and the callback derive from it as today. A resource's URL is the origin plus its `path`.
-   - **Pending, OPEN until the Bundle A sitting:** resources are told apart by path (`path`); if claude.ai
-     refuses MCP URLs whose path is not `/mcp` (anthropics/claude-ai-mcp#878, tested in the Bundle A
-     sitting), by host (`host`, with the same rules) or by an issuer per resource. This sentence is
-     replaced by the result before the config slice is built.
+   - **Resources are told apart by path** (`path`), as built. claude.ai was verified at a path other
+     than `/mcp` (run, 2026-12-09, claude.ai web with CIMD, byward at `<origin>/mcp/a`): it fetched the
+     path-inserted protected resource metadata, not the root; `/authorize` and `/token` both carried
+     `resource=<origin>/mcp/a`; it then called `server/discover`, the lists and a tool at `/mcp/a`,
+     all answered, on protocol 2026-07-28; the anthropics/claude-ai-mcp#878 symptom did not occur.
+     Two resources from one resources file were not part of that run. Telling resources apart by host
+     (`host`, with the same rules) or an issuer per resource stays a fallback, if a client needs it later.
 
 4. **Tokens, grants and consent are per resource.**
    - A proxy token is sealed for one resource and opens at that resource only (new invariant 21).
@@ -120,7 +122,7 @@ audience is that resource. What clients actually do differs:
 5. **Discovery** (amends ADR-0013 §1 when a resources file is set). Each resource serves its own
    path-inserted protected resource metadata and names it in its 401's `resource_metadata`. The root
    `/.well-known/oauth-protected-resource` answers 404, since no one resource owns it. If a client
-   that cannot be changed needs the root, the fallback is an issuer per resource, as in §3. Authorization-server
+   that cannot be changed needs the root later, the fallback is an issuer per resource, as in §3. Authorization-server
    metadata is unchanged: one issuer. Without a file, both stay as today.
 
 6. **The gate.** The global gate (ADR-0015) still applies at login and refresh. A resource may add its own
@@ -273,11 +275,13 @@ audience is that resource. What clients actually do differs:
   _Amended by ADR-0036 (proposed, built after v0.7):_ a resource in gateway mode aggregates several upstreams, with
   merged, prefixed names and routing by name, and may apply tool permissions. A policy language stays a
   non-goal.
-- **New security invariants** (planned for v0.7 in `docs/security-posture.md`, #21 to #24):
+- **New security invariants** (`docs/security-posture.md`, #21 to #24, and #25 for §6's gate rules):
   - a token for one resource is refused at every other;
   - each upstream gets only its own resource's credential, assertion and downstream token;
   - a refresh stays on its grant's resource;
   - with stdio isolation in effect, a stdio process reaches only its own resource's secrets and token.
+- **Later, if an operator asks:** an access-token lifetime per resource, shorter than the proxy's
+  only, and `revoke-user --resource`. Until then the lifetimes and revocation are the proxy's (§9).
 - **One IdP registration serves every resource.** On-Behalf-Of audiences differ per resource; the exchange
   client is shared.
 - **ADR-0020 §1 still holds:** there is no general config file. Like the static clients file, the resources
@@ -312,6 +316,5 @@ audience is that resource. What clients actually do differs:
 - **Root protected resource metadata naming one of the resources.** Rejected: a client falling back to
   the root would discover the wrong resource. 404 makes it use the 401's `resource_metadata`.
 - **An issuer per resource** (one authorization server per resource, on one process). Kept as the
-  fallback if claude.ai refuses paths other than `/mcp` (§3), or if a client that cannot be changed needs
-  the root metadata (§5); otherwise more metadata and keys per
-  resource than needed.
+  fallback if a client later refuses paths other than `/mcp` (§3) or needs the root metadata (§5);
+  otherwise more metadata and keys per resource than needed.

@@ -55,7 +55,7 @@ The proxy's authorization-server role toward **MCP clients**: it serves AS metad
 _Avoid_: proxy AS, OAuth proxy, authorization server (alone)
 
 **Protected resource**:
-The proxy's resource-server role toward **MCP clients**: it serves protected resource metadata (RFC 9728) and admits MCP requests only with a valid **proxy token** (ADR-0013, ADR-0014).
+The proxy's resource-server role toward **MCP clients**: it serves protected resource metadata (RFC 9728) and admits MCP requests only with a valid **proxy token** (ADR-0013, ADR-0014). One proxy may front several, each at its own path with its own **upstream**, scope and **consent**, from a **resources file**; without one, it fronts one, at the **public URL** (ADR-0035).
 _Avoid_: RS (alone), gateway (alone; see **gateway mode**), resource (alone)
 
 **Direct mode** (proposed, ADR-0036):
@@ -71,8 +71,12 @@ A token issued by the **IdP** (ID token, access token, refresh token).
 _Avoid_: upstream token, access token (alone)
 
 **Proxy token**:
-A token issued by the **broker** to an **MCP client**, audience-bound to this proxy's resource URL.
+A token issued by the **broker** to an **MCP client**, bound to one **protected resource**'s URL: it opens at that resource only (security invariants 6 and 21).
 _Avoid_: access token (alone), session token
+
+**Resources file**:
+The JSON file (`BYWARD_RESOURCES_FILE`) that lists several **protected resources**, each with a `name`, a `path` and its own per-resource settings; with it, the **public URL** is the origin only and no per-resource setting is given as a flag or variable (ADR-0035 §2).
+_Avoid_: config file (alone), resources config, routes file
 
 **Identity assertion**:
 The short-lived JWT (RFC 9068 `at+jwt`) the proxy signs and sends an HTTP **upstream** on every request, saying which **user** and **MCP client** it is for; never the client's token (ADR-0016).
@@ -107,7 +111,7 @@ The client of the **IdP** that makes the token exchange for a **downstream token
 _Avoid_: OBO client, second app
 
 **Access gate**:
-The **operator**'s rule for which **users** may use the proxy at all (tenant, app roles, groups, email domain, Google's hosted domain `hd`; the roles and groups claims are configurable for an OIDC **IdP**), checked when a **grant** is created and at every refresh — never per MCP request (ADR-0015). Which tools a **user** may use within a resource in **gateway mode** is a **tool permission**, not the gate.
+The **operator**'s rule for which **users** may use the proxy at all (tenant, app roles, groups, email domain, Google's hosted domain `hd`; the roles and groups claims are configurable for an OIDC **IdP**), checked when a **grant** is created and at every refresh — never per MCP request (ADR-0015). A **protected resource** in a **resources file** may add its own rules, which only narrow the gate for that resource (ADR-0035 §6). Which tools a **user** may use within a resource in **gateway mode** is a **tool permission**, not the gate.
 _Avoid_: policy, ACL, authorization rules (alone)
 
 **Tool permission** (proposed, ADR-0036):
@@ -143,7 +147,7 @@ Who a request acts for: `user`, or `client` for an app-only caller (a client pri
 _Avoid_: caller type, actor
 
 **Public URL**:
-The MCP endpoint's URL as **MCP clients** reach it (`BYWARD_PUBLIC_URL`); its origin is the **broker**'s issuer, the `iss` of every **identity assertion**.
+The MCP endpoint's URL as **MCP clients** reach it (`BYWARD_PUBLIC_URL`); its origin is the **broker**'s issuer, the `iss` of every **identity assertion**. With a **resources file** it is the origin only, and each **protected resource**'s URL is that origin plus its `path`.
 _Avoid_: base URL, external URL
 
 **Store**:

@@ -54,6 +54,8 @@ Then, for every deployment:
 
 - [Put a stdio MCP server behind byward](how-to/stdio-upstream.md)
   ([example image](examples/stdio-node/Dockerfile)).
+- [Serve several MCP servers from one byward](how-to/several-resources.md), each its own protected
+  resource with its own URL, consent and access rules.
 - [Tell the upstream who the user is](how-to/identity-assertion.md) (the identity assertion), or
   [plain identity headers](how-to/plain-identity-headers.md) for an upstream that cannot verify a JWT.
 - [Give the upstream the proxy's own credential](how-to/upstream-credential.md).

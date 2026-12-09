@@ -47,6 +47,18 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
+- **Several MCP servers from one byward, each its own protected resource:** `BYWARD_RESOURCES_FILE`
+  names a JSON file of resources, each at its own path with its own upstream, HTTP or stdio, its own
+  scope, consent, upstream credential, identity assertion and On-Behalf-Of or token exchange, and
+  optional gate rules that only narrow the proxy's gate. A token for one resource is refused at
+  every other. stdio resources share one process pool, with a cap per resource,
+  `stdio-max-processes-per-resource`. Audit records carry `resource`, metrics gain a `resource`
+  label, and `doctor` and `check --offline` check each resource. Opt-in: without the file nothing
+  changes. See [several MCP servers](docs/how-to/several-resources.md)
+  ([#866](https://github.com/byward-dev/byward/pull/866), [#875](https://github.com/byward-dev/byward/pull/875),
+  [#876](https://github.com/byward-dev/byward/pull/876), [#877](https://github.com/byward-dev/byward/pull/877),
+  [#878](https://github.com/byward-dev/byward/pull/878), [#879](https://github.com/byward-dev/byward/pull/879),
+  [ADR-0035](docs/adr/0035-several-protected-resources.md), [#865](https://github.com/byward-dev/byward/issues/865)).
 - `BYWARD_STDIO_ISOLATION` (`auto`, `on`, `off`) and `BYWARD_STDIO_ISOLATION_PATHS`, with a
   `stdio isolation` check in `doctor` that names the Landlock ABI ([#795](https://github.com/byward-dev/byward/pull/795), [#182](https://github.com/byward-dev/byward/issues/182)).
 - **An audit record for each MCP request that authentication admits:** `mcp_request_handled` names the user, the client, the

@@ -1,6 +1,6 @@
 # ADR-0029: stdio upstreams get downstream tokens from a token socket
 
-- Status: Accepted; amended by ADR-0035 (proposed)
+- Status: Accepted; amended by ADR-0035
 - Date: 2026-11-14
 - Issue: #141 (PR #236), #181 (PR #283), #244 (PR #247), #307 (PR #312); amends ADR-0017
 
@@ -45,7 +45,7 @@ code that calls a socket (#181).
    upstream's. An app-only caller acts for no user: `no_user`. An expired, revoked or signed-out
    grant or stored IdP token: `sign_in_expired`; byward never refreshes IdP tokens outside a
    request, and the client's next request renews it.
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ with several resources, the socket answers only its own resource's
+   _Amended by ADR-0035:_ with several resources, the socket answers only its own resource's
    downstream token.
 3. **The same check before every request.** byward gets the token before a request reaches the
    process, as for an HTTP upstream. A refusal is answered in the proxy's name (ADR-0025 shapes,

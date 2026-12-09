@@ -139,13 +139,13 @@ MCP client ──► byward ─────────────────�
   the token passthrough the
   [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
   forbids.
-- **Per-server gates on byward itself** are planned for v0.7 in
-  [ADR-0035](../../adr/0035-several-protected-resources.md) (proposed): several protected resources
-  on one byward, each with its own upstream and optional gate rules that a user must pass as well
-  as the global gate. Each gated server is then its own resource at byward; servers merged behind
-  one agentgateway endpoint still share one resource and one gate. If built as proposed, a server
-  mounted as its own resource at byward can carry gate rules on the role or group that matches its
-  assignment, read from byward's sign-in as the global gate is.
+- **Per-server gates on byward itself** are on `main`, in v0.7
+  ([several MCP servers](../several-resources.md), [ADR-0035](../../adr/0035-several-protected-resources.md)):
+  several protected resources on one byward, each with its own upstream and optional gate rules
+  that a user must pass as well as the global gate. Each gated server is then its own resource at
+  byward, with gate rules on the role or group that matches its assignment, read from byward's
+  sign-in as the global gate is. Servers merged behind one agentgateway endpoint still share one
+  resource and one gate.
 
 ## 1. Register agentgateway and the MCP servers with the IdP
 

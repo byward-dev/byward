@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846) and 2026-12-06 (#851); amended by ADR-0035 (proposed); amended by ADR-0036 (proposed)
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846) and 2026-12-06 (#851); amended by ADR-0035; amended by ADR-0036 (proposed)
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -52,7 +52,7 @@ entities.
    reads, rewrites and routes MCP bodies to several upstreams; the inbound `Authorization` is still never
    forwarded.
 2. **Invariant: an upstream process never serves more than one user.**
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ nor more than one protected resource.
+   _Amended by ADR-0035:_ nor more than one protected resource.
 3. **Legacy-era traffic (2025-11-25): one upstream process per MCP session.** JSON-RPC is relayed
    unchanged — no id rewriting, no `initialize` cache; server→client requests and notifications
    behave as the server intends.
@@ -65,7 +65,7 @@ entities.
 5. **Guardrails:** per-upstream and per-user caps on live processes with least-recently-used
    eviction of idle ones; idle timeout (default 30 min); stderr always drained and logged; a
    crash fails only the affected session or user.
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ with several stdio resources, the process key includes the resource,
+   _Amended by ADR-0035:_ with several stdio resources, the process key includes the resource,
    and a per-resource cap sits between the per-user cap (counted across resources) and the overall one.
 6. **Placeholders in upstream `args`/`env`** (e.g. `{session_dir}`, a per-session temp
    directory removed on close) so servers with fixed-path state can be isolated. User-derived
@@ -178,7 +178,7 @@ in the issue's Evidence section.
 5. **byward's own paths and the allowed paths.** At startup, with isolation in effect, byward
    resolves symbolic links on each of its own paths and on each allowed path, then compares them.
    An overlap is a path that contains the other, in either direction.
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ byward's own paths include every resource's secret files and
+   _Amended by ADR-0035:_ byward's own paths include every resource's secret files and
    session directories.
    - **byward's own paths:**
      - the sealing keys and assertion keys directories;
@@ -223,7 +223,7 @@ in the issue's Evidence section.
 7. **One setting, three modes**, `BYWARD_STDIO_ISOLATION`, default `auto`, plus
    `BYWARD_STDIO_ISOLATION_PATHS` (a comma-separated list of absolute paths, each optionally
    suffixed `:rw`). Like the other `BYWARD_STDIO_*` settings, they apply to a stdio upstream only.
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ with a resources file, both are set per resource.
+   _Amended by ADR-0035:_ with a resources file, both are set per resource.
 
    | Mode | Landlock available | Landlock unavailable |
    |---|---|---|

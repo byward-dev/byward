@@ -1,6 +1,6 @@
 # ADR-0007: State and storage — one store interface, embedded SQLite by default
 
-- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365); amended by ADR-0035 (proposed); amended by ADR-0036 (proposed)
+- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365); amended by ADR-0035; amended by ADR-0036 (proposed)
 - Date: 2026-11-05
 - Issue: #6 (F5)
 
@@ -44,7 +44,7 @@ history; rotating the sealing key (ADR-0006) does not touch stored refresh token
    so a login is single use on the server too and not only by the browser deleting its cookie.
 4. **Several replicas only for HTTP upstreams.** stdio upstream processes live on one replica
    (ADR-0003); a multi-replica store with a stdio upstream is rejected at startup.
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ with a resources file, the PostgreSQL store is refused when any
+   _Amended by ADR-0035:_ with a resources file, the PostgreSQL store is refused when any
    resource is stdio.
    _Amended by ADR-0036 (proposed, built after v0.7):_ the rule generalises. Each part of a resource that keeps
    replica-local state declares it, and the PostgreSQL store is refused when any part does: stdio upstreams
