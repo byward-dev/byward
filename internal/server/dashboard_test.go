@@ -6,9 +6,11 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/testutil/reftable"
 )
 
@@ -27,10 +29,19 @@ var (
 	// targetLabel is a matcher on a label Prometheus adds to every series it scrapes, set from a
 	// dashboard variable: not one of byward's labels, so not checked against the reference.
 	targetLabel = regexp.MustCompile(`(job|instance)\s*=~?\s*"\$\{?[a-z_]+\}?"\s*,?\s*`)
-	logEvent    = regexp.MustCompile(`\bevent\s*(?:=|!=|=~|!~)\s*"([^"]*)"`)
-	logFilter   = regexp.MustCompile(`\|\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=|!=|=~|!~|>|<)`)
-	logBy       = regexp.MustCompile(`\b(?:by|without)\s*\(([^)]*)\)`)
-	logTemplate = regexp.MustCompile(`\{\{\s*\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}`)
+	// The LogQL scan strips the string literals (logString) first, so nothing inside one is taken
+	// for a field; then a field is any name compared (logCompare), listed (logList, logKeep) or
+	// unwrapped (logUnwrap), and any .name inside a template action of a literal (logAction, logDot).
+	logString  = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`")
+	logCompare = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=~|!~|!=|==|>=|<=|=|>|<)`)
+	logList    = regexp.MustCompile(`\b(?:by|without)\s*\(([^)]*)\)`)
+	logKeep    = regexp.MustCompile(`\|\s*(?:keep|drop)\s+([a-zA-Z0-9_,\s]+)`)
+	logUnwrap  = regexp.MustCompile(`\|\s*unwrap\s+(?:[a-z_]+\()?([a-zA-Z_][a-zA-Z0-9_]*)`)
+	logAction  = regexp.MustCompile(`\{\{(.*?)\}\}`)
+	logDot     = regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_]*)`)
+	// logValue is an audit event or outcome a query selects, and logLine a line filter's literal.
+	logValue = regexp.MustCompile(`\b(event|outcome)\s*(?:=|!=)\s*("(?:[^"\\]|\\.)*")`)
+	logLine  = regexp.MustCompile(`\|=\s*("(?:[^"\\]|\\.)*")`)
 )
 
 // dashboardQueries is every query in the dashboard JSON raw, by its data source type
@@ -100,7 +111,7 @@ func dashboardErrors(t *testing.T, raw []byte) []string {
 		stripped := strings.ReplaceAll(targetLabel.ReplaceAllString(expr, ""), "{}", "")
 		code.WriteString("`" + stripped + "`\n")
 	}
-	labels, lerrs := ruleLabels("byward.json", code.String())
+	labels, lerrs := ruleLabels("byward.json query", code.String())
 	errs = append(errs, lerrs...)
 	var checked []ruleLabel
 	for _, l := range labels {
@@ -119,33 +130,68 @@ func dashboardErrors(t *testing.T, raw []byte) []string {
 			fields = append(fields, strings.Trim(strings.TrimSpace(f), "`"))
 		}
 	}
+	golden, err := os.ReadFile("../audit/testdata/events.golden.jsonl") // one record per event, pinned to the code
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, expr := range queries["loki"] {
-		if !strings.Contains(expr, "| json") {
-			errs = append(errs, fmt.Sprintf("the audit query %q does not parse the record with | json", expr))
+		errs = append(errs, auditQueryErrors(expr, events, fields, string(golden))...)
+	}
+	return errs
+}
+
+// auditQueryErrors checks one LogQL query over the audit stream: it parses the record with | json,
+// every line filter's literal is in a record the code writes (golden), every event and outcome it
+// selects is a documented one, and every field it compares, groups by, keeps, unwraps or formats
+// is one the record carries (fields). A label_format's new name counts as a field too.
+func auditQueryErrors(expr string, events, fields []string, golden string) []string {
+	var errs []string
+	if !strings.Contains(expr, "| json") {
+		errs = append(errs, fmt.Sprintf("the audit query %q does not parse the record with | json", expr))
+	}
+	for _, m := range logLine.FindAllStringSubmatch(expr, -1) {
+		if lit, err := strconv.Unquote(m[1]); err != nil || !strings.Contains(golden, lit) {
+			errs = append(errs, fmt.Sprintf("the audit query %q keeps lines with %s, which no audit record holds", expr, m[1]))
 		}
-		for _, m := range logEvent.FindAllStringSubmatch(expr, -1) {
-			if !slices.Contains(events, m[1]) {
-				errs = append(errs, fmt.Sprintf("the audit query %q selects the event %q, which the events reference does not list", expr, m[1]))
+	}
+	for _, m := range logValue.FindAllStringSubmatch(expr, -1) {
+		v, err := strconv.Unquote(m[2])
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Sprintf("the audit query %q: cannot read the %s %s", expr, m[1], m[2]))
+		case m[1] == "event" && !slices.Contains(events, v):
+			errs = append(errs, fmt.Sprintf("the audit query %q selects the event %q, which the events reference does not list", expr, v))
+		case m[1] == "outcome" && v != audit.Success && v != audit.Failure:
+			errs = append(errs, fmt.Sprintf("the audit query %q selects the outcome %q; a record's is %s or %s", expr, v, audit.Success, audit.Failure))
+		}
+	}
+	var used []string
+	bare := logString.ReplaceAllString(expr, `""`)
+	for _, m := range logCompare.FindAllStringSubmatch(bare, -1) {
+		used = append(used, m[1])
+	}
+	for _, re := range []*regexp.Regexp{logList, logKeep} {
+		for _, m := range re.FindAllStringSubmatch(bare, -1) {
+			for _, f := range strings.Split(m[1], ",") {
+				if f = strings.TrimSpace(f); f != "" {
+					used = append(used, f)
+				}
 			}
 		}
-		var used []string
-		for _, m := range logFilter.FindAllStringSubmatch(expr, -1) {
-			if m[1] != "json" && m[1] != "line_format" {
+	}
+	for _, m := range logUnwrap.FindAllStringSubmatch(bare, -1) {
+		used = append(used, m[1])
+	}
+	for _, lit := range logString.FindAllString(expr, -1) {
+		for _, a := range logAction.FindAllStringSubmatch(lit, -1) {
+			for _, m := range logDot.FindAllStringSubmatch(a[1], -1) {
 				used = append(used, m[1])
 			}
 		}
-		for _, m := range logBy.FindAllStringSubmatch(expr, -1) {
-			for _, f := range strings.Split(m[1], ",") {
-				used = append(used, strings.TrimSpace(f))
-			}
-		}
-		for _, m := range logTemplate.FindAllStringSubmatch(expr, -1) {
-			used = append(used, m[1])
-		}
-		for _, f := range used {
-			if !slices.Contains(fields, f) {
-				errs = append(errs, fmt.Sprintf("the audit query %q uses the field %q, which no audit record carries", expr, f))
-			}
+	}
+	for _, f := range used {
+		if !slices.Contains(fields, f) {
+			errs = append(errs, fmt.Sprintf("the audit query %q uses the field %q, which no audit record carries", expr, f))
 		}
 	}
 	return errs
@@ -216,7 +262,20 @@ func TestADashboardQueryOfAnUndocumentedNameIsReported(t *testing.T) {
 		{"a query with no byward_ metric", `rate(up[5m])`, okLoki, "has no byward_ metric"},
 		{"a renamed event", okProm, `count_over_time($audit | json | event="access_refused" [5m])`, `event "access_refused"`},
 		{"a field outside the allowlist in a filter", okProm, `count_over_time($audit | json | token="x" [5m])`, `field "token"`},
-		{"a field outside the allowlist grouped by", okProm, `sum by (secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
+		{"a field outside the allowlist grouped by with another", okProm, `sum by (reason, secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
+		{"a field outside the allowlist grouped without", okProm, `sum without (secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
+		{"a misspelled field after and", okProm, `count_over_time($audit | json | event="login" and outcom="success" [5m])`, `field "outcom"`},
+		{"a field outside the allowlist after a comma", okProm, `count_over_time($audit | json | event="login", token="x" [5m])`, `field "token"`},
+		{"a field outside the allowlist compared as a number", okProm, `count_over_time($audit | json | expires > 0 [5m])`, `field "expires"`},
+		{"a misspelled field unwrapped", okProm, `sum_over_time($audit | json | unwrap duration_msx [5m])`, `field "duration_msx"`},
+		{"a field outside the allowlist kept", okProm, `$audit | json | keep reason, secret`, `field "secret"`},
+		{"a field outside the allowlist in a piped template", okProm, `$audit | json | line_format "{{.access_token | upper}}"`, `field "access_token"`},
+		{"a documented field in a piped template", okProm, `$audit | json | line_format "{{.reason | upper}} {{printf \"%s\" .event}}"`, ""},
+		{"a misspelled line filter", okProm, `count_over_time($audit |= "\"log.typ\":\"audit\"" | json [5m])`, "no audit record holds"},
+		{"the audit line filter", okProm, `count_over_time($audit |= "\"log.type\":\"audit\"" | json [5m])`, ""},
+		{"an outcome no record has", okProm, `count_over_time($audit | json | outcome="ok" [5m])`, `outcome "ok"`},
+		{"a label regex that cannot be checked", `byward_consent_total{outcome=~"gr.*"}`, okLoki, "not a plain"},
+		{"a byward label set from a variable", `byward_consent_total{outcom=~"$x"}`, okLoki, "not a plain"},
 		{"a field outside the allowlist in a line format", okProm, `$audit | json | line_format "{{.access_token}}"`, `field "access_token"`},
 		{"an audit query that does not parse the record", okProm, `count_over_time($audit |= "login" [5m])`, "does not parse the record"},
 	} {
