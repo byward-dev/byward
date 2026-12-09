@@ -116,10 +116,18 @@ func dashboardErrors(t *testing.T, raw []byte) []string {
 		}
 		// The target labels go first: selector stops at the brace of a ${job} before resource.
 		targeted := targetLabel.ReplaceAllString(expr, "")
+		read := 0
 		for _, s := range selector.FindAllStringSubmatch(targeted, -1) {
-			if resourceVar.MatchString(s[2]) && !slices.Contains(labelled, histogramBase(s[1])) {
+			n := len(resourceVar.FindAllString(s[2], -1))
+			read += n
+			if n > 0 && !slices.Contains(labelled, histogramBase(s[1])) {
 				errs = append(errs, fmt.Sprintf("the query %q filters %s by resource, which the metrics reference does not say it carries", expr, s[1]))
 			}
+		}
+		// The strip below removes every resource matcher, so one outside a selector this scan read
+		// (a space before the brace, __name__) would otherwise pass unchecked.
+		if len(resourceVar.FindAllString(targeted, -1)) > read {
+			errs = append(errs, fmt.Sprintf("the query %q has a resource matcher outside a metric{...} selector the check can read", expr))
 		}
 		stripped := strings.ReplaceAll(resourceVar.ReplaceAllString(targeted, ""), "{}", "")
 		code.WriteString("`" + stripped + "`\n")
@@ -293,6 +301,8 @@ func TestADashboardQueryOfAnUndocumentedNameIsReported(t *testing.T) {
 		{"the resource variable on a metric without resource", `byward_consent_total{resource=~"$resource"}`, okLoki, "does not say it carries"},
 		{"the resource variable on a histogram series that carries resource", `byward_http_request_duration_seconds_bucket{resource=~"$resource"}`, okLoki, ""},
 		{"the resource variable in braces", `byward_consent_total{resource=~"${resource}"}`, okLoki, "cannot read"},
+		{"the resource variable on a selector spaced from its metric", `byward_consent_total {resource=~"$resource"}`, okLoki, "outside a metric{...} selector"},
+		{"the resource variable on a __name__ selector", `{__name__="byward_consent_total", resource=~"$resource"}`, okLoki, "outside a metric{...} selector"},
 		{"the resource variable after a braced target label", `byward_consent_total{job=~"${job}", resource=~"$resource"}`, okLoki, "does not say it carries"},
 		{"the resource variable after a braced target label on a metric that carries resource", `byward_upstream_busy_total{instance=~"${instance}", resource=~"$resource"}`, okLoki, ""},
 		{"a field outside the allowlist in a filter", okProm, `count_over_time($audit | json | token="x" [5m])`, `field "token"`},
