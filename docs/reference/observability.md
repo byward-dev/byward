@@ -26,6 +26,7 @@ or the IdP's `error_description`.
 |---|---|
 | `request_id` | The request ID: on error pages, in `/token` error descriptions, in `X-Request-Id`, and sent to Entra as `client-request-id` (Entra's `correlation_id`) |
 | `remote_ip` | The client address: the TCP peer, or, when the peer is in `BYWARD_TRUSTED_PROXIES`, the rightmost `X-Forwarded-For` entry that is not a trusted proxy. The request log and the rate limits use the same address |
+| `resource` | With a [resources file](../adr/0035-several-protected-resources.md), the protected resource's `name`: on the MCP endpoint's records, on the broker's records from the point it knows the resource (sign-in, consent, `token_issued`, a refresh), on `downstream_token_refused`, and on `process_evicted`, the evicted process's resource. Absent on a record before then (a rate limit, an unknown client, an unknown `resource`, a reused refresh token, which is refused before its grant is read), on `/revoke`, and with the flat settings |
 | `client_id` | The MCP client |
 | `client_trust` | The client's trust level on the consent page: `verified`, `domain` or `not-verified` (ADR-0008 §8) |
 | `user_key` | The IdP user key: `tid:oid` for Entra; for an `oidc` IdP, the value of its subject claim (`BYWARD_OIDC_SUBJECT_CLAIM`, `sub` by default). Personal data (GDPR Recital 26) |
@@ -117,6 +118,12 @@ Not emitted: a key rotation as such. Keys are read at startup, and each one load
 
 Prometheus text format at `/metrics` on the internal listener. Histogram buckets are fixed: 0.05, 0.1, 0.25, 0.5, 1,
 2.5, 5 and 10 seconds. Label values come from fixed sets: never a user, client, tool or raw path.
+
+With a [resources file](../adr/0035-several-protected-resources.md), `byward_http_request_duration_seconds`,
+`byward_upstream_in_flight`, `byward_upstream_busy_total`, `byward_upstream_refusals_total` and
+`byward_downstream_tokens_total` also carry `resource`, the resource's `name` (empty on a route that is no
+resource's MCP endpoint), and both refusal series of every resource are exported at 0 from the start. The flat
+settings define no `resource` label, so their series stay as they were.
 
 | Metric | Type | Labels |
 |---|---|---|

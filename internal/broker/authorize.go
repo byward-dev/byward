@@ -163,6 +163,7 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_target", "invalid_target", desc)
 		return
 	}
+	r = forResource(r, res)
 	scopes, ok := scopesFor(q.Get("scope"), res)
 	if !ok {
 		fail("invalid_scope", "invalid_scope", "supported scopes: "+strings.Join(SupportedScopes(*res), " "))
@@ -414,6 +415,10 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		}
 		b.serverError(w, r, spent)
 		return
+	}
+	if res, ok := b.loginResource(l); ok {
+		r = forResource(r, res)
+		ctx = r.Context()
 	}
 	// The login is spent, and the IdP's code is spent once sent: no request can finish this sign-in
 	// but this one. It finishes on its own context, bounded by CallbackTimeout, whether or not its

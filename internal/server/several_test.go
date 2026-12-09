@@ -43,8 +43,10 @@ type severalEnv struct {
 	b      *testBrowser
 	ups    map[string]*fakeupstream.Server // by resource URL
 	public http.Handler
-	logs   *logsink.Buffer
-	cfg    *config.Config
+	// internal is the internal listener's handler, with internalListen among severalOptions.env.
+	internal http.Handler
+	logs     *logsink.Buffer
+	cfg      *config.Config
 }
 
 func severalServer(t *testing.T) *severalEnv {
@@ -74,6 +76,9 @@ type severalOptions struct {
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
 // SECRET_<NAME>.
 func stdioSecret(name string) string { return "secret-of-" + name }
+
+// internalListen opens the internal listener, for /metrics, given in severalOptions.env.
+const internalListen = "BYWARD_INTERNAL_LISTEN=127.0.0.1:0"
 
 // exchangeAudiences are the downstream APIs the fake Keycloak of severalOptions.exchange exchanges for.
 var exchangeAudiences = map[string]string{"api-a": "api-a", "api-b": "api-b"}
@@ -181,7 +186,11 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	})
 	h := httptest.NewServer(srv.Public.Handler)
 	t.Cleanup(h.Close)
-	return &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}
+	e := &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}
+	if srv.Internal != nil {
+		e.internal = srv.Internal.Handler
+	}
+	return e
 }
 
 // authorize sends an authorization request with extra parameters (resource, scope) and the cookies.

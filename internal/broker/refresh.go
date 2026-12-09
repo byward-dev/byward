@@ -91,6 +91,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, invalid)
 		return
 	}
+	r = forResource(r, res)
 	if desc, other := otherResource(f.Get("resource"), res); other {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
 		return

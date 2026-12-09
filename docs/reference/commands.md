@@ -105,7 +105,7 @@ fail  idp    entra app and credential: Entra rejected the client secret (AADSTS7
 | `idp` | entra access token | that token verifies, is version 2.0 (`requestedAccessTokenVersion: 2`) and has `aud` = the client ID |
 | `idp` | entra idtyp claim | the token carries `idtyp=app` (otherwise a warning, or a failure while `BYWARD_APP_TOKENS=entra`: app-only callers need it, ADR-0022) |
 | `idp` | entra redirect URI | always a skip: only Microsoft Graph can read it. The fix is the `az ad app show` command that checks it; a wrong redirect URI fails the first sign-in with AADSTS50011 |
-| `idp` | entra app roles | always a skip, for the same reason; the fix lists the access gate's roles the app must define, and the app roles for app-only callers (`BYWARD_APP_ROLES`) |
+| `idp` | entra app roles | always a skip, for the same reason; the fix lists the roles the app must define for every access gate, the proxy's and, with a resources file, each resource's own, and the app roles for app-only callers (`BYWARD_APP_ROLES`) |
 | `idp` | client secret expiry | `BYWARD_ENTRA_CLIENT_SECRET_EXPIRES_AT` is more than 30 days away (a warning at 30 days or less, a failure once passed, a skip when unset) |
 | `idp` | client certificate expiry | with `BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE` instead of a secret: the certificate's own end date is more than 30 days away (a warning at 30 days or less, a failure once passed) |
 
@@ -118,6 +118,14 @@ passed, since Entra checked it before refusing, and the access token as a skip, 
 With `BYWARD_INSECURE_NO_AUTH` there is no discovery and no IdP: doctor runs the TLS certificate and
 `configuration` checks (among them its relaxations, `AUTHENTICATION IS OFF` included), then
 `upstream`, `trust store`, `TLS key exchange` and `upstream hop`, then reports `authentication` as a warning.
+
+With a resources file (`BYWARD_RESOURCES_FILE`, [ADR-0035](../adr/0035-several-protected-resources.md)), doctor
+checks each resource and fails if any of them fails. `upstream`, `stdio isolation`, `upstream hop` and
+`identity headers` run for each resource's upstream, and `protected resource metadata (path-inserted)` and
+`unauthenticated MCP request` at each resource's URL. Each such result names its resource: `(resource a)`
+after the check's name in the text, `resource` in the JSON. `protected resource metadata (root)` then passes
+when the root answers 404, since no one resource owns it; a document there fails, as something in front of
+the proxy serves it. `check --offline` checks each resource's upstream the same way.
 
 ### Statuses and exit codes
 
@@ -158,6 +166,7 @@ One JSON document on standard output, the checks in the order they ran. Fields a
 |---|---|---|
 | `class` | string | `proxy`, `idp` |
 | `name` | string | a check name from the table above |
+| `resource` | string, omitted when empty | with a resources file, the resource's `name` the result is about |
 | `status` | string | `pass`, `warn`, `skip`, `fail` |
 | `message` | string | what doctor found |
 | `fix` | string, omitted when empty | what to change, or how to check by hand |

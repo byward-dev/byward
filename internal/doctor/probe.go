@@ -16,8 +16,12 @@ import (
 
 // Target is what the self-probe expects, from the proxy's configuration.
 type Target struct {
-	// Resource is the public MCP URL exactly as users enter it.
+	// Resource is the public MCP URL exactly as users enter it: the flat settings' one resource,
+	// whose metadata the root serves too. Nil with a resources file.
 	Resource *url.URL
+	// Resources are a resources file's protected resources, each probed at its own URL; the root
+	// metadata then answers 404, as no one resource owns it (ADR-0035 §5). Unused with Resource.
+	Resources []NamedResource
 	// Issuer is the broker's issuer.
 	Issuer string
 	// HostsSetting names the setting that lists extra accepted Host values, for the fix.
@@ -25,6 +29,12 @@ type Target struct {
 	// AssertionKeyID is the key that signs identity assertions (an HTTP upstream); "" when there is
 	// no assertion, and the discovery check is skipped.
 	AssertionKeyID string
+}
+
+// NamedResource is a resources file's protected resource: its name and its public MCP URL.
+type NamedResource struct {
+	Name string
+	URL  *url.URL
 }
 
 // maxMetadata bounds a metadata response (the 64 KB budget in docs/quality-lenses.md).
@@ -43,16 +53,39 @@ func SelfProbe(ctx context.Context, client *http.Client, t Target) []Result {
 	// Redirects are reported, never followed: clients expect each document at its exact URL.
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	p := prober{ctx: ctx, client: &c, t: t}
-	origin := t.Resource.Scheme + "://" + t.Resource.Host
-	pathInserted := origin + wellKnownResource + t.Resource.Path
-	out := []Result{
-		p.resourceMetadata(CheckResourceMetadataPathInserted, pathInserted),
-		p.resourceMetadata(CheckResourceMetadataRoot, origin+wellKnownResource),
-		p.serverMetadata(CheckServerMetadataRFC8414, strings.TrimSuffix(t.Issuer, "/")+"/.well-known/oauth-authorization-server"),
-		p.serverMetadata(CheckServerMetadataOpenID, strings.TrimSuffix(t.Issuer, "/")+"/.well-known/openid-configuration"),
-		p.challenge(pathInserted, origin+wellKnownResource),
+	if t.Resource != nil {
+		p := prober{ctx: ctx, client: &c, t: t, hostname: t.Resource.Host}
+		origin := t.Resource.Scheme + "://" + t.Resource.Host
+		pathInserted := origin + wellKnownResource + t.Resource.Path
+		return p.finish([]Result{
+			p.resourceMetadata(CheckResourceMetadataPathInserted, pathInserted, t.Resource),
+			p.resourceMetadata(CheckResourceMetadataRoot, origin+wellKnownResource, t.Resource),
+			p.serverMetadata(CheckServerMetadataRFC8414, strings.TrimSuffix(t.Issuer, "/")+"/.well-known/oauth-authorization-server"),
+			p.serverMetadata(CheckServerMetadataOpenID, strings.TrimSuffix(t.Issuer, "/")+"/.well-known/openid-configuration"),
+			p.challenge(t.Resource, pathInserted, origin+wellKnownResource),
+		})
 	}
+	if len(t.Resources) == 0 {
+		return nil
+	}
+	first := t.Resources[0].URL
+	p := prober{ctx: ctx, client: &c, t: t, hostname: first.Host}
+	origin := first.Scheme + "://" + first.Host
+	var out []Result
+	for _, r := range t.Resources {
+		pathInserted := origin + wellKnownResource + r.URL.Path
+		out = append(out, p.resourceMetadata(CheckResourceMetadataPathInserted, pathInserted, r.URL).For(r.Name), p.challenge(r.URL, pathInserted).For(r.Name))
+	}
+	out = append(out, p.noRootMetadata(origin+wellKnownResource),
+		p.serverMetadata(CheckServerMetadataRFC8414, strings.TrimSuffix(t.Issuer, "/")+"/.well-known/oauth-authorization-server"),
+		p.serverMetadata(CheckServerMetadataOpenID, strings.TrimSuffix(t.Issuer, "/")+"/.well-known/openid-configuration"))
+	return p.finish(out)
+}
+
+// finish adds the checks that run after the metadata and challenge requests: the assertion keys'
+// discovery, then the Host check, which reads what those requests got.
+func (p *prober) finish(out []Result) []Result {
+	t := p.t
 	if t.AssertionKeyID != "" {
 		out = append(out, p.assertionKeys(strings.TrimSuffix(t.Issuer, "/")+"/.well-known/openid-configuration"))
 	}
@@ -63,8 +96,9 @@ type prober struct {
 	ctx      context.Context
 	client   *http.Client
 	t        Target
-	answered bool // some request got a response
-	misdHost bool // a response was 421: the proxy did not accept the Host it was sent
+	hostname string // the public host every resource is reached at
+	answered bool   // some request got a response
+	misdHost bool   // a response was 421: the proxy did not accept the Host it was sent
 }
 
 // response is a fetched document; err is set when there was none worth reading.
@@ -122,7 +156,8 @@ func (p *prober) unexpected(check Check, target string, r response, want int) Re
 	return res
 }
 
-func (p *prober) resourceMetadata(check Check, target string) Result {
+// resourceMetadata fetches the protected resource metadata at target, which must name resource.
+func (p *prober) resourceMetadata(check Check, target string, resource *url.URL) Result {
 	r := p.do(http.MethodGet, target, nil, http.Header{"Mcp-Protocol-Version": {protocolVersion}})
 	switch {
 	case r.err != nil && r.status == 0:
@@ -139,7 +174,7 @@ func (p *prober) resourceMetadata(check Check, target string) Result {
 	if err := json.Unmarshal(r.body, &doc); err != nil {
 		return check.Result(Fail, target+" is not JSON: "+err.Error(), "make whatever is in front of the proxy pass this path through unchanged")
 	}
-	want := p.t.Resource.String()
+	want := resource.String()
 	switch {
 	case doc.Resource != want:
 		// RFC 9728 §3.3: a client must not use metadata whose resource differs.
@@ -192,11 +227,12 @@ func (p *prober) serverMetadata(check Check, target string) Result {
 
 var resourceMetadataParam = regexp.MustCompile(`resource_metadata="([^"]*)"`)
 
-// challenge sends an MCP request without a token: the 401 must carry resource_metadata, and that
-// URL must resolve to this resource's metadata (ADR-0013 §5, §8).
-func (p *prober) challenge(accepted ...string) Result {
+// challenge sends an MCP request without a token to resource: the 401 must carry
+// resource_metadata, one of accepted, and that URL must resolve to this resource's metadata
+// (ADR-0013 §5, §8).
+func (p *prober) challenge(resource *url.URL, accepted ...string) Result {
 	check := CheckUnauthenticatedMCPRequest
-	target := p.t.Resource.String()
+	target := resource.String()
 	body := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
 	r := p.do(http.MethodPost, target, body, http.Header{
 		"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"},
@@ -219,7 +255,7 @@ func (p *prober) challenge(accepted ...string) Result {
 	if !slices.Contains(accepted, m[1]) {
 		return check.Result(Fail, fmt.Sprintf("the 401 points at %s, want %s", m[1], accepted[0]), "set the public URL to the URL users enter")
 	}
-	if res := p.resourceMetadata(check, m[1]); res.Status != Pass {
+	if res := p.resourceMetadata(check, m[1], resource); res.Status != Pass {
 		return res
 	}
 	return check.Result(Pass, "401 with resource_metadata "+m[1]+", which resolves", "")
@@ -232,9 +268,28 @@ func (p *prober) host() Result {
 		return check.Result(Skip, "the proxy did not answer, so its Host check was not reached", "")
 	}
 	if p.misdHost {
-		return check.Result(Fail, "the proxy answered 421: it did not accept the Host header it received for "+p.t.Resource.Host, "make the reverse proxy in front of it forward the original Host, or add the Host it sends to "+p.t.HostsSetting)
+		return check.Result(Fail, "the proxy answered 421: it did not accept the Host header it received for "+p.hostname, "make the reverse proxy in front of it forward the original Host, or add the Host it sends to "+p.t.HostsSetting)
 	}
-	return check.Result(Pass, "the proxy accepted Host "+p.t.Resource.Host, "")
+	return check.Result(Pass, "the proxy accepted Host "+p.hostname, "")
+}
+
+// noRootMetadata checks that the root protected resource metadata answers 404 with a resources
+// file: no one resource owns it, and a document there would send clients of every resource to one
+// (ADR-0035 §5).
+func (p *prober) noRootMetadata(target string) Result {
+	check := CheckResourceMetadataRoot
+	r := p.do(http.MethodGet, target, nil, http.Header{"Mcp-Protocol-Version": {protocolVersion}})
+	switch {
+	case r.err != nil && r.status == 0:
+		return p.unreachable(check, target, r.err)
+	case r.status == http.StatusNotFound:
+		return check.Result(Pass, target+" answers 404: with a resources file no one resource owns the root metadata", "")
+	}
+	res := p.unexpected(check, target, r, http.StatusNotFound)
+	if r.status == http.StatusOK {
+		res.Fix = "make sure this host reaches this proxy: with a resources file the proxy serves no root metadata, so something in front of it does"
+	}
+	return res
 }
 
 // assertionKeys follows OIDC discovery as a verifier that has nothing else does (MCP Toolbox's

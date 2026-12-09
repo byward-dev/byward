@@ -19,6 +19,7 @@ type proxy struct {
 	noIssParameter bool
 	misdirect      bool // 421 on everything
 	redirectRoot   bool // the root resource metadata redirects
+	noRoot         bool // the root resource metadata answers 404, as with a resources file
 	noChallenge    bool // the 401 has no WWW-Authenticate
 	challengeURL   string
 	openMCP        bool // the MCP endpoint answers 200 without a token
@@ -101,6 +102,10 @@ func (p proxy) handler(origin string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", prm)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
+		if p.noRoot {
+			http.NotFound(w, r)
+			return
+		}
 		if p.redirectRoot {
 			http.Redirect(w, r, "/elsewhere?state=s", http.StatusFound) // shown without its query
 			return
@@ -155,11 +160,16 @@ func probe(t *testing.T, p proxy) map[string]Result {
 // probeSigning probes a proxy whose identity assertions are signed by key ("": no assertion).
 func probeSigning(t *testing.T, p proxy, key string) map[string]Result {
 	t.Helper()
-	var origin string
+	return probeTarget(t, serve(t, p), http.DefaultClient, key)
+}
+
+// serve serves p and returns its origin.
+func serve(t *testing.T, p proxy) (origin string) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.handler(origin).ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
 	origin = srv.URL
-	return probeTarget(t, origin, http.DefaultClient, key)
+	return origin
 }
 
 // probeAt probes origin with client as given: SelfProbe itself must keep redirects unfollowed.
@@ -171,12 +181,23 @@ func probeAt(t *testing.T, origin string, client *http.Client) map[string]Result
 func probeTarget(t *testing.T, origin string, client *http.Client, key string) map[string]Result {
 	t.Helper()
 	res, _ := url.Parse(origin + "/mcp")
+	return probeResults(t, client, Target{Resource: res, Issuer: origin, HostsSetting: "HOSTS_SETTING", AssertionKeyID: key})
+}
+
+// probeResults are SelfProbe's results for target by name, and name/resource for a result about
+// one resource of a resources file; each must be of class proxy.
+func probeResults(t *testing.T, client *http.Client, target Target) map[string]Result {
+	t.Helper()
 	out := map[string]Result{}
-	for _, r := range SelfProbe(context.Background(), client, Target{Resource: res, Issuer: origin, HostsSetting: "HOSTS_SETTING", AssertionKeyID: key}) {
+	for _, r := range SelfProbe(context.Background(), client, target) {
 		if r.Class != ClassProxy {
 			t.Errorf("%s: class %q, want proxy", r.Name, r.Class)
 		}
-		out[r.Name] = r
+		key := r.Name
+		if r.Resource != "" {
+			key += "/" + r.Resource
+		}
+		out[key] = r
 	}
 	return out
 }
@@ -370,6 +391,35 @@ func TestAnAnswerTheClientRefusesIsReportedWithoutQuotingIt(t *testing.T) {
 			}
 			if !saw {
 				t.Fatalf("no result names %q: %+v", tc.names, results)
+			}
+		})
+	}
+}
+
+// With a resources file each resource is probed at its own URL and its results name it; the root
+// metadata must answer 404, and a document there fails, as something in front of the proxy serves it
+// (ADR-0035 §5).
+func TestSelfProbeOfAResourcesFileNamesEachResourceAndWantsNoRootMetadata(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		root   bool // the root metadata serves a document
+		status Status
+	}{
+		{"the root answers 404", false, Pass},
+		{"the root serves a document", true, Fail},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			origin := serve(t, proxy{noRoot: !c.root})
+			res, _ := url.Parse(origin + "/mcp")
+			got := probeResults(t, http.DefaultClient, Target{Resources: []NamedResource{{Name: "m", URL: res}}, Issuer: origin, HostsSetting: "HOSTS_SETTING"})
+			for _, name := range []string{prmInserted + "/m", challenge + "/m", asRFC8414, asOpenID, hostHeader} {
+				if got[name].Status != Pass {
+					t.Errorf("%s: %+v, want pass", name, got[name])
+				}
+			}
+			root := got[prmRoot]
+			if root.Status != c.status || c.root && !strings.Contains(root.Fix, "something in front of it") {
+				t.Errorf("root metadata: %+v, want %s", root, c.status)
 			}
 		})
 	}

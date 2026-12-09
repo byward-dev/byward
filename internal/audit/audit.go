@@ -4,6 +4,7 @@
 package audit
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -81,6 +82,11 @@ type Event struct {
 	OpenStreams int
 	// PrincipalType is user, or client for an app-only caller (ADR-0022 §5).
 	PrincipalType string
+	// Resource is the protected resource's name (ADR-0035 §9), for an event recorded without a
+	// request that carries it (logging.WithResource): a stdio process's ask on its token socket, or its
+	// eviction. A
+	// request's own resource is read from its context; "" for the flat settings' unnamed resource.
+	Resource string
 	// MCP request (mcp_request_handled): the Mcp-Method header, Mcp-Name as MCPName shows it, the jti
 	// of the identity assertion sent with it, the status sent, how long it took in milliseconds,
 	// and why a response was cut off after its headers (logging.CutOff).
@@ -152,7 +158,7 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 	}
 	attrs := []slog.Attr{slog.String("log.type", "audit"), slog.Int("schema_version", SchemaVersion),
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
-	for _, f := range []struct{ k, v string }{{"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
+	for _, f := range []struct{ k, v string }{{"resource", cmp.Or(e.Resource, logging.Resource(ctx))}, {"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
 		{"grant_id", e.GrantID}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
 		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {

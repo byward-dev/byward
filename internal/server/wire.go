@@ -160,7 +160,7 @@ func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
 	for i := range cfg.Resources {
 		r := &cfg.Resources[i]
 		u := cfg.URL(r)
-		rs[i] = broker.Resource{URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: assertedClaims(r),
+		rs[i] = broker.Resource{Name: r.Name, URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: assertedClaims(r),
 			UpstreamName: r.ResourceName, ScopeText: r.ScopeDescription, CapAccessToIdPToken: r.Upstream.DownstreamTokens(), Default: r == cfg.DefaultResource}
 		if g, ok := parts.gates[u.String()]; ok && g != nil { // never a typed nil, which would not fall back to Config.Gate
 			rs[i].Gate = g

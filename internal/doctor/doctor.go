@@ -40,6 +40,15 @@ type Result struct {
 	Status  Status `json:"status"`
 	Message string `json:"message"`
 	Fix     string `json:"fix,omitempty"`
+	// Resource names the protected resource a per-resource check is about (ADR-0035 §9); "" for a
+	// check of the whole proxy, and for the flat settings' one resource.
+	Resource string `json:"resource,omitempty"`
+}
+
+// For is r as a check of the protected resource named name ("" for the flat settings' one).
+func (r Result) For(name string) Result {
+	r.Resource = name
+	return r
 }
 
 // Report is every check of one doctor run, in the order they ran.
@@ -74,7 +83,11 @@ func (r Report) ExitCode() int {
 // WriteText prints one line per check, then its fix indented below it.
 func (r Report) WriteText(w io.Writer) {
 	for _, c := range r.Checks {
-		_, _ = fmt.Fprintf(w, "%-4s  %-5s  %s: %s\n", c.Status, c.Class, c.Name, c.Message)
+		name := c.Name
+		if c.Resource != "" {
+			name += " (resource " + c.Resource + ")"
+		}
+		_, _ = fmt.Fprintf(w, "%-4s  %-5s  %s: %s\n", c.Status, c.Class, name, c.Message)
 		if c.Fix != "" {
 			_, _ = fmt.Fprintf(w, "             fix: %s\n", c.Fix)
 		}

@@ -36,7 +36,7 @@ func TestExitCodeIsTheOROfFailedClasses(t *testing.T) {
 
 func TestWriteJSONIsTheDocumentedShape(t *testing.T) {
 	var b bytes.Buffer
-	rep := Report{Checks: []Result{{Class: ClassIdP, Name: "n", Status: Warn, Message: "m", Fix: "f"}, {Class: ClassProxy, Name: "p", Status: Pass, Message: "ok"}}}
+	rep := Report{Checks: []Result{{Class: ClassIdP, Name: "n", Status: Warn, Message: "m", Fix: "f"}, {Class: ClassProxy, Name: "p", Status: Pass, Message: "ok", Resource: "r"}}}
 	if err := rep.WriteJSON(&b); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestWriteJSONIsTheDocumentedShape(t *testing.T) {
 	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []map[string]string{{"class": "idp", "name": "n", "status": "warn", "message": "m", "fix": "f"}, {"class": "proxy", "name": "p", "status": "pass", "message": "ok"}}
+	want := []map[string]string{{"class": "idp", "name": "n", "status": "warn", "message": "m", "fix": "f"}, {"class": "proxy", "name": "p", "status": "pass", "message": "ok", "resource": "r"}}
 	if len(got.Checks) != 2 || !equal(got.Checks[0], want[0]) || !equal(got.Checks[1], want[1]) {
 		t.Fatalf("JSON %s", b.String())
 	}

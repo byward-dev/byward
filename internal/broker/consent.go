@@ -102,6 +102,9 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l := f.Login
+	if res, ok := b.loginResource(l); ok {
+		r = forResource(r, res)
+	}
 	// The client and its redirect URI are checked again: the operator may have removed either. Its
 	// ID comes from the sealed flow, so the refusal names it.
 	client, refused, ok := b.loadClient(w, r, l.ClientID, l.RedirectURI)
