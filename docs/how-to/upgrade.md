@@ -48,7 +48,7 @@ sign in again.
 ## v0.7: stdio isolation by default
 
 The stdio isolation below is only for a **stdio upstream** (`BYWARD_UPSTREAM_COMMAND`, or a command
-after `--`). The two changes at the end of this section apply to every deployment. No schema
+after `--`). The four changes at the end of this section apply to every deployment. No schema
 migration: rolling back to v0.6.0 needs no restore, only the removal of the new settings
 (`BYWARD_STDIO_ISOLATION`, `BYWARD_STDIO_ISOLATION_PATHS`, `BYWARD_AUDIT_MCP_METHODS`,
 `BYWARD_OBO_HEADER_VALUE`, `BYWARD_OBO_CLIENT_KEY_FILE`, `BYWARD_OBO_CLIENT_KEY_ID` and
@@ -71,13 +71,15 @@ Where the kernel has Landlock:
   byward sets both inside each process's session directory.
 - **A command, or an absolute-path argument, that runs from `/`, or from a directory that holds or
   sits inside byward's keys, store, secret files or temporary directory, is refused at startup**, with
-  "isolation cannot allow".
+  "isolation cannot allow". Its secret files include each static client's `client_secret_file` and,
+  with OTLP tracing, the exporter's client key ([#852](https://github.com/byward-dev/byward/pull/852)); these two are named
+  by what they are, never by their path.
 
 Where the kernel has no Landlock (macOS, Docker Desktop before 4.60, and the other hosts listed in
 § 7), `auto` starts the processes unconfined as before, with a warning at every start and a `doctor`
 failure.
 
-Three more changes, for every deployment, HTTP upstreams included:
+Four more changes, for every deployment, HTTP upstreams included:
 
 - On Linux, byward makes itself non-dumpable at startup, and exits 1 if the call (`prctl`) is refused. The
   default seccomp profiles of Docker and containerd allow it; a custom profile must too.
@@ -87,6 +89,13 @@ Three more changes, for every deployment, HTTP upstreams included:
   default) or service file that the driver reads stops startup when it has any permission for its
   group or others. Make it mode `0600`, owned by the proxy's user, or mount it read-only. `check --offline` names
   the file and where it was named ([PostgreSQL how-to](postgres.md#2-give-the-proxy-the-connection-string)).
+
+- With OTLP tracing (`OTEL_TRACES_EXPORTER=otlp`), a client key named by
+  `OTEL_EXPORTER_OTLP_CLIENT_KEY` or `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY` stops startup,
+  `check --offline` and `doctor` when it is missing or has any permission for its group or others,
+  unless `--dev` is set or it is on a read-only mount
+  ([#852](https://github.com/byward-dev/byward/pull/852)). Make it mode `0600`, owned by the proxy's user,
+  or mount it read-only. The refusal names the variable, not the path.
 
 ### How to tell
 
