@@ -288,6 +288,15 @@ decides something):
         refresh, within one access-token lifetime, as §12 describes.
       - Following from existing rules, not decided here: the identity assertion sent to upstreams still
         follows `assertion-claims`, unchanged.
+      - _Note for the slice (architecture review, #870):_ today the token holds only what
+        `assertion-claims` opts in to, because the broker filters claims and nothing else does:
+        `claimsOf` (`internal/broker/assert.go:36`) picks them when the grant is sealed. `Mint`
+        (`internal/assertion/mint.go:74`) asserts every role and group the admitted identity carries
+        (line 91). Once the token carries the caller-set intersection instead, the assertion has no
+        filter of its own. Roles and groups that `assertion-claims` leaves out would then reach the
+        upstream. So §11's slice moves the claim filter into the minter, with a test that pins it: a
+        role or group in the token but not opted in by `assertion-claims` is absent from the assertion.
+        This is a note, not a design change.
     - A refused name is hidden from every list. A call to it answers JSON-RPC `-32602` "Unknown tool:
       <name>", as 2026-07-28's tools page defines for an unknown tool (and the spec's
       own message for a prompt or resource). Never a 403.
