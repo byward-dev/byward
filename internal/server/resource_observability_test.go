@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ import (
 func TestARequestAndItsGrantAreAuditedAndCountedForTheirResource(t *testing.T) {
 	e := severalServerWith(t, severalOptions{internal: true})
 	_, refresh := e.tokenFor(resourceA)
-	status, body := e.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	status, body := postRefresh(t, e.srv, refresh)
 	access, _ := body["access_token"].(string)
 	if status != 200 || access == "" {
 		t.Fatalf("refreshing a's grant: %d %v", status, body)
