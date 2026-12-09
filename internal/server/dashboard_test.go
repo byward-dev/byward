@@ -31,7 +31,9 @@ var (
 	targetLabel = regexp.MustCompile(`(job|instance)\s*=~?\s*"\$\{?[a-z_]+\}?"\s*,?\s*`)
 	// resourceVar is the dashboard's resource variable as a matcher: its values are the operator's
 	// resource names, and it may filter only a metric the reference says carries resource (ADR-0035).
-	resourceVar = regexp.MustCompile(`\bresource\s*=~\s*"\$\{?resource\}?"\s*,?\s*`)
+	// Only the $resource form: selector stops at the brace of ${resource}, so that form is left for
+	// ruleLabels to refuse.
+	resourceVar = regexp.MustCompile(`\bresource\s*=~\s*"\$resource"\s*,?\s*`)
 	// The LogQL scan strips the string literals (logString) first, so nothing inside one is taken
 	// for a field; then a field is any name compared (logCompare), listed (logList, logKeep) or
 	// unwrapped (logUnwrap), and any .name inside a template action of a literal (logAction, logDot).
@@ -287,6 +289,8 @@ func TestADashboardQueryOfAnUndocumentedNameIsReported(t *testing.T) {
 		{"a renamed event excluded", okProm, `count_over_time($audit | json | event!="access_refused" [5m])`, `event "access_refused"`},
 		{"the resource variable on a metric that carries resource", `byward_upstream_busy_total{job=~"$job", resource=~"$resource"}`, `count_over_time($audit | json | resource=~"$resource" [5m])`, ""},
 		{"the resource variable on a metric without resource", `byward_consent_total{resource=~"$resource"}`, okLoki, "does not say it carries"},
+		{"the resource variable on a histogram series that carries resource", `byward_http_request_duration_seconds_bucket{resource=~"$resource"}`, okLoki, ""},
+		{"the resource variable in braces", `byward_consent_total{resource=~"${resource}"}`, okLoki, "cannot read"},
 		{"a field outside the allowlist in a filter", okProm, `count_over_time($audit | json | token="x" [5m])`, `field "token"`},
 		{"a field outside the allowlist grouped by with another", okProm, `sum by (reason, secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
 		{"a field outside the allowlist grouped without", okProm, `sum without (secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
