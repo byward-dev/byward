@@ -52,13 +52,15 @@ In Grafana, go to **Dashboards → New → Import** and upload `byward.json`. Th
 | Prometheus | your Prometheus data source |
 | Loki | your Loki data source |
 | Job | the Prometheus `job` (or jobs) that scrapes byward; it is read from `byward_build_info` |
+| Resource | with a [resources file](../reference/settings.md#resources-file), the protected resources to show, by name. It filters the request, upstream and downstream token panels and every audit panel; the others count the whole proxy. **All**, the default, also covers the flat settings and the routes and audit records that name no resource (a rate limit, `/revoke`), which a choice of resources leaves out |
 | Audit stream selector | the LogQL stream selector of byward's logs in your Loki, `{job="byward"}` by default |
 
 The data sources are yours: the dashboard names the queries, and nothing in it points at a particular instance.
 
 ## Checked on
 
-On a local run (byward from `main`, Keycloak sign-ins with real MCP traffic), the dashboard was imported with
+On a local run (byward from `main`, with the flat settings and with a resources file of two resources, Keycloak
+sign-ins with real MCP traffic), the dashboard was imported with
 Grafana's import API into these pinned images:
 
 - `grafana/grafana:13.4.0`

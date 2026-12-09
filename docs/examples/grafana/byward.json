@@ -48,6 +48,26 @@
         "current": {}
       },
       {
+        "type": "query",
+        "name": "resource",
+        "label": "Resource",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${prometheus}"
+        },
+        "query": {
+          "query": "label_values(byward_upstream_refusals_total{job=~\"$job\"}, resource)",
+          "refId": "resource"
+        },
+        "definition": "label_values(byward_upstream_refusals_total{job=~\"$job\"}, resource)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {},
+        "description": "With a resources file, the protected resources by name (ADR-0035). All also covers the flat settings and the records that name no resource."
+      },
+      {
         "type": "textbox",
         "name": "audit",
         "label": "Audit stream selector",
@@ -106,7 +126,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (route) (rate(byward_http_request_duration_seconds_count{job=~\"$job\"}[$__rate_interval]))",
+          "expr": "sum by (route) (rate(byward_http_request_duration_seconds_count{job=~\"$job\", resource=~\"$resource\"}[$__rate_interval]))",
           "legendFormat": "{{route}}",
           "datasource": {
             "type": "prometheus",
@@ -153,7 +173,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (status_class) (rate(byward_http_request_duration_seconds_count{job=~\"$job\"}[$__rate_interval]))",
+          "expr": "sum by (status_class) (rate(byward_http_request_duration_seconds_count{job=~\"$job\", resource=~\"$resource\"}[$__rate_interval]))",
           "legendFormat": "{{status_class}}",
           "datasource": {
             "type": "prometheus",
@@ -200,7 +220,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(byward_http_request_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(byward_http_request_duration_seconds_bucket{job=~\"$job\", resource=~\"$resource\"}[$__rate_interval])))",
           "legendFormat": "{{route}}",
           "datasource": {
             "type": "prometheus",
@@ -247,7 +267,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (kind) (byward_upstream_in_flight{job=~\"$job\"})",
+          "expr": "sum by (kind) (byward_upstream_in_flight{job=~\"$job\", resource=~\"$resource\"})",
           "legendFormat": "{{kind}}",
           "datasource": {
             "type": "prometheus",
@@ -294,7 +314,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (kind) (rate(byward_upstream_busy_total{job=~\"$job\"}[$__rate_interval]))",
+          "expr": "sum by (kind) (rate(byward_upstream_busy_total{job=~\"$job\", resource=~\"$resource\"}[$__rate_interval]))",
           "legendFormat": "busy {{kind}}",
           "datasource": {
             "type": "prometheus",
@@ -303,7 +323,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (status) (rate(byward_upstream_refusals_total{job=~\"$job\"}[$__rate_interval]))",
+          "expr": "sum by (status) (rate(byward_upstream_refusals_total{job=~\"$job\", resource=~\"$resource\"}[$__rate_interval]))",
           "legendFormat": "refused {{status}}",
           "datasource": {
             "type": "prometheus",
@@ -350,7 +370,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (outcome) (rate(byward_downstream_tokens_total{job=~\"$job\"}[$__rate_interval]))",
+          "expr": "sum by (outcome) (rate(byward_downstream_tokens_total{job=~\"$job\", resource=~\"$resource\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}",
           "datasource": {
             "type": "prometheus",
@@ -968,7 +988,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (outcome) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"login\" [$__auto]))",
+          "expr": "sum by (outcome) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"login\" [$__auto]))",
           "legendFormat": "{{outcome}}",
           "datasource": {
             "type": "loki",
@@ -1018,7 +1038,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"access_denied\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"access_denied\" [$__auto]))",
           "legendFormat": "{{reason}}",
           "datasource": {
             "type": "loki",
@@ -1068,7 +1088,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"token_rejected\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"token_rejected\" [$__auto]))",
           "legendFormat": "/token {{reason}}",
           "datasource": {
             "type": "loki",
@@ -1078,7 +1098,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"access_token_rejected\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"access_token_rejected\" [$__auto]))",
           "legendFormat": "MCP {{reason}}",
           "datasource": {
             "type": "loki",
@@ -1128,7 +1148,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"downstream_token_refused\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"downstream_token_refused\" [$__auto]))",
           "legendFormat": "{{reason}}",
           "datasource": {
             "type": "loki",
@@ -1178,7 +1198,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"grant_revoked\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"grant_revoked\" [$__auto]))",
           "legendFormat": "{{reason}}",
           "datasource": {
             "type": "loki",
@@ -1228,7 +1248,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"session_rejected\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"session_rejected\" [$__auto]))",
           "legendFormat": "session {{reason}}",
           "datasource": {
             "type": "loki",
@@ -1238,7 +1258,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"process_evicted\" [$__auto]))",
+          "expr": "sum by (reason) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"process_evicted\" [$__auto]))",
           "legendFormat": "evicted {{reason}}",
           "datasource": {
             "type": "loki",
@@ -1276,7 +1296,7 @@
             "uid": "${loki}"
           },
           "queryType": "range",
-          "expr": "$audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | outcome=\"failure\" | line_format \"{{.event}} reason={{.reason}} request_id={{.request_id}}\""
+          "expr": "$audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | outcome=\"failure\" | line_format \"{{.event}} reason={{.reason}} request_id={{.request_id}}\""
         }
       ],
       "gridPos": {
@@ -1315,7 +1335,7 @@
                 "uid": "${loki}"
               },
               "queryType": "instant",
-              "expr": "sum by (idp, user_key) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"login\" | outcome=\"success\" [$__range]))"
+              "expr": "sum by (idp, user_key) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"login\" | outcome=\"success\" [$__range]))"
             }
           ],
           "gridPos": {
@@ -1342,7 +1362,7 @@
                 "uid": "${loki}"
               },
               "queryType": "instant",
-              "expr": "sum by (client_id) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | event=\"login\" | outcome=\"success\" [$__range]))"
+              "expr": "sum by (client_id) (count_over_time($audit |= \"\\\"log.type\\\":\\\"audit\\\"\" | json | resource=~\"$resource\" | event=\"login\" | outcome=\"success\" [$__range]))"
             }
           ],
           "gridPos": {

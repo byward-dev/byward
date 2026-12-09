@@ -29,6 +29,9 @@ var (
 	// targetLabel is a matcher on a label Prometheus adds to every series it scrapes, set from a
 	// dashboard variable: not one of byward's labels, so not checked against the reference.
 	targetLabel = regexp.MustCompile(`(job|instance)\s*=~?\s*"\$\{?[a-z_]+\}?"\s*,?\s*`)
+	// resourceVar is the dashboard's resource variable as a matcher: its values are the operator's
+	// resource names, and it may filter only a metric the reference says carries resource (ADR-0035).
+	resourceVar = regexp.MustCompile(`\bresource\s*=~\s*"\$\{?resource\}?"\s*,?\s*`)
 	// The LogQL scan strips the string literals (logString) first, so nothing inside one is taken
 	// for a field; then a field is any name compared (logCompare), listed (logList, logKeep) or
 	// unwrapped (logUnwrap), and any .name inside a template action of a literal (logAction, logDot).
@@ -96,6 +99,7 @@ func dashboardErrors(t *testing.T, raw []byte) []string {
 	ref := readDoc(t, "reference/observability.md")
 	metrics := reftable.Table{Path: observability, Heading: "## Metrics"}.Keys(t)
 	known := knownLabels(t)
+	labelled := resourceLabelled(ref)
 
 	var code strings.Builder
 	for _, expr := range queries["prometheus"] {
@@ -108,7 +112,12 @@ func dashboardErrors(t *testing.T, raw []byte) []string {
 				errs = append(errs, fmt.Sprintf("the query %q uses %s, which the metrics reference does not list", expr, name))
 			}
 		}
-		stripped := strings.ReplaceAll(targetLabel.ReplaceAllString(expr, ""), "{}", "")
+		for _, s := range selector.FindAllStringSubmatch(expr, -1) {
+			if resourceVar.MatchString(s[2]) && !slices.Contains(labelled, histogramBase(s[1])) {
+				errs = append(errs, fmt.Sprintf("the query %q filters %s by resource, which the metrics reference does not say it carries", expr, s[1]))
+			}
+		}
+		stripped := strings.ReplaceAll(resourceVar.ReplaceAllString(targetLabel.ReplaceAllString(expr, ""), ""), "{}", "")
 		code.WriteString("`" + stripped + "`\n")
 	}
 	labels, lerrs := ruleLabels("byward.json query", code.String())
@@ -197,6 +206,20 @@ func auditQueryErrors(expr string, events, fields []string, golden string) []str
 	return errs
 }
 
+// resourceLabelled is every metric the reference's paragraph on the resource label names: with a
+// resources file, these carry resource.
+func resourceLabelled(ref string) []string {
+	var out []string
+	for _, para := range strings.Split(ref, "\n\n") {
+		if strings.Contains(para, "also carry `resource`") {
+			for _, m := range regexp.MustCompile("`(byward_[a-z0-9_]+)`").FindAllStringSubmatch(para, -1) {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
 // histogramBase is name without a histogram series' _bucket, _sum or _count suffix.
 func histogramBase(name string) string {
 	for _, suffix := range []string{"_bucket", "_sum", "_count"} {
@@ -261,6 +284,9 @@ func TestADashboardQueryOfAnUndocumentedNameIsReported(t *testing.T) {
 		{"a value the proxy never exports on a metric with a known set", `byward_upstream_refusals_total{status="404"}`, okLoki, `never exports status "404"`},
 		{"a query with no byward_ metric", `rate(up[5m])`, okLoki, "has no byward_ metric"},
 		{"a renamed event", okProm, `count_over_time($audit | json | event="access_refused" [5m])`, `event "access_refused"`},
+		{"a renamed event excluded", okProm, `count_over_time($audit | json | event!="access_refused" [5m])`, `event "access_refused"`},
+		{"the resource variable on a metric that carries resource", `byward_upstream_busy_total{job=~"$job", resource=~"$resource"}`, `count_over_time($audit | json | resource=~"$resource" [5m])`, ""},
+		{"the resource variable on a metric without resource", `byward_consent_total{resource=~"$resource"}`, okLoki, "does not say it carries"},
 		{"a field outside the allowlist in a filter", okProm, `count_over_time($audit | json | token="x" [5m])`, `field "token"`},
 		{"a field outside the allowlist grouped by with another", okProm, `sum by (reason, secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
 		{"a field outside the allowlist grouped without", okProm, `sum without (secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
@@ -271,12 +297,13 @@ func TestADashboardQueryOfAnUndocumentedNameIsReported(t *testing.T) {
 		{"a field outside the allowlist kept", okProm, `$audit | json | keep reason, secret`, `field "secret"`},
 		{"a field outside the allowlist in a piped template", okProm, `$audit | json | line_format "{{.access_token | upper}}"`, `field "access_token"`},
 		{"a documented field in a piped template", okProm, `$audit | json | line_format "{{.reason | upper}} {{printf \"%s\" .event}}"`, ""},
+		{"the second field in a template action", okProm, `$audit | json | line_format "{{printf \"%s %s\" .event .access_token}}"`, `field "access_token"`},
+		{"a name= inside a literal is not a field", okProm, `$audit | json | line_format "who={{.reason}}"`, ""},
 		{"a misspelled line filter", okProm, `count_over_time($audit |= "\"log.typ\":\"audit\"" | json [5m])`, "no audit record holds"},
 		{"the audit line filter", okProm, `count_over_time($audit |= "\"log.type\":\"audit\"" | json [5m])`, ""},
 		{"an outcome no record has", okProm, `count_over_time($audit | json | outcome="ok" [5m])`, `outcome "ok"`},
 		{"a label regex that cannot be checked", `byward_consent_total{outcome=~"gr.*"}`, okLoki, "not a plain"},
 		{"a byward label set from a variable", `byward_consent_total{outcom=~"$x"}`, okLoki, "not a plain"},
-		{"a field outside the allowlist in a line format", okProm, `$audit | json | line_format "{{.access_token}}"`, `field "access_token"`},
 		{"an audit query that does not parse the record", okProm, `count_over_time($audit |= "login" [5m])`, "does not parse the record"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
