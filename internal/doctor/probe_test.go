@@ -160,11 +160,16 @@ func probe(t *testing.T, p proxy) map[string]Result {
 // probeSigning probes a proxy whose identity assertions are signed by key ("": no assertion).
 func probeSigning(t *testing.T, p proxy, key string) map[string]Result {
 	t.Helper()
-	var origin string
+	return probeTarget(t, serve(t, p), http.DefaultClient, key)
+}
+
+// serve serves p and returns its origin.
+func serve(t *testing.T, p proxy) (origin string) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.handler(origin).ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
 	origin = srv.URL
-	return probeTarget(t, origin, http.DefaultClient, key)
+	return origin
 }
 
 // probeAt probes origin with client as given: SelfProbe itself must keep redirects unfollowed.
@@ -176,12 +181,23 @@ func probeAt(t *testing.T, origin string, client *http.Client) map[string]Result
 func probeTarget(t *testing.T, origin string, client *http.Client, key string) map[string]Result {
 	t.Helper()
 	res, _ := url.Parse(origin + "/mcp")
+	return probeResults(t, client, Target{Resource: res, Issuer: origin, HostsSetting: "HOSTS_SETTING", AssertionKeyID: key})
+}
+
+// probeResults are SelfProbe's results for target by name, and name/resource for a result about
+// one resource of a resources file; each must be of class proxy.
+func probeResults(t *testing.T, client *http.Client, target Target) map[string]Result {
+	t.Helper()
 	out := map[string]Result{}
-	for _, r := range SelfProbe(context.Background(), client, Target{Resource: res, Issuer: origin, HostsSetting: "HOSTS_SETTING", AssertionKeyID: key}) {
+	for _, r := range SelfProbe(context.Background(), client, target) {
 		if r.Class != ClassProxy {
 			t.Errorf("%s: class %q, want proxy", r.Name, r.Class)
 		}
-		out[r.Name] = r
+		key := r.Name
+		if r.Resource != "" {
+			key += "/" + r.Resource
+		}
+		out[key] = r
 	}
 	return out
 }
@@ -393,23 +409,15 @@ func TestSelfProbeOfAResourcesFileNamesEachResourceAndWantsNoRootMetadata(t *tes
 		{"the root serves a document", true, Fail},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			var origin string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				proxy{noRoot: !c.root}.handler(origin).ServeHTTP(w, r)
-			}))
-			t.Cleanup(srv.Close)
-			origin = srv.URL
+			origin := serve(t, proxy{noRoot: !c.root})
 			res, _ := url.Parse(origin + "/mcp")
-			got := map[string]Result{}
-			for _, r := range SelfProbe(context.Background(), http.DefaultClient, Target{Resources: []NamedResource{{Name: "m", URL: res}}, Issuer: origin, HostsSetting: "HOSTS_SETTING"}) {
-				got[r.Name+"/"+r.Resource] = r
-			}
-			for _, name := range []string{prmInserted + "/m", challenge + "/m", asRFC8414 + "/", asOpenID + "/", hostHeader + "/"} {
+			got := probeResults(t, http.DefaultClient, Target{Resources: []NamedResource{{Name: "m", URL: res}}, Issuer: origin, HostsSetting: "HOSTS_SETTING"})
+			for _, name := range []string{prmInserted + "/m", challenge + "/m", asRFC8414, asOpenID, hostHeader} {
 				if got[name].Status != Pass {
 					t.Errorf("%s: %+v, want pass", name, got[name])
 				}
 			}
-			root := got[prmRoot+"/"]
+			root := got[prmRoot]
 			if root.Status != c.status || c.root && !strings.Contains(root.Fix, "something in front of it") {
 				t.Errorf("root metadata: %+v, want %s", root, c.status)
 			}

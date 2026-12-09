@@ -56,7 +56,8 @@ func validResources(rs []Resource) bool {
 }
 
 // forResource is r carrying res's name, so every audit record made with it names the resource
-// (ADR-0035 §9): grant events from the point the broker knows the resource.
+// (ADR-0035 §9): grant events from the point the broker knows the resource. internal/server's named
+// does the same for the MCP endpoint.
 func forResource(r *http.Request, res *Resource) *http.Request {
 	return r.WithContext(logging.WithResource(r.Context(), res.Name))
 }

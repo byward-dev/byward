@@ -21,7 +21,7 @@ func TestARequestAndItsGrantAreAuditedAndCountedForTheirResource(t *testing.T) {
 	}
 	log := e.logs.String()
 	for _, c := range []struct{ event, resource string }{
-		{audit.Login, "a"}, {audit.TokenIssued, "a"}, {audit.MCPRequestHandled, "a"}, {audit.AccessTokenRejected, "b"},
+		{audit.ConsentShown, "a"}, {audit.ConsentGranted, "a"}, {audit.Login, "a"}, {audit.TokenIssued, "a"}, {audit.MCPRequestHandled, "a"}, {audit.AccessTokenRejected, "b"},
 	} {
 		records := auditRecords(t, log, c.event)
 		if len(records) == 0 {

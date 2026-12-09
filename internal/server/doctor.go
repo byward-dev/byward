@@ -179,7 +179,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	}
 	// Configuration errors first: they stop doctor before any check (exit code 2).
 	var r doctor.Report
-	for i := range cfg.Resources {
+	for i := range cfg.Resources { // as CheckOfflineReport checks each resource's upstream
 		if err := checkUpstream(cfg, &cfg.Resources[i]); err != nil {
 			return r, err
 		}

@@ -26,7 +26,7 @@ or the IdP's `error_description`.
 |---|---|
 | `request_id` | The request ID: on error pages, in `/token` error descriptions, in `X-Request-Id`, and sent to Entra as `client-request-id` (Entra's `correlation_id`) |
 | `remote_ip` | The client address: the TCP peer, or, when the peer is in `BYWARD_TRUSTED_PROXIES`, the rightmost `X-Forwarded-For` entry that is not a trusted proxy. The request log and the rate limits use the same address |
-| `resource` | With a [resources file](../adr/0035-several-protected-resources.md), the protected resource's `name`: on the MCP endpoint's records, on the broker's records from the point it knows the resource (sign-in, consent, `token_issued`, a refresh), and on `downstream_token_refused`. Absent on a record before then (a rate limit, an unknown client, an unknown `resource`), on `/revoke`, and with the flat settings |
+| `resource` | With a [resources file](../adr/0035-several-protected-resources.md), the protected resource's `name`: on the MCP endpoint's records, on the broker's records from the point it knows the resource (sign-in, consent, `token_issued`, a refresh), and on `downstream_token_refused`. Absent on a record before then (a rate limit, an unknown client, an unknown `resource`, a reused refresh token, which is refused before its grant is read), on `/revoke`, and with the flat settings |
 | `client_id` | The MCP client |
 | `client_trust` | The client's trust level on the consent page: `verified`, `domain` or `not-verified` (ADR-0008 §8) |
 | `user_key` | The IdP user key: `tid:oid` for Entra; for an `oidc` IdP, the value of its subject claim (`BYWARD_OIDC_SUBJECT_CLAIM`, `sub` by default). Personal data (GDPR Recital 26) |
