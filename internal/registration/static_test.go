@@ -155,8 +155,9 @@ func TestLoadStaticRejects(t *testing.T) {
 
 // A key given twice in any object of the file is refused, at any depth, by both readers of the file
 // (startup and check through LoadStatic, the isolation plan through StaticSecretFiles): encoding/json
-// would keep its last value in silence (#882). The refusal names the entry and the field, never a
-// key inside a field's value, nor any value. The same key in two objects is no duplicate.
+// would keep its last value in silence (#882). Where encoding/json matches field names regardless of
+// case, keys that fold alike are one key; of several, the one in the shallowest object is named. The refusal names the entry and the field, never a key inside a field's value, nor any
+// value. The same key in two objects is no duplicate, and nor are a JWK's members in two cases.
 func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 	const secretish = "dGhpcy1pcy1hLXNlY3JldC12YWx1ZQ"
 	c := `"client_id":"c","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"]`
@@ -167,7 +168,7 @@ func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 			"static clients: clients: given twice; give each key once"},
 		{"at the top level, before one inside the first copy", `{"clients":[{` + c + `,"client_name":"x","client_name":"y"}],"clients":[{` + d + `}]}`,
 			"static clients: clients: given twice; give each key once"},
-		{"at the top level, before one past the end of the last copy", `{"clients":[{` + c + `},{` + d + `,"client_name":"x","client_name":"y"}],"clients":[{` + c + `}]}`,
+		{"at the top level, before one in an entry only the first copy has", `{"clients":[{` + c + `},{` + d + `,"client_name":"x","client_name":"y"}],"clients":[{` + c + `}]}`,
 			"static clients: clients: given twice; give each key once"},
 		{"in an entry", `{"clients":[{` + c + `,"redirect_uris":["https://evil.example/cb"]}]}`,
 			"static clients: c: redirect_uris: given twice; give each key once"},
@@ -177,6 +178,12 @@ func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 			"static clients: d: client_name: given twice; give each key once"},
 		{"client_id itself, named by the entry's index", `{"clients":[{` + c + `},{` + d + `,"client_id":"e"}]}`,
 			"static clients: clients[1]: client_id: given twice; give each key once"},
+		{"in two entries, the first named", `{"clients":[{` + c + `,"client_name":"x","client_name":"y"},{` + d + `,"client_name":"x","client_name":"y"}]}`,
+			"static clients: c: client_name: given twice; give each key once"},
+		{"in an entry, before one in its jwks", `{"clients":[{` + jwt + `{"keys":[],"keys":[]},"client_id":"e"}]}`,
+			"static clients: clients[0]: client_id: given twice; give each key once"},
+		{"jwks itself, before one inside the first copy", `{"clients":[{` + jwt + `{"keys":[],"keys":[]},"jwks":{"keys":[]}}]}`,
+			"static clients: c: jwks: given twice; give each key once"},
 		{"in a nested object", `{"clients":[{` + jwt + `{"keys":[],"keys":[]}}]}`,
 			"static clients: c: jwks: holds a key given twice; give each key once"},
 		{"in an object in a nested array", `{"clients":[{` + jwt + `{"keys":[{"kty":"RSA"},{"kty":"RSA","kty":"EC"}]}}]}`,
@@ -194,6 +201,12 @@ func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 			"static clients: c: redirect_uris: given twice; give each key once"},
 		{"client_id in another case, named by the entry's index", `{"clients":[{` + c + `,"CLIENT_ID":"e"}]}`,
 			"static clients: clients[0]: client_id: given twice; give each key once"},
+		{"client_id in another case, written first", `{"clients":[{"CLIENT_ID":"c","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"],"client_id":"e"}]}`,
+			"static clients: clients[0]: CLIENT_ID: given twice; give each key once"},
+		{"in an entry, under clients in another case", `{"Clients":[{` + c + `,"Redirect_URIs":["https://evil.example/cb"]}]}`,
+			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"in jwks in another case, in another case", `{"clients":[{"client_id":"c","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"JWKS":{"keys":[],"Keys":[]}}]}`,
+			"static clients: c: JWKS: holds a key given twice; give each key once"},
 		{"in jwks, in another case", `{"clients":[{` + jwt + `{"keys":[],"Keys":[]}}]}`,
 			"static clients: c: jwks: holds a key given twice; give each key once"},
 		{"the same keys in two entries and two JWKs: no duplicate", `{"clients":[{` + c + `},{` + d + `,"jwks":{"keys":[{"kty":"RSA"},{"kty":"EC"}]}}]}`, ""},

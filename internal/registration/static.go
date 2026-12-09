@@ -37,6 +37,9 @@ type staticFile struct {
 	Clients []staticEntry `json:"clients"`
 }
 
+// staticEntry is one client of staticFile. A new field holding an object decoded by encoding/json
+// needs its case in duplicateKey's decodedByEncodingJSON, or keys there that differ only in case
+// would pass as two.
 type staticEntry struct {
 	ClientID     string          `json:"client_id"`
 	ClientName   string          `json:"client_name"`
@@ -240,17 +243,17 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 	return f, true, nil
 }
 
-// duplicateKey finds the first key given twice in one object of the JSON document data, at any depth,
-// which a JSON reader reads as its last value, in silence. In the objects encoding/json decodes (the
-// top level, an entry, and an entry's jwks), it matches field names regardless of case, so keys there
-// count as the same when they fold alike; inside a JWK, go-jose's own reader matches exactly. at is
-// the path to that object: its keys, and array indexes in decimal; key is its first spelling. A key
-// given twice at the top level is reported before any deeper one, so a deeper one's path is into the
-// value the decoder kept. data must be valid JSON. It is the static clients file's copy of the rule config's jsonObject
-// (resources.go) applies to the resources file's objects; config imports this package, so the two
-// cannot share it. Its frame walk is stdio's locate's (rewrite.go), which checks only the objects on
-// the way to its targeted paths; registration, a core package, cannot import an upstream adapter
-// (AGENTS.md rule 3).
+// duplicateKey finds a key given twice in one object of the JSON document data, at any depth, which a
+// JSON reader reads as its last value, in silence. In the objects encoding/json decodes (the top
+// level, an entry, and an entry's jwks, whose keys idp.ParseJWKS reads), it matches field names
+// regardless of case, so keys there count as the same when they fold alike; inside a JWK, go-jose's
+// own reader matches exactly. Of several, it reports the first in the shallowest object, so every
+// key on the path to it is given once and the path leads into values the decoder kept. at is that
+// path: its keys, and array indexes in decimal; key is the first spelling. data must be valid JSON.
+// It is the static clients file's copy of the rule config's jsonObject (resources.go) applies to the
+// resources file's objects; config imports this package, so the two cannot share it. Its frame walk
+// is stdio's locate's (rewrite.go), which checks only the objects on the way to its targeted paths;
+// registration, a core package, cannot import an upstream adapter (AGENTS.md rule 3).
 func duplicateKey(data []byte) (at []string, key string, found bool) {
 	type frame struct {
 		object, expectKey, fold bool
@@ -301,7 +304,8 @@ func duplicateKey(data []byte) (at []string, key string, found bool) {
 					if len(stack) == 1 {
 						return nil, first, true
 					}
-					if !found {
+					if !found || len(stack)-1 < len(at) {
+						at = at[:0]
 						for _, f := range stack[:len(stack)-1] {
 							if f.object {
 								at = append(at, f.key)
