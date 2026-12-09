@@ -113,9 +113,9 @@ there is no per-resource form yet.
 - **The root metadata answers 404.** `/.well-known/oauth-protected-resource` belongs to no one
   resource, so a client uses the path-inserted document its 401 names, such as
   `/.well-known/oauth-protected-resource/mcp/finance` ([endpoints](../reference/endpoints.md)).
-- **claude.ai and paths other than `/mcp`:** an open report, anthropics/claude-ai-mcp#878, says
-  claude.ai fails for an MCP server whose path is not `/mcp`. byward has not tested it yet. Until it
-  has, serve the server your claude.ai users need at `/mcp`.
+- **claude.ai at a path other than `/mcp` works:** it fetched the path-inserted metadata, sent that
+  URL as `resource`, and signed in and called tools there (run, 2026-12-09, claude.ai web). Two
+  resources from one file have not yet been run with claude.ai.
 
 ## 5. stdio servers
 
