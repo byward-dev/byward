@@ -56,7 +56,7 @@ func TestDoctorOfAResourcesFileChecksEachResourceAndTheRootAnswers404(t *testing
 		got[key{c.Name, c.Resource}] = c
 	}
 	for _, res := range []struct{ name, url string }{{"a", resourceA}, {"b", resourceB}} {
-		for _, check := range []string{"protected resource metadata (path-inserted)", "unauthenticated MCP request"} {
+		for _, check := range []string{"upstream", "protected resource metadata (path-inserted)", "unauthenticated MCP request"} {
 			if r, ok := got[key{check, res.name}]; !ok || r.Status != doctor.Pass {
 				t.Errorf("%s of resource %s: %+v (found %v), want a pass", check, res.name, r, ok)
 			}
