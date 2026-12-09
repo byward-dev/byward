@@ -61,6 +61,12 @@ type Setting struct {
 	// flag or variable; without one it is read as today. Only a setting of an endpoint, upstream,
 	// identity, downstream-token or consent group may be one (checkPerResource, at init).
 	PerResource bool
+	// NarrowedPerResource marks a setting of the proxy's own that a protected resource may also give,
+	// as its own key, to narrow the proxy's value for that resource only (ADR-0035 §6): the access
+	// gate's rule lists, which a user must pass both globally and for the resource. Unlike a
+	// PerResource setting it stays a flag or variable beside a resources file. Only a gate list may
+	// be one (checkPerResource, at init).
+	NarrowedPerResource bool
 	// shape decides how the value is shown (ADR-0031 §3); secretShape also means the value is read
 	// only from a file. Every registry entry has one (checkShapes, at init).
 	shape *shape

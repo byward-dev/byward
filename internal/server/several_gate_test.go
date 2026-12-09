@@ -1,0 +1,184 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/byward-dev/byward/internal/gate"
+	"github.com/byward-dev/byward/internal/idp"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+)
+
+// signInStatus signs in for the resource res as the fake IdP's current user and returns the
+// callback's status and, on a redirect, the code: 403 when the access gate refuses the user.
+func (e *severalEnv) signInStatus(res string) (int, string) {
+	e.t.Helper()
+	back := e.b.callback(e.fake, url.Values{"resource": {res}})
+	loc, _ := url.Parse(back.Header.Get("Location"))
+	if back.StatusCode != http.StatusFound {
+		return back.StatusCode, ""
+	}
+	return back.StatusCode, loc.Query().Get("code")
+}
+
+// resourcesAB writes a resources file of two HTTP resources, a at /a with no gate rules and b at
+// /b giving key as val, and returns its path.
+func resourcesAB(t *testing.T, key string, val any) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"resources": []map[string]any{
+		{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"},
+		{"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp", key: val},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
+}
+
+// withRoles makes the fake IdP's user, the same user, hold exactly roles from the next sign-in or
+// refresh on. The broker's tests do the same (internal/broker/assert_test.go); a third
+// caller makes it a fakeidp option.
+func withRoles(fake *fakeidp.IdP, roles ...string) {
+	u := fake.User()
+	u.Roles = roles
+	fake.Set(fakeidp.WithUser(u))
+}
+
+// A resource's gate rules narrow the proxy's gate for that resource only (ADR-0035 §6, invariant
+// 25): with the proxy's role MCP.User and B's own role MCP.Admin, a user with MCP.User alone gets A
+// but not B, at sign-in and again at refresh once the role is taken away; one with MCP.Admin alone
+// gets neither, since B's rules never widen the proxy's; one with both gets both.
+func TestAResourcesGateRulesNarrowTheProxysGateForThatResourceOnly(t *testing.T) {
+	e := severalServerWith(t, severalOptions{env: []string{"BYWARD_GATE_ROLES=MCP.User"},
+		keys: map[string]map[string]any{"b": {"gate-roles": []string{"MCP.Admin"}}}})
+
+	withRoles(e.fake, "MCP.User")
+	status, code := e.signInStatus(resourceA)
+	if status != http.StatusFound || code == "" {
+		t.Fatalf("A for a user who passes the proxy's gate: %d, want a code", status)
+	}
+	accessA, refreshA := e.redeem(code, "")
+	if got := e.call(resourceA, accessA).Code; got != http.StatusOK {
+		t.Fatalf("A's token at A: %d", got)
+	}
+	if status, _ := e.signInStatus(resourceB); status != http.StatusForbidden {
+		t.Errorf("B for a user who passes the proxy's gate but not B's rules: %d, want 403", status)
+	}
+
+	withRoles(e.fake, "MCP.Admin")
+	for _, res := range []string{resourceA, resourceB} {
+		if status, _ := e.signInStatus(res); status != http.StatusForbidden {
+			t.Errorf("%s for a user with B's role but not the proxy's: %d, want 403: a resource's rules never widen the gate", res, status)
+		}
+	}
+
+	withRoles(e.fake, "MCP.User", "MCP.Admin")
+	status, code = e.signInStatus(resourceB)
+	if status != http.StatusFound || code == "" {
+		t.Fatalf("B for a user with both roles: %d, want a code", status)
+	}
+	accessB, refreshB := e.redeem(code, "")
+	if got := e.call(resourceB, accessB).Code; got != http.StatusOK {
+		t.Fatalf("B's token at B: %d", got)
+	}
+
+	// The role B needs is taken away: B's grant ends at its next refresh, A's goes on.
+	withRoles(e.fake, "MCP.User")
+	if status, body := postRefresh(t, e.srv, refreshB); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Errorf("refreshing B's grant without B's role: %d %v, want invalid_grant", status, body["error"])
+	}
+	status, body := postRefresh(t, e.srv, refreshA)
+	if access, _ := body["access_token"].(string); status != http.StatusOK || e.call(resourceA, access).Code != http.StatusOK {
+		t.Errorf("refreshing A's grant with the proxy's role: %d %v, want a token that opens A", status, body["error"])
+	}
+}
+
+// A resource that gives no gate rules adds none: the proxy's gate alone decides there, so a user it
+// refuses is refused at that resource too, and one it admits is admitted (ADR-0035 §6).
+func TestAResourceWithoutGateRulesKeepsTheProxysGate(t *testing.T) {
+	e := severalServerWith(t, severalOptions{env: []string{"BYWARD_GATE_ROLES=MCP.User"},
+		keys: map[string]map[string]any{"b": {"gate-roles": []string{"MCP.Admin"}}}})
+	withRoles(e.fake)
+	if status, _ := e.signInStatus(resourceA); status != http.StatusForbidden {
+		t.Errorf("A, which gives no rules, for a user the proxy's gate refuses: %d, want 403", status)
+	}
+	withRoles(e.fake, "MCP.User")
+	if status, code := e.signInStatus(resourceA); status != http.StatusFound || code == "" {
+		t.Errorf("A for a user the proxy's gate admits: %d, want a code", status)
+	}
+}
+
+// A resource's rule list the IdP cannot use stops the start, named by the resource and its key as
+// the resources file's other refusals are, never by the proxy's own setting.
+func TestAResourcesGateRuleTheIdPCannotUseIsRefusedByItsKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key  string
+		val  []string
+		want string
+	}{
+		"an email domain with Entra": {"gate-email-domains", []string{"example.com"},
+			"BYWARD_RESOURCES_FILE: resource b: gate-email-domains: not with Entra"},
+		"a hosted domain with Entra": {"gate-hosted-domains", []string{"example.com"},
+			"BYWARD_RESOURCES_FILE: resource b: gate-hosted-domains: only with Google"},
+		"a tenant list without the configured tenant": {"gate-tenants", []string{"00000000-0000-0000-0000-0000000000ff"},
+			"BYWARD_RESOURCES_FILE: resource b: gate-tenants: the configured tenant"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := loadResourcesFile(t, authEnv(t), resourcesAB(t, tc.key, tc.val))
+			_, err := New(context.Background(), cfg, discard)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "BYWARD_GATE_") {
+				t.Fatalf("got %v, want %q naming the resource's key only", err, tc.want)
+			}
+		})
+	}
+}
+
+// Each of a resource's rule lists reaches its gate and narrows it (ADR-0035 §6, invariant 25): a user
+// who fails only that rule is refused at the resource that gives it, by that rule, and admitted at the
+// resource that gives none, with the gates the proxy wires for the IdP the rule is for and its open
+// proxy gate.
+func TestEachOfAResourcesRuleListsNarrowsItsGate(t *testing.T) {
+	const other = "00000000-0000-0000-0000-0000000000ff"
+	entra := func(t *testing.T) []string { return authEnv(t) }
+	google := func(t *testing.T) []string { return oidcEnv(t, "google", "https://accounts.google.com", "c", "s3cret") }
+	generic := func(t *testing.T) []string { return oidcEnv(t, "oidc", "https://idp.example.com", "c", "s3cret") }
+	for key, tc := range map[string]struct {
+		env  func(*testing.T) []string
+		list []string
+		user idp.Identity // fails only key's rule
+		rule string
+	}{
+		"gate-tenants": {entra, []string{fixtureTenant},
+			idp.Identity{Subject: "u", Claims: map[string]any{"tid": other}}, gate.RuleTenant},
+		"gate-roles": {entra, []string{"MCP.Admin"},
+			idp.Identity{Subject: "u", Claims: map[string]any{"tid": fixtureTenant}, Roles: []string{"MCP.User"}}, gate.RuleRole},
+		"gate-groups": {entra, []string{"00000000-0000-0000-0000-0000000000aa"},
+			idp.Identity{Subject: "u", Claims: map[string]any{"tid": fixtureTenant}, Groups: []string{other}}, gate.RuleGroup},
+		"gate-email-domains": {generic, []string{"example.com"},
+			idp.Identity{Subject: "u", Email: "u@example.org", EmailVerified: true}, gate.RuleEmailDomain},
+		"gate-hosted-domains": {google, []string{"example.com"},
+			idp.Identity{Subject: "u", Claims: map[string]any{"hd": "example.org"}}, gate.RuleHostedDomain},
+	} {
+		t.Run(key, func(t *testing.T) {
+			cfg := loadResourcesFile(t, tc.env(t), resourcesAB(t, key, tc.list))
+			parts, err := loadAuthParts(cfg, http.DefaultClient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gates := parts.gates
+			var d *gate.Denied
+			if err := gates[severalPublic+"/b"].Allow(context.Background(), tc.user); !errors.As(err, &d) || d.Rule != tc.rule {
+				t.Errorf("at b, which gives %s: %v, want denied by the %s rule", key, err, tc.rule)
+			}
+			if err := gates[severalPublic+"/a"].Allow(context.Background(), tc.user); err != nil {
+				t.Errorf("at a, which gives no rules: %v, want admitted by the open proxy gate", err)
+			}
+		})
+	}
+}

@@ -209,7 +209,7 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now t
 	if fresh.RefreshToken == "" {
 		fresh.RefreshToken = old.RefreshToken // the IdP kept its refresh token (idp.Refresher)
 	}
-	if err := b.cfg.Gate.Allow(ctx, *id); err != nil {
+	if err := b.gate(res).Allow(ctx, *id); err != nil {
 		var d Denial
 		if !errors.As(err, &d) {
 			// A failure to decide is not a denial (the Gate contract): keep the grant and our refresh

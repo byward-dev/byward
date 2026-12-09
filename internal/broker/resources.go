@@ -26,6 +26,9 @@ type Resource struct {
 	// IdPTokenMargin, so the token On-Behalf-Of presents is valid while the access token is
 	// (ADR-0017 amendment 2026-11-07). The server sets it when On-Behalf-Of is on.
 	CapAccessToIdPToken bool
+	// Gate is the access gate a user must pass for this resource, at sign-in and at every refresh:
+	// the proxy's gate, narrowed by the resource's own rules (ADR-0035 §6). Nil takes Config.Gate.
+	Gate Gate
 	// Default is the resource a request that names none is for: the one the flat settings
 	// describe. With a resources file no resource is the default, and a request that names none
 	// is for the one its scope names (ADR-0035 §4).
@@ -157,4 +160,12 @@ func SupportedScopes(rs ...Resource) []string {
 		}
 	}
 	return append(out, offlineAccess)
+}
+
+// gate is the access gate for res: its own, or the broker's (Resource.Gate).
+func (b *Broker) gate(res *Resource) Gate {
+	if res.Gate != nil {
+		return res.Gate
+	}
+	return b.cfg.Gate
 }

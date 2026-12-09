@@ -30,7 +30,7 @@ the cause, never by its path.
 | Flag | Environment | Default | Description |
 |---|---|---|---|
 | `--public-url` | `BYWARD_PUBLIC_URL` | — | public URL of the MCP endpoint as users enter it, e.g. https://mcp.example.com/mcp, with its host as browsers write it, since they rewrite any other spelling: a host name in lower case (mcp.example.com, not MCP.Example.com); an internationalized host in its ASCII (xn--) form; an IP address as browsers write it (127.0.0.1, not 127.1; [2001:db8::1], not [2001:DB8:0::1]); no other host ending in a number (mcp.10), which browsers refuse; a host name of letters, digits, - . and _ only; and no default port (https://mcp.example.com, not https://mcp.example.com:443), which browsers drop |
-| `--resources-file` | `BYWARD_RESOURCES_FILE` | — | several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable; gate rules per resource are not served yet, and doctor does not check several resources yet (ADR-0035, docs/reference/settings.md#resources-file) *(path)* |
+| `--resources-file` | `BYWARD_RESOURCES_FILE` | — | several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable; doctor does not check several resources yet (ADR-0035, docs/reference/settings.md#resources-file) *(path)* |
 | `--listen` | `BYWARD_LISTEN` | 127.0.0.1:8080 | address to listen on, as host:port, a host name of letters, digits, - . and _ only; public addresses only when configured |
 | `--tls-cert-file` | `BYWARD_TLS_CERT_FILE` | — | serve TLS on the listener: an absolute path to the PEM certificate, followed by any intermediates; with tls-key-file; needs an https public-url; a replaced file is served from the next connection on, with no restart (docs/how-to/tls.md) *(path)* |
 | `--tls-key-file` | `BYWARD_TLS_KEY_FILE` | — | serve TLS on the listener: an absolute path to the certificate's unencrypted PEM private key, with no permission for its group or others, or on a read-only mount; with tls-cert-file (docs/how-to/tls.md) *(path)* |
@@ -192,7 +192,7 @@ the cause, never by its path.
 
 ## Resources file
 
-Served for HTTP and stdio resources, On-Behalf-Of and the token exchange included. Gate rules per resource are not served yet: the proxy refuses to start with them, while `check --offline` and `--print-config` read them (ADR-0035).
+Served for HTTP and stdio resources, On-Behalf-Of, the token exchange and gate rules per resource included; `doctor` does not check several resources yet (ADR-0035).
 
 `--resources-file` names a JSON file of several protected resources, each its own MCP endpoint and upstream. Beside it,
 `--public-url` is the origin only, and every setting in the table below comes from the file, never a flag or variable.
@@ -235,6 +235,11 @@ Its JSON Schema, generated from the registry, is [resources-file.schema.json](re
 | `obo-header-value` | [`--obo-header-value`](#downstream-tokens-on-behalf-of) | bearer |
 | `assertion-claims` | [`--assertion-claims`](#identity-to-the-upstream) | roles |
 | `assertion-unverified-email` | [`--assertion-unverified-email`](#identity-to-the-upstream) | false |
+| `gate-tenants` | [`--gate-tenants`](#access-gate) | — |
+| `gate-roles` | [`--gate-roles`](#access-gate) | — |
+| `gate-groups` | [`--gate-groups`](#access-gate) | — |
+| `gate-email-domains` | [`--gate-email-domains`](#access-gate) | — |
+| `gate-hosted-domains` | [`--gate-hosted-domains`](#access-gate) | — |
 | `scope-description` | [`--scope-description`](#consent-page) | — |
 
 ## Actions, commands and exit codes

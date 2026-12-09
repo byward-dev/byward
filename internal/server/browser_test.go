@@ -105,17 +105,24 @@ func (b *testBrowser) allow(page *http.Response, body string) *http.Response {
 	return res
 }
 
-// signIn sends the authorization request authorizeQuery(extra), answers the consent page with
-// Allow and signs in at the fake IdP, and returns the callback's answer: a 302 to the client with
-// the code. It fails the test on any other answer along the way.
-func (b *testBrowser) signIn(fake *fakeidp.IdP, extra url.Values) *http.Response {
+// callback sends the authorization request authorizeQuery(extra), answers the consent page with
+// Allow and signs in at the fake IdP, and returns the callback's answer, whatever it is. It fails
+// the test when the consent page does not come.
+func (b *testBrowser) callback(fake *fakeidp.IdP, extra url.Values) *http.Response {
 	b.t.Helper()
 	page := b.send(http.MethodGet, "/authorize?"+authorizeQuery(extra).Encode(), nil, nil)
 	body := readAll(b.t, page)
 	if page.StatusCode != http.StatusOK {
 		b.t.Fatalf("authorize %v: %d, want the consent page: %.300s", extra, page.StatusCode, body)
 	}
-	back := b.viaIdP(fake, b.allow(page, body))
+	return b.viaIdP(fake, b.allow(page, body))
+}
+
+// signIn is callback that also fails the test unless the callback answers a 302 to the client
+// with the code.
+func (b *testBrowser) signIn(fake *fakeidp.IdP, extra url.Values) *http.Response {
+	b.t.Helper()
+	back := b.callback(fake, extra)
 	if loc, err := url.Parse(back.Header.Get("Location")); back.StatusCode != http.StatusFound || err != nil || loc.Query().Get("code") == "" {
 		b.t.Fatalf("callback: %d to %q, want the code", back.StatusCode, back.Header.Get("Location"))
 	}

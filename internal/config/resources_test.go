@@ -100,7 +100,7 @@ func TestAResourcesFileMakesOneResourcePerEntryEachWithItsOwnSettings(t *testing
 		}
 	}
 	for _, v := range g.settings {
-		if !v.Setting.PerResource {
+		if !v.Setting.resourceKey() {
 			t.Errorf("graph's settings hold %s, the proxy's own", v.Setting.Name)
 		}
 	}
@@ -179,8 +179,12 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"got an unknown key (19 characters, not shown) (secrets come from a file: did you mean upstream-credential-file?)"},
 		{"a proxy's own setting", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "listen": "127.0.0.1:1"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (6 characters, not shown)"},
-		{"a gate rule, not served per resource yet", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-roles": ["x"]}`), nil,
-			"BYWARD_RESOURCES_FILE: resource a: gate-roles: gate rules per resource are not served yet (ADR-0035, #862): use the proxy's own BYWARD_GATE_ROLES"},
+		{"the gate's opt-in for an empty gate, the proxy's own", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-allow-empty": true}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: gate-allow-empty is the proxy's own setting, not a resource's: a resource narrows the gate only with its rule lists (ADR-0035 §6), and one that gives none adds no rules; set BYWARD_GATE_ALLOW_EMPTY instead"},
+		{"a gate rule entry refused, named by its key", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-tenants": ["not-a-guid"]}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: gate-tenants: want tenant IDs"},
+		{"a gate rule given as a string", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-roles": "MCP.User"}`), nil,
+			"resource a: gate-roles: want an array of strings"},
 		{"an empty string", file(`{"name": "a", "path": "/a", "upstream-url": ""}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: upstream-url: want a string; got a value (2 characters, not shown): it is an empty string"},
 		{"null", file(`{"name": "a", "path": "/a", "upstream-url": null}`), nil, "resource a: upstream-url: want a string; got a value (4 characters, not shown): it is null"},
@@ -213,6 +217,8 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"resource a: upstream-credential-file: want the path of a file holding the secret, relative to the resources file's directory or absolute; got a value (1 character, not shown): it is a number"},
 		{"a secret in a key that is not one", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "resource-name": "ghp_` + strings.Repeat("Q7", 18) + `"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: resource-name: want a value that is not a secret (give a secret only in a secret setting's file); got a value (40 characters, not shown): it looks like a GitHub token"},
+		{"a secret in a resource's gate rule list", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-roles": ["ghp_` + strings.Repeat("Q7", 18) + `"]}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: gate-roles: want a value that is not a secret (give a secret only in a secret setting's file); got a value (40 characters, not shown): it looks like a GitHub token"},
 		{"a header clash in one resource", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-credential-file": "/run/secrets/entra", "upstream-credential-header": "x_api_key", "assertion-header": "X-Api-Key"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: upstream-credential-header and BYWARD_RESOURCES_FILE: resource a: assertion-header name the same header"},
 		{"a stdio cap with no stdio resource", file(ok), []string{"BYWARD_STDIO_MAX_PROCESSES=4"},
@@ -327,6 +333,11 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 		"obo-audience":                     {with(exchange, "obo-audience", "api"), http, true},
 		"obo-header":                       {with(http, "obo-header", "X-Down"), http, false},
 		"obo-header-value":                 {with(http, "obo-header-value", "bare"), http, false},
+		"gate-tenants":                     {with(http, "gate-tenants", []string{"00000000-0000-0000-0000-000000000001"}), http, false},
+		"gate-roles":                       {with(http, "gate-roles", []string{"MCP.User"}), http, false},
+		"gate-groups":                      {with(http, "gate-groups", []string{"00000000-0000-0000-0000-0000000000aa"}), http, false},
+		"gate-email-domains":               {with(http, "gate-email-domains", []string{"example.com"}), http, false},
+		"gate-hosted-domains":              {with(http, "gate-hosted-domains", []string{"example.com"}), http, false},
 	}
 	resource := func(t *testing.T, entry obj, withOIDC bool) Resource {
 		t.Helper()
@@ -374,7 +385,7 @@ func mapPairs(m map[string]any) []any {
 }
 
 // A per-resource setting of the proxy's own group, or one keyed as a resource's own name or path,
-// stops the program at init.
+// stops the program at init, and so does a narrowed one that is not a gate rule list.
 func TestAPerResourceSettingOutsideAResourcesGroupsPanics(t *testing.T) {
 	cases := []struct {
 		s    Setting
@@ -384,6 +395,10 @@ func TestAPerResourceSettingOutsideAResourcesGroupsPanics(t *testing.T) {
 		{Setting{Name: "path", Group: GroupEndpoint, PerResource: true, shape: pathShape}, "config: setting path has the resource key path, which is a resource's own"},
 		{Setting{Name: "probe", Group: GroupIdP}, ""},
 		{Setting{Name: "probe", Group: GroupIdentity, PerResource: true, shape: asGivenShape}, ""},
+		{Setting{Name: "probe", Group: GroupGate, NarrowedPerResource: true, shape: listShape}, ""},
+		{Setting{Name: "probe", Group: GroupGate, NarrowedPerResource: true, Bool: true, shape: asGivenShape}, "config: setting probe is NarrowedPerResource, which only the access gate's rule lists may be (ADR-0035 §6)"},
+		{Setting{Name: "probe", Group: GroupIdP, NarrowedPerResource: true, shape: listShape}, "config: setting probe is NarrowedPerResource, which only the access gate's rule lists may be (ADR-0035 §6)"},
+		{Setting{Name: "probe", Group: GroupGate, PerResource: true, NarrowedPerResource: true, shape: listShape}, "config: setting probe is NarrowedPerResource, which only the access gate's rule lists may be (ADR-0035 §6)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.want, func(t *testing.T) {
@@ -426,7 +441,9 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	stdio = append(stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/x","-v"]`, "BYWARD_UPSTREAM_ENV_FILE=/run/secrets/env", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT=2m", "BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE=3",
 		"BYWARD_STDIO_REQUEST_TIMEOUT=9s", "BYWARD_STDIO_ISOLATION=on", "BYWARD_STDIO_ISOLATION_PATHS=/opt/x")
 	exchange := append(slices.Clone(oidcBase), append(slices.Clone(oidcExchange), "BYWARD_GATE_ROLES=r", "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope")...)
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true}
+	// Gate is a resources file's only: the flat settings' gate is the proxy's (Config.Gate*), which
+	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {
@@ -639,6 +656,10 @@ func TestAResourcesFileIsRefusedForWhatComesWithIt(t *testing.T) {
 	if want := "BYWARD_RESOURCES_FILE: resource a: assertion-header"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("an authentication key without authentication: got %v, want a refusal naming %q", err, want)
 	}
+	_, _, err = Load(nil, noAuth, read(`{"resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-roles": ["MCP.User"]}]}`))
+	if want := "BYWARD_INSECURE_NO_AUTH cannot be combined with BYWARD_RESOURCES_FILE: resource a: gate-roles"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a gate rule without authentication: got %v, want a refusal naming %q", err, want)
+	}
 	c, _, err := Load(nil, noAuth, read(`{"resources": [{"name": "a", "path": "/a", "upstream-command": ["/bin/x"]}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -671,5 +692,49 @@ func TestEachResourcesSettingsAreNamedAsItsKeys(t *testing.T) {
 	}
 	if !oidc.Resources[0].Upstream.DownstreamTokens() {
 		t.Error("a resource with obo-audience exchanges no token")
+	}
+}
+
+// A resource's gate rule lists fill its Gate, each its own and never the proxy's (ADR-0035 §2, §6):
+// one resource narrows, another gives none and keeps an empty Gate; the proxy's gate is unchanged.
+func TestAResourcesGateRulesFillItsGateAndLeaveTheProxysAsTheyAre(t *testing.T) {
+	c, err := loadResources(t, `{"resources": [
+		{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"},
+		{"name": "b", "path": "/b", "upstream-url": "http://b:9000/mcp", "gate-roles": ["MCP.Admin", "MCP.Ops"], "gate-groups": ["00000000-0000-0000-0000-0000000000aa"]}
+	]}`, nil, "BYWARD_GATE_ROLES=MCP.User")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Resources[0].Gate; !reflect.DeepEqual(got, GateRules{}) {
+		t.Errorf("a resource with no gate keys has the rules %+v, want none (never the proxy's)", got)
+	}
+	want := GateRules{Roles: []string{"MCP.Admin", "MCP.Ops"}, Groups: []string{"00000000-0000-0000-0000-0000000000aa"}}
+	if got := c.Resources[1].Gate; !reflect.DeepEqual(got, want) {
+		t.Errorf("resource b's rules %+v, want %+v", got, want)
+	}
+	if !slices.Equal(c.GateRoles, []string{"MCP.User"}) || c.GateGroups != nil {
+		t.Errorf("the proxy's gate: roles %q, groups %q, want only its own role MCP.User", c.GateRoles, c.GateGroups)
+	}
+	var shown []string
+	for _, s := range c.Shown() {
+		shown = append(shown, s.Name+"="+s.Value)
+	}
+	if !slices.Contains(shown, "BYWARD_RESOURCES_FILE: resource b: gate-roles=MCP.Admin,MCP.Ops") {
+		t.Errorf("--print-config lacks resource b's gate-roles: %q", shown)
+	}
+}
+
+// Without a resources file nothing changes: the flat gate settings are the proxy's gate, and the one
+// resource they make adds no rules of its own (ADR-0035 §10).
+func TestTheFlatSettingsLeaveTheResourcesGateEmpty(t *testing.T) {
+	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_GATE_ROLES=MCP.User", "BYWARD_GATE_TENANTS=00000000-0000-0000-0000-000000000001"), baseFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.DefaultResource.Gate, GateRules{}) {
+		t.Errorf("the flat settings' resource has gate rules %+v, want none: the flat gate is the proxy's", c.DefaultResource.Gate)
+	}
+	if !slices.Equal(c.GateRoles, []string{"MCP.User"}) || len(c.GateTenants) != 1 {
+		t.Errorf("the proxy's gate: roles %q, tenants %q", c.GateRoles, c.GateTenants)
 	}
 }

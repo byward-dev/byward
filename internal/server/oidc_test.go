@@ -232,9 +232,7 @@ func signInOIDC(t *testing.T, idp []fakeidp.Option, settings ...string) *oidcSes
 	s.h = httptest.NewServer(s.srv.Public.Handler)
 	t.Cleanup(s.h.Close)
 	s.b = newTestBrowser(t, s.h.URL, public)
-	q := authorizeQuery(url.Values{"scope": {"mcp offline_access"}})
-	page := s.b.send(http.MethodGet, "/authorize?"+q.Encode(), nil, nil)
-	back := s.b.viaIdP(s.fake, s.b.allow(page, readAll(t, page)))
+	back := s.b.signIn(s.fake, url.Values{"scope": {"mcp offline_access"}})
 	done, _ := url.Parse(back.Header.Get("Location"))
 	s.tokens(t, url.Values{"grant_type": {"authorization_code"}, "code": {done.Query().Get("code")}, "client_id": {"test-app"},
 		"redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}})

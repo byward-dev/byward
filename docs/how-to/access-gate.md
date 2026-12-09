@@ -28,6 +28,34 @@ All lists are comma-separated. An invalid entry, such as a tenant that is not a 
 domain with Entra, or a list that is set but names nothing, stops the proxy at startup with a
 message naming the setting, for example `BYWARD_GATE_TENANTS: want tenant IDs, each a GUID such as 00000000-0000-0000-0000-000000000000; got entry 1 of 1 (7 characters, not shown): it is not a GUID`.
 
+## Per protected resource
+
+On `main`, in v0.7 ([upgrade guide](upgrade.md)). With a [resources file](../reference/settings.md#resources-file),
+a resource may give its own rule lists, with the same keys: `gate-tenants`, `gate-roles`,
+`gate-groups`, `gate-email-domains` and `gate-hosted-domains`. A user must pass the proxy's gate and
+the resource's rules, at sign-in for that resource and at every refresh of its grant. A resource's
+rules narrow the gate, never widen it.
+
+```json
+{"resources": [
+  {"name": "files", "path": "/files", "upstream-url": "http://files:9000/mcp"},
+  {"name": "admin", "path": "/admin", "upstream-url": "http://admin:9000/mcp", "gate-roles": ["MCP.Admin"]}
+]}
+```
+
+With `BYWARD_GATE_ROLES=MCP.User`, a user with `MCP.User` alone can use `files` but not `admin`, and
+one with `MCP.Admin` alone can use neither.
+
+- **A resource that gives no rules** adds none: the proxy's gate alone decides there.
+- **Checked as the proxy's are:** an entry the IdP cannot use, such as an email domain with Entra or
+  a tenant other than yours, stops the start, named by the resource and its key
+  (`BYWARD_RESOURCES_FILE: resource admin: gate-email-domains: …`).
+- **`gate-allow-empty` is the proxy's only.** A resource gives none.
+- **`gate-hosted-domains`:** only the proxy's single domain is sent to Google as the `hd` hint.
+- **The denial** is the same page, `invalid_grant` at refresh and `access_denied` audit event as for
+  the proxy's gate. The event's `reason` names the rule, not whether the proxy's gate or the
+  resource's refused.
+
 ## Empty gate
 
 - **Single-tenant Entra:** every user of your tenant can sign in, including guests unless you

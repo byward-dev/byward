@@ -63,7 +63,7 @@ func keySchema(s Setting) map[string]any {
 func resourcesReference() string {
 	var b strings.Builder
 	b.WriteString("\n## Resources file\n\n")
-	b.WriteString("Served for HTTP and stdio resources, On-Behalf-Of and the token exchange included. Gate rules per resource are not served yet: the proxy refuses to start with them, while `check --offline` and `--print-config` read them (ADR-0035).\n\n")
+	b.WriteString("Served for HTTP and stdio resources, On-Behalf-Of, the token exchange and gate rules per resource included; `doctor` does not check several resources yet (ADR-0035).\n\n")
 	b.WriteString("`--resources-file` names a JSON file of several protected resources, each its own MCP endpoint and upstream. Beside it,\n")
 	b.WriteString("`--public-url` is the origin only, and every setting in the table below comes from the file, never a flag or variable.\n")
 	b.WriteString("A resource's key it leaves out takes the setting's default, never another resource's value. Lists are JSON arrays,\n")
@@ -75,7 +75,7 @@ func resourcesReference() string {
 	b.WriteString("| `name` | — | required: 1 to 32 characters a to z, 0 to 9 and -, unique |\n")
 	b.WriteString("| `path` | — | required: absolute, no trailing slash, unique, not under " + strings.Join(ReservedPaths, ", ") + " |\n")
 	for _, s := range registry {
-		if !s.PerResource {
+		if !s.resourceKey() {
 			continue
 		}
 		def := s.Default
