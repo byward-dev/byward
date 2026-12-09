@@ -597,6 +597,16 @@ func TestNewNamesTheSettingAtFault(t *testing.T) {
 			}},
 		{"missing clients file", "BYWARD_STATIC_CLIENTS_FILE",
 			"BYWARD_STATIC_CLIENTS_FILE: static clients: no such file or directory (see docs/reference/static-clients.md)", missing},
+		{"clients file with a key given twice", "BYWARD_STATIC_CLIENTS_FILE",
+			"BYWARD_STATIC_CLIENTS_FILE: static clients: c: redirect_uris: given twice; give each key once (see docs/reference/static-clients.md)",
+			func(t *testing.T) string {
+				p := filepath.Join(t.TempDir(), "clients.json")
+				entry := `{"clients":[{"client_id":"c","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"],"redirect_uris":["https://b.example/cb"]}]}`
+				if err := os.WriteFile(p, []byte(entry), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}},
 		{"missing assertion keys dir", "BYWARD_ASSERTION_KEYS_DIR",
 			"BYWARD_ASSERTION_KEYS_DIR: assertion key directory: no such file or directory (see docs/how-to/identity-assertion.md)", missing},
 	}
