@@ -42,7 +42,8 @@ func resourcesAB(t *testing.T, key string, val any) string {
 }
 
 // withRoles makes the fake IdP's user, the same user, hold exactly roles from the next sign-in or
-// refresh on.
+// refresh on. The broker's tests do the same (internal/broker/assert_test.go); a third
+// caller makes it a fakeidp option.
 func withRoles(fake *fakeidp.IdP, roles ...string) {
 	u := fake.User()
 	u.Roles = roles
