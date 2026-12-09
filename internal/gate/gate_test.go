@@ -137,30 +137,67 @@ func TestInvalidGateIsRefusedWithTheReason(t *testing.T) {
 	}
 }
 
+// An empty proxy gate warns who can sign in, once for each resource it is the whole gate of: with a
+// resources file, a resource that adds rules of its own is narrowed and gets no warning (ADR-0035 §6).
 func TestOnlyAnEmptyGateWarnsWhoCanSignIn(t *testing.T) {
+	narrowed, open := Resource{Name: "a", Narrowed: true}, Resource{Name: "b"}
 	for name, tc := range map[string]struct {
 		rules Rules
 		opts  Options
-		want  string // "" = no warning
+		want  []string // each warning, in order; none for nil
 	}{
-		"single-tenant Entra":            {opts: entraOpts(), want: "all users of tenant " + tenant + " can sign in, guests too"},
-		"google with allow-empty":        {opts: Options{IdP: Google, AllowEmpty: true}, want: "allowed explicitly"},
-		"single-tenant with allow-empty": {opts: Options{IdP: Entra, Tenant: tenant, AllowEmpty: true}, want: "all users of tenant " + tenant},
+		"single-tenant Entra":            {opts: entraOpts(), want: []string{"access gate is empty: all users of tenant " + tenant + " can sign in, guests too"}},
+		"google with allow-empty":        {opts: Options{IdP: Google, AllowEmpty: true}, want: []string{"access gate is empty and allowed explicitly: anyone who can sign in at the IdP can use the proxy"}},
+		"single-tenant with allow-empty": {opts: Options{IdP: Entra, Tenant: tenant, AllowEmpty: true}, want: []string{"all users of tenant " + tenant}},
 		"non-empty gate":                 {rules: Rules{Roles: []string{"R"}}, opts: entraOpts()},
+		"every resource narrowed":        {opts: Options{IdP: Entra, Tenant: tenant, Resources: []Resource{narrowed, narrowed}}},
+		"one resource open": {opts: Options{IdP: Entra, Tenant: tenant, Resources: []Resource{narrowed, open, {Name: "c"}}},
+			want: []string{"access gate is empty at resource b: all users of tenant " + tenant, "access gate is empty at resource c: all users of tenant " + tenant}},
+		"google, one resource open, allow-empty": {opts: Options{IdP: Google, AllowEmpty: true, Resources: []Resource{narrowed, open}},
+			want: []string{"access gate is empty at resource b and allowed explicitly: anyone who can sign in at the IdP can use it"}},
+		"google, every resource narrowed, allow-empty": {opts: Options{IdP: Google, AllowEmpty: true, Resources: []Resource{narrowed}}},
+		"a proxy gate with resources":                  {rules: Rules{Roles: []string{"R"}}, opts: Options{IdP: Entra, Tenant: tenant, Resources: []Resource{open}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, warnings, err := New(tc.rules, tc.opts)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.want == "" {
-				if len(warnings) != 0 {
-					t.Fatalf("warnings %v", warnings)
+			if len(warnings) != len(tc.want) {
+				t.Fatalf("warnings %q, want %q", warnings, tc.want)
+			}
+			for i, w := range tc.want {
+				if !strings.Contains(warnings[i], w) {
+					t.Errorf("warning %d: %q, want %q", i, warnings[i], w)
+				}
+			}
+		})
+	}
+}
+
+// A Google or generic OIDC IdP refuses an empty gate without allow-empty only where it is the whole
+// gate: the flat settings, or the resources that add no rules of their own, which the refusal names.
+func TestAnEmptyGateIsRefusedOnlyWhereItIsTheWholeGate(t *testing.T) {
+	narrowed := Resource{Name: "a", Narrowed: true}
+	for name, tc := range map[string]struct {
+		resources []Resource
+		refusal   string // "" = starts
+	}{
+		"flat settings":           {refusal: "allow empty: the gate is empty for a Google or generic OIDC IdP"},
+		"every resource narrowed": {resources: []Resource{narrowed, {Name: "c", Narrowed: true}}},
+		"some resources open":     {resources: []Resource{narrowed, {Name: "b"}, {Name: "c"}}, refusal: "the gate is empty at resource b, resource c for a Google"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, _, err := New(Rules{}, Options{IdP: Generic, Resources: tc.resources})
+			if tc.refusal == "" {
+				if err != nil || g == nil {
+					t.Fatalf("New: %v, want a gate", err)
 				}
 				return
 			}
-			if len(warnings) != 1 || !strings.Contains(warnings[0], tc.want) {
-				t.Fatalf("warnings %v, want %q", warnings, tc.want)
+			var fe *FieldError
+			if !errors.As(err, &fe) || fe.Field != FieldAllowEmpty || !strings.Contains(err.Error(), tc.refusal) {
+				t.Fatalf("New: %v, want a refusal by %s with %q", err, FieldAllowEmpty, tc.refusal)
 			}
 		})
 	}

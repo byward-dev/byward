@@ -40,7 +40,8 @@ type Rules struct {
 	HostedDomains []string
 }
 
-func (r Rules) empty() bool {
+// Empty reports whether r has no rule at all.
+func (r Rules) Empty() bool {
 	return len(r.Tenants)+len(r.Roles)+len(r.Groups)+len(r.EmailDomains)+len(r.HostedDomains) == 0
 }
 
@@ -52,6 +53,18 @@ type Options struct {
 	Tenant string
 	// AllowEmpty accepts an empty gate where ADR-0015 §3 otherwise refuses to start.
 	AllowEmpty bool
+	// Resources are a resources file's protected resources (ADR-0035 §6), for New: an empty proxy
+	// gate is the whole gate only at a resource that adds no rules of its own, so New warns, or
+	// refuses, for those resources alone, by name. Nil is the flat settings' one resource, whose gate
+	// is the proxy's.
+	Resources []Resource
+}
+
+// Resource is a protected resource of a resources file, as New sees it: its name, and whether it
+// adds gate rules of its own (NewResource), which narrow the proxy's.
+type Resource struct {
+	Name     string
+	Narrowed bool
 }
 
 // Denied rules, for the audit log and metrics.
@@ -112,17 +125,38 @@ func New(r Rules, o Options) (*Gate, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if !r.Empty() {
+		return g, nil, nil
+	}
+	open := []string{""} // the flat settings' one resource, unnamed
+	if o.Resources != nil {
+		open = nil
+		for _, res := range o.Resources {
+			if !res.Narrowed {
+				open = append(open, res.Name)
+			}
+		}
+	}
 	var warnings []string
-	if r.empty() {
-		single := o.IdP == Entra && o.Tenant != organizations
+	single := o.IdP == Entra && o.Tenant != organizations
+	for _, name := range open {
+		at, what := "", "the proxy"
+		if name != "" {
+			at, what = " at resource "+name, "it"
+		}
 		switch {
 		case single:
-			warnings = append(warnings, fmt.Sprintf("access gate is empty: all users of tenant %s can sign in, guests too unless restricted (set roles or groups, or Entra \"Assignment required\")", o.Tenant))
+			warnings = append(warnings, fmt.Sprintf("access gate is empty%s: all users of tenant %s can sign in, guests too unless restricted (set roles or groups, or Entra \"Assignment required\")", at, o.Tenant))
 		case o.AllowEmpty:
-			warnings = append(warnings, "access gate is empty and allowed explicitly: anyone who can sign in at the IdP can use the proxy")
-		default:
-			return nil, nil, fieldErr(FieldAllowEmpty, "the gate is empty for a Google or generic OIDC IdP, so anyone with an account could sign in; set an allowlist, or set this to true to allow it")
+			warnings = append(warnings, fmt.Sprintf("access gate is empty%s and allowed explicitly: anyone who can sign in at the IdP can use %s", at, what))
 		}
+	}
+	if len(open) > 0 && !single && !o.AllowEmpty {
+		at := ""
+		if open[0] != "" {
+			at = " at resource " + strings.Join(open, ", resource ")
+		}
+		return nil, nil, fieldErr(FieldAllowEmpty, "the gate is empty%s for a Google or generic OIDC IdP, so anyone with an account could sign in; set an allowlist, or set this to true to allow it", at)
 	}
 	return g, warnings, nil
 }
@@ -132,7 +166,7 @@ func New(r Rules, o Options) (*Gate, []string, error) {
 // Its rules narrow the proxy's (And), so an empty one needs no opt-in and a multi-tenant app needs no
 // tenants here: the proxy's gate already has them. o.AllowEmpty is not read.
 func NewResource(r Rules, o Options) (*Gate, error) {
-	if r.empty() {
+	if r.Empty() {
 		return nil, nil
 	}
 	return build(r, o)
