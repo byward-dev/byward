@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/logging"
@@ -207,7 +208,8 @@ func StaticSecretFiles(path string, readFile func(string) ([]byte, error), opts 
 }
 
 // readStatic reads and decodes the static clients file at path. ok is false with no error for a
-// missing file that o allows, and false with the error for one that cannot be read or decoded.
+// missing file that o allows, and false with the error for one that cannot be read or decoded or
+// that gives a key twice in one object.
 func readStatic(path string, readFile func(string) ([]byte, error), o loadOptions) (f staticFile, ok bool, err error) {
 	data, err := readFile(path)
 	switch {
@@ -239,22 +241,40 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 }
 
 // duplicateKey finds the first key given twice in one object of the JSON document data, at any depth,
-// which encoding/json reads as its last value, in silence. at is the path to that object: its keys,
-// and array indexes in decimal. data must be valid JSON. It is the static clients file's copy of the
-// rule config's jsonObject (resources.go) applies to the resources file's objects; config imports
-// this package, so the two cannot share it.
+// which a JSON reader reads as its last value, in silence. In the objects encoding/json decodes (the
+// top level, an entry, and an entry's jwks), it matches field names regardless of case, so keys there
+// count as the same when they fold alike; inside a JWK, go-jose's own reader matches exactly. at is
+// the path to that object: its keys, and array indexes in decimal; key is its first spelling. data
+// must be valid JSON. It is the static clients file's copy of the rule config's jsonObject
+// (resources.go) applies to the resources file's objects; config imports this package, so the two
+// cannot share it. Its frame walk is stdio's locate's (rewrite.go), which checks only the objects on
+// the way to its targeted paths; registration, a core package, cannot import an upstream adapter
+// (AGENTS.md rule 3).
 func duplicateKey(data []byte) (at []string, key string, found bool) {
 	type frame struct {
-		object, expectKey bool
-		seen              map[string]bool
-		key               string // in an object, the key whose value is being read
-		next, index       int    // in an array, the index of the next value and of this one
+		object, expectKey, fold bool
+		seen                    map[string]string // by the key as compared, its first spelling
+		key                     string            // in an object, the key whose value is being read
+		next, index             int               // in an array, the index of the next value and of this one
 	}
 	var stack []*frame
 	valueDone := func() {
 		if len(stack) > 0 && stack[len(stack)-1].object {
 			stack[len(stack)-1].expectKey = true
 		}
+	}
+	// decodedByEncodingJSON reports whether an object opened at the current depth is one of the
+	// file's struct-decoded objects; the decoder has already refused any other shape on that path.
+	decodedByEncodingJSON := func() bool {
+		switch len(stack) {
+		case 0:
+			return true
+		case 2:
+			return stack[0].fold && strings.EqualFold(stack[0].key, "clients")
+		case 3:
+			return stack[2].fold && strings.EqualFold(stack[2].key, "jwks")
+		}
+		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -272,7 +292,11 @@ func duplicateKey(data []byte) (at []string, key string, found bool) {
 					continue
 				}
 				k, _ := tok.(string)
-				if top.seen[k] {
+				cmp := k
+				if top.fold {
+					cmp = foldName(k)
+				}
+				if first, dup := top.seen[cmp]; dup {
 					for _, f := range stack[:len(stack)-1] {
 						if f.object {
 							at = append(at, f.key)
@@ -280,9 +304,9 @@ func duplicateKey(data []byte) (at []string, key string, found bool) {
 							at = append(at, strconv.Itoa(f.index))
 						}
 					}
-					return at, k, true
+					return at, first, true
 				}
-				top.seen[k], top.key, top.expectKey = true, k, false
+				top.seen[cmp], top.key, top.expectKey = k, k, false
 				continue
 			}
 			if !top.object {
@@ -296,13 +320,37 @@ func duplicateKey(data []byte) (at []string, key string, found bool) {
 		}
 		switch tok {
 		case json.Delim('{'):
-			stack = append(stack, &frame{object: true, expectKey: true, seen: map[string]bool{}})
+			stack = append(stack, &frame{object: true, expectKey: true, fold: decodedByEncodingJSON(), seen: map[string]string{}})
 		case json.Delim('['):
 			stack = append(stack, &frame{})
 		default:
 			valueDone()
 		}
 	}
+}
+
+// foldName is encoding/json's (fold.go): ASCII letters to upper case, and every other rune to the
+// least rune of its simple case-folding orbit, so two names fold alike exactly when encoding/json
+// would match them to one field.
+func foldName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case 'a' <= r && r <= 'z':
+			r -= 'a' - 'A'
+		case r >= utf8.RuneSelf:
+			for {
+				r2 := unicode.SimpleFold(r)
+				if r2 <= r {
+					r = r2
+					break
+				}
+				r = r2
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // duplicateKeyError names where duplicateKey found key: the entry, by entryName (by its index when the
@@ -315,7 +363,7 @@ func duplicateKeyError(f staticFile, at []string, key string) error {
 		return errors.New("static clients: " + key + ": given twice" + fix)
 	}
 	i := -1
-	if len(at) >= 2 && at[0] == "clients" {
+	if len(at) >= 2 && strings.EqualFold(at[0], "clients") {
 		if n, err := strconv.Atoi(at[1]); err == nil {
 			i = n
 		}
@@ -324,7 +372,7 @@ func duplicateKeyError(f staticFile, at []string, key string) error {
 		return errors.New("static clients: a key given twice" + fix)
 	}
 	name := entryName(f.Clients[i], i)
-	if len(at) == 2 && key == "client_id" {
+	if len(at) == 2 && strings.EqualFold(key, "client_id") {
 		name = fmt.Sprintf("clients[%d]", i)
 	}
 	if len(at) == 2 {

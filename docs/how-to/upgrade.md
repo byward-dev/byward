@@ -91,7 +91,7 @@ Five more changes, for every deployment, HTTP upstreams included:
   group or others. Make it mode `0600`, owned by the proxy's user, or mount it read-only. `check --offline` names
   the file and where it was named ([PostgreSQL how-to](postgres.md#2-give-the-proxy-the-connection-string)).
 - A static clients file (`BYWARD_STATIC_CLIENTS_FILE`) with a key given twice in one object, such
-  as two `redirect_uris` in one client's entry, stops startup, `check --offline` and `doctor`. v0.6
+  as two `redirect_uris` in one client's entry (in any case: `Redirect_URIs` counts), stops startup, `check --offline` and `doctor`. v0.6
   kept the last value without a word. The error names the client and the field, for example
   `static clients: claude-code: redirect_uris: given twice; give each key once`; keep the value you
   mean and remove the other ([#882](https://github.com/byward-dev/byward/issues/882)).

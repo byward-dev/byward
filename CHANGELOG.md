@@ -47,7 +47,8 @@ What changed in each byward release, for the operators who run it. The format fo
 
 - **A static clients file with a key given twice in one object is refused** ([#882](https://github.com/byward-dev/byward/issues/882)).
   A key repeated at the top level, in a client's entry or inside its `jwks` used to be read as its
-  last value, in silence. It now stops startup, `check --offline` and `doctor`, naming the client and
+  last value, in silence; so was a field name repeated in another case, such as `Redirect_URIs`.
+  It now stops startup, `check --offline` and `doctor`, naming the client and
   the field. Give each key once. See
   [upgrading to v0.7](docs/how-to/upgrade.md#v07-stdio-isolation-by-default).
 

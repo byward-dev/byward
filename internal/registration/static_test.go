@@ -179,7 +179,20 @@ func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 			"static clients: c: jwks: holds a key given twice; give each key once"},
 		{"a secret-like key in a nested object, not shown", `{"clients":[{` + jwt + `{"keys":[{"` + secretish + `":1,"` + secretish + `":2}]}}]}`,
 			"static clients: c: jwks: holds a key given twice; give each key once"},
+		// encoding/json matches field names regardless of case, Unicode simple folds included.
+		{"at the top level, in another case", `{"clients":[{` + c + `}],"Clients":[{` + d + `}]}`,
+			"static clients: clients: given twice; give each key once"},
+		{"in an entry, in another case", `{"clients":[{` + c + `,"Redirect_URIs":["https://evil.example/cb"]}]}`,
+			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"in an entry, by a Unicode case fold", `{"clients":[{` + c + `,"redirect_uriſ":["https://evil.example/cb"]}]}`,
+			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"client_id in another case, named by the entry's index", `{"clients":[{` + c + `,"CLIENT_ID":"e"}]}`,
+			"static clients: clients[0]: client_id: given twice; give each key once"},
+		{"in jwks, in another case", `{"clients":[{` + jwt + `{"keys":[],"Keys":[]}}]}`,
+			"static clients: c: jwks: holds a key given twice; give each key once"},
 		{"the same keys in two entries and two JWKs: no duplicate", `{"clients":[{` + c + `},{` + d + `,"jwks":{"keys":[{"kty":"RSA"},{"kty":"EC"}]}}]}`, ""},
+		// go-jose reads a JWK's members by their exact names, so case variants there are two members.
+		{"a JWK's members in two cases: no duplicate", `{"clients":[{` + c + `},{` + d + `,"jwks":{"keys":[{"kty":"RSA","KTY":"EC"}]}}]}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := files{"/etc/mcp/clients.json": tc.file}
