@@ -114,12 +114,14 @@ func dashboardErrors(t *testing.T, raw []byte) []string {
 				errs = append(errs, fmt.Sprintf("the query %q uses %s, which the metrics reference does not list", expr, name))
 			}
 		}
-		for _, s := range selector.FindAllStringSubmatch(expr, -1) {
+		// The target labels go first: selector stops at the brace of a ${job} before resource.
+		targeted := targetLabel.ReplaceAllString(expr, "")
+		for _, s := range selector.FindAllStringSubmatch(targeted, -1) {
 			if resourceVar.MatchString(s[2]) && !slices.Contains(labelled, histogramBase(s[1])) {
 				errs = append(errs, fmt.Sprintf("the query %q filters %s by resource, which the metrics reference does not say it carries", expr, s[1]))
 			}
 		}
-		stripped := strings.ReplaceAll(resourceVar.ReplaceAllString(targetLabel.ReplaceAllString(expr, ""), ""), "{}", "")
+		stripped := strings.ReplaceAll(resourceVar.ReplaceAllString(targeted, ""), "{}", "")
 		code.WriteString("`" + stripped + "`\n")
 	}
 	labels, lerrs := ruleLabels("byward.json query", code.String())
@@ -291,6 +293,8 @@ func TestADashboardQueryOfAnUndocumentedNameIsReported(t *testing.T) {
 		{"the resource variable on a metric without resource", `byward_consent_total{resource=~"$resource"}`, okLoki, "does not say it carries"},
 		{"the resource variable on a histogram series that carries resource", `byward_http_request_duration_seconds_bucket{resource=~"$resource"}`, okLoki, ""},
 		{"the resource variable in braces", `byward_consent_total{resource=~"${resource}"}`, okLoki, "cannot read"},
+		{"the resource variable after a braced target label", `byward_consent_total{job=~"${job}", resource=~"$resource"}`, okLoki, "does not say it carries"},
+		{"the resource variable after a braced target label on a metric that carries resource", `byward_upstream_busy_total{instance=~"${instance}", resource=~"$resource"}`, okLoki, ""},
 		{"a field outside the allowlist in a filter", okProm, `count_over_time($audit | json | token="x" [5m])`, `field "token"`},
 		{"a field outside the allowlist grouped by with another", okProm, `sum by (reason, secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
 		{"a field outside the allowlist grouped without", okProm, `sum without (secret) (count_over_time($audit | json [5m]))`, `field "secret"`},
