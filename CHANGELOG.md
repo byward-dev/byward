@@ -83,6 +83,10 @@ What changed in each byward release, for the operators who run it. The format fo
   post-quantum key exchange ([#787](https://github.com/byward-dev/byward/pull/787), [#777](https://github.com/byward-dev/byward/issues/777)).
 - Each release carries its archives' SLSA provenance as the asset `byward_<version>.intoto.jsonl`
   ([#821](https://github.com/byward-dev/byward/pull/821), [#814](https://github.com/byward-dev/byward/issues/814)).
+- **A Grafana dashboard over byward's metrics and audit stream,** `docs/examples/grafana/byward.json`, with
+  variables for your Prometheus and Loki data sources, the job, the resource and the audit stream selector. A
+  test checks every metric, label, event and field it queries against the observability reference. See
+  [watch byward in Grafana](docs/how-to/grafana-dashboard.md) ([#891](https://github.com/byward-dev/byward/pull/891), [#868](https://github.com/byward-dev/byward/issues/868)).
 - Guides: Argo CD MCP ([#829](https://github.com/byward-dev/byward/pull/829), [#210](https://github.com/byward-dev/byward/issues/210)), Slack ([#830](https://github.com/byward-dev/byward/pull/830), [#213](https://github.com/byward-dev/byward/issues/213)), OpenSearch ([#802](https://github.com/byward-dev/byward/pull/802), [#209](https://github.com/byward-dev/byward/issues/209)), MCP Toolbox for
   Databases ([#801](https://github.com/byward-dev/byward/pull/801), [#214](https://github.com/byward-dev/byward/issues/214)) and mcpproxy-go ([#805](https://github.com/byward-dev/byward/pull/805), [#184](https://github.com/byward-dev/byward/issues/184)) behind byward; mcp-grafana re-verified on
   2.5.0 with its per-user mode ([#792](https://github.com/byward-dev/byward/pull/792), [#790](https://github.com/byward-dev/byward/issues/790)).
@@ -96,6 +100,12 @@ What changed in each byward release, for the operators who run it. The format fo
 - **A refresh token ends when `BYWARD_PUBLIC_URL` changes,** as its access tokens already did: a grant
   is refreshed only for the resource it was consented for, so its client signs in again
   ([#875](https://github.com/byward-dev/byward/pull/875), [#860](https://github.com/byward-dev/byward/issues/860)).
+- **With a resources file, an empty access gate counts only at the resources that give no gate rules
+  of their own,** each named. With a single-tenant Entra app, startup and `doctor` warn that every user
+  of the tenant can sign in there. With any other IdP, byward refuses to start unless
+  `BYWARD_GATE_ALLOW_EMPTY` is set, and warns when it is. A file whose every resource gives its own
+  rules starts without the opt-in. The flat settings are unchanged
+  ([#889](https://github.com/byward-dev/byward/pull/889), [#881](https://github.com/byward-dev/byward/issues/881)).
 
 ### Security
 
