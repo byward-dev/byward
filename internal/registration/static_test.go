@@ -179,6 +179,8 @@ func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 			"static clients: c: jwks: holds a key given twice; give each key once"},
 		{"a secret-like key in a nested object, not shown", `{"clients":[{` + jwt + `{"keys":[{"` + secretish + `":1,"` + secretish + `":2}]}}]}`,
 			"static clients: c: jwks: holds a key given twice; give each key once"},
+		{"an entry whose client_id is not a valid one, by its index", `{"clients":[{"client_id":"a b","token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"],"client_name":"x","client_name":"y"}]}`,
+			"static clients: clients[0]: client_name: given twice; give each key once"},
 		// encoding/json matches field names regardless of case, Unicode simple folds included.
 		{"at the top level, in another case", `{"clients":[{` + c + `}],"Clients":[{` + d + `}]}`,
 			"static clients: clients: given twice; give each key once"},
