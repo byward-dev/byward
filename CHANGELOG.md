@@ -34,6 +34,17 @@ What changed in each byward release, for the operators who run it. The format fo
   `doctor`, unless `--dev` is set or it is on a read-only mount. See
   [upgrading to v0.7](docs/how-to/upgrade.md#v07-stdio-isolation-by-default).
 
+- **With OTLP tracing, the exporter's client key must exist and be private** ([#852](https://github.com/byward-dev/byward/pull/852), [#846](https://github.com/byward-dev/byward/issues/846)).
+  When `OTEL_TRACES_EXPORTER` is `otlp`, a client key named by `OTEL_EXPORTER_OTLP_CLIENT_KEY` or
+  `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY` that is missing, or has any permission for its group or
+  others, stops startup, `check --offline` and `doctor`, unless `--dev` is set or it is on a
+  read-only mount. This applies with an HTTP upstream too. Where Landlock is isolating a stdio
+  upstream, this key and each static client's `client_secret_file` count as byward's own secret
+  files: a `BYWARD_STDIO_ISOLATION_PATHS` entry, a command or an absolute-path argument that holds
+  or sits inside one is refused at startup, and under `BYWARD_STDIO_ISOLATION=on` so is one of them
+  under a default path such as `/etc`. See
+  [upgrading to v0.7](docs/how-to/upgrade.md#v07-stdio-isolation-by-default).
+
 ### Added
 
 - `BYWARD_STDIO_ISOLATION` (`auto`, `on`, `off`) and `BYWARD_STDIO_ISOLATION_PATHS`, with a
