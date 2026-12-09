@@ -1,6 +1,6 @@
 # ADR-0015: Authorization — an access gate at login and refresh, no per-request denials in v0.1
 
-- Status: Accepted; clarified 2026-11-06, 2026-11-07 (#126); amended 2026-11-06 (slice 1.5), by ADR-0014 (#64) and ADR-0011 (#286); amended by ADR-0035 (proposed); amended by ADR-0036 (proposed)
+- Status: Accepted; clarified 2026-11-06, 2026-11-07 (#126); amended 2026-11-06 (slice 1.5), by ADR-0014 (#64) and ADR-0011 (#286); amended by ADR-0035; amended by ADR-0036 (proposed)
 - Date: 2026-11-05
 - Issue: #13 (F12)
 
@@ -39,7 +39,7 @@ Nobody ships 403 step-up.
    _Amended by ADR-0011 (2026-11-14, #286):_ for an OIDC IdP, roles and groups are read from the
    claims `BYWARD_OIDC_ROLES_CLAIM` and `BYWARD_OIDC_GROUPS_CLAIM` name (`roles` and `groups` by
    default).
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ a resource may add gate rules of its own; a user must pass both the
+   _Amended by ADR-0035:_ a resource may add gate rules of its own; a user must pass both the
    global gate and the resource's.
    _Amended by ADR-0036 (proposed, built after v0.7):_ in gateway mode, tool permissions also decide, per MCP request
    and from the proxy token's roles and groups, which tools, prompts and resources a caller may see and use.

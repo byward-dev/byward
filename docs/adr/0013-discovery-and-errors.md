@@ -1,6 +1,6 @@
 # ADR-0013: Discovery and errors — both well-known paths, one issuer, `iss` everywhere
 
-- Status: Accepted; amended by ADR-0035 (proposed)
+- Status: Accepted; amended by ADR-0035
 - Date: 2026-11-05
 - Issue: #17 (F16)
 
@@ -30,7 +30,7 @@ workers-oauth-provider is the only one with browser-oriented CORS (exposing `WWW
    `resource` = the public MCP URL exactly as users enter it, without a trailing slash;
    `authorization_servers` = our issuer only; `scopes_supported`; `bearer_methods_supported`
    `["header"]`; `resource_name`; `resource_documentation`.
-   _Amended by ADR-0035 (proposed, planned for v0.7):_ with a resources file, each resource serves its own path-inserted
+   _Amended by ADR-0035:_ with a resources file, each resource serves its own path-inserted
    metadata, and the root URI answers 404.
 2. **Authorization-server metadata** at `/.well-known/oauth-authorization-server` and
    `/.well-known/openid-configuration` (path-inserted when the proxy runs under a path prefix), with an

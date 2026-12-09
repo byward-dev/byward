@@ -1,9 +1,9 @@
 # ADR-0035: Several protected resources on one byward — a resources file, one upstream per resource
 
-- Status: Proposed; to be built for v0.7, which waits for it. §11 amended 2026-12-08 (#872). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
-  ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. §3 (path or host) is open. Amended by ADR-0036 (proposed).
+- Status: Accepted; built for v0.7 (#859 to #865), resources told apart by path. §11 amended 2026-12-08 (#872, #863). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
+  ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. §3's fallback (host, or an issuer per resource) is open until the Bundle A sitting. Amended by ADR-0036 (proposed).
 - Date: 2026-12-07
-- Issue: none yet; the slices below are filed once this ADR is agreed
+- Issue: #859 to #865, one per slice below
 
 ## Context
 
@@ -273,11 +273,13 @@ audience is that resource. What clients actually do differs:
   _Amended by ADR-0036 (proposed, built after v0.7):_ a resource in gateway mode aggregates several upstreams, with
   merged, prefixed names and routing by name, and may apply tool permissions. A policy language stays a
   non-goal.
-- **New security invariants** (planned for v0.7 in `docs/security-posture.md`, #21 to #24):
+- **New security invariants** (`docs/security-posture.md`, #21 to #24, and #25 for §6's gate rules):
   - a token for one resource is refused at every other;
   - each upstream gets only its own resource's credential, assertion and downstream token;
   - a refresh stays on its grant's resource;
   - with stdio isolation in effect, a stdio process reaches only its own resource's secrets and token.
+- **Later, if an operator asks:** an access-token lifetime per resource, shorter than the proxy's
+  only, and `revoke-user --resource`. Until then the lifetimes and revocation are the proxy's (§9).
 - **One IdP registration serves every resource.** On-Behalf-Of audiences differ per resource; the exchange
   client is shared.
 - **ADR-0020 §1 still holds:** there is no general config file. Like the static clients file, the resources

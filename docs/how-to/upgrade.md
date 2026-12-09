@@ -122,6 +122,49 @@ Three more changes, for every deployment, HTTP upstreams included:
 - **To opt out**, set `BYWARD_STDIO_ISOLATION=off`. byward warns at every start that the processes
   are not isolated, and `BYWARD_STDIO_ISOLATION_PATHS` must then be unset.
 
+## v0.7: several MCP servers from one byward
+
+Opt-in, nothing to do on upgrade: without `BYWARD_RESOURCES_FILE`, byward serves one upstream at
+`BYWARD_PUBLIC_URL` as before. To serve more, move the per-resource settings into a resources file
+([several MCP servers](several-resources.md)). Start with the server you have, at the same URL:
+
+```sh
+# Before
+BYWARD_PUBLIC_URL=https://mcp.example.com/mcp
+BYWARD_UPSTREAM_URL=http://upstream:3001/mcp
+BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/byward/upstream-credential
+BYWARD_ASSERTION_HEADER=X-Byward-Identity
+BYWARD_SCOPE_DESCRIPTION="Read and update your tickets."
+
+# After
+BYWARD_PUBLIC_URL=https://mcp.example.com
+BYWARD_RESOURCES_FILE=/etc/byward/resources.json
+```
+
+```json
+{"resources": [
+  {"name": "tickets", "path": "/mcp", "upstream-url": "http://upstream:3001/mcp",
+   "upstream-credential-file": "/run/secrets/byward/upstream-credential",
+   "assertion-header": "X-Byward-Identity", "scope-description": "Read and update your tickets."}
+]}
+```
+
+- **Move every per-resource setting you set.** Startup and `byward check --offline` refuse each one
+  still given as a flag or variable, and name its key in the file. The keys are in the
+  [settings reference](../reference/settings.md#resources-file); the IdP, keys, store, listeners and
+  the proxy's gate stay where they are.
+- **Keep the URL exactly.** The origin plus `path` must be the old `BYWARD_PUBLIC_URL`. Proxy tokens,
+  grants and remembered consents are bound to that URL, so with the same one they carry over and
+  nobody signs in again; with another, every client signs in again.
+- **Open MCP sessions start again once.** A session ID now names its resource, so a session from
+  before the move gets 404 and its client opens a new one, as the MCP transport has it.
+- **A client must find the resource.** The root `/.well-known/oauth-protected-resource` answers 404
+  with a resources file, so clients use the path-inserted document their 401 names. A client that
+  sends no `resource` parameter is matched by the scope it asks for, and gets `invalid_target`
+  when no one resource has that scope.
+- **To roll back,** remove `BYWARD_RESOURCES_FILE` and give the settings flat again, with the path back
+  in `BYWARD_PUBLIC_URL`.
+
 ## v0.6.0: schema migration
 
 No breaking changes. SQLite goes from schema v8 to v9, and PostgreSQL from v3 to v4, on first start.
