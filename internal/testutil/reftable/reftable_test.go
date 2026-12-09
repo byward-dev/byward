@@ -63,6 +63,32 @@ func TestRenderRebuildsOnlyTheTable(t *testing.T) {
 	}
 }
 
+// Keys reads the key column of the first table under the heading, in order and without backticks,
+// skipping a row too short to have it; a missing table is an error.
+func TestKeysReadsTheKeyColumnOfTheTableUnderTheHeading(t *testing.T) {
+	for _, tc := range []struct {
+		col  int
+		want []string
+	}{
+		{0, []string{"b", "gone", "a", "short"}},
+		{1, []string{"old", "old", "old"}},
+	} {
+		if got, err := keys(page, "## Things", tc.col); err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("column %d: %q, %v; want %q", tc.col, got, err, tc.want)
+		}
+	}
+	if _, err := keys(page, "## Missing", 0); err == nil {
+		t.Error("a missing heading: no error")
+	}
+	path := filepath.Join(t.TempDir(), "page.md")
+	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Table{Path: path, Heading: "## Things"}).Keys(t); !slices.Equal(got, []string{"b", "gone", "a", "short"}) {
+		t.Errorf("Keys = %q", got)
+	}
+}
+
 // A row too short to have the key column does not stop render; it is dropped.
 func TestRenderDropsARowTooShortForTheKeyColumn(t *testing.T) {
 	got, err := render(page, "## Things", 1, nil, row)
