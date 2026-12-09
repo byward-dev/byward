@@ -96,3 +96,19 @@ func doctorChecksEachResource(t *testing.T, e *severalEnv, checks []string) {
 		t.Errorf("Host header: %+v", r)
 	}
 }
+
+// doctor's hand check of the Entra app roles names every role a gate needs, the proxy's and each
+// resource's own, once each: the app registration must define them all (ADR-0035 §6).
+func TestDoctorNamesEveryGatesAppRoles(t *testing.T) {
+	e := severalServerWith(t, severalOptions{env: []string{"BYWARD_GATE_ROLES=MCP.User"}, keys: map[string]map[string]any{
+		"a": {"gate-roles": []string{"MCP.User"}}, "b": {"gate-roles": []string{"MCP.Admin"}}}})
+	for _, c := range e.doctor(t).Checks {
+		if c.Name == "entra app roles" {
+			if !strings.Contains(c.Fix, "must include MCP.User, MCP.Admin") {
+				t.Errorf("entra app roles: %q, want the proxy's role and b's, each once", c.Fix)
+			}
+			return
+		}
+	}
+	t.Fatal("no entra app roles check")
+}

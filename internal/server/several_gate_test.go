@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/gate"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -96,6 +98,16 @@ func TestAResourcesGateRulesNarrowTheProxysGateForThatResourceOnly(t *testing.T)
 	status, body := postRefresh(t, e.srv, refreshA)
 	if access, _ := body["access_token"].(string); status != http.StatusOK || e.call(resourceA, access).Code != http.StatusOK {
 		t.Errorf("refreshing A's grant with the proxy's role: %d %v, want a token that opens A", status, body["error"])
+	}
+
+	// Each denial is audited at the resource whose gate refused (ADR-0035 §9): B's sign-in, then A's
+	// and B's for the user with B's role only, then B's refresh.
+	var denied []any
+	for _, r := range auditRecords(t, e.logs.String(), audit.AccessDenied) {
+		denied = append(denied, r["resource"])
+	}
+	if want := []any{"b", "a", "b", "b"}; !slices.Equal(denied, want) {
+		t.Errorf("access_denied records name the resources %v, want %v", denied, want)
 	}
 }
 
