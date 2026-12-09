@@ -165,6 +165,10 @@ func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 	for _, tc := range []struct{ name, file, want string }{
 		{"at the top level", `{"clients":[{` + c + `}],"clients":[{` + d + `}]}`,
 			"static clients: clients: given twice; give each key once"},
+		{"at the top level, before one inside the first copy", `{"clients":[{` + c + `,"client_name":"x","client_name":"y"}],"clients":[{` + d + `}]}`,
+			"static clients: clients: given twice; give each key once"},
+		{"at the top level, before one past the end of the last copy", `{"clients":[{` + c + `},{` + d + `,"client_name":"x","client_name":"y"}],"clients":[{` + c + `}]}`,
+			"static clients: clients: given twice; give each key once"},
 		{"in an entry", `{"clients":[{` + c + `,"redirect_uris":["https://evil.example/cb"]}]}`,
 			"static clients: c: redirect_uris: given twice; give each key once"},
 		{"in an entry, with the same value", `{"clients":[{` + c + `,"token_endpoint_auth_method":"none"}]}`,

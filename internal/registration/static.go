@@ -244,8 +244,9 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 // which a JSON reader reads as its last value, in silence. In the objects encoding/json decodes (the
 // top level, an entry, and an entry's jwks), it matches field names regardless of case, so keys there
 // count as the same when they fold alike; inside a JWK, go-jose's own reader matches exactly. at is
-// the path to that object: its keys, and array indexes in decimal; key is its first spelling. data
-// must be valid JSON. It is the static clients file's copy of the rule config's jsonObject
+// the path to that object: its keys, and array indexes in decimal; key is its first spelling. A key
+// given twice at the top level is reported before any deeper one, so a deeper one's path is into the
+// value the decoder kept. data must be valid JSON. It is the static clients file's copy of the rule config's jsonObject
 // (resources.go) applies to the resources file's objects; config imports this package, so the two
 // cannot share it. Its frame walk is stdio's locate's (rewrite.go), which checks only the objects on
 // the way to its targeted paths; registration, a core package, cannot import an upstream adapter
@@ -281,7 +282,7 @@ func duplicateKey(data []byte) (at []string, key string, found bool) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return nil, "", false // the end, or JSON the decoder has already refused
+			return at, key, found // the end, or JSON the decoder has already refused
 		}
 		if len(stack) > 0 {
 			top := stack[len(stack)-1]
@@ -297,14 +298,19 @@ func duplicateKey(data []byte) (at []string, key string, found bool) {
 					cmp = foldName(k)
 				}
 				if first, dup := top.seen[cmp]; dup {
-					for _, f := range stack[:len(stack)-1] {
-						if f.object {
-							at = append(at, f.key)
-						} else {
-							at = append(at, strconv.Itoa(f.index))
-						}
+					if len(stack) == 1 {
+						return nil, first, true
 					}
-					return at, first, true
+					if !found {
+						for _, f := range stack[:len(stack)-1] {
+							if f.object {
+								at = append(at, f.key)
+							} else {
+								at = append(at, strconv.Itoa(f.index))
+							}
+						}
+						key, found = first, true
+					}
 				}
 				top.seen[cmp], top.key, top.expectKey = k, k, false
 				continue
