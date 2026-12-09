@@ -85,7 +85,7 @@ The proxy's gate (`BYWARD_GATE_ROLES` and the other gate settings) still decides
 lists, with the same keys (`gate-roles`, `gate-groups`, `gate-tenants`, `gate-email-domains`,
 `gate-hosted-domains`), narrow it for that resource: a user must pass both, at sign-in to that
 resource and at every refresh of its grant. A resource that gives none adds none
-([access gate](access-gate.md), security invariant 25).
+([access gate](access-gate.md#per-protected-resource), security invariant 25).
 
 **With Entra, give each server an app role** on byward's one app registration, such as
 `Tickets.User` and `Finance.User`, and assign them to the users or groups who need each server.
