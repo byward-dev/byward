@@ -197,6 +197,8 @@ func TestAKeyGivenTwiceInAnyObjectOfTheFileIsRefused(t *testing.T) {
 			"static clients: clients: given twice; give each key once"},
 		{"in an entry, in another case", `{"clients":[{` + c + `,"Redirect_URIs":["https://evil.example/cb"]}]}`,
 			"static clients: c: redirect_uris: given twice; give each key once"},
+		{"in an entry, in another case from its first letter", `{"clients":[{` + c + `,"Token_Endpoint_Auth_Method":"client_secret_post"}]}`,
+			"static clients: c: token_endpoint_auth_method: given twice; give each key once"},
 		{"in an entry, by a Unicode case fold", `{"clients":[{` + c + `,"redirect_uriſ":["https://evil.example/cb"]}]}`,
 			"static clients: c: redirect_uris: given twice; give each key once"},
 		{"client_id in another case, named by the entry's index", `{"clients":[{` + c + `,"CLIENT_ID":"e"}]}`,
