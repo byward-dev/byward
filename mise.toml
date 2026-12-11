@@ -79,12 +79,12 @@ description = "security-insights.yml against the OpenSSF Security Insights schem
 run = "sh scripts/security-insights-lint.sh"
 
 [tasks."lint:docs"]
-description = "Docs lint: no wording that goes stale, every image tag and line saying latest naming the latest release, read from the git tags (scripts/docs-lint.sh), and no test name in the security posture's invariants that does not exist (scripts/posture-tests-check.sh)"
-run = ["sh scripts/docs-lint.sh", "sh scripts/posture-tests-check.sh"]
+description = "Docs lint: no wording that goes stale, every image tag and line saying latest naming the latest release, read from the git tags (scripts/docs-lint.sh), no test name in the security posture's invariants that does not exist (scripts/posture-tests-check.sh), and its dependency table matching go.mod's direct requirements (scripts/dependency-table-check.sh)"
+run = ["sh scripts/docs-lint.sh", "sh scripts/posture-tests-check.sh", "sh scripts/dependency-table-check.sh"]
 
 [tasks."test:scripts"]
 description = "Table tests for the release and CI shell scripts (no network, no Docker)"
-run = ["sh scripts/docs-lint_test.sh", "sh scripts/posture-tests-check_test.sh", "sh scripts/ci-docs-only_test.sh", "sh scripts/go-version-check_test.sh", "sh scripts/test-pins-check_test.sh", "sh scripts/conformance/compare_test.sh", "sh scripts/real-entra/run_test.sh", "sh scripts/fuzz/run_test.sh", "sh scripts/bench_test.sh"]
+run = ["sh scripts/docs-lint_test.sh", "sh scripts/posture-tests-check_test.sh", "sh scripts/dependency-table-check_test.sh", "sh scripts/ci-docs-only_test.sh", "sh scripts/go-version-check_test.sh", "sh scripts/test-pins-check_test.sh", "sh scripts/conformance/compare_test.sh", "sh scripts/real-entra/run_test.sh", "sh scripts/fuzz/run_test.sh", "sh scripts/bench_test.sh"]
 
 [tasks."test:conformance"]
 description = "MCP conformance server suite for each pinned spec revision (scripts/conformance/run.sh), direct vs through --insecure-no-auth in a pinned node container; results must match (needs Docker)"

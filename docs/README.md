@@ -130,6 +130,7 @@ The IdP guides above start with what to register at the IdP; these pages go furt
 ## Maintaining byward
 
 - [Cut a release](maintainers/release.md).
+- [Update a Go dependency](maintainers/dependencies.md): keep the security posture's dependency table matching `go.mod`.
 - [The scheduled real-Entra lane](maintainers/real-entra-lane.md).
 - [Run and read the load test](maintainers/load-test.md).
 - [Run and read the benchmarks](maintainers/benchmarks.md): the hot paths, compared between two revisions.
