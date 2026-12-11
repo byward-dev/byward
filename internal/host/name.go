@@ -35,8 +35,9 @@ func BrowserNameOK(host string) (string, bool) {
 
 // decodesToXNLabel reports whether a label of ascii still begins with "xn--" once decoded
 // (xn--xn--abc-t2a is xn--abcü). UTS #46 refuses such a label since revision 31 (Unicode 15.1),
-// validity criterion 4, when CheckHyphens is off, as it is in browsers; x/net/idna does not apply
-// that criterion.
+// validity criterion 4, when CheckHyphens is off, as it is in browsers. x/net/idna applies that
+// criterion since v0.64.0, so ToASCII already fails such a name; this check keeps the refusal
+// whatever x/net version decodes it.
 func decodesToXNLabel(ascii string) bool {
 	uni, err := browserIDNA.ToUnicode(ascii)
 	if err != nil {

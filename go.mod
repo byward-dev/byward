@@ -1,6 +1,6 @@
 module github.com/byward-dev/byward
 
-go 1.27.4
+go 1.27.5
 
 require (
 	code.dny.dev/ssrf v0.3.0
@@ -15,7 +15,7 @@ require (
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.62.0
 )
