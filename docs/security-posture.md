@@ -449,7 +449,7 @@ Direct modules (`go.mod`), checked against `go.mod` by `lint:docs`
 | `code.dny.dev/ssrf` | v0.3.0 | The SSRF guard's dial-time address check for client-supplied URLs (`internal/ssrfguard`) |
 | `github.com/go-jose/go-jose/v4` | v4.1.9 | Verifying IdP ID tokens, client assertions and the JWKS. The only JOSE/OIDC library: no go-oidc, no x/oauth2 ([ADR-0026](adr/0026-idp-adapters-go-jose-only.md)). |
 | `golang.org/x/net` | v0.64.0 | `idna`: shows punycode on the consent page |
-| `modernc.org/sqlite` | v1.62.0 | The pure-Go SQLite store (the default store). |
+| `modernc.org/sqlite` | v1.63.0 | The pure-Go SQLite store (the default store). |
 | `github.com/jackc/pgx/v5` | v5.13.0 | The PostgreSQL store, for several replicas (`internal/store/postgres`) |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | Reads the PostgreSQL service file the driver would read, to check the secret files it names are private (`internal/store/postgres`) |
 | `golang.org/x/sys` | v0.50.0 | The peer credentials of a stdio process asking the token socket (`internal/upstream/stdio`); `prctl` to make byward non-dumpable (`internal/server`); the Landlock system calls that isolate each stdio process (`internal/isolation`) |
