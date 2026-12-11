@@ -4,9 +4,11 @@
 # go.mod requires, a direct requirement with no row, a row for a module go.mod does not require
 # directly, or a module in two rows. A row names one or more modules, each its full path in
 # backticks in the first cell, and the one version they share in the second. A direct requirement is
-# one go.mod's require directives give without an "// indirect" comment. Like
-# posture-tests-check.sh, also fails when the table has no rows, so a reformatted table cannot pass
-# by checking nothing. Part of `mise run check` (lint:docs); docs/maintainers/dependencies.md says
+# one go.mod's require directives give without an indirect comment, as Go reads one
+# (golang.org/x/mod modfile isIndirect: the comment's words are "indirect" alone, or start with
+# "indirect;"). It reads the section as posture-tests-check.sh reads its own (CRLF, the "## " heading
+# matched whole) and, like it, also fails when the table has no rows, so a reformatted table cannot
+# pass by checking nothing. Part of `mise run check` (lint:docs); docs/maintainers/dependencies.md says
 # how to update the table.
 # Exit 1: the table and go.mod disagree. Exit 2: the page, the section's rows or go.mod are missing.
 # Usage: sh scripts/dependency-table-check.sh [repository root]
@@ -19,9 +21,13 @@ gomod="$root/go.mod"
 
 # "R MODULE VERSION" for each direct requirement, in a require block or on a require line of its own.
 required=$(awk '
-  function req(l, f) {
-    if (l ~ /\/\/[ \t]*indirect([ \t;]|$)/) return
-    sub(/\/\/.*/, "", l)
+  function req(l, f, c, w, n) {
+    if (index(l, "//")) {
+      c = substr(l, index(l, "//") + 2)
+      n = split(c, w)
+      if ((n == 1 && w[1] == "indirect") || (n > 1 && w[1] == "indirect;")) return
+      l = substr(l, 1, index(l, "//") - 1)
+    }
     gsub(/"/, "", l)
     sub(/^[ \t]+/, "", l)
     if (split(l, f, /[ \t]+/) >= 2) print "R", f[1], f[2]
@@ -33,7 +39,7 @@ required=$(awk '
   /^require[ \t]/ { l = $0; sub(/^require[ \t]+/, "", l); req(l) }' "$gomod")
 
 # "T LINE MODULE VERSION" for each module in a row of the section's table; the version is the rest
-# of the line, spaces and all, or "-" for an empty cell.
+# of the line, spaces and all, or "(empty)" for an empty cell.
 rows=$(awk '
   { sub(/\r$/, "") } # a page checked out with CRLF line endings reads as with LF
   /^## / { in_section = ($0 == "## Dependencies and supply chain"); next }
@@ -43,7 +49,7 @@ rows=$(awk '
     gsub(/^[ \t]+|[ \t]+$/, "", version)
     while (match(mods, /`[^`]+`/)) {
       count++
-      print "T", NR, substr(mods, RSTART + 1, RLENGTH - 2), (version == "" ? "-" : version)
+      print "T", NR, substr(mods, RSTART + 1, RLENGTH - 2), (version == "" ? "(empty)" : version)
       mods = substr(mods, RSTART + RLENGTH)
     }
   }
