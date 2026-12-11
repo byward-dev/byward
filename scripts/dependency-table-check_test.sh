@@ -108,7 +108,7 @@ $rows" "$gomod
 require example.com/c v1.0.0 // see #1" 'requires example.com/c v1.0.0 directly'
 # An indirect comment as Go reads one (golang.org/x/mod modfile isIndirect): its words are "indirect"
 # alone, or start with "indirect;". Any other comment leaves the requirement direct.
-for comment in '// indirect' '//indirect' '//	indirect	' '// indirect; pinned for #1'; do
+for comment in '// indirect' '//indirect' '//	indirect	' '// indirect; pinned' '// indirect; pinned for #1'; do
   check "an indirect comment: $comment" 0 "$head
 $rows" "$gomod
 require example.com/c v1.0.0 $comment"
@@ -118,6 +118,9 @@ for comment in '// indirect pinned' '// indirect;' '// see // indirect' '// indi
 $rows" "$gomod
 require example.com/c v1.0.0 $comment" 'requires example.com/c v1.0.0 directly'
 done
+check "a comment line inside a require block" 0 "$head
+$rows" "$(printf '%s\n' "$gomod" | sed 's|^	example.com/a v1.2.3|	// pinned for #1\
+	example.com/a v1.2.3|')"
 check "a quoted module path" 0 "$head
 $rows" "$(printf '%s\n' "$gomod" | sed 's|example.com/a v1.2.3|"example.com/a" v1.2.3|')"
 check "a backticked name in the purpose cell is no module" 0 "$head
