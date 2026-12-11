@@ -441,20 +441,24 @@ deprecates RSA, ECDSA and EdDSA signatures after 2030 and disallows them after 2
 
 ## Dependencies and supply chain
 
-Direct modules (`go.mod`):
+Direct modules (`go.mod`), checked against `go.mod` by `lint:docs`
+([updating a dependency](maintainers/dependencies.md)):
 
 | Module | Version | Purpose |
 |---|---|---|
 | `code.dny.dev/ssrf` | v0.3.0 | The SSRF guard's dial-time address check for client-supplied URLs (`internal/ssrfguard`) |
 | `github.com/go-jose/go-jose/v4` | v4.1.9 | Verifying IdP ID tokens, client assertions and the JWKS. The only JOSE/OIDC library: no go-oidc, no x/oauth2 ([ADR-0026](adr/0026-idp-adapters-go-jose-only.md)). |
-| `golang.org/x/net` | v0.62.0 | `idna`: shows punycode on the consent page |
-| `modernc.org/sqlite` | v1.61.1 | The pure-Go SQLite store (the default store). |
-| `github.com/jackc/pgx/v5` | v5.12.0 | The PostgreSQL store, for several replicas (`internal/store/postgres`) |
+| `golang.org/x/net` | v0.64.0 | `idna`: shows punycode on the consent page |
+| `modernc.org/sqlite` | v1.62.0 | The pure-Go SQLite store (the default store). |
+| `github.com/jackc/pgx/v5` | v5.13.0 | The PostgreSQL store, for several replicas (`internal/store/postgres`) |
+| `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | Reads the PostgreSQL service file the driver would read, to check the secret files it names are private (`internal/store/postgres`) |
 | `golang.org/x/sys` | v0.50.0 | The peer credentials of a stdio process asking the token socket (`internal/upstream/stdio`); `prctl` to make byward non-dumpable (`internal/server`); the Landlock system calls that isolate each stdio process (`internal/isolation`) |
 | `github.com/go-logr/logr` | v1.4.4 | Routes the tracing SDK's own errors into byward's log (`internal/tracing`) |
-| `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | Tests only: the real-client and assertion-contract tests |
+| `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | Tests only: the real-client and assertion-contract tests |
+| `github.com/google/jsonschema-go` | v0.4.3 | Tests only: validates files against the generated resources file schema (`internal/config`) |
 | `github.com/prometheus/client_golang` | v1.25.0 | `/metrics` |
-| `go.opentelemetry.io/otel`, `…/sdk`, `…/trace`, `contrib/exporters/autoexport` | v1.47.0 / v0.72.0 | Traces, used only when `OTEL_TRACES_EXPORTER` is set |
+| `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/sdk`, `go.opentelemetry.io/otel/trace` | v1.47.0 | Traces, used only when `OTEL_TRACES_EXPORTER` is set |
+| `go.opentelemetry.io/contrib/exporters/autoexport` | v0.72.0 | The span exporter `OTEL_TRACES_EXPORTER` names (`internal/tracing`) |
 
 Proxy-token cryptography is the Go standard library only: `crypto/aes`, `crypto/cipher` GCM,
 `crypto/sha256` and `crypto/rand`.
