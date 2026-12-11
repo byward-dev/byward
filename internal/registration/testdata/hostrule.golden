@@ -38,7 +38,7 @@
   browser: "@.example", goes there false, unicode "@.example"
   transitional: "@.example"
 "xn--xn--abc-t2a.example"
-  browser: "xn--xn--abc-t2a.example", goes there false, unicode "xn--abcü.example"
+  browser: "xn--xn--abc-t2a.example", goes there false, unicode "xn--xn--abc-t2a.example"
   transitional: "xn--xn--abc-t2a.example"
 ""
   browser: "", goes there false, unicode ""
