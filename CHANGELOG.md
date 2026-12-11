@@ -109,7 +109,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
-- **Built with Go 1.27.5 and golang.org/x/net v0.64.0** for GO-2026-7037, GO-2026-7038,
+- **Built with Go 1.27.5 and golang.org/x/net v0.64.0** ([#899](https://github.com/byward-dev/byward/pull/899)) for GO-2026-7037, GO-2026-7038,
   GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052: excessive CPU, memory or allocations
   on crafted media types, multipart field names, JSON errors, IDNA hostnames and forwarded
   trailers, and an HTTP/2 connection through an HTTPS proxy pooled under the target's authority.
