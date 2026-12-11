@@ -140,12 +140,12 @@ check "a table before the section is not checked" 0 "# Security posture
 | Module | Version | Purpose |
 |---|---|---|
 $rows" "$gomod"
-# awk writes the carriage return the same everywhere; some BSD seds write a literal r for \r.
 check "a subheading does not end the section" 1 "$head
 
 ### Tests only
 
 | \`example.com/a\` | v1.2.2 | A |" "$gomod" '`example.com/a` is v1.2.2 here'
+# awk writes the carriage return the same everywhere; some BSD seds write a literal r for \r.
 check "a page and go.mod with CRLF line endings" 0 "$(printf '%s\n' "$head" "$rows" | awk '{ printf "%s\r\n", $0 }')" \
   "$(printf '%s\n' "$gomod" | awk '{ printf "%s\r\n", $0 }')"
 check "a section with no module rows" 2 "$head" "$gomod" 'no module rows'
