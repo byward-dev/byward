@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/byward-dev/byward/internal/mcpheader"
 )
 
 // upstream reads the upstream: an HTTP URL or a stdio command, exactly one of them. dashes says the
@@ -292,8 +294,8 @@ func (c *Config) upstreamCredential(r *Resource, v *Values) []error {
 }
 
 // mcpHeaders are the request headers MCP and its transport need at the upstream, so the operator
-// may not strip them: MCPRequestHeaders and the transport's own. The 2026-07-28 revision also
-// requires every Mcp-Param-* header to be forwarded (MCPParamPrefix).
+// may not strip them: mcpheader.MCPRequestHeaders and the transport's own. The 2026-07-28 revision also
+// requires every Mcp-Param-* header to be forwarded (mcpheader.MCPParamPrefix).
 var mcpHeaders = withMCPHeaders(map[string]bool{"Accept": true, "Content-Type": true, "Content-Length": true, "Transfer-Encoding": true, "Host": true})
 
 // parseStripHeaders reads BYWARD_UPSTREAM_STRIP_HEADERS: header names, canonical with _ read as -, the
@@ -317,8 +319,8 @@ func parseStripHeaders(val Value) ([]string, []error) {
 			errs = append(errs, refusedForm(val, at(i), n, want, "it is not a header name"))
 		case mcpHeaders[h]:
 			errs = append(errs, refusedMeaning(val, at(i), h, want, "MCP needs it at the upstream; remove it from the list"))
-		case strings.HasPrefix(h, MCPParamPrefix):
-			errs = append(errs, refusedMeaning(val, at(i), "a header starting "+MCPParamPrefix, want, "MCP needs it at the upstream; remove it from the list"))
+		case strings.HasPrefix(h, mcpheader.MCPParamPrefix):
+			errs = append(errs, refusedMeaning(val, at(i), "a header starting "+mcpheader.MCPParamPrefix, want, "MCP needs it at the upstream; remove it from the list"))
 		case h == "Traceparent" || h == "Tracestate":
 			errs = append(errs, refusedMeaning(val, at(i), h, want, "with tracing on, the proxy sets it from the inbound trace context; remove it from the list"))
 		default:

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/byward-dev/byward/internal/mcpheader"
 )
 
 // reservedHeaders may not be set by any upstream header setting (the assertion, upstream
@@ -15,19 +17,9 @@ var reservedHeaders = withMCPHeaders(map[string]bool{"Host": true, "Cookie": tru
 	"Trailer": true, "Accept": true, "Accept-Encoding": true, "Forwarded": true, "Origin": true, "Referer": true,
 	"Traceparent": true, "Tracestate": true, "Baggage": true, "Www-Authenticate": true})
 
-// MCPRequestHeaders are the request headers MCP's Streamable HTTP transport defines (2025-11-25 and
-// 2026-07-28), spelled as the spec spells them: the one list the header rules check against. No
-// upstream header setting may name one (reservedHeaders), the operator may not strip one
-// (mcpHeaders), and a browser's preflight may send them (origin's CORS list).
-var MCPRequestHeaders = []string{"Mcp-Session-Id", "Mcp-Protocol-Version", "Mcp-Method", "Mcp-Name", "Last-Event-ID"}
-
-// MCPParamPrefix starts the Mcp-Param-{name} headers a 2026-07-28 client mirrors tool parameters
-// into, in canonical form.
-const MCPParamPrefix = "Mcp-Param-"
-
-// withMCPHeaders adds MCPRequestHeaders, in canonical form, to m and returns it.
+// withMCPHeaders adds mcpheader.MCPRequestHeaders, in canonical form, to m and returns it.
 func withMCPHeaders(m map[string]bool) map[string]bool {
-	for _, h := range MCPRequestHeaders {
+	for _, h := range mcpheader.MCPRequestHeaders {
 		m[CanonicalHeader(h)] = true
 	}
 	return m
@@ -80,7 +72,7 @@ func relied(n string) string {
 	if reservedHeaders[n] {
 		return n
 	}
-	for _, p := range []string{"X-Forwarded-", "Proxy-", "Sec-", "Access-Control-", MCPParamPrefix} {
+	for _, p := range []string{"X-Forwarded-", "Proxy-", "Sec-", "Access-Control-", mcpheader.MCPParamPrefix} {
 		if strings.HasPrefix(n, p) {
 			return "a header starting " + p
 		}

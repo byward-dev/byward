@@ -322,7 +322,7 @@ func TestListedOriginGetsCORSAndPreflight(t *testing.T) {
 // 128 bytes), beside the fixed list, and no other name it requests.
 func TestAPreflightAllowsOnlyTheValidMcpParamHeadersItRequestsWithinTheCaps(t *testing.T) {
 	// The fixed list a browser MCP client needs, written out: built from the code's list
-	// (config.MCPRequestHeaders), a dropped name would pass unnoticed.
+	// (mcpheader.MCPRequestHeaders), a dropped name would pass unnoticed.
 	const fixed = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID"
 	atCap := "mcp-param-" + strings.Repeat("a", 128-len("mcp-param-")) // 128 bytes
 	many := make([]string, 37)
