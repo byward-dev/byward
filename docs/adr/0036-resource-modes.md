@@ -3,8 +3,8 @@
 - Status: Proposed; built after v0.7. It is accepted only when the prototype in §17 passes. Amends ADR-0001 (§4),
   ADR-0003 (§1, §3), ADR-0007 (§4), ADR-0015 (§1, §6, Context), ADR-0020 (§2, §3) and ADR-0035 (§1, §2,
   §7, §8, Consequences); supersedes ADR-0004 for resources in gateway mode.
-- Date: 2026-12-08
-- Issue: #871 (direction)
+- Date: 2026-12-08; amended 2026-12-12 (§§18–25: tool views, tool groups and the tool-permission shape)
+- Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
 
@@ -161,6 +161,7 @@ decides something):
      reads the body, and a modern request's `Mcp-Method` and `Mcp-Name` must match it (400, `-32020`);
      names are exact and case-sensitive; every list is filtered, streamed ones included; deny by default;
      never fail open; plain allow lists, no policy language.
+   - §24 makes the shape exact: one key per kind, how kinds combine, and toolsets.
    - _Why:_ a rule sits next to the server it governs, and naming a set once keeps role and group IDs out
      of every rule. Precedents: Tailscale's named groups, Pomerium's per-route policy (without its
      pitfalls).
@@ -190,7 +191,8 @@ decides something):
 6. **Names: always prefixed.**
    - Tools and prompts are `<upstream>_<name>`; resources are `<upstream>+<uri>`. This holds even with
      one upstream, so names do not change when a second is added.
-   - Upstream names are `[a-z0-9-]`, so they hold neither `_` nor `+`.
+   - Upstream names are `[a-z0-9-]`, so they hold neither `_` nor `+`. §23 narrows them to the draft
+     group-name rule.
    - byward resolves a name by exact lookup in a table, never by splitting it.
    - A prefixed tool or prompt name longer than 128 characters, or outside `[A-Za-z0-9_.-]`, is hidden, with a warning at startup
      and in `check`, and an audit record.
@@ -331,6 +333,7 @@ decides something):
 13. **Words** (`CONTEXT.md`, marked proposed until this ADR is accepted).
     - New entries: **Direct mode**, **Gateway mode**, **Tool permission** and **Caller set** (config key
       `callers`).
+    - The amendment (§§18–25) adds **Tools view**, **Tool group**, **Toolset** and **Add-on**.
     - **Protected resource** avoids "gateway" alone and points to gateway mode; **Access gate** points to
       tool permission; **Upstream** is unchanged, and "target" stays a word to avoid.
     - _Why:_ "relay" already names the HTTP adapter (`internal/upstream/relay`, ADR-0003), and
@@ -399,7 +402,156 @@ decides something):
     - [ ] a test that `list_changed` reaches every session, before the modern-client, legacy-upstream pair
       is lifted to several replicas (§10);
     - [ ] a `tools/list` over N stdio upstreams, timed (§14);
-    - [ ] a cross-upstream Landlock test in Linux CI (§14).
+    - [ ] a cross-upstream Landlock test in Linux CI (§14);
+    - [ ] the per-resource `tools-view` key, with only `merged` implemented (§18);
+    - [ ] the merged-view add-on seam with a trivial test add-on, and a test that every add-on's output is
+      a subset of the caller's `tools/list`, with identical definitions (§22);
+    - [ ] the tool-permission config shape of §24 (points 1 to 4), with tests that an unknown kind, an
+      empty set and a dangling reference each refuse startup;
+    - [ ] only if the search view is prototyped: `call_tool_read` never reaches a tool that is not read,
+      and the tier check runs after the permission check (§19).
+
+**Amendment of 2026-12-12: tool views, tool groups and the tool-permission shape.** Sections 18 to 25
+were settled with the maintainer on 2026-12-12, from research of that date outside the repository: a
+survey of gateways with a search view, of tool grouping, of whether MCP clients use tool annotations
+for approval, of permission extensibility, and of where MCP tool discovery is heading. Each finding is
+summarised where it decides something.
+
+18. **Two views of a resource's tools.**
+    - A gateway resource serves its tools in one of two views, set per resource:
+      `tools-view: "merged" | "search"`.
+      - **Merged** (the default, agentgateway's style): `tools/list` is every upstream's tools under
+        prefixed names (§6), filtered by tool permissions (§4).
+      - **Search** (mcpproxy-go's style): `tools/list` is three fixed meta-tools, and the model finds
+        tools by searching (§§19, 20).
+    - One view per resource. A `views` shorthand may come later.
+    - `tools-view` affects tools only. Prompts and resources keep the merged, prefixed,
+      permission-filtered lists (§§4, 6, 12) in both views (§21).
+    - **Build order:** merged first. The search view is a later slice; client demand is checked at the
+      MCP soft freeze (2027-01-15) before it is built.
+    - _Why:_ a long merged list loads the model's context, and several gateways answer that with a
+      search view (mcpproxy-go v0.77.0, ToolHive's optimizer v0.79.1, Obot v0.29.1, LiteLLM v1.113.3,
+      MuleSoft, Cloudflare); agentgateway v1.8.1, ContextForge v1.1.3 and Microsoft's gateway v1.0.1
+      have none. The MCP project has standardized no search method, and its draft
+      "Progressive Disclosure via Groups" extension has no decision yet, so the search view is byward's
+      own and stays swappable.
+
+19. **The search view's meta-tools, and a tool's tier.**
+
+    | Tool | Annotations | Reaches |
+    |---|---|---|
+    | `search_tools{query, limit}` | `readOnlyHint: true` | the caller's visible catalogue |
+    | `call_tool_read{name, arguments}` | `readOnlyHint: true` | read-tier tools only |
+    | `call_tool{name, arguments}` | `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: true` | any tool the caller may use |
+
+    - `arguments` is an object, never a JSON string.
+    - **A tool's tier** comes from the operator's per-upstream `tiers` map (exact names) first, then the
+      upstream's annotations, then the spec's defaults. A tool with no annotations is not read.
+    - `call_tool_read` never reaches a tool that is not read: it answers a tool result with `isError`
+      naming `call_tool`. A test pins this.
+    - **The tier is never a permission.** Whether the caller may use the tool is decided only by §4.
+      The tier check runs after the permission check, so it never reveals a refused tool.
+    - Following from existing rules (§§4, 6, 11, 15): `name` resolves by exact lookup; a refused name
+      and a missing one get the same answer; a modern request's `Mcp-Name` names the meta-tool, and the
+      inner name is read from the body's `arguments`; the audit records the inner prefixed name and its
+      upstream.
+    - _Why two variants, not three:_ VS Code 1.150.0, Codex rust-v0.177.3 and ChatGPT skip confirmation
+      for read-only tools, so the read variant is what changes clients' prompting. Codex also
+      auto-approves a tool whose `destructiveHint` and `openWorldHint` are both false, so a separate
+      "write" variant would run without a prompt there. Clients take the hint as given, which is why
+      `call_tool_read` must never reach a tool that is not read.
+    - Annotations stay untrusted (§4): a lying upstream can change only how a client prompts, never what
+      a caller may use, and the operator's `tiers` overrides it.
+    - Confidence 88 %; real client runs (the v0.10 sitting) are what raises it.
+    - _Rejected:_ three variants (read, write, destructive), for the reason above; annotations as a
+      permission input (§4).
+
+20. **Search ranking and results.**
+    - Lexical BM25, written by hand, in memory, per resource.
+    - Field weights (Obot's): tool name ×4 (split on `_`, `-`, `.` and camelCase), upstream name ×2,
+      description ×2, parameter names and descriptions ×1. An exact name match goes to the top; ties
+      sort by name.
+    - The index is rebuilt when an upstream's tool list changes (`listChanged`, §5).
+    - A result carries `{name, description, inputSchema, annotations, call_with}`. `limit` defaults to
+      10, at most 50. No `describe_tool` and no compact format in v1.
+    - Results are filtered by the caller's permissions before ranking and before the limit. No count of
+      hidden tools is given (§11).
+    - A search resource's `tools/list` is the three fixed meta-tools, the same for every caller.
+    - _Why:_ mcpproxy-go and Obot use BM25, and Docker writes it by hand; filtering after the limit would
+      return short pages and let counts reveal hidden tools.
+    - _Rejected:_ embeddings (an outbound model service and a new secret); Bleve (a large dependency
+      tree; reconsidered only if stemming is needed).
+
+21. **Prompts and resources in a search resource are not searchable.**
+    - They keep the merged, prefixed, permission-filtered lists (§§4, 6, 12).
+    - _Why:_ in the spec, prompts are user-controlled and resources application-driven; they don't load
+      the model's tool context. Obot, ToolHive, mcpproxy-go, Docker and LiteLLM (per key) do the same.
+    - Revisited if the MCP roadmap's "progressive discovery" item, which names resources too, reaches the
+      spec.
+
+22. **Merged-view add-ons.**
+    - A resource in the merged view may list add-ons, in order (`merged-addons`).
+    - An add-on reads only the caller's visible catalogue. It may add methods, `_meta` or a different
+      serialization; it never adds items and never routes calls.
+    - A test pins this: every add-on's output is a subset of the caller's `tools/list`, with identical
+      definitions.
+    - The prototype ships a trivial test add-on to prove the seam. Tool groups (§23) are expected to be
+      the first real add-on; deferred schemas may follow.
+    - _Why:_ a discovery feature then changes how the catalogue is presented, never what a caller may see
+      or call.
+
+23. **Tool groups: discovery only, never a permission unit.**
+    - A **tool group** is a named subset of a caller's catalogue, for discovery. The default is one group
+      per upstream.
+    - It follows the draft "Progressive Disclosure via Groups" extension (`groups/list`, `groups/get`).
+      `groups/get` returns a subset of `tools/list`, with identical definitions.
+    - Groups across upstreams come later, as data: `{upstream, tools: [exact names | "*"]}`.
+    - **Names:** upstream names follow the draft's group-name rule (1 to 64 characters: lowercase
+      letters, digits and single hyphens, none leading or trailing), and share one namespace with group
+      names. A prefixed tool name over 64 characters gives a warning.
+    - The resource's `instructions` are built from the upstream list.
+    - An upstream byward trusts may feed discovery (instructions, groups), never access.
+    - _Why:_ the draft itself says "discovery gating is not access control", and a group that granted
+      access would widen it whenever a tool joined the group.
+    - _Rejected:_ a group as a permission unit (§24).
+
+24. **The tool-permission shape** (makes §4 exact).
+    1. **One explicit key per kind, on both sides.** A caller set has one key per kind of caller
+       (`roles`, `groups`, `app-roles`, `app-client-ids`); a rule has one key per kind of target
+       (`allow`, `toolsets`). No prefix strings, operators, negation or deny rules.
+    2. **AND across kinds within a caller set, OR within a kind, and the union across caller sets and
+       rules.** This is the access gate's existing rule: a user must pass every list that is set, and
+       any entry of one list is enough.
+    3. **An unknown kind refuses startup,** on an older byward too: the strict reader names the key.
+       Ignoring it would widen access, since kinds are ANDed.
+    4. **Empty sets and dangling references refuse startup.**
+    5. **Toolsets:** an upstream may name lists of its tools' exact names, and its rules may use them.
+       A rule never references a tool group. _Deferred:_ whether a tool group may reference a toolset
+       is decided when groups across upstreams are built; the default group per upstream never needs
+       it.
+    6. **Tooling:** `check --explain`, `--as <user>`, `--diff --no-new-access` and JSON output; a
+       `permission_rule` field on `mcp_request_handled`; `doctor` warns about allowed names the upstream
+       does not serve.
+    7. **Later kinds:** `tenants` (it needs the tenant ID sealed in the proxy token), `users`, `clients`,
+       a scope condition (§11); and a log-only shadow mode.
+    8. _Rejected:_ a `trusted` upstream flag that turns annotations into grants; customer plans in
+       byward's config.
+
+    Confidence about 90 %, with point 5's question deferred.
+
+25. **Changed tool definitions: pinning, later.**
+    - Not in v1. Later, an issue under the gateway-mode epic: an optional per-upstream
+      `pins: {"<tool>": "sha256:..."}`.
+    - The hash covers the name, the description, the input and output schemas, and the annotations,
+      since a hint that flips changes how clients prompt (§19).
+    - `check` prints the current hashes. A tool whose hash does not match is hidden and audited, in both
+      views.
+    - A pin is stateless data, not a policy language (ADR-0001 §4).
+    - **The gap until pins ship:** a new tool is covered by deny by default once an upstream has rules
+      (§4), but a changed definition is served as it changes.
+    - _Rejected:_ an approval queue (mcpproxy-go; stateful, beyond an auth proxy); per-call revisions
+      (Obot; they fit the search view only); serving a pinned definition the upstream no longer has
+      (LiteLLM; it misleads the model and the audit).
 
 ## Consequences
 
@@ -417,7 +569,9 @@ decides something):
     (ADR-0035's planned invariant 24, per upstream).
 - **The Bundle A sitting's table gains two columns:** the negotiated protocol revision, and whether
   URL-mode elicitation works.
-- **More configuration:** `callers`, rules per upstream, `-env` keys, and comments in the resources file.
+- **More configuration:** `callers`, rules per upstream, `-env` keys, and comments in the resources file;
+  with the amendment, `tools-view`, `merged-addons`, `toolsets` and `tiers`.
+- **A known gap until pins ship (§25):** a changed tool definition is served as it changes.
 - **Gateway mode is single-replica in v1;** deployments with several replicas keep their gateway
   resources on one, or wait for §10's lifts.
 - **Open:**
@@ -425,7 +579,8 @@ decides something):
   - whether `--dev`'s inline secret (ADR-0020 §2) stays beside the `-env` form (§2);
   - whether `app-tokens` stays the global switch that turns app-only tokens on (§7);
   - where the legacy-client, modern-upstream pair falls in §10's order of lifts (modern-modern first,
-    legacy-legacy next and modern client with legacy upstream last are decided).
+    legacy-legacy next and modern client with legacy upstream last are decided);
+  - whether a tool group may reference a toolset (§24, point 5).
 
 ## Considered options
 
