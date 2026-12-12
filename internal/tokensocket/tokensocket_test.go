@@ -26,7 +26,8 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// guard bounds every wait on the socket, so a hang fails the test instead of the run.
+// guard bounds every wait on the socket, so a hang fails the test instead of the run; a copy of
+// the stdio upstream's tests' guard.
 const guard = 10 * time.Second
 
 // refusalMsg is the message a refused peer is logged with.

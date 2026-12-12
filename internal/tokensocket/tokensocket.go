@@ -26,7 +26,7 @@ import (
 // API token on, when On-Behalf-Of is on (ADR-0017, amended for stdio).
 const EnvDownstreamTokenSocket = "BYWARD_DOWNSTREAM_TOKEN_SOCKET"
 
-// Errors a token socket answers with, besides the ones Config.DownstreamToken gives.
+// Errors a token socket answers with, besides the ones the answer func given to Listen returns.
 const (
 	// TokenRefused: the peer is neither the upstream process nor one of its descendants.
 	TokenRefused = "refused"
