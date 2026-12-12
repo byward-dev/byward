@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,13 +42,16 @@ type staticFile struct {
 // needs its case in duplicateKey's decodedByEncodingJSON, or keys there that differ only in case
 // would pass as two.
 type staticEntry struct {
-	ClientID     string          `json:"client_id"`
-	ClientName   string          `json:"client_name"`
-	AuthMethod   AuthMethod      `json:"token_endpoint_auth_method"`
-	RedirectURIs []string        `json:"redirect_uris"`
-	SecretFile   string          `json:"client_secret_file"`
-	JWKS         json.RawMessage `json:"jwks"`
-	JWKSFile     string          `json:"jwks_file"`
+	ClientID     string     `json:"client_id"`
+	ClientName   string     `json:"client_name"`
+	AuthMethod   AuthMethod `json:"token_endpoint_auth_method"`
+	RedirectURIs []string   `json:"redirect_uris"`
+	// GrantTypes, when given, are the grants the client may use: authorization_code,
+	// refresh_token and JWTBearer (ADR-0034 §4). Absent means authorization_code and refresh_token.
+	GrantTypes []string        `json:"grant_types"`
+	SecretFile string          `json:"client_secret_file"`
+	JWKS       json.RawMessage `json:"jwks"`
+	JWKSFile   string          `json:"jwks_file"`
 	// Present only to give inline secrets a clear error (ADR-0008 Consequences).
 	ClientSecret *string `json:"client_secret"`
 }
@@ -447,11 +451,22 @@ func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([
 	if len(name) > MaxClientNameLen || strings.ContainsFunc(name, unicode.IsControl) {
 		return nil, fmt.Errorf("client_name: at most %d characters, no control characters", MaxClientNameLen)
 	}
-	if err := ValidateRedirects(e.RedirectURIs); err != nil {
-		// The operator's stderr at startup and check: the URI as logs may show it (forLog).
-		return nil, forLog(err, e.RedirectURIs)
+	grants, err := staticGrants(e.GrantTypes)
+	if err != nil {
+		return nil, err
 	}
-	c := &staticClient{name: name, redirects: e.RedirectURIs,
+	switch {
+	case slices.Contains(grants, "authorization_code"):
+		if err := ValidateRedirects(e.RedirectURIs); err != nil {
+			// The operator's stderr at startup and check: the URI as logs may show it (forLog).
+			return nil, forLog(err, e.RedirectURIs)
+		}
+	case e.RedirectURIs != nil:
+		// A client without the authorization_code grant never redirects, and with no redirect URI
+		// /authorize refuses it.
+		return nil, errors.New("redirect_uris: only with the authorization_code grant")
+	}
+	c := &staticClient{name: name, redirects: e.RedirectURIs, grants: grants,
 		clientAuth: clientAuth{id: e.ClientID, methods: []AuthMethod{e.AuthMethod}, jti: jti}}
 	secretMethod := e.AuthMethod == ClientSecretBasic || e.AuthMethod == ClientSecretPost
 	switch {
@@ -500,6 +515,29 @@ func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([
 	return c, nil
 }
 
+// staticGrants are a static entry's grant_types (ADR-0034 §4): absent, authorization_code and
+// refresh_token, as before the field existed; given, a non-empty list of grants the broker knows,
+// each once.
+func staticGrants(listed []string) ([]string, error) {
+	if listed == nil {
+		return []string{"authorization_code", "refresh_token"}, nil
+	}
+	if len(listed) == 0 {
+		return nil, errors.New("grant_types: list at least one grant, or leave the field out")
+	}
+	known := append(GrantTypes(), JWTBearer)
+	for i, g := range listed {
+		if !slices.Contains(known, g) {
+			// Named by index, never quoted, as the file's other refusals are (didYouMean).
+			return nil, fmt.Errorf("grant_types[%d]: one of %s", i, strings.Join(known, ", "))
+		}
+		if slices.Contains(listed[:i], g) {
+			return nil, fmt.Errorf("grant_types[%d]: duplicate", i)
+		}
+	}
+	return slices.Clone(listed), nil
+}
+
 func resolve(dir, p string) string {
 	if filepath.IsAbs(p) {
 		return p
@@ -512,14 +550,19 @@ type staticClient struct {
 	clientAuth
 	name      string
 	redirects []string
+	grants    []string // staticGrants
 }
 
 func (c *staticClient) Name() string      { return c.name }
 func (c *staticClient) Trust() TrustLevel { return Verified }
 
-// AllowsRefresh is true: a static client counts as having registered the refresh_token grant, so it
-// gets refresh tokens with or without offline_access (ADR-0006, amendment 2026-11-14).
-func (c *staticClient) AllowsRefresh() bool { return true }
+// AllowsRefresh is true unless grant_types leaves refresh_token out: a static client counts as
+// having registered the refresh_token grant, so it gets refresh tokens with or without
+// offline_access (ADR-0006, amendment 2026-11-14).
+func (c *staticClient) AllowsRefresh() bool { return slices.Contains(c.grants, "refresh_token") }
+
+// AllowsJWTBearer reports whether grant_types lists the jwt-bearer grant (ADR-0034 §4).
+func (c *staticClient) AllowsJWTBearer() bool { return slices.Contains(c.grants, JWTBearer) }
 
 // RedirectAllowed applies ADR-0009 against the registered redirect URIs.
 func (c *staticClient) RedirectAllowed(redirectURI string) error {

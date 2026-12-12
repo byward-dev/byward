@@ -65,7 +65,12 @@ func TestOnlyClientIDURLsMeetingDraftSection3AreAccepted(t *testing.T) {
 // except ChatGPT's, which offers a signed assertion first (its preferred method) and none.
 var methodsOf = map[string][]AuthMethod{"chatgpt": {PrivateKeyJWT, None}}
 
-// The documents real clients publish are accepted, with grants cut to what the broker supports.
+// grantsOf is each published document's grants as kept: authorization_code and refresh_token,
+// and the jwt-bearer grant claude.ai's document lists (kept for a CIMD client, ADR-0034 §4; with
+// none as its only method, its ID-JAG redemption is refused all the same).
+var grantsOf = map[string][]string{"claude-ai": {"authorization_code", "refresh_token", JWTBearer}}
+
+// The documents real clients publish are accepted, with grants cut to what a CIMD client may use.
 func TestRealClientDocumentsAreAccepted(t *testing.T) {
 	for _, name := range clientdocs.Names {
 		t.Run(name, func(t *testing.T) {
@@ -78,8 +83,12 @@ func TestRealClientDocumentsAreAccepted(t *testing.T) {
 			if !ok {
 				want = []AuthMethod{None}
 			}
-			if !slices.Equal(m.methods, want) || !slices.Equal(m.grants, []string{"authorization_code", "refresh_token"}) {
-				t.Fatalf("methods %v (want %v), grants %v", m.methods, want, m.grants)
+			grants, ok := grantsOf[name]
+			if !ok {
+				grants = []string{"authorization_code", "refresh_token"}
+			}
+			if !slices.Equal(m.methods, want) || !slices.Equal(m.grants, grants) {
+				t.Fatalf("methods %v (want %v), grants %v (want %v)", m.methods, want, m.grants, grants)
 			}
 			if err := MatchRedirect(m.redirects, d.Redirect); err != nil {
 				t.Fatalf("redirect %s: %v", d.Redirect, err)
@@ -133,6 +142,32 @@ func TestUnsupportedListedAuthMethodsAreDroppedAndTheRestKept(t *testing.T) {
 		"jwks_uri": "https://app.example/jwks.json"}))
 	if err != nil || !slices.Equal(m.methods, []AuthMethod{None, PrivateKeyJWT}) || m.jwksURI == "" {
 		t.Fatalf("%+v, %v", m, err)
+	}
+}
+
+// A CIMD client keeps the jwt-bearer grant its document lists, beside the code and refresh grants,
+// so it may redeem an ID-JAG (ADR-0034 §4); a document that leaves it out does not get it.
+func TestACIMDClientKeepsTheJWTBearerGrantItLists(t *testing.T) {
+	for name, tc := range map[string]struct {
+		grants    []string
+		want      []string
+		jwtBearer bool
+	}{
+		"listed":     {[]string{"authorization_code", JWTBearer, "client_credentials"}, []string{"authorization_code", JWTBearer}, true},
+		"not listed": {[]string{"authorization_code", "refresh_token"}, []string{"authorization_code", "refresh_token"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, err := parseCIMD(cimdID, doc(map[string]any{"grant_types": tc.grants}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(m.grants, tc.want) {
+				t.Errorf("grants %v, want %v", m.grants, tc.want)
+			}
+			if c := (&cimdClient{metadataClient: metadataClient{grants: m.grants}}); c.AllowsJWTBearer() != tc.jwtBearer {
+				t.Errorf("AllowsJWTBearer() = %t, want %t", c.AllowsJWTBearer(), tc.jwtBearer)
+			}
+		})
 	}
 }
 

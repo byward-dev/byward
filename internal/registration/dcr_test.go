@@ -122,6 +122,29 @@ func TestARegisteredClientIsPublicWithOnlySupportedScopesAndGrants(t *testing.T)
 	}
 }
 
+// A DCR client never gets the jwt-bearer grant, even when it asks: its random client ID cannot be
+// named in an ID-JAG in advance (ADR-0034 §4). The response leaves the grant out, and the client
+// registered cannot redeem one.
+func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
+	r := newDCR(memory.New(), newClock().Now, 0)
+	reg, err := r.Register(context.Background(),
+		[]byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","`+JWTBearer+`"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := response(t, reg)
+	if !slices.Equal(stringsOf(resp["grant_types"]), []string{"authorization_code"}) {
+		t.Fatalf("grant_types %v, want [authorization_code]", resp["grant_types"])
+	}
+	c, err := r.Client(context.Background(), resp["client_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.(interface{ AllowsJWTBearer() bool }); ok {
+		t.Fatal("a DCR client says whether it may use the jwt-bearer grant; it never may")
+	}
+}
+
 func TestRegistrationsAreCapped(t *testing.T) {
 	r := newDCR(memory.New(), newClock().Now, 1)
 	body := []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`)

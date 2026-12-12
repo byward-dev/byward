@@ -79,6 +79,11 @@ func MetadataAuthMethods() []string {
 // grantTypes are the grant types the broker supports; a client's other grant types are dropped.
 var grantTypes = []string{"authorization_code", "refresh_token"}
 
+// JWTBearer is the RFC 7523 grant type an ID-JAG is redeemed with (ADR-0034 §1). A static client
+// (grant_types) or a CIMD client may register it; a DCR client never does, since an IdP cannot name
+// its random client ID in advance (ADR-0034 §4).
+const JWTBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer" //nolint:gosec // G101: a grant-type URN, not a credential
+
 // GrantTypes are the grant types the broker supports: what /token serves and its metadata advertises.
 func GrantTypes() []string { return slices.Clone(grantTypes) }
 
