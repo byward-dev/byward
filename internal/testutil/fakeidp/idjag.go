@@ -47,8 +47,7 @@ func (p *IdP) issueIDJAG(form url.Values, c Client) (map[string]any, *Failure) {
 	if err != nil {
 		return nil, failure(InvalidSubjectToken)
 	}
-	exp, hasExp := numericDate(j.claims["exp"])
-	if !p.signedHere(j) || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) || !audContains(j.claims["aud"], c.ID) {
+	if _, live := p.liveHere(j, now); !live || !audContains(j.claims["aud"], c.ID) {
 		return nil, failure(InvalidSubjectToken)
 	}
 	clientID := c.IDJAGClientID

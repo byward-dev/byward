@@ -112,10 +112,9 @@ func (p *IdP) tokenExchange(form url.Values, c Client) (map[string]any, *Failure
 	if err != nil {
 		return nil, failure(InvalidSubjectToken)
 	}
-	exp, hasExp := numericDate(j.claims["exp"])
+	exp, live := p.liveHere(j, now)
 	iat, _ := numericDate(j.claims["iat"])
-	if !p.signedHere(j) || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) ||
-		(!p.sessionsEndedAt.IsZero() && !iat.After(p.sessionsEndedAt)) {
+	if !live || (!p.sessionsEndedAt.IsZero() && !iat.After(p.sessionsEndedAt)) {
 		return nil, failure(InvalidSubjectToken)
 	}
 	if !audContains(j.claims["aud"], c.ID) && j.claims["azp"] != c.ID && j.claims["client_id"] != c.ID {
@@ -185,9 +184,8 @@ func (p *IdP) auth0Exchange(form url.Values, c Client) (map[string]any, *Failure
 	if err != nil {
 		return nil, failure(Auth0OpaqueSubject)
 	}
-	exp, hasExp := numericDate(j.claims["exp"])
-	if !p.signedHere(j) || j.claims["iss"] != p.issuerFor("") || !hasExp || !now.Before(exp) ||
-		!audContains(j.claims["aud"], c.ResourceServer) {
+	_, live := p.liveHere(j, now)
+	if !live || !audContains(j.claims["aud"], c.ResourceServer) {
 		return nil, failure(Auth0InvalidSubject)
 	}
 	audience := form.Get("audience")

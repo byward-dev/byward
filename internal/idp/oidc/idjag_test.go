@@ -83,7 +83,8 @@ func TestAnIDJAGOfTheIssuerGivesItsUser(t *testing.T) {
 // Every ID-JAG the adapter cannot vouch for is refused as Fatal: another typ (an ID token, a plain
 // JWT, the typ in another case), another issuer, another key's signature, HMAC, no subject, an
 // audience other than the broker only, a time claim out of bounds, no jti or client_id, a binding
-// (cnf) or authorization_details it cannot honour, and a resource claim that is not URLs (ADR-0034 §3, §4).
+// (cnf) or authorization_details it cannot honour, a scope that is not a string, and a resource
+// claim that is not URLs (ADR-0034 §3, §4).
 func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 	e := newEnv(t, Config{})
 	u := e.fake.User()
@@ -117,6 +118,7 @@ func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 		"an empty resource list":  mint("resource", []string{}),
 		"a resource not a string": mint("resource", []any{broker, 7}),
 		"a resource object":       mint("resource", map[string]any{"url": broker}),
+		"a scope list":            mint("scope", []string{"mcp"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := e.p.VerifyIDJAG(context.Background(), raw, broker)

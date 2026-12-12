@@ -134,22 +134,11 @@ type redirectDenied struct{ registration.Client }
 
 func (redirectDenied) Denied() bool { return true }
 
-// clientsAs serves e's clients, each changed by wrap, or refuses every lookup with err.
-type clientsAs struct {
-	inner registration.Registry
-	wrap  func(registration.Client) registration.Client
-	err   error
-}
+// deniedRegistry refuses every client lookup as a denylist hit (ADR-0008 §9).
+type deniedRegistry struct{}
 
-func (c clientsAs) Client(ctx context.Context, id string) (registration.Client, error) {
-	if c.err != nil {
-		return nil, c.err
-	}
-	cl, err := c.inner.Client(ctx, id)
-	if err != nil || c.wrap == nil {
-		return cl, err
-	}
-	return c.wrap(cl), nil
+func (deniedRegistry) Client(context.Context, string) (registration.Client, error) {
+	return nil, registration.ErrClientDenied
 }
 
 // Each refusal of an ID-JAG redemption has its code (ADR-0034 §1-§5): a client that is unknown,
@@ -174,7 +163,7 @@ func TestAnIDJAGRedemptionIsRefusedWithItsCode(t *testing.T) {
 	}{
 		"no credential":                       {form: url.Values{"client_secret": nil}, status: 401, code: "invalid_client"},
 		"an unknown client":                   {form: url.Values{"client_id": {"nobody"}}, status: 401, code: "invalid_client"},
-		"a client denied at lookup":           {opts: []func(*Config){func(c *Config) { c.Clients = clientsAs{err: registration.ErrClientDenied} }}, status: 401, code: "invalid_client"},
+		"a client denied at lookup":           {opts: []func(*Config){func(c *Config) { c.Clients = deniedRegistry{} }}, status: 401, code: "invalid_client"},
 		"a client without the grant":          {opts: []func(*Config){wrapClients(func(c registration.Client) registration.Client { return noJWTBearer{c} })}, status: 400, code: "access_denied"},
 		"a client denied by redirect host":    {opts: []func(*Config){wrapClients(func(c registration.Client) registration.Client { return redirectDenied{c} })}, status: 400, code: "access_denied"},
 		"no assertion":                        {form: url.Values{"assertion": nil}, status: 400, code: "invalid_request"},
@@ -209,7 +198,7 @@ func TestAnIDJAGRedemptionIsRefusedWithItsCode(t *testing.T) {
 
 // wrapClients changes every client the env's registry returns with wrap.
 func wrapClients(wrap func(registration.Client) registration.Client) func(*Config) {
-	return func(c *Config) { c.Clients = clientsAs{inner: c.Clients, wrap: wrap} }
+	return func(c *Config) { c.Clients = clientsChangedBy{inner: c.Clients, change: wrap} }
 }
 
 // A gate denial of an ID-JAG's user is audited as at sign-in (ADR-0015 §5): the rule, the client

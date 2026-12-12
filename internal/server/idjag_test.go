@@ -1,11 +1,9 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/byward-dev/byward/internal/config"
-	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
@@ -67,22 +63,7 @@ func newIDJAGEnvWith(t *testing.T, idJAG string) *oboEnv {
 		settings = append(settings, idJAG)
 	}
 	// The fake serves http on loopback, which only development mode accepts for an issuer.
-	cfg, _, err := config.Load([]string{"--dev"}, settings, os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(context.Background(), cfg, logging.New(e.logs, "json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if s.closeStore != nil {
-			_ = s.closeStore()
-		}
-	})
-	e.proxy = s
-	e.srv = httptest.NewServer(s.Public.Handler)
-	t.Cleanup(e.srv.Close)
+	e.serve(t, []string{"--dev"}, settings)
 	return e
 }
 
@@ -169,8 +150,8 @@ func TestAnIDTokenIsNoIDJAG(t *testing.T) {
 // lists the grant: the grant is unsupported and the metadata advertises neither it nor the ID-JAG
 // profile (ADR-0034 §1, §9).
 func TestWithoutTheSettingNoIDJAGIsRedeemed(t *testing.T) {
-	for _, setting := range []string{"", "BYWARD_ID_JAG=false"} {
-		t.Run(setting, func(t *testing.T) {
+	for name, setting := range map[string]string{"left unset": "", "set to false": "BYWARD_ID_JAG=false"} {
+		t.Run(name, func(t *testing.T) {
 			e := newIDJAGEnvWith(t, setting)
 			_, jag := e.idJAG(t)
 			if status, body := e.redeem(t, jag); status != http.StatusBadRequest || body["error"] != "unsupported_grant_type" {

@@ -27,7 +27,7 @@ func (p *Provider) IDJAGIssuer() string {
 
 // VerifyIDJAG checks an ID-JAG (ADR-0034 §1-§3): typ, signature with the keys of the ID-JAG
 // issuer's discovery document, iss, aud exactly audience (the broker's issuer), exp at most
-// idp.IDJAGMaxAhead ahead and iat, jti, sub and client_id present, and no cnf or
+// idp.IDJAGMaxAhead ahead, iat (if present) not in the future, jti, sub and client_id present, no cnf or
 // authorization_details. It maps the claims to the user as an ID token's are (§5) and returns the
 // rest for the broker to judge. An error is an *idp.Error: Unavailable when the keys cannot be
 // fetched for now, else Fatal.
@@ -66,6 +66,7 @@ func idjagOf(c map[string]any, issuer, audience string, now time.Time) (idp.IDJA
 		return idp.IDJAG{}, fmt.Errorf("oidc: the ID-JAG %w", err)
 	}
 	j := idp.IDJAG{Issuer: issuer, ID: idp.StringClaim(c, "jti"), ClientID: idp.StringClaim(c, "client_id"), Scope: idp.StringClaim(c, "scope"), Expiry: exp}
+	_, scopeIsString := c["scope"].(string)
 	switch {
 	case j.ID == "" || len(j.ID) > idp.MaxJTILen:
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG's jti is missing or too long")
@@ -76,6 +77,8 @@ func idjagOf(c map[string]any, issuer, audience string, now time.Time) (idp.IDJA
 	case c["cnf"] != nil:
 		// A sender-constrained ID-JAG: byward has no DPoP or mTLS binding to verify it with (D8).
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has cnf, a binding this proxy cannot verify")
+	case c["scope"] != nil && !scopeIsString:
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG's scope is not a space-separated string")
 	case c["authorization_details"] != nil:
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has authorization_details, which this proxy does not implement")
 	}

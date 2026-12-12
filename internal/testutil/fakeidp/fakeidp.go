@@ -615,3 +615,11 @@ func (p *IdP) signedHere(j *jws) bool {
 	key := p.keyByID(j.str("kid"))
 	return key != nil && j.verify(&key.cert.Key.PublicKey, "RS256") == nil
 }
+
+// liveHere reports whether j is a token of this IdP still live at now: signed here, issued by the
+// default issuer, with an exp after now, which it returns. The subject-token check every token
+// exchange starts with; each adds its own audience or session rule.
+func (p *IdP) liveHere(j *jws, now time.Time) (time.Time, bool) {
+	exp, hasExp := numericDate(j.claims["exp"])
+	return exp, p.signedHere(j) && j.claims["iss"] == p.issuerFor("") && hasExp && now.Before(exp)
+}

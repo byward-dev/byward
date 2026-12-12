@@ -55,7 +55,8 @@ type IdP interface {
 
 // IDJAGVerifier verifies an ID-JAG for the broker (ADR-0034): typ, signature, issuer and claims are
 // the IdP adapter's, and it maps the user as at sign-in. The OIDC adapter implements it; Entra issues
-// no ID-JAGs and does not.
+// no ID-JAGs and does not. An error of class idp.Unavailable answers 503; any other refuses the
+// ID-JAG with invalid_grant.
 type IDJAGVerifier interface {
 	VerifyIDJAG(ctx context.Context, raw, audience string) (idp.Identity, idp.IDJAG, error)
 }
