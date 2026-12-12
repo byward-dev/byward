@@ -15,6 +15,14 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **A static client lists its grant types:** the static clients file's optional `grant_types` takes
+  `authorization_code`, `refresh_token` and the jwt-bearer grant an ID-JAG is redeemed with. Left
+  out, a client has the code and refresh grants as before. `redirect_uris` are needed only with
+  `authorization_code`. A CIMD client keeps the jwt-bearer grant its document lists; a DCR client
+  never gets it. Nothing redeems an ID-JAG yet ([#920](https://github.com/byward-dev/byward/pull/920), [#804](https://github.com/byward-dev/byward/issues/804)).
+
 ## [0.7.0] - 2026-12-12
 
 ### Breaking

@@ -135,7 +135,18 @@ func TestLoadStaticRejects(t *testing.T) {
 		"jwt enc key only":  {file: entry(`"client_id":"c","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + strings.Replace(publicJWKS(t, cert), `"sig"`, `"enc"`, 1)), wantErr: "no usable public signing key"},
 		"weak RSA key":      {file: entry(`"client_id":"c","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + weakJWKS(t)), wantErr: "at least 2048 bits"},
 		"control char name": {file: entry(ok + `,"client_name":"a\u0007b"`), wantErr: "c: client_name"},
-		"too big":           {file: strings.Repeat(" ", MaxStaticFileBytes+1), wantErr: "larger than"},
+		"empty grant_types": {file: entry(ok + `,"grant_types":[]`), wantErr: "c: grant_types: list at least one grant, or leave the field out"},
+		"unknown grant":     {file: entry(ok + `,"grant_types":["authorization_code","implicit"]`), wantErr: "c: grant_types[1]: one of authorization_code, refresh_token, " + GrantJWTBearer},
+		"grant twice":       {file: entry(ok + `,"grant_types":["authorization_code","authorization_code"]`), wantErr: "c: grant_types[1]: duplicate"},
+		"refresh without the code grant": {file: entry(`"client_id":"c","token_endpoint_auth_method":"none","grant_types":["` + GrantJWTBearer + `","refresh_token"]`),
+			wantErr: "c: grant_types[1]: refresh_token only with authorization_code"},
+		"code grant, no redirect": {file: entry(`"client_id":"c","token_endpoint_auth_method":"none","grant_types":["authorization_code"]`),
+			wantErr: "c: redirect_uris: between 1 and"},
+		"redirect without the code grant": {file: entry(ok + `,"grant_types":["` + GrantJWTBearer + `"]`),
+			wantErr: "c: redirect_uris: only with the authorization_code grant"},
+		"an empty redirect list without the code grant": {file: entry(`"client_id":"c","token_endpoint_auth_method":"none","redirect_uris":[],"grant_types":["` + GrantJWTBearer + `"]`),
+			wantErr: "c: redirect_uris: only with the authorization_code grant"},
+		"too big": {file: strings.Repeat(" ", MaxStaticFileBytes+1), wantErr: "larger than"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fs := files{"/etc/mcp/clients.json": tc.file}
@@ -148,6 +159,43 @@ func TestLoadStaticRejects(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), goodSecret) {
 				t.Fatal("error contains the secret")
+			}
+		})
+	}
+}
+
+// A static client's grant_types decide its grants (ADR-0034 §4): absent, the authorization code and
+// refresh grants as before; listed, exactly those listed. A client without the authorization_code
+// grant registers no redirect URI, so /authorize refuses it.
+func TestAStaticClientUsesTheGrantsItLists(t *testing.T) {
+	secret := `"token_endpoint_auth_method":"client_secret_basic","client_secret_file":"s"`
+	redirect := `,"redirect_uris":["https://a.example/cb"]`
+	for name, tc := range map[string]struct {
+		fields              string
+		refresh, jwtBearer  bool
+		redirectsToCallback bool
+	}{
+		"no grant_types":          {fields: redirect, refresh: true, redirectsToCallback: true},
+		"the code grant only":     {fields: redirect + `,"grant_types":["authorization_code"]`, redirectsToCallback: true},
+		"code and refresh":        {fields: redirect + `,"grant_types":["authorization_code","refresh_token"]`, refresh: true, redirectsToCallback: true},
+		"code and jwt-bearer":     {fields: redirect + `,"grant_types":["authorization_code","` + GrantJWTBearer + `"]`, jwtBearer: true, redirectsToCallback: true},
+		"jwt-bearer, no redirect": {fields: `,"grant_types":["` + GrantJWTBearer + `"]`, jwtBearer: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, err := load(t, files{"/etc/mcp/clients.json": `{"clients":[{"client_id":"c",` + secret + tc.fields + `}]}`, "/etc/mcp/s": goodSecret})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := reg.Client(context.Background(), "c")
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, refresh, jwtBearer := c.AllowsGrantType("authorization_code"), c.AllowsGrantType("refresh_token"), c.AllowsGrantType(GrantJWTBearer)
+			if code != tc.redirectsToCallback || refresh != tc.refresh || jwtBearer != tc.jwtBearer {
+				t.Errorf("code %t, refresh %t, jwt-bearer %t; want %t, %t, %t", code, refresh, jwtBearer, tc.redirectsToCallback, tc.refresh, tc.jwtBearer)
+			}
+			if got := c.RedirectAllowed("https://a.example/cb") == nil; got != tc.redirectsToCallback {
+				t.Errorf("redirect allowed %t, want %t", got, tc.redirectsToCallback)
 			}
 		})
 	}

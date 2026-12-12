@@ -59,8 +59,8 @@ func TestRealClientRegistrationsAreAccepted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cl.Trust() != NotVerified || !cl.AllowsRefresh() || cl.RedirectAllowed(fx.Redirect) != nil {
-				t.Fatalf("trust %v, refresh %v, redirect %v", cl.Trust(), cl.AllowsRefresh(), cl.RedirectAllowed(fx.Redirect))
+			if cl.Trust() != NotVerified || !cl.AllowsGrantType("refresh_token") || cl.RedirectAllowed(fx.Redirect) != nil {
+				t.Fatalf("trust %v, refresh %v, redirect %v", cl.Trust(), cl.AllowsGrantType("refresh_token"), cl.RedirectAllowed(fx.Redirect))
 			}
 		})
 	}
@@ -119,6 +119,44 @@ func TestARegisteredClientIsPublicWithOnlySupportedScopesAndGrants(t *testing.T)
 	if resp["token_endpoint_auth_method"] != "none" || resp["scope"] != "mcp offline_access" || !slices.Equal(stringsOf(resp["grant_types"]), []string{"authorization_code"}) ||
 		!slices.Equal(stringsOf(resp["response_types"]), []string{"code"}) {
 		t.Fatalf("response %v", resp)
+	}
+}
+
+// A DCR client never gets the jwt-bearer grant, even when it asks: its random client ID cannot be
+// named in an ID-JAG in advance (ADR-0034 §4). The response leaves the grant out, the client
+// registered cannot redeem one, and neither can a stored registration that lists it.
+func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
+	clock := newClock()
+	st := memory.New()
+	r := newDCR(st, clock.Now, 0)
+	reg, err := r.Register(context.Background(),
+		[]byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","`+GrantJWTBearer+`"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := response(t, reg)
+	if !slices.Equal(stringsOf(resp["grant_types"]), []string{"authorization_code"}) {
+		t.Fatalf("grant_types %v, want [authorization_code]", resp["grant_types"])
+	}
+	c, err := r.Client(context.Background(), resp["client_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AllowsGrantType(GrantJWTBearer) {
+		t.Fatal("a DCR client may use the jwt-bearer grant")
+	}
+
+	stored := store.Client{ID: DCRIDPrefix + "stored", CreatedAt: clock.Now().Add(-time.Hour), ExpiresAt: clock.Now().Add(time.Hour),
+		Metadata: []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","` + GrantJWTBearer + `"]}`)}
+	if err := st.CreateClient(context.Background(), stored, 10); err != nil {
+		t.Fatal(err)
+	}
+	c, err = r.Client(context.Background(), stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AllowsGrantType(GrantJWTBearer) {
+		t.Fatal("a stored DCR registration listing the jwt-bearer grant may use it")
 	}
 }
 

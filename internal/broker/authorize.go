@@ -170,7 +170,7 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l := login{ClientID: client.ID(), RedirectURI: redirect, State: q.Get("state"), Challenge: q.Get("code_challenge"),
-		Scopes: scopes, IdPState: randomID() + randomID(), Nonce: randomID(), Verifier: randomID() + randomID(), Refresh: client.AllowsRefresh()}
+		Scopes: scopes, IdPState: randomID() + randomID(), Nonce: randomID(), Verifier: randomID() + randomID(), Refresh: client.AllowsGrantType("refresh_token")}
 	if !res.Default {
 		l.Resource = res.URL.String()
 	}
@@ -700,7 +700,7 @@ func (b *Broker) grantScopes(ctx context.Context, l login, toks idp.Tokens) []st
 		b.cfg.Log.WarnContext(ctx, "looking up the client failed, so this grant cannot refresh", "client_id", l.ClientID, "error", err.Error())
 		return scopes
 	}
-	if !l.Refresh || !c.AllowsRefresh() { // as the page said, and as the client still registers
+	if !l.Refresh || !c.AllowsGrantType("refresh_token") { // as the page said, and as the client still registers
 		return scopes
 	}
 	if toks.RefreshToken == "" {

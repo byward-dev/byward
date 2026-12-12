@@ -101,7 +101,7 @@ func (r *DCRRegistry) Register(ctx context.Context, body []byte) (*Registered, e
 	}
 	// A client_id in the request is ignored: the broker issues one (registeredDocument).
 	d.TokenEndpointAuthMethods = nil // an OIDC/CIMD field: RFC 7591 registers one method
-	m, dropped, err := validateMetadata(d, passingRedirects)
+	m, dropped, err := validateMetadata(d, passingRedirects, grantTypes)
 	switch {
 	case errors.Is(err, ErrInvalidRedirectURI):
 		return nil, err
@@ -169,7 +169,7 @@ func (r *DCRRegistry) Client(ctx context.Context, id string) (Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: stored registration: %v", ErrUnknownClient, err)
 	}
-	m, _, err := validateMetadata(d, allRedirects)
+	m, _, err := validateMetadata(d, allRedirects, grantTypes)
 	if err != nil { // may be logged by callers; never shown to the client
 		return nil, fmt.Errorf("%w: stored registration: %v", ErrUnknownClient, forLog(err, d.RedirectURIs))
 	}

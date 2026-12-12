@@ -80,7 +80,7 @@ type staticClient struct {
 func (c staticClient) ID() string                     { return c.id }
 func (c staticClient) Name() string                   { return c.name }
 func (c staticClient) Trust() registration.TrustLevel { return c.trust }
-func (staticClient) AllowsRefresh() bool              { return true }
+func (staticClient) AllowsGrantType(string) bool      { return true }
 
 func (staticClient) AuthMethods() []registration.AuthMethod {
 	return []registration.AuthMethod{registration.None}
