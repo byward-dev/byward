@@ -181,19 +181,12 @@ func (c *clientAuth) checkAssertion(ctx context.Context, raw, tokenEndpoint stri
 	if !audienceContains(claims["aud"], tokenEndpoint) {
 		return invalid("client assertion aud is not our token endpoint")
 	}
-	exp, ok := idp.TimeClaim(claims, "exp")
+	exp, err := idp.CheckTimes(claims, now, idp.TimeRules{MaxAhead: MaxAssertionLifetime})
 	switch {
-	case !ok:
-		return invalid("client assertion has no exp")
-	case !now.Before(exp.Add(AssertionLeeway)):
-		return invalid("client assertion expired")
-	case exp.After(now.Add(MaxAssertionLifetime + AssertionLeeway)):
+	case errors.Is(err, idp.ErrExpTooFarAhead):
 		return invalid("client assertion exp is more than 5 minutes ahead")
-	}
-	for _, k := range []string{"nbf", "iat"} {
-		if t, ok := idp.TimeClaim(claims, k); ok && t.After(now.Add(AssertionLeeway)) {
-			return invalid("client assertion " + k + " is in the future")
-		}
+	case err != nil:
+		return invalid("client assertion " + err.Error())
 	}
 	jti := idp.StringClaim(claims, "jti")
 	if jti == "" || len(jti) > MaxJTILen {
