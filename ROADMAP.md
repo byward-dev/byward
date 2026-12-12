@@ -26,11 +26,13 @@ competes for time.
 ### Maturity, in this order
 
 1. **Proven clients.** A real end-to-end run of each major MCP client: Claude Code, Claude.ai and
-   Claude Desktop, VS Code, ChatGPT, Cursor, Gemini CLI and Codex. Today only Claude Code and Cursor
-   have real runs on record. After the first run, a client is run again only when a change is
-   expected to affect it: a release that changes what clients see (discovery metadata, registration,
-   the authorization and token endpoints, consent), or a new client version that changes its sign-in.
-   The simulated client profiles cover every release. The
+   Claude Desktop, VS Code, ChatGPT, Cursor, Gemini CLI and Codex. These runs wait until gateway mode
+   ([ADR-0036](docs/adr/0036-resource-modes.md)) is built, because gateway mode changes what clients
+   see: merged tool lists, prefixed tool names and `list_changed` notifications. Until then, only
+   Claude Code and Cursor have real runs on record, and the simulated client profiles cover each
+   release. After the first run, a client is run again only when a change is expected to affect it: a
+   release that changes what clients see (discovery metadata, registration, the authorization and
+   token endpoints, consent), or a new client version that changes its sign-in. The
    [compatibility matrix](docs/quality-lenses.md) says which clients were run, when, and which are
    only simulated.
 2. **Evidence and packaging.**
@@ -48,6 +50,18 @@ competes for time.
    - Failed client authentication throttled per client.
    - Sender-constrained refresh tokens (DPoP) once clients support them.
    - A page where users review and revoke their own access.
+
+### Release sequence
+
+The order of the next releases, with no dates promised:
+
+- **v0.8:** internal refactors, redeeming ID-JAGs ([#804](https://github.com/byward-dev/byward/issues/804))
+  and ML-DSA signatures for the identity assertion ([#817](https://github.com/byward-dev/byward/issues/817)).
+- **v0.9:** several replicas done right (the rate limits, the consent answers and the audit limiter in
+  the shared store), sizing figures, and the prototype that decides whether gateway mode is accepted
+  ([ADR-0036](docs/adr/0036-resource-modes.md) §17).
+- **v0.10:** gateway mode built, then the real client runs and the guide to connecting each client
+  ([#869](https://github.com/byward-dev/byward/issues/869)).
 
 ### Next authorization standards
 
