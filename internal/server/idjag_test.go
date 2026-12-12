@@ -136,9 +136,9 @@ func TestAnIDJAGFromTheIdPReachesTheUpstreamAsItsUser(t *testing.T) {
 	}
 }
 
-// An ID token, as the assertion, is refused as invalid_grant: its typ is not an ID-JAG's
-// (ADR-0034 §1), though the IdP's keys signed it.
-func TestAnIDTokenIsNoIDJAG(t *testing.T) {
+// An ID token, as the assertion, is refused as invalid_grant, though the IdP's keys signed it
+// (ADR-0034 §1). Which check refuses it is the oidc unit tests' to show.
+func TestAnIDTokenAsTheAssertionIsRefused(t *testing.T) {
 	e := newIDJAGEnv(t)
 	idToken, _ := e.idJAG(t)
 	if status, body := e.redeem(t, idToken); status != http.StatusBadRequest || body["error"] != "invalid_grant" {

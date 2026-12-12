@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -383,6 +384,29 @@ func TestAClientAssertionIsAcceptedForTheAdvertisedAlgorithmsOnly(t *testing.T) 
 				t.Fatalf("an advertised algorithm is refused: %v", err)
 			case !advertised && !errors.Is(err, ErrInvalidClient):
 				t.Fatalf("err = %v, want ErrInvalidClient", err)
+			}
+		})
+	}
+}
+
+// The method a /token request presents is the one its credential uses, and none without one
+// (ADR-0034 §4): the ID-JAG redemption refuses none.
+func TestATokenRequestPresentsTheMethodItsCredentialUses(t *testing.T) {
+	basic := http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("agent:s3cret"))}}
+	for name, tc := range map[string]struct {
+		form url.Values
+		h    http.Header
+		want AuthMethod
+	}{
+		"Basic credentials":    {h: basic, want: ClientSecretBasic},
+		"a secret in the form": {form: url.Values{"client_secret": {"s3cret"}}, want: ClientSecretPost},
+		"a client assertion":   {form: url.Values{"client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}, "client_assertion": {"x"}}, want: PrivateKeyJWT},
+		"a client_id alone":    {form: url.Values{"client_id": {"agent"}}, want: None},
+		"nothing":              {want: None},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := PresentedMethod(tc.form, tc.h); got != tc.want {
+				t.Fatalf("PresentedMethod = %q, want %q", got, tc.want)
 			}
 		})
 	}
