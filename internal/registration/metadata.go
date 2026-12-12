@@ -39,7 +39,7 @@ type metadataDocument struct {
 type clientMetadata struct {
 	name      string
 	redirects []string
-	grants    []string // the supported subset, authorization_code always among them
+	grants    []string // the supported subset, authorization_code always among them; a CIMD client's may add JWTBearer
 	methods   []AuthMethod
 	jwks      idp.StaticKeys // a registered JWK Set, when given inline
 	jwksRaw   json.RawMessage
@@ -226,7 +226,7 @@ type metadataClient struct {
 	clientAuth
 	name      string
 	redirects []string
-	grants    []string // the client's grant types the broker supports
+	grants    []string // the client's grant types the broker supports, and JWTBearer for a CIMD client that lists it
 	trust     TrustLevel
 	deny      *Denylist
 }

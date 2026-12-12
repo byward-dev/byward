@@ -83,8 +83,8 @@ func cimdHost(id string) string {
 }
 
 // parseCIMD validates a document fetched from id (draft -03 §4-6, ADR-0008 §2, ADR-0009): the
-// shared metadata rules, with every redirect URI required to pass and client_id equal to the URL.
-// The error is for operator logs; the client only ever sees invalid_client.
+// shared metadata rules, with every redirect URI required to pass and client_id equal to the URL,
+// keeping the jwt-bearer grant when listed (ADR-0034 §4). The error is for operator logs; the client only ever sees invalid_client.
 func parseCIMD(id string, body []byte) (*clientMetadata, error) {
 	d, err := decodeMetadata(body)
 	if err != nil {
