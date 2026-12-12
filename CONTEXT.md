@@ -122,6 +122,22 @@ _Avoid_: policy, ACL, RBAC (alone), scope
 A named set of IdP roles, groups or app identities, defined once in the resources file (`callers`) and named by **tool permissions**, and by a resource's gate to admit **app-only token** callers.
 _Avoid_: principal (collides with **principal type**), role or group (alone)
 
+**Tools view** (proposed, ADR-0036):
+How a resource in **gateway mode** presents its tools, set per resource (`tools-view`): **merged**, every **upstream**'s tools under prefixed names (the default), or **search**, three fixed meta-tools that find and call them. Prompts and resources are merged in both.
+_Avoid_: routing mode, profile
+
+**Add-on** (proposed, ADR-0036):
+A step of the merged **tools view** that changes how the caller's visible tools are presented (methods, `_meta`, serialization), never which tools: its output is a subset of the caller's `tools/list`, and it never routes a call.
+_Avoid_: plugin, middleware
+
+**Tool group** (proposed, ADR-0036):
+A named subset of a caller's tools, for discovery only (the draft MCP groups extension; one per **upstream** by default). A tool group is never a permission unit: what a caller may use is decided only by **tool permissions**.
+_Avoid_: group (alone; it means an IdP group in the **access gate** and **caller sets**), category, tag
+
+**Toolset** (proposed, ADR-0036):
+A named list of an **upstream**'s exact tool names, defined per upstream and used by its **tool permissions**. Unlike a **tool group**, it decides access.
+_Avoid_: tool group, bundle
+
 **Consent**:
 The **user**'s explicit, per-**MCP client** approval recorded by the **broker** before it forwards an authorization request to the **IdP** (required by the MCP security best practices against the confused-deputy problem).
 _Avoid_: approval, authorization (alone)
