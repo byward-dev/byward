@@ -59,8 +59,8 @@ func TestRealClientRegistrationsAreAccepted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cl.Trust() != NotVerified || !cl.AllowsGrant("refresh_token") || cl.RedirectAllowed(fx.Redirect) != nil {
-				t.Fatalf("trust %v, refresh %v, redirect %v", cl.Trust(), cl.AllowsGrant("refresh_token"), cl.RedirectAllowed(fx.Redirect))
+			if cl.Trust() != NotVerified || !cl.AllowsGrantType("refresh_token") || cl.RedirectAllowed(fx.Redirect) != nil {
+				t.Fatalf("trust %v, refresh %v, redirect %v", cl.Trust(), cl.AllowsGrantType("refresh_token"), cl.RedirectAllowed(fx.Redirect))
 			}
 		})
 	}
@@ -128,7 +128,7 @@ func TestARegisteredClientIsPublicWithOnlySupportedScopesAndGrants(t *testing.T)
 func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
 	r := newDCR(memory.New(), newClock().Now, 0)
 	reg, err := r.Register(context.Background(),
-		[]byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","`+JWTBearer+`"]}`))
+		[]byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","`+GrantJWTBearer+`"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.AllowsGrant(JWTBearer) {
+	if c.AllowsGrantType(GrantJWTBearer) {
 		t.Fatal("a DCR client may use the jwt-bearer grant")
 	}
 }

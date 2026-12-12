@@ -39,7 +39,7 @@ type metadataDocument struct {
 type clientMetadata struct {
 	name      string
 	redirects []string
-	grants    []string // the supported subset, authorization_code always among them; a CIMD client's may add JWTBearer
+	grants    []string // the supported subset, authorization_code always among them; a CIMD client's may add GrantJWTBearer
 	methods   []AuthMethod
 	jwks      idp.StaticKeys // a registered JWK Set, when given inline
 	jwksRaw   json.RawMessage
@@ -80,17 +80,17 @@ func MetadataAuthMethods() []string {
 // ID-JAG redemption; a DCR client's other grant types are dropped.
 var grantTypes = []string{"authorization_code", "refresh_token"}
 
-// JWTBearer is the RFC 7523 grant type an ID-JAG is redeemed with (ADR-0034 §1). A static client
+// GrantJWTBearer is the RFC 7523 grant type an ID-JAG is redeemed with (ADR-0034 §1). A static client
 // (grant_types) or a CIMD client may register it; a DCR client never does, since an IdP cannot name
 // its random client ID in advance (ADR-0034 §4).
-const JWTBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer" //nolint:gosec // G101: a grant-type URN, not a credential
+const GrantJWTBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer" //nolint:gosec // G101: a grant-type URN, not a credential
 
 // withJWTBearer are the grant types a CIMD or static client may register (ADR-0034 §4); a CIMD
 // client's other grant types are dropped, a static entry's are refused.
-var withJWTBearer = append(slices.Clone(grantTypes), JWTBearer)
+var withJWTBearer = append(slices.Clone(grantTypes), GrantJWTBearer)
 
 // GrantTypes are the grant types every client may register: what /token serves and its metadata
-// advertises, to which the broker adds JWTBearer when it redeems ID-JAGs.
+// advertises, to which the broker adds GrantJWTBearer when it redeems ID-JAGs.
 func GrantTypes() []string { return slices.Clone(grantTypes) }
 
 // symmetric are the methods based on a shared secret, which a CIMD or DCR client must not use.
@@ -233,7 +233,7 @@ type metadataClient struct {
 	clientAuth
 	name      string
 	redirects []string
-	grants    []string // the client's grant types the broker supports, and JWTBearer for a CIMD client that lists it
+	grants    []string // the client's grant types the broker supports, and GrantJWTBearer for a CIMD client that lists it
 	trust     TrustLevel
 	deny      *Denylist
 }
@@ -255,8 +255,8 @@ func newMetadataClient(id string, m *clientMetadata, trust TrustLevel, deny *Den
 func (c *metadataClient) Name() string      { return c.name }
 func (c *metadataClient) Trust() TrustLevel { return c.trust }
 
-// AllowsGrant is true only if the client registered the grant (draft -03 §6).
-func (c *metadataClient) AllowsGrant(grant string) bool { return slices.Contains(c.grants, grant) }
+// AllowsGrantType is true only if the client registered the grant (draft -03 §6).
+func (c *metadataClient) AllowsGrantType(grant string) bool { return slices.Contains(c.grants, grant) }
 
 // Denied reports whether the operator's denylist now refuses a host that any of the client's
 // registered redirect URIs returns to (ADR-0008 §9, #338). A denied client ID never gets here: the

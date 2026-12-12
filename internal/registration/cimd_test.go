@@ -68,7 +68,7 @@ var methodsOf = map[string][]AuthMethod{"chatgpt": {PrivateKeyJWT, None}}
 // grantsOf is each published document's grants as kept: authorization_code and refresh_token,
 // and the jwt-bearer grant claude.ai's document lists (kept for a CIMD client, ADR-0034 §4; with
 // none as its only method, its ID-JAG redemption is refused all the same).
-var grantsOf = map[string][]string{"claude-ai": {"authorization_code", "refresh_token", JWTBearer}}
+var grantsOf = map[string][]string{"claude-ai": {"authorization_code", "refresh_token", GrantJWTBearer}}
 
 // The documents real clients publish are accepted, with grants cut to what a CIMD client may use.
 func TestRealClientDocumentsAreAccepted(t *testing.T) {
@@ -153,7 +153,7 @@ func TestACIMDClientKeepsTheJWTBearerGrantItLists(t *testing.T) {
 		want      []string
 		jwtBearer bool
 	}{
-		"listed":     {[]string{"authorization_code", JWTBearer, "client_credentials"}, []string{"authorization_code", JWTBearer}, true},
+		"listed":     {[]string{"authorization_code", GrantJWTBearer, "client_credentials"}, []string{"authorization_code", GrantJWTBearer}, true},
 		"not listed": {[]string{"authorization_code", "refresh_token"}, []string{"authorization_code", "refresh_token"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -164,8 +164,8 @@ func TestACIMDClientKeepsTheJWTBearerGrantItLists(t *testing.T) {
 			if !slices.Equal(m.grants, tc.want) {
 				t.Errorf("grants %v, want %v", m.grants, tc.want)
 			}
-			if c := (&metadataClient{grants: m.grants}); c.AllowsGrant(JWTBearer) != tc.jwtBearer {
-				t.Errorf("AllowsGrant(jwt-bearer) = %t, want %t", c.AllowsGrant(JWTBearer), tc.jwtBearer)
+			if c := (&metadataClient{grants: m.grants}); c.AllowsGrantType(GrantJWTBearer) != tc.jwtBearer {
+				t.Errorf("AllowsGrantType(jwt-bearer) = %t, want %t", c.AllowsGrantType(GrantJWTBearer), tc.jwtBearer)
 			}
 		})
 	}

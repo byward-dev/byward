@@ -47,7 +47,7 @@ type staticEntry struct {
 	AuthMethod   AuthMethod `json:"token_endpoint_auth_method"`
 	RedirectURIs []string   `json:"redirect_uris"`
 	// GrantTypes, when given, are the grants the client may use: authorization_code,
-	// refresh_token and JWTBearer (ADR-0034 §4). Absent means authorization_code and refresh_token.
+	// refresh_token and GrantJWTBearer (ADR-0034 §4). Absent means authorization_code and refresh_token.
 	GrantTypes []string        `json:"grant_types"`
 	SecretFile string          `json:"client_secret_file"`
 	JWKS       json.RawMessage `json:"jwks"`
@@ -515,13 +515,13 @@ func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([
 	return c, nil
 }
 
-// staticGrants are a static entry's grant_types (ADR-0034 §4): absent, authorization_code and
-// refresh_token, as before the field existed; given, a non-empty list of the grants a static client
+// staticGrants are a static entry's grant_types (ADR-0034 §4): absent, the grants every client may
+// register (grantTypes: authorization_code and refresh_token), as before the field existed; given, a non-empty list of the grants a static client
 // may register, each once, with refresh_token only beside authorization_code (only a code grant
 // gives a refresh token).
 func staticGrants(listed []string) ([]string, error) {
 	if listed == nil {
-		return []string{"authorization_code", "refresh_token"}, nil
+		return slices.Clone(grantTypes), nil
 	}
 	if len(listed) == 0 {
 		return nil, errors.New("grant_types: list at least one grant, or leave the field out")
@@ -558,10 +558,10 @@ type staticClient struct {
 func (c *staticClient) Name() string      { return c.name }
 func (c *staticClient) Trust() TrustLevel { return Verified }
 
-// AllowsGrant is true for the grants grant_types lists. Without grant_types a static client counts
+// AllowsGrantType is true for the grants grant_types lists. Without grant_types a static client counts
 // as having registered the refresh_token grant, so it gets refresh tokens with or without
 // offline_access (ADR-0006, amendment 2026-11-14).
-func (c *staticClient) AllowsGrant(grant string) bool { return slices.Contains(c.grants, grant) }
+func (c *staticClient) AllowsGrantType(grant string) bool { return slices.Contains(c.grants, grant) }
 
 // RedirectAllowed applies ADR-0009 against the registered redirect URIs.
 func (c *staticClient) RedirectAllowed(redirectURI string) error {
