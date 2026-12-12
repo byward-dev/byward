@@ -322,3 +322,26 @@ func TestAnIssuerIsKeptExactlyAsGiven(t *testing.T) {
 		}
 	}
 }
+
+// ID-JAG redemption is off unless asked for, and an OIDC IdP whose user key is sub, by default or as
+// named, may turn it on (ADR-0034 §2, §8).
+func TestAnOIDCIdPWhoseUserKeyIsSubMayRedeemIDJAGs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func([]string) []string
+		want   bool
+	}{
+		"off by default":           {change: nil},
+		"on":                       {change: with("BYWARD_ID_JAG=true"), want: true},
+		"on, sub named as the key": {change: with("BYWARD_ID_JAG=true", "BYWARD_OIDC_SUBJECT_CLAIM=sub"), want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := loadOIDC(t, tc.change)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.IDJAG != tc.want {
+				t.Fatalf("IDJAG = %t, want %t", c.IDJAG, tc.want)
+			}
+		})
+	}
+}

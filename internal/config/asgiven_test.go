@@ -255,6 +255,14 @@ func TestARefusalNamesEachSettingAsGiven(t *testing.T) {
 		{"an HTTP setting with a stdio upstream, the HTTP selector given empty", []string{"--upstream-url=", "--assertion-header=X-A"}, stdioBase(stdioCommand),
 			"--assertion-header is set, but the upstream is stdio: it applies only to an HTTP upstream (BYWARD_UPSTREAM_URL)"},
 		{"no upstream, the URL given empty", []string{"--upstream-url="}, noURL(slices.Clone(base)), "--upstream-url is required (or BYWARD_UPSTREAM_COMMAND, or a command after --)"},
+		{"ID-JAGs with Entra, by env", nil, append(slices.Clone(base), "BYWARD_ID_JAG=true"),
+			"BYWARD_ID_JAG cannot be used with BYWARD_IDP=entra: Entra issues no ID-JAGs (ADR-0034 §2); remove it, or use an OIDC IdP"},
+		{"ID-JAGs with Entra, by flag", []string{"--id-jag", "--idp=entra"}, without("BYWARD_IDP")(slices.Clone(base)),
+			"--id-jag cannot be used with --idp=entra: Entra issues no ID-JAGs (ADR-0034 §2); remove it, or use an OIDC IdP"},
+		{"ID-JAGs with another subject claim, by env", nil, append(slices.Clone(oidcBase), "BYWARD_ID_JAG=true", "BYWARD_OIDC_SUBJECT_CLAIM=email"),
+			"BYWARD_ID_JAG cannot be used with BYWARD_OIDC_SUBJECT_CLAIM=email: an ID-JAG names its user by sub, the user key it needs (ADR-0034 §8); remove BYWARD_ID_JAG, or set BYWARD_OIDC_SUBJECT_CLAIM=sub"},
+		{"ID-JAGs with another subject claim, by flag", []string{"--id-jag=true", "--oidc-subject-claim=email"}, slices.Clone(oidcBase),
+			"--id-jag cannot be used with --oidc-subject-claim=email: an ID-JAG names its user by sub, the user key it needs (ADR-0034 §8); remove --id-jag, or set --oidc-subject-claim=sub"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := Load(tc.args, tc.env, files)
