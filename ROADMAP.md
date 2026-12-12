@@ -28,8 +28,9 @@ competes for time.
 1. **Proven clients.** A real end-to-end run of each major MCP client: Claude Code, Claude.ai and
    Claude Desktop, VS Code, ChatGPT, Cursor, Gemini CLI and Codex. These runs wait until gateway mode
    ([ADR-0036](docs/adr/0036-resource-modes.md)) is built, because gateway mode changes what clients
-   see: merged tool lists, prefixed tool names and `list_changed` notifications. Until then, only
-   Claude Code and Cursor have real runs on record, and the simulated client profiles cover each
+   see: merged tool lists, prefixed tool names and `list_changed` notifications. Until then, the last
+   real runs on record are those of 2026-11-28, after v0.4.1 ([verified clients](README.md#verified-clients):
+   Claude Code, Claude.ai, ChatGPT, VS Code and Cursor), and the simulated client profiles cover each
    release. After the first run, a client is run again only when a change is expected to affect it: a
    release that changes what clients see (discovery metadata, registration, the authorization and
    token endpoints, consent), or a new client version that changes its sign-in. The

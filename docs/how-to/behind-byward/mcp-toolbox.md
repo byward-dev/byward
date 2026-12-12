@@ -169,7 +169,7 @@ On 2026-12-04, on one machine:
 | MCP Toolbox for Databases | 1.19.0 (`toolbox version 1.19.0+binary.darwin.arm64.e396fc7`) | the release binary on the host, the `tools.yaml` above with three tools, two sources (one Postgres user per variant), `--allowed-hosts`, and byward over http (`--dev`) as `authorizationServer` |
 | PostgreSQL | 18.7 (`postgres:18`) | Docker, with three tickets, two owned by user A and one by user B, in a plain table for the `WHERE` tool and in a copy under the policy above for the row-level security tools |
 | Keycloak | 26.8.2 | Docker, `start-dev` over https with a test CA, as in [Keycloak](../keycloak.md) |
-| byward | v0.6.0 (`ghcr.io/byward-dev/byward:v0.6.0`) | Docker, with `--dev` (an http public URL on loopback) and an access gate on two realm roles |
+| byward | v0.6.0 (`ghcr.io/byward-dev/byward:v0.6.0`) | Docker, with `--dev` (an http public URL on loopback) and an access gate on two realm roles <!-- docs-lint: allow: the version the verified run used --> |
 
 A scripted MCP client registered with byward, signed in as users A and B through byward's consent
 page and Keycloak's login, and called each tool through byward:
