@@ -123,7 +123,10 @@ func (r *stdioRig) held() held {
 	var h held
 	r.m.mu.Lock()
 	h.live = len(r.m.entriesLocked())
-	for _, e := range r.m.procs {
+	for k, e := range r.m.pool.procs {
+		if k.m != r.m {
+			continue
+		}
 		h.leases += e.leases
 		h.streams += e.streams
 	}
@@ -662,7 +665,7 @@ func legacyGETMatrix() map[lifecycle.Cell]lifecycle.Case {
 	// the per-user cap: the GET ends, not cut, and the new session takes the process's place.
 	m[at(lifecycle.Timeout, lifecycle.Streaming)] = lifecycle.Pinned(func(t *testing.T) {
 		r := newStdioRig(t, func(c *Config) {
-			c.MaxPerUser = 1
+			c.Pool = NewPool(0, 1)
 			c.StreamIdleTimeout = streamIdle
 		})
 		sid := r.session(t)
@@ -892,7 +895,7 @@ func modernListenMatrix() map[lifecycle.Cell]lifecycle.Case {
 	// process cap: the server ends the subscription, with its completion result.
 	m[at(lifecycle.Timeout, lifecycle.Streaming)] = lifecycle.Pinned(func(t *testing.T) {
 		r := newModernRig(t, func(c *Config) {
-			c.MaxProcesses = 1
+			c.Pool = NewPool(1, 0)
 			c.StreamIdleTimeout = streamIdle
 		}, "-modern")
 		w, done := open(t, r, context.Background())
