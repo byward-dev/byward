@@ -96,6 +96,9 @@ func (p *IdP) tokenExchange(form url.Values, c Client) (map[string]any, *Failure
 	if c.ResourceServer != "" {
 		return p.auth0Exchange(form, c)
 	}
+	if form.Get("requested_token_type") == TokenTypeIDJAG {
+		return p.issueIDJAG(form, c)
+	}
 	switch {
 	case !c.TokenExchange:
 		return nil, failure(ExchangeNotEnabled)

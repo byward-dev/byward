@@ -61,6 +61,10 @@ type Config struct {
 	Now        func() time.Time
 }
 
+// idTokenAlgs are the signature algorithms accepted on the IdP's ID tokens, and on its ID-JAGs
+// (ADR-0034 §2): asymmetric only.
+var idTokenAlgs = []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256}
+
 // mutableClaims are claims a user can change; using one as the subject earns a warning.
 var mutableClaims = []string{"email", "preferred_username", "upn", "name"}
 
@@ -74,6 +78,9 @@ type Provider struct {
 	mu   sync.Mutex
 	meta *metadata
 	keys *idp.KeySet
+	// idjagKeys are the ID-JAG issuer's keys when that issuer is not the configured one (ADR-0034
+	// §2, the okta preset); nil until first needed.
+	idjagKeys *idp.KeySet
 }
 
 type metadata struct {
@@ -406,7 +413,7 @@ func (p *Provider) identity(ctx context.Context, raw, nonce string) (idp.Identit
 		},
 		ClientID: p.cfg.ClientID,
 		Nonce:    nonce,
-		Algs:     []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256},
+		Algs:     idTokenAlgs,
 		Now:      p.cfg.Now,
 	})
 	if err != nil {
