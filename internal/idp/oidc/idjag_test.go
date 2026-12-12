@@ -99,6 +99,7 @@ func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 		"no issuer":               mint("iss", nil),
 		"another key's signature": other.MintWithHeader("RS256", TypIDJAG, good),
 		"no subject":              mint("sub", nil),
+		"a subject no user key":   mint("sub", " alice"),
 		"not a JWT":               "not-a-jwt",
 		"HMAC":                    hs256(t, TypIDJAG, good),
 		"another audience":        mint("aud", "https://other.example"),

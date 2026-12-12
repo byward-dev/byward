@@ -177,6 +177,7 @@ func TestAnIDJAGRedemptionIsRefusedWithItsCode(t *testing.T) {
 		"a user the gate refuses":             {opts: []func(*Config){func(c *Config) { c.Gate = roleGate{"admin"} }}, status: 400, code: "access_denied"},
 		"a gate that cannot decide":           {opts: []func(*Config){func(c *Config) { c.Gate = brokenGate{} }}, status: 500, code: "server_error"},
 		"the store out of reach at the spend": {opts: []func(*Config){func(c *Config) { c.Store = failingStore(errStoreDown, "SpendAssertion") }}, status: 503, code: "temporarily_unavailable"},
+		"the store failing at the grant":      {opts: []func(*Config){func(c *Config) { c.Store = failingStore(errStoreDown, "CreateGrant") }}, status: 500, code: "server_error"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := newIDJAGs()
