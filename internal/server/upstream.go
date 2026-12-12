@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/envproxy"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/tokensocket"
 	"github.com/byward-dev/byward/internal/tracing"
 	"github.com/byward-dev/byward/internal/upstream/relay"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
@@ -156,8 +157,8 @@ func stdioIsolationResults(cfg *config.Config, r *config.Resource) []doctor.Resu
 
 // offlineDownstreamToken turns the token socket on for checkUpstream, so its path is checked as at
 // startup; checkUpstream starts no process, so nothing asks it.
-func offlineDownstreamToken(context.Context, stdio.Identity) stdio.DownstreamToken {
-	return stdio.DownstreamToken{Error: downstream.Unavailable}
+func offlineDownstreamToken(context.Context, stdio.Identity) tokensocket.DownstreamToken {
+	return tokensocket.DownstreamToken{Error: downstream.Unavailable}
 }
 
 // upstreamResult tells doctor's reader which upstream is configured; doctor checks the proxy in front

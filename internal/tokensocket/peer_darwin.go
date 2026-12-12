@@ -1,6 +1,6 @@
 //go:build darwin
 
-package stdio
+package tokensocket
 
 import (
 	"fmt"
