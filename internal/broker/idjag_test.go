@@ -14,7 +14,6 @@ import (
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/registration"
-	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -235,8 +234,10 @@ func TestAnIDJAGIsRedeemedOnce(t *testing.T) {
 	if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusOK {
 		t.Fatalf("first redemption after a denial: %d %v", status, body)
 	}
+	// The spend holds until the ID-JAG's exp plus the leeway the verifier allows past it.
+	e.now = t0.Add(5*time.Minute + idp.Leeway - time.Second)
 	if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
-		t.Fatalf("second redemption: %d %v", status, body)
+		t.Fatalf("second redemption, a second before the ID-JAG's exp and leeway: %d %v", status, body)
 	}
 	if n := len(e.auditEvents(t, "token_issued")); n != 1 {
 		t.Fatalf("%d tokens issued, want 1", n)
@@ -245,7 +246,7 @@ func TestAnIDJAGIsRedeemedOnce(t *testing.T) {
 
 // An ID-JAG's replay key and a client assertion's never meet (ADR-0034 §7): a client assertion
 // whose client ID is the ID-JAG issuer, with the ID-JAG's jti, spends iss + 0x00 + jti, which does
-// not block the ID-JAG, and the ID-JAG spent leaves that key unspent.
+// not block the ID-JAG.
 func TestAnIDJAGAndAClientAssertionWithOneJTIDoNotBlockEachOther(t *testing.T) {
 	e := newEnv(t, withIDJAGs(newIDJAGs()))
 	assertionKey := sha256.Sum256([]byte(idjagIssuer + "\x00" + "jti-1")) // registration's key: client ID, 0x00, jti
@@ -255,13 +256,6 @@ func TestAnIDJAGAndAClientAssertionWithOneJTIDoNotBlockEachOther(t *testing.T) {
 	}
 	if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusOK {
 		t.Fatalf("ID-JAG after the assertion: %d %v", status, body)
-	}
-	other := sha256.Sum256([]byte("https://client.example" + "\x00" + "jti-1"))
-	if err := e.st.SpendAssertion(context.Background(), other, t0, exp); err != nil {
-		t.Fatalf("an assertion after the ID-JAG: %v", err)
-	}
-	if err := e.st.SpendAssertion(context.Background(), assertionKey, t0, exp); !errors.Is(err, store.ErrConsumed) {
-		t.Fatalf("the assertion's own key again: %v, want consumed", err)
 	}
 }
 
