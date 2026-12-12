@@ -14,11 +14,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/tokensocket"
 )
 
 // Defaults (docs/quality-lenses.md "Default budgets").
@@ -77,11 +79,12 @@ type Config struct {
 	LookupEnv func(string) (string, bool)
 	// Evicted is told about each process stopped to make room under a cap; may be nil.
 	Evicted func(Eviction)
-	// DownstreamToken, when set, gives every process a token socket (EnvDownstreamTokenSocket in its
-	// environment, in its own session directory) on which the process and its descendants ask for a
-	// downstream API token for its user. It is called with the identity of the request that leased
-	// the process last, whose grant the token is exchanged for (ADR-0017).
-	DownstreamToken func(ctx context.Context, id Identity) DownstreamToken
+	// DownstreamToken, when set, gives every process a token socket
+	// (tokensocket.EnvDownstreamTokenSocket in its environment, in its own session directory) on which
+	// the process and its descendants ask for a downstream API token for its user. It is called with
+	// the identity of the request that leased the process last, whose grant the token is exchanged
+	// for (ADR-0017).
+	DownstreamToken func(ctx context.Context, id Identity) tokensocket.DownstreamToken
 	// Isolation, when set, confines every process with Landlock (ADR-0003 as amended for #182).
 	Isolation *Isolation
 }
@@ -640,9 +643,9 @@ func kill(entries []*entry) {
 
 // openTokenSocket opens the token socket of a process started for id in dir; it answers for the
 // identity latest gives at the time of each ask.
-func (m *Manager) openTokenSocket(dir string, id Identity, latest func() Identity) (*tokenSocket, error) {
+func (m *Manager) openTokenSocket(dir string, id Identity, latest func() Identity) (*tokensocket.Socket, error) {
 	ask := m.cfg.DownstreamToken
-	return listenTokenSocket(dir, m.log.With("user_key", id.Subject), func(ctx context.Context) DownstreamToken { return ask(ctx, latest()) })
+	return tokensocket.Listen(dir, m.log.With("user_key", id.Subject), func(ctx context.Context) tokensocket.DownstreamToken { return ask(ctx, latest()) })
 }
 
 // forget drops e: from the keys if it is still there, and from the cap count.
@@ -662,6 +665,24 @@ const (
 	longestSessionDirSuffix = "4294967295" // math.MaxUint32
 )
 
+// ErrTempDirTooLong is returned by New when, with On-Behalf-Of, the temporary directory leaves no
+// room for a token socket path; its fix is TMPDIR.
+var ErrTempDirTooLong = errors.New("temporary directory too long for the token socket")
+
+// checkTempDirFitsTokenSocket fails when the token socket in a session directory under tempDir
+// (os.TempDir() when empty) can be longer than a socket path may be, naming the limit.
+func checkTempDirFitsTokenSocket(tempDir string) error {
+	if tempDir == "" {
+		tempDir = os.TempDir()
+	}
+	longest := filepath.Join(tempDir, sessionDirPattern+longestSessionDirSuffix, tokensocket.FileName)
+	if len(longest) > tokensocket.MaxPath {
+		return fmt.Errorf("%w: with On-Behalf-Of, each process's token socket is %s, up to %d bytes, longer than the %d bytes a socket path may have on %s; set a shorter temporary directory (TMPDIR)",
+			ErrTempDirTooLong, filepath.Join(tempDir, sessionDirPattern+"<n>", tokensocket.FileName), len(longest), tokensocket.MaxPath, runtime.GOOS)
+	}
+	return nil
+}
+
 // spawn starts one upstream process. The session directory, if the command or the token socket
 // uses one, is created first and removed on every failure path; latest is the identity the token
 // socket answers for.
@@ -676,7 +697,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 			return nil, fmt.Errorf("stdio: session directory: %w", err)
 		}
 	}
-	var sock *tokenSocket
+	var sock *tokensocket.Socket
 	var files []*os.File // every pipe end, closed on failure
 	defer func() {
 		if err != nil {
@@ -684,7 +705,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 				_ = f.Close()
 			}
 			if sock != nil {
-				sock.close()
+				sock.Close()
 			}
 			if dir != "" {
 				_ = os.RemoveAll(dir)
@@ -702,7 +723,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 		if sock, err = m.openTokenSocket(dir, id, latest); err != nil {
 			return nil, err
 		}
-		env = append(env, EnvDownstreamTokenSocket+"="+sock.path)
+		env = append(env, tokensocket.EnvDownstreamTokenSocket+"="+sock.Path)
 	}
 	pipe := func() (r, w *os.File, err error) {
 		r, w, err = os.Pipe()
@@ -779,8 +800,8 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 	if sock != nil {
 		// Closed as soon as the process is reaped: a descendant that still holds its pipes must not
 		// keep a socket whose root's PID may already be reused.
-		opts.reaped = sock.close
-		go sock.serve(cmd.Process.Pid)
+		opts.reaped = sock.Close
+		go sock.Serve(cmd.Process.Pid)
 	}
 	return startProcess(cmd, inW, outR, errR, dir, opts, onExit), nil
 }

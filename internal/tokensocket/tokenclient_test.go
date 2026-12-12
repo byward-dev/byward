@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package stdio
+package tokensocket
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -37,7 +36,7 @@ func TestAskingTheTokenSocketGivesTheTokenOrTheErrorCode(t *testing.T) {
 			if tc.stranger {
 				root = stranger(t)
 			}
-			path := serveFor(t, root, tc.k, &recorder{mu: &sync.Mutex{}, recs: &[]record{}})
+			path := serveFor(t, root, tc.k, io.Discard)
 			ctx, cancel := context.WithTimeout(context.Background(), guard)
 			defer cancel()
 			got, err := AskDownstreamToken(ctx, path)
@@ -51,7 +50,7 @@ func TestAskingTheTokenSocketGivesTheTokenOrTheErrorCode(t *testing.T) {
 			if got.AccessToken != want.AccessToken || !got.ExpiresAt.Equal(want.ExpiresAt) || got.Error != want.Error {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}
-			if tc.stranger && len(tc.k.grants()) != 0 {
+			if tc.stranger && tc.k.count() != 0 {
 				t.Fatal("the token source was asked for a stranger")
 			}
 		})

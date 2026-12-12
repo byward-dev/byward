@@ -1,6 +1,9 @@
 //go:build linux || darwin
 
-package stdio
+// Package tokensocket is the token socket (ADR-0017, amended for stdio): the Unix socket a stdio
+// upstream process, or one of its descendants, asks for its user's downstream API token on, and the
+// client `byward downstream-token` asks it with.
+package tokensocket
 
 import (
 	"bufio"
@@ -13,7 +16,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 // API token on, when On-Behalf-Of is on (ADR-0017, amended for stdio).
 const EnvDownstreamTokenSocket = "BYWARD_DOWNSTREAM_TOKEN_SOCKET"
 
-// Errors a token socket answers with, besides the ones Config.DownstreamToken gives.
+// Errors a token socket answers with, besides the ones the answer func given to Listen returns.
 const (
 	// TokenRefused: the peer is neither the upstream process nor one of its descendants.
 	TokenRefused = "refused"
@@ -42,10 +44,11 @@ type DownstreamToken struct {
 }
 
 const (
-	tokenSocketName = "token.sock"
-	// maxSocketPath is the longest socket path this platform accepts: sun_path less its NUL, 107
+	// FileName is the token socket's name in a process's session directory.
+	FileName = "token.sock"
+	// MaxPath is the longest socket path this platform accepts: sun_path less its NUL, 107
 	// bytes on Linux and 103 on macOS.
-	maxSocketPath = len(syscall.RawSockaddrUnix{}.Path) - 1
+	MaxPath = len(syscall.RawSockaddrUnix{}.Path) - 1
 	// tokenAnswerTimeout bounds one connection: the On-Behalf-Of exchange takes at most 30 s
 	// (downstream.ExchangeTimeout), and a peer that stalls must not block the next one for longer.
 	tokenAnswerTimeout = 40 * time.Second
@@ -72,28 +75,10 @@ type tokenAnswer struct {
 	Error       string `json:"error,omitempty"`
 }
 
-// ErrTempDirTooLong is returned by New when, with On-Behalf-Of, the temporary directory leaves no
-// room for a token socket path; its fix is TMPDIR.
-var ErrTempDirTooLong = errors.New("temporary directory too long for the token socket")
-
-// checkTempDirFitsTokenSocket fails when the token socket in a session directory under tempDir
-// (os.TempDir() when empty) can be longer than a socket path may be, naming the limit.
-func checkTempDirFitsTokenSocket(tempDir string) error {
-	if tempDir == "" {
-		tempDir = os.TempDir()
-	}
-	longest := filepath.Join(tempDir, sessionDirPattern+longestSessionDirSuffix, tokenSocketName)
-	if len(longest) > maxSocketPath {
-		return fmt.Errorf("%w: with On-Behalf-Of, each process's token socket is %s, up to %d bytes, longer than the %d bytes a socket path may have on %s; set a shorter temporary directory (TMPDIR)",
-			ErrTempDirTooLong, filepath.Join(tempDir, sessionDirPattern+"<n>", tokenSocketName), len(longest), maxSocketPath, runtime.GOOS)
-	}
-	return nil
-}
-
-// tokenSocket serves one upstream process's token socket in its session directory.
-type tokenSocket struct {
+// Socket serves one upstream process's token socket in its session directory.
+type Socket struct {
 	ln     *net.UnixListener
-	path   string
+	Path   string // the socket's path, given to the process in EnvDownstreamTokenSocket
 	log    *slog.Logger
 	answer func(context.Context) DownstreamToken
 	// timeout bounds a connection and margin is kept of it for the answer's write; refusalWait
@@ -102,12 +87,12 @@ type tokenSocket struct {
 	timeout, margin, refusalWait time.Duration
 }
 
-// listenTokenSocket opens the token socket in dir, readable and writable by our uid only, inside
+// Listen opens the token socket in dir, readable and writable by our uid only, inside
 // a directory that is ours alone.
-func listenTokenSocket(dir string, log *slog.Logger, answer func(context.Context) DownstreamToken) (*tokenSocket, error) {
-	path := filepath.Join(dir, tokenSocketName)
-	if len(path) > maxSocketPath {
-		return nil, fmt.Errorf("stdio: token socket path %s is longer than %d bytes; set a shorter temporary directory (TMPDIR)", path, maxSocketPath)
+func Listen(dir string, log *slog.Logger, answer func(context.Context) DownstreamToken) (*Socket, error) {
+	path := filepath.Join(dir, FileName)
+	if len(path) > MaxPath {
+		return nil, fmt.Errorf("stdio: token socket path %s is longer than %d bytes; set a shorter temporary directory (TMPDIR)", path, MaxPath)
 	}
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
@@ -118,13 +103,13 @@ func listenTokenSocket(dir string, log *slog.Logger, answer func(context.Context
 		_ = ln.Close()
 		return nil, fmt.Errorf("stdio: token socket: %w", err)
 	}
-	return &tokenSocket{ln: ln, path: path, log: log, answer: answer, timeout: tokenAnswerTimeout, margin: tokenWriteMargin,
+	return &Socket{ln: ln, Path: path, log: log, answer: answer, timeout: tokenAnswerTimeout, margin: tokenWriteMargin,
 		refusalWait: refusalWait}, nil
 }
 
-// serve answers requests from root (the upstream process) and its descendants until the socket is
+// Serve answers requests from root (the upstream process) and its descendants until the socket is
 // closed, one at a time.
-func (s *tokenSocket) serve(root int) {
+func (s *Socket) Serve(root int) {
 	for {
 		c, err := s.ln.AcceptUnix()
 		if err != nil {
@@ -134,11 +119,12 @@ func (s *tokenSocket) serve(root int) {
 	}
 }
 
-func (s *tokenSocket) close() { _ = s.ln.Close() }
+// Close stops the socket and removes its file.
+func (s *Socket) Close() { _ = s.ln.Close() }
 
 // handle answers one connection with one JSON line: the token, or an error code. The token is
 // never logged.
-func (s *tokenSocket) handle(c *net.UnixConn, root int) {
+func (s *Socket) handle(c *net.UnixConn, root int) {
 	defer func() { _ = c.Close() }()
 	deadline := time.Now().Add(s.timeout)
 	_ = c.SetDeadline(deadline)

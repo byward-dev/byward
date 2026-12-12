@@ -1,6 +1,6 @@
 // Package faketokensocket holds Token socket fakes for tests. Dir serves any Token socket test, of
 // the real socket or of a scripted one; Scripted and Silent are scripted sockets for tests of the
-// client side (the stdio upstream's AskDownstreamToken and `byward downstream-token`).
+// client side (tokensocket.AskDownstreamToken and `byward downstream-token`).
 package faketokensocket
 
 import (

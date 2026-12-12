@@ -15,6 +15,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
+	"github.com/byward-dev/byward/internal/tokensocket"
 )
 
 // requireLandlock skips without Landlock, except on CI, whose runner has it: there the isolation
@@ -187,9 +188,9 @@ func TestTheTokenSocketAndDescendantCheckWorkUnderTheLauncher(t *testing.T) {
 	if tok, _, code := answerOf(t, call(t, a, "tokenchild")); tok == "" || code != "" {
 		t.Fatalf("the isolated process's child got no token: %q %q", tok, code)
 	}
-	bobSocket := envOf(t, b)[EnvDownstreamTokenSocket]
+	bobSocket := envOf(t, b)[tokensocket.EnvDownstreamTokenSocket]
 	if bobSocket == "" {
-		t.Fatalf("bob's process has no %s", EnvDownstreamTokenSocket)
+		t.Fatalf("bob's process has no %s", tokensocket.EnvDownstreamTokenSocket)
 	}
 	if tok, _, code := answerOf(t, call(t, b, "tokenat "+bobSocket)); tok == "" || code != "" {
 		t.Fatalf("bob got no token from his own socket by path: %q %q", tok, code)
@@ -206,7 +207,7 @@ func TestTheTokenSocketAndDescendantCheckWorkUnderTheLauncher(t *testing.T) {
 	if strings.HasPrefix(got, "error ") {
 		t.Fatalf("alice asked bob's socket and got %q, want the descendant check's refusal", got)
 	}
-	if tok, _, code := answerOf(t, got); tok != "" || code != TokenRefused {
+	if tok, _, code := answerOf(t, got); tok != "" || code != tokensocket.TokenRefused {
 		t.Fatalf("alice asked bob's socket and got %q, want a refusal", got)
 	}
 }

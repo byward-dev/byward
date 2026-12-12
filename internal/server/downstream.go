@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/tokensocket"
 	"github.com/byward-dev/byward/internal/upstream/relay"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
@@ -210,39 +211,39 @@ func (d *downstreamTokens) record(ctx context.Context, r *http.Request, id resou
 // acts for no user (no_user). A grant whose stored token or own lifetime has ended, or that was
 // revoked or signed out since, waits for the client's next request (sign_in_expired): byward never
 // refreshes IdP tokens outside a request.
-func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) stdio.DownstreamToken {
+func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) tokensocket.DownstreamToken {
 	id := resource.Identity{Subject: p.Subject, PrincipalType: p.PrincipalType, GrantID: p.Grant, ClientID: p.Client}
 	if id.PrincipalType == resource.PrincipalClient || id.Subject == "" || id.GrantID == "" {
 		d.o.Metrics.Downstream(d.name, downstream.NoUser)
-		return stdio.DownstreamToken{Error: downstream.NoUser}
+		return tokensocket.DownstreamToken{Error: downstream.NoUser}
 	}
 	idpToken, expires, err := d.idpToken(ctx, id.GrantID)
 	if errors.Is(err, store.ErrNotFound) {
 		// Signed out or revoked since its last request (revocation deletes the grant): routine, not
 		// a refusal to alert on; the user's next request, under a new grant, brings a new token.
 		d.o.Metrics.Downstream(d.name, downstream.SignInExpired)
-		return stdio.DownstreamToken{Error: downstream.SignInExpired}
+		return tokensocket.DownstreamToken{Error: downstream.SignInExpired}
 	}
 	if err != nil {
 		d.record(ctx, nil, id, downstream.Failed, err)
-		return stdio.DownstreamToken{Error: downstream.Failed}
+		return tokensocket.DownstreamToken{Error: downstream.Failed}
 	}
 	if !expires.IsZero() && !d.now().Before(expires) {
 		d.o.Metrics.Downstream(d.name, downstream.SignInExpired)
-		return stdio.DownstreamToken{Error: downstream.SignInExpired}
+		return tokensocket.DownstreamToken{Error: downstream.SignInExpired}
 	}
 	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, IdPToken: idpToken, IdPTokenExpiresAt: expires})
 	if err != nil {
 		outcome := d.outcomeOf(err)
 		d.record(ctx, nil, id, outcome, err)
-		return stdio.DownstreamToken{Error: outcome}
+		return tokensocket.DownstreamToken{Error: outcome}
 	}
 	if cached {
 		d.o.Metrics.Downstream(d.name, downstream.Cached)
 	} else {
 		d.o.Metrics.Downstream(d.name, downstream.Issued)
 	}
-	return stdio.DownstreamToken{Token: tok}
+	return tokensocket.DownstreamToken{Token: tok}
 }
 
 // refusalMessage is what the client is told for a refusal outcome; it names the downstream API and

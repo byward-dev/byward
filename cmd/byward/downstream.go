@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/byward-dev/byward/internal/upstream/stdio"
+	"github.com/byward-dev/byward/internal/tokensocket"
 )
 
 // downstreamTokenWait bounds downstream-token: the socket answers one connection within 40 s
@@ -25,14 +25,14 @@ func downstreamToken(ctx context.Context, args, environ []string, stdout, stderr
 		_, _ = fmt.Fprintln(stderr, "byward: usage: byward downstream-token [--json] (run by a stdio upstream process or one of its descendants)")
 		return exitConfig
 	}
-	path := getenv(environ)(stdio.EnvDownstreamTokenSocket)
+	path := getenv(environ)(tokensocket.EnvDownstreamTokenSocket)
 	if path == "" {
-		_, _ = fmt.Fprintf(stderr, "byward: downstream-token: %s is not set: run it from a stdio upstream process while On-Behalf-Of is on (BYWARD_OBO_SCOPES)\n", stdio.EnvDownstreamTokenSocket)
+		_, _ = fmt.Fprintf(stderr, "byward: downstream-token: %s is not set: run it from a stdio upstream process while On-Behalf-Of is on (BYWARD_OBO_SCOPES)\n", tokensocket.EnvDownstreamTokenSocket)
 		return exitConfig
 	}
 	ctx, cancel := context.WithTimeout(ctx, downstreamTokenWait)
 	defer cancel()
-	t, err := stdio.AskDownstreamToken(ctx, path)
+	t, err := tokensocket.AskDownstreamToken(ctx, path)
 	switch {
 	case err != nil:
 		_, _ = fmt.Fprintf(stderr, "byward: downstream-token: %v\n", err)

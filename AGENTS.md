@@ -85,9 +85,7 @@ All tools are pinned in `mise.toml`; `mise run` resolves them, no shell activati
    `helpers`.
 3. Adapters are one package each behind an interface: `internal/idp/<provider>`,
    `internal/upstream/<kind>`, `internal/store/<impl>`. Core packages depend on the
-   interface only; `internal/server` is the only place that wires concrete adapters. The one
-   exception: `cmd/byward`'s `downstream-token` is a client of `internal/upstream/stdio`'s token
-   socket.
+   interface only; `internal/server` is the only place that wires concrete adapters.
 4. Create a package when the feature that needs it is built — no empty scaffolding.
 5. Tests sit next to the code. Shared fakes (fake IdP, fake upstream, scripted MCP client)
    live in `internal/testutil/`.

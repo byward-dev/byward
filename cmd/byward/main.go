@@ -87,8 +87,8 @@ func main() {
 // ending is set once a second stop signal is ending the process.
 var ending atomic.Bool
 
-// nonDumpable is server.NonDumpable; a test makes it fail.
-var nonDumpable = server.NonDumpable
+// nonDumpable is isolation.NonDumpable; a test makes it fail.
+var nonDumpable = isolation.NonDumpable
 
 func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) int {
 	// First, for every command: until it holds, a process of byward's uid can read its environment (#786).

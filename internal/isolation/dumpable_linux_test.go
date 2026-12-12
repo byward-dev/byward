@@ -1,6 +1,6 @@
 //go:build linux
 
-package server
+package isolation
 
 import (
 	"encoding/json"
@@ -37,7 +37,7 @@ type dumpableReads struct {
 // otherwise. Its memory open is not compared: Yama ≥ 1 refuses a child attaching to its parent
 // anyway. Listing /proc/<pid>/fd is not checked: a non-dumpable process's /proc files belong to
 // root, so a root child still lists the fd numbers. The descendant check's reads are
-// TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy, in internal/upstream/stdio.
+// TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy, in internal/tokensocket.
 func TestAChildCannotReadBywardOnceItIsNotDumpable(t *testing.T) {
 	if rerun.Child() {
 		switch role := os.Getenv(dumpableRole); role {
@@ -89,7 +89,7 @@ func standIn(t *testing.T, call bool) {
 	}
 	r.Dumpable = dumpable(t)
 	r.NetDev = readResult(os.ReadFile("/proc/self/net/dev"))
-	r.Yama = readResult(os.ReadFile(ptraceScopeFile))
+	r.Yama = readResult(os.ReadFile("/proc/sys/kernel/yama/ptrace_scope")) // internal/server's ptraceScopeFile
 	b, _ := json.Marshal(r)
 	_, _ = os.Stdout.WriteString("\nRESULT " + string(b) + "\n")
 }
