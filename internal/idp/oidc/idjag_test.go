@@ -127,6 +127,16 @@ func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 	}
 }
 
+// An ID-JAG names its user by sub (ADR-0034 §3, §8): without one it is refused even where the
+// adapter reads the user from another claim, which config refuses beside BYWARD_ID_JAG.
+func TestAnIDJAGWithoutSubIsRefusedWhateverTheSubjectClaim(t *testing.T) {
+	e := newEnv(t, Config{SubjectClaim: "email"})
+	claims := with(with(idjagClaims(e.fake.Issuer(), e.fake.User()), "sub", nil), "email", "user@example.com")
+	if _, _, err := e.p.VerifyIDJAG(context.Background(), e.fake.MintWithHeader("RS256", TypIDJAG, claims), broker); err == nil || idp.ClassOf(err) != idp.Fatal {
+		t.Fatalf("err = %v, want a Fatal refusal", err)
+	}
+}
+
 // hs256 is a JWT with typ, signed HS256 with a key anyone could guess.
 func hs256(t *testing.T, typ string, claims map[string]any) string {
 	t.Helper()

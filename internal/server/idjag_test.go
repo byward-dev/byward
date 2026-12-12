@@ -35,6 +35,12 @@ const (
 // client agent, whose client at the fake IdP may get ID-JAGs naming it.
 func newIDJAGEnv(t *testing.T) *oboEnv {
 	t.Helper()
+	return newIDJAGEnvWith(t, "BYWARD_ID_JAG=true")
+}
+
+// newIDJAGEnvWith is newIDJAGEnv with BYWARD_ID_JAG as idJAG gives it ("" leaves it unset).
+func newIDJAGEnvWith(t *testing.T, idJAG string) *oboEnv {
+	t.Helper()
 	app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, RedirectURIs: []string{oboPublic + "/callback/oidc"}}
 	at := fakeidp.Client{ID: agentAtIdP, Secrets: []string{agentAtIdPSecret}, IDJAG: true, IDJAGClientID: agent}
 	e := &oboEnv{fake: fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(app), fakeidp.WithClient(at)), logs: &logsink.Buffer{}}
@@ -55,8 +61,11 @@ func newIDJAGEnv(t *testing.T) *oboEnv {
 	write("agent-secret", agentSecret)
 	clients := write("clients.json", `{"clients":[{"client_id":"`+agent+`","token_endpoint_auth_method":"client_secret_post","client_secret_file":"agent-secret","grant_types":["`+registration.GrantJWTBearer+`"]}]}`)
 	settings := slices.DeleteFunc(oidcEnv(t, "oidc", e.fake.Issuer(), app.ID, app.Secrets[0]), func(kv string) bool { return strings.HasPrefix(kv, "BYWARD_STATIC_CLIENTS_FILE=") })
-	settings = append(settings, "BYWARD_STATIC_CLIENTS_FILE="+clients, "BYWARD_ID_JAG=true",
+	settings = append(settings, "BYWARD_STATIC_CLIENTS_FILE="+clients,
 		"BYWARD_PUBLIC_URL="+oboPublic+"/mcp", "BYWARD_UPSTREAM_URL="+e.up.URL+"/mcp")
+	if idJAG != "" {
+		settings = append(settings, idJAG)
+	}
 	// The fake serves http on loopback, which only development mode accepts for an issuer.
 	cfg, _, err := config.Load([]string{"--dev"}, settings, os.ReadFile)
 	if err != nil {
@@ -153,5 +162,29 @@ func TestAnIDTokenIsNoIDJAG(t *testing.T) {
 	idToken, _ := e.idJAG(t)
 	if status, body := e.redeem(t, idToken); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
 		t.Fatalf("%d %v, want 400 invalid_grant", status, body)
+	}
+}
+
+// With BYWARD_ID_JAG left off or false, an OIDC proxy redeems no ID-JAG, even for a client that
+// lists the grant: the grant is unsupported and the metadata advertises neither it nor the ID-JAG
+// profile (ADR-0034 §1, §9).
+func TestWithoutTheSettingNoIDJAGIsRedeemed(t *testing.T) {
+	for _, setting := range []string{"", "BYWARD_ID_JAG=false"} {
+		t.Run(setting, func(t *testing.T) {
+			e := newIDJAGEnvWith(t, setting)
+			_, jag := e.idJAG(t)
+			if status, body := e.redeem(t, jag); status != http.StatusBadRequest || body["error"] != "unsupported_grant_type" {
+				t.Fatalf("redemption: %d %v, want 400 unsupported_grant_type", status, body)
+			}
+			res := e.send(t, http.DefaultClient, "GET", "/.well-known/oauth-authorization-server", nil, nil)
+			defer func() { _ = res.Body.Close() }()
+			var md map[string]any
+			if err := json.NewDecoder(res.Body).Decode(&md); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := md["authorization_grant_profiles_supported"]; ok || slices.Contains(md["grant_types_supported"].([]any), any(registration.GrantJWTBearer)) {
+				t.Fatalf("metadata advertises ID-JAGs: %v", md)
+			}
+		})
 	}
 }

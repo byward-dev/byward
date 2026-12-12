@@ -109,6 +109,21 @@ func TestAnIDJAGIsRedeemedForOneAccessToken(t *testing.T) {
 	wantFields(t, "token_issued", recs[0], map[string]any{"grant_origin": "id-jag", "client_id": clientID, "user_key": "user-1", "grant_id": g.ID})
 }
 
+// An ID-JAG's scope with offline_access is granted without it: no refresh token comes of an ID-JAG
+// (ADR-0034 §6), and the response reports the scope granted.
+func TestAnIDJAGsOfflineAccessIsNotGranted(t *testing.T) {
+	v := newIDJAGs()
+	v.j.Scope = "mcp offline_access"
+	e := newEnv(t, withIDJAGs(v))
+	status, body := e.tokenAnswer(t, redeemIDJAGForm(nil))
+	if status != http.StatusOK || body["scope"] != "mcp" || body["refresh_token"] != nil {
+		t.Fatalf("%d %v, want scope mcp and no refresh token", status, body)
+	}
+	if g, err := e.st.Grant(context.Background(), lastGrant(e.st)); err != nil || !slices.Equal(g.Scopes, []string{"mcp"}) {
+		t.Fatalf("grant scopes %v, %v", g.Scopes, err)
+	}
+}
+
 // noJWTBearer is a client that did not register the jwt-bearer grant, as a DCR client never does.
 type noJWTBearer struct{ registration.Client }
 
