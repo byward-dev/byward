@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -423,77 +422,22 @@ func TestCheckOfflineFindsStdioUpstreamMistakes(t *testing.T) {
 	}
 }
 
-// GODEBUG's x509sslcertoverrideplatform is read as Go reads it: the last entry wins, and only "0"
-// keeps the platform verifier.
-func TestGODEBUGIsReadAsGoReadsIt(t *testing.T) {
-	for _, tc := range []struct{ godebug, want string }{
-		{"", ""},
-		{"x509sslcertoverrideplatform=0", "0"},
-		{"http2client=0,x509sslcertoverrideplatform=0", "0"},
-		{"x509sslcertoverrideplatform=0,x509sslcertoverrideplatform=1", "1"},
-		{"x509sslcertoverrideplatform=00", "00"},
-		{"xx509sslcertoverrideplatform=0", ""},
-		{"x509sslcertoverrideplatform=0,x509sslcertoverrideplatform", "0"},
-		{" x509sslcertoverrideplatform=0", ""},
-		{"x509sslcertoverrideplatform=0#pattern", "0"},
-		{"x509sslcertoverrideplatform= 0", " 0"},
-	} {
-		if got := godebugValue(tc.godebug, "x509sslcertoverrideplatform"); got != tc.want {
-			t.Errorf("godebugValue(%q) = %q, want %q", tc.godebug, got, tc.want)
-		}
-	}
-}
-
-// With GODEBUG x509sslcertoverrideplatform=0, Go keeps a platform verifier and ignores SSL_CERT_FILE
-// and SSL_CERT_DIR; on Linux there is no platform verifier either way.
-func TestTrustSettingsFollowGODEBUGOnAPlatformVerifier(t *testing.T) {
-	platform := runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "ios"
-	t.Setenv("SSL_CERT_FILE", "/nonexistent")
-	for _, tc := range []struct {
-		godebug           string
-		verifier, ignored bool
-	}{
-		{"", platform, false},
-		{"x509sslcertoverrideplatform=0", false, platform},
-		{"x509sslcertoverrideplatform=0,x509sslcertoverrideplatform=1", platform, false},
-	} {
-		t.Setenv("GODEBUG", tc.godebug)
-		if s := trustSettings(); s.PlatformVerifier != tc.verifier || s.SettingsIgnored != tc.ignored {
-			t.Errorf("GODEBUG=%q on %s: %+v; want PlatformVerifier %v, SettingsIgnored %v", tc.godebug, runtime.GOOS, s, tc.verifier, tc.ignored)
-		}
-	}
-}
-
-// Doctor warns when GODEBUG turns off a hybrid post-quantum key exchange (#777), read as Go reads
-// it: only "0" turns one off, and the last entry wins. tlsmlkem=0 turns off all three, so its
-// warning comes first.
-func TestDoctorWarnsWhenGODEBUGTurnsOffAHybridPostQuantumKeyExchange(t *testing.T) {
-	const on = "hybrid post-quantum key exchanges on: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024"
-	const all = "GODEBUG tlsmlkem=0 turns off every hybrid post-quantum key exchange (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024): TLS connections agree a classical one only"
-	const secp = "GODEBUG tlssecpmlkem=0 turns off the hybrid post-quantum key exchanges SecP256r1MLKEM768 and SecP384r1MLKEM1024; X25519MLKEM768 stays on"
+// Doctor reports the TLS key exchange check, with and without authentication, from the GODEBUG the
+// process runs with (doctor.KeyExchange's own test walks every GODEBUG form, #777).
+func TestDoctorReportsTheKeyExchangeFromGODEBUG(t *testing.T) {
 	r := runProxy(t)
 	for _, tc := range []struct {
-		godebug, message, fix string
+		godebug string
+		want    doctor.Status
 	}{
-		{"", on, ""},
-		{"tlsmlkem=1,tlssecpmlkem=1", on, ""},
-		{"tlsmlkem=00", on, ""},
-		{"tlsmlkem=0,tlsmlkem=1", on, ""},
-		{"tlsmlkem=0", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
-		{"http2client=0,tlsmlkem=0#pattern", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
-		{"tlssecpmlkem=0,tlsmlkem=0", all, "remove tlsmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
-		{"tlssecpmlkem=0", secp, "remove tlssecpmlkem=0 from GODEBUG (docs/security-posture.md, Cryptography)"},
+		{"", doctor.Pass},
+		{"tlsmlkem=0", doctor.Warn},
 	} {
 		t.Run(tc.godebug, func(t *testing.T) {
 			t.Setenv("GODEBUG", tc.godebug)
-			want := doctor.Pass
-			if tc.fix != "" {
-				want = doctor.Warn
-			}
 			for mode, rep := range map[string]doctor.Report{"with authentication": r.report(t), "without authentication": noAuthReport(t)} {
-				c := checkNamed(t, rep, "TLS key exchange")
-				if c.Status != want || c.Message != tc.message || c.Fix != tc.fix {
-					t.Errorf("GODEBUG=%q %s: %+v; want %s %q, fix %q", tc.godebug, mode, c, want, tc.message, tc.fix)
+				if c := checkNamed(t, rep, "TLS key exchange"); c.Status != tc.want {
+					t.Errorf("GODEBUG=%q %s: %+v; want %s", tc.godebug, mode, c, tc.want)
 				}
 			}
 		})
