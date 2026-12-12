@@ -122,7 +122,8 @@ these rules:
 
 - `main` is protected by the `protect-main` ruleset: squash merges only, the `check` status must be
   green and up to date, and there are no bypass actors.
-- CODEOWNERS requests a review from the maintainer automatically.
+- CODEOWNERS requests a review from the maintainer automatically. Who maintains byward is in
+  [MAINTAINERS.md](MAINTAINERS.md).
 - **Known Scorecard deviation:** the project has one maintainer, who also merges their own pull
   requests, so the OpenSSF Scorecard **Code-Review** check scores zero. Until there is a second
   maintainer, the control is the ruleset plus the required CI check above. This is a recorded decision

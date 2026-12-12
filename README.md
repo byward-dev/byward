@@ -120,6 +120,7 @@ Everything else: [the docs index](docs/README.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) (including the AI-assistance policy) and the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately: [SECURITY.md](SECURITY.md).
+If you run byward, please add yourself to [ADOPTERS.md](ADOPTERS.md). Maintainers: [MAINTAINERS.md](MAINTAINERS.md).
 
 MCP is a trademark of LF Projects, LLC. byward is an independent project.
 
