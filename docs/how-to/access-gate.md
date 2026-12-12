@@ -30,7 +30,7 @@ message naming the setting, for example `BYWARD_GATE_TENANTS: want tenant IDs, e
 
 ## Per protected resource
 
-On `main`, in v0.7 ([upgrade guide](upgrade.md)). With a [resources file](../reference/settings.md#resources-file),
+Since v0.7 ([upgrade guide](upgrade.md)). With a [resources file](../reference/settings.md#resources-file),
 a resource may give its own rule lists, with the same keys: `gate-tenants`, `gate-roles`,
 `gate-groups`, `gate-email-domains` and `gate-hosted-domains`. A user must pass the proxy's gate and
 the resource's rules, at sign-in for that resource and at every refresh of its grant. A resource's

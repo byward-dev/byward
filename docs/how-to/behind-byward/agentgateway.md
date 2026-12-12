@@ -139,7 +139,7 @@ MCP client ──► byward ─────────────────�
   the token passthrough the
   [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
   forbids.
-- **Per-server gates on byward itself** are on `main`, in v0.7
+- **Per-server gates on byward itself** are in byward since v0.7
   ([several MCP servers](../several-resources.md), [ADR-0035](../../adr/0035-several-protected-resources.md)):
   several protected resources on one byward, each with its own upstream and optional gate rules
   that a user must pass as well as the global gate. Each gated server is then its own resource at

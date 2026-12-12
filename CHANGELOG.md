@@ -15,6 +15,8 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 ### Breaking
 
 - **stdio upstream processes are isolated with Landlock by default** ([#795](https://github.com/byward-dev/byward/pull/795), [#794](https://github.com/byward-dev/byward/pull/794), [#182](https://github.com/byward-dev/byward/issues/182)).
@@ -417,7 +419,8 @@ The first release: sign-in for any MCP server, HTTP or stdio, with Microsoft Ent
 - Log redaction matches a JWT by its shape, so a client ID that contains `eyj` is no longer redacted
   ([#241](https://github.com/byward-dev/byward/pull/241), [#230](https://github.com/byward-dev/byward/issues/230)).
 
-[Unreleased]: https://github.com/byward-dev/byward/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/byward-dev/byward/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/byward-dev/byward/releases/tag/v0.7.0
 [0.6.0]: https://github.com/byward-dev/byward/releases/tag/v0.6.0
 [0.5.0]: https://github.com/byward-dev/byward/releases/tag/v0.5.0
 [0.4.1]: https://github.com/byward-dev/byward/releases/tag/v0.4.1

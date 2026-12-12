@@ -20,7 +20,8 @@ commands are in the [commands reference](../reference/commands.md); the token mo
 them out of the group or role your gate requires. byward notices at their next refresh, so within an
 hour: if the IdP refuses the refresh, or the user no longer passes the gate, the grant is revoked
 and the user has to sign in again, which then fails. Until that refresh, their access token keeps
-working.
+working. To narrow that window, lower `BYWARD_ACCESS_TOKEN_LIFETIME` (down to 5 minutes);
+`byward revoke-user` closes it at once.
 
 **To cut them off at once,** also run, with the proxy's settings:
 
