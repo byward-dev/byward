@@ -472,15 +472,10 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		b.page(w, r, http.StatusBadRequest, staleResourceTitle, staleResourceHint)
 		return
 	}
-	if err := b.gate(res).Allow(ctx, id); err != nil {
-		var d Denial
-		if !errors.As(err, &d) {
-			failed(err)
-			return
-		}
-		// Every denial is audited (ADR-0015 §5): the rule and pseudonymous keys only, no email or name.
-		b.cfg.Audit.Record(r, audit.Event{Name: audit.AccessDenied, Outcome: audit.Failure, Reason: d.DeniedRule(),
-			ClientID: l.ClientID, UserKey: id.Subject, IdP: b.cfg.IdPName})
+	if denied, err := b.admit(r, res, id, l.ClientID, ""); err != nil {
+		failed(err)
+		return
+	} else if denied {
 		if l.Silent { // a silent sign-in's browser shows no page to anyone (ADR-0015 §2, clarified for #126); never name the rule
 			b.redirectError(w, r, l.RedirectURI, l.State, "access_denied", "access denied by the operator's policy")
 			return

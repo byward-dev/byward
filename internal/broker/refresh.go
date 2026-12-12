@@ -210,19 +210,15 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now t
 	if fresh.RefreshToken == "" {
 		fresh.RefreshToken = old.RefreshToken // the IdP kept its refresh token (idp.Refresher)
 	}
-	if err := b.gate(res).Allow(ctx, *id); err != nil {
-		var d Denial
-		if !errors.As(err, &d) {
-			// A failure to decide is not a denial (the Gate contract): keep the grant and our refresh
-			// token, and the IdP's new tokens, since the IdP may have revoked the ones the grant holds.
-			// That grants nothing: only a refresh reads them, and it runs the gate again.
-			b.cfg.Log.ErrorContext(ctx, "the access gate could not decide on refresh", "error", err)
-			// The claims stay as they were: the gate has not approved the new identity.
-			sealed, _ := b.sealIdPTokens(ctx, g, fresh, held.Claims) // nil when sealing fails: nothing to keep
-			return sealed, assertedClaims{}, time.Time{}, cannotRefresh, false
-		}
-		b.cfg.Audit.Record(r, audit.Event{Name: audit.AccessDenied, Outcome: audit.Failure, Reason: d.DeniedRule(),
-			ClientID: g.ClientID, UserKey: id.Subject, IdP: b.cfg.IdPName, GrantID: g.ID})
+	if denied, err := b.admit(r, res, *id, g.ClientID, g.ID); err != nil {
+		// A failure to decide is not a denial (the Gate contract): keep the grant and our refresh
+		// token, and the IdP's new tokens, since the IdP may have revoked the ones the grant holds.
+		// That grants nothing: only a refresh reads them, and it runs the gate again.
+		b.cfg.Log.ErrorContext(ctx, "the access gate could not decide on refresh", "error", err)
+		// The claims stay as they were: the gate has not approved the new identity.
+		sealed, _ := b.sealIdPTokens(ctx, g, fresh, held.Claims) // nil when sealing fails: nothing to keep
+		return sealed, assertedClaims{}, time.Time{}, cannotRefresh, false
+	} else if denied {
 		return end("the access gate refused the user on refresh; grant revoked")
 	}
 	asserted := res.Assert.claimsOf(*id)

@@ -1,11 +1,14 @@
 package broker
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -180,4 +183,19 @@ func (b *Broker) gate(res *Resource) Gate {
 		return res.Gate
 	}
 	return b.cfg.Gate
+}
+
+// admit runs res's access gate on id at a grant's creation, refresh or redemption, and audits a
+// denial (ADR-0015 §5): the rule and pseudonymous keys only, no email or name. A non-nil error is a
+// failure to decide, never a denial (the Gate contract); each caller answers both its own way.
+// grantID is "" before the grant exists.
+func (b *Broker) admit(r *http.Request, res *Resource, id idp.Identity, clientID, grantID string) (denied bool, err error) {
+	err = b.gate(res).Allow(r.Context(), id)
+	var d Denial
+	if err == nil || !errors.As(err, &d) {
+		return false, err
+	}
+	b.cfg.Audit.Record(r, audit.Event{Name: audit.AccessDenied, Outcome: audit.Failure, Reason: d.DeniedRule(),
+		ClientID: clientID, UserKey: id.Subject, IdP: b.cfg.IdPName, GrantID: grantID})
+	return true, nil
 }
