@@ -123,10 +123,12 @@ func TestARegisteredClientIsPublicWithOnlySupportedScopesAndGrants(t *testing.T)
 }
 
 // A DCR client never gets the jwt-bearer grant, even when it asks: its random client ID cannot be
-// named in an ID-JAG in advance (ADR-0034 §4). The response leaves the grant out, and the client
-// registered cannot redeem one.
+// named in an ID-JAG in advance (ADR-0034 §4). The response leaves the grant out, the client
+// registered cannot redeem one, and neither can a stored registration that lists it.
 func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
-	r := newDCR(memory.New(), newClock().Now, 0)
+	clock := newClock()
+	st := memory.New()
+	r := newDCR(st, clock.Now, 0)
 	reg, err := r.Register(context.Background(),
 		[]byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","`+GrantJWTBearer+`"]}`))
 	if err != nil {
@@ -142,6 +144,19 @@ func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
 	}
 	if c.AllowsGrantType(GrantJWTBearer) {
 		t.Fatal("a DCR client may use the jwt-bearer grant")
+	}
+
+	stored := store.Client{ID: DCRIDPrefix + "stored", CreatedAt: clock.Now().Add(-time.Hour), ExpiresAt: clock.Now().Add(time.Hour),
+		Metadata: []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","` + GrantJWTBearer + `"]}`)}
+	if err := st.CreateClient(context.Background(), stored, 10); err != nil {
+		t.Fatal(err)
+	}
+	c, err = r.Client(context.Background(), stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AllowsGrantType(GrantJWTBearer) {
+		t.Fatal("a stored DCR registration listing the jwt-bearer grant may use it")
 	}
 }
 
