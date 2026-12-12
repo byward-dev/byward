@@ -579,13 +579,10 @@ func TestARequestThatHasEndedEvictsNoProcessAtTheUpstreamCapAndIsAnsweredByHowIt
 					if len(keyed) != 1 {
 						t.Fatalf("%d processes, want only bob's", len(keyed))
 					}
-					for _, en := range keyed {
-						if en.id.Subject != bob.Subject {
-							t.Fatalf("the process is %s's, want bob's", en.id.Subject)
-						}
-						return en.p
+					if en := keyed[0]; en.id.Subject != bob.Subject {
+						t.Fatalf("the process is %s's, want bob's", en.id.Subject)
 					}
-					return nil
+					return keyed[0].p
 				}
 				readEvents(t, b.modern(t, "bob", modernBody(`1`, "echo", "", ""))) // bob's process, now idle, fills the cap
 				kept := bobs()
