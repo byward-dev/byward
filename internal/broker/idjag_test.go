@@ -298,3 +298,16 @@ func TestTheJWTBearerGrantIsServedOnlyWithIDJAGsOn(t *testing.T) {
 		})
 	}
 }
+
+// An ID-JAG redeemed at one replica is refused at another sharing its store (ADR-0034 §7): the
+// spend is the store's, not a replica's memory.
+func TestAnIDJAGRedeemedAtOneReplicaIsRefusedAtAnother(t *testing.T) {
+	e := newEnv(t, withIDJAGs(newIDJAGs()))
+	other := newEnv(t, withIDJAGs(newIDJAGs()), func(c *Config) { c.Store = e.st })
+	if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusOK {
+		t.Fatalf("first replica: %d %v", status, body)
+	}
+	if status, body := other.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Fatalf("second replica: %d %v, want 400 invalid_grant", status, body)
+	}
+}
