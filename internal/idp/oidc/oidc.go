@@ -156,27 +156,38 @@ func (p *Provider) discover(ctx context.Context) (*metadata, error) {
 	}
 	// Fetched without the lock, so a slow IdP never queues logins behind one another's retries;
 	// concurrent first calls may fetch twice, and the first stored result wins.
-	var m metadata
-	wellKnown := strings.TrimSuffix(p.cfg.Issuer, "/") + "/.well-known/openid-configuration"
-	if err := p.fetch.GetJSON(ctx, wellKnown, &m); err != nil {
-		return nil, &idp.Error{Class: idp.Unavailable, Err: fmt.Errorf("oidc discovery: %w", err)}
-	}
-	if m.Issuer != p.cfg.Issuer {
-		return nil, &idp.Error{Class: idp.Fatal, OperatorHint: "set the issuer exactly as the IdP's discovery document states it",
-			Err: fmt.Errorf("oidc discovery: issuer %q does not match configured %q", m.Issuer, p.cfg.Issuer)}
-	}
-	for _, e := range []string{m.AuthorizationEndpoint, m.TokenEndpoint, m.JWKSURI} {
-		if err := checkURL(e, p.cfg.Issuer, p.cfg.AllowLoopbackHTTP); err != nil {
-			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: endpoint: %w", err)}
-		}
+	m, err := p.fetchMetadata(ctx, p.cfg.Issuer)
+	if err != nil {
+		return nil, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.meta == nil {
-		p.meta = &m
+		p.meta = m
 		p.keys = idp.NewKeySet(p.fetch, m.JWKSURI, p.cfg.Now)
 	}
 	return p.meta, nil
+}
+
+// fetchMetadata fetches issuer's discovery document: its issuer must be exactly issuer, and every
+// endpoint it names must pass checkURL (invariant 3). It is the configured issuer's, and the ID-JAG
+// issuer's when that is another (ADR-0034 §2).
+func (p *Provider) fetchMetadata(ctx context.Context, issuer string) (*metadata, error) {
+	var m metadata
+	wellKnown := strings.TrimSuffix(issuer, "/") + "/.well-known/openid-configuration"
+	if err := p.fetch.GetJSON(ctx, wellKnown, &m); err != nil {
+		return nil, &idp.Error{Class: idp.Unavailable, Err: fmt.Errorf("oidc discovery: %w", err)}
+	}
+	if m.Issuer != issuer {
+		return nil, &idp.Error{Class: idp.Fatal, OperatorHint: "set the issuer exactly as the IdP's discovery document states it",
+			Err: fmt.Errorf("oidc discovery: issuer %q does not match configured %q", m.Issuer, issuer)}
+	}
+	for _, e := range []string{m.AuthorizationEndpoint, m.TokenEndpoint, m.JWKSURI} {
+		if err := checkURL(e, issuer, p.cfg.AllowLoopbackHTTP); err != nil {
+			return nil, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc discovery: endpoint: %w", err)}
+		}
+	}
+	return &m, nil
 }
 
 // checkURL holds a URL the IdP's discovery document names, or the issuer, to the one URL rule every URL
@@ -401,15 +412,22 @@ func (p *Provider) identity(ctx context.Context, raw, nonce string) (idp.Identit
 	if err != nil {
 		return idp.Identity{}, idp.TokenCheckError(err, "")
 	}
+	return p.identityOf(claims, p.cfg.Issuer, "ID token")
+}
+
+// identityOf maps a verified token's claims to the user (ID tokens, and ID-JAGs, ADR-0034 §5):
+// the subject claim, the hosted domain, and the roles and groups claims. issuer is the identity's
+// Issuer, and kind names the token in errors.
+func (p *Provider) identityOf(claims map[string]any, issuer, kind string) (idp.Identity, error) {
 	subject := idp.StringClaim(claims, p.cfg.SubjectClaim)
 	if subject == "" {
-		return idp.Identity{}, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc: ID token has no %s claim", p.cfg.SubjectClaim)}
+		return idp.Identity{}, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc: %s has no %s claim", kind, p.cfg.SubjectClaim)}
 	}
 	// Stored only as revoke-user can name it (#594): a sub OIDC Core forbids, or any subject with
 	// surrounding white space or a control character, is refused, and never shown.
 	if key, ok := p.UserKey(subject); !ok || key != subject {
-		return idp.Identity{}, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc: the ID token's %s claim %s is not a user key revoke-user could name (no white space at either end and no control character; a sub is also at most %d printable ASCII characters, OIDC Core 1.0 §2)",
-			p.cfg.SubjectClaim, logging.NotShown(subject), MaxSub)}
+		return idp.Identity{}, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc: the %s's %s claim %s is not a user key revoke-user could name (no white space at either end and no control character; a sub is also at most %d printable ASCII characters, OIDC Core 1.0 §2)",
+			kind, p.cfg.SubjectClaim, logging.NotShown(subject), MaxSub)}
 	}
 	if p.cfg.HostedDomain != "" && idp.StringClaim(claims, "hd") != p.cfg.HostedDomain {
 		return idp.Identity{}, &idp.Error{Class: idp.Fatal, UserMessage: "This account is not in the organisation this service is for.",
@@ -417,7 +435,7 @@ func (p *Provider) identity(ctx context.Context, raw, nonce string) (idp.Identit
 	}
 	return idp.Identity{
 		Subject:           subject,
-		Issuer:            p.cfg.Issuer,
+		Issuer:            issuer,
 		Name:              idp.StringClaim(claims, "name"),
 		Email:             idp.StringClaim(claims, "email"),
 		EmailVerified:     p.emailVerified(claims["email_verified"]),
