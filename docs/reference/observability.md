@@ -31,6 +31,7 @@ or the IdP's `error_description`.
 | `client_trust` | The client's trust level on the consent page: `verified`, `domain` or `not-verified` (ADR-0008 §8) |
 | `user_key` | The IdP user key: `tid:oid` for Entra; for an `oidc` IdP, the value of its subject claim (`BYWARD_OIDC_SUBJECT_CLAIM`, `sub` by default). Personal data (GDPR Recital 26) |
 | `grant_id` | The grant (one user's authorization of one client) |
+| `grant_origin` | On `token_issued`, where its grant came from when not a sign-in: `id-jag`, an ID-JAG redeemed at `/token` ([ADR-0034](../adr/0034-enterprise-managed-authorization-id-jag.md) §6). Absent for a grant from a sign-in |
 | `idp` | The IdP, the `BYWARD_IDP` value: `entra`, `oidc`, `google`, `okta`, `auth0` or `keycloak` |
 | `key_id` | A sealing key ID |
 | `host`, `origin` | The rejected `Host` or `Origin` value |
@@ -71,7 +72,7 @@ For SIEMs that use [OCSF](https://schema.ocsf.io) 1.9.0. Fields map as follows: 
 |---|---|---|---|---|
 | `login` | sign-in through the IdP finished, was declined, failed at the IdP, or arrived with a missing, invalid or expired sign-in state | success, failure | only the state failures | 3002 Authentication / 1 Logon; `auth_protocol_id` 6 (OAuth 2.0) |
 | `access_denied` | the access gate refused a signed-in user, at sign-in or on a refresh (`reason` = the rule: `tenant`, `role`, `group`, `groups_unavailable`, `email_domain` or `hosted_domain`) | failure | no | 3003 Authorize Session / 99 Other |
-| `token_issued` | `/token` issued an access token, from an authorization code or a refresh token | success | no | 3002 Authentication / 4 Service Ticket Request |
+| `token_issued` | `/token` issued an access token, from an authorization code, a refresh token or an ID-JAG (`grant_origin`) | success | no | 3002 Authentication / 4 Service Ticket Request |
 | `token_rejected` | `/token` or `/revoke` refused a request (`reason` = OAuth error code) | failure | yes | 3002 Authentication / 4 Service Ticket Request |
 | `access_token_rejected` | an MCP request carried an invalid or expired access token (`reason` = `invalid` or `expired`); a missing token is the normal start of sign-in and is not an event | failure | yes | 3002 Authentication / 99 Other (*approximate*) |
 | `grant_revoked` | a grant was revoked: its authorization code or refresh token was reused, a code was redeemed with the wrong binding, the client revoked a token (`/revoke`), a refresh found the IdP session ended or the user no longer allowed, a client refused at lookup (its metadata document now refused, or its CIMD client ID on the denylist) refreshed, redeemed a code or asked `/revoke`, a refresh or code redemption came from an app denied by a redirect host, or the operator ran `revoke-user` (`user_key` set) or `revoke-all`; `reason` is one of the [values below](#grant_revoked-reasons) | success | no | 3002 Authentication / 2 Logoff; `disposition_id` 24 Access Revoked |

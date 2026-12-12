@@ -32,7 +32,7 @@ func (b *Broker) metadataHandler() http.Handler {
 		"token_endpoint":           b.tokenEndpoint(),
 		"response_types_supported": []string{"code"},
 		"response_modes_supported": []string{"query"},
-		"grant_types_supported":    grantTypes,
+		"grant_types_supported":    b.grantTypes(),
 		"revocation_endpoint":      b.cfg.Issuer + "/revoke",
 		// ADR-0006 §7: like the token endpoint, secret methods are not advertised.
 		"revocation_endpoint_auth_methods_supported":       registration.MetadataAuthMethods(),
@@ -47,6 +47,9 @@ func (b *Broker) metadataHandler() http.Handler {
 		"scopes_supported": SupportedScopes(b.cfg.Resources...),
 		"authorization_response_iss_parameter_supported": true,
 		"client_id_metadata_document_supported":          b.cfg.CIMD, // ADR-0008 §1
+	}
+	if b.cfg.IDJAG != nil {
+		md["authorization_grant_profiles_supported"] = []string{idJAGProfile} // ADR-0034 §9
 	}
 	if b.cfg.Registrar != nil {
 		md["registration_endpoint"] = b.cfg.Issuer + "/register" // ADR-0008 §1, RFC 7591

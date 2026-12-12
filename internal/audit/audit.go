@@ -70,6 +70,9 @@ type Event struct {
 	ClientTrust string
 	UserKey     string // the IdP user key (`tid:oid` for Entra)
 	GrantID     string
+	// GrantOrigin is where a token_issued record's grant came from when not a sign-in: id-jag
+	// (ADR-0034 §6).
+	GrantOrigin string
 	KeyID       string
 	IdP         string // the IdP adapter name, e.g. "entra"
 	Host        string
@@ -159,7 +162,7 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 	attrs := []slog.Attr{slog.String("log.type", "audit"), slog.Int("schema_version", SchemaVersion),
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
 	for _, f := range []struct{ k, v string }{{"resource", cmp.Or(e.Resource, logging.Resource(ctx))}, {"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
-		{"grant_id", e.GrantID}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
+		{"grant_id", e.GrantID}, {"grant_origin", e.GrantOrigin}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
 		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {
 			attrs = append(attrs, slog.String(f.k, f.v))

@@ -53,6 +53,13 @@ type IdP interface {
 	idp.Refresher
 }
 
+// IDJAGVerifier verifies an ID-JAG for the broker (ADR-0034): typ, signature, issuer and claims are
+// the IdP adapter's, and it maps the user as at sign-in. The OIDC adapter implements it; Entra issues
+// no ID-JAGs and does not.
+type IDJAGVerifier interface {
+	VerifyIDJAG(ctx context.Context, raw, audience string) (idp.Identity, idp.IDJAG, error)
+}
+
 // Gate is the access gate (ADR-0015), checked before a grant is created and again on every
 // refresh. A refusal is an error implementing Denial; any other error is a failure to decide
 // (500), never shown as a denial.
@@ -135,7 +142,10 @@ type Config struct {
 	// ObserveIdPAlert is told each IdP error that needs the operator, by operation and reason
 	// (idp.Alert), for metrics; nil ignores them.
 	ObserveIdPAlert func(operation, reason string)
-	Now             func() time.Time
+	// IDJAG, when set, redeems ID-JAGs at /token with the jwt-bearer grant and advertises it
+	// (ADR-0034); nil, the setting off, leaves the grant unsupported.
+	IDJAG IDJAGVerifier
+	Now   func() time.Time
 }
 
 // The IdP calls the broker observes, as metric labels.

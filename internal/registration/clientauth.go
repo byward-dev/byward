@@ -137,6 +137,18 @@ func presented(hasBasic bool, form url.Values) []AuthMethod {
 	return m
 }
 
+// PresentedMethod is the authentication method a /token request presents, by presented's rule: None
+// when it presents no credential. After Authenticate passed, one method or none was presented, so it
+// is the one Authenticate checked: a client registered for none and another method may send none,
+// which the ID-JAG redemption refuses (ADR-0034 §4).
+func PresentedMethod(form url.Values, h http.Header) AuthMethod {
+	_, _, hasBasic, _ := basicAuth(h)
+	if used := presented(hasBasic, form); len(used) > 0 {
+		return used[0]
+	}
+	return None
+}
+
 // basicAuth parses RFC 6749 §2.3.1 Basic credentials, which are form-encoded inside.
 func basicAuth(h http.Header) (id, secret string, ok bool, err error) {
 	r := http.Request{Header: h}

@@ -25,9 +25,16 @@ import (
 	"github.com/byward-dev/byward/internal/token"
 )
 
-// grantTypes are the grant types /token serves (registration owns the list); metadata and errors
-// list them from here.
-var grantTypes = registration.GrantTypes()
+// grantTypes are the grant types /token serves: those every client may register (registration's
+// list), and the jwt-bearer grant when ID-JAGs are redeemed (ADR-0034 §1). Metadata and errors list
+// them from here.
+func (b *Broker) grantTypes() []string {
+	gt := registration.GrantTypes()
+	if b.cfg.IDJAG != nil {
+		gt = append(gt, registration.GrantJWTBearer)
+	}
+	return gt
+}
 
 // cannotIssue answers a store or sealing failure after the client authenticated: the code or refresh
 // token may still be good, so it is not the client's fault.
@@ -63,12 +70,22 @@ func (b *Broker) token(w http.ResponseWriter, r *http.Request) {
 		b.redeemCode(w, r)
 	case "refresh_token":
 		b.refresh(w, r)
+	case registration.GrantJWTBearer:
+		if b.cfg.IDJAG == nil { // the setting off (ADR-0034 §1)
+			b.unsupportedGrant(w, r)
+			return
+		}
+		b.redeemIDJAG(w, r)
 	case "":
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_request", "grant_type is required"})
 	default:
-		// client_credentials and jwt-bearer are not offered (ADR-0022 §9).
-		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "unsupported_grant_type", "supported: " + strings.Join(grantTypes, ", ")})
+		// client_credentials is not offered (ADR-0022 §9).
+		b.unsupportedGrant(w, r)
 	}
+}
+
+func (b *Broker) unsupportedGrant(w http.ResponseWriter, r *http.Request) {
+	b.tokenFail(w, r, tokenError{http.StatusBadRequest, "unsupported_grant_type", "supported: " + strings.Join(b.grantTypes(), ", ")})
 }
 
 // authenticateClient finds and authenticates the calling client (ADR-0008 §6), for /token and
@@ -264,7 +281,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.recordUse(ctx, client, now)
-	b.issue(w, r, res, client.ID(), claims.GrantID, claims.Subject, asserted, idpExpiry, now, expires, scopes, refresh)
+	b.issue(w, r, res, client.ID(), claims.GrantID, claims.Subject, asserted, idpExpiry, now, expires, scopes, refresh, "")
 }
 
 // grantClaims are the identity claims kept with a grant at sign-in, for its first access token,
@@ -283,8 +300,8 @@ func (b *Broker) grantClaims(ctx context.Context, grantID string) (assertedClaim
 
 // issue seals an access token for res (capped at the grant's expiry and, with CapAccessToIdPToken,
 // at the IdP access token's) carrying the client and the asserted identity claims, and writes the
-// token response.
-func (b *Broker) issue(w http.ResponseWriter, r *http.Request, res *Resource, clientID, grantID, subject string, asserted assertedClaims, idpExpiry, now, grantExpires time.Time, scopes []string, refresh string) {
+// token response. origin is the grant's origin for the audit record, "" for a sign-in's (ADR-0034 §6).
+func (b *Broker) issue(w http.ResponseWriter, r *http.Request, res *Resource, clientID, grantID, subject string, asserted assertedClaims, idpExpiry, now, grantExpires time.Time, scopes []string, refresh, origin string) {
 	ctx := r.Context()
 	exp := minTime(now.Add(b.cfg.AccessLifetime), grantExpires)
 	if res.CapAccessToIdPToken && !idpExpiry.IsZero() {
@@ -312,7 +329,7 @@ func (b *Broker) issue(w http.ResponseWriter, r *http.Request, res *Resource, cl
 		b.tokenFail(w, r, cannotIssue)
 		return
 	}
-	b.cfg.Audit.Record(r, audit.Event{Name: audit.TokenIssued, Outcome: audit.Success, ClientID: clientID, UserKey: subject, GrantID: grantID})
+	b.cfg.Audit.Record(r, audit.Event{Name: audit.TokenIssued, Outcome: audit.Success, ClientID: clientID, UserKey: subject, GrantID: grantID, GrantOrigin: origin})
 	body := map[string]any{
 		"access_token": access,
 		"token_type":   "Bearer",
