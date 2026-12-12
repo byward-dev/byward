@@ -8,66 +8,118 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
+// broker is the audience an ID-JAG must name: the broker's issuer.
+const broker = "https://byward.example"
+
 // idjagClaims are a valid ID-JAG's claims from issuer for the user.
 func idjagClaims(issuer string, u fakeidp.User) map[string]any {
-	return map[string]any{"iss": issuer, "sub": u.Subject, "aud": "https://byward.example", "client_id": "mcp-client",
+	return map[string]any{"iss": issuer, "sub": u.Subject, "aud": broker, "client_id": "mcp-client",
 		"jti": "jti-1", "iat": now().Unix(), "exp": now().Unix() + 300, "groups": []string{"g1"}}
 }
 
+// with is claims c with k set to v, or removed when v is nil.
+func with(c map[string]any, k string, v any) map[string]any {
+	out := map[string]any{}
+	for kk, vv := range c {
+		out[kk] = vv
+	}
+	if v == nil {
+		delete(out, k)
+	} else {
+		out[k] = v
+	}
+	return out
+}
+
 // An ID-JAG of the configured issuer, typed oauth-id-jag+jwt and signed with its keys, gives the
-// user it names, as an ID token would (ADR-0034 §2, §5); the claims the broker checks are passed on.
+// user it names, as an ID token would (ADR-0034 §2, §5), and what the broker judges: jti,
+// client_id, resource, scope and exp. aud may be a one-element array; exp may be up to an hour
+// ahead and iat up to the leeway ahead.
 func TestAnIDJAGOfTheIssuerGivesItsUser(t *testing.T) {
 	e := newEnv(t, Config{GroupsClaim: "groups"})
 	u := e.fake.User()
-	raw := e.fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(e.fake.Issuer(), u))
-	id, err := e.p.IDJAG(context.Background(), raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id.Subject != u.Subject || id.Issuer != e.fake.Issuer() || len(id.Groups) != 1 || id.Groups[0] != "g1" || id.Claims["jti"] != "jti-1" || id.Claims["client_id"] != "mcp-client" {
-		t.Fatalf("identity = %+v", id)
+	good := idjagClaims(e.fake.Issuer(), u)
+	exp := now().Add(5 * time.Minute)
+	for name, tc := range map[string]struct {
+		claims    map[string]any
+		resources []string
+		scope     string
+		exp       time.Time
+	}{
+		"the least it needs":        {claims: good, exp: exp},
+		"aud as a one-element list": {claims: with(good, "aud", []string{broker}), exp: exp},
+		"one resource":              {claims: with(good, "resource", broker+"/mcp"), resources: []string{broker + "/mcp"}, exp: exp},
+		"two resources":             {claims: with(good, "resource", []string{broker + "/a", broker + "/b"}), resources: []string{broker + "/a", broker + "/b"}, exp: exp},
+		"a scope":                   {claims: with(good, "scope", "mcp:tools"), scope: "mcp:tools", exp: exp},
+		"exp an hour ahead":         {claims: with(good, "exp", now().Add(idp.IDJAGMaxAhead+idp.Leeway).Unix()), exp: now().Add(idp.IDJAGMaxAhead + idp.Leeway)},
+		"no iat":                    {claims: with(good, "iat", nil), exp: exp},
+		"iat within the leeway":     {claims: with(good, "iat", now().Add(idp.Leeway).Unix()), exp: exp},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, j, err := e.p.VerifyIDJAG(context.Background(), e.fake.MintWithHeader("RS256", TypIDJAG, tc.claims), broker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id.Subject != u.Subject || id.Issuer != e.fake.Issuer() || !slices.Equal(id.Groups, []string{"g1"}) {
+				t.Errorf("identity = %+v", id)
+			}
+			want := idp.IDJAG{Issuer: e.fake.Issuer(), ID: "jti-1", ClientID: "mcp-client", Resources: tc.resources, Scope: tc.scope, Expiry: tc.exp}
+			if j.Issuer != want.Issuer || j.ID != want.ID || j.ClientID != want.ClientID || !slices.Equal(j.Resources, want.Resources) || j.Scope != want.Scope || !j.Expiry.Equal(want.Expiry) {
+				t.Errorf("ID-JAG = %+v, want %+v", j, want)
+			}
+		})
 	}
 }
 
 // Every ID-JAG the adapter cannot vouch for is refused as Fatal: another typ (an ID token, a plain
-// JWT, the typ in another case), another issuer, another key's signature, HMAC, or no subject.
+// JWT, the typ in another case), another issuer, another key's signature, HMAC, no subject, an
+// audience other than the broker only, a time claim out of bounds, no jti or client_id, a binding
+// (cnf) or authorization_details it cannot honour, and a resource claim that is not URLs (ADR-0034 §3, §4).
 func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 	e := newEnv(t, Config{})
 	u := e.fake.User()
 	good := idjagClaims(e.fake.Issuer(), u)
-	with := func(k string, v any) map[string]any {
-		c := map[string]any{}
-		for kk, vv := range good {
-			c[kk] = vv
-		}
-		if v == nil {
-			delete(c, k)
-		} else {
-			c[k] = v
-		}
-		return c
-	}
+	mint := func(k string, v any) string { return e.fake.MintWithHeader("RS256", TypIDJAG, with(good, k, v)) }
 	other := fakeidp.New(t, fakeidp.Generic)
 	for name, raw := range map[string]string{
 		"no typ":                  e.fake.MintWithHeader("RS256", "", good),
 		"an ID token's typ":       e.fake.MintWithHeader("RS256", "JWT", good),
 		"the typ in upper case":   e.fake.MintWithHeader("RS256", strings.ToUpper(TypIDJAG), good),
-		"another issuer":          e.fake.MintWithHeader("RS256", TypIDJAG, with("iss", "https://other.example")),
-		"no issuer":               e.fake.MintWithHeader("RS256", TypIDJAG, with("iss", nil)),
+		"another issuer":          mint("iss", "https://other.example"),
+		"no issuer":               mint("iss", nil),
 		"another key's signature": other.MintWithHeader("RS256", TypIDJAG, good),
-		"no subject":              e.fake.MintWithHeader("RS256", TypIDJAG, with("sub", nil)),
+		"no subject":              mint("sub", nil),
 		"not a JWT":               "not-a-jwt",
 		"HMAC":                    hs256(t, TypIDJAG, good),
+		"another audience":        mint("aud", "https://other.example"),
+		"a second audience":       mint("aud", []string{broker, "https://other.example"}),
+		"no audience":             mint("aud", nil),
+		"no exp":                  mint("exp", nil),
+		"expired":                 mint("exp", now().Add(-idp.Leeway).Unix()),
+		"exp over an hour ahead":  mint("exp", now().Add(idp.IDJAGMaxAhead+idp.Leeway+time.Second).Unix()),
+		"iat in the future":       mint("iat", now().Add(idp.Leeway+time.Second).Unix()),
+		"nbf in the future":       mint("nbf", now().Add(idp.Leeway+time.Second).Unix()),
+		"no jti":                  mint("jti", nil),
+		"a jti too long":          mint("jti", strings.Repeat("j", idp.MaxJTILen+1)),
+		"no client_id":            mint("client_id", nil),
+		"cnf":                     mint("cnf", map[string]any{"jkt": "thumbprint"}),
+		"authorization_details":   mint("authorization_details", []map[string]any{{"type": "x"}}),
+		"an empty resource":       mint("resource", ""),
+		"an empty resource list":  mint("resource", []string{}),
+		"a resource not a string": mint("resource", []any{broker, 7}),
+		"a resource object":       mint("resource", map[string]any{"url": broker}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := e.p.IDJAG(context.Background(), raw)
+			_, _, err := e.p.VerifyIDJAG(context.Background(), raw, broker)
 			if err == nil || idp.ClassOf(err) != idp.Fatal {
 				t.Fatalf("err = %v, want a Fatal refusal", err)
 			}
@@ -99,7 +151,7 @@ func TestAnIDJAGWhoseKeysCannotBeFetchedIsUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.fetch.Backoff = 0
-	if _, err := p.IDJAG(context.Background(), "a.b.c"); err == nil || idp.ClassOf(err) != idp.Unavailable {
+	if _, _, err := p.VerifyIDJAG(context.Background(), "a.b.c", broker); err == nil || idp.ClassOf(err) != idp.Unavailable {
 		t.Fatalf("err = %v, want Unavailable", err)
 	}
 }
@@ -128,17 +180,17 @@ func TestOktaIDJAGsComeFromTheOrgAuthorizationServer(t *testing.T) {
 		t.Fatalf("IDJAGIssuer() = %s, want the origin %s", p.IDJAGIssuer(), org.URL)
 	}
 	u := fake.User()
-	id, err := p.IDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL, u)))
+	id, _, err := p.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL, u)), broker)
 	if err != nil || id.Subject != u.Subject || id.Issuer != org.URL {
 		t.Fatalf("org server's ID-JAG: %+v, %v", id, err)
 	}
-	if _, err := p.IDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL+"/oauth2/default", u))); idp.ClassOf(err) != idp.Fatal || err == nil {
+	if _, _, err := p.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL+"/oauth2/default", u)), broker); idp.ClassOf(err) != idp.Fatal || err == nil {
 		t.Fatalf("custom server's ID-JAG: err = %v, want Fatal", err)
 	}
 	// A discovery document at the origin that names another issuer is refused, as at sign-in.
 	orgIssuer = func() string { return org.URL + "/oauth2/default" }
 	p2, _ := New(Config{Preset: "okta", Issuer: org.URL + "/oauth2/default", ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now})
-	if _, err := p2.IDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL, u))); err == nil || !strings.Contains(err.Error(), "does not match") {
+	if _, _, err := p2.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL, u)), broker); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("org discovery naming another issuer: err = %v", err)
 	}
 }

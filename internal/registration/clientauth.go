@@ -36,7 +36,7 @@ const clientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bea
 const (
 	MaxAssertionLifetime = 5 * time.Minute
 	AssertionLeeway      = idp.Leeway
-	MaxJTILen            = 256
+	MaxJTILen            = idp.MaxJTILen
 )
 
 var assertionAlgs = []jose.SignatureAlgorithm{jose.RS256, jose.PS256, jose.ES256}

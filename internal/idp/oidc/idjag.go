@@ -3,6 +3,8 @@ package oidc
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/byward-dev/byward/internal/idp"
 )
@@ -23,26 +25,89 @@ func (p *Provider) IDJAGIssuer() string {
 	return p.cfg.Issuer
 }
 
-// IDJAG checks an ID-JAG's typ, signature and issuer, with the keys of the ID-JAG issuer's discovery
-// document (ADR-0034 §1, §2), and maps its claims to the user as an ID token's are (§5). The claims
-// only the broker can judge (aud, exp, jti, client_id, resource and the rest, §3) are left to it, in
-// the Identity's Claims. An error is an *idp.Error: Unavailable when the keys cannot be fetched for
-// now, else Fatal.
-func (p *Provider) IDJAG(ctx context.Context, raw string) (idp.Identity, error) {
+// VerifyIDJAG checks an ID-JAG (ADR-0034 §1-§3): typ, signature with the keys of the ID-JAG
+// issuer's discovery document, iss, aud exactly audience (the broker's issuer), exp at most
+// idp.IDJAGMaxAhead ahead and iat, jti, sub and client_id present, and no cnf or
+// authorization_details. It maps the claims to the user as an ID token's are (§5) and returns the
+// rest for the broker to judge. An error is an *idp.Error: Unavailable when the keys cannot be
+// fetched for now, else Fatal.
+func (p *Provider) VerifyIDJAG(ctx context.Context, raw, audience string) (idp.Identity, idp.IDJAG, error) {
 	issuer := p.IDJAGIssuer()
 	keys, err := p.idjagKeySet(ctx, issuer)
 	if err != nil {
-		return idp.Identity{}, err
+		return idp.Identity{}, idp.IDJAG{}, err
 	}
 	claims, err := idp.VerifyTypedSignature(ctx, raw, keys, idTokenAlgs, TypIDJAG)
 	if err != nil {
-		return idp.Identity{}, idp.TokenCheckError(err, "")
+		return idp.Identity{}, idp.IDJAG{}, idp.TokenCheckError(err, "")
 	}
-	if iss, _ := claims["iss"].(string); iss != issuer {
-		// Not quoted: the value is the client's to choose, within a token the IdP's keys signed.
-		return idp.Identity{}, &idp.Error{Class: idp.Fatal, Err: errors.New("oidc: the ID-JAG's iss is not the ID-JAG issuer")}
+	j, err := idjagOf(claims, issuer, audience, p.cfg.Now())
+	if err != nil {
+		return idp.Identity{}, idp.IDJAG{}, &idp.Error{Class: idp.Fatal, Err: err}
 	}
-	return p.identityOf(claims, issuer, "ID-JAG")
+	id, err := p.identityOf(claims, issuer, "ID-JAG")
+	if err != nil {
+		return idp.Identity{}, idp.IDJAG{}, err
+	}
+	return id, j, nil
+}
+
+// idjagOf checks the claims of a signature-verified ID-JAG (ADR-0034 §3, §4). No error quotes a
+// value: it is the client's to choose, within a token the IdP's keys signed.
+func idjagOf(c map[string]any, issuer, audience string, now time.Time) (idp.IDJAG, error) {
+	if idp.StringClaim(c, "iss") != issuer {
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG's iss is not the ID-JAG issuer")
+	}
+	if !idp.OnlyAudience(c["aud"], audience) {
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG's aud is not this proxy only")
+	}
+	exp, err := idp.CheckTimes(c, now, idp.TimeRules{MaxAhead: idp.IDJAGMaxAhead})
+	if err != nil {
+		return idp.IDJAG{}, fmt.Errorf("oidc: the ID-JAG %w", err)
+	}
+	j := idp.IDJAG{Issuer: issuer, ID: idp.StringClaim(c, "jti"), ClientID: idp.StringClaim(c, "client_id"), Scope: idp.StringClaim(c, "scope"), Expiry: exp}
+	switch {
+	case j.ID == "" || len(j.ID) > idp.MaxJTILen:
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG's jti is missing or too long")
+	case idp.StringClaim(c, "sub") == "":
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has no sub")
+	case j.ClientID == "":
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has no client_id")
+	case c["cnf"] != nil:
+		// A sender-constrained ID-JAG: byward has no DPoP or mTLS binding to verify it with (D8).
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has cnf, a binding this proxy cannot verify")
+	case c["authorization_details"] != nil:
+		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has authorization_details, which this proxy does not implement")
+	}
+	if j.Resources, err = resourceClaim(c["resource"]); err != nil {
+		return idp.IDJAG{}, err
+	}
+	return j, nil
+}
+
+// resourceClaim is the resource claim: absent, a URL, or a non-empty array of URLs (RFC 8707).
+func resourceClaim(v any) ([]string, error) {
+	switch r := v.(type) {
+	case nil:
+		return nil, nil
+	case string:
+		if r != "" {
+			return []string{r}, nil
+		}
+	case []any:
+		out := make([]string, 0, len(r))
+		for _, e := range r {
+			s, _ := e.(string)
+			if s == "" {
+				return nil, errors.New("oidc: the ID-JAG's resource array holds a value that is not a URL")
+			}
+			out = append(out, s)
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	return nil, errors.New("oidc: the ID-JAG's resource is not a URL or an array of them")
 }
 
 // idjagKeySet is the ID-JAG issuer's key set: the configured issuer's, or one of its own, from its
