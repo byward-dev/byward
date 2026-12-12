@@ -60,7 +60,7 @@ func TestAnIDJAGOfTheIssuerGivesItsUser(t *testing.T) {
 		"one resource":              {claims: with(good, "resource", broker+"/mcp"), resources: []string{broker + "/mcp"}, exp: exp},
 		"two resources":             {claims: with(good, "resource", []string{broker + "/a", broker + "/b"}), resources: []string{broker + "/a", broker + "/b"}, exp: exp},
 		"a scope":                   {claims: with(good, "scope", "mcp:tools"), scope: "mcp:tools", exp: exp},
-		"exp an hour ahead":         {claims: with(good, "exp", now().Add(idp.IDJAGMaxAhead+idp.Leeway).Unix()), exp: now().Add(idp.IDJAGMaxAhead + idp.Leeway)},
+		"exp an hour ahead":         {claims: with(good, "exp", now().Add(time.Hour+idp.Leeway).Unix()), exp: now().Add(time.Hour + idp.Leeway)},
 		"no iat":                    {claims: with(good, "iat", nil), exp: exp},
 		"iat within the leeway":     {claims: with(good, "iat", now().Add(idp.Leeway).Unix()), exp: exp},
 	} {
@@ -106,7 +106,7 @@ func TestAnIDJAGTheAdapterCannotVouchForIsRefused(t *testing.T) {
 		"no audience":             mint("aud", nil),
 		"no exp":                  mint("exp", nil),
 		"expired":                 mint("exp", now().Add(-idp.Leeway).Unix()),
-		"exp over an hour ahead":  mint("exp", now().Add(idp.IDJAGMaxAhead+idp.Leeway+time.Second).Unix()),
+		"exp over an hour ahead":  mint("exp", now().Add(time.Hour+idp.Leeway+time.Second).Unix()),
 		"iat in the future":       mint("iat", now().Add(idp.Leeway+time.Second).Unix()),
 		"nbf in the future":       mint("nbf", now().Add(idp.Leeway+time.Second).Unix()),
 		"no jti":                  mint("jti", nil),
