@@ -26,11 +26,13 @@ competes for time.
 ### Maturity, in this order
 
 1. **Proven clients.** A real end-to-end run of each major MCP client: Claude Code, Claude.ai and
-   Claude Desktop, VS Code, ChatGPT, Cursor, Gemini CLI and Codex. Today only Claude Code and Cursor
-   have real runs on record. After the first run, a client is run again only when a change is
-   expected to affect it: a release that changes what clients see (discovery metadata, registration,
-   the authorization and token endpoints, consent), or a new client version that changes its sign-in.
-   The simulated client profiles cover every release. The
+   Claude Desktop, VS Code, ChatGPT, Cursor, Gemini CLI and Codex. These runs wait until gateway mode
+   ([ADR-0036](docs/adr/0036-resource-modes.md)) is built, because gateway mode changes what clients
+   see: merged tool lists, prefixed tool names and `list_changed` notifications. Until then, only
+   Claude Code and Cursor have real runs on record, and the simulated client profiles cover each
+   release. After the first run, a client is run again only when a change is expected to affect it: a
+   release that changes what clients see (discovery metadata, registration, the authorization and
+   token endpoints, consent), or a new client version that changes its sign-in. The
    [compatibility matrix](docs/quality-lenses.md) says which clients were run, when, and which are
    only simulated.
 2. **Evidence and packaging.**
@@ -48,6 +50,19 @@ competes for time.
    - Failed client authentication throttled per client.
    - Sender-constrained refresh tokens (DPoP) once clients support them.
    - A page where users review and revoke their own access.
+
+### Release sequence
+
+The order of the next releases, with no dates promised:
+
+- **v0.8:** internal refactors, redeeming ID-JAGs ([#804](https://github.com/byward-dev/byward/issues/804))
+  and ML-DSA signatures for the identity assertion ([#817](https://github.com/byward-dev/byward/issues/817)).
+- **v0.9:** several replicas done right (the rate limits, the consent answers and the audit limiter in
+  the shared store), sizing figures, and the prototype that decides whether gateway mode is accepted
+  ([ADR-0036](docs/adr/0036-resource-modes.md) §17).
+- **v0.10:** if the v0.9 prototype passes, gateway mode built, then the real client runs and the guide
+  to connecting each client ([#869](https://github.com/byward-dev/byward/issues/869)); and Harden-Runner
+  in CI ([#265](https://github.com/byward-dev/byward/issues/265)).
 
 ### Next authorization standards
 
@@ -88,11 +103,13 @@ no date promised:
 ## What byward will not do
 
 The permanent non-goals of [ADR-0001](docs/adr/0001-scope-auth-only-proxy-entra-first-class.md) §4,
-which belong to MCP gateways:
+which belong to MCP gateways, as [ADR-0036](docs/adr/0036-resource-modes.md) would narrow them:
 
-- routing or aggregation of several upstreams;
+- routing or aggregation of several upstreams. ADR-0036, still Proposed, would bring it into scope in
+  gateway mode if its §17 prototype passes;
 - a policy language, including per-tool authorization: byward authenticates, and the upstream or a
-  gateway decides what each user may call;
+  gateway decides what each user may call. ADR-0036 would allow plain allow lists of tools in gateway
+  mode if its prototype passes; a policy language stays a non-goal either way;
 - rate limiting of MCP traffic (the proxy's own OAuth endpoints are rate-limited as abuse protection,
   [ADR-0018](docs/adr/0018-hardening.md) §8);
 - credential vaulting for arbitrary third-party SaaS.
