@@ -181,6 +181,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 			return r, err
 		}
 	}
+	// As CheckOfflineReport, but for the IdP's refusal, which diagnose reports as a check instead.
 	var parts *authParts // nil without authentication
 	if cfg.NoAuth {
 		if err := errors.Join(looseSecretFiles(cfg)...); err != nil {

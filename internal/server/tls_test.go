@@ -494,6 +494,27 @@ func TestATCPProbeOfTheTLSPortIsNotLoggedButAFailedHandshakeIs(t *testing.T) {
 	}
 }
 
+// Doctor reports the served certificate first, with and without authentication, as
+// docs/reference/commands.md lists the checks.
+func TestDoctorReportsTheServedCertificateFirst(t *testing.T) {
+	good := testcert.Issue(t, testcert.Options{Hosts: []string{"localhost", "mcp.example.com"}, Leaf: testcert.Valid(time.Now(), 90)})
+	for _, mode := range tlsModes {
+		t.Run(mode.name, func(t *testing.T) {
+			rep, err := Doctor(context.Background(), mode.load(t, tlsSettings(t, good)...), DoctorOptions{IdP: fakeEntra(t), Proxy: &http.Client{Transport: refuse{}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, c := range rep.Checks {
+				names = append(names, c.Name)
+			}
+			if len(names) < 2 || names[0] != "TLS certificate expiry" || names[1] != "TLS certificate names" {
+				t.Fatalf("checks %q; want TLS certificate expiry and names first", names)
+			}
+		})
+	}
+}
+
 // #183: the proxy does not start, check --offline fails, and doctor stops with a configuration
 // error, on TLS files it cannot read; an expired certificate stops startup and check, and is a
 // failure in doctor's report. The error names the settings. --dev relaxes only the key's
