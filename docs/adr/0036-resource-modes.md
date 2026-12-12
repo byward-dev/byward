@@ -3,7 +3,9 @@
 - Status: Proposed; built after v0.7. It is accepted only when the prototype in §17 passes. Amends ADR-0001 (§4),
   ADR-0003 (§1, §3), ADR-0007 (§4), ADR-0015 (§1, §6, Context), ADR-0020 (§2, §3) and ADR-0035 (§1, §2,
   §7, §8, Consequences); supersedes ADR-0004 for resources in gateway mode.
-- Date: 2026-12-08; amended 2026-12-12 (§§18–25: tool views, tool groups and the tool-permission shape)
+- Date: 2026-12-08; amended 2026-12-12 (§§18–25: tool views, tool groups and the tool-permission shape);
+  amended 2026-12-12 (#917: §20, one visible catalogue per caller; §15, the in-flight cap per upstream;
+  §§6, 23, when the name-length warning fires)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -153,7 +155,7 @@ decides something):
      as a direct resource does today. Why one default for all three kinds: per-kind defaults would leave
      resources open in silence after a rule that names only tools.
    - **Lists are filtered by the same rule as calls,** and a hidden name answers exactly as a missing one
-     (§11).
+     (§11). Both read the caller's visible catalogue (§20).
    - A caller set a rule names but `callers` does not define refuses startup; one that no rule uses
      gives a warning. An error while evaluating denies.
    - `check --offline` and `--print-config` print the effective access, by caller set and by upstream.
@@ -177,6 +179,9 @@ decides something):
      upstream as temporarily unavailable (a **proxy answer**, ADR-0025). A name byward cannot resolve, or
      one the caller may not use, gets `-32602`, with the spec's
      message for an unknown tool, prompt or resource.
+   - _Amended 2026-12-12 (#917):_ availability is checked after the name is found in the caller's
+     visible catalogue (§20), so a refused tool on a left-out upstream answers `-32602`, not "temporarily
+     unavailable", which would reveal it.
    - Discovery and lists have their own short timeouts, apart from the call timeout. byward retries in
      the background with backoff, always advertises `listChanged`, and sends it when the upstream
      recovers.
@@ -194,8 +199,12 @@ decides something):
    - Upstream names are `[a-z0-9-]`, so they hold neither `_` nor `+`. §23 narrows them to the draft
      group-name rule.
    - byward resolves a name by exact lookup in a table, never by splitting it.
-   - A prefixed tool or prompt name longer than 128 characters, or outside `[A-Za-z0-9_.-]`, is hidden, with a warning at startup
-     and in `check`, and an audit record.
+   - A prefixed tool or prompt name longer than 128 characters, or outside `[A-Za-z0-9_.-]`, is hidden, with a warning
+     and an audit record.
+   - _Amended 2026-12-12 (#917):_ the warning is a log line and the audit record, given when a catalogue
+     holding the name is first built (§20), and `doctor` gives it too. Tool names are known only once
+     an upstream answers its list, and stdio processes start lazily (§14), so neither startup nor
+     `check --offline` can know them.
    - Tool rules use the unprefixed names, inside each upstream's block.
    - A per-upstream `prefix` key comes later, only if asked.
    - _Why:_ stable, reversible names that follow the spec's advice.
@@ -299,8 +308,8 @@ decides something):
         upstream. So §11's slice moves the claim filter into the minter, with a test that pins it: a
         role or group in the token but not opted in by `assertion-claims` is absent from the assertion.
         This is a note, not a design change.
-    - A refused name is hidden from every list. A call to it answers JSON-RPC `-32602` "Unknown tool:
-      <name>", as 2026-07-28's tools page defines for an unknown tool (and the spec's
+    - A refused name is hidden from every list: it is not in the caller's visible catalogue (§20). A
+      call to it answers JSON-RPC `-32602` "Unknown tool: <name>", as 2026-07-28's tools page defines for an unknown tool (and the spec's
       own message for a prompt or resource). Never a 403.
     - Consent scopes with step-up are a separate, later direction (least privilege for the agent), not
       tool permissions. The rule shape stays open to a scope condition, added without breaking.
@@ -369,6 +378,9 @@ decides something):
       (a list) mints one assertion per upstream, so the single `assertion_id` field is left out of it;
       each upstream left out already has §5's event. A call to one upstream keeps `assertion_id`.
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
+    - **In-flight cap** (amended 2026-12-12, #917)**:** ADR-0018 §7's cap stays per upstream. Each
+      upstream's handler in a gateway resource is wrapped with the same `admit` as a direct resource, its
+      metrics carrying the `upstream` label, so one stuck upstream cannot take the slots of the others.
     - **Per upstream, in `config.Upstream`:** On-Behalf-Of, the identity assertion's audience, and the
       upstream credential. The exchange client stays shared (ADR-0035).
 
@@ -467,7 +479,21 @@ summarised where it decides something.
       permission input (§4).
 
 20. **Search ranking and results.**
-    - Lexical BM25, written by hand, in memory, per resource.
+    - **One visible catalogue per caller** (amended 2026-12-12, #917). byward builds, for the caller, one
+      catalogue of what it may see: each entry's prefixed name, upstream, original name, definition and
+      tier. Hiding happens only there (§§4, 6, 7, 11). Every list, call, search, add-on (§22) and group
+      (§23) reads this catalogue and nothing else.
+      - A name missing from it is the only path to `-32602` (§11). Availability (§5) and the tier (§19)
+        are checked after a hit, so neither reveals a refused tool.
+      - Upstream lists are cached by the principal type, the user, the resource and the upstream, as
+        §14 keys stdio processes. A list is shared between callers only when its upstream marks it
+        `cacheScope: "public"`; an upstream that gives no `cacheScope` counts as private.
+      - _Why:_ an upstream's list may differ by caller (a stdio process per user, an HTTP upstream that
+        reads each user's assertion), so a catalogue or index shared per resource would show one caller
+        another's tools. With one lookup, the rules that hidden means missing, that the tier is checked
+        after permission and that add-ons return a subset each hold in one place, not as a second copy
+        on each path.
+    - Lexical BM25, written by hand, in memory, built over each caller's visible catalogue.
     - Field weights (Obot's): tool name ×4 (split on `_`, `-`, `.` and camelCase), upstream name ×2,
       description ×2, parameter names and descriptions ×1. An exact name match goes to the top; ties
       sort by name.
@@ -508,7 +534,7 @@ summarised where it decides something.
     - Groups across upstreams come later, as data: `{upstream, tools: [exact names | "*"]}`.
     - **Names:** upstream names follow the draft's group-name rule (1 to 64 characters: lowercase
       letters, digits and single hyphens, none leading or trailing), and share one namespace with group
-      names. A prefixed tool name over 64 characters gives a warning.
+      names. A prefixed tool name over 64 characters gives a warning, when and where §6's does.
     - The resource's `instructions` are built from the upstream list.
     - An upstream byward trusts may feed discovery (instructions, groups), never access.
     - _Why:_ the draft itself says "discovery gating is not access control", and a group that granted
