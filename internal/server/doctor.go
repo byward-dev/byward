@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -10,8 +9,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"runtime"
-	"strings"
 	"time"
 
 	"github.com/byward-dev/byward/internal/config"
@@ -215,7 +212,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 			r.Checks = append(r.Checks, w.result(doctor.CheckConfiguration))
 		}
 		r.Checks = append(r.Checks, eachResource(upstreams)...)
-		r.Checks = append(r.Checks, doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
+		r.Checks = append(r.Checks, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")))
 		r.Checks = append(r.Checks, eachResource(func(res *config.Resource) []doctor.Result { return upstreamHopResult(ctx, cfg, res, o.Resolve) })...)
 		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
 		return r, nil
@@ -234,7 +231,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	}
 	r.Checks = append(r.Checks, servingCertChecks(cfg, pair, o.Now())...)
 	r.Checks = append(r.Checks, eachResource(upstreams)...)
-	r.Checks = append(r.Checks, doctor.TrustStore(trustSettings(), os.ReadFile, doctor.CertDirEntries), keyExchange(os.Getenv("GODEBUG")))
+	r.Checks = append(r.Checks, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")))
 	r.Checks = append(r.Checks, eachResource(func(res *config.Resource) []doctor.Result {
 		hop := upstreamHopResult(ctx, cfg, res, o.Resolve)
 		if res.Upstream.IdentityHeaders && res.Upstream.Command == nil {
@@ -263,46 +260,4 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	r.Checks = append(r.Checks, doctor.SelfProbe(ctx, o.Proxy, target)...)
 	r.Checks = append(r.Checks, parts.idp.diagnose(ctx, o.Now())...)
 	return r, nil
-}
-
-// trustSettings are the settings Go reads its roots from, whether a platform verifier is in use or
-// kept by GODEBUG x509sslcertoverrideplatform=0 (both settings then ignored), and the number of
-// roots Go loaded.
-func trustSettings() doctor.TrustSettings {
-	platform := runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "ios"
-	// Go 1.27's default replaces the platform verifier; x509sslcertoverrideplatform=0 keeps it.
-	ignored := platform && godebugValue(os.Getenv("GODEBUG"), "x509sslcertoverrideplatform") == "0"
-	s := doctor.TrustSettings{CertFile: os.Getenv("SSL_CERT_FILE"), CertDir: os.Getenv("SSL_CERT_DIR"), PlatformVerifier: platform && !ignored, SettingsIgnored: ignored}
-	if pool, err := x509.SystemCertPool(); err == nil {
-		s.RootCount = len(pool.Subjects()) //nolint:staticcheck // SA1019: the only count of the system pool, shown, never used to verify
-	}
-	return s
-}
-
-// keyExchange reports whether GODEBUG turns off a hybrid post-quantum key exchange that Go's TLS
-// enables by default, on byward's TLS listener and its outbound connections alike, since neither
-// sets CurvePreferences (#777). crypto/tls reads tlsmlkem and tlssecpmlkem as off only at "0".
-func keyExchange(godebug string) doctor.Result {
-	const fix = "remove %s from GODEBUG (docs/security-posture.md, Cryptography)"
-	switch {
-	case godebugValue(godebug, "tlsmlkem") == "0":
-		return doctor.CheckTLSKeyExchange.Result(doctor.Warn, "GODEBUG tlsmlkem=0 turns off every hybrid post-quantum key exchange (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024): TLS connections agree a classical one only",
-			fmt.Sprintf(fix, "tlsmlkem=0"))
-	case godebugValue(godebug, "tlssecpmlkem") == "0":
-		return doctor.CheckTLSKeyExchange.Result(doctor.Warn, "GODEBUG tlssecpmlkem=0 turns off the hybrid post-quantum key exchanges SecP256r1MLKEM768 and SecP384r1MLKEM1024; X25519MLKEM768 stays on",
-			fmt.Sprintf(fix, "tlssecpmlkem=0"))
-	}
-	return doctor.CheckTLSKeyExchange.Result(doctor.Pass, "hybrid post-quantum key exchanges on: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024", "")
-}
-
-// godebugValue is the value GODEBUG gives key, as Go parses it (internal/godebug): the last
-// key=value entry wins, an entry without = is skipped, and a #bisect pattern is not part of the value.
-func godebugValue(godebug, key string) string {
-	v := ""
-	for _, kv := range strings.Split(godebug, ",") {
-		if k, val, ok := strings.Cut(kv, "="); ok && k == key {
-			v, _, _ = strings.Cut(val, "#")
-		}
-	}
-	return v
 }
