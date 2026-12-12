@@ -88,7 +88,7 @@ func TestEveryParserNamesItsSettingAsGiven(t *testing.T) {
 		"a stripped header line":                                        "as a header line does",
 		"a stripped header that is no name":                             "it is not a header name",
 		"a stripped header MCP needs":                                   "got entry 1 of 1, Mcp-Session-Id: MCP needs it at the upstream",
-		"a stripped MCP parameter header":                               "a header starting " + MCPParamPrefix + ": MCP needs it at the upstream",
+		"a stripped MCP parameter header":                               "a header starting Mcp-Param-: MCP needs it at the upstream",
 		"a stripped trace header":                                       "with tracing on, the proxy sets it",
 	}
 	for _, tc := range []struct {
@@ -170,7 +170,7 @@ func TestEveryParserNamesItsSettingAsGiven(t *testing.T) {
 		{"a stripped header line", "upstream-strip-headers", "X-A: b", list(func(v Value) []error { _, errs := parseStripHeaders(v); return errs })},
 		{"a stripped header that is no name", "upstream-strip-headers", "X A", list(func(v Value) []error { _, errs := parseStripHeaders(v); return errs })},
 		{"a stripped header MCP needs", "upstream-strip-headers", "Mcp-Session-Id", list(func(v Value) []error { _, errs := parseStripHeaders(v); return errs })},
-		{"a stripped MCP parameter header", "upstream-strip-headers", MCPParamPrefix + "x", list(func(v Value) []error { _, errs := parseStripHeaders(v); return errs })},
+		{"a stripped MCP parameter header", "upstream-strip-headers", "Mcp-Param-x", list(func(v Value) []error { _, errs := parseStripHeaders(v); return errs })},
 		{"a stripped trace header", "upstream-strip-headers", "traceparent", list(func(v Value) []error { _, errs := parseStripHeaders(v); return errs })},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

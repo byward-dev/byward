@@ -11,8 +11,8 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/host"
+	"github.com/byward-dev/byward/internal/mcpheader"
 )
 
 // Hosts allows only the given hosts (host[:port], compared as host.Canonical writes them:
@@ -70,8 +70,8 @@ const (
 )
 
 // allowHeaders are the request headers a browser MCP client may send: its credential and content
-// headers, and MCP's own (config.MCPRequestHeaders).
-var allowHeaders = "Authorization, Content-Type, Accept, " + strings.Join(config.MCPRequestHeaders, ", ")
+// headers, and MCP's own (mcpheader.MCPRequestHeaders).
+var allowHeaders = "Authorization, Content-Type, Accept, " + strings.Join(mcpheader.MCPRequestHeaders, ", ")
 
 // MCP 2026-07-28 (Streamable HTTP, "Custom Headers from Tool Parameters") has a client mirror tool
 // parameters into Mcp-Param-{name} headers, a family Access-Control-Allow-Headers cannot name by
@@ -83,8 +83,8 @@ const (
 	maxParamHeaderName = 128
 )
 
-// paramHeaderPrefix is config.MCPParamPrefix in lower case, as a preflight's names are compared.
-var paramHeaderPrefix = strings.ToLower(config.MCPParamPrefix)
+// paramHeaderPrefix is mcpheader.MCPParamPrefix in lower case, as a preflight's names are compared.
+var paramHeaderPrefix = strings.ToLower(mcpheader.MCPParamPrefix)
 
 // paramHeaders are the Mcp-Param-* names a preflight's headers h request
 // (Access-Control-Request-Headers), as allowHeaders' extension: ", " and the names, or "".
