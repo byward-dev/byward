@@ -60,8 +60,9 @@ The order of the next releases, with no dates promised:
 - **v0.9:** several replicas done right (the rate limits, the consent answers and the audit limiter in
   the shared store), sizing figures, and the prototype that decides whether gateway mode is accepted
   ([ADR-0036](docs/adr/0036-resource-modes.md) §17).
-- **v0.10:** gateway mode built, then the real client runs and the guide to connecting each client
-  ([#869](https://github.com/byward-dev/byward/issues/869)).
+- **v0.10:** if the v0.9 prototype passes, gateway mode built, then the real client runs and the guide
+  to connecting each client ([#869](https://github.com/byward-dev/byward/issues/869)); and Harden-Runner
+  in CI ([#265](https://github.com/byward-dev/byward/issues/265)).
 
 ### Next authorization standards
 
@@ -102,11 +103,13 @@ no date promised:
 ## What byward will not do
 
 The permanent non-goals of [ADR-0001](docs/adr/0001-scope-auth-only-proxy-entra-first-class.md) §4,
-which belong to MCP gateways:
+which belong to MCP gateways, as [ADR-0036](docs/adr/0036-resource-modes.md) would narrow them:
 
-- routing or aggregation of several upstreams;
+- routing or aggregation of several upstreams. ADR-0036, still Proposed, would bring it into scope in
+  gateway mode if its §17 prototype passes;
 - a policy language, including per-tool authorization: byward authenticates, and the upstream or a
-  gateway decides what each user may call;
+  gateway decides what each user may call. ADR-0036 would allow plain allow lists of tools in gateway
+  mode if its prototype passes; a policy language stays a non-goal either way;
 - rate limiting of MCP traffic (the proxy's own OAuth endpoints are rate-limited as abuse protection,
   [ADR-0018](docs/adr/0018-hardening.md) §8);
 - credential vaulting for arbitrary third-party SaaS.
