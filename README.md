@@ -38,7 +38,7 @@ MCP client ──OAuth 2.1──▶ byward ──sign-in──▶ your IdP (Entr
 
 Not a gateway: no aggregation of several servers into one, and no policy language. One byward can
 front several MCP servers, each at its own URL with its own sign-in and consent
-([several MCP servers](docs/how-to/several-resources.md), on `main`, in v0.7). byward authenticates
+([several MCP servers](docs/how-to/several-resources.md), since v0.7). byward authenticates
 and gates access; your MCP server decides what each user may do
 ([scope and non-goals](docs/adr/0001-scope-auth-only-proxy-entra-first-class.md)).
 
