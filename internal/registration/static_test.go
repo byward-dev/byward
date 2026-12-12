@@ -138,6 +138,8 @@ func TestLoadStaticRejects(t *testing.T) {
 		"empty grant_types": {file: entry(ok + `,"grant_types":[]`), wantErr: "c: grant_types: list at least one grant, or leave the field out"},
 		"unknown grant":     {file: entry(ok + `,"grant_types":["authorization_code","implicit"]`), wantErr: "c: grant_types[1]: one of authorization_code, refresh_token, " + JWTBearer},
 		"grant twice":       {file: entry(ok + `,"grant_types":["authorization_code","authorization_code"]`), wantErr: "c: grant_types[1]: duplicate"},
+		"refresh without the code grant": {file: entry(`"client_id":"c","token_endpoint_auth_method":"none","grant_types":["` + JWTBearer + `","refresh_token"]`),
+			wantErr: "c: grant_types[1]: refresh_token only with authorization_code"},
 		"code grant, no redirect": {file: entry(`"client_id":"c","token_endpoint_auth_method":"none","grant_types":["authorization_code"]`),
 			wantErr: "c: redirect_uris: between 1 and"},
 		"redirect without the code grant": {file: entry(ok + `,"grant_types":["` + JWTBearer + `"]`),
@@ -188,12 +190,9 @@ func TestAStaticClientUsesTheGrantsItLists(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			jb, ok := c.(interface{ AllowsJWTBearer() bool })
-			if !ok {
-				t.Fatal("a static client does not say whether it may use the jwt-bearer grant")
-			}
-			if c.AllowsRefresh() != tc.refresh || jb.AllowsJWTBearer() != tc.jwtBearer {
-				t.Errorf("refresh %t, jwt-bearer %t; want %t, %t", c.AllowsRefresh(), jb.AllowsJWTBearer(), tc.refresh, tc.jwtBearer)
+			code, refresh, jwtBearer := c.AllowsGrant("authorization_code"), c.AllowsGrant("refresh_token"), c.AllowsGrant(JWTBearer)
+			if code != tc.redirectsToCallback || refresh != tc.refresh || jwtBearer != tc.jwtBearer {
+				t.Errorf("code %t, refresh %t, jwt-bearer %t; want %t, %t, %t", code, refresh, jwtBearer, tc.redirectsToCallback, tc.refresh, tc.jwtBearer)
 			}
 			if got := c.RedirectAllowed("https://a.example/cb") == nil; got != tc.redirectsToCallback {
 				t.Errorf("redirect allowed %t, want %t", got, tc.redirectsToCallback)

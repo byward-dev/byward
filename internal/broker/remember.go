@@ -127,7 +127,7 @@ func (b *Broker) confirmRemembered(ctx context.Context, l login, id idp.Identity
 	}
 	// The registration now, not l.Refresh: a client that registered the grant since /authorize is
 	// asked again, on a page that still states the lifetime the login started with (#287).
-	ok, err := b.remembered(ctx, hint{Issuer: id.Issuer, Subject: id.Subject}, l, client.AllowsRefresh(), b.cfg.Now())
+	ok, err := b.remembered(ctx, hint{Issuer: id.Issuer, Subject: id.Subject}, l, client.AllowsGrant("refresh_token"), b.cfg.Now())
 	if err != nil {
 		b.cfg.Log.WarnContext(ctx, "checking remembered consent failed", "error", err.Error())
 		return nil, hintNotRemembered, err

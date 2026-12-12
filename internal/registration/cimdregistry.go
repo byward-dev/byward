@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -370,10 +369,6 @@ type cimdClient struct {
 
 // MetadataHost is the host that published the client's metadata document, for the consent page.
 func (c *cimdClient) MetadataHost() string { return c.host }
-
-// AllowsJWTBearer reports whether the client's metadata document lists the jwt-bearer grant
-// (ADR-0034 §4).
-func (c *cimdClient) AllowsJWTBearer() bool { return slices.Contains(c.grants, JWTBearer) }
 
 // Chain looks a client up in each registry in turn; the first that knows it answers.
 type Chain []Registry

@@ -3,7 +3,6 @@ package registration
 import (
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/byward-dev/byward/internal/logging"
@@ -93,14 +92,6 @@ func parseCIMD(id string, body []byte) (*clientMetadata, error) {
 	if d.ClientID != id {
 		return nil, fmt.Errorf("client_id %s does not match the document URL", logging.URL(d.ClientID))
 	}
-	m, _, err := validateMetadata(d, allRedirects)
-	if err != nil {
-		return nil, forLog(err, d.RedirectURIs)
-	}
-	// validateMetadata keeps only the grants every metadata client may use; a CIMD client may also
-	// register the jwt-bearer grant (ADR-0034 §4), which DCR never keeps.
-	if slices.Contains(d.GrantTypes, JWTBearer) {
-		m.grants = append(m.grants, JWTBearer)
-	}
-	return m, nil
+	m, _, err := validateMetadata(d, allRedirects, withJWTBearer)
+	return m, forLog(err, d.RedirectURIs)
 }

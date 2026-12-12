@@ -26,7 +26,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !client.AllowsRefresh() {
+	if !client.AllowsGrant("refresh_token") {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "unauthorized_client", "this client did not register the refresh_token grant"})
 		return
 	}

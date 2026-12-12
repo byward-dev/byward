@@ -516,8 +516,9 @@ func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([
 }
 
 // staticGrants are a static entry's grant_types (ADR-0034 §4): absent, authorization_code and
-// refresh_token, as before the field existed; given, a non-empty list of grants the broker knows,
-// each once.
+// refresh_token, as before the field existed; given, a non-empty list of the grants a static client
+// may register, each once, with refresh_token only beside authorization_code (only a code grant
+// gives a refresh token).
 func staticGrants(listed []string) ([]string, error) {
 	if listed == nil {
 		return []string{"authorization_code", "refresh_token"}, nil
@@ -525,14 +526,15 @@ func staticGrants(listed []string) ([]string, error) {
 	if len(listed) == 0 {
 		return nil, errors.New("grant_types: list at least one grant, or leave the field out")
 	}
-	known := append(GrantTypes(), JWTBearer)
 	for i, g := range listed {
-		if !slices.Contains(known, g) {
+		switch {
+		case !slices.Contains(withJWTBearer, g):
 			// Named by index, never quoted, as the file's other refusals are (didYouMean).
-			return nil, fmt.Errorf("grant_types[%d]: one of %s", i, strings.Join(known, ", "))
-		}
-		if slices.Contains(listed[:i], g) {
+			return nil, fmt.Errorf("grant_types[%d]: one of %s", i, strings.Join(withJWTBearer, ", "))
+		case slices.Contains(listed[:i], g):
 			return nil, fmt.Errorf("grant_types[%d]: duplicate", i)
+		case g == "refresh_token" && !slices.Contains(listed, "authorization_code"):
+			return nil, fmt.Errorf("grant_types[%d]: refresh_token only with authorization_code", i)
 		}
 	}
 	return slices.Clone(listed), nil
@@ -556,13 +558,10 @@ type staticClient struct {
 func (c *staticClient) Name() string      { return c.name }
 func (c *staticClient) Trust() TrustLevel { return Verified }
 
-// AllowsRefresh is true unless grant_types leaves refresh_token out: a static client counts as
-// having registered the refresh_token grant, so it gets refresh tokens with or without
+// AllowsGrant is true for the grants grant_types lists. Without grant_types a static client counts
+// as having registered the refresh_token grant, so it gets refresh tokens with or without
 // offline_access (ADR-0006, amendment 2026-11-14).
-func (c *staticClient) AllowsRefresh() bool { return slices.Contains(c.grants, "refresh_token") }
-
-// AllowsJWTBearer reports whether grant_types lists the jwt-bearer grant (ADR-0034 §4).
-func (c *staticClient) AllowsJWTBearer() bool { return slices.Contains(c.grants, JWTBearer) }
+func (c *staticClient) AllowsGrant(grant string) bool { return slices.Contains(c.grants, grant) }
 
 // RedirectAllowed applies ADR-0009 against the registered redirect URIs.
 func (c *staticClient) RedirectAllowed(redirectURI string) error {

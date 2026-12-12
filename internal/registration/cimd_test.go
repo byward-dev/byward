@@ -164,8 +164,8 @@ func TestACIMDClientKeepsTheJWTBearerGrantItLists(t *testing.T) {
 			if !slices.Equal(m.grants, tc.want) {
 				t.Errorf("grants %v, want %v", m.grants, tc.want)
 			}
-			if c := (&cimdClient{metadataClient: metadataClient{grants: m.grants}}); c.AllowsJWTBearer() != tc.jwtBearer {
-				t.Errorf("AllowsJWTBearer() = %t, want %t", c.AllowsJWTBearer(), tc.jwtBearer)
+			if c := (&metadataClient{grants: m.grants}); c.AllowsGrant(JWTBearer) != tc.jwtBearer {
+				t.Errorf("AllowsGrant(jwt-bearer) = %t, want %t", c.AllowsGrant(JWTBearer), tc.jwtBearer)
 			}
 		})
 	}

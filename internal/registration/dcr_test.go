@@ -59,8 +59,8 @@ func TestRealClientRegistrationsAreAccepted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cl.Trust() != NotVerified || !cl.AllowsRefresh() || cl.RedirectAllowed(fx.Redirect) != nil {
-				t.Fatalf("trust %v, refresh %v, redirect %v", cl.Trust(), cl.AllowsRefresh(), cl.RedirectAllowed(fx.Redirect))
+			if cl.Trust() != NotVerified || !cl.AllowsGrant("refresh_token") || cl.RedirectAllowed(fx.Redirect) != nil {
+				t.Fatalf("trust %v, refresh %v, redirect %v", cl.Trust(), cl.AllowsGrant("refresh_token"), cl.RedirectAllowed(fx.Redirect))
 			}
 		})
 	}
@@ -140,8 +140,8 @@ func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := c.(interface{ AllowsJWTBearer() bool }); ok {
-		t.Fatal("a DCR client says whether it may use the jwt-bearer grant; it never may")
+	if c.AllowsGrant(JWTBearer) {
+		t.Fatal("a DCR client may use the jwt-bearer grant")
 	}
 }
 
