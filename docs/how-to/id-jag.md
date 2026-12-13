@@ -36,8 +36,9 @@ Either kind works:
   ```
 
   Add `authorization_code` (and its `redirect_uris`) only if the agent also signs in the usual way.
-  While a static client uses a secret, byward's metadata lists `client_secret_basic` and
-  `client_secret_post`, so an agent that picks its method from the metadata sends its secret.
+  The client may send its secret either way, HTTP Basic or the form body. While a static client
+  uses a secret, byward's metadata lists both, so an agent that picks its method from the metadata
+  sends its secret.
 - **A CIMD client** whose document lists `private_key_jwt` and the jwt-bearer grant. Its
   document must list `authorization_code` too, as every CIMD document does.
 

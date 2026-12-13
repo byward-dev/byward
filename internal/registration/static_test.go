@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,12 +70,13 @@ func TestLoadStaticAllMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, method := range map[string]AuthMethod{"cli": None, "basic": ClientSecretBasic, "post": ClientSecretPost, "jwt": PrivateKeyJWT, "jwtfile": PrivateKeyJWT} {
+	secret := []AuthMethod{ClientSecretBasic, ClientSecretPost} // either way of sending it (RFC 6749 §2.3.1)
+	for id, methods := range map[string][]AuthMethod{"cli": {None}, "basic": secret, "post": secret, "jwt": {PrivateKeyJWT}, "jwtfile": {PrivateKeyJWT}} {
 		c, err := reg.Client(context.Background(), id)
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
-		if m := c.AuthMethods(); len(m) != 1 || m[0] != method || c.Trust() != Verified || c.ID() != id {
+		if m := c.AuthMethods(); !slices.Equal(m, methods) || c.Trust() != Verified || c.ID() != id {
 			t.Errorf("%s: method %s trust %s", id, c.AuthMethods(), c.Trust())
 		}
 	}

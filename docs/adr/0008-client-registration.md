@@ -1,6 +1,6 @@
 # ADR-0008: Client registration — static, CIMD and DCR, strictly validated
 
-- Status: Accepted; amended 2026-11-14 (#338) and 2026-12-13 (#804, §1); amended by ADR-0032 (§4, §8–9)
+- Status: Accepted; amended 2026-11-14 (#338) and 2026-12-13 (#804, §1, §5); amended by ADR-0032 (§4, §8–9)
 - Date: 2026-11-05
 - Issue: #7 (F6)
 
@@ -56,6 +56,11 @@ domain; nobody offers operator-trusted hosts.
    default. Any failure returns `invalid_client` and never redirects to the client. _Amended by ADR-0032._
 5. **Static clients** from operator config: `none`, `private_key_jwt`, or `client_secret_basic`/
    `post` (static only; secrets via `*_FILE`, constant-time comparison).
+   _Amended 2026-12-13 (#804):_ a static client with a secret accepts it by either method,
+   `client_secret_basic` or `client_secret_post`, one per request; a request that sends both is
+   still refused. RFC 6749 §2.3.1: the server "MUST support the HTTP Basic authentication scheme for
+   authenticating clients that were issued a client password". The metadata lists both (§1), and an
+   SDK that picks from it sends Basic, whatever the client registered.
 6. **`/token` re-checks** client ID, exact redirect URI, S256 verifier and client
    authentication; `private_key_jwt` assertions need `aud` = our token endpoint, a short `exp`,
    and a `jti` replay cache in the store.

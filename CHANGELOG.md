@@ -39,6 +39,9 @@ What changed in each byward release, for the operators who run it. The format fo
   endpoints' `*_auth_methods_supported` add both after `none` and `private_key_jwt`. The MCP
   TypeScript SDK (in mcpc 0.8.0) picks its method from that list, and without them sent such a
   client's request with no secret. DCR still refuses a secret method ([#804](https://github.com/byward-dev/byward/issues/804)).
+- **A static client's secret works either way:** a client registered with `client_secret_basic` or
+  `client_secret_post` may send its secret by HTTP Basic or in the form body, one per request, as
+  RFC 6749 §2.3.1 requires of Basic. A request that sends both is still refused ([#804](https://github.com/byward-dev/byward/issues/804)).
 
 ## [0.7.0] - 2026-12-12
 

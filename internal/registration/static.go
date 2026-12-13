@@ -477,9 +477,16 @@ func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([
 		// /authorize refuses it.
 		return nil, errors.New("redirect_uris: only with the authorization_code grant")
 	}
-	c := &staticClient{name: name, redirects: e.RedirectURIs, grants: grants,
-		clientAuth: clientAuth{id: e.ClientID, methods: []AuthMethod{e.AuthMethod}, jti: jti}}
 	secretMethod := e.AuthMethod == ClientSecretBasic || e.AuthMethod == ClientSecretPost
+	methods := []AuthMethod{e.AuthMethod}
+	if secretMethod {
+		// Either way of sending the secret, one per request: the server "MUST support the HTTP Basic
+		// authentication scheme for authenticating clients that were issued a client password" (RFC
+		// 6749 §2.3.1), and the metadata lists both (ADR-0008 §1 and §5, amended for #804).
+		methods = []AuthMethod{ClientSecretBasic, ClientSecretPost}
+	}
+	c := &staticClient{name: name, redirects: e.RedirectURIs, grants: grants,
+		clientAuth: clientAuth{id: e.ClientID, methods: methods, jti: jti}}
 	switch {
 	case e.AuthMethod != None && e.AuthMethod != PrivateKeyJWT && !secretMethod:
 		return nil, errors.New("token_endpoint_auth_method: one of none, client_secret_basic, client_secret_post, private_key_jwt")
