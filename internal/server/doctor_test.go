@@ -262,9 +262,9 @@ func TestDoctorWithoutAuthListsTheRelaxationsSkipsTheIdPChecksAndWarnsAuthentica
 		}
 	}
 	last := rep.Checks[len(rep.Checks)-1]
-	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "TLS key exchange", "authentication"}) ||
+	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "TLS key exchange", "FIPS 140-3 mode", "authentication"}) ||
 		last.Status != doctor.Warn || !strings.Contains(last.Message, "authentication is off") || rep.ExitCode() != 0 {
-		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store, TLS key exchange and a warning that authentication is off, exit 0", names, rep)
+		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store, TLS key exchange, FIPS 140-3 mode and a warning that authentication is off, exit 0", names, rep)
 	}
 }
 
@@ -286,7 +286,7 @@ func TestDoctorWithAuthRunsTheChecksInTheReferenceOrder(t *testing.T) {
 			names = append(names, c.Name)
 		}
 	}
-	want := []string{"upstream", "trust store", "TLS key exchange", "upstream hop", "identity headers", "rate limits", "configuration", "protected resource metadata (path-inserted)"}
+	want := []string{"upstream", "trust store", "TLS key exchange", "FIPS 140-3 mode", "upstream hop", "identity headers", "rate limits", "configuration", "protected resource metadata (path-inserted)"}
 	if len(names) < len(want) || !slices.Equal(names[:len(want)], want) {
 		t.Fatalf("checks %q; want them to start %q", names, want)
 	}

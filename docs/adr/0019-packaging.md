@@ -133,7 +133,8 @@ the same code built with `GOFIPS140=v1.26.0`. There are still no runtime variant
   validated module that has ML-DSA, which the identity assertion can sign with (#817). It is pinned
   by version, never by an alias: at Go 1.27.5, `lib/fips140/certified.txt` still names v1.0.0
   (certificate #5247), which has no ML-DSA. Go 1.27.5 is the first Go 1.27 release that carries
-  v1.26.0 ([go.dev/doc/security/fips140](https://go.dev/doc/security/fips140)). A `GOFIPS140`
+  the validated iteration of v1.26.0 (`v1.26.0-cd900eea`, `lib/fips140/v1.26.0.txt`); earlier Go 1.27
+  releases carry an earlier iteration ([go.dev/doc/security/fips140](https://go.dev/doc/security/fips140)). A `GOFIPS140`
   version turns FIPS 140-3 mode on by default (`DefaultGODEBUG=fips140=on` in the binary's build
   information).
 - **Artifacts:**
@@ -166,7 +167,8 @@ the same code built with `GOFIPS140=v1.26.0`. There are still no runtime variant
   - pinning the `certified` alias (above);
   - a darwin variant;
   - a moving `latest-fips` tag;
-  - Go+BoringCrypto, which Go says is incompatible with the native FIPS 140-3 mode and needs cgo;
+  - Go+BoringCrypto, which Go says is incompatible with the native FIPS 140-3 mode, and which needs
+    cgo;
   - a setting for the TLS key exchange groups (pure ML-KEM-1024 for CNSA 2.0), until an operator
     asks;
   - per-purpose sealing keys derived with `hkdf.Expand` inside the module, which #938 builds.

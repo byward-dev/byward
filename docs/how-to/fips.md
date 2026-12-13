@@ -66,7 +66,8 @@ OTLP, client metadata documents). Go's TLS negotiates only what FIPS 140-3 appro
   AES-GCM remain of Go's defaults.
 - TLS 1.2 needs the Extended Master Secret extension ([RFC 7627](https://www.rfc-editor.org/rfc/rfc7627))
   on both sides: a TLS 1.2 peer without it fails the handshake. TLS 1.3 is not affected.
-- Key exchange: X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, then P-256, P-384 and P-521.
+- Key exchange: the hybrids X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, and the
+  classical P-384, P-521 and P-256.
   Plain X25519 is dropped, while the hybrid X25519MLKEM768 stays. A peer that offers only X25519
   as its classical group still connects when it offers a hybrid group.
 - Certificates: RSA of 2048 bits or more, ECDSA on P-256, P-384 or P-521, Ed25519 and ML-DSA. A peer
