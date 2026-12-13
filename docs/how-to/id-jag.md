@@ -111,7 +111,7 @@ byward's IdP and the ID-JAG issuer, an HTTP upstream behind byward:
    at the code exchange but with `client_secret` in the body at the token exchange, and Janssen holds
    a client to one method. `none` must be in Janssen's `tokenEndpointAuthMethodsSupported`.
 2. **byward's own app at Janssen** uses `client_secret_post`: byward sends its client secret in the
-   request body.
+   request body ([#929](https://github.com/byward-dev/byward/issues/929)).
 3. **byward:** `BYWARD_IDP=oidc`, `BYWARD_OIDC_ISSUER` Janssen's issuer, `BYWARD_ID_JAG=true`, and a
    static client whose `client_id` is the agent's client ID at Janssen (Janssen puts its own client
    ID in the ID-JAG's `client_id`), with `client_secret_basic` and the jwt-bearer grant.
