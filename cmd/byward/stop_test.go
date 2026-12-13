@@ -169,11 +169,8 @@ func pidGone(pid int) bool {
 // answers.
 func TestAStopDuringStartupExits0(t *testing.T) {
 	pgtest.ClearEnv(t)
-	dsn := filepath.Join(t.TempDir(), "dsn")
 	_, port, _ := net.SplitHostPort(silentport.Addr(t)) // a PostgreSQL server that never answers
-	if err := os.WriteFile(dsn, []byte("host=127.0.0.1 port="+port+" user=byward sslmode=verify-full"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	dsn := postgresDSNFile(t, port, "")
 	env := append(without(authEnv(t), "BYWARD_STORE_DIR="), append(serveEnv("https://m.example/mcp", "127.0.0.1:0"), "BYWARD_STORE_POSTGRES_DSN_FILE="+dsn)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

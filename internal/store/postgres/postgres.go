@@ -5,7 +5,8 @@
 // try-lock, so one replica collects at a time.
 //
 // Every write transaction also takes a value from the store_writes sequence, which restore
-// detection reads (ADR-0007 §9). The epoch is read in SQL on every use, never cached, so a bump by
+// detection reads (ADR-0007 §9); the rate limits' UNLOGGED table, which no backup holds, is written
+// without one (ratelimit.go). The epoch is read in SQL on every use, never cached, so a bump by
 // any replica counts at once on all of them.
 package postgres
 

@@ -1171,20 +1171,22 @@ func TestUserDeclinedIsAuditedAsAFailedLogin(t *testing.T) {
 	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID})
 }
 
-// stubLimiter records the addresses it is asked about and refuses the endpoints it names.
+// stubLimiter records the addresses it is asked about, refuses the endpoints it names, and returns
+// err with every decision.
 type stubLimiter struct {
 	endpoints map[string]bool
 	seenIPs   *[]string
+	err       error
 }
 
-func (l stubLimiter) Allow(endpoint, ip string) (bool, time.Duration) {
+func (l stubLimiter) Allow(_ context.Context, endpoint, ip string) (bool, time.Duration, error) {
 	if l.seenIPs != nil {
 		*l.seenIPs = append(*l.seenIPs, endpoint+" "+ip)
 	}
 	if l.endpoints[endpoint] {
-		return false, 1500 * time.Millisecond
+		return false, 1500 * time.Millisecond, l.err
 	}
-	return true, 0
+	return true, 0, l.err
 }
 
 // RFC 6749 §4.1.2.1: a throttled /authorize with a trusted client and redirect tells the MCP client
@@ -1375,6 +1377,24 @@ func TestThrottledRevokeIsRefusedBeforeItsBodyIsRead(t *testing.T) {
 	}
 	e.noAuditEvent(t, "token_rejected")
 	e.oneAuditEvent(t, "rate_limited", map[string]any{"outcome": "failure", "reason": "revoke"})
+}
+
+// A limiter that reports an error with its decision (the shared budgets slow or down, #902) is
+// obeyed as if it had none: a refusal still refuses, and a request it lets through is served.
+func TestALimiterErrorNeverChangesItsDecision(t *testing.T) {
+	e := newEnv(t)
+	e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"revoke": true}, err: errors.New("store down")}
+	post := func(path string) int {
+		r, _ := http.NewRequest("POST", e.srv.URL+path, strings.NewReader("token=x"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return e.send(t, r).StatusCode
+	}
+	if got := post("/revoke"); got != http.StatusTooManyRequests {
+		t.Errorf("refused revoke with an error = %d, want 429", got)
+	}
+	if got := post("/token"); got == http.StatusTooManyRequests {
+		t.Errorf("allowed token with an error = %d, want it served", got)
+	}
 }
 
 // Browsers drop a cookie over 4096 bytes (name, value and attributes); the sign-in would then fail

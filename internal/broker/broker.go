@@ -164,9 +164,11 @@ const (
 var IdPOperations = []string{OpAuthorize, OpCallback, OpRefresh}
 
 // Limiter decides whether a request to an OAuth endpoint (authorize, consent, callback, token,
-// revoke, register) from a client address may proceed, and if not, when it may retry.
+// revoke, register) from a client address may proceed, and if not, when it may retry. An error
+// says the decision was made without the budget the replicas share (its store was slow or down,
+// #902): ok and retryAfter are still the decision to apply, the replica's own, never an opening.
 type Limiter interface {
-	Allow(endpoint, ip string) (ok bool, retryAfter time.Duration)
+	Allow(ctx context.Context, endpoint, ip string) (ok bool, retryAfter time.Duration, err error)
 }
 
 // Broker is the authorization server.
@@ -256,7 +258,8 @@ func (b *Broker) throttled(w http.ResponseWriter, r *http.Request, endpoint stri
 	if b.cfg.Limiter == nil {
 		return 0, false
 	}
-	ok, wait := b.cfg.Limiter.Allow(endpoint, logging.RemoteIP(r))
+	// An error is reported by the Limiter's wiring (metric and audit); its decision stands either way.
+	ok, wait, _ := b.cfg.Limiter.Allow(r.Context(), endpoint, logging.RemoteIP(r))
 	if ok {
 		return 0, false
 	}

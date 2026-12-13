@@ -270,6 +270,9 @@ func leakContext(s config.Setting) string {
 	if c, ok := contextOf[s.Name]; ok {
 		return c
 	}
+	if s.EnabledBy == "store-postgres-dsn" { // read only beside the PostgreSQL store
+		return "entra, PostgreSQL"
+	}
 	switch s.Group {
 	case config.GroupStdioUpstream:
 		return "stdio"
@@ -303,6 +306,7 @@ func leakContexts(t *testing.T, program string) map[string][]string {
 			t.Fatal(err)
 		}
 	}
+	dsn := postgresDSNFile(t, "1", "") // a port nothing listens on, so no command reaches a database
 	tls := filepath.Join(dir, "tls")
 	contexts := map[string][]string{
 		"entra":                             entra,
@@ -312,6 +316,7 @@ func leakContexts(t *testing.T, program string) map[string][]string {
 		"oidc, a key":                       append(without(oidc, "BYWARD_OIDC_CLIENT_SECRET_FILE="), "BYWARD_OIDC_CLIENT_KEY_FILE="+key),
 		"entra, no secret":                  without(entra, "BYWARD_ENTRA_CLIENT_SECRET_FILE="),
 		"entra, no state directory":         without(entra, "BYWARD_STORE_DIR="),
+		"entra, PostgreSQL":                 append(without(entra, "BYWARD_STORE_DIR="), "BYWARD_STORE_POSTGRES_DSN_FILE="+dsn),
 		"entra, other assertion header":     append(slices.Clone(entra), "BYWARD_ASSERTION_HEADER=X-Byward-Identity"),
 		"oidc":                              oidc,
 		"oidc, no secret":                   without(oidc, "BYWARD_OIDC_CLIENT_SECRET_FILE="),

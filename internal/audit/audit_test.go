@@ -50,6 +50,7 @@ var samples = []Event{
 	{Name: AuthorizationRefused, Outcome: Failure, Reason: "origin", Origin: "https://evil.example"},
 	{Name: AuthorizationRefused, Outcome: Failure, Reason: "client_denied", DenylistEntry: "https://app.example/client.json"},
 	{Name: StoreRestored, Outcome: Success, Reason: "restored from an older copy", Epoch: 2},
+	{Name: RateLimitDegraded, Outcome: Failure, Reason: "timeout"},
 	{Name: SessionRejected, Outcome: Failure, Reason: "session of another user", UserKey: "tid:oid"},
 	{Name: ProcessEvicted, Outcome: Success, Reason: "user_cap", UserKey: "tid:oid"},
 	{Name: ProcessEvicted, Outcome: Success, Reason: "upstream_cap", UserKey: "tid:oid", OpenStreams: 1},
@@ -72,7 +73,7 @@ func render(t *testing.T) string {
 		switch e.Name {
 		case AccessTokenRejected, AppTokenRejected, HostRejected, OriginRejected, TokenRejected, ConsentShown, ConsentGranted, ConsentDenied, RateLimited, AuthorizationRefused:
 			l.RecordUnauthenticated(r, e)
-		case ClientRegistered, KeyLoaded, StoreRestored, ProcessEvicted:
+		case ClientRegistered, KeyLoaded, StoreRestored, RateLimitDegraded, ProcessEvicted:
 			l.Record(nil, e) // startup, or no request of the user's
 		default:
 			l.Record(r, e)

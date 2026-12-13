@@ -129,6 +129,8 @@ var registry = []Setting{
 	{Name: "store-dir", shape: pathShape, Group: GroupKeysAndStore, Auth: ForAuth, BothUpstreams: true, Help: "state directory of the SQLite store, an absolute path, created with mode 0700; the directory to back up; default: state in the data directory (ADR-0007, docs/how-to/state.md)"},
 	{Name: "store-postgres-dsn", shape: secretShape, Group: GroupKeysAndStore, Auth: ForAuth, StdioHint: "%[1]s: the PostgreSQL store is for several replicas, and a stdio upstream's processes live on one (ADR-0007 §4); use the SQLite store",
 		Help: "the PostgreSQL store, for more than one replica of an HTTP upstream: a file holding the connection string (a URL or key=value pairs, pool settings such as pool_max_conns included); setting it selects PostgreSQL 15 or later instead of SQLite; sslmode=verify-full is required outside --dev; never logged (ADR-0007, docs/how-to/postgres.md)"},
+	{Name: "oauth-rate-limit-store-timeout", shape: asGivenShape, Group: GroupKeysAndStore, Auth: ForAuth, BothUpstreams: true, EnabledBy: "store-postgres-dsn", Default: "200ms",
+		Help: "with BYWARD_STORE_POSTGRES_DSN_FILE: how long a request waits for the shared rate-limit count, the wait for a pooled connection included, before this replica applies its own budget alone; 10ms to 2s; refused with the SQLite store (docs/reference/rate-limits.md#several-replicas)"},
 	{Name: "store-counter-file", shape: pathShape, Group: GroupKeysAndStore, Auth: ForAuth, BothUpstreams: true, Help: "restore-detection counter file, an absolute path outside the state directory and its backups; default: store-writes next to the keys directory (ADR-0007 §9)"},
 	{Name: "refresh-grace", shape: asGivenShape, Group: GroupOperations, Auth: ForAuth, BothUpstreams: true, Default: "30s", Help: "how long a just-rotated refresh token is still accepted, for a client retrying a lost response; 0s to 60s (ADR-0006 §4)"},
 	{Name: "access-token-lifetime", shape: asGivenShape, Group: GroupOperations, Auth: ForAuth, BothUpstreams: true, Default: "1h", Help: "how long an access token lasts; 5m to 1h, in whole minutes; a token issued before a change keeps its own expiry, and a revocation refuses it until then; raising it shows the consent page again to users with a remembered consent for a client without refresh (ADR-0006 §3, §5)"},
@@ -199,9 +201,10 @@ func checkClassified(reg []Setting) {
 }
 
 // familyEnablers are the settings EnabledBy may name, the families a walk checks by EnabledBy: cimd
-// (the CIMD host lists, clientSources) and app-tokens (the app-only lists, appTokens). An IdP family
+// (the CIMD host lists, clientSources), app-tokens (the app-only lists, appTokens) and
+// store-postgres-dsn (the PostgreSQL store's own settings, storeBackend). An IdP family
 // and an upstream mode go by Group.
-var familyEnablers = []string{"cimd", "app-tokens"}
+var familyEnablers = []string{"cimd", "app-tokens", "store-postgres-dsn"}
 
 // checkEnablers panics on a setting of reg whose EnabledBy names none of familyEnablers: no walk would
 // check its family, so it would load while the family is off.

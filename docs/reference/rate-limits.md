@@ -41,8 +41,8 @@ Raise a budget with `BYWARD_OAUTH_RATE_LIMITS`, for example `authorize=120,callb
 
 - **Shared addresses:** an office or VPN behind one public address shares one budget, so 30 sign-ins a minute by
   default. If many users there sign in at the same time (Monday morning), raise `authorize` and `callback`.
-- **Per replica:** limits are kept in each process. Three replicas behind a load balancer allow three times the
-  budget.
+- **Several replicas:** with the PostgreSQL store, every replica draws on one budget per endpoint and address
+  ([several replicas](#several-replicas)). With SQLite there is one replica, and its memory holds the budgets.
 - **Memory:** each endpoint tracks up to 100,000 addresses. Idle ones are dropped. When that many are active, new
   addresses share one bucket, so a flood from changing addresses becomes a global limit instead of using unbounded
   memory.
@@ -59,4 +59,34 @@ have their own cap, so open streams never use up the slots for tool calls. The c
   `byward_upstream_busy_total` by `kind` (`request` or `stream`). `byward_upstream_in_flight` shows how full each cap
   is ([metrics](observability.md#metrics)). What to do when they fill up:
   [respond to alerts](../how-to/respond-to-alerts.md#upstream-busy).
-- The caps count per process, like the rate limits. For a request-rate limit on MCP traffic, use your ingress.
+- The caps count per process. For a request-rate limit on MCP traffic, use your ingress.
+
+## Several replicas
+
+With the PostgreSQL store ([several replicas](../how-to/postgres.md)), the budgets above are shared: three
+replicas behind a load balancer allow the budget once, not three times (#902). Each request is checked twice:
+
+1. **This replica's own bucket, at the full budget.** A request it refuses never reaches the store.
+2. **The shared bucket in PostgreSQL,** one statement in one round trip. The database's clock refills it, so
+   replicas whose clocks disagree still count the same budget.
+
+**How many rows.** Addresses past the 100,000 this replica tracks share its overflow bucket
+([things to know](#things-to-know)), and that bucket never reaches the store. A replica drops an address once its
+bucket has refilled, as soon as `60 / budget` seconds after a single request (2 s at 30 a minute), and a new
+address can take its place. Each address has a row until the sweep after its bucket refills; one replica at a
+time sweeps, every second. So one endpoint's rows from one replica number at most
+`100,000 × (1 s + refill) / refill`: about 150,000 at 30 a minute and 200,000 at 60. A flood of new addresses
+still writes to the store: every request a replica lets through is one upsert, as with any shared counter. If
+that makes the store slow, the fallback below caps what the flood gets.
+
+**When the store is slow or down.** A request waits for the shared bucket at most
+`BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT` (default 200 ms, 10 ms to 2 s), the wait for a free pooled connection
+included. Past that, the replica's own decision stands: each replica applies the full budget alone, so N
+replicas allow at most N times the budget until the store answers again. The limits never switch off. Each such
+request is counted in `byward_rate_limit_degraded_total`, and each replica audits `rate_limit_degraded` at most
+once a minute ([observability](observability.md)). `byward doctor` says where the budgets are counted.
+
+**What the store keeps.** The table `rate_limits` is `UNLOGGED`: it is not written to the write-ahead log, so a
+PostgreSQL crash or a failover to a replica empties it, and every budget starts full again. A row holds a
+SHA-256 hash of the endpoint and the address, never the address. The hash only keeps addresses out of plain
+sight: there are few enough IPv4 addresses to hash them all, so a reader of the table can reverse one.

@@ -129,5 +129,27 @@ wiring, restore detection and docs).
 6. **Several replicas.** All replicas share the sealing and assertion keys (§5 still holds: keys
    never live in the store). The JTI replay cache moves into the store. A stdio upstream with the
    PostgreSQL store is refused at startup (§4). Per-IP rate limits, and the On-Behalf-Of and CIMD
-   caches, stay per replica.
+   caches, stay per replica. (The rate limits are shared since #902: see the amendment below.)
 
+## Amendment 2026-12-13 (#902): shared rate limits
+
+The per-address OAuth rate limits (ADR-0018 §8) are shared through the PostgreSQL store, no longer per
+replica as §6 of the #227 amendment had them.
+
+1. **Local first.** Each replica's own buckets decide first, at the full budget. Only a request they
+   let through goes on to the shared bucket, and never one counted in the overflow bucket, which stays
+   local.
+2. **One statement.** The shared bucket is one `INSERT … ON CONFLICT DO UPDATE` at READ COMMITTED,
+   sent with its `BEGIN` and `COMMIT` in one round trip, on the database's clock. Concurrent takes of
+   one key wait for the row lock and lose no count.
+3. **A PostgreSQL capability.** SQLite serves one replica and keeps the budgets in memory. The
+   capability is checked in `internal/server`, not added to `store.Store`.
+4. **Never fail open.** A take that fails, or takes longer than `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT`
+   (default 200 ms, 10 ms to 2 s; the wait for a pooled connection included), leaves the replica's own
+   decision. Each such request is counted in `byward_rate_limit_degraded_total`; each replica audits
+   `rate_limit_degraded` at most once a minute.
+5. **The table.** `rate_limits` is `UNLOGGED`: a crash or failover empties it, and the budgets start
+   full again. Its key is SHA-256 of the endpoint and the address, which keeps addresses out of plain
+   sight but does not hide an IPv4 address. A sweep every second, under its own advisory lock and in
+   passes of at most 10,000 rows, deletes the buckets that are full again, found by an index on the
+   time each is full. Rows per endpoint per replica stay below `100,000 × (1 s + refill) / refill`.

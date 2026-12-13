@@ -51,8 +51,9 @@ type Setting struct {
 	BothUpstreams bool
 	// EnabledBy names the setting that turns on the setting's family, which has no effect while that
 	// setting is off, for a family a walk checks by EnabledBy: "cimd" for the CIMD host lists,
-	// "app-tokens" for the app-only lists (an IdP family and an upstream mode go by Group). The family's
-	// walk over familyOf (clientSources, appTokens) refuses a member in the family's own words once it is
+	// "app-tokens" for the app-only lists, "store-postgres-dsn" for the PostgreSQL store's own settings
+	// (an IdP family and an upstream mode go by Group). The family's walk over familyOf
+	// (clientSources, appTokens, storeBackend) refuses a member in the family's own words once it is
 	// given (a CIMD host list once it holds an entry), so a new member is refused with no other code
 	// (#658). It names one of familyEnablers (checkEnablers, at init).
 	EnabledBy string

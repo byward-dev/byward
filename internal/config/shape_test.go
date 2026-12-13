@@ -41,7 +41,7 @@ var shapesOfSettings = []shapeSettings{
 		"oidc-client-key-alg", "oidc-client-key-id", "oidc-audience", "oidc-subject-claim", "oidc-roles-claim",
 		"oidc-groups-claim", "oidc-name", "assertion-header", "identity-headers", "obo-scopes", "obo-audience",
 		"obo-client-id", "obo-client-key-alg", "obo-client-key-id", "obo-header", "obo-header-value", "assertion-unverified-email", "dcr", "cimd", "id-jag", "app-tokens", "gate-allow-empty",
-		"operator-name", "scope-description", "refresh-grace", "access-token-lifetime", "refresh-token-lifetime", "refresh-token-idle-lifetime", "insecure-no-auth", "dev"}},
+		"operator-name", "scope-description", "oauth-rate-limit-store-timeout", "refresh-grace", "access-token-lifetime", "refresh-token-lifetime", "refresh-token-idle-lifetime", "insecure-no-auth", "dev"}},
 }
 
 // Each shape is given to exactly the settings shapesOfSettings lists, and every registry setting is

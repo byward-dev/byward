@@ -166,7 +166,7 @@ func TestACIMDHostListBesideACIMDThatDoesNotParseStillGivesItsOwnFormError(t *te
 func TestASettingEnabledByNoFamilyIsRefused(t *testing.T) {
 	checkEnablers(registry) // a second catch for the real registry, should init stop calling it
 	defer func() {
-		const want = "config: setting probe is EnabledBy dcr, which no family walk checks: give it one of cimd, app-tokens"
+		const want = "config: setting probe is EnabledBy dcr, which no family walk checks: give it one of cimd, app-tokens, store-postgres-dsn"
 		if r := recover(); r != want {
 			t.Fatalf("recovered %v, want %q", r, want)
 		}
@@ -196,8 +196,9 @@ func TestEveryFamilyEnablerTurnsASettingOn(t *testing.T) {
 // variable set to nothing is unset and loads (#428). An enabler added to familyEnablers with no walk
 // fails here (#658), as does one the test has no off value or refusal for.
 func TestEveryFamilyEnablerRefusesANewMemberWhileItIsOffAndTakesTheMembersVariableSetToNothingAsUnset(t *testing.T) {
-	off := map[string]string{"cimd": "false", "app-tokens": "off"}
-	refusal := map[string]string{"cimd": "%s has no effect while BYWARD_CIMD is false", "app-tokens": "%s set while BYWARD_APP_TOKENS=off"}
+	off := map[string]string{"cimd": "false", "app-tokens": "off", "store-postgres-dsn": ""}
+	refusal := map[string]string{"cimd": "%s has no effect while BYWARD_CIMD is false", "app-tokens": "%s set while BYWARD_APP_TOKENS=off",
+		"store-postgres-dsn": "%s set without BYWARD_STORE_POSTGRES_DSN_FILE: only the PostgreSQL store reads them"}
 	for _, enabler := range familyEnablers {
 		t.Run(enabler, func(t *testing.T) {
 			value, ok := off[enabler]

@@ -161,6 +161,7 @@ the cause, never by its path.
 | `--keys-dir` | `BYWARD_KEYS_DIR` | — | directory of sealing keys, an absolute path; each file is one key, its name the key ID; default: keys in the data directory (docs/how-to/sealing-keys.md) *(path)* |
 | `--store-dir` | `BYWARD_STORE_DIR` | — | state directory of the SQLite store, an absolute path, created with mode 0700; the directory to back up; default: state in the data directory (ADR-0007, docs/how-to/state.md) *(path)* |
 | `--store-postgres-dsn-file` | `BYWARD_STORE_POSTGRES_DSN_FILE` | — | the PostgreSQL store, for more than one replica of an HTTP upstream: a file holding the connection string (a URL or key=value pairs, pool settings such as pool_max_conns included); setting it selects PostgreSQL 15 or later instead of SQLite; sslmode=verify-full is required outside --dev; never logged (ADR-0007, docs/how-to/postgres.md) |
+| `--oauth-rate-limit-store-timeout` | `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT` | 200ms | with BYWARD_STORE_POSTGRES_DSN_FILE: how long a request waits for the shared rate-limit count, the wait for a pooled connection included, before this replica applies its own budget alone; 10ms to 2s; refused with the SQLite store (docs/reference/rate-limits.md#several-replicas) |
 | `--store-counter-file` | `BYWARD_STORE_COUNTER_FILE` | — | restore-detection counter file, an absolute path outside the state directory and its backups; default: store-writes next to the keys directory (ADR-0007 §9) *(path)* |
 
 ## Operations

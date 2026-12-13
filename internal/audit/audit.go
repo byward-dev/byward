@@ -39,12 +39,13 @@ const (
 	// AuthorizationRefused: /authorize refused a request, or /consent an answer, by its own checks
 	// (#812); the reason is the class, never request data.
 	AuthorizationRefused = "authorization_refused"
-	RateLimited          = "rate_limited"       // an OAuth endpoint refused a request over its per-address budget
-	StoreRestored        = "store_restored"     // startup found the store restored from an older copy; a new epoch began (ADR-0007 §9)
-	SessionRejected      = "session_rejected"   // a signed-in user presented an MCP session ID not bound to them (invariant 13)
-	ProcessEvicted       = "process_evicted"    // an idle stdio upstream process, or one held only by quiet streams, was stopped to make room under a process cap (ADR-0003 §5)
-	AppTokenAccepted     = "app_token_accepted" // an app-only caller's token was first used at the MCP endpoint (ADR-0022 §7)
-	AppTokenRejected     = "app_token_rejected" // an MCP request carried an app-only token that was invalid, expired, delegated, revoked or denied by the gate, or could not be checked (keys unavailable, deny list stale)
+	RateLimited          = "rate_limited"        // an OAuth endpoint refused a request over its per-address budget
+	StoreRestored        = "store_restored"      // startup found the store restored from an older copy; a new epoch began (ADR-0007 §9)
+	RateLimitDegraded    = "rate_limit_degraded" // the per-address budgets the replicas share were slow or down; each replica's own budget applied (#902), at most once a minute
+	SessionRejected      = "session_rejected"    // a signed-in user presented an MCP session ID not bound to them (invariant 13)
+	ProcessEvicted       = "process_evicted"     // an idle stdio upstream process, or one held only by quiet streams, was stopped to make room under a process cap (ADR-0003 §5)
+	AppTokenAccepted     = "app_token_accepted"  // an app-only caller's token was first used at the MCP endpoint (ADR-0022 §7)
+	AppTokenRejected     = "app_token_rejected"  // an MCP request carried an app-only token that was invalid, expired, delegated, revoked or denied by the gate, or could not be checked (keys unavailable, deny list stale)
 	// DownstreamTokenRefused: Entra refused an On-Behalf-Of exchange for a signed-in user's request
 	// (ADR-0017 §5); the reason is consent_required, interaction_required, unavailable or failed.
 	DownstreamTokenRefused = "downstream_token_refused"

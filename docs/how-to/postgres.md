@@ -74,15 +74,17 @@ What is shared and what is not:
 
 | Shared through the store | Per replica |
 |---|---|
-| Grants, codes, refresh tokens, revocations, client registrations, remembered consent | The per-address rate limits: three replicas allow three times the budget ([rate limits](../reference/rate-limits.md)) |
-| Spent logins and spent client assertions, each single use across replicas; consent answers, the first of which holds at every replica | The On-Behalf-Of token cache and the CIMD document cache |
-| The store epoch | The deny list, rebuilt from the store every 5 s |
+| Grants, codes, refresh tokens, revocations, client registrations, remembered consent | The On-Behalf-Of token cache and the CIMD document cache |
+| Spent logins and spent client assertions, each single use across replicas; consent answers, the first of which holds at every replica | The deny list, rebuilt from the store every 5 s |
+| The store epoch | |
+| The per-address rate limits: one budget across replicas ([several replicas](../reference/rate-limits.md#several-replicas)) | |
 
 A revocation on one replica, or with `byward revoke-user` / `byward revoke-all`, reaches every
 replica at its next deny-list sync, within seconds.
 
-- **Rate limits:** to keep the total budget, divide the budgets by the number of replicas with
-  `BYWARD_OAUTH_RATE_LIMITS` ([rate limits](../reference/rate-limits.md)).
+- **Rate limits:** `BYWARD_OAUTH_RATE_LIMITS` is one budget for all replicas. When PostgreSQL does not
+  answer within `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT` (200 ms), each replica applies the budget alone
+  until it does ([several replicas](../reference/rate-limits.md#several-replicas)).
 - **Metrics and the audit stream** are per replica too: each serves its own `/metrics` and writes its
   own log. Scrape every replica and collect every replica's log.
 - **No session affinity needed:** a legacy MCP session ID is sealed, so any replica can check it. The

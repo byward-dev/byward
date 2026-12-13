@@ -136,6 +136,19 @@ var migrations = []string{
 		expires_at timestamptz NOT NULL
 	);
 	CREATE INDEX consent_answers_expires ON consent_answers (expires_at);`,
+
+	// v6: the per-address OAuth rate limits the replicas share (#902), one token bucket per endpoint
+	// and address. hash is SHA-256 of the endpoint and address key; full_at is when the bucket is full
+	// again, after which SweepRateLimits drops it. UNLOGGED: budgets start full after a crash or a
+	// failover, which a rate limit can afford.
+	`CREATE UNLOGGED TABLE rate_limits (
+		hash    bytea PRIMARY KEY,
+		tokens  double precision NOT NULL,
+		last    timestamptz NOT NULL,
+		ok      boolean NOT NULL,
+		full_at timestamptz NOT NULL
+	);
+	CREATE INDEX rate_limits_full ON rate_limits (full_at);`,
 }
 
 // schemaVersion is the schema this binary writes.

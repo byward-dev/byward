@@ -47,8 +47,8 @@ Follow [run several replicas on PostgreSQL](postgres.md). In short:
    into every replica, from one Secret on Kubernetes. Keys never live in the store; a replica with
    other keys refuses the tokens the others sealed.
 4. Start the replicas with the same settings ([step 3](postgres.md#3-start-the-replicas)).
-   Rate limits count per replica: divide the budgets in `BYWARD_OAUTH_RATE_LIMITS` by the number of
-   replicas to keep the total. Scrape every replica's `/metrics` and collect every replica's log.
+   The rate-limit budgets are shared by every replica through the store
+   ([several replicas](../reference/rate-limits.md#several-replicas)). Scrape every replica's `/metrics` and collect every replica's log.
 5. After restoring the database, run `byward store new-epoch --yes`.
 
 ## 4. Decide where TLS ends

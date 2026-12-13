@@ -16,16 +16,12 @@ import (
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/mcpsession"
-	"github.com/byward-dev/byward/internal/ratelimit"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/ssrfguard"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/token"
 )
-
-// maxRateLimitKeys bounds the client addresses each OAuth endpoint tracks (ADR-0018 §8).
-const maxRateLimitKeys = 100000
 
 // auth is the authorization server, which every resource shares (ADR-0035 §11): the broker's routes,
 // the readiness checks for its keys and store, and what buildResource builds each resource from.
@@ -120,7 +116,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		Store: st, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, Gate: g,
 		OperatorName:  cfg.OperatorName,
 		SecureCookies: cfg.PublicURL.Scheme == "https", Log: log,
-		Audit: o.Audit, Limiter: ratelimit.New(cfg.OAuthRateLimits, maxRateLimitKeys, time.Now, o.Metrics.RateLimited),
+		Audit: o.Audit, Limiter: rateLimiter(cfg, st, o.Metrics, o.Audit, time.Now),
 		ObserveIdP:      func(op, outcome string, d time.Duration) { o.Metrics.IdP(ip.name, op, outcome, d) },
 		ObserveIdPAlert: func(op, reason string) { o.Metrics.IdPAlert(ip.name, op, reason) },
 		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: assertionJWKSURI(cfg, parts), IDJAG: idJAGVerifier(cfg, ip)})
@@ -146,7 +142,9 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	}
 	log.Info("broker ready", "reason", "keys "+fmt.Sprint(len(ring.KeyIDs()))+", signing with "+ring.SigningKeyID()+"")
 	w.broker = b
-	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context) { runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit)) }, closeStore: st.Close,
+	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context) {
+		runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit), rateLimitSweep(st, log))
+	}, closeStore: st.Close,
 		w: w, deny: deny, app: app}
 	if k := parts.assertionKeys; k != nil {
 		a.jwks = k.JWKSHandler()

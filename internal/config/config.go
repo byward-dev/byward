@@ -108,7 +108,10 @@ type Config struct {
 	// StorePostgresDSN selects the PostgreSQL store instead of SQLite (#227): the connection
 	// string, read from its secret file. It holds a password: never log it.
 	StorePostgresDSN string
-	RefreshGrace     time.Duration
+	// RateLimitStoreTimeout bounds one call to the PostgreSQL store's shared rate-limit count
+	// (#902); past it the replica applies its own budget alone.
+	RateLimitStoreTimeout time.Duration
+	RefreshGrace          time.Duration
 	// Token lifetimes (ADR-0006 §5): the access token's, the grant's absolute one (its refresh
 	// tokens') and a refresh token's idle one.
 	AccessTokenLifetime, RefreshTokenLifetime, RefreshTokenIdleLifetime time.Duration
@@ -195,6 +198,7 @@ var authSettings = []func(*Config, *Resource, *Values) []error{
 	proxyOwn((*Config).idJAG),
 	proxyOwn((*Config).paths),
 	proxyOwn((*Config).storeBackend),
+	proxyOwn((*Config).rateLimitStoreTimeout),
 	proxyOwn((*Config).refreshGrace),
 	proxyOwn((*Config).lifetimes),
 	(*Config).assertion,

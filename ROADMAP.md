@@ -43,8 +43,9 @@ competes for time.
    - A CHANGELOG in the repository and an upgrade guide.
    - A Helm chart, if operators ask for one.
 3. **Several replicas done right.** The state kept per replica today moves to the shared store, with
-   a test that runs two or more replicas: the per-address rate limits (whose budgets operators now
-   divide by hand) and the audit limiter; the consent answers have moved ([#903](https://github.com/byward-dev/byward/issues/903))
+   a test that runs two or more replicas: the audit limiter is left; the consent answers
+   ([#903](https://github.com/byward-dev/byward/issues/903)) and the per-address rate limits
+   ([#902](https://github.com/byward-dev/byward/issues/902)) have moved
    ([PostgreSQL](docs/how-to/postgres.md), [Known gaps](docs/security-posture.md#known-gaps)).
 4. **Token hardening.**
    - A sealing key per purpose ([ADR-0006](docs/adr/0006-token-model.md) §8).
