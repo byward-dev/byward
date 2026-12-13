@@ -28,6 +28,10 @@ MCP client ──OAuth 2.1──▶ byward ──sign-in──▶ your IdP (Entr
   user in at your IdP, shows its own consent page, and issues short-lived tokens of its own.
 - **Clients connect without manual setup**, through Client ID Metadata Documents (CIMD) or Dynamic
   Client Registration (DCR). Static clients cover anything else.
+- **Agents can skip the browser:** with Enterprise-Managed Authorization (ID-JAG, off by default),
+  a client that holds an ID-JAG from your OpenID Connect IdP redeems it at byward for an access
+  token, without a sign-in page. The access gate still runs, and each ID-JAG works once
+  ([ID-JAG](docs/how-to/id-jag.md), since v0.8.0).
 - **The MCP server needs no auth code.** It never gets the client's token (no token passthrough).
 - **Access is gated** by tenant, app roles and groups, a verified email domain or a Google Workspace
   domain, as the IdP provides them ([access gate](docs/how-to/access-gate.md)). Refresh tokens rotate with reuse
