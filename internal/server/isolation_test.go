@@ -59,7 +59,7 @@ func isolationCfg(t *testing.T, mode string) *config.Config {
 // planIsolationFor is planIsolation for isolationCfg's one resource, under mode.
 func planIsolationFor(t *testing.T, mode string, h isolationHost) (*stdio.Isolation, []isolationFinding, error) {
 	cfg := isolationCfg(t, mode)
-	return planIsolation(cfg, &cfg.Resources[0], h)
+	return planIsolation(cfg, &cfg.Resources[0].Upstream, h)
 }
 
 func statuses(findings []isolationFinding) []doctor.Status {
@@ -157,7 +157,7 @@ func TestAnExtraPathMustExistAndIsAllowedWithItsAccess(t *testing.T) {
 	}
 	cfg := isolationCfg(t, "on")
 	cfg.Resources[0].Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: ro}, {Path: rw, Write: true}, {Path: roFile}, {Path: rwFile, Write: true}}
-	iso, _, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9))
+	iso, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestAnExtraPathMustExistAndIsAllowedWithItsAccess(t *testing.T) {
 		t.Fatalf("rules %v, want %v", iso.Paths, want)
 	}
 	cfg.Resources[0].Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Join(ro, "missing")}}
-	if _, _, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+filepath.Join(ro, "missing")+" cannot be allowed: no such file or directory") {
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+filepath.Join(ro, "missing")+" cannot be allowed: no such file or directory") {
 		t.Fatalf("a missing extra path: %v, want a refusal naming the setting and the entry", err)
 	}
 }
@@ -299,7 +299,7 @@ func TestAnExtraPathOverlappingAnyOfBywardsOwnPathsIsRefusedInEveryMode(t *testi
 				cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
 				extra := c.own(t, cfg, &h)
 				cfg.Resources[0].Upstream.StdioIsolation, cfg.Resources[0].Upstream.StdioIsolationPaths = mode, []config.IsolationPath{{Path: extra, Write: true}}
-				_, _, err := planIsolation(cfg, &cfg.Resources[0], h)
+				_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
 				want := " (" + c.what + "), which an upstream process must not reach"
 				if c.hidden {
 					want = " overlaps " + c.what + ", which an upstream process must not reach"
@@ -318,7 +318,7 @@ func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) 
 	cmd, script, data := executable(t, "server"), executable(t, "server.js"), t.TempDir()
 	cfg := isolationCfg(t, "auto")
 	cfg.Resources[0].Upstream.Command = []string{cmd, script, "--root", data, "--flag", "/no/such/path"}
-	iso, findings, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9))
+	iso, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,11 +337,11 @@ func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) 
 		}
 	}
 	cfg.Resources[0].Upstream.StdioIsolation = "on"
-	if _, _, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "the command runs from "+resolved(t, filepath.Dir(cmd))+", which no isolation rule allows: add it to BYWARD_STDIO_ISOLATION_PATHS") {
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "the command runs from "+resolved(t, filepath.Dir(cmd))+", which no isolation rule allows: add it to BYWARD_STDIO_ISOLATION_PATHS") {
 		t.Fatalf("on: %v, want a refusal naming the directory and the setting", err)
 	}
 	cfg.Resources[0].Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Dir(cmd)}, {Path: filepath.Dir(script)}, {Path: data}}
-	if _, findings, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9)); err != nil || len(findings) != 1 {
+	if _, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); err != nil || len(findings) != 1 {
 		t.Fatalf("with all three listed: %v, findings %+v; want a start with only the pass", err, findings)
 	}
 }
@@ -351,7 +351,7 @@ func TestADeviceFileArgumentIsAllowedByItsDefaultRule(t *testing.T) {
 	for _, mode := range []string{"auto", "on"} {
 		cfg := isolationCfg(t, mode)
 		cfg.Resources[0].Upstream.Command = []string{"/bin/sh", "/dev/null"}
-		iso, findings, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9))
+		iso, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
 		if err != nil || len(iso.Paths) != 0 || len(findings) != 1 {
 			t.Errorf("%s: rules %v, findings %+v, err %v; want no rule added and only the pass", mode, iso, findings, err)
 		}
@@ -362,7 +362,7 @@ func TestACommandFoundOnTheOperatorsPathIsAddedWithoutShowingItsDirectory(t *tes
 	cmd := executable(t, "secret-server")
 	cfg := isolationCfg(t, "auto")
 	cfg.Resources[0].Upstream.Command, cfg.Resources[0].Upstream.Env = []string{"secret-server"}, map[string]string{"PATH": filepath.Dir(cmd)}
-	iso, findings, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9))
+	iso, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
 	if err != nil || len(findings) != 2 {
 		t.Fatalf("findings %+v, err %v; want the pass and one added directory", findings, err)
 	}
@@ -374,7 +374,7 @@ func TestACommandFoundOnTheOperatorsPathIsAddedWithoutShowingItsDirectory(t *tes
 		t.Fatalf("finding %q shows the directory from the operator's PATH", findings[1].message)
 	}
 	cfg.Resources[0].Upstream.StdioIsolation = "on"
-	if _, _, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9)); err == nil || strings.Contains(err.Error(), filepath.Dir(cmd)) {
+	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); err == nil || strings.Contains(err.Error(), filepath.Dir(cmd)) {
 		t.Fatalf("on: %v, want a refusal that does not show the directory", err)
 	}
 }
@@ -407,7 +407,7 @@ func TestACommandInsideBywardsOwnPathsIsRefusedInEveryMode(t *testing.T) {
 					cfg.Resources[0].Upstream.Command, cfg.Resources[0].Upstream.Env = []string{"server"}, map[string]string{"PATH": dir}
 					want = "overlaps " + tempDirWhat + ", so isolation cannot allow it"
 				}
-				_, _, err := planIsolation(cfg, &cfg.Resources[0], h)
+				_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Fatalf("%v, want a refusal containing %q", err, want)
 				}
@@ -429,7 +429,7 @@ func TestACommandBesideAStaticClientsSecretIsRefusedWithoutShowingTheSecretsPath
 			cfg := isolationCfg(t, mode)
 			cfg.Resources[0].Upstream.Command = []string{cmd}
 			cfg.StaticClientsFile = fileOf(t, `{"clients":[{"client_id":"app","client_secret_file":"`+secret+`"}]}`, 0o600)
-			_, _, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9))
+			_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
 			const want = "overlaps static client app's client_secret_file, BYWARD_STATIC_CLIENTS_FILE, so isolation cannot allow it"
 			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "S3CRET") {
 				t.Fatalf("%v, want a refusal containing %q and not the secret file's path", err, want)
@@ -458,7 +458,7 @@ func TestAnOwnPathUnderADefaultPathFailsDoctorUnderAutoAndRefusesUnderOn(t *test
 		t.Run(c.name, func(t *testing.T) {
 			cfg, h := isolationCfg(t, "auto"), testHost(t, 9)
 			c.edit(cfg, &h)
-			iso, findings, err := planIsolation(cfg, &cfg.Resources[0], h)
+			iso, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h)
 			if err != nil || iso == nil {
 				t.Fatalf("auto: %v, want isolation anyway", err)
 			}
@@ -466,7 +466,7 @@ func TestAnOwnPathUnderADefaultPathFailsDoctorUnderAutoAndRefusesUnderOn(t *test
 				t.Fatalf("auto: findings %+v, want a pass and a failure containing %q", findings, c.want)
 			}
 			cfg.Resources[0].Upstream.StdioIsolation = "on"
-			if _, _, err := planIsolation(cfg, &cfg.Resources[0], h); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION is on, but ") || !strings.Contains(err.Error(), "which every isolated upstream process can read: move it out of ") || strings.Contains(err.Error(), "S3CRET") {
+			if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, h); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION is on, but ") || !strings.Contains(err.Error(), "which every isolated upstream process can read: move it out of ") || strings.Contains(err.Error(), "S3CRET") {
 				t.Fatalf("on: %v, want the refusal naming the default path to move it out of", err)
 			}
 		})
@@ -510,7 +510,7 @@ func TestTheStaticClientsFileThePlanCannotUseRefusesTheStartWhereBywardReadsIt(t
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
 				cfg := isolationCfg(t, mode)
 				tc.set(t, cfg)
-				_, _, err := planIsolation(cfg, &cfg.Resources[0], testHost(t, 9))
+				_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
 				if got := fmt.Sprint(err); tc.want == "" && err != nil || tc.want != "" && got != tc.want {
 					t.Fatalf("%v, want %q", err, tc.want)
 				}

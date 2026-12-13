@@ -71,7 +71,7 @@ func TestThePtraceWarningIsGivenOnlyForOnBehalfOfWithAStdioUpstream(t *testing.T
 				}
 				return nil
 			}
-			got := isolationWarning(&tc.cfg, &tc.cfg.Resources[0], host)
+			got := isolationWarning(&tc.cfg, &tc.cfg.Resources[0].Upstream, host)
 			if (got != nil) != (tc.setting != "") || got != nil && (got.Setting != tc.setting || got.Message != warn.Message || got.Fix != warn.Fix) {
 				t.Fatalf("warning %+v, want the host's, naming %q", got, tc.setting)
 			}

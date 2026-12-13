@@ -330,9 +330,9 @@ func describeClientAssertion(info idp.AssertionInfo) string {
 // when the document does not list its grant (ADR-0033 §4): a finding, never a refusal.
 func diagnoseExchangeDiscovery(ctx context.Context, cfg *config.Config, p *oidc.Provider, results []doctor.Result) []doctor.Result {
 	var settings []string // each resource's obo-audience that turns the exchange on
-	for i := range cfg.Resources {
-		if r := &cfg.Resources[i]; r.Upstream.OBOAudience != "" {
-			settings = append(settings, cfg.ValuesOf(r).Named("obo-audience"))
+	for _, u := range cfg.Upstreams() {
+		if u.OBOAudience != "" {
+			settings = append(settings, cfg.ValuesOfUpstream(u).Named("obo-audience"))
 		}
 	}
 	if len(settings) == 0 || len(results) != 1 || results[0].Status != doctor.Pass {
@@ -355,11 +355,11 @@ func diagnoseIDJAG(ctx context.Context, cfg *config.Config, p *oidc.Provider) []
 		return nil
 	}
 	out := []doctor.Result{p.DiagnoseIDJAG(ctx)}
-	for i := range cfg.Resources {
-		if res := &cfg.Resources[i]; res.Upstream.DownstreamTokens() {
+	for res, u := range cfg.Upstreams() {
+		if u.DownstreamTokens() {
 			out = append(out, doctor.CheckIDJAGIssuer.Result(doctor.Warn,
 				"this resource refuses ID-JAGs: its upstream needs the user's IdP token (On-Behalf-Of or token exchange), which an ID-JAG does not carry",
-				"its callers sign in instead; an agent that redeems ID-JAGs needs a resource without "+cfg.ValuesOf(res).Named("obo-audience")+" (ADR-0036 §7)").For(res.Name))
+				"its callers sign in instead; an agent that redeems ID-JAGs needs a resource without "+cfg.ValuesOfUpstream(u).Named("obo-audience")+" (ADR-0036 §7)").For(res.Name))
 		}
 	}
 	return out

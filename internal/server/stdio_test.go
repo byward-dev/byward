@@ -84,7 +84,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 	logs := &logsink.Buffer{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))
 	o := Observability{Audit: audit.New(log, nil, time.Now)}
-	up, err := newUpstream(cfg, &cfg.Resources[0], testPool(cfg), log, o, nil, nil)
+	up, err := newUpstream(cfg, &cfg.Resources[0].Upstream, testPool(cfg), log, o, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +637,7 @@ func TestEachStdioEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
 	}
 	logs := &logsink.Buffer{}
 	log := logging.New(logs, "json") // the production logger: it drops any field it does not allow
-	sc := stdioConfig(&cfg.Resources[0], testPool(cfg), "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
+	sc := stdioConfig(&cfg.Resources[0].Upstream, testPool(cfg), "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
 	sc.Evicted(stdio.Eviction{ID: stdio.Identity{Subject: "tid:alice"}, Reason: "upstream_cap", OpenStreams: 2})
 	line, ok := auditRecord(t, logs.String(), "process_evicted")
 	var rec struct {

@@ -35,6 +35,11 @@ func TestASettingWhoseClassificationIsUnstatedOrContradictoryIsRefused(t *testin
 			"config: setting probe has a StdioHint and BothUpstreams: give it one of them"},
 		{"both modes in an upstream group", probe(func(s *Setting) { s.Group = GroupStdioUpstream }),
 			"config: setting probe is in an upstream group, which decides its mode: drop BothUpstreams"},
+		{"an upstream's secret", probe(func(s *Setting) {
+			s.PerResource, s.shape, s.Group, s.BothUpstreams = true, secretShape, GroupHTTPUpstream, false
+		}), ""},
+		{"a resource's secret", probe(func(s *Setting) { s.PerResource, s.shape, s.Group = true, secretShape, GroupEndpoint }),
+			"config: setting probe is a secret of the resource, but only an upstream lists the files its secrets are read from: put it in an upstream's group"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
@@ -98,6 +103,35 @@ func TestTheOtherIdPsSettingsAreThoseOfItsGroup(t *testing.T) {
 	const want = "BYWARD_IN_THE_GROUP cannot be used with BYWARD_IDP=entra: they configure the oidc IdP; remove them, or set BYWARD_IDP to match"
 	if len(errs) != 1 || errs[0].Error() != want {
 		t.Fatalf("errs = %v, want only %q", errs, want)
+	}
+}
+
+// A resource's keys that are the resource's own, not its upstream's, are exactly these (#955): a
+// resource has them once, whatever its upstreams, so one moved between the levels fails here by name
+// until it is listed on purpose. Every other key is its upstream's, which a new key in an upstream
+// group is with no edit.
+func TestEachResourceKeyIsTheResourcesOrItsUpstreams(t *testing.T) {
+	want := []string{"scope", "resource-name", "resource-documentation", "gate-tenants", "gate-roles", "gate-groups",
+		"gate-email-domains", "gate-hosted-domains", "scope-description"}
+	var resource, upstream []string
+	for _, s := range registry {
+		switch {
+		case !s.resourceKey():
+		case s.level() == levelResource:
+			resource = append(resource, s.Name)
+		case s.level() == levelUpstream:
+			upstream = append(upstream, s.Name)
+		default:
+			t.Errorf("%s has the level %q, neither the resource's nor its upstream's", s.Name, s.level())
+		}
+	}
+	if !slices.Equal(resource, want) {
+		t.Errorf("the resource's own keys = %v, want %v", resource, want)
+	}
+	for _, name := range []string{"upstream-url", "upstream-credential", "upstream-command", "upstream-env", "assertion-header", "obo-audience"} {
+		if !slices.Contains(upstream, name) {
+			t.Errorf("%s is not its upstream's key; upstream keys = %v", name, upstream)
+		}
 	}
 }
 

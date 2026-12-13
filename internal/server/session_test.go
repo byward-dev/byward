@@ -120,7 +120,7 @@ func bindingProxy(t *testing.T, upstreamURL string, users twoUsers, extra ...str
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stop(t, a) })
-	srv := httptest.NewServer(Handler(cfg, discard, []mount{{resource: &cfg.Resources[0], up: httpUpstream(&cfg.Resources[0], discard), validator: users, sessions: flatUnit(t, a).sessions}}, nil, Observability{}))
+	srv := httptest.NewServer(Handler(cfg, discard, []mount{{resource: &cfg.Resources[0], up: httpUpstream(&cfg.Resources[0].Upstream, discard), validator: users, sessions: flatUnit(t, a).sessions}}, nil, Observability{}))
 	t.Cleanup(srv.Close)
 	return cfg, srv
 }

@@ -41,7 +41,7 @@ func TestACIMDClientSignsInAndUsesALegacySession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stop(t, a) })
-	srv := httptest.NewServer(Handler(cfg, discard, []mount{{resource: &cfg.Resources[0], up: httpUpstream(&cfg.Resources[0], discard), validator: flatUnit(t, a).validator, sessions: flatUnit(t, a).sessions}}, a.register, Observability{}))
+	srv := httptest.NewServer(Handler(cfg, discard, []mount{{resource: &cfg.Resources[0], up: httpUpstream(&cfg.Resources[0].Upstream, discard), validator: flatUnit(t, a).validator, sessions: flatUnit(t, a).sessions}}, a.register, Observability{}))
 	t.Cleanup(srv.Close)
 
 	b := newTestBrowser(t, srv.URL, public)

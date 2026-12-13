@@ -110,9 +110,9 @@ func (o ownPath) named() string {
 // planIsolation decides isolation for cfg's stdio upstream on host h (ADR-0003 as amended for #182):
 // the Isolation to give the manager (nil for none), the findings to report, or the error that
 // refuses startup.
-func planIsolation(cfg *config.Config, r *config.Resource, h isolationHost) (*stdio.Isolation, []isolationFinding, error) {
-	modeName, pathsName := cfg.ValuesOf(r).NameAsGiven("stdio-isolation"), cfg.ValuesOf(r).NameAsGiven("stdio-isolation-paths")
-	if r.Upstream.StdioIsolation == "off" {
+func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*stdio.Isolation, []isolationFinding, error) {
+	modeName, pathsName := cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation"), cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-paths")
+	if u.StdioIsolation == "off" {
 		return nil, []isolationFinding{{status: doctor.Warn, setting: modeName,
 			message: "stdio upstream processes are not isolated: each can read the others' session directories and environment, and byward's keys, store and secret files",
 			fix:     "set it to auto or on (ADR-0003, docs/how-to/stdio-upstream.md)"}}, nil
@@ -120,7 +120,7 @@ func planIsolation(cfg *config.Config, r *config.Resource, h isolationHost) (*st
 	abi, err := h.abi()
 	if err != nil {
 		cause := landlockCause(h.goos, err)
-		if r.Upstream.StdioIsolation == "on" {
+		if u.StdioIsolation == "on" {
 			return nil, nil, fmt.Errorf("%s is on, but Landlock is unavailable: %s", modeName, cause)
 		}
 		return nil, []isolationFinding{{status: doctor.Fail, setting: modeName,
@@ -133,7 +133,7 @@ func planIsolation(cfg *config.Config, r *config.Resource, h isolationHost) (*st
 	}
 	iso := &stdio.Isolation{}
 	var findings []isolationFinding
-	for _, p := range r.Upstream.StdioIsolationPaths {
+	for _, p := range u.StdioIsolationPaths {
 		r, err := h.resolve(p.Path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %s cannot be allowed: %w", pathsName, p.Path, unwrapPath(err))
@@ -149,7 +149,7 @@ func planIsolation(cfg *config.Config, r *config.Resource, h isolationHost) (*st
 	}
 	defaults := resolvedDefaults(h)
 	allowed := append(append(deviceRules(), defaults...), iso.Paths...)
-	added, addFindings, err := commandDirs(r, h, own, allowed, modeName, pathsName)
+	added, addFindings, err := commandDirs(u, h, own, allowed, modeName, pathsName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -160,7 +160,7 @@ func planIsolation(cfg *config.Config, r *config.Resource, h isolationHost) (*st
 			if !fspath.Within(d.Path, o.path) {
 				continue
 			}
-			if r.Upstream.StdioIsolation == "on" {
+			if u.StdioIsolation == "on" {
 				return nil, nil, fmt.Errorf("%s is on, but %s is under %s, which every isolated upstream process can read: move it out of %s", modeName, o.named(), d.Path, d.Path)
 			}
 			findings = append(findings, underDefault(o, d.Path, modeName))
@@ -193,8 +193,8 @@ func underDefault(o ownPath, def, modeName string) isolationFinding {
 // and the user's decision of 2026-12-04): under auto, each one outside is allowed by its directory,
 // read and execute, with a finding; under on, startup refuses. A directory that is / or overlaps one
 // of byward's own paths is refused in every mode.
-func commandDirs(r *config.Resource, h isolationHost, own []ownPath, rules []isolation.Rule, modeName, pathsName string) ([]isolation.Rule, []isolationFinding, error) {
-	paths, err := stdio.CommandPaths(r.Upstream.Command, r.Upstream.Env, h.lookup)
+func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []isolation.Rule, modeName, pathsName string) ([]isolation.Rule, []isolationFinding, error) {
+	paths, err := stdio.CommandPaths(u.Command, u.Env, h.lookup)
 	if err != nil {
 		return nil, nil, nil // the manager refuses the command itself, naming its settings
 	}
@@ -223,7 +223,7 @@ func commandDirs(r *config.Resource, h isolationHost, own []ownPath, rules []iso
 			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s, so isolation cannot allow it: move the command out", shown, o.what)
 		case overlaps:
 			return nil, nil, fmt.Errorf("the command runs from %s, which overlaps %s, so isolation cannot allow it: move the command out", shown, o.named())
-		case r.Upstream.StdioIsolation == "on":
+		case u.StdioIsolation == "on":
 			return nil, nil, fmt.Errorf("%s is on, but the command runs from %s, which no isolation rule allows: add it to %s", modeName, shown, pathsName)
 		}
 		added = append(added, isolation.Rule{Path: dir, Access: isolation.ReadExec})
@@ -349,19 +349,19 @@ func unwrapPath(err error) error {
 	return err
 }
 
-// landlockIsolates reports whether r's stdio processes start confined by Landlock on this host.
-func landlockIsolates(cfg *config.Config, r *config.Resource) bool {
-	iso, _, err := planIsolation(cfg, r, hostIsolation())
+// landlockIsolates reports whether u's stdio processes start confined by Landlock on this host.
+func landlockIsolates(cfg *config.Config, u *config.Upstream) bool {
+	iso, _, err := planIsolation(cfg, u, hostIsolation())
 	return err == nil && iso != nil
 }
 
 // isolationWarnings are the plan's findings that startup logs at WARN, as check --offline prints
 // them; none for an HTTP upstream.
-func isolationWarnings(cfg *config.Config, r *config.Resource) []Warning {
-	if r.Upstream.Command == nil {
+func isolationWarnings(cfg *config.Config, u *config.Upstream) []Warning {
+	if u.Command == nil {
 		return nil
 	}
-	_, findings, _ := planIsolation(cfg, r, hostIsolation())
+	_, findings, _ := planIsolation(cfg, u, hostIsolation())
 	var out []Warning
 	for _, f := range findings {
 		if f.status != doctor.Pass {

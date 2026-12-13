@@ -524,23 +524,64 @@ func TestOneResourcesAdmissionDoesNotStallAnother(t *testing.T) {
 }
 
 // The upstream ID sealed in an MCP session ID names its upstream; with a resources file it names the
-// resource too (TestTwoResourcesOnOneUpstreamRefuseEachOthersSessions shows the refusal it gives).
+// resource too, and an upstream's own name when it has one (TestTwoResourcesOnOneUpstreamRefuseEachOthersSessions shows the refusal it gives).
 // The flat settings keep the ID they had before resources files, so sessions outlive an upgrade.
 func TestTheUpstreamIDInSessionIDsNamesTheResourceAndKeepsTheFlatOne(t *testing.T) {
 	mail, _ := url.Parse("https://mail.internal/mcp")
 	for _, c := range []struct {
 		name string
-		r    config.Resource
+		u    config.Upstream
 		want string
 	}{
-		{"flat HTTP", config.Resource{Upstream: config.Upstream{URL: mail}}, "https://mail.internal/mcp"},
-		{"flat stdio", config.Resource{Upstream: config.Upstream{Command: []string{"/usr/bin/mail-mcp"}}}, "stdio:mail-mcp"},
-		{"resource a", config.Resource{Name: "a", Upstream: config.Upstream{URL: mail}}, "resource a: https://mail.internal/mcp"},
-		{"resource b", config.Resource{Name: "b", Upstream: config.Upstream{URL: mail}}, "resource b: https://mail.internal/mcp"},
-		{"stdio resource", config.Resource{Name: "c", Upstream: config.Upstream{Command: []string{"/usr/bin/mail-mcp"}}}, "resource c: stdio:mail-mcp"},
+		{"flat HTTP", config.Upstream{URL: mail}, "https://mail.internal/mcp"},
+		{"flat stdio", config.Upstream{Command: []string{"/usr/bin/mail-mcp"}}, "stdio:mail-mcp"},
+		{"resource a", config.Upstream{Resource: "a", URL: mail}, "resource a: https://mail.internal/mcp"},
+		{"resource b", config.Upstream{Resource: "b", URL: mail}, "resource b: https://mail.internal/mcp"},
+		{"stdio resource", config.Upstream{Resource: "c", Command: []string{"/usr/bin/mail-mcp"}}, "resource c: stdio:mail-mcp"},
+		{"named upstream", config.Upstream{Resource: "g", Name: "mail", URL: mail}, "resource g, upstream mail: https://mail.internal/mcp"},
 	} {
-		if got := upstreamID(&c.r); got != c.want {
+		if got := upstreamID(&c.u); got != c.want {
 			t.Errorf("%s: upstreamID = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The upstream IDs that loaded settings give are the ones byward has sealed into MCP session IDs since
+// resources files came (#955 keeps them, invariants 13 and 21): the flat settings' HTTP and stdio
+// upstreams, and each resource of a resources file, by its name. A change here would refuse every
+// session a client holds across an upgrade.
+func TestLoadedSettingsKeepTheUpstreamIDsSealedInSessionIDs(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "resources.json")
+	entries := `{"resources":[{"name":"a","path":"/a","upstream-url":"https://mail.internal/mcp"},` +
+		`{"name":"c","path":"/c","upstream-command":["/usr/bin/mail-mcp","--flag"]}]}`
+	if err := os.WriteFile(file, []byte(entries), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noAuth := "BYWARD_INSECURE_NO_AUTH=true"
+	for _, c := range []struct {
+		name string
+		args []string
+		env  []string
+		want []string
+	}{
+		{"flat HTTP", nil, []string{noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp", "BYWARD_UPSTREAM_URL=https://mail.internal/mcp"},
+			[]string{"https://mail.internal/mcp"}},
+		{"flat stdio", []string{"--", "/usr/bin/mail-mcp", "--flag"}, []string{noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp"},
+			[]string{"stdio:mail-mcp"}},
+		{"resources file", nil, []string{noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file},
+			[]string{"resource a: https://mail.internal/mcp", "resource c: stdio:mail-mcp"}},
+	} {
+		cfg, _, err := config.Load(c.args, c.env, os.ReadFile)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		var got []string
+		for _, u := range cfg.Upstreams() {
+			got = append(got, upstreamID(u))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: upstream IDs = %q, want %q", c.name, got, c.want)
 		}
 	}
 }

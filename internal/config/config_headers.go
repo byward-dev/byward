@@ -111,19 +111,19 @@ func suchAs(name, clashing string) string {
 // upstream credential, the On-Behalf-Of token and the plain identity headers each have their own
 // (ADR-0016 §4, §5, §7; ADR-0017 §3). Names are compared by CanonicalHeader, so X_Api_Key and
 // X-Api-Key are one header.
-func (c *Config) headerClashes(r *Resource, v *Values) []error {
+func (c *Config) headerClashes(u *Upstream, v *Values) []error {
 	var errs []error
 	assertionHeaderName, credentialHeaderName := v.NameAsGiven("assertion-header"), v.NameAsGiven("upstream-credential-header")
-	if r.Upstream.CredentialHeader != "" && sameHeader(r.Upstream.CredentialHeader, r.Upstream.AssertionHeader) {
+	if u.CredentialHeader != "" && sameHeader(u.CredentialHeader, u.AssertionHeader) {
 		// The header is not shown: an accepted name can be any token.
 		errs = append(errs, errorf("%s and %s name the same header, but the credential and the identity assertion never share a header (ADR-0016 §7): set %s to a header of your own%s, and verify the assertion there",
-			credentialHeaderName, assertionHeaderName, assertionHeaderName, suchAs("assertion-header", r.Upstream.AssertionHeader)))
+			credentialHeaderName, assertionHeaderName, assertionHeaderName, suchAs("assertion-header", u.AssertionHeader)))
 	}
-	for _, u := range []struct{ name, header string }{{"assertion-header", r.Upstream.AssertionHeader},
-		{"upstream-credential-header", r.Upstream.CredentialHeader}, {"obo-header", r.Upstream.OBOHeader}} {
+	for _, set := range []struct{ name, header string }{{"assertion-header", u.AssertionHeader},
+		{"upstream-credential-header", u.CredentialHeader}, {"obo-header", u.OBOHeader}} {
 		for _, plain := range IdentityHeaderNames {
-			if sameHeader(u.header, plain) { // shown by the fixed name it matches, never as given
-				errs = append(errs, refusedMeaning(v.valueOf(u.name), whole, plain, headerNameWant(u.name),
+			if sameHeader(set.header, plain) { // shown by the fixed name it matches, never as given
+				errs = append(errs, refusedMeaning(v.valueOf(set.name), whole, plain, headerNameWant(set.name),
 					"it is one of the plain identity headers the proxy sets (docs/how-to/plain-identity-headers.md); use another header"))
 			}
 		}
