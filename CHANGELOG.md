@@ -21,13 +21,27 @@ What changed in each byward release, for the operators who run it. The format fo
   `authorization_code`, `refresh_token` and the jwt-bearer grant an ID-JAG is redeemed with. Left
   out, a client has the code and refresh grants as before. `redirect_uris` are needed only with
   `authorization_code`. A CIMD client keeps the jwt-bearer grant its document lists; a DCR client
-  never gets it. Nothing redeems an ID-JAG yet ([#920](https://github.com/byward-dev/byward/pull/920), [#804](https://github.com/byward-dev/byward/issues/804)).
+  never gets it ([#920](https://github.com/byward-dev/byward/pull/920), [#804](https://github.com/byward-dev/byward/issues/804)).
 - **ID-JAG redemption at `/token`, off by default:** with `BYWARD_ID_JAG=true` and an OIDC IdP whose
   user key is `sub`, a static or CIMD client that authenticates and lists the jwt-bearer grant can
   redeem an ID-JAG its IdP issued it for one access token, without a sign-in. Each redemption runs
   the access gate, is spent once, gets no refresh token, and is audited with `grant_origin: id-jag`.
   A resource whose upstream needs the user's IdP token refuses it. The setting is refused at startup
   with Entra or another subject claim ([#923](https://github.com/byward-dev/byward/pull/923), [#804](https://github.com/byward-dev/byward/issues/804)).
+- **Doctor checks the ID-JAG issuer:** with `BYWARD_ID_JAG` on, `byward doctor` checks the issuer
+  ID-JAGs are redeemed from, its discovery and its signing keys, and warns for each resource that
+  refuses ID-JAGs because its upstream needs the user's IdP token ([#804](https://github.com/byward-dev/byward/issues/804)).
+
+### Changed
+
+- **The metadata lists the secret methods when a static client uses one:** when the static clients
+  file has a client with `client_secret_basic` or `client_secret_post`, the token and revocation
+  endpoints' `*_auth_methods_supported` add both after `none` and `private_key_jwt`. The MCP
+  TypeScript SDK (in mcpc 0.8.0) picks its method from that list, and without them sent such a
+  client's request with no secret. DCR still refuses a secret method ([#804](https://github.com/byward-dev/byward/issues/804)).
+- **A static client's secret works either way:** a client registered with `client_secret_basic` or
+  `client_secret_post` may send its secret by HTTP Basic or in the form body, one per request, as
+  RFC 6749 §2.3.1 requires of Basic. A request that sends both is still refused ([#804](https://github.com/byward-dev/byward/issues/804)).
 
 ## [0.7.0] - 2026-12-12
 

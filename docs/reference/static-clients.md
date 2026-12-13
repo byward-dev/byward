@@ -56,15 +56,21 @@ are startup errors, so a typo never silently weakens a client.
 |---|---|---|
 | `client_id` | yes | Printable ASCII without spaces, at most 255 characters, unique in the file. The value the client sends as `client_id`. |
 | `client_name` | no | Shown on the consent page; defaults to `client_id`. At most 100 bytes of UTF-8, no control characters. |
-| `token_endpoint_auth_method` | yes | `none` (public client, PKCE only), `private_key_jwt`, `client_secret_basic` or `client_secret_post`. There is no default. |
+| `token_endpoint_auth_method` | yes | `none` (public client, PKCE only), `private_key_jwt`, or `client_secret_basic` or `client_secret_post` for a client with a secret. There is no default. The two secret methods mean the same: the client may send its secret either way, HTTP Basic or the form body, one per request (RFC 6749 §2.3.1); a request that sends both is refused. |
 | `redirect_uris` | with the `authorization_code` grant | 1 to 10 URIs, each at most 512 characters, following the redirect URI policy below. A client without the `authorization_code` grant lists none, and cannot sign in through `/authorize`. |
-| `grant_types` | no | The grants the client may use: `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`, each at most once, with `refresh_token` only beside `authorization_code`. Left out, the client has `authorization_code` and `refresh_token`. An empty list, or a grant not in that list, is a startup error. The jwt-bearer grant is for redeeming an ID-JAG (ADR-0034); byward does not redeem one yet (#804), so listing it has no effect for now. |
+| `grant_types` | no | The grants the client may use: `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`, each at most once, with `refresh_token` only beside `authorization_code`. Left out, the client has `authorization_code` and `refresh_token`. An empty list, or a grant not in that list, is a startup error. The jwt-bearer grant is for redeeming an ID-JAG, with `BYWARD_ID_JAG` on ([ID-JAGs](../how-to/id-jag.md), ADR-0034). |
 | `client_secret_file` | with a secret method | Path to a file holding the client secret (at least 32 bytes; a trailing newline is ignored). Only with `client_secret_basic` or `client_secret_post`. |
 | `jwks` | with `private_key_jwt` | The client's public signing keys as an inline JWK Set. |
 | `jwks_file` | with `private_key_jwt` | Path to a file holding that JWK Set. Give `jwks` or `jwks_file`, not both. |
 
 Relative paths in `client_secret_file` and `jwks_file` are resolved against the directory of the
 clients file.
+
+**Secret methods in the metadata:** while a client here uses `client_secret_basic` or
+`client_secret_post`, the authorization server metadata lists both methods after `none` and
+`private_key_jwt`, so a client that picks its method from that list sends its secret, either way
+(ADR-0008 §1, §5).
+Without one, only `none` and `private_key_jwt` are listed, which is what CIMD and DCR clients may use.
 
 **Secrets** are never written inline: a `client_secret` field is a startup error that points to
 `client_secret_file`. Keep secret files readable only by the proxy (`0600`).

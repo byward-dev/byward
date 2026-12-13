@@ -198,3 +198,11 @@ func (p *IdP) checkFederatedAssertion(c Client, j *jws) *Failure {
 	}
 	return failure(NoMatchingFederatedCredential)
 }
+
+// BasicHeader is a client's HTTP Basic credentials, each form-urlencoded first (RFC 6749 §2.3.1), as
+// a client of the fake IdP or of byward's token endpoint sends them.
+func BasicHeader(id, secret string) http.Header {
+	req, _ := http.NewRequest(http.MethodPost, "/", nil)
+	req.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))
+	return req.Header
+}

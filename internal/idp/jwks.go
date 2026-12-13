@@ -129,12 +129,32 @@ func (k *KeySet) safeLoad(ctx context.Context) (set jose.JSONWebKeySet, err erro
 
 // load fetches the JWKS (see ParseJWKS).
 func (k *KeySet) load(ctx context.Context) (jose.JSONWebKeySet, error) {
+	return FetchJWKS(ctx, k.fetch, k.url)
+}
+
+// ErrNotAKeySet marks FetchJWKS's error for a response that is JSON but not a JWK Set.
+var ErrNotAKeySet = errors.New("idp: not a JWK Set")
+
+// FetchJWKS fetches the JWK Set at url and parses it (ParseJWKS): sign-in's key set, and doctor's
+// checks of the Entra tenant's and the ID-JAG issuer's. An error for a response that is not a JWK
+// Set is ErrNotAKeySet, with ParseJWKS's message; any other is the fetch's.
+func FetchJWKS(ctx context.Context, f *Fetcher, url string) (jose.JSONWebKeySet, error) {
 	var raw json.RawMessage
-	if err := k.fetch.GetJSON(ctx, k.url, &raw); err != nil {
+	if err := f.GetJSON(ctx, url, &raw); err != nil {
 		return jose.JSONWebKeySet{}, err
 	}
-	return ParseJWKS(raw)
+	set, err := ParseJWKS(raw)
+	if err != nil {
+		return jose.JSONWebKeySet{}, notAKeySet{err}
+	}
+	return set, nil
 }
+
+// notAKeySet is ParseJWKS's error, as ErrNotAKeySet, its message unchanged.
+type notAKeySet struct{ error }
+
+func (e notAKeySet) Is(target error) bool { return target == ErrNotAKeySet }
+func (e notAKeySet) Unwrap() error        { return e.error }
 
 // ParseJWKS parses a JWK Set, keeping each key that parses; keys of unknown or unsupported types
 // are ignored rather than failing the whole set (RFC 7517 §5).

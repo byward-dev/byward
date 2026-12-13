@@ -93,6 +93,10 @@ type Config struct {
 	IdPScopes string // the scopes asked of the IdP, listed on the consent page
 	// CIMD advertises client_id_metadata_document_supported; Clients then resolves CIMD URLs.
 	CIMD bool
+	// StaticSecrets advertises client_secret_basic and client_secret_post for the token and
+	// revocation endpoints: a static client authenticates with a secret (ADR-0008 §1, amended for
+	// #804). DCR still refuses a secret method.
+	StaticSecrets bool
 	// Registrar, when set, serves POST /register and advertises registration_endpoint (DCR,
 	// ADR-0008 §2-3); Clients then resolves the clients it registers.
 	Registrar Registrar

@@ -2,6 +2,7 @@ package registration
 
 import (
 	"regexp"
+	"slices"
 
 	"errors"
 	"strings"
@@ -81,21 +82,19 @@ func FuzzLoadStatic(f *testing.F) {
 			if !validClientID(id) || len(c.redirects) == 0 || len(c.redirects) > MaxRedirectURIs {
 				t.Fatalf("invalid client accepted: %q", id)
 			}
-			if len(c.methods) != 1 {
-				t.Fatalf("static client %q with methods %v", id, c.methods)
-			}
-			switch c.methods[0] {
-			case None:
-			case ClientSecretBasic, ClientSecretPost:
+			// none or private_key_jwt alone, or a secret by either method (ADR-0008 §5, amended for #804).
+			switch {
+			case slices.Equal(c.methods, []AuthMethod{None}):
+			case slices.Equal(c.methods, []AuthMethod{ClientSecretBasic, ClientSecretPost}):
 				if len(c.secret) < MinSecretBytes {
 					t.Fatalf("short secret accepted for %q", id)
 				}
-			case PrivateKeyJWT:
+			case slices.Equal(c.methods, []AuthMethod{PrivateKeyJWT}):
 				if c.keys == nil {
 					t.Fatalf("no keys for %q", id)
 				}
 			default:
-				t.Fatalf("method %q accepted", c.methods[0])
+				t.Fatalf("static client %q with methods %v", id, c.methods)
 			}
 			for _, r := range c.redirects {
 				if ValidateRedirect(r) != nil {

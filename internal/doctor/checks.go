@@ -57,6 +57,7 @@ var (
 	CheckAuthentication               = declare(ClassProxy, "authentication")
 	CheckDiscovery                    = declare(ClassIdP, "discovery")
 	CheckClientCredential             = declare(ClassIdP, "client credential")
+	CheckIDJAGIssuer                  = declare(ClassIdP, "ID-JAG issuer")
 	CheckEntraTenant                  = declare(ClassIdP, "entra tenant")
 	CheckEntraSigningKeys             = declare(ClassIdP, "entra signing keys")
 	CheckEntraAppAndCredential        = declare(ClassIdP, "entra app and credential")

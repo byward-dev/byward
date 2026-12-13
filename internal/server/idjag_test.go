@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
@@ -136,6 +138,60 @@ func TestAnIDJAGFromTheIdPReachesTheUpstreamAsItsUser(t *testing.T) {
 	}
 }
 
+// The agent, a static client with a secret, is offered the secret methods in the metadata, so an SDK
+// that picks its method from that list sends its secret (ADR-0008 §1, amended for #804; mcpc 0.8.0
+// sent none without them).
+func TestAStaticSecretClientIsOfferedTheSecretMethods(t *testing.T) {
+	e := newIDJAGEnv(t)
+	res := e.send(t, http.DefaultClient, "GET", "/.well-known/oauth-authorization-server", nil, nil)
+	defer func() { _ = res.Body.Close() }()
+	var md struct {
+		Methods []string `json:"token_endpoint_auth_methods_supported"`
+		Revoke  []string `json:"revocation_endpoint_auth_methods_supported"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&md); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"none", "private_key_jwt", "client_secret_basic", "client_secret_post"}
+	if !slices.Equal(md.Methods, want) || !slices.Equal(md.Revoke, want) {
+		t.Fatalf("token methods %v, revocation methods %v, want %v", md.Methods, md.Revoke, want)
+	}
+}
+
+// The agent, registered with client_secret_post, may send its secret by HTTP Basic, as mcpc does
+// whatever the client registered (RFC 6749 §2.3.1; ADR-0008 §5, amended for #804); Basic and the
+// body at once are refused.
+func TestAnAgentMaySendItsSecretByBasic(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bodySecret bool
+		status     int
+		errCode    string
+	}{
+		"Basic only":         {status: http.StatusOK},
+		"Basic and the body": {bodySecret: true, status: http.StatusUnauthorized, errCode: "invalid_client"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newIDJAGEnv(t)
+			_, jag := e.idJAG(t)
+			form := url.Values{"grant_type": {registration.GrantJWTBearer}, "assertion": {jag}}
+			if tc.bodySecret {
+				form.Set("client_secret", agentSecret)
+			}
+			h := fakeidp.BasicHeader(agent, agentSecret)
+			h.Set("Content-Type", "application/x-www-form-urlencoded")
+			res := e.send(t, http.DefaultClient, "POST", "/token", strings.NewReader(form.Encode()), h)
+			defer func() { _ = res.Body.Close() }()
+			var body map[string]any
+			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != tc.status || (tc.errCode != "" && body["error"] != tc.errCode) || (tc.errCode == "" && body["access_token"] == nil) {
+				t.Fatalf("%d %v, want %d %s", res.StatusCode, body, tc.status, tc.errCode)
+			}
+		})
+	}
+}
+
 // An ID token, as the assertion, is refused as invalid_grant, though the IdP's keys signed it
 // (ADR-0034 §1). Which check refuses it is the oidc unit tests' to show.
 func TestAnIDTokenAsTheAssertionIsRefused(t *testing.T) {
@@ -167,5 +223,64 @@ func TestWithoutTheSettingNoIDJAGIsRedeemed(t *testing.T) {
 				t.Fatalf("metadata advertises ID-JAGs: %v", md)
 			}
 		})
+	}
+}
+
+// Doctor checks the ID-JAG issuer only with BYWARD_ID_JAG on, and warns for a resource whose upstream
+// needs the user's IdP token, which refuses ID-JAGs (ADR-0034, ADR-0036 §7), naming the setting.
+func TestDoctorChecksIDJAGRedemptionOnlyWithTheSettingOn(t *testing.T) {
+	fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, TokenExchange: true}))
+	for name, tc := range map[string]struct {
+		env   []string
+		want  []doctor.Status
+		warns string
+	}{
+		"left unset":              {},
+		"on":                      {env: []string{"BYWARD_ID_JAG=true"}, want: []doctor.Status{doctor.Pass}},
+		"on, with token exchange": {env: []string{"BYWARD_ID_JAG=true", "BYWARD_OBO_AUDIENCE=downstream-api"}, want: []doctor.Status{doctor.Pass, doctor.Warn}, warns: "BYWARD_OBO_AUDIENCE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ip, err := newIdentityProvider(loadOIDC(t, "oidc", fake.Issuer(), "byward", tc.env...), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []doctor.Result
+			for _, r := range ip.diagnose(context.Background(), time.Now()) {
+				if r.Name == doctor.CheckIDJAGIssuer.Name() {
+					got = append(got, r)
+				}
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("%d ID-JAG results %+v, want %d", len(got), got, len(tc.want))
+			}
+			for i, r := range got {
+				if r.Status != tc.want[i] {
+					t.Fatalf("result %d: %v %q, want %v", i, r.Status, r.Message, tc.want[i])
+				}
+				if r.Status == doctor.Warn && (!strings.Contains(r.Message, "refuses ID-JAGs") || !strings.Contains(r.Fix, tc.warns)) {
+					t.Fatalf("warning %q (fix %q), want it to name %s", r.Message, r.Fix, tc.warns)
+				}
+			}
+		})
+	}
+}
+
+// With several resources, doctor warns only for the one whose upstream needs the user's IdP token,
+// naming that resource and its own obo-audience key (ADR-0036 §7).
+func TestDoctorNamesTheResourceThatRefusesIDJAGs(t *testing.T) {
+	e := severalServerWith(t, severalOptions{exchange: true, env: []string{"BYWARD_ID_JAG=true"},
+		keys: map[string]map[string]any{"b": {"obo-audience": "api-b", "obo-scopes": []string{"api-b"}}}})
+	ip, err := newIdentityProvider(e.cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warns []doctor.Result
+	for _, r := range ip.diagnose(context.Background(), time.Now()) {
+		if r.Name == doctor.CheckIDJAGIssuer.Name() && r.Status == doctor.Warn {
+			warns = append(warns, r)
+		}
+	}
+	if len(warns) != 1 || warns[0].Resource != "b" || !strings.Contains(warns[0].Fix, "resource b: obo-audience") {
+		t.Fatalf("ID-JAG warnings %+v, want one for resource b naming its obo-audience", warns)
 	}
 }

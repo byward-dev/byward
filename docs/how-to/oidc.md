@@ -24,6 +24,8 @@ refused) with:
   by the integration test; Google and Okta in the runs their guides record, 2026-11-13), and so did
   Auth0 in a live run on 2026-11-14; for other IdPs check that the refresh response carries `id_token`.
 - **Scopes:** `openid`, plus what the preset asks for (below).
+- **Client authentication:** with a secret, `client_secret_post`: the proxy sends the secret in the
+  request body. An IdP that holds an app to one method, such as Janssen, refuses it otherwise.
 
 ## 2. Configure the proxy
 

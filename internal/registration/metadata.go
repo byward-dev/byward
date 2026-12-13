@@ -66,8 +66,9 @@ var ErrInvalidRedirectURI = errors.New("invalid redirect URIs")
 // §5).
 var metadataMethods = []AuthMethod{None, PrivateKeyJWT}
 
-// MetadataAuthMethods are the token endpoint methods a client registered by its metadata may use:
-// what the broker's metadata advertises (ADR-0006 §7: a static client's secret methods are not).
+// MetadataAuthMethods are the token endpoint methods a client registered by its metadata may use.
+// The broker's metadata advertises them, and the secret methods after them only when a static client
+// authenticates with a secret (ADR-0008 §1, amended for #804).
 func MetadataAuthMethods() []string {
 	out := make([]string, len(metadataMethods))
 	for i, m := range metadataMethods {

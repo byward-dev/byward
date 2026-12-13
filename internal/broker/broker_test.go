@@ -766,32 +766,44 @@ func TestMetadataAdvertisesTheBroker(t *testing.T) {
 }
 
 // The metadata advertises what registration accepts, and only that: the client assertion algorithms,
-// the methods a CIMD or DCR client may use at /token and /revoke (never a secret, ADR-0006 §7), and
+// the methods a client may use at /token and /revoke (a secret only with a static secret client), and
 // the grant types.
 func TestMetadataAdvertisesWhatRegistrationAccepts(t *testing.T) {
-	e := newEnv(t)
-	res := e.do(t, "GET", "/.well-known/oauth-authorization-server", nil, nil)
-	var md struct {
-		Algs    []string `json:"token_endpoint_auth_signing_alg_values_supported"`
-		Methods []string `json:"token_endpoint_auth_methods_supported"`
-		Revoke  []string `json:"revocation_endpoint_auth_methods_supported"`
-		Grants  []string `json:"grant_types_supported"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&md); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		field     string
-		got, want []string
+	// The secret methods follow only with a static secret client (ADR-0008 §1, amended for #804);
+	// the revocation endpoint lists what the token endpoint does (ADR-0006 §7).
+	for name, c := range map[string]struct {
+		staticSecrets bool
+		methods       []string
 	}{
-		{"token_endpoint_auth_signing_alg_values_supported", md.Algs, []string{"RS256", "PS256", "ES256"}},
-		{"token_endpoint_auth_methods_supported", md.Methods, []string{"none", "private_key_jwt"}},
-		{"revocation_endpoint_auth_methods_supported", md.Revoke, []string{"none", "private_key_jwt"}},
-		{"grant_types_supported", md.Grants, []string{"authorization_code", "refresh_token"}},
+		"no static secret client": {false, []string{"none", "private_key_jwt"}},
+		"a static secret client":  {true, []string{"none", "private_key_jwt", "client_secret_basic", "client_secret_post"}},
 	} {
-		if !slices.Equal(c.got, c.want) {
-			t.Errorf("%s = %v, want %v", c.field, c.got, c.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(cfg *Config) { cfg.StaticSecrets = c.staticSecrets })
+			res := e.do(t, "GET", "/.well-known/oauth-authorization-server", nil, nil)
+			var md struct {
+				Algs    []string `json:"token_endpoint_auth_signing_alg_values_supported"`
+				Methods []string `json:"token_endpoint_auth_methods_supported"`
+				Revoke  []string `json:"revocation_endpoint_auth_methods_supported"`
+				Grants  []string `json:"grant_types_supported"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&md); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []struct {
+				field     string
+				got, want []string
+			}{
+				{"token_endpoint_auth_signing_alg_values_supported", md.Algs, []string{"RS256", "PS256", "ES256"}},
+				{"token_endpoint_auth_methods_supported", md.Methods, c.methods},
+				{"revocation_endpoint_auth_methods_supported", md.Revoke, c.methods},
+				{"grant_types_supported", md.Grants, []string{"authorization_code", "refresh_token"}},
+			} {
+				if !slices.Equal(f.got, f.want) {
+					t.Errorf("%s = %v, want %v", f.field, f.got, f.want)
+				}
+			}
+		})
 	}
 }
 
