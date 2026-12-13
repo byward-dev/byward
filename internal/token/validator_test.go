@@ -171,6 +171,10 @@ func TestAValidAccessTokenGivesTheUserAndTheSealedClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := v.Validate(context.Background(), mustSeal(t, s, Access, c))
+	if !got.ExpiresAt.Equal(c.ExpiresAt) { // the opened time is in the local zone, so not DeepEqual
+		t.Errorf("ExpiresAt %v; want the token's expiry %v", got.ExpiresAt, c.ExpiresAt)
+	}
+	got.ExpiresAt = time.Time{}
 	want := resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Validate: %+v, %v; want %+v", got, err, want)

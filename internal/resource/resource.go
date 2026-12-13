@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
 )
@@ -30,6 +31,10 @@ type Identity struct {
 	// Claims are the opted-in identity claims, as sealed at the token's issue; an app-only caller's
 	// roles.
 	Claims
+	// ExpiresAt is when the token stops being valid; a gateway list's ttlMs will be capped at it
+	// (ADR-0036 §12, #907 G8). Zero when no token stands behind the identity: a stdio upstream's
+	// peer. Never sent to the upstream.
+	ExpiresAt time.Time
 	// Audit, when set, is a record Guard writes on admitting the request: an app-only token's
 	// first use (ADR-0022 §7). It holds no credential.
 	Audit *audit.Event
