@@ -64,6 +64,11 @@ func (b *Broker) metadataHandler() http.Handler {
 		// The identity assertion's keys only: proxy tokens are opaque byw_ strings, and the assertion
 		// is typ at+jwt with the upstream as aud, so the keys verify nothing an MCP client holds.
 		md["jwks_uri"] = b.cfg.JWKSURI
+		// The algorithms of the keys there, so a verifier that reads them from discovery, as go-oidc
+		// does, accepts the assertion without being configured (#817). OpenID Connect Discovery 1.0
+		// defines the field for ID Tokens, which byward never issues, and requires RS256 in it; byward
+		// lists only what it signs with, since it has no RS256 key.
+		md["id_token_signing_alg_values_supported"] = b.cfg.JWKSAlgs
 	}
 	doc, err := json.Marshal(md)
 	if err != nil {

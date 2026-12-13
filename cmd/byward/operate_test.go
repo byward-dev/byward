@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -486,8 +487,33 @@ func TestJWKSPrintsThePublicKeysOnly(t *testing.T) {
 	}
 }
 
+// `byward jwks` prints the ES256 keys and `byward jwks --ml-dsa` the ML-DSA keys, as the proxy serves
+// them at /.well-known/jwks.json and /.well-known/jwks-ml-dsa.json (#817): never one in the other's set.
+func TestJWKSPrintsEachFamilyApart(t *testing.T) {
+	dir := assertionkey.EmptyDir(t)
+	assertionkey.Write(t, dir, "k1", false)
+	assertionkey.WriteMLDSA(t, dir, "k2", mldsa.MLDSA65())
+	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u/mcp", "BYWARD_ASSERTION_KEYS_DIR="+dir)
+	for _, tc := range []struct {
+		args          []string
+		kid, kty, alg string
+	}{
+		{[]string{"jwks"}, "k1", "EC", "ES256"},
+		{[]string{"jwks", "--ml-dsa"}, "k2", "AKP", "ML-DSA-65"},
+	} {
+		code, stdout, stderr := runWith(tc.args, env...)
+		var set struct {
+			Keys []map[string]any `json:"keys"`
+		}
+		if code != exitOK || json.Unmarshal([]byte(stdout), &set) != nil || len(set.Keys) != 1 ||
+			set.Keys[0]["kid"] != tc.kid || set.Keys[0]["kty"] != tc.kty || set.Keys[0]["alg"] != tc.alg || set.Keys[0]["priv"] != nil {
+			t.Errorf("%v: code %d stdout %q stderr %q", tc.args, code, stdout, stderr)
+		}
+	}
+}
+
 // `byward jwks` with no key, with an argument it does not take, without authentication or with a
-// stdio upstream, prints nothing and exits 2.
+// stdio upstream, prints nothing and exits 2; so does `byward jwks --ml-dsa` without an ML-DSA key.
 func TestJWKSRefusesNoKeysAnExtraArgumentNoAuthenticationOrAStdioUpstream(t *testing.T) {
 	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u/mcp")
 	// A stdio upstream with a key in its default key directory, which a jwks that read it would print
@@ -506,6 +532,8 @@ func TestJWKSRefusesNoKeysAnExtraArgumentNoAuthenticationOrAStdioUpstream(t *tes
 	}{
 		{"no keys", []string{"jwks"}, append(slices.Clone(env), "BYWARD_ASSERTION_KEYS_DIR="+assertionkey.EmptyDir(t)), []string{"BYWARD_ASSERTION_KEYS_DIR", "has no key files", "(see docs/how-to/identity-assertion.md)"}},
 		{"extra argument", []string{"jwks", "--out", "x"}, env, []string{"usage: byward jwks"}},
+		{"--ml-dsa and another argument", []string{"jwks", "--ml-dsa", "x"}, env, []string{"usage: byward jwks [--ml-dsa]"}},
+		{"--ml-dsa without an ML-DSA key", []string{"jwks", "--ml-dsa"}, env, []string{"byward: configuration error: BYWARD_ASSERTION_KEYS_DIR holds no ML-DSA key, so there is no ML-DSA JWKS to export\n"}},
 		// Without authentication no identity assertion is sent: refused as such, not as a key
 		// directory that cannot be read (L175).
 		{"without authentication", []string{"jwks"}, append(slices.Clone(noAuth), "BYWARD_UPSTREAM_URL=http://127.0.0.1:9/mcp"), []string{noAuthRefusal}},

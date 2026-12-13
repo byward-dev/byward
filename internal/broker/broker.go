@@ -104,6 +104,8 @@ type Config struct {
 	// that only uses OIDC discovery finds the keys (ADR-0016 amendment, #207); "" without assertion
 	// keys (a stdio upstream).
 	JWKSURI string
+	// JWKSAlgs are the algorithms of the keys at JWKSURI, advertised beside it (#817).
+	JWKSAlgs []string
 	// ObserveRegistration is told every /register outcome (one of the Registration*); nil ignores them.
 	ObserveRegistration func(outcome string)
 	IdP                 IdP

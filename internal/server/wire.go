@@ -111,6 +111,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		ops = append(slices.Clone(ops), opOnBehalfOf)
 	}
 	o.Metrics.SeedIdPAlerts(ip.name, ops, alertReasons())
+	jwksURI, jwksAlgs := assertionJWKSURI(cfg, parts)
 	b, err := newBroker(broker.Config{Issuer: cfg.Issuer(), Origin: cfg.Origin(), Resources: w.resources,
 		IdPName: ip.name, IdPLabel: ip.label, IdPScopes: ip.scope, IdP: ip.adapter, Clients: clients, CIMD: cfg.CIMD, StaticSecrets: parts.static.HasSecretClient(), Registrar: registrar, ObserveRegistration: o.Metrics.DCRRegistration,
 		Store: st, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, Gate: g,
@@ -119,7 +120,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		Audit: o.Audit, Limiter: rateLimiter(cfg, st, o.Metrics, o.Audit, time.Now),
 		ObserveIdP:      func(op, outcome string, d time.Duration) { o.Metrics.IdP(ip.name, op, outcome, d) },
 		ObserveIdPAlert: func(op, reason string) { o.Metrics.IdPAlert(ip.name, op, reason) },
-		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: assertionJWKSURI(cfg, parts), IDJAG: idJAGVerifier(cfg, ip)})
+		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: jwksURI, JWKSAlgs: jwksAlgs, IDJAG: idJAGVerifier(cfg, ip)})
 	if err != nil {
 		return nil, err
 	}

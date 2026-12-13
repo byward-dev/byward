@@ -392,7 +392,7 @@ func TestAVerifierUsingDiscoveryFindsTheAssertionKeys(t *testing.T) {
 	}
 }
 
-// A stdio upstream gets no assertion, so the metadata advertises no keys.
+// A stdio upstream gets no assertion, so the metadata advertises no keys and no algorithms.
 func TestAStdioUpstreamAdvertisesNoAssertionKeys(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -405,7 +405,7 @@ func TestAStdioUpstreamAdvertisesNoAssertionKeys(t *testing.T) {
 	t.Cleanup(func() { _ = s.closeStore() })
 	rec := httptest.NewRecorder()
 	s.Public.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://mcp.example.com/.well-known/openid-configuration", nil))
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "jwks_uri") {
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "jwks_uri") || strings.Contains(rec.Body.String(), "id_token_signing_alg_values_supported") {
 		t.Fatalf("discovery %d: %s", rec.Code, rec.Body)
 	}
 }

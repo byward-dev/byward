@@ -30,6 +30,8 @@ type jwksDoc struct {
 	handler http.Handler
 	// signing is set on the document holding the key that signs new assertions: jwks_uri names it.
 	signing bool
+	// algs are the algorithms of the document's keys, each once, in key order.
+	algs []string
 }
 
 // jwksDocs are the documents k's keys are served in: the ES256 one always, the ML-DSA one while an
@@ -39,11 +41,21 @@ func jwksDocs(k *assertion.Keys) []jwksDoc {
 	if k == nil {
 		return nil
 	}
-	docs := []jwksDoc{{path: jwksPath, handler: assertion.JWKSHandler(k.JWKS()), signing: !k.SignsMLDSA()}}
+	docs := []jwksDoc{newJWKSDoc(jwksPath, k.JWKS(), !k.SignsMLDSA())}
 	if k.HasMLDSA() {
-		docs = append(docs, jwksDoc{path: jwksMLDSAPath, handler: assertion.JWKSHandler(k.MLDSAJWKS()), signing: k.SignsMLDSA()})
+		docs = append(docs, newJWKSDoc(jwksMLDSAPath, k.MLDSAJWKS(), k.SignsMLDSA()))
 	}
 	return docs
+}
+
+func newJWKSDoc(path string, set jose.JSONWebKeySet, signing bool) jwksDoc {
+	var algs []string
+	for _, key := range set.Keys {
+		if !slices.Contains(algs, key.Algorithm) {
+			algs = append(algs, key.Algorithm)
+		}
+	}
+	return jwksDoc{path: path, handler: assertion.JWKSHandler(set), signing: signing, algs: algs}
 }
 
 // mountJWKS serves each document at its path.
@@ -53,15 +65,16 @@ func mountJWKS(mux *http.ServeMux, docs []jwksDoc) {
 	}
 }
 
-// assertionJWKSURI is the public JWKS the discovery documents advertise: the one holding the signing
-// key, so it flips with a rotation between ES256 and ML-DSA; "" without assertion keys.
-func assertionJWKSURI(cfg *config.Config, parts *authParts) string {
+// assertionJWKSURI is the public JWKS the discovery documents advertise, and the algorithms of its
+// keys: the document holding the signing key, so it flips with a rotation between ES256 and ML-DSA;
+// "" and nil without assertion keys.
+func assertionJWKSURI(cfg *config.Config, parts *authParts) (string, []string) {
 	for _, d := range jwksDocs(parts.assertionKeys) {
 		if d.signing {
-			return strings.TrimSuffix(cfg.Issuer(), "/") + d.path
+			return strings.TrimSuffix(cfg.Issuer(), "/") + d.path, d.algs
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // ErrNoMLDSAKey is ExportJWKS's answer for the ML-DSA set when no ML-DSA key is loaded.

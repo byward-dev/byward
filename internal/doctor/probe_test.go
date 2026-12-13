@@ -41,6 +41,8 @@ type proxy struct {
 	hugeJWKS  bool
 	// noOpenIDJWKS leaves jwks_uri out of the OpenID document only, keeping it in RFC 8414's.
 	noOpenIDJWKS bool
+	// mlKey, when set, is the key ID the ML-DSA JWKS serves, and jwks_uri names that document (#817).
+	mlKey string
 }
 
 func (p proxy) handler(origin string) http.Handler {
@@ -96,6 +98,9 @@ func (p proxy) handler(origin string) http.Handler {
 			if p.jwksMoved {
 				doc["jwks_uri"] = origin + "/jwks/keys.json?u=a@b&sig=SECRET"
 			}
+			if p.mlKey != "" {
+				doc["jwks_uri"] = origin + "/.well-known/jwks-ml-dsa.json"
+			}
 		}
 		_ = json.NewEncoder(w).Encode(doc)
 	}
@@ -124,6 +129,13 @@ func (p proxy) handler(origin string) http.Handler {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{{"kty": "EC", "kid": p.jwksKey}}})
+	})
+	mux.HandleFunc("GET /.well-known/jwks-ml-dsa.json", func(w http.ResponseWriter, r *http.Request) {
+		if p.mlKey == "" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{{"kty": "AKP", "kid": p.mlKey, "alg": "ML-DSA-65"}}})
 	})
 	mux.HandleFunc("GET /jwks/keys.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Location", "moved?state=SECRET") // as sent: http.Redirect would make the path absolute
@@ -182,6 +194,41 @@ func probeTarget(t *testing.T, origin string, client *http.Client, key string) m
 	t.Helper()
 	res, _ := url.Parse(origin + "/mcp")
 	return probeResults(t, client, Target{Resource: res, Issuer: origin, HostsSetting: "HOSTS_SETTING", AssertionKeyID: key})
+}
+
+// The probe names the signing algorithm and checks every JWKS document the proxy serves for the
+// assertion: the one discovery names must hold the signing key, and each other must answer, for
+// verifiers configured with its URL; a fix names the path that failed (#817).
+func TestSelfProbeChecksEveryAssertionJWKSAndNamesTheAlgorithm(t *testing.T) {
+	both := []string{"/.well-known/jwks.json", "/.well-known/jwks-ml-dsa.json"}
+	for name, tc := range map[string]struct {
+		p          proxy
+		key, alg   string
+		docs       []string
+		status     Status
+		inMessage  string
+		inFix      string
+		notMessage string
+	}{
+		"EC signs, one document": {proxy{jwksKey: "k1"}, "k1", "ES256", both[:1], Pass, "serves the signing key k1 (ES256)", "", "answers too"},
+		"ML-DSA signs, both answer": {proxy{jwksKey: "k1", mlKey: "k2"}, "k2", "ML-DSA-65", both, Pass,
+			"/.well-known/jwks-ml-dsa.json, which serves the signing key k2 (ML-DSA-65); ", "", ""},
+		"ML-DSA signs, its document lacks the key": {proxy{jwksKey: "k1", mlKey: "k0"}, "k2", "ML-DSA-65", both, Fail,
+			"does not serve the signing key k2", "route /.well-known/jwks-ml-dsa.json on this host to the proxy", ""},
+		"EC signs, the ML-DSA document is missing": {proxy{jwksKey: "k1"}, "k1", "ES256", both, Fail, "/.well-known/jwks-ml-dsa.json answered 404", "", ""},
+		"ML-DSA signs, the EC document is missing": {proxy{jwksKey: "k1", mlKey: "k2", jwks404: true}, "k2", "ML-DSA-65", both, Fail, "/.well-known/jwks.json answered 404", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			origin := serve(t, tc.p)
+			res, _ := url.Parse(origin + "/mcp")
+			got := probeResults(t, http.DefaultClient, Target{Resource: res, Issuer: origin, HostsSetting: "HOSTS_SETTING",
+				AssertionKeyID: tc.key, AssertionAlg: tc.alg, AssertionJWKS: tc.docs})[keysByDisco]
+			if got.Status != tc.status || !strings.Contains(got.Message, tc.inMessage) || !strings.Contains(got.Fix, tc.inFix) ||
+				(tc.notMessage != "" && strings.Contains(got.Message, tc.notMessage)) {
+				t.Fatalf("%+v\nwant %s, message with %q, fix with %q", got, tc.status, tc.inMessage, tc.inFix)
+			}
+		})
+	}
 }
 
 // probeResults are SelfProbe's results for target by name, and name/resource for a result about
