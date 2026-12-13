@@ -61,7 +61,7 @@ var allowed = map[string]bool{
 	// An MCP request Guard admitted (mcp_request_handled, #773): who sent it, the Mcp-Name header
 	// decoded (client-supplied text, so redacted and escaped as every value is), and the identity
 	// assertion's jti, an identifier, never the assertion.
-	"principal_type": true, "mcp_name": true, "assertion_id": true,
+	"principal_type": true, "mcp_name": true, "mcp_tool": true, "assertion_id": true, // mcp_tool: SPIKE (#907)
 	// IdP errors (ADR-0021 §7): the IdP's error code and its own trace and correlation IDs.
 	"idp_error_code": true, "trace_id": true, "correlation_id": true,
 	// IdP alerts (#204): the IdP call and the bounded reason it needs the operator.

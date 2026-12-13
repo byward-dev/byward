@@ -302,7 +302,8 @@ type message struct {
 //	             written as given, as its progressToken (none when params.token is absent), then the
 //	             result "ok"
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
-//	tools/call   of the tool "elicit": an elicitation/create request to the client with
+//	tools/list   the tools whoami and elicit (the gateway spike, #907)
+//	tools/call   of the tool "whoami": a text result naming the fake and the arguments; of the tool "elicit": an elicitation/create request to the client with
 //	             params.arguments as its params; the result is the client's answer. Any other tool
 //	             is held like "hold", silently
 //	hold         no answer until a later "release" request
@@ -483,6 +484,10 @@ func serveMCP() {
 				Arguments json.RawMessage `json:"arguments"`
 			}
 			_ = json.Unmarshal(m.Params, &call)
+			if call.Name == "whoami" { // answers at once: the gateway spike's routed call (#907)
+				result(m.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": "fakestdio " + string(call.Arguments)}}})
+				break
+			}
 			if call.Name != "elicit" {
 				held = append(held, m.ID)
 				break
@@ -491,6 +496,11 @@ func serveMCP() {
 			id := json.RawMessage(fmt.Sprintf(`"srv-%d"`, n))
 			asks[string(id)] = m.ID
 			write(message{ID: id, Method: "elicitation/create", Params: call.Arguments})
+		case "tools/list": // the gateway spike's list (#907)
+			result(m.ID, map[string]any{"tools": []map[string]any{
+				{"name": "whoami", "description": "Says who answered.", "inputSchema": map[string]any{"type": "object"}},
+				{"name": "elicit", "description": "Asks the user.", "inputSchema": map[string]any{"type": "object"}},
+			}})
 		case "release":
 			for _, id := range held {
 				result(id, "released")

@@ -443,7 +443,8 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	exchange := append(slices.Clone(oidcBase), append(slices.Clone(oidcExchange), "BYWARD_GATE_ROLES=r", "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope")...)
 	// Gate is a resources file's only: the flat settings' gate is the proxy's (Config.Gate*), which
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true}
+	// Gateway too: gateway mode is the resources file's only (ADR-0036 §1). SPIKE (#907).
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Gateway": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {

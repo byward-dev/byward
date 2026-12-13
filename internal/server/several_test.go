@@ -71,6 +71,10 @@ type severalOptions struct {
 	stdio bool
 	// env are more of the proxy's own settings.
 	env []string
+	// gateway makes a a gateway resource (ADR-0036) over two upstreams: weather, an HTTP upstream
+	// answered by gateway (ups[resourceA] records it), and files, the fake stdio upstream (legacy
+	// MCP). SPIKE (#907).
+	gateway http.HandlerFunc
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
@@ -107,7 +111,7 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	ups := map[string]*fakeupstream.Server{}
 	dir := t.TempDir()
 	var bin string
-	if o.stdio {
+	if o.stdio || o.gateway != nil {
 		var err error
 		if bin, err = fakeStdio(); err != nil {
 			t.Fatal(err)
@@ -130,6 +134,24 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 				t.Fatal(err)
 			}
 			e := map[string]any{"name": r.name, "path": r.path, "scope": r.scope, "upstream-command": []string{bin, "-mcp"}, "upstream-env-file": envFile}
+			maps.Copy(e, o.keys[r.name])
+			entries = append(entries, e)
+			continue
+		}
+		if o.gateway != nil && r.name == "a" {
+			up := fakeupstream.New()
+			up.Handler = o.gateway
+			t.Cleanup(up.Close)
+			ups[r.url] = up
+			cred := filepath.Join(dir, "weather-credential")
+			if err := os.WriteFile(cred, []byte("key-for-weather"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e := map[string]any{"name": r.name, "path": r.path, "scope": r.scope, "upstreams": []map[string]any{
+				{"name": "weather", "upstream-url": up.URL + "/mcp", "assertion-header": "X-Byward-Identity",
+					"upstream-credential-file": cred, "upstream-credential-header": "X-Api-Key"},
+				{"name": "files", "upstream-command": []string{bin, "-mcp"}},
+			}}
 			maps.Copy(e, o.keys[r.name])
 			entries = append(entries, e)
 			continue

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,12 @@ type Resource struct {
 
 	// Upstream is the MCP server the resource fronts, and what each request to it carries.
 	Upstream Upstream
+
+	// Gateway are the upstreams of a resource in gateway mode (ADR-0036 §1), in the file's order;
+	// empty in direct mode. SPIKE (#907): each is parsed as a resource of its own, named after the
+	// upstream, and Upstream above is a copy of the first one's, so the code that reads one upstream
+	// per resource keeps working.
+	Gateway []Resource
 
 	// Gate is the resource's own gate rule lists (ADR-0035 §6), which a user must pass as well as the
 	// proxy's gate; empty for the flat settings' resource, and for one that adds no rules.
@@ -221,11 +228,13 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		if len(rErrs) > 0 {
 			continue
 		}
-		anyHTTP = anyHTTP || r.Upstream.URL != nil
-		if stdioName == "" && r.Upstream.Command != nil {
-			stdioName = r.Name
+		for _, u := range append([]Resource{*r}, r.Gateway...) { // SPIKE (#907): a gateway's upstreams too
+			anyHTTP = anyHTTP || u.Upstream.URL != nil
+			if stdioName == "" && u.Upstream.Command != nil {
+				stdioName = r.Name
+			}
+			anyAudience = anyAudience || u.Upstream.OBOAudience != ""
 		}
-		anyAudience = anyAudience || r.Upstream.OBOAudience != ""
 		c.Resources = append(c.Resources, *r)
 	}
 	if len(errs) > 0 {
@@ -327,6 +336,9 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	order, entry, reason := jsonObject(raw)
 	if reason != "" {
 		return nil, []error{errorf("%s: want a JSON object; got %s", label, reason)}
+	}
+	if ups, ok := entry["upstreams"]; ok {
+		return c.gatewayResource(v, fileName, path, label, entry, ups, readFile)
 	}
 	var errs []error
 	name, err := resourceName(label, entry)
@@ -767,4 +779,74 @@ func resourceLabel(file, name string) string { return file + ": resource " + nam
 // ResourceLabel names r as the resources file's refusals do, for the server's own.
 func (c *Config) ResourceLabel(r *Resource) string {
 	return resourceLabel(c.Values.NameAsGiven("resources-file"), r.Name)
+}
+
+// maxGatewayUpstreams bounds a gateway resource's upstreams (invariant 14). SPIKE (#907): the value
+// is a guess.
+const maxGatewayUpstreams = 32
+
+// gatewayResource reads a resource in gateway mode (ADR-0036 §1): entry without its upstreams, and
+// each element of ups, an object with a name and the per-resource upstream keys, as a resource of its
+// own. SPIKE (#907): the resource itself is read with the first upstream's keys, so the checks that
+// want one upstream per resource pass; the upstreams' own resources are never mounted.
+func (c *Config) gatewayResource(v *Values, fileName, path, label string, entry map[string]json.RawMessage, ups json.RawMessage, readFile readFileFunc) (*Resource, []error) {
+	var list []map[string]json.RawMessage
+	switch {
+	case json.Unmarshal(ups, &list) != nil:
+		return nil, []error{errorf("%s: upstreams: want an array of upstreams; got %s", label, jsonKind(ups))}
+	case len(list) == 0 || len(list) > maxGatewayUpstreams:
+		return nil, []error{errorf("%s: upstreams: want 1 to %d upstreams; got %d", label, maxGatewayUpstreams, len(list))}
+	}
+	var mount string
+	if json.Unmarshal(entry["path"], &mount) != nil {
+		mount = "/"
+	}
+	var subs []Resource
+	var errs []error
+	seen := map[string]bool{}
+	for j, up := range list {
+		if up == nil {
+			errs = append(errs, errorf("%s: upstreams: upstream %d: want a JSON object", label, j+1))
+			continue
+		}
+		for _, own := range []string{"path", "upstreams"} {
+			if _, ok := up[own]; ok {
+				errs = append(errs, errorf("%s: upstreams: upstream %d: %s is the resource's key, not an upstream's", label, j+1, own))
+			}
+		}
+		sub := maps.Clone(up)
+		var name string
+		_ = json.Unmarshal(up["name"], &name)
+		if seen[name] {
+			errs = append(errs, errorf("%s: upstreams: want a name no other upstream has; got %s again", label, name))
+		}
+		seen[name] = true
+		sub["path"], _ = json.Marshal(strings.TrimSuffix(mount, "/") + "/" + name)
+		raw, _ := json.Marshal(sub)
+		r, rErrs := c.resource(v, fileName, path, j, len(list), raw, readFile)
+		errs = append(errs, rErrs...)
+		if r != nil {
+			subs = append(subs, *r)
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	own := maps.Clone(entry)
+	delete(own, "upstreams")
+	for k, val := range list[0] {
+		if k != "name" {
+			own[k] = val
+		}
+	}
+	raw, _ := json.Marshal(own)
+	r, rErrs := c.resource(v, fileName, path, 0, 1, raw, readFile)
+	if r == nil {
+		return nil, rErrs
+	}
+	r.Gateway = subs
+	for _, sub := range subs[1:] {
+		r.secretFiles = append(r.secretFiles, sub.secretFiles...)
+	}
+	return r, rErrs
 }

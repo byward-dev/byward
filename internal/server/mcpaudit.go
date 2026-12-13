@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
@@ -16,14 +17,30 @@ import (
 // mintedAssertion holds the jti of the identity assertion withAssertion minted for a request, for
 // the request's mcp_request_handled record; empty when none was (a stdio upstream, or no
 // authentication).
-type mintedAssertion struct{ jti string }
+type mintedAssertion struct {
+	mu       sync.Mutex
+	jti      string
+	upstream string // SPIKE (#907): a gateway resource's routed upstream and tool (ADR-0036 §15)
+	tool     string
+}
 
 type mintedAssertionKey struct{}
 
 // recordMinted stores jti in the request's mintedAssertion, when auditRequests gave it one.
 func recordMinted(ctx context.Context, jti string) {
-	if m, ok := ctx.Value(mintedAssertionKey{}).(*mintedAssertion); ok {
+	if m, ok := ctx.Value(mintedAssertionKey{}).(*mintedAssertion); ok && m != nil {
+		m.mu.Lock()
 		m.jti = jti
+		m.mu.Unlock()
+	}
+}
+
+// recordRouted stores a gateway call's upstream and tool in the request's mintedAssertion. SPIKE (#907).
+func recordRouted(ctx context.Context, upstream, tool string) {
+	if m, ok := ctx.Value(mintedAssertionKey{}).(*mintedAssertion); ok && m != nil {
+		m.mu.Lock()
+		m.upstream, m.tool = upstream, tool
+		m.mu.Unlock()
 	}
 }
 
@@ -61,8 +78,11 @@ func auditRequests(rec *audit.Log, idp string, audited func(method string) bool,
 		minted := &mintedAssertion{}
 		r = r.WithContext(context.WithValue(r.Context(), mintedAssertionKey{}, minted))
 		logging.Observe(w, r, next, func(status int, cut logging.CutOff) {
+			minted.mu.Lock()
+			jti, upstream, tool := minted.jti, minted.upstream, minted.tool
+			minted.mu.Unlock()
 			e := audit.Event{Name: audit.MCPRequestHandled, Outcome: audit.Success, MCPMethod: method,
-				MCPName: audit.MCPName(method, r.Header.Get("Mcp-Name")), AssertionID: minted.jti, Status: status,
+				MCPName: audit.MCPName(method, r.Header.Get("Mcp-Name")), AssertionID: jti, Upstream: upstream, MCPTool: tool, Status: status,
 				DurationMS: time.Since(start).Milliseconds(), ErrorType: string(cut)}
 			if status >= http.StatusBadRequest && !shutdown.Ended(r.Context()) { // its 503 or 499 is no failure
 				e.Outcome = audit.Failure

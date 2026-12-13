@@ -95,9 +95,12 @@ type Event struct {
 	// of the identity assertion sent with it, the status sent, how long it took in milliseconds,
 	// and why a response was cut off after its headers (logging.CutOff).
 	MCPMethod, MCPName, AssertionID string
-	Status                          int
-	DurationMS                      int64
-	ErrorType                       string
+	// Upstream is the upstream a gateway resource routed the request to, and MCPTool the tool's own
+	// name there (ADR-0036 §15). SPIKE (#907).
+	Upstream, MCPTool string
+	Status            int
+	DurationMS        int64
+	ErrorType         string
 }
 
 // Observer is told about every event, including suppressed ones (metrics count them all).
@@ -165,7 +168,7 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
 	for _, f := range []struct{ k, v string }{{"resource", cmp.Or(e.Resource, logging.Resource(ctx))}, {"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
 		{"grant_id", e.GrantID}, {"grant_origin", e.GrantOrigin}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
-		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
+		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"assertion_id", e.AssertionID}, {"upstream", e.Upstream}, {"mcp_tool", e.MCPTool}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {
 			attrs = append(attrs, slog.String(f.k, f.v))
 		}

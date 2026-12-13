@@ -52,6 +52,9 @@ type unit struct {
 	minter *assertion.Minter
 	// downstream is On-Behalf-Of (ADR-0017); nil when it is off.
 	downstream *downstreamTokens
+	// gateway are what each upstream of a gateway resource presents, in its order (ADR-0036 §15):
+	// its own minter and On-Behalf-Of. SPIKE (#907).
+	gateway []*unit
 }
 
 // buildAuth wires the authorization server: sealing keys, the IdP, client registration, the access
@@ -185,6 +188,15 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 		if err := feature(w, r, u); err != nil {
 			return nil, err
 		}
+	}
+	for i := range r.Gateway { // SPIKE (#907): each upstream's own assertion audience and downstream token
+		sub := &unit{}
+		for _, feature := range resourceFeatures {
+			if err := feature(w, &r.Gateway[i], sub); err != nil {
+				return nil, err
+			}
+		}
+		u.gateway = append(u.gateway, sub)
 	}
 	return u, nil
 }
