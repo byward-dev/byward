@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"errors"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -192,41 +191,23 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 	// signInPair starts two replicas, as pair does, that sign users in at a fake Entra, each with a
 	// browser at it under the one public URL. Their broker clock runs ahead of the wall clock by what
 	// ahead adds, so a consent page's delay passes without a sleep.
-	signInPair := func(t *testing.T) (fake *fakeidp.IdP, atA, atB *testBrowser, a, b *replica, ahead func(time.Duration)) {
+	signInPair := func(t *testing.T) (fake *fakeidp.IdP, atA, atB *testBrowser, logs func() string, ahead func(time.Duration)) {
 		t.Helper()
 		app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{replicaPublic + "/callback/entra"}}
 		fake = fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app))
 		useFakeEntra(t, fake, app)
 		var skew atomic.Int64
-		orig := newBroker // startReplica wraps this one in turn
-		newBroker = func(c broker.Config) (*broker.Broker, error) {
+		captureBroker(t, func(c broker.Config) broker.Config { // each replica's startReplica wraps it in turn
 			c.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
-			return orig(c)
-		}
-		_, _, a, b = pair(t)
-		newBroker = orig
+			return c
+		})
+		_, _, a, b := pair(t)
 		at := func(r *replica) *testBrowser {
 			h := httptest.NewServer(r.s.Public.Handler)
 			t.Cleanup(h.Close)
 			return newTestBrowser(t, h.URL, replicaPublic)
 		}
-		return fake, at(a), at(b), a, b, func(d time.Duration) { skew.Add(int64(d)) }
-	}
-	// consentPage opens a consent page at the browser and returns how to answer it, at either replica.
-	consentPage := func(t *testing.T, at *testBrowser) (answer func(on *testBrowser, action string) *http.Response) {
-		t.Helper()
-		page := at.send(http.MethodGet, "/authorize?"+authorizeQuery(nil).Encode(), nil, nil)
-		body := readAll(t, page)
-		flow := consentFlow.FindStringSubmatch(body)
-		if page.StatusCode != http.StatusOK || flow == nil {
-			t.Fatalf("authorize: %d, want the consent page: %.300s", page.StatusCode, body)
-		}
-		return func(on *testBrowser, action string) *http.Response {
-			t.Helper()
-			res := on.send(http.MethodPost, "/consent", url.Values{"flow": {html.UnescapeString(flow[1])}, "action": {action}}, page.Cookies())
-			_ = res.Body.Close()
-			return res
-		}
+		return fake, at(a), at(b), func() string { return a.logs.String() + b.logs.String() }, func(d time.Duration) { skew.Add(int64(d)) }
 	}
 
 	t.Run("a consent answer at one replica is the answer at the other", func(t *testing.T) {
@@ -234,27 +215,32 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		// is refused (409), and the first answer sent again at B gets the first answer's response (#903).
 		for _, tc := range []struct {
 			first, then string
-			proceeds    int
+			firstStatus int
 		}{
 			{"allow", "deny", http.StatusSeeOther},
 			{"deny", "allow", http.StatusFound},
 		} {
 			t.Run(tc.first+" at A, then "+tc.then+" at B", func(t *testing.T) {
-				_, atA, atB, a, b, ahead := signInPair(t)
-				answer := consentPage(t, atA)
+				_, atA, atB, logs, ahead := signInPair(t)
+				page, _, flow := atA.consent(nil)
 				ahead(broker.ConsentDelay)
-				if res := answer(atA, tc.first); res.StatusCode != tc.proceeds {
-					t.Fatalf("%s at A: %d, want %d", tc.first, res.StatusCode, tc.proceeds)
-				}
-				if res := answer(atB, tc.then); res.StatusCode != http.StatusConflict {
-					t.Fatalf("%s at B after %s at A: %d, want 409", tc.then, tc.first, res.StatusCode)
-				}
-				if res := answer(atB, tc.first); res.StatusCode != tc.proceeds {
-					t.Fatalf("%s again at B: %d, want %d as at A", tc.first, res.StatusCode, tc.proceeds)
+				for _, step := range []struct {
+					on            *testBrowser
+					where, action string
+					want          int
+				}{
+					{atA, "A", tc.first, tc.firstStatus},
+					{atB, "B", tc.then, http.StatusConflict},
+					{atB, "B", tc.first, tc.firstStatus},
+				} {
+					res := step.on.answer(flow, step.action, page.Cookies())
+					if body := readAll(t, res); res.StatusCode != step.want {
+						t.Fatalf("%s at %s: %d, want %d: %.300s", step.action, step.where, res.StatusCode, step.want, body)
+					}
 				}
 				// One answer, so one record of it between the replicas.
 				event := map[string]string{"allow": `"event":"consent_granted"`, "deny": `"event":"consent_denied"`}[tc.first]
-				if n := strings.Count(a.logs.String()+b.logs.String(), event); n != 1 {
+				if n := strings.Count(logs(), event); n != 1 {
 					t.Fatalf("%s records: %d, want 1 between the replicas", event, n)
 				}
 			})
@@ -262,31 +248,25 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 	})
 
 	t.Run("a sign-in finished at one replica is refused at the other", func(t *testing.T) {
-		// The IdP's redirect back is replayed at B with the same login cookie: the login is spent in the
-		// store, so B refuses it before it reaches the IdP (#150, #905).
-		fake, atA, atB, _, b, ahead := signInPair(t)
-		answer := consentPage(t, atA)
+		// A sign-in started at A finishes at B, so B opens A's login; the IdP's redirect back replayed at
+		// A with the same login cookie is then refused, as the login is spent in the store (#150, #905).
+		fake, atA, atB, logs, ahead := signInPair(t)
+		page, _, flow := atA.consent(nil)
 		ahead(broker.ConsentDelay)
-		toIdP := answer(atA, "allow")
+		toIdP := atA.answer(flow, "allow", page.Cookies())
+		_ = toIdP.Body.Close()
 		if toIdP.StatusCode != http.StatusSeeOther {
 			t.Fatalf("allow at A: %d, want 303 to the IdP", toIdP.StatusCode)
 		}
-		idpRes, err := fake.HTTPClient().Get(toIdP.Header.Get("Location"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = idpRes.Body.Close()
-		back, _ := url.Parse(idpRes.Header.Get("Location"))
-		callback := back.Path + "?" + back.RawQuery
-		res := atA.send(http.MethodGet, callback, nil, toIdP.Cookies())
+		res := atB.viaIdP(fake, toIdP)
 		_ = res.Body.Close()
 		if loc, err := url.Parse(res.Header.Get("Location")); res.StatusCode != http.StatusFound || err != nil || loc.Query().Get("code") == "" {
-			t.Fatalf("callback at A: %d to %q, want the client's code", res.StatusCode, res.Header.Get("Location"))
+			t.Fatalf("callback at B: %d to %q, want the client's code", res.StatusCode, res.Header.Get("Location"))
 		}
-		res = atB.send(http.MethodGet, callback, nil, toIdP.Cookies())
+		res = atA.send(http.MethodGet, res.Request.URL.RequestURI(), nil, toIdP.Cookies())
 		if body := readAll(t, res); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "This sign-in has expired.") ||
-			!strings.Contains(b.logs.String(), `"reason":"sign-in state missing, invalid or expired"`) {
-			t.Fatalf("the same callback at B: %d, want 400 \"This sign-in has expired.\" and a refused login recorded: %.300s", res.StatusCode, body)
+			!strings.Contains(logs(), `"reason":"sign-in state missing, invalid or expired"`) {
+			t.Fatalf("the same callback at A: %d, want 400 \"This sign-in has expired.\" and a refused login recorded: %.300s", res.StatusCode, body)
 		}
 	})
 
