@@ -74,7 +74,7 @@ What changed in each byward release, for the operators who run it. The format fo
   replica of the previous release, or a rollback, opens everything it seals. The next minor release
   seals with the derived keys; the one after stops opening with the key itself. Nothing to set, no new
   keys, and nobody is signed out ([upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-three-releases-in-turn),
-  PRNUM, [#938](https://github.com/byward-dev/byward/issues/938)).
+  [#987](https://github.com/byward-dev/byward/pull/987), [#938](https://github.com/byward-dev/byward/issues/938)).
 - **The metadata lists the secret methods when a static client uses one:** when the static clients
   file has a client with `client_secret_basic` or `client_secret_post`, the token and revocation
   endpoints' `*_auth_methods_supported` add both after `none` and `private_key_jwt`. The MCP
