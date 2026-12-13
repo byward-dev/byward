@@ -177,10 +177,14 @@ type settings struct {
 	silentFail    *Failure
 	jwksDown      bool
 	jwksEmpty     bool
-	jwksUnusable  bool
-	jwksNotASet   bool
-	badSignature  bool
-	tokenFail     map[string]Failure
+	// authMethods replaces the generic discovery's token_endpoint_auth_methods_supported when
+	// authMethodsSet; nil then leaves the field out.
+	authMethods    []string
+	authMethodsSet bool
+	jwksUnusable   bool
+	jwksNotASet    bool
+	badSignature   bool
+	tokenFail      map[string]Failure
 	// exchangeUnadvertised leaves the token-exchange grant out of the generic discovery document.
 	exchangeUnadvertised bool
 	tls                  bool // read at New only
@@ -376,6 +380,13 @@ func WithJWKSUnavailable(on bool) Option { return func(s *settings) { s.jwksDown
 // endpoint accepts RS256 and PS256.
 func WithClientAssertionAlgs(algs ...string) Option {
 	return func(s *settings) { s.assertionAlgs = append([]string{}, algs...) }
+}
+
+// WithTokenEndpointAuthMethods makes the generic discovery document list methods as its
+// token_endpoint_auth_methods_supported, or leave the field out with nil. The token endpoint still
+// accepts every method.
+func WithTokenEndpointAuthMethods(methods []string) Option {
+	return func(s *settings) { s.authMethods, s.authMethodsSet = methods, true }
 }
 
 // WithEmptyJWKS makes the JWKS endpoint answer 200 with no keys, as a proxy that rewrites

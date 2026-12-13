@@ -17,7 +17,8 @@ import (
 
 var secretDiagnosis = Diagnosis{ClientIDSetting: "BYWARD_OIDC_CLIENT_ID", CredentialSetting: "BYWARD_OIDC_CLIENT_SECRET_FILE"}
 
-const secretFix = "set BYWARD_OIDC_CLIENT_SECRET_FILE to the IdP app's current secret, and BYWARD_OIDC_CLIENT_ID to its client ID"
+const secretFix = "set BYWARD_OIDC_CLIENT_SECRET_FILE to the IdP app's current secret, and BYWARD_OIDC_CLIENT_ID to its client ID, " +
+	"and check that the IdP app allows client_secret_post: byward sends the secret in the request body"
 
 // Doctor tells a refused client credential from an accepted one by redeeming a made-up code: each
 // answer the presets were measured to give (#288), and what the IdP answers otherwise.
@@ -54,6 +55,52 @@ func TestDoctorTellsARefusedClientCredentialFromAnAcceptedOne(t *testing.T) {
 				e.p.cfg.ClientID = tc.clientID
 			}
 			wantResult(t, e.p.DiagnoseClient(context.Background(), secretDiagnosis), tc.status, tc.message, tc.fix)
+		})
+	}
+}
+
+// byward sends a secret only in the request body, so a refused secret's fix says the IdP app must
+// allow client_secret_post, and its message notes a discovery document that lists methods without
+// it. A passing probe says nothing of it: the IdP took the secret. A key credential is unchanged
+// (#929).
+func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) {
+	const notListed = "the IdP's discovery does not list client_secret_post"
+	withoutPost, withPost := []string{"client_secret_basic", "private_key_jwt"}, []string{"client_secret_basic", "client_secret_post"}
+	registered, other := fakeidp.NewCertificate(t), fakeidp.NewCertificate(t)
+	for _, tc := range []struct {
+		name      string
+		methods   []string // discovery's token_endpoint_auth_methods_supported; nil leaves it out
+		auth      idp.ClientAuth
+		key       *fakeidp.Certificate // with auth nil: private_key_jwt with this key
+		status    doctor.Status
+		notListed bool
+		hint      bool
+	}{
+		{name: "refused secret, post not listed", methods: withoutPost, auth: idp.ClientSecret("wrong-secret"), status: doctor.Fail, notListed: true, hint: true},
+		{name: "refused secret, post listed", methods: withPost, auth: idp.ClientSecret("wrong-secret"), status: doctor.Fail, hint: true},
+		{name: "refused secret, no list", auth: idp.ClientSecret("wrong-secret"), status: doctor.Fail, hint: true},
+		{name: "accepted secret, post not listed", methods: withoutPost, auth: idp.ClientSecret(secret), status: doctor.Pass},
+		{name: "refused key, post not listed", methods: withoutPost, key: other, status: doctor.Fail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opt := fakeidp.WithTokenEndpointAuthMethods(tc.methods)
+			d := secretDiagnosis
+			var e *env
+			if tc.key != nil {
+				auth, err := idp.PrivateKeyJWT(tc.key.Key, nil, tc.key.ThumbprintSHA256())
+				if err != nil {
+					t.Fatal(err)
+				}
+				e = newKeyEnv(t, auth, registered, opt)
+				d = Diagnosis{ClientIDSetting: "BYWARD_OIDC_CLIENT_ID", CredentialSetting: "BYWARD_OIDC_CLIENT_KEY_FILE", KeyCredential: true}
+			} else {
+				e = newEnv(t, Config{ClientAuth: tc.auth}, opt)
+			}
+			r := e.p.DiagnoseClient(context.Background(), d)
+			if r.Status != tc.status || strings.Contains(r.Message, notListed) != tc.notListed || strings.Contains(r.Fix, "client_secret_post") != tc.hint ||
+				(tc.hint && r.Fix != secretFix) {
+				t.Fatalf("result %+v; want %v, the discovery note %v, the client_secret_post fix %v", r, tc.status, tc.notListed, tc.hint)
+			}
 		})
 	}
 }

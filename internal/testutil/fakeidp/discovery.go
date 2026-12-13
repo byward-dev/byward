@@ -9,7 +9,7 @@ func (p *IdP) discovery(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.profile == Generic {
-		writeJSON(w, http.StatusOK, map[string]any{
+		doc := map[string]any{
 			"issuer":                                         p.issuerFor(""),
 			"authorization_endpoint":                         p.AuthorizeURL(""),
 			"token_endpoint":                                 p.TokenURL(""),
@@ -23,7 +23,14 @@ func (p *IdP) discovery(w http.ResponseWriter, r *http.Request) {
 			"code_challenge_methods_supported":               []string{"S256"},
 			"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "nonce", "name", "email", "email_verified", "groups", "hd"},
 			"authorization_response_iss_parameter_supported": p.cfg.issParam,
-		})
+		}
+		if p.cfg.authMethodsSet {
+			delete(doc, "token_endpoint_auth_methods_supported")
+			if p.cfg.authMethods != nil {
+				doc["token_endpoint_auth_methods_supported"] = p.cfg.authMethods
+			}
+		}
+		writeJSON(w, http.StatusOK, doc)
 		return
 	}
 	tenant, ok := p.tenantSegment(w, r)

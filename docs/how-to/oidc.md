@@ -25,7 +25,8 @@ refused) with:
   Auth0 in a live run on 2026-11-14; for other IdPs check that the refresh response carries `id_token`.
 - **Scopes:** `openid`, plus what the preset asks for (below).
 - **Client authentication:** with a secret, `client_secret_post`: the proxy sends the secret in the
-  request body. An IdP that holds an app to one method, such as Janssen, refuses it otherwise.
+  request body. An IdP that holds an app to one method, such as Janssen, refuses it otherwise, as
+  if the secret were wrong; `byward doctor`'s client credential fix then names the method.
 
 ## 2. Configure the proxy
 

@@ -90,6 +90,8 @@ type metadata struct {
 	JWKSURI               string   `json:"jwks_uri"`
 	IssParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
 	GrantTypesSupported   []string `json:"grant_types_supported"`
+	// TokenEndpointAuthMethods is nil when discovery leaves it out; only doctor reads it (#929).
+	TokenEndpointAuthMethods []string `json:"token_endpoint_auth_methods_supported"`
 }
 
 var _ interface {

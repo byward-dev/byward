@@ -57,7 +57,11 @@ func (p *Provider) DiagnoseClient(ctx context.Context, d Diagnosis) doctor.Resul
 	case ie.OAuth == "":
 		return check.Result(doctor.Fail, "the IdP's token endpoint gave no OAuth answer: "+err.Error(), "check "+logging.URL(m.TokenEndpoint)+": it must be the IdP's token endpoint")
 	case refusesClient(ie):
-		return check.Result(doctor.Fail, fmt.Sprintf("the IdP refused the client ID or its credential (%s)", answer(ie)), p.credentialFix(d, ie.OAuth == "invalid_client"))
+		msg := fmt.Sprintf("the IdP refused the client ID or its credential (%s)", answer(ie))
+		if !d.KeyCredential && m.TokenEndpointAuthMethods != nil && !slices.Contains(m.TokenEndpointAuthMethods, "client_secret_post") {
+			msg += "; the IdP's discovery does not list client_secret_post"
+		}
+		return check.Result(doctor.Fail, msg, p.credentialFix(d, ie.OAuth == "invalid_client"))
 	case ie.OAuth == "invalid_grant" && ie.Status/100 == 4:
 		msg := "the IdP accepted the client ID and credential (it refused the made-up code, as it should)"
 		if !p.preset.ClientCheckedFirst {
@@ -84,7 +88,10 @@ func (p *Provider) credentialFix(d Diagnosis, badClient bool) string {
 		}
 		return fix
 	}
-	return fmt.Sprintf("set %s to the IdP app's current secret, and %s to its client ID", d.CredentialSetting, d.ClientIDSetting)
+	// byward sends a secret only in the body (idp.ClientSecret); an IdP that holds the app to
+	// client_secret_basic refuses it like a wrong secret (#929).
+	return fmt.Sprintf("set %s to the IdP app's current secret, and %s to its client ID, and check that the IdP app allows client_secret_post: byward sends the secret in the request body",
+		d.CredentialSetting, d.ClientIDSetting)
 }
 
 // answer is the IdP's error code, kept to the characters OAuth error codes use and at most 64 of

@@ -42,6 +42,11 @@ What changed in each byward release, for the operators who run it. The format fo
 - **A static client's secret works either way:** a client registered with `client_secret_basic` or
   `client_secret_post` may send its secret by HTTP Basic or in the form body, one per request, as
   RFC 6749 §2.3.1 requires of Basic. A request that sends both is still refused ([#804](https://github.com/byward-dev/byward/issues/804)).
+- **Doctor names the secret method when the IdP refuses byward's secret:** byward sends its own IdP
+  client secret in the request body (`client_secret_post`), and an IdP app held to
+  `client_secret_basic` refuses it as if it were wrong. A refused secret's fix now says the IdP app
+  must allow `client_secret_post`, and the message notes a discovery document that lists methods
+  without it. What byward sends is unchanged ([#929](https://github.com/byward-dev/byward/issues/929)).
 
 ## [0.7.0] - 2026-12-12
 
