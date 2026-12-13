@@ -110,8 +110,8 @@ func configWarnings(cfg *config.Config, parts *authParts) ([]Warning, error) {
 // viewsRedundantStrips are redundantStrips for each resource.
 func viewsRedundantStrips(cfg *config.Config) []Warning {
 	var w []Warning
-	for i := range cfg.Resources {
-		w = append(w, redundantStrips(cfg, &cfg.Resources[i])...)
+	for r := range cfg.Upstreams() {
+		w = append(w, redundantStrips(cfg, r)...)
 	}
 	return w
 }

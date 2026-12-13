@@ -229,6 +229,16 @@ func downstreamTokenFix(r *config.Resource) string {
 	return "set up the IdP for the token exchange; docs/how-to/downstream-apis.md"
 }
 
+// anyUpstream reports whether any upstream of cfg is one that is.
+func anyUpstream(cfg *config.Config, is func(*config.Upstream) bool) bool {
+	for _, u := range cfg.Upstreams() {
+		if is(u) {
+			return true
+		}
+	}
+	return false
+}
+
 // upstreamID names the upstream in sealed session IDs, so one cannot be replayed against another;
 // a named resource's names the resource too, so a session is never accepted at another resource
 // that fronts the same upstream (ADR-0035 §4). The flat settings' unnamed resource keeps the ID it

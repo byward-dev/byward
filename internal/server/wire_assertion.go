@@ -121,7 +121,7 @@ func ExportJWKS(cfg *config.Config, mldsa bool) ([]byte, error) {
 // nothing and returns nil keys and no error. loadAuthParts (the proxy, check and doctor) and `byward jwks` both decide here
 // (#429).
 func assertionKeys(cfg *config.Config) (*assertion.Keys, error) {
-	if !slices.ContainsFunc(cfg.Resources, func(r config.Resource) bool { return r.Upstream.Command == nil }) {
+	if !anyUpstream(cfg, func(u *config.Upstream) bool { return u.Command == nil }) {
 		return nil, nil
 	}
 	keys, err := assertion.LoadKeys(cfg.AssertionKeysDir, secretCheck(cfg))

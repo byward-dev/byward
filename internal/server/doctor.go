@@ -45,8 +45,8 @@ type OfflineReport struct {
 // what the proxy would log at startup, and the report also describes the client credential the
 // proxy would use (#306), naming no secret.
 func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
-	for i := range cfg.Resources {
-		if err := checkUpstream(cfg, &cfg.Resources[i]); err != nil {
+	for r := range cfg.Upstreams() {
+		if err := checkUpstream(cfg, r); err != nil {
 			return OfflineReport{}, err
 		}
 	}
@@ -85,8 +85,7 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 // the stdio isolation's.
 func upstreamWarnings(cfg *config.Config) []Warning {
 	var w []Warning
-	for i := range cfg.Resources {
-		r := &cfg.Resources[i]
+	for r := range cfg.Upstreams() {
 		w = append(append(w, offlineHop(cfg, r)...), isolationWarnings(cfg, r)...)
 	}
 	return w
@@ -186,8 +185,8 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	}
 	// Configuration errors first: they stop doctor before any check (exit code 2).
 	var r doctor.Report
-	for i := range cfg.Resources { // as CheckOfflineReport checks each resource's upstream
-		if err := checkUpstream(cfg, &cfg.Resources[i]); err != nil {
+	for res := range cfg.Upstreams() { // as CheckOfflineReport checks each upstream
+		if err := checkUpstream(cfg, res); err != nil {
 			return r, err
 		}
 	}
@@ -222,22 +221,21 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	for _, w := range cfgWarnings {
 		configuration = append(configuration, w.result(doctor.CheckConfiguration))
 	}
-	// eachResource is check's results for every resource, each named by its resource (ADR-0035 §9).
-	eachResource := func(check func(res *config.Resource) []doctor.Result) []doctor.Result {
+	// eachUpstream is check's results for every upstream, each named by its resource (ADR-0035 §9).
+	eachUpstream := func(check func(res *config.Resource) []doctor.Result) []doctor.Result {
 		var out []doctor.Result
-		for i := range cfg.Resources {
-			res := &cfg.Resources[i]
+		for res := range cfg.Upstreams() {
 			for _, c := range check(res) {
 				out = append(out, c.For(res.Name))
 			}
 		}
 		return out
 	}
-	environment := eachResource(func(res *config.Resource) []doctor.Result {
+	environment := eachUpstream(func(res *config.Resource) []doctor.Result {
 		return append([]doctor.Result{upstreamResult(cfg, res, o.UpstreamProxy)}, stdioIsolationResults(cfg, res)...)
 	})
 	environment = append(environment, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")))
-	environment = append(environment, eachResource(func(res *config.Resource) []doctor.Result {
+	environment = append(environment, eachUpstream(func(res *config.Resource) []doctor.Result {
 		hop := upstreamHopResult(ctx, cfg, res, o.Resolve)
 		if res.Upstream.IdentityHeaders && res.Upstream.Command == nil {
 			hop = append(hop, identityHeadersResult(ctx, res.Upstream.URL.Hostname(), o.Resolve))

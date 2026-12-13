@@ -576,8 +576,8 @@ func TestLoadedSettingsKeepTheUpstreamIDsSealedInSessionIDs(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		var got []string
-		for i := range cfg.Resources {
-			got = append(got, upstreamID(&cfg.Resources[i]))
+		for r := range cfg.Upstreams() {
+			got = append(got, upstreamID(r))
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: upstream IDs = %q, want %q", c.name, got, c.want)

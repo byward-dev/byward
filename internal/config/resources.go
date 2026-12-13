@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -94,6 +95,19 @@ type Upstream struct {
 // DownstreamTokens reports whether the upstream gets a downstream token: Entra's On-Behalf-Of
 // (scopes) or an oidc IdP's token exchange (an audience).
 func (u *Upstream) DownstreamTokens() bool { return len(u.OBOScopes) > 0 || u.OBOAudience != "" }
+
+// Upstreams yields each upstream with the resource it serves, in the resources' order: one for each
+// resource (ADR-0035 §11).
+func (c *Config) Upstreams() iter.Seq2[*Resource, *Upstream] {
+	return func(yield func(*Resource, *Upstream) bool) {
+		for i := range c.Resources {
+			r := &c.Resources[i]
+			if !yield(r, &r.Upstream) {
+				return
+			}
+		}
+	}
+}
 
 // ValuesOf are the Values r's settings were read from, which name them as the operator gave them:
 // the resource's keys over the proxy's own settings, or c's for the flat settings' resource.
@@ -202,8 +216,6 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		return append(errs, err)
 	}
 	seenName, seenPath := map[string]bool{}, map[string]bool{}
-	anyHTTP, anyAudience := false, false
-	stdioName := "" // the first stdio resource's
 	for i, raw := range entries {
 		r, rErrs := c.resource(v, fileName, path, i, len(entries), raw, readFile)
 		errs = append(errs, rErrs...)
@@ -221,15 +233,19 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		if len(rErrs) > 0 {
 			continue
 		}
-		anyHTTP = anyHTTP || r.Upstream.URL != nil
-		if stdioName == "" && r.Upstream.Command != nil {
-			stdioName = r.Name
-		}
-		anyAudience = anyAudience || r.Upstream.OBOAudience != ""
 		c.Resources = append(c.Resources, *r)
 	}
 	if len(errs) > 0 {
 		return errs
+	}
+	anyHTTP, anyAudience := false, false
+	stdioName := "" // the first stdio upstream's resource's
+	for r, u := range c.Upstreams() {
+		anyHTTP = anyHTTP || u.URL != nil
+		if stdioName == "" && u.Command != nil {
+			stdioName = r.Name
+		}
+		anyAudience = anyAudience || u.OBOAudience != ""
 	}
 	if stdioName != "" && c.NoAuth {
 		c.Relaxations = append(c.Relaxations, "stdio upstream without authentication: anyone who can reach the proxy starts upstream processes, bounded only by "+

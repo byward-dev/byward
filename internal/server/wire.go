@@ -107,7 +107,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		}
 	}
 	ops := broker.IdPOperations
-	if slices.ContainsFunc(cfg.Resources, func(r config.Resource) bool { return r.Upstream.DownstreamTokens() }) {
+	if anyUpstream(cfg, (*config.Upstream).DownstreamTokens) {
 		ops = append(slices.Clone(ops), opOnBehalfOf)
 	}
 	o.Metrics.SeedIdPAlerts(ip.name, ops, alertReasons())
@@ -247,7 +247,7 @@ func logPaths(cfg *config.Config, log *slog.Logger) {
 	paths := []struct{ setting, value string }{
 		{"BYWARD_DATA_DIR", cfg.DataDir}, {"BYWARD_KEYS_DIR", cfg.KeysDir}, {"BYWARD_STATIC_CLIENTS_FILE", cfg.StaticClientsFile},
 	}
-	if slices.ContainsFunc(cfg.Resources, func(r config.Resource) bool { return r.Upstream.Command == nil }) { // as assertionKeys decides
+	if anyUpstream(cfg, func(u *config.Upstream) bool { return u.Command == nil }) { // as assertionKeys decides
 		paths = append(paths, struct{ setting, value string }{"BYWARD_ASSERTION_KEYS_DIR", cfg.AssertionKeysDir})
 	}
 	if cfg.StorePostgresDSN == "" {
