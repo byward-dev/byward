@@ -1,7 +1,7 @@
 // Contract test (ADR-0016 §8): an upstream verifier that knows only EC keys, on go-jose v4.1.7, the
 // last release before ML-DSA (go.mod says why). It accepts the proxy's assertion, verified against
 // the proxy's JWKS with ES256 only, and refuses one for another audience, an expired one and one
-// signed with another key, and every ML-DSA assertion when the fixture holds some. It also checks that this go-jose cannot read an ML-DSA (AKP) key, so it
+// signed with another key, and every ML-DSA assertion in the fixture. It also checks that this go-jose cannot read an ML-DSA (AKP) key, so it
 // still stands for a verifier that predates ML-DSA.
 //
 //	go run . <fixture dir>   (scripts/assertion/run.sh)
@@ -83,25 +83,21 @@ func run(dir string) (failed int, err error) {
 			fmt.Printf("ok   %s refused (%v)\n", tc.name, err)
 		}
 	}
-	// With ML-DSA assertions in the fixture (#817), this verifier, which reads only the EC set at
+	// The fixture's ML-DSA assertions (#817): this verifier, which reads only the EC set at
 	// /.well-known/jwks.json, refuses every one of them: none is let through by mistake.
 	var m fixture
-	switch err := readJSON(filepath.Join(dir, "tokens-ml-dsa.json"), &m); {
-	case errors.Is(err, os.ErrNotExist):
-		fmt.Println("skip ML-DSA cases: no tokens-ml-dsa.json in the fixture")
-	case err != nil:
+	if err := readJSON(filepath.Join(dir, "tokens-ml-dsa.json"), &m); err != nil {
 		return failed, err
-	default:
-		for _, tc := range []struct{ name, token string }{{"valid", m.Valid}, {"wrong_audience", m.WrongAudience}, {"expired", m.Expired}, {"other_key", m.OtherKey}} {
-			if tc.token == "" {
-				fmt.Fprintf(os.Stderr, "FAIL ML-DSA %s: missing from tokens-ml-dsa.json\n", tc.name)
-				failed++
-			} else if _, err := verify(tc.token, keys, m); err == nil {
-				fmt.Fprintf(os.Stderr, "FAIL ML-DSA %s: accepted by an EC-only verifier\n", tc.name)
-				failed++
-			} else {
-				fmt.Printf("ok   ML-DSA %s refused (%v)\n", tc.name, err)
-			}
+	}
+	for _, tc := range []struct{ name, token string }{{"valid", m.Valid}, {"wrong_audience", m.WrongAudience}, {"expired", m.Expired}, {"other_key", m.OtherKey}} {
+		if tc.token == "" {
+			fmt.Fprintf(os.Stderr, "FAIL ML-DSA %s: missing from tokens-ml-dsa.json\n", tc.name)
+			failed++
+		} else if _, err := verify(tc.token, keys, m); err == nil {
+			fmt.Fprintf(os.Stderr, "FAIL ML-DSA %s: accepted by an EC-only verifier\n", tc.name)
+			failed++
+		} else {
+			fmt.Printf("ok   ML-DSA %s refused (%v)\n", tc.name, err)
 		}
 	}
 	return failed, nil
