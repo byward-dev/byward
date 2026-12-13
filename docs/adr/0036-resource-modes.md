@@ -5,7 +5,8 @@
   §7, §8, Consequences); supersedes ADR-0004 for resources in gateway mode.
 - Date: 2026-12-08; amended 2026-12-12 (§§18–25: tool views, tool groups and the tool-permission shape);
   amended 2026-12-12 (#917: §20, one visible catalogue per caller; §15, the in-flight cap per upstream;
-  §§6, 23, when the name-length warning fires)
+  §§6, 23, when the name-length warning fires); amended 2026-12-13 (#907, the §17 prototype's
+  phases 1 and 2: §§3, 5, 10, 15)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -137,6 +138,28 @@ decides something):
    - **Build order:** the core and the modern adapters; the legacy client adapter; legacy upstreams
      without server-to-client requests; then parked calls (a legacy upstream's in-call elicitation held
      for a modern client), only on demand.
+   - _Amended 2026-12-13 (#907):_ the §17 prototype added five rules. Its findings are cited by ID
+     from its research notes `907-prototype/phase-1.md` and `phase-2.md`, kept outside the repository.
+     - **The era of an upstream** is found by a `server/discover` probe (F7, P3). A probe that gets no
+       answer, or an HTTP 5xx, gives no verdict. A verdict is kept only for a bounded time. _Why:_ in the
+       prototype, an upstream that was down at its first probe was taken for 2025-11-25 and kept so, and
+       its background retries (§5) then spoke the wrong era to it.
+     - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
+       a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
+       hear its `list_changed` (§10), and each holds one of that upstream's stream slots.
+     - **Parked calls** (P1):
+       - the `requestState` given to the client is byward's own, random, and bound to the caller and
+         the tool;
+       - a `requestState` byward does not hold passes through as a fresh call, since a 2026-07-28
+         upstream's own state must pass through untouched. So another caller's state never resumes a
+         parked call; it starts a new one;
+       - only `elicitation/create` is parked; any other upstream request on a call's stream gets
+         `-32601`;
+       - a parked call holds its upstream's in-flight slot (§15), and its stdio process, until it is
+         resumed or its park time ends.
+     - **The build order gains a last step** (P1): a legacy client with a legacy upstream that sends
+       requests during a call. Those requests pass through on the client's POST stream, with request IDs
+       namespaced per upstream. Until that step is built, such a request is refused.
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.
@@ -186,6 +209,9 @@ decides something):
      the background with backoff, always advertises `listChanged`, and sends it when the upstream
      recovers.
    - Each omission is audited and counted, with the resource and the upstream.
+   - _Amended 2026-12-13 (#907, finding F9):_ a call to a left-out upstream resolves its name from the
+     caller's last good list of that upstream, which is kept for calls only and never served as a list.
+     With no good list, the name is unknown (`-32602`).
    - An On-Behalf-Of exchange the IdP refuses affects only that user.
    - No "required upstream" flag, since no one has asked for one; the docs say clearly that a resource
      degrades by default. A resource-wide strict switch is added only if asked.
@@ -276,6 +302,10 @@ decides something):
       legacy-client, modern-upstream pair falls in the order above is open (Consequences).
     - Sealing the client session does not lose `list_changed` for legacy clients: they hold one GET
       stream, through whichever replica serves it.
+    - _Amended 2026-12-13 (#907, finding P2):_ "every session" means every session of the caller whose
+      list changed, since lists are per caller (§20); for a list its upstream marks `cacheScope:
+      "public"`, every session of the resource. A 2026-07-28 client hears `list_changed` through
+      `subscriptions/listen`, which the prototype does not serve.
     - _Why:_ no peer moves live upstream sessions between replicas; owner pinning (ContextForge, Obot),
       client-IP affinity (ToolHive), a sealed ID (agentgateway), statelessness (Microsoft) and a single
       process (Docker) are the choices made. One replica is the smallest honest start.
@@ -377,6 +407,8 @@ decides something):
       and the tool permission's decision. A call to a hidden tool is audited as refused. A fan-out request
       (a list) mints one assertion per upstream, so the single `assertion_id` field is left out of it;
       each upstream left out already has §5's event. A call to one upstream keeps `assertion_id`.
+    - _Amended 2026-12-13 (#907, finding F5):_ the method is taken from the body too, not only the name,
+      so a 2025-11-25 client's requests, which carry no `Mcp-Method` header, are audited by method.
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
     - **In-flight cap** (amended 2026-12-12, #917)**:** ADR-0018 §7's cap stays per upstream. Each
       upstream's handler in a gateway resource is wrapped with the same `admit` as a direct resource, its
