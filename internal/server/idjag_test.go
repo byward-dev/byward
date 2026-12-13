@@ -158,6 +158,42 @@ func TestAStaticSecretClientIsOfferedTheSecretMethods(t *testing.T) {
 	}
 }
 
+// The agent, registered with client_secret_post, may send its secret by HTTP Basic, as mcpc does
+// whatever the client registered (RFC 6749 §2.3.1; ADR-0008 §5, amended for #804); Basic and the
+// body at once are refused.
+func TestAnAgentMaySendItsSecretByBasic(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bodySecret bool
+		status     int
+		errCode    string
+	}{
+		"Basic only":         {status: http.StatusOK},
+		"Basic and the body": {bodySecret: true, status: http.StatusUnauthorized, errCode: "invalid_client"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newIDJAGEnv(t)
+			_, jag := e.idJAG(t)
+			form := url.Values{"grant_type": {registration.GrantJWTBearer}, "assertion": {jag}}
+			if tc.bodySecret {
+				form.Set("client_secret", agentSecret)
+			}
+			h := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
+			r, _ := http.NewRequest(http.MethodPost, "/", nil)
+			r.SetBasicAuth(url.QueryEscape(agent), url.QueryEscape(agentSecret))
+			h.Set("Authorization", r.Header.Get("Authorization"))
+			res := e.send(t, http.DefaultClient, "POST", "/token", strings.NewReader(form.Encode()), h)
+			defer func() { _ = res.Body.Close() }()
+			var body map[string]any
+			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != tc.status || (tc.errCode != "" && body["error"] != tc.errCode) || (tc.errCode == "" && body["access_token"] == nil) {
+				t.Fatalf("%d %v, want %d %s", res.StatusCode, body, tc.status, tc.errCode)
+			}
+		})
+	}
+}
+
 // An ID token, as the assertion, is refused as invalid_grant, though the IdP's keys signed it
 // (ADR-0034 §1). Which check refuses it is the oidc unit tests' to show.
 func TestAnIDTokenAsTheAssertionIsRefused(t *testing.T) {
