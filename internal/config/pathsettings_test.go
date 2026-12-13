@@ -141,7 +141,10 @@ func scanFileOpeners(t *testing.T) (opened map[string]string, matched map[string
 	stringFields := map[string]bool{}
 	for _, ct := range pathHolders {
 		for i := range ct.NumField() {
-			if f := ct.Field(i); f.Type.Kind() == reflect.String {
+			// Upstream's fields named as a path only: the scan matches by name, and Config already has
+			// the plain names an Upstream shares with any type, such as Name.
+			f := ct.Field(i)
+			if named := strings.HasSuffix(f.Name, "Dir") || strings.HasSuffix(f.Name, "File"); f.Type.Kind() == reflect.String && (ct == reflect.TypeFor[Config]() || named) {
 				stringFields[f.Name] = true
 			}
 		}

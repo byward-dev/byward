@@ -204,7 +204,8 @@ func TestNoCommandShowsAHiddenOrARefusedValue(t *testing.T) {
 	// setting that is not secret refuses at least the form with a password in a URL, as a secret's
 	// kind (#495), so only secrets and the command, whose arguments are never shown, are left.
 	acceptsEveryForm := []string{"entra-client-certificate", "entra-client-secret", "oidc-client-key",
-		"oidc-client-secret", "obo-client-secret", "obo-client-key", "store-postgres-dsn", "upstream-command"}
+		"oidc-client-secret", "obo-client-secret", "obo-client-key", "store-postgres-dsn", "upstream-command",
+		"upstream-tls-client-cert"} // its file is read as a certificate at startup, not by config
 	for _, s := range settings {
 		switch refuses := refusedTried[s.Name] > 0; {
 		case refuses && slices.Contains(acceptsEveryForm, s.Name):
@@ -695,6 +696,9 @@ func TestNoCommandShowsAResourcesKeysHiddenOrRefusedValue(t *testing.T) {
 				resource["upstream-command"] = []string{program}
 			} else if s.Group != config.GroupStdioUpstream && s.Name != "upstream-url" {
 				resource["upstream-url"] = "http://127.0.0.1:9/mcp"
+				if strings.HasPrefix(s.Name, "upstream-tls-") { // refused with an http upstream (#189)
+					resource["upstream-url"] = "https://127.0.0.1:9/mcp"
+				}
 			}
 			// The companions a key needs to be accepted: the credential its header carries, which takes
 			// Authorization from the assertion (as in the "entra, a credential" context).
