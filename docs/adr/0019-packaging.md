@@ -1,6 +1,6 @@
 # ADR-0019: Packaging — a signed container image and Linux binaries for servers
 
-- Status: Accepted; amended 2026-11-13 (#183)
+- Status: Accepted; amended 2026-11-13 (#183) and 2026-12-13 (#190)
 - Date: 2026-11-06
 - Issue: #20 (F19)
 
@@ -38,6 +38,8 @@ Developer Program. It is not how operators install this proxy.
    `FROM python` plus `COPY --from=ghcr.io/byward-dev/byward:<version>`.
 3. **One image, no runtime variants:** no node or python image in v0.1. A stdio command missing from
    the image fails with an error naming the `COPY --from` pattern.
+   _Amended 2026-12-13 (#190): a FIPS 140-3 build variant ships beside it, the same image built with
+   a validated Go Cryptographic Module. Still no runtime variants. See the amendment below._
 4. **Binaries:** goreleaser archives for linux amd64/arm64 (supported) and darwin amd64/arm64
    (development only), with checksums, syft SBOM, cosign bundles and build provenance. `go install`
    works. **No Windows build.**
@@ -121,3 +123,50 @@ only say to keep it private.
   - mTLS from the ingress;
   - several certificates chosen by SNI;
   - TLS on the internal listener.
+
+## Amendment 2026-12-13 (a FIPS 140-3 build variant, #190)
+
+**§3 now reads:** besides the standard image and archives, each release ships a FIPS 140-3 variant:
+the same code built with `GOFIPS140=v1.26.0`. There are still no runtime variants.
+
+- **Module:** the Go Cryptographic Module v1.26.0, CMVP certificate #5581 (CAVP A8028), the
+  validated module that has ML-DSA, which the identity assertion can sign with (#817). It is pinned
+  by version, never by an alias: at Go 1.27.5, `lib/fips140/certified.txt` still names v1.0.0
+  (certificate #5247), which has no ML-DSA. Go 1.27.5 is the first Go 1.27 release that carries
+  v1.26.0 ([go.dev/doc/security/fips140](https://go.dev/doc/security/fips140)). A `GOFIPS140`
+  version turns FIPS 140-3 mode on by default (`DefaultGODEBUG=fips140=on` in the binary's build
+  information).
+- **Artifacts:**
+  - a second goreleaser build, `byward-fips`, for linux amd64 and arm64 only (darwin is for
+    development);
+  - archives `byward-fips_<version>_linux_<arch>.tar.gz`, with the same contents, SBOMs and
+    checksums as the standard ones;
+  - the image `ghcr.io/byward-dev/byward:vX.Y.Z-fips`, the same Dockerfile and image contract (§2),
+    signed and attested like the standard image. There is no moving tag.
+- **Checks:**
+  - `scripts/dist-check.sh` and `scripts/image-smoke.sh` read each binary's `GOFIPS140` build
+    setting: the pinned module in the variant, none in the standard build;
+  - the image smoke test serves through the variant's image too;
+  - the reproducible-build check covers the variant's binaries and archives;
+  - `release.yml` verifies both images' signatures after publishing;
+  - `mise run test:fips` runs the unit tests built with the module in FIPS 140-3 mode, a job of the
+    required `check`;
+  - a test checks that every file pinning the module names the same version, one with a CMVP
+    certificate.
+- **`doctor`:** a "FIPS 140-3 mode" check says whether the mode is on, with which module and
+  certificate. It warns on the variant with `GODEBUG=fips140=off`, on the mode with a module that
+  has no certificate, and on `fips140=only`, which Go means for testing.
+- **Wording:** byward "uses the FIPS 140-3 validated Go Cryptographic Module (certificate #5581)",
+  never "FIPS certified". The certificate covers the module, not byward or the deployment.
+- **What FIPS 140-3 mode changes:** Go's TLS drops TLS 1.0 and 1.1, ChaCha20-Poly1305 and plain
+  X25519, and needs Extended Master Secret in TLS 1.2. PostgreSQL's MD5 password authentication is
+  not approved, so the docs require SCRAM-SHA-256 (`require_auth=scram-sha-256`). The jitter entropy
+  source of module v1.26.0 adds about 33 MiB of resident memory (measured).
+- **Rejected or later:**
+  - pinning the `certified` alias (above);
+  - a darwin variant;
+  - a moving `latest-fips` tag;
+  - Go+BoringCrypto, which Go says is incompatible with the native FIPS 140-3 mode and needs cgo;
+  - a setting for the TLS key exchange groups (pure ML-KEM-1024 for CNSA 2.0), until an operator
+    asks;
+  - per-purpose sealing keys derived with `hkdf.Expand` inside the module, which #938 builds.

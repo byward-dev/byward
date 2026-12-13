@@ -428,6 +428,13 @@ deprecates RSA, ECDSA and EdDSA signatures after 2030 and disallows them after 2
 | Identity assertion to the upstream | ES256 (P-256, `internal/assertion`) by default; ML-DSA-44, -65 or -87 when an ML-DSA key signs (preview, #817) | **Classical by default; ML-DSA as an opt-in preview.** An operator who adds a seed-only ML-DSA key with a later name switches the assertion to ML-DSA ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964), go-jose v4.1.9 on Go 1.27). Its keys (`AKP`) are served only at `/.well-known/jwks-ml-dsa.json`, never in `/.well-known/jwks.json`: an `AKP` key beside the EC key makes the whole set fail to parse in Grafana 13.3.2, mcp-trino 4.3.1, and go-jose before v4.1.9 or on Go before 1.27 (#789, run). It stays a preview while no upstream in the how-tos verifies ML-DSA in its current release (re-checked 2026-12-12: MCP Toolbox, FastMCP, mcp-clickhouse, Grafana, mcp-trino, Trino); Grafana is closest (grafana/grafana#139728). An ML-DSA-65 assertion grows the header from about 0.5 KB to about 4.9 KB |
 | IdP tokens byward verifies; client assertions it accepts or sends | RS256 for Entra; RS256, PS256 and ES256 for an OIDC IdP and for `private_key_jwt` | **Classical**, as the IdPs sign: byward verifies what they issue. ML-DSA signatures for JOSE ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) are in go-jose v4.1.9, which byward uses, on Go 1.27. byward accepts none yet. On 2026-12-04 none of Entra, Okta, Google, Auth0 or Keycloak 26.8.2 issued ML-DSA tokens, published ML-DSA keys or accepted ML-DSA client assertions (their discovery documents and JWKS, run; Keycloak, read in the source). An IdP that adds an ML-DSA key does not break sign-in: byward's JWKS parser skips keys it cannot use (`idp.ParseJWKS`, read in the source) |
 
+**FIPS 140-3.** The standard build claims no FIPS 140-3 validation. The FIPS 140-3 variant (the
+`-fips` image and archives, [ADR-0019](adr/0019-packaging.md), amended 2026-12-13) uses the FIPS 140-3
+validated Go Cryptographic Module v1.26.0 (CMVP certificate #5581) and runs in FIPS 140-3 mode: Go's
+TLS then drops TLS 1.0 and 1.1, ChaCha20-Poly1305 and plain X25519, and the hybrid groups above stay.
+`doctor`'s **FIPS 140-3 mode** check reports the mode and the module. The certificate covers Go's
+module, not byward or the deployment ([run the FIPS 140-3 variant](how-to/fips.md)).
+
 ## Known gaps
 
 | Gap | Effect | Tracking |

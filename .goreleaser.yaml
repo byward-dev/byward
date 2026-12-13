@@ -27,6 +27,21 @@ builds:
     # Version info comes from runtime/debug.ReadBuildInfo, never -X; setting ldflags replaces goreleaser's -X defaults.
     ldflags: [-s -w]
     mod_timestamp: "{{ .CommitTimestamp }}"
+  # The FIPS 140-3 variant (ADR-0019, amendment of 2026-12-13; #190): the Go Cryptographic Module
+  # v1.26.0 (CMVP certificate #5581), which turns on FIPS 140-3 mode by default. Pinned by version,
+  # never by the "certified" alias, which at Go 1.27.5 still names v1.0.0, the module without ML-DSA.
+  # Linux only: darwin is for development. scripts/dist-check.sh checks the setting in each binary.
+  - id: byward-fips
+    main: ./cmd/byward
+    binary: byward
+    env:
+      - CGO_ENABLED=0
+      - GOFIPS140=v1.26.0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath, -buildvcs=true]
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - id: byward
@@ -37,6 +52,19 @@ archives:
       owner: root
       group: root
       mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info: *fileinfo
+      - src: README.md
+        info: *fileinfo
+      - src: build/licenses
+        dst: third_party
+        info: *fileinfo
+  - id: byward-fips
+    ids: [byward-fips]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}-fips_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info: *fileinfo
     files:
       - src: LICENSE
         info: *fileinfo
@@ -65,7 +93,8 @@ docker_signs:
     args: [sign, "${artifact}@${digest}", --yes]
 
 dockers_v2:
-  - id: image
+  - &image
+    id: image
     ids: [byward]
     images: [ghcr.io/byward-dev/byward]
     # Snapshots are tagged snapshot-<arch> and only loaded locally (scripts/image-smoke.sh relies on it).
@@ -94,6 +123,13 @@ dockers_v2:
     sbom: true
     flags:
       - "{{ if not .IsSnapshot }}--provenance=mode=max{{ end }}"
+  # The FIPS 140-3 variant's image: the same image built from the byward-fips binaries, tagged
+  # vX.Y.Z-fips; no moving tag. Snapshots are tagged snapshot-fips-<arch>.
+  - <<: *image
+    id: image-fips
+    ids: [byward-fips]
+    tags:
+      - "{{ if .IsSnapshot }}snapshot-fips{{ else }}v{{ .Version }}-fips{{ end }}"
 
 release:
   draft: true

@@ -87,6 +87,9 @@ answer:
   range: with requests this fast, few are in flight at once, so the rise is close to noise. Memory
   is returned to the operating system before each round, so one round's peak does not carry into
   the next.
+- **The FIPS 140-3 variant** adds about 33 MiB of resident memory: its module's jitter entropy
+  source ([run the FIPS 140-3 variant](fips.md#3-what-changes-in-fips-140-3-mode)). The figures on
+  this page are for the standard build.
 - **What grows:** each request in flight holds its buffers, and each user's MCP session, rate-limit
   bucket and cached tokens hold a little. The tables that track client addresses are bounded:
   100,000 addresses for each OAuth endpoint's rate limit and 10,000 sources for the audit stream's

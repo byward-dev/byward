@@ -428,7 +428,8 @@ func TestTheRunningListenerRefusesARenewedKeyOtherUsersCanRead(t *testing.T) {
 }
 
 // #183: the TLS listener answers plain HTTP with 400, says at startup that it serves TLS, and the
-// least it accepts is TLS 1.2.
+// least it accepts is TLS 1.2. It holds in FIPS 140-3 mode too (#190), where Go's own client cannot
+// offer TLS 1.1, so the TLS 1.1 offer is written by hand.
 func TestTheTLSListenerRefusesPlainHTTPAndVersionsBelowTLS12(t *testing.T) {
 	cert := testcert.Issue(t, testcert.Options{Hosts: []string{"mcp.example.com"}, Leaf: testcert.Valid(time.Now(), 90)})
 	l := tlsServer(t, cert, tlsModes[0].load)
@@ -448,30 +449,67 @@ func TestTheTLSListenerRefusesPlainHTTPAndVersionsBelowTLS12(t *testing.T) {
 	if err != nil || cfg.MinVersion != tls.VersionTLS12 {
 		t.Fatalf("MinVersion %v (%v), want TLS 1.2", cfg, err)
 	}
+	t.Run("TLS 1.1 is refused", func(t *testing.T) {
+		if alert := offerTLS11(t, l.addr); alert != alertProtocolVersion {
+			t.Fatalf("a TLS 1.1 offer got alert %d, want protocol_version (%d)", alert, alertProtocolVersion)
+		}
+	})
 	for _, tc := range []struct {
-		name    string
-		max     uint16
-		refused bool
+		name string
+		max  uint16
 	}{
-		{"TLS 1.1 is refused", tls.VersionTLS11, true},
-		{"TLS 1.2 is accepted", tls.VersionTLS12, false},
-		{"TLS 1.3 is accepted", tls.VersionTLS13, false},
+		{"TLS 1.2 is accepted", tls.VersionTLS12},
+		{"TLS 1.3 is accepted", tls.VersionTLS13},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			//nolint:gosec // G402: the test offers an old version on purpose
-			c, err := tls.Dial("tcp", l.addr, &tls.Config{RootCAs: cert.Roots, ServerName: "mcp.example.com", MinVersion: tls.VersionTLS10, MaxVersion: tc.max})
-			if err == nil {
-				_ = c.Close()
+			c, err := tls.Dial("tcp", l.addr, &tls.Config{RootCAs: cert.Roots, ServerName: "mcp.example.com", MinVersion: tls.VersionTLS12, MaxVersion: tc.max})
+			if err != nil {
+				t.Fatalf("handshake error %v, want accepted", err)
 			}
-			if (err != nil) != tc.refused || (tc.refused && !strings.Contains(err.Error(), "protocol version")) {
-				t.Fatalf("handshake error %v, want refused %v for its version", err, tc.refused)
-			}
+			_ = c.Close()
 		})
 	}
 }
 
+// alertProtocolVersion is TLS's protocol_version alert (RFC 8446 §6.2; RFC 5246 §7.2).
+const alertProtocolVersion = 70
+
+// offerTLS11 sends addr a ClientHello whose highest version is TLS 1.1 and returns the description
+// of the alert it answers with, or fails. The hello is written by hand: in FIPS 140-3 mode Go's
+// client cannot offer TLS 1.1 (#190). It offers one TLS 1.1 cipher suite and no extensions, as a
+// TLS 1.1 client may (RFC 4346 §7.4.1.2), so no supported_versions extension names a later version.
+func offerTLS11(t *testing.T, addr string) byte {
+	t.Helper()
+	hello := []byte{0x03, 0x02}                                                       // client_version: TLS 1.1
+	hello = append(hello, make([]byte, 32)...)                                        // random
+	hello = append(hello, 0)                                                          // session_id: empty
+	hello = append(hello, 0x00, 0x02, 0xc0, 0x13)                                     // cipher_suites: TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+	hello = append(hello, 0x01, 0x00)                                                 // compression_methods: null
+	msg := append([]byte{0x01, 0, byte(len(hello) >> 8), byte(len(hello))}, hello...) // client_hello
+	record := append([]byte{0x16, 0x03, 0x01, byte(len(msg) >> 8), byte(len(msg))}, msg...)
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write(record); err != nil {
+		t.Fatal(err)
+	}
+	// An alert record: content type 21, a version, length 2, then level and description.
+	reply := make([]byte, 7)
+	if _, err := io.ReadFull(c, reply); err != nil {
+		t.Fatalf("no reply to a TLS 1.1 offer: %v", err)
+	}
+	if reply[0] != 21 || reply[3] != 0 || reply[4] != 2 {
+		t.Fatalf("the reply to a TLS 1.1 offer is not an alert record: % x", reply)
+	}
+	return reply[6]
+}
+
 // #183: a TCP health probe of the TLS port (connect, then close) is not logged; a handshake that
-// fails is.
+// fails is. The failing handshake is a TLS 1.1 offer, written by hand so that it fails at the server
+// in FIPS 140-3 mode too (#190).
 func TestATCPProbeOfTheTLSPortIsNotLoggedButAFailedHandshakeIs(t *testing.T) {
 	cert := testcert.Issue(t, testcert.Options{Hosts: []string{"mcp.example.com"}, Leaf: testcert.Valid(time.Now(), 90)})
 	l := tlsServer(t, cert, tlsModes[0].load)
@@ -485,10 +523,7 @@ func TestATCPProbeOfTheTLSPortIsNotLoggedButAFailedHandshakeIs(t *testing.T) {
 		}
 		_ = c.Close()
 	}
-	//nolint:gosec // G402: an old version on purpose
-	if c, err := tls.Dial("tcp", l.addr, &tls.Config{ServerName: "mcp.example.com", MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}); err == nil {
-		_ = c.Close()
-	}
+	offerTLS11(t, l.addr)
 	if logs := l.logs.waitFor(t, regexp.MustCompile(`TLS handshake error`)); strings.Contains(logs, ": EOF") {
 		t.Fatalf("a probe was logged:\n%s", logs)
 	}

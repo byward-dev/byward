@@ -44,6 +44,7 @@ var (
 	CheckStdioIsolation               = declare(ClassProxy, "stdio isolation")
 	CheckTrustStore                   = declare(ClassProxy, "trust store")
 	CheckTLSKeyExchange               = declare(ClassProxy, "TLS key exchange")
+	CheckFIPS                         = declare(ClassProxy, "FIPS 140-3 mode")
 	CheckUpstreamHop                  = declare(ClassProxy, "upstream hop")
 	CheckIdentityHeaders              = declare(ClassProxy, "identity headers")
 	CheckRateLimits                   = declare(ClassProxy, "rate limits")

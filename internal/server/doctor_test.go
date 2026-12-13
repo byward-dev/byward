@@ -475,6 +475,17 @@ func TestDoctorReportsTheKeyExchangeFromGODEBUG(t *testing.T) {
 	}
 }
 
+// Doctor reports FIPS 140-3 mode, with and without authentication, as this process runs it
+// (doctor.FIPS's own test walks every mode, #190). mise run test:fips runs this in FIPS 140-3 mode.
+func TestDoctorReportsFIPSModeAsTheProcessRunsIt(t *testing.T) {
+	want := doctor.FIPS(doctor.SystemFIPSMode())
+	for mode, rep := range map[string]doctor.Report{"with authentication": runProxy(t).report(t), "without authentication": noAuthReport(t)} {
+		if c := checkNamed(t, rep, "FIPS 140-3 mode"); c != want {
+			t.Errorf("%s: %+v; want %+v", mode, c, want)
+		}
+	}
+}
+
 // The rate limits line says where the budgets are counted: in this proxy's memory with SQLite;
 // shared through PostgreSQL, naming the configured wait before each replica counts alone (#902).
 func TestTheRateLimitsLineSaysWhereTheBudgetsAreCounted(t *testing.T) {

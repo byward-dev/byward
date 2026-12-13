@@ -45,6 +45,8 @@ Then, for every deployment:
   breaking changes; what changed is in the [CHANGELOG](../CHANGELOG.md).
 - [Restrict who can sign in](how-to/access-gate.md) (the access gate).
 - [Harden a deployment](how-to/harden-a-deployment.md): the checklist before production.
+- [Run the FIPS 140-3 variant](how-to/fips.md): the build with the validated Go Cryptographic Module,
+  and what FIPS 140-3 mode changes.
 - [Keep the proxy's state](how-to/state.md) on SQLite (one replica), or
   [run several replicas on PostgreSQL](how-to/postgres.md).
 - [Create and rotate sealing keys](how-to/sealing-keys.md).

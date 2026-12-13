@@ -42,6 +42,21 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
       - id: image
         run: echo "digest=$(sh scripts/image-digest.sh "ghcr.io/byward-dev/byward:${GITHUB_REF_NAME}")" >> "$GITHUB_OUTPUT"
+      # The FIPS 140-3 variant's image (ADR-0019, amendment of 2026-12-13).
+      - id: image-fips
+        run: echo "digest=$(sh scripts/image-digest.sh "ghcr.io/byward-dev/byward:${GITHUB_REF_NAME}-fips")" >> "$GITHUB_OUTPUT"
+      # goreleaser's docker_signs signs the images dockers_v2 built; its docs do not say every
+      # dockers_v2 entry is covered, so both images are verified here, as docs/reference/packaging.md does.
+      - name: Both images are signed
+        env:
+          IMAGE: ghcr.io/byward-dev/byward@${{ steps.image.outputs.digest }}
+          IMAGE_FIPS: ghcr.io/byward-dev/byward@${{ steps.image-fips.outputs.digest }}
+        run: |
+          for ref in "$IMAGE" "$IMAGE_FIPS"; do
+            mise exec -- cosign verify "$ref" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp '^https://github.com/byward-dev/byward/\.github/workflows/release\.yml@refs/tags/v' >/dev/null
+          done
       - id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -60,4 +75,9 @@ jobs:
         with:
           subject-name: ghcr.io/byward-dev/byward
           subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/byward-dev/byward
+          subject-digest: ${{ steps.image-fips.outputs.digest }}
           push-to-registry: true

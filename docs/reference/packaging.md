@@ -8,6 +8,7 @@ Decisions: [ADR-0019](../adr/0019-packaging.md). Config: [`.goreleaser.yaml`](..
 |---|---|---|
 | Container image `ghcr.io/byward-dev/byward:vX.Y.Z`, and `:latest` for final releases only (not for pre-releases such as `-rc.1`) | linux/amd64, linux/arm64 | Multi-arch index on `gcr.io/distroless/static-debian13:nonroot` (pinned by digest); cosign keyless signature; buildx SBOM and provenance (`mode=max`); GitHub build-provenance attestation |
 | `byward_<version>_<os>_<arch>.tar.gz` | linux amd64/arm64 (supported), darwin amd64/arm64 (development only) | Binary, `LICENSE`, `README.md`, `third_party/` licence texts; a syft SBOM (`.sbom.json`) per archive |
+| The FIPS 140-3 variant: container image `ghcr.io/byward-dev/byward:vX.Y.Z-fips` and `byward-fips_<version>_linux_<arch>.tar.gz` | linux/amd64, linux/arm64 | The same, built with `GOFIPS140=v1.26.0` (ADR-0019, amended 2026-12-13); no moving tag. See [run the FIPS 140-3 variant](../how-to/fips.md) |
 | `checksums.txt` | — | sha256 of every archive and SBOM; cosign bundle `checksums.txt.sigstore.json` |
 | `byward_<version>.intoto.jsonl` | — | The GitHub build-provenance attestation (SLSA v1) whose subjects are every file `checksums.txt` lists, as a Sigstore bundle, one per line. Attached from the first release after v0.6.0 (#814); earlier releases have the attestation on GitHub only |
 
@@ -36,8 +37,8 @@ Needs Docker with buildx, and `mise install`.
 |---|---|
 | `mise run licenses:check` | Fails on a dependency licence outside Apache-2.0, BSD-2/3-Clause, MIT and ISC, for both linux and darwin build constraints (part of `mise run check`) |
 | `mise run licenses` | Copies third-party licence texts into `build/licenses` for the archives and the image |
-| `mise run release:snapshot` | Builds everything into `dist/` exactly as a release would. It does not sign or publish. Images are loaded locally as `ghcr.io/byward-dev/byward:snapshot-amd64` and `snapshot-arm64` |
-| `mise run release:smoke` | Builds a snapshot, then checks `dist/` (every archive and its contents, one SBOM per archive, `checksums.txt`) and the image (uid, paths, labels, licences; the `FROM node` example builds, runs the binary and can write the state directory). Part of `mise run test:integration` |
+| `mise run release:snapshot` | Builds everything into `dist/` exactly as a release would. It does not sign or publish. Images are loaded locally as `ghcr.io/byward-dev/byward:snapshot-amd64` and `snapshot-arm64`, and the FIPS 140-3 variant's as `snapshot-fips-amd64` and `snapshot-fips-arm64` |
+| `mise run release:smoke` | Builds a snapshot, then checks `dist/` (every archive and its contents, one SBOM per archive, `checksums.txt`, the `GOFIPS140` module each binary was built with) and every image (uid, paths, labels, licences, the module; the `FROM node` example builds, runs the binary and can write the state directory). Part of `mise run test:integration` |
 | `mise run release:reproducible` | Builds twice (the second time in another directory with an empty Go cache) and compares the sha256 of the binaries and archives |
 
 Builds use `-trimpath -buildvcs=true` and the commit time for file timestamps, so a rebuild with the same
