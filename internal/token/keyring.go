@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -38,11 +41,72 @@ type KeyRing struct {
 }
 
 type key struct {
-	id   string
-	aead cipher.AEAD
-	// material is the key file's KeySize bytes, kept for deriving one key per purpose (#938). It is
-	// never logged or printed.
-	material []byte
+	id string
+	// raw is the ring key's own AEAD. Until the release that seals with the derived keys, it seals
+	// everything (sealWithDerivedKeys), so a replica of the previous release, or a rollback to it,
+	// still opens what this build seals; and it opens what earlier builds sealed.
+	raw cipher.AEAD
+	// derived holds one AEAD per purpose, each under a key derived from the ring key (derive).
+	derived map[Purpose]cipher.AEAD
+}
+
+// sealWithDerivedKeys is false for one release (expand, then contract, #938): this build opens
+// with the derived keys but seals with the ring key itself, so replicas of the previous release
+// open what it seals. The next minor release seals with the derived keys; the one after stops
+// opening with the ring key. Tests set it to seal as that next release does.
+var sealWithDerivedKeys = false
+
+// seal seals plain for purpose p, appending to dst. The AEAD makes the random nonce.
+func (k *key) seal(p Purpose, dst, plain, ad []byte) []byte {
+	a := k.raw
+	if sealWithDerivedKeys {
+		a = k.derived[p]
+	}
+	return a.Seal(dst, nil, plain, ad) //nolint:gosec // G407: NewGCMWithRandomNonce makes the nonce; nil is required
+}
+
+// open opens what was sealed for purpose p: with p's derived key, else with the ring key itself,
+// which sealed every artifact before #938.
+func (k *key) open(p Purpose, sealed, ad []byte) ([]byte, error) {
+	if plain, err := k.derived[p].Open(nil, nil, sealed, ad); err == nil {
+		return plain, nil
+	}
+	return k.raw.Open(nil, nil, sealed, ad)
+}
+
+// derivationContext is the Context of the fixed input data each purpose's key is derived with.
+// Changing it changes every derived key.
+const derivationContext = "byward sealing key, format 1"
+
+// derive returns purpose p's AES-256 key from the ring key's material.
+func derive(material []byte, p Purpose) ([]byte, error) {
+	return kdf(material, fixedData(p), KeySize)
+}
+
+// fixedData is SP 800-108's Label || 0x00 || Context || [L]2 for purpose p: the purpose, a zero
+// byte, derivationContext, and the key length in bits as 16 bits, big-endian. No purpose holds a zero
+// byte, so no two purposes share fixed data, and their keys are separate (SP 800-108r1-upd1 §6.5).
+func fixedData(p Purpose) string {
+	b := append([]byte(p), 0)
+	b = append(b, derivationContext...)
+	return string(binary.BigEndian.AppendUint16(b, KeySize*8))
+}
+
+// kdf derives n bytes from kin and fixed with the KDF in feedback mode of NIST SP 800-108r1-upd1 §4.2:
+// HMAC-SHA256, an empty IV ("It may be an empty string", §4) and an 8-bit counter after the fixed
+// data. crypto/hkdf's Expand computes exactly that, inside Go's FIPS 140 module, whose ACVP tests
+// run it as their feedback-mode KDF.
+func kdf(kin []byte, fixed string, n int) ([]byte, error) {
+	return hkdf.Expand(sha256.New, kin, fixed, n)
+}
+
+// newAEAD is AES-256-GCM with a random 96-bit nonce under k.
+func newAEAD(k []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(k)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
 }
 
 // LoadKeyRing reads every key file in dir. The file name is the key ID; the content is the
@@ -127,15 +191,21 @@ func readKey(path, id string) (*key, error) {
 	if err != nil {
 		return nil, fmt.Errorf("token: key file %q: %w", id, err)
 	}
-	block, err := aes.NewCipher(material)
+	own, err := newAEAD(material)
 	if err != nil {
 		return nil, fmt.Errorf("token: key file %q: %w", id, err)
 	}
-	aead, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return nil, fmt.Errorf("token: key file %q: %w", id, err)
+	k := &key{id: id, raw: own, derived: make(map[Purpose]cipher.AEAD, len(purposes))}
+	for _, p := range purposes {
+		dk, err := derive(material, p)
+		if err != nil {
+			return nil, fmt.Errorf("token: key file %q: %w", id, err)
+		}
+		if k.derived[p], err = newAEAD(dk); err != nil {
+			return nil, fmt.Errorf("token: key file %q: %w", id, err)
+		}
 	}
-	return &key{id: id, aead: aead, material: material}, nil
+	return k, nil
 }
 
 // SigningKeyID is the ID of the key that seals new tokens.

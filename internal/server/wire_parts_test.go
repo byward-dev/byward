@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -63,6 +64,47 @@ func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
 			}
 			if got, err := want.Open(sealed); err != nil || string(got) != tc.name {
 				t.Fatalf("the %s box's seal opens for %q as %q, %v; want it sealed for that purpose", tc.name, tc.purpose, got, err)
+			}
+		})
+	}
+}
+
+// The broker gets each box for its own purpose. A swap where the boxes are handed over (consent for
+// the consent hint, say) would pass within one build, since a box opens what it sealed, but every
+// consent and hint cookie sealed by another build would stop opening (#938).
+func TestTheBrokerGetsEachBoxForItsOwnPurpose(t *testing.T) {
+	cfg := loadConfig(t, "https://mcp.example.com/mcp")
+	got := captureBroker(t, nil)
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, a) })
+	parts, err := loadAuthParts(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		box     *token.Box
+		purpose token.Purpose
+	}{
+		{"LoginBox", got.LoginBox, token.PurposeLogin},
+		{"IdPTokenBox", got.IdPTokenBox, token.PurposeIdPTokens},
+		{"ConsentBox", got.ConsentBox, token.PurposeConsent},
+		{"ConsentHintBox", got.ConsentHintBox, token.PurposeConsentHint},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sealed, err := tc.box.Seal([]byte(tc.name), time.Now().Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := token.NewBox(parts.ring, tc.purpose, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opened, err := want.Open(sealed); err != nil || string(opened) != tc.name {
+				t.Fatalf("the broker's %s does not seal for %q: %q, %v", tc.name, tc.purpose, opened, err)
 			}
 		})
 	}

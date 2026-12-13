@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722) and 2026-12-13 (#804)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804) and 2026-12-13 (#938)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -63,6 +63,7 @@ server.
 8. **Separate keys per purpose:** proxy-token sealing, F13 identity-assertion signing, IdP-token
    encryption at rest. Type prefixes distinguish access and refresh tokens (names decided in
    implementation) and enable secret scanning.
+   _Amended 2026-12-13 (#938):_ the sealing keys derive one key per purpose; see the amendment below.
 9. **Operator controls:** revoke-user and revoke-all commands; metrics for reuse detections,
    revocations and deny-list size.
 
@@ -180,3 +181,32 @@ sealing-keys runbook, which counts the idle lifetime plus a day.
 **Considered.** A 90-day ceiling — rejected: a refresh in the registration's last day would find it
 expired. Lowering the idle lifetime silently to the absolute one when only the absolute one is set —
 rejected: a setting that does not take the value given hides a mistake.
+
+## Amendment 2026-12-13 (a sealing key per purpose, derived, #938)
+
+**Context.** §8 asks for separate keys per purpose, but one sealing key ring sealed all seven
+artifacts: access tokens, codes, IdP tokens, login cookies, consent flows, the consent hint cookie and
+MCP session IDs, each bound to its purpose only as associated data.
+
+**Decision.**
+
+1. **Derived, not separate directories.** Each ring key derives one AES-256 key per purpose, once at
+   load, with NIST SP 800-108r1-upd1's KDF in feedback mode (§4.2) with HMAC-SHA256, an empty IV
+   (allowed, §4) and an 8-bit counter after the fixed data: Go's `hkdf.Expand`, inside its FIPS 140
+   module. The fixed data is the purpose, a zero byte, a fixed context naming byward and the format,
+   and the length in bits. SP 800-108r1-upd1 §6.5 makes keys derived with distinct labels separate.
+   Key files, `BYWARD_KEYS_DIR`, key IDs and rotation stay as they are.
+2. **Expand, then contract, over three minor releases**, so replicas one release apart and a
+   rollback of one release open each other's artifacts: the first opens with the derived key or the
+   ring key and seals with the ring key; the second seals with the derived key; the third stops
+   opening with the ring key.
+
+**Consequences.** If a ring key leaks, every key derived from it leaks too (SP 800-57 Pt 1 Rev 5
+§8.2.4); every replica holds every key anyway, so separate directories would rarely isolate one
+purpose. Once the derived keys seal, the 2^32 random-nonce bound of SP 800-38D §8.3 applies per
+purpose.
+
+**Considered.** A key directory per purpose: rejected, seven directories of operator work for
+isolation that every replica holding every key undoes. A counter-mode KDF of our own over
+`crypto/hmac`: rejected, it sits outside Go's FIPS module. Sealing with the derived keys in the first
+release: rejected, a replica not yet upgraded, or a rollback, could not open what it sealed.

@@ -17,9 +17,10 @@ keys protect are in the [token model](../security-posture.md#token-model).
 - **Read at start.** byward reads a key or secret once, when it starts; a change takes a restart.
   It has no reload signal. Two exceptions: the TLS pair, read again at the next handshake after
   either file changes, and the Entra federated token, read at every token request.
-- **Each key has one use**, in the table below. The sealing key ring is the exception: it seals seven
-  kinds of artifact, each bound to its own purpose (see Known gaps, "One key ring for every
-  purpose").
+- **Each key has one use**, in the table below. The sealing key ring is the exception: it serves seven
+  kinds of artifact. Each of its keys derives one key per purpose, but this release still seals with
+  the key itself, so the previous release opens what it seals (see Known gaps, "One key ring for
+  every purpose").
 - **Every replica holds the same keys**, by design: any replica must open what another sealed. A
   stdio upstream process can read them, since it runs as byward's user (Known gaps, #182).
 - **Cryptoperiods** follow NIST SP 800-57 Part 1 Rev. 5 (May 2020), Table 1, as the column below
