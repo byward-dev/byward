@@ -67,10 +67,6 @@ func TestEveryHTTPUpstreamSettingReachesTheRelayItConfigures(t *testing.T) {
 	// given (#189).
 	client := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(time.Now(), 30)})
 	serving := testcert.Issue(t, testcert.Options{Hosts: []string{"127.0.0.1"}, Leaf: testcert.Valid(time.Now(), 30)})
-	servingPair, err := tls.X509KeyPair(serving.Cert, serving.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
 	clientCert, upstreamCA := client.WriteOne(t, t.TempDir()), fileOf(t, string(serving.RootPEM), 0o644)
 	rows := map[string]struct {
 		value   func(upstream string) string
@@ -97,7 +93,7 @@ func TestEveryHTTPUpstreamSettingReachesTheRelayItConfigures(t *testing.T) {
 	}
 	// tlsUpstream is the TLS settings' upstream.
 	tlsUpstream := func() *fakeupstream.Server {
-		return fakeupstream.NewTLS(&tls.Config{Certificates: []tls.Certificate{servingPair}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: client.Roots})
+		return fakeupstream.NewTLS(&tls.Config{Certificates: []tls.Certificate{serving.Pair(t)}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: client.Roots})
 	}
 	// Each mode starts the proxy in front of the upstream at upstreamURL with the settings in env, and
 	// returns how to send a request through its public listener. With authentication the assertion
@@ -163,8 +159,10 @@ func TestEveryHTTPUpstreamSettingReachesTheRelayItConfigures(t *testing.T) {
 			answer := do(header)
 			got := up.Requests()
 			switch len(got) - before {
-			case 0: // refused before it reached the upstream, as a handshake the proxy fails
-				return exchange{answer: answer}
+			case 0:
+				if overTLS { // refused before it reached the upstream, as a handshake the proxy fails
+					return exchange{answer: answer}
+				}
 			case 1:
 				return exchange{answer: answer, reached: true, got: got[len(got)-1]}
 			}

@@ -91,13 +91,8 @@ func TestTheRelayTheIdPClientAndTheSSRFGuardAgreeEachHybridPostQuantumKeyExchang
 // and returns its address and the result of its first handshake.
 func onlyKeyExchange(t *testing.T, group tls.CurveID) (string, <-chan error) {
 	t.Helper()
-	// As clientdocs' certificate turns a testcert bundle into a pair (second copy).
 	b := testcert.Issue(t, testcert.Options{Hosts: []string{"127.0.0.1"}, Leaf: testcert.Valid(time.Now(), 90)})
-	pair, err := tls.X509KeyPair(b.Cert, b.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{group}}
+	cfg := &tls.Config{Certificates: []tls.Certificate{b.Pair(t)}, MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{group}}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,85 +21,82 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/testcert"
 )
 
-// mtlsUpstream is an https upstream that requires a client certificate issued under client's root,
-// and the CA bundle it is trusted through, written to a file.
+// mtlsUpstream is an https upstream that requires a client certificate issued under one of
+// clientRoots, and the CA bundle it is trusted through, written to a file.
 type mtlsUpstream struct {
 	up     *fakeupstream.Server
 	caFile string
 }
 
-func startMTLSUpstream(t *testing.T, client testcert.Bundle) mtlsUpstream {
+func startMTLSUpstream(t *testing.T, clientRoots *x509.CertPool) mtlsUpstream {
 	t.Helper()
 	serving := testcert.Issue(t, testcert.Options{Hosts: []string{"127.0.0.1"}, Leaf: testcert.Valid(time.Now(), 30)})
-	pair, err := tls.X509KeyPair(serving.Cert, serving.Key)
+	up := fakeupstream.NewTLS(&tls.Config{Certificates: []tls.Certificate{serving.Pair(t)}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clientRoots})
+	t.Cleanup(up.Close)
+	return mtlsUpstream{up: up, caFile: pemFile(t, serving.RootPEM, 0o644)}
+}
+
+// pemFile writes content into a new file named *.pem with mode, so a test can tell that an error
+// never names it.
+func pemFile(t *testing.T, content []byte, mode os.FileMode) string {
+	t.Helper()
+	return fileAt(t, filepath.Join(t.TempDir(), "x.pem"), string(content), mode)
+}
+
+// throughProxy sends one MCP request through the proxy's public listener and returns the status.
+func throughProxy(t *testing.T, s *Servers) int {
+	t.Helper()
+	req, err := http.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	up := fakeupstream.NewTLS(&tls.Config{Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: client.Roots})
-	t.Cleanup(up.Close)
-	return mtlsUpstream{up: up, caFile: writeFile(t, "ca.pem", serving.RootPEM, 0o644)}
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.Public.Handler.ServeHTTP(rec, req)
+	return rec.Code
 }
 
-// writeFile writes content to name in a new directory and returns its path.
-func writeFile(t *testing.T, name string, content []byte, mode os.FileMode) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(p, content, mode); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(p, mode); err != nil { // past the umask
-		t.Fatal(err)
-	}
-	return p
-}
-
-// #189: the proxy presents the client certificate to an upstream that requires one, and trusts that
-// upstream only through its CA file: without the certificate, or trusting another CA, the request
-// never reaches the upstream.
-func TestTheProxyPresentsItsClientCertificateAndTrustsOnlyItsCAFile(t *testing.T) {
+// #189: the proxy presents the client certificate to an upstream that requires one, trusting the
+// upstream through its CA file. The relay's own tests pin the refusals (no certificate, another CA).
+func TestTheProxyPresentsItsClientCertificateToTheUpstream(t *testing.T) {
 	client := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(time.Now(), 30)})
-	certFile := client.WriteOne(t, t.TempDir())
-	otherCA := writeFile(t, "other-ca.pem", testcert.Root(t), 0o644)
-	for _, tc := range []struct {
-		name     string
-		settings func(m mtlsUpstream) []string
-		status   int
-	}{
-		{"the certificate and the upstream's CA", func(m mtlsUpstream) []string {
-			return []string{"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=" + certFile, "BYWARD_UPSTREAM_TLS_CA_FILE=" + m.caFile}
-		}, http.StatusOK},
-		{"no certificate", func(m mtlsUpstream) []string { return []string{"BYWARD_UPSTREAM_TLS_CA_FILE=" + m.caFile} }, http.StatusBadGateway},
-		{"another CA, so the upstream signed by its own is refused", func(mtlsUpstream) []string {
-			return []string{"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=" + certFile, "BYWARD_UPSTREAM_TLS_CA_FILE=" + otherCA}
-		}, http.StatusBadGateway},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := startMTLSUpstream(t, client)
-			s := started(t, loadNoAuthConfig(t, m.up.URL+"/mcp", tc.settings(m)...), slog.New(slog.DiscardHandler))
-			srv := httptest.NewServer(s.Public.Handler)
-			t.Cleanup(srv.Close)
-			req, err := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0"}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Host = "127.0.0.1:8080"
-			req.Header.Set("Content-Type", "application/json")
-			res, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = res.Body.Close()
-			if res.StatusCode != tc.status {
-				t.Fatalf("status %d, want %d", res.StatusCode, tc.status)
-			}
-			got, ok := m.up.Last()
-			switch {
-			case tc.status != http.StatusOK && ok:
-				t.Fatalf("the upstream got a request: %+v", got)
-			case tc.status == http.StatusOK && (!ok || got.ClientCert != "CN=Test Leaf"):
-				t.Fatalf("the upstream saw client certificate %q, want CN=Test Leaf", got.ClientCert)
-			}
-		})
+	m := startMTLSUpstream(t, client.Roots)
+	cfg := loadNoAuthConfig(t, m.up.URL+"/mcp", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE="+client.WriteOne(t, t.TempDir()), "BYWARD_UPSTREAM_TLS_CA_FILE="+m.caFile)
+	if got := throughProxy(t, started(t, cfg, slog.New(slog.DiscardHandler))); got != http.StatusOK {
+		t.Fatalf("status %d, want 200", got)
+	}
+	if got, ok := m.up.Last(); !ok || got.ClientCert != "CN=Test Leaf" {
+		t.Fatalf("the upstream saw client certificate %q, want CN=Test Leaf", got.ClientCert)
+	}
+}
+
+// #189: a renewed client certificate file is presented from the next connection on, without a
+// restart. The upstream trusts only the renewed certificate's CA, so the first request, with the
+// old certificate, never reaches it.
+func TestARenewedUpstreamClientCertificateIsPresentedWithoutARestart(t *testing.T) {
+	now := time.Now()
+	old := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
+	renewed := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
+	m := startMTLSUpstream(t, renewed.Roots)
+	certFile := old.WriteOne(t, t.TempDir())
+	s := started(t, loadNoAuthConfig(t, m.up.URL+"/mcp", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE="+certFile, "BYWARD_UPSTREAM_TLS_CA_FILE="+m.caFile),
+		slog.New(slog.DiscardHandler))
+	if got := throughProxy(t, s); got != http.StatusBadGateway {
+		t.Fatalf("with the old certificate: status %d, want 502", got)
+	}
+	if got, ok := m.up.Last(); ok {
+		t.Fatalf("the upstream got a request with the old certificate: %+v", got)
+	}
+	fileAt(t, certFile, string(append(slices.Clone(renewed.Cert), renewed.Key...)), 0o600)
+	if err := os.Chtimes(certFile, time.Time{}, now.Add(time.Hour)); err != nil { // a changed file whatever the clock's resolution
+		t.Fatal(err)
+	}
+	if got := throughProxy(t, s); got != http.StatusOK {
+		t.Fatalf("with the renewed certificate: status %d, want 200", got)
+	}
+	if got, ok := m.up.Last(); !ok || got.ClientCert != "CN=Test Leaf" {
+		t.Fatalf("the upstream saw client certificate %q, want CN=Test Leaf", got.ClientCert)
 	}
 }
 
@@ -111,7 +110,7 @@ func TestAnUpstreamTLSFileTheProxyCannotUseStopsItsStart(t *testing.T) {
 	other := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
 	expired := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Hour)}})
 	certEnv := func(content []byte, mode os.FileMode) []string {
-		return []string{"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=" + writeFile(t, "client.pem", content, mode)}
+		return []string{"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=" + pemFile(t, content, mode)}
 	}
 	start := func(cfg *config.Config) error {
 		s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
@@ -137,7 +136,7 @@ func TestAnUpstreamTLSFileTheProxyCannotUseStopsItsStart(t *testing.T) {
 			"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE: the certificate (CN=Test Leaf) expired on"},
 		{"a key other users can read", certEnv(append(slices.Clone(good.Cert), good.Key...), 0o644), true,
 			"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE: secret file has mode 0644, so other users can access it"},
-		{"a CA file with no certificate", []string{"BYWARD_UPSTREAM_TLS_CA_FILE=" + writeFile(t, "ca.pem", good.Key, 0o644)}, true,
+		{"a CA file with no certificate", []string{"BYWARD_UPSTREAM_TLS_CA_FILE=" + pemFile(t, good.Key, 0o644)}, true,
 			"BYWARD_UPSTREAM_TLS_CA_FILE: the file holds no PEM certificate"},
 	} {
 		commands := map[string]func(*config.Config) error{"startup": start, "check --offline": checkOffline}
@@ -159,13 +158,14 @@ func TestAnUpstreamTLSFileTheProxyCannotUseStopsItsStart(t *testing.T) {
 }
 
 // #189: doctor reports, per upstream, the client certificate's expiry and the CA bundle's subjects,
-// and fails a certificate the proxy could not present now.
+// fails a certificate the proxy could not present now, and says when one not valid yet will be.
 func TestDoctorReportsTheUpstreamsClientCertificateAndCABundle(t *testing.T) {
 	now := time.Now()
 	soon := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 10)})
 	later := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
 	expired := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Hour)}})
-	ca := writeFile(t, "ca.pem", append(slices.Clone(soon.RootPEM), later.RootPEM...), 0o644)
+	notYet := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(48 * time.Hour), NotAfter: now.Add(90 * 24 * time.Hour)}})
+	ca := pemFile(t, append(slices.Clone(soon.RootPEM), later.RootPEM...), 0o644)
 	for _, tc := range []struct {
 		name   string
 		cert   []byte
@@ -175,9 +175,10 @@ func TestDoctorReportsTheUpstreamsClientCertificateAndCABundle(t *testing.T) {
 		{"valid for long", append(slices.Clone(later.Cert), later.Key...), doctor.Pass, "the upstream's TLS client certificate is valid until " + now.Add(90*24*time.Hour).UTC().Format(time.DateOnly)},
 		{"expiring soon", append(slices.Clone(soon.Cert), soon.Key...), doctor.Warn, "the certificate (CN=Test Leaf) expires on " + now.Add(10*24*time.Hour).UTC().Format(time.DateOnly)},
 		{"expired", append(slices.Clone(expired.Cert), expired.Key...), doctor.Fail, "cannot be presented: the certificate (CN=Test Leaf) expired on"},
+		{"not valid yet", append(slices.Clone(notYet.Cert), notYet.Key...), doctor.Fail, "is not valid yet: the certificate (CN=Test Leaf) is not valid until"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := loadNoAuthConfig(t, "https://127.0.0.1:1/mcp", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE="+writeFile(t, "client.pem", tc.cert, 0o600),
+			cfg := loadNoAuthConfig(t, "https://127.0.0.1:1/mcp", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE="+pemFile(t, tc.cert, 0o600),
 				"BYWARD_UPSTREAM_TLS_CA_FILE="+ca)
 			rep, err := Doctor(context.Background(), cfg, DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
 			if err != nil {
@@ -188,6 +189,46 @@ func TestDoctorReportsTheUpstreamsClientCertificateAndCABundle(t *testing.T) {
 			}
 			if c := checkNamed(t, rep, "upstream TLS CA bundle"); c.Status != doctor.Pass || c.Message != "the upstream is trusted only through: CN=Test Root; CN=Test Root" {
 				t.Errorf("CA bundle: %s %q", c.Status, c.Message)
+			}
+		})
+	}
+}
+
+// #189: Go speaks TLS to an https proxy with the upstream's own TLS settings, so doctor warns that the
+// proxy must chain to the upstream's CA bundle and is offered its client certificate. An http proxy,
+// or none, takes neither.
+func TestDoctorWarnsThatAnHTTPSProxyGetsTheUpstreamsTLSSettings(t *testing.T) {
+	client := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(time.Now(), 30)})
+	certSetting := "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=" + client.WriteOne(t, t.TempDir())
+	caSetting := "BYWARD_UPSTREAM_TLS_CA_FILE=" + pemFile(t, client.RootPEM, 0o644)
+	for _, tc := range []struct {
+		name     string
+		proxy    string
+		settings []string
+		status   doctor.Status
+		want     string
+	}{
+		{"an https proxy and a CA bundle", "https://egress.example:3128", []string{caSetting}, doctor.Warn,
+			"that proxy is reached over https and verified only through BYWARD_UPSTREAM_TLS_CA_FILE, as the upstream is"},
+		{"an https proxy, a CA bundle and a certificate", "https://egress.example:3128", []string{caSetting, certSetting}, doctor.Warn,
+			"verified only through BYWARD_UPSTREAM_TLS_CA_FILE, as the upstream is, and is offered the certificate in BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE"},
+		{"an https proxy and a certificate", "https://egress.example:3128", []string{certSetting}, doctor.Warn,
+			"that proxy is reached over https and is offered the certificate in BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE if it asks for one"},
+		{"an http proxy", "http://egress.example:3128", []string{caSetting, certSetting}, doctor.Pass, "go through the HTTP proxy http://egress.example:3128 "},
+		{"an https proxy and no TLS settings", "https://egress.example:3128", nil, doctor.Pass, "go through the HTTP proxy https://egress.example:3128 "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			via, err := url.Parse(tc.proxy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := Doctor(context.Background(), loadNoAuthConfig(t, "https://127.0.0.1:1/mcp", tc.settings...),
+				DoctorOptions{Proxy: &http.Client{Transport: refuse{}}, UpstreamProxy: func(*http.Request) (*url.URL, error) { return via, nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if up := checkNamed(t, rep, "upstream"); up.Status != tc.status || !strings.Contains(up.Message, tc.want) {
+				t.Fatalf("upstream %s %q, want %s containing %q", up.Status, up.Message, tc.status, tc.want)
 			}
 		})
 	}

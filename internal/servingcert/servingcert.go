@@ -1,6 +1,7 @@
-// Package servingcert is the public listener's TLS certificate (#183): the operator's certificate
-// and key files, checked when they are read and read again when they change, so a renewed
-// certificate is served from the next handshake on, with no restart.
+// Package servingcert is the public listener's TLS certificate (#183), and the client certificate
+// the proxy presents to an HTTP upstream (#189): the operator's certificate and key files, checked
+// when they are read and read again when they change, so a renewed certificate is used from the next
+// handshake on, with no restart.
 package servingcert
 
 import (

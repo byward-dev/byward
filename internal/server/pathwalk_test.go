@@ -398,6 +398,7 @@ func TestEveryResourcesSecretFileIsOwnAndChecked(t *testing.T) {
 	}{
 		{"upstream-credential-file", `"upstream-url":"http://u/mcp","assertion-header":"X-Byward-Identity"`, "x", authEnv},
 		{"upstream-env-file", `"upstream-command":["/bin/sh"]`, "KEY=value", stdioAuthEnv},
+		{"upstream-tls-client-cert-file", `"upstream-url":"https://u/mcp"`, "x", authEnv},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			dir := t.TempDir()

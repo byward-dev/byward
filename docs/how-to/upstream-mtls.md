@@ -22,9 +22,15 @@ In a service mesh that encrypts and authenticates the hop for you, you need neit
   kept out of it, as they are kept out of every secret file. Under `--dev`, a certificate given
   inline rather than in a file is refused, because byward could not read it again when it is renewed.
 - With `BYWARD_UPSTREAM_TLS_CA_FILE`, that upstream is trusted only through the bundle: the system
-  roots, and `SSL_CERT_FILE` or `SSL_CERT_DIR`, no longer count for it. Every other connection keeps
+  roots, and `SSL_CERT_FILE` or `SSL_CERT_DIR`, no longer count for it. Every other upstream keeps
   the system roots. Without the setting, the upstream is verified against the system roots; to add a
   private CA for every outbound connection instead, see [trust a private CA](private-ca.md).
+
+- **Through an `https://` proxy:** when `HTTPS_PROXY` names an `https://` proxy, Go speaks TLS to that
+  proxy with the upstream's settings. The proxy must chain to the CA bundle too, and it is offered
+  the client certificate if it asks for one (the certificate, never the key). `byward doctor` warns
+  about this. To avoid it, give the proxy an `http://` URL (the tunnel to the upstream is still TLS)
+  or list the upstream's host in `NO_PROXY`.
 
 ```jsonc
 {
@@ -41,15 +47,15 @@ In a service mesh that encrypts and authenticates the hop for you, you need neit
 
 | When | Refused | Reported |
 |---|---|---|
-| Startup | An unreadable or empty certificate file; an encrypted key; a key that does not match the certificate; a certificate in the chain that has expired, or that becomes valid more than 5 minutes from now; a key file the secret-file check refuses; a CA file that cannot be read or holds no PEM certificate | |
-| `byward doctor` | | "upstream TLS client certificate" fails a file byward could not present now, warns within 30 days of the chain's earliest expiry, and otherwise says when it expires. "upstream TLS CA bundle" names the subject of each certificate the upstream is trusted through |
+| Startup and `byward check --offline` | An unreadable or empty certificate file; an encrypted key; a key that does not match the certificate; a certificate in the chain that has expired, or that becomes valid more than 5 minutes from now; a key file the secret-file check refuses; a CA file that cannot be read or holds no PEM certificate | |
+| `byward doctor` | The same files as startup, except a certificate's dates, which it reports instead | "upstream TLS client certificate" fails a certificate that has expired or is not valid yet (saying from when a running proxy presents it), warns within 30 days of the chain's earliest expiry, and otherwise says when it expires. "upstream TLS CA bundle" names the subject of each certificate the upstream is trusted through. "upstream" warns when an `https://` proxy gets the upstream's TLS settings |
 
 Errors name the setting as you gave it and the file by its role, never its path or contents.
 
 ## Renewal
 
-Replace the certificate file; there is no restart. byward checks the file when it opens a new
-connection to the upstream, and reads it again if it has changed, as for [its own TLS certificate](tls.md#renewal):
+Replace the certificate file; there is no restart. byward checks the file when a new connection
+to the upstream asks for a client certificate, and reads it again if it has changed, as for [its own TLS certificate](tls.md#renewal):
 
 - A file that cannot be used (half written, a key that does not match, expired) is never presented:
   byward keeps the previous certificate and logs one warning, naming the fault but not the path.

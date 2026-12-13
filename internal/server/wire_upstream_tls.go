@@ -101,24 +101,34 @@ func upstreamTLSChecks(u *config.Upstream, now time.Time) []doctor.Result {
 	return out
 }
 
+// unpresentableFix is the fix for a client certificate file the proxy cannot present.
+const unpresentableFix = "replace the file with a valid certificate, its chain and its key; a running proxy keeps presenting its previous certificate, and a restart fails (docs/how-to/upstream-mtls.md)"
+
 // upstreamClientCertExpiry is the "upstream TLS client certificate" check: it names the chain's
-// certificate that expires first, and fails a file the proxy could not present now.
+// certificate that expires first, and fails a file the proxy could not present now. It is the second
+// copy of servingCertExpiry's layout, for the upstream's certificate.
 func upstreamClientCertExpiry(path string, now time.Time) doctor.Result {
 	r := doctor.CheckUpstreamClientCertificate.NewResult()
 	p, err := servingcert.Read(servingcert.Files{Cert: path, Key: path})
-	if err == nil {
-		err = p.Validity(now)
-	}
 	if err != nil {
 		r.Status, r.Message = doctor.Fail, "the upstream's TLS client certificate cannot be presented: "+err.Error()
-		r.Fix = "replace the file with a valid certificate, its chain and its key; a running proxy keeps presenting its previous certificate, and a restart fails (docs/how-to/upstream-mtls.md)"
+		r.Fix = unpresentableFix
 		return r
 	}
 	name, notAfter := p.FirstExpiry()
-	if e := doctor.ExpiryAt(notAfter, now); e.Status != doctor.Pass { // Fail is Validity's case above
+	err = p.Validity(now)
+	at, notYet := servingcert.ServableAt(err)
+	switch e := doctor.ExpiryAt(notAfter, now); {
+	case err != nil && notYet:
+		r.Status, r.Message = doctor.Fail, "the upstream's TLS client certificate is not valid yet: "+err.Error()
+		r.Fix = "a running proxy presents it from " + at.UTC().Format(time.RFC3339) + " on, and a restart before then fails; replace it if that date is wrong (docs/how-to/upstream-mtls.md)"
+	case err != nil:
+		r.Status, r.Message = doctor.Fail, "the upstream's TLS client certificate cannot be presented: "+err.Error()
+		r.Fix = unpresentableFix
+	case e.Status != doctor.Pass: // Fail is Validity's case above
 		r.Status, r.Message = doctor.Warn, name+" expires on "+e.Date+", "+e.In
 		r.Fix = "renew it before then; the proxy presents the renewed file from the next connection on (docs/how-to/upstream-mtls.md)"
-	} else {
+	default:
 		r.Status, r.Message = doctor.Pass, "the upstream's TLS client certificate is valid until "+e.Date+", when "+name+" expires"
 	}
 	return r

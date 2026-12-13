@@ -196,6 +196,9 @@ func upstreamResult(cfg *config.Config, u *config.Upstream, proxy func(*http.Req
 		case via != nil:
 			res.Message += "; requests to it go through the HTTP proxy " + (&url.URL{Scheme: via.Scheme, Host: via.Host}).String() +
 				" from the environment (list the upstream's host in NO_PROXY to reach it directly)"
+			if via.Scheme == "https" {
+				httpsProxyTLS(cfg, u, &res)
+			}
 		}
 		if !cfg.NoAuth {
 			res.Message += "; requests carry the identity assertion in " + u.AssertionHeader + ", with aud " + shown
@@ -213,6 +216,27 @@ func upstreamResult(cfg *config.Config, u *config.Upstream, proxy func(*http.Req
 		res.Message += "; each process can ask its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) for " + downstreamTokenDesc(u) + " (" + downstreamTokenFix(u) + ")"
 	}
 	return res
+}
+
+// httpsProxyTLS warns when an upstream's TLS settings also apply to the https proxy in front of it:
+// Go's transport speaks TLS to an https proxy with the same configuration as to the upstream
+// (net/http's addTLS), so the proxy must chain to the upstream's CA bundle, and is offered its client
+// certificate if it asks for one (#189).
+func httpsProxyTLS(cfg *config.Config, u *config.Upstream, res *doctor.Result) {
+	v := cfg.ValuesOfUpstream(u)
+	switch {
+	case u.TLSCAFile != "":
+		res.Status = doctor.Warn
+		res.Message += "; that proxy is reached over https and verified only through " + v.NameAsGiven("upstream-tls-ca-file") + ", as the upstream is"
+		res.Fix = "add the proxy's CA certificate to that bundle, give the proxy an http:// URL, or list the upstream's host in NO_PROXY"
+		if u.TLSClientCertFile != "" {
+			res.Message += ", and is offered the certificate in " + v.NameAsGiven("upstream-tls-client-cert")
+		}
+	case u.TLSClientCertFile != "":
+		res.Status = doctor.Warn
+		res.Message += "; that proxy is reached over https and is offered the certificate in " + v.NameAsGiven("upstream-tls-client-cert") + " if it asks for one"
+		res.Fix = "give the proxy an http:// URL, or list the upstream's host in NO_PROXY, if the proxy should not see that certificate"
+	}
 }
 
 // downstreamTokenSetting is the setting that turns cfg's downstream tokens on: obo-scopes for

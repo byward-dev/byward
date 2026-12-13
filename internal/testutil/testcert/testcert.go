@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -128,6 +129,17 @@ func (b Bundle) WriteOne(t testing.TB, dir string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// Pair is the bundle's certificate and key as a tls.Certificate, for a test server or client to
+// present.
+func (b Bundle) Pair(t testing.TB) tls.Certificate {
+	t.Helper()
+	pair, err := tls.X509KeyPair(b.Cert, b.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair
 }
 
 var serial atomic.Int64

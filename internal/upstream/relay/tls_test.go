@@ -20,14 +20,7 @@ func TestTheRelayPresentsItsClientCertificateAndTrustsOnlyItsRoots(t *testing.T)
 	now := time.Now()
 	serving := testcert.Issue(t, testcert.Options{Hosts: []string{"127.0.0.1"}, Leaf: testcert.Valid(now, 30)})
 	client := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
-	servingPair, err := tls.X509KeyPair(serving.Cert, serving.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clientPair, err := tls.X509KeyPair(client.Cert, client.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	clientPair := client.Pair(t)
 	present := func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &clientPair, nil }
 	otherRoots := x509.NewCertPool()
 	otherRoots.AppendCertsFromPEM(testcert.Root(t))
@@ -42,7 +35,7 @@ func TestTheRelayPresentsItsClientCertificateAndTrustsOnlyItsRoots(t *testing.T)
 		{"an upstream signed by another CA is refused", &tls.Config{RootCAs: otherRoots, GetClientCertificate: present}, http.StatusBadGateway},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			up := fakeupstream.NewTLS(&tls.Config{Certificates: []tls.Certificate{servingPair},
+			up := fakeupstream.NewTLS(&tls.Config{Certificates: []tls.Certificate{serving.Pair(t)},
 				ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: client.Roots})
 			t.Cleanup(up.Close)
 			proto := make(chan int, 1)
