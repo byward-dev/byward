@@ -24,10 +24,12 @@ var bounded = map[string]string{
 }
 
 // CheckCollected checks that tables, every table of an SQL adapter's migrated schema, are each a
-// Spent record, a table collectedBy names a case of Run for, or bounded; and that every Spent record
-// and collectedBy table is in the schema. So a new table fails it until a test shows Collect drops its
-// old rows, or it is named bounded with a reason, and no table grows without bound unnoticed.
-func CheckCollected(t *testing.T, tables []string) {
+// Spent record, a table collectedBy names a case of Run for, one of swept, or bounded; and that every
+// Spent record, collectedBy table and swept table is in the schema. swept are the adapter's own
+// tables that another sweep than Collect empties, each pinned by the adapter's own test of that sweep.
+// So a new table fails it until a test shows its old rows are removed, or it is named bounded with a
+// reason, and no table grows without bound unnoticed.
+func CheckCollected(t *testing.T, tables []string, swept ...string) {
 	t.Helper()
 	inRun := map[string]bool{}
 	for _, c := range runCases {
@@ -43,10 +45,14 @@ func CheckCollected(t *testing.T, tables []string) {
 	for _, r := range spentRecords {
 		pinnedBy[string(r.kind)] = "CollectDropsExpiredSpent"
 	}
+	for _, table := range swept {
+		pinnedBy[table] = "the adapter's own sweep test"
+	}
 	for _, table := range tables {
 		if _, ok := pinnedBy[table]; !ok && bounded[table] == "" {
 			t.Errorf("table %s has no test showing Collect drops its old rows: add it to storetest's "+
-				"Spent records or collectedBy, or to bounded with why it cannot grow without bound", table)
+				"Spent records or collectedBy, to the adapter's swept tables, or to bounded with why it cannot grow "+
+				"without bound", table)
 		}
 	}
 	for table, by := range pinnedBy {

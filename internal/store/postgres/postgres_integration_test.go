@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -431,8 +432,14 @@ func collectDropsExpiredSpentRecords(t *testing.T, srv *server) {
 	})
 }
 
-// Every table of the migrated schema is one a test shows Collect drops the old rows of, or one
-// that cannot grow without bound (#933).
+// sweptBy names the adapter's own tables that another sweep than Collect empties, each with the case
+// that fails when the sweep stops removing their rows: a function, so a case that goes fails to build.
+var sweptBy = map[string]func(*testing.T, *server){
+	"rate_limits": theSweepDropsOnlyFullBuckets, // SweepRateLimits (#902)
+}
+
+// Every table of the migrated schema is one a test shows Collect, or the adapter's own sweep, drops
+// the old rows of, or one that cannot grow without bound (#933).
 func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
 	_, db := srv.open(t)
 	rows, err := srv.conn(t, db).Query(ctx, `SELECT table_name FROM information_schema.tables
@@ -440,7 +447,7 @@ func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
 	must(t, err)
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	must(t, err)
-	storetest.CheckCollected(t, tables)
+	storetest.CheckCollected(t, tables, slices.Collect(maps.Keys(sweptBy))...)
 }
 
 // While another replica collects (it holds the collect lock), Collect returns at once having
