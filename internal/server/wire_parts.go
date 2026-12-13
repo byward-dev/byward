@@ -43,6 +43,9 @@ type authParts struct {
 	// gates are each resource's access gate, by its URL: the proxy's gate, narrowed by the resource's
 	// own rules (ADR-0035 §6).
 	gates map[string]*gate.Gate
+	// permissions are each gateway upstream's tool permissions, by permissionKey; nil (absent)
+	// allows everything. SPIKE (#907).
+	permissions map[string]*gate.Permissions
 	// appGate admits app-only callers; nil while BYWARD_APP_TOKENS is off.
 	appGate *gate.AppGate
 	// warnings are logged at every start and reported by check and doctor.
@@ -203,6 +206,11 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	for i := range cfg.Resources {
 		p.warnings = append(p.warnings, resourceWarnings(cfg, &cfg.Resources[i], p.idp.gateIdP == gate.Entra)...)
 	}
+	var permWarnings []Warning
+	if p.permissions, permWarnings, err = toolPermissions(cfg, p.idp.gateIdP); err != nil {
+		return nil, err
+	}
+	p.warnings = append(p.warnings, permWarnings...)
 	if cfg.AppTokens == "entra" {
 		if p.idp.appTokens == nil {
 			return nil, fmt.Errorf("%s=entra needs %s=entra", cfg.Values.NameAsGiven("app-tokens"), cfg.Values.NameAsGiven("idp")) // defensive: config refuses it first

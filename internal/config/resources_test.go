@@ -444,7 +444,7 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	// Gate is a resources file's only: the flat settings' gate is the proxy's (Config.Gate*), which
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
 	// Gateway too: gateway mode is the resources file's only (ADR-0036 §1). SPIKE (#907).
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Gateway": true}
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Gateway": true, "Permissions": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {

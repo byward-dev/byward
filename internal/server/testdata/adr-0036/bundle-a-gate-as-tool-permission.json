@@ -1,0 +1,29 @@
+{
+  "callers": {
+    "app-users": { "roles": ["byward.app"] }
+  },
+  "resources": [
+    {
+      "name": "probes",
+      "path": "/mcp",
+      "resource-name": "byward probes",
+      "scope-description": "Call the probe tools (bundle A test)",
+      "assertion-claims": ["roles", "email", "name"],
+      "upstreams": [
+        {
+          "name": "a",
+          "upstream-url": "https://probe-a.example.com/mcp",
+          "assertion-header": "X-Byward-Assertion"
+        },
+        {
+          "name": "b",
+          "upstream-url": "https://probe-b.example.com/mcp",
+          "assertion-header": "X-Byward-Assertion",
+          "tools": [
+            { "callers": ["app-users"], "allow": ["*"] }
+          ]
+        }
+      ]
+    }
+  ]
+}

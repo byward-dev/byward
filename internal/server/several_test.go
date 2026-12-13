@@ -77,6 +77,10 @@ type severalOptions struct {
 	// answered by gateway (ups[resourceA] records it), and files, the fake stdio upstream (legacy
 	// MCP). SPIKE (#907).
 	gateway http.HandlerFunc
+	// callers is the file's callers object, and upstreamKeys more keys of a gateway upstream, by its
+	// name (ADR-0036 §24). SPIKE (#907).
+	callers      map[string]any
+	upstreamKeys map[string]map[string]any
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
@@ -149,11 +153,15 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 			if err := os.WriteFile(cred, []byte("key-for-weather"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			e := map[string]any{"name": r.name, "path": r.path, "scope": r.scope, "upstreams": []map[string]any{
+			gups := []map[string]any{
 				{"name": "weather", "upstream-url": up.URL + "/mcp", "assertion-header": "X-Byward-Identity",
 					"upstream-credential-file": cred, "upstream-credential-header": "X-Api-Key"},
 				{"name": "files", "upstream-command": []string{bin, "-mcp"}},
-			}}
+			}
+			for _, g := range gups {
+				maps.Copy(g, o.upstreamKeys[g["name"].(string)])
+			}
+			e := map[string]any{"name": r.name, "path": r.path, "scope": r.scope, "upstreams": gups}
 			maps.Copy(e, o.keys[r.name])
 			entries = append(entries, e)
 			continue
@@ -190,7 +198,11 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 		entries = append(entries, e)
 	}
 	file := filepath.Join(dir, "resources.json")
-	raw, _ := json.Marshal(map[string]any{"resources": entries})
+	top := map[string]any{"resources": entries}
+	if o.callers != nil {
+		top["callers"] = o.callers
+	}
+	raw, _ := json.Marshal(top)
 	if err := os.WriteFile(file, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}

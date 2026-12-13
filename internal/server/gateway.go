@@ -7,6 +7,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/assertion"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gate"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
@@ -16,6 +17,7 @@ import (
 // (§15, #917 G5). It returns the stdio upstreams' lifecycles. SPIKE (#907).
 func buildGateway(cfg *config.Config, r *config.Resource, subs []*unit, pool *stdio.Pool, log *slog.Logger, o Observability) (http.Handler, []*upstream, error) {
 	var gups []gateway.Upstream
+	perms := map[string]*gate.Permissions{}
 	var ups []*upstream
 	for i := range r.Gateway {
 		sub := &r.Gateway[i]
@@ -23,6 +25,7 @@ func buildGateway(cfg *config.Config, r *config.Resource, subs []*unit, pool *st
 		var down *downstreamTokens
 		if i < len(subs) {
 			minter, down = subs[i].minter, subs[i].downstream
+			perms[sub.Name] = subs[i].permissions
 		}
 		up, err := newUpstream(cfg, sub, pool, log, o, minter, down)
 		if err != nil {
@@ -36,6 +39,9 @@ func buildGateway(cfg *config.Config, r *config.Resource, subs []*unit, pool *st
 	}
 	glog := log.With("resource", r.Name)
 	return gateway.New(gateway.Config{Upstreams: gups, Log: glog,
+		Visible: func(req *http.Request, upstream, tool string) bool {
+			return perms[upstream].Allows(gate.Tools, callerOf(req), tool)
+		},
 		Routed: func(req *http.Request, upstream, tool string) { recordRouted(req.Context(), upstream, tool) },
 		Omitted: func(req *http.Request, upstream, reason string) {
 			glog.WarnContext(req.Context(), "gateway upstream left out of a list", "upstream", upstream, "reason", reason)

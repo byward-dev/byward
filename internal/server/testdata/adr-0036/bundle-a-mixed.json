@@ -1,0 +1,47 @@
+{
+  "callers": {
+    "readers":    { "roles": ["Probe.Read"] },
+    "operators":  { "roles": ["Probe.Operate"] },
+    "night-jobs": { "app-roles": ["Probe.Read"] }
+  },
+  "resources": [
+    {
+      "name": "probes",
+      "path": "/mcp/probes",
+      "resource-name": "byward probes",
+      "scope-description": "Call the probe tools (bundle A test)",
+      "assertion-claims": ["roles", "email", "name"],
+      "upstreams": [
+        {
+          "name": "a",
+          "upstream-url": "https://probe-a.example.com/mcp",
+          "assertion-header": "X-Byward-Assertion",
+          "toolsets": {
+            "read": ["whoami", "echo"]
+          },
+          "tools": [
+            { "callers": ["readers", "night-jobs"], "toolsets": ["read"] },
+            { "callers": ["operators"], "allow": ["*"] }
+          ],
+          "prompts": [
+            { "callers": ["readers", "operators"], "allow": ["*"] }
+          ]
+        },
+        {
+          "name": "b",
+          "upstream-url": "https://probe-b.example.com/mcp",
+          "assertion-header": "X-Byward-Assertion"
+        }
+      ]
+    },
+    {
+      "name": "mail",
+      "path": "/mcp/mail",
+      "upstream-url": "https://mail.example.com/mcp",
+      "assertion-header": "X-Byward-Assertion",
+      "resource-name": "Mail",
+      "scope-description": "Read your mail",
+      "gate-roles": ["Mail.User"]
+    }
+  ]
+}

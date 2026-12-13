@@ -133,6 +133,8 @@ type Config struct {
 	// has no field of a resource's (TestTheFlatSettingsFillTheOneResourceAndNoConfigField).
 	Resources     []Resource
 	ResourcesFile string
+	// Callers are the resources file's named caller sets (ADR-0036 §§4, 24). SPIKE (#907).
+	Callers map[string]CallerSet
 	// DefaultResource is the flat settings' one resource, Resources[0], and nil with a resources file,
 	// even a one-entry one (ADR-0035 §11): the resource a request that names none gets, and the one
 	// whose metadata is also served at the root. Code outside config reads it, never ResourcesFile, to

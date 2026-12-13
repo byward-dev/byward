@@ -13,6 +13,7 @@ import (
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/denylist"
+	"github.com/byward-dev/byward/internal/gate"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/mcpsession"
@@ -55,6 +56,8 @@ type unit struct {
 	// gateway are what each upstream of a gateway resource presents, in its order (ADR-0036 §15):
 	// its own minter and On-Behalf-Of. SPIKE (#907).
 	gateway []*unit
+	// permissions are a gateway upstream's tool permissions; nil allows everything. SPIKE (#907).
+	permissions *gate.Permissions
 }
 
 // buildAuth wires the authorization server: sealing keys, the IdP, client registration, the access
@@ -190,7 +193,7 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 		}
 	}
 	for i := range r.Gateway { // SPIKE (#907): each upstream's own assertion audience and downstream token
-		sub := &unit{}
+		sub := &unit{permissions: w.parts.permissions[permissionKey(r.Name, r.Gateway[i].Name)]}
 		for _, feature := range resourceFeatures {
 			if err := feature(w, &r.Gateway[i], sub); err != nil {
 				return nil, err

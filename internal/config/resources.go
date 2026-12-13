@@ -39,6 +39,10 @@ type Resource struct {
 	// per resource keeps working.
 	Gateway []Resource
 
+	// Permissions are a gateway upstream's tool-permission rules (ADR-0036 §§4, 24); empty for a
+	// resource, and for an upstream with no rules. SPIKE (#907).
+	Permissions Permissions
+
 	// Gate is the resource's own gate rule lists (ADR-0035 §6), which a user must pass as well as the
 	// proxy's gate; empty for the flat settings' resource, and for one that adds no rules.
 	Gate GateRules
@@ -148,7 +152,7 @@ const (
 var ReservedPaths = []string{"/.well-known", "/authorize", "/consent", "/assets", "/callback", "/token", "/revoke", "/register", "/metrics", "/livez", "/readyz"}
 
 // resourceFileKeys are the keys of the resources file's top level.
-var resourceFileKeys = map[string]bool{"resources": true}
+var resourceFileKeys = map[string]bool{"resources": true, "callers": true} // SPIKE (#907): callers
 
 // resourceOwnKeys are a resource's keys that are not settings: its name and its path (ADR-0035 §3).
 var resourceOwnKeys = map[string]bool{"name": true, "path": true}
@@ -204,9 +208,12 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		return append(errs, err)
 	}
 	c.ResourcesFile = path
-	entries, err := readResourcesFile(fileName, path, readFile)
+	entries, callers, err := readResourcesFile(fileName, path, readFile)
 	if err != nil {
 		return append(errs, err)
+	}
+	if callers != nil { // SPIKE (#907)
+		errs = append(errs, c.callers(fileName, callers)...)
 	}
 	seenName, seenPath := map[string]bool{}, map[string]bool{}
 	anyHTTP, anyAudience := false, false
@@ -236,6 +243,14 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 			anyAudience = anyAudience || u.Upstream.OBOAudience != ""
 		}
 		c.Resources = append(c.Resources, *r)
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	if c.NoAuth && (c.Callers != nil || slices.ContainsFunc(c.Resources, func(r Resource) bool { // SPIKE (#907)
+		return slices.ContainsFunc(r.Gateway, func(u Resource) bool { return !u.Permissions.empty() })
+	})) {
+		errs = append(errs, errorf("%s: callers and tool-permission rules need authentication: without it no request has claims, so the rules would deny everything; remove them, or turn authentication on", fileName))
 	}
 	if len(errs) > 0 {
 		return errs
@@ -282,26 +297,26 @@ func (c *Config) modeAcrossResources(v *Values, fileName string, anyHTTP bool, s
 // readResourcesFile reads the resources file at path, named fileName, into its resources: a JSON
 // object whose one key, resources, holds an array of at least one and at most maxResources objects.
 // Nothing of the file is quoted in a refusal, and the file is named by its setting, never its path.
-func readResourcesFile(fileName, path string, readFile readFileFunc) ([]json.RawMessage, error) {
+func readResourcesFile(fileName, path string, readFile readFileFunc) ([]json.RawMessage, json.RawMessage, error) {
 	if readFile == nil {
-		return nil, errorf("%s: files are not available", fileName)
+		return nil, nil, errorf("%s: files are not available", fileName)
 	}
 	data, err := readFile(path)
 	switch {
 	// As readSecret refuses a secret's file, the second copy: an existing path is a path, refused
 	// with why; any other is refused in the one format, never shown.
 	case errors.Is(err, fs.ErrPermission):
-		return nil, errorf("%s: the file cannot be read by this process: permission denied; run byward as the file's owner (docker run --user), or chown it to the proxy's user, uid 65532 in the image (see docs/how-to/run-byward.md)", fileName)
+		return nil, nil, errorf("%s: the file cannot be read by this process: permission denied; run byward as the file's owner (docker run --user), or chown it to the proxy's user, uid 65532 in the image (see docs/how-to/run-byward.md)", fileName)
 	case errors.Is(err, syscall.EISDIR):
-		return nil, errorf("%s: the path names a directory, not a file; with docker run -v, a missing host file is created as a directory (see docs/how-to/run-byward.md)", fileName)
+		return nil, nil, errorf("%s: the path names a directory, not a file; with docker run -v, a missing host file is created as a directory (see docs/how-to/run-byward.md)", fileName)
 	case err != nil:
-		return nil, refusedFormAs(fileName, lookup("resources-file"), whole, path, "the path of the resources file, such as /etc/byward/resources.json", "it cannot be read: "+logging.FileError(err).Error())
+		return nil, nil, refusedFormAs(fileName, lookup("resources-file"), whole, path, "the path of the resources file, such as /etc/byward/resources.json", "it cannot be read: "+logging.FileError(err).Error())
 	case len(data) > maxResourcesFileBytes:
-		return nil, errorf("%s: want a file of at most %d bytes; got %d bytes", fileName, maxResourcesFileBytes, len(data))
+		return nil, nil, errorf("%s: want a file of at most %d bytes; got %d bytes", fileName, maxResourcesFileBytes, len(data))
 	}
 	order, top, reason := jsonObject(data)
 	if reason != "" {
-		return nil, errorf("%s: want a JSON object with the key resources; got a file where %s", fileName, reason)
+		return nil, nil, errorf("%s: want a JSON object with the key resources; got a file where %s", fileName, reason)
 	}
 	var errs []error
 	for _, k := range order {
@@ -310,21 +325,21 @@ func readResourcesFile(fileName, path string, readFile readFileFunc) ([]json.Raw
 		}
 	}
 	if len(errs) > 0 {
-		return nil, joinErrors(errs)
+		return nil, nil, joinErrors(errs)
 	}
 	var entries []json.RawMessage
 	raw, ok := top["resources"]
 	switch {
 	case !ok:
-		return nil, errorf("%s: want a JSON object with the key resources; got one without it", fileName)
+		return nil, nil, errorf("%s: want a JSON object with the key resources; got one without it", fileName)
 	case json.Unmarshal(raw, &entries) != nil || entries == nil:
-		return nil, errorf("%s: resources: want an array of resources; got %s", fileName, jsonKind(raw))
+		return nil, nil, errorf("%s: resources: want an array of resources; got %s", fileName, jsonKind(raw))
 	case len(entries) == 0:
-		return nil, errorf("%s: resources: want at least one resource; got an empty array", fileName)
+		return nil, nil, errorf("%s: resources: want at least one resource; got an empty array", fileName)
 	case len(entries) > maxResources:
-		return nil, errorf("%s: resources: want at most %d resources; got %d", fileName, maxResources, len(entries))
+		return nil, nil, errorf("%s: resources: want at most %d resources; got %d", fileName, maxResources, len(entries))
 	}
-	return entries, nil
+	return entries, top["callers"], nil
 }
 
 // resource reads entry i of n, raw, of the resources file at path into a Resource: its name and path,
@@ -814,9 +829,11 @@ func (c *Config) gatewayResource(v *Values, fileName, path, label string, entry 
 				errs = append(errs, errorf("%s: upstreams: upstream %d: %s is the resource's key, not an upstream's", label, j+1, own))
 			}
 		}
-		sub := maps.Clone(up)
 		var name string
 		_ = json.Unmarshal(up["name"], &name)
+		perms, pErrs := permissions(fmt.Sprintf("%s: upstreams: upstream %d", label, j+1), up) // removes the rule keys from up
+		errs = append(errs, pErrs...)
+		sub := maps.Clone(up)
 		if seen[name] {
 			errs = append(errs, errorf("%s: upstreams: want a name no other upstream has; got %s again", label, name))
 		}
@@ -826,6 +843,7 @@ func (c *Config) gatewayResource(v *Values, fileName, path, label string, entry 
 		r, rErrs := c.resource(v, fileName, path, j, len(list), raw, readFile)
 		errs = append(errs, rErrs...)
 		if r != nil {
+			r.Permissions = perms
 			subs = append(subs, *r)
 		}
 	}
