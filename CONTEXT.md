@@ -58,11 +58,11 @@ _Avoid_: proxy AS, OAuth proxy, authorization server (alone)
 The proxy's resource-server role toward **MCP clients**: it serves protected resource metadata (RFC 9728) and admits MCP requests only with a valid **proxy token** (ADR-0013, ADR-0014). One proxy may front several, each at its own path with its own **upstream**, scope and **consent**, from a **resources file**; without one, it fronts one, at the **public URL** (ADR-0035).
 _Avoid_: RS (alone), gateway (alone; see **gateway mode**), resource (alone)
 
-**Direct mode** (proposed, ADR-0036):
+**Direct mode** (ADR-0036):
 How a **protected resource** serves one **upstream**, HTTP or stdio, relaying each request's body unchanged; the default.
 _Avoid_: relay mode, passthrough
 
-**Gateway mode** (proposed, ADR-0036):
+**Gateway mode** (ADR-0036):
 How a **protected resource** serves several **upstreams** at once: it reads the MCP messages, merges the upstreams' lists under prefixed names, routes each call to its upstream, fans lists out to every upstream, and may apply **tool permissions**.
 _Avoid_: gateway (alone), aggregator, virtual server, mux
 
@@ -118,27 +118,27 @@ _Avoid_: OBO client, second app
 The **operator**'s rule for which **users** may use the proxy at all (tenant, app roles, groups, email domain, Google's hosted domain `hd`; the roles and groups claims are configurable for an OIDC **IdP**), checked when a **grant** is created and at every refresh — never per MCP request (ADR-0015). A **protected resource** in a **resources file** may add its own rules, which only narrow the gate for that resource (ADR-0035 §6). Which tools a **user** may use within a resource in **gateway mode** is a **tool permission**, not the gate.
 _Avoid_: policy, ACL, authorization rules (alone)
 
-**Tool permission** (proposed, ADR-0036):
+**Tool permission** (ADR-0036):
 A rule, per **upstream** of a resource in **gateway mode**, saying which **caller sets** may see and use which of its tools, prompts and resources; decided on every MCP request from the roles and groups in the **proxy token** (or an **app-only token**'s app roles or client ID), and what it refuses is hidden.
 _Avoid_: policy, ACL, RBAC (alone), scope
 
-**Caller set** (proposed, ADR-0036):
+**Caller set** (ADR-0036):
 A named set of IdP roles, groups or app identities, defined once in the resources file (`callers`) and named by **tool permissions**, and by a resource's gate to admit **app-only token** callers.
 _Avoid_: principal (collides with **principal type**), role or group (alone)
 
-**Tools view** (proposed, ADR-0036):
+**Tools view** (ADR-0036):
 How a resource in **gateway mode** presents its tools, set per resource (`tools-view`): **merged**, every **upstream**'s tools under prefixed names (the default), or **search**, three fixed meta-tools that find and call them. Prompts and resources are merged in both.
 _Avoid_: routing mode, profile
 
-**Add-on** (proposed, ADR-0036):
+**Add-on** (ADR-0036):
 A step of the merged **tools view** that changes how the caller's visible tools are presented (methods, `_meta`, serialization), never which tools: its output is a subset of the caller's `tools/list`, and it never routes a call.
 _Avoid_: plugin, middleware
 
-**Tool group** (proposed, ADR-0036):
+**Tool group** (ADR-0036):
 A named subset of a caller's tools, for discovery only (the draft MCP groups extension; one per **upstream** by default). A tool group is never a permission unit: what a caller may use is decided only by **tool permissions**.
 _Avoid_: group (alone; it means an IdP group in the **access gate** and **caller sets**), category, tag
 
-**Toolset** (proposed, ADR-0036):
+**Toolset** (ADR-0036):
 A named list of an **upstream**'s exact tool names, defined per upstream and used by its **tool permissions**. Unlike a **tool group**, it decides access.
 _Avoid_: tool group, bundle
 

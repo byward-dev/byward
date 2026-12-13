@@ -1,6 +1,6 @@
 # ADR-0021: Observability — redacted logs, an audit stream, one request ID, telemetry off by default
 
-- Status: Accepted; amended 2026-11-06
+- Status: Accepted; amended 2026-11-06; amended by ADR-0036 (§15)
 - Date: 2026-11-06
 - Issue: #21 (F20)
 
@@ -58,6 +58,9 @@ Runtime (2026-11-06):
    so a tool's arguments and result are never in it, and the header values are what the client
    claims (ADR-0004 §3). It is an audit event, not fields on the request line, because that line is
    written outside authentication.
+   _Amended by ADR-0036 (§15, built after v0.7):_ in gateway mode the gateway reads a request's JSON-RPC
+   method and its tool, prompt or resource name from the body, and logs and the audit take only these
+   two from it; nothing else of a body reaches them.
 4. **Personal data:** logs carry the user key (`tid:oid`) and client IP; email and name only by opt-in;
    no HMAC pseudonyms. The docs hold the log inventory; retention is the operator's.
 5. **Abuse:** events from unauthenticated requests are rate-limited per source and summarised with

@@ -1,6 +1,6 @@
 # ADR-0015: Authorization — an access gate at login and refresh, no per-request denials in v0.1
 
-- Status: Accepted; clarified 2026-11-06, 2026-11-07 (#126); amended 2026-11-06 (slice 1.5), by ADR-0014 (#64) and ADR-0011 (#286); amended by ADR-0035; amended by ADR-0036 (proposed); amended by ADR-0034 (#804)
+- Status: Accepted; clarified 2026-11-06, 2026-11-07 (#126); amended 2026-11-06 (slice 1.5), by ADR-0014 (#64) and ADR-0011 (#286); amended by ADR-0035; amended by ADR-0036; amended by ADR-0034 (#804)
 - Date: 2026-11-05
 - Issue: #13 (F12)
 
@@ -13,7 +13,7 @@ Clients (source): VS Code treats 401 and 403 alike and, on a 403, retries and th
 "needs additional permissions" and asks the user to edit scopes. A hard deny sent as 403 therefore
 loops or misleads. Per-tool rules would need the JSON-RPC body (breaking the byte-transparent relay,
 ADR-0003) or the 2026-07-28 `Mcp-Name` header, which legacy clients do not send.
-_Amended by ADR-0036 (proposed, built after v0.7):_ this client evidence is outdated. VS Code now re-authorizes on a
+_Amended by ADR-0036 (built after v0.7):_ this client evidence is outdated. VS Code now re-authorizes on a
 403 scope challenge, replacing the scopes, then forces a new registration; the TypeScript SDK steps up by
 itself (SEP-2350); the Python, Go and C# SDKs handle `insufficient_scope` (ADR-0036 §11).
 
@@ -45,7 +45,7 @@ Nobody ships 403 step-up.
    redemption at `/token`, on the identity the ID-JAG maps to. A redemption creates a grant with no refresh
    token, so it takes the place of both "grant created" and "every refresh". A denial is audited as at
    sign-in and answered `access_denied`.
-   _Amended by ADR-0036 (proposed, built after v0.7):_ in gateway mode, tool permissions also decide, per MCP request
+   _Amended by ADR-0036 (built after v0.7):_ in gateway mode, tool permissions also decide, per MCP request
    and from the proxy token's roles and groups, which tools, prompts and resources a caller may see and use.
    The gate itself is still checked at login and refresh only.
 2. **Denials:** at login, our error page ("you don't have access — ask your operator"); at refresh,
@@ -75,7 +75,7 @@ Nobody ships 403 step-up.
    exact case-sensitive names, filter every list including streamed ones, deny by default, never fail
    open — and stay simple allow/deny lists (ADR-0001: no policy language). An "exclude guests" option
    using the `acct` claim (`1` for guests per Microsoft's docs) is a later candidate.
-   _Amended by ADR-0036 (proposed, built after v0.7):_ tool permissions exist in gateway mode only, as plain allow
+   _Amended by ADR-0036 (built after v0.7):_ tool permissions exist in gateway mode only, as plain allow
    lists per upstream by caller set, and meet this bar (ADR-0036 §4). A refused name is hidden from every
    list and a call to it answers `-32602` "Unknown tool", never a 403 (ADR-0036 §11).
 

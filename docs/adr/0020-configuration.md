@@ -1,6 +1,6 @@
 # ADR-0020: Configuration — flags and env, secrets from files, one registry
 
-- Status: Accepted; amended 2026-11-17 (#458); amended by ADR-0031 (§4, §6), ADR-0032 (§4); amended by ADR-0035; amended by ADR-0036 (proposed)
+- Status: Accepted; amended 2026-11-17 (#458); amended by ADR-0031 (§4, §6), ADR-0032 (§4); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-06
 - Issue: #19 (F18)
 
@@ -31,7 +31,7 @@ variables.
    with `--dev` and logs a warning. _Amended 2026-11-21 (#590):_ a secret given inline, not empty,
    beside its `*_FILE` or `--*-file` is refused, even with `--dev`, naming both settings and never
    the value: the file would win in silence.
-   _Amended by ADR-0036 (proposed, built after v0.7):_ a secret comes from a file or from the environment, exactly
+   _Amended by ADR-0036 (built after v0.7):_ a secret comes from a file or from the environment, exactly
    one source. A flat setting's own variable may hold it directly (`BYWARD_ENTRA_CLIENT_SECRET`); in the
    resources file a `-env` key names the variable. Files stay the documented default. A secret read from
    the environment is a logged relaxation naming the variable, never the value. Key directories, PEM
@@ -44,7 +44,7 @@ variables.
    _Amended by ADR-0035:_ per-resource settings may come from one JSON file,
    `--resources-file`; with it, the flat form of a per-resource setting is refused. A relative secret
    file path in it resolves against the file's directory, as the static clients file's do.
-   _Amended by ADR-0036 (proposed, built after v0.7):_ the resources file accepts comments and trailing commas
+   _Amended by ADR-0036 (built after v0.7):_ the resources file accepts comments and trailing commas
    (`github.com/tailscale/hujson`, then the same strict reader), and holds the gateway resources' upstreams,
    `callers` and tool permissions.
 4. **One registry in code** holds every setting: name, env, flag, default, secret or not, version
