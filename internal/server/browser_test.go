@@ -88,6 +88,26 @@ func (b *testBrowser) viaIdP(fake *fakeidp.IdP, res *http.Response) *http.Respon
 	return b.send(http.MethodGet, cb.Path+"?"+cb.RawQuery, nil, res.Cookies())
 }
 
+// consent sends the authorization request authorizeQuery(extra) and returns the consent page, its
+// body (read) and its sealed flow; it fails the test when the consent page does not come.
+func (b *testBrowser) consent(extra url.Values) (page *http.Response, body, flow string) {
+	b.t.Helper()
+	page = b.send(http.MethodGet, "/authorize?"+authorizeQuery(extra).Encode(), nil, nil)
+	body = readAll(b.t, page)
+	m := consentFlow.FindStringSubmatch(body)
+	if page.StatusCode != http.StatusOK || m == nil {
+		b.t.Fatalf("authorize %v: %d, want the consent page: %.300s", extra, page.StatusCode, body)
+	}
+	return page, body, html.UnescapeString(m[1])
+}
+
+// answer sends action ("allow" or "deny") for the consent page's flow with its cookies, as the
+// page's form does, and returns the answer unread.
+func (b *testBrowser) answer(flow, action string, cookies []*http.Cookie) *http.Response {
+	b.t.Helper()
+	return b.send(http.MethodPost, "/consent", url.Values{"flow": {flow}, "action": {action}}, cookies)
+}
+
 // allow answers the consent page (its body, already read) with Allow, after the consent delay, and
 // returns the answer: a 303 to the IdP.
 func (b *testBrowser) allow(page *http.Response, body string) *http.Response {
@@ -97,7 +117,7 @@ func (b *testBrowser) allow(page *http.Response, body string) *http.Response {
 		b.t.Fatalf("no consent form: %s", body)
 	}
 	res, err := clientsim.AnswerAllow(broker.ConsentDelay, func() (*http.Response, error) {
-		return b.send(http.MethodPost, "/consent", url.Values{"flow": {html.UnescapeString(flow[1])}, "action": {"allow"}}, page.Cookies()), nil
+		return b.answer(html.UnescapeString(flow[1]), "allow", page.Cookies()), nil
 	})
 	if err != nil {
 		b.t.Fatal(err)
@@ -110,11 +130,7 @@ func (b *testBrowser) allow(page *http.Response, body string) *http.Response {
 // the test when the consent page does not come.
 func (b *testBrowser) callback(fake *fakeidp.IdP, extra url.Values) *http.Response {
 	b.t.Helper()
-	page := b.send(http.MethodGet, "/authorize?"+authorizeQuery(extra).Encode(), nil, nil)
-	body := readAll(b.t, page)
-	if page.StatusCode != http.StatusOK {
-		b.t.Fatalf("authorize %v: %d, want the consent page: %.300s", extra, page.StatusCode, body)
-	}
+	page, body, _ := b.consent(extra)
 	return b.viaIdP(fake, b.allow(page, body))
 }
 
@@ -154,19 +170,14 @@ func TestAnAllowBeforeTheDelayIsShownThePageAgainAndAcceptedWhenSentAgain(t *tes
 	h := httptest.NewServer(srv.Public.Handler)
 	t.Cleanup(h.Close)
 	b := newTestBrowser(t, h.URL, public)
-	page := b.send(http.MethodGet, "/authorize?"+authorizeQuery(nil).Encode(), nil, nil)
-	body := readAll(t, page)
-	flow := consentFlow.FindStringSubmatch(body)
-	if page.StatusCode != http.StatusOK || flow == nil {
-		t.Fatalf("authorize: %d, want the consent page: %.300s", page.StatusCode, body)
-	}
+	page, _, flow := b.consent(nil)
 	var answers []int
 	// A delay of -100ms sends the first Allow at once, too soon; the second waits out the delay itself.
 	res, err := clientsim.AnswerAllow(-100*time.Millisecond, func() (*http.Response, error) {
 		if len(answers) == 1 {
 			time.Sleep(broker.ConsentDelay)
 		}
-		res := b.send(http.MethodPost, "/consent", url.Values{"flow": {html.UnescapeString(flow[1])}, "action": {"allow"}}, page.Cookies())
+		res := b.answer(flow, "allow", page.Cookies())
 		answers = append(answers, res.StatusCode)
 		return res, nil
 	})
