@@ -23,6 +23,15 @@ and the user has to sign in again, which then fails. Until that refresh, their a
 working. To narrow that window, lower `BYWARD_ACCESS_TOKEN_LIFETIME` (down to 5 minutes);
 `byward revoke-user` closes it at once.
 
+**The IdP doesn't tell byward.** No IdP signal reaches byward when a user is disabled.
+- Entra offers third-party resources neither Continuous Access Evaluation nor back-channel logout.
+- Keycloak's back-channel logout doesn't fire when a user is disabled.
+- Okta offers neither.
+
+So make `byward revoke-user` a step of your own offboarding automation, right after the user is
+disabled, and keep the access-token lifetime short. Each refresh asks the IdP again
+([#901 findings](https://github.com/byward-dev/byward/issues/901#issuecomment-7677265152)).
+
 **To cut them off at once,** also run, with the proxy's settings:
 
 ```sh
