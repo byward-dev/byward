@@ -16,8 +16,9 @@ import (
 
 // mintedAssertion holds the jti of the identity assertion withAssertion minted for a request, for
 // the request's mcp_request_handled record; empty when none was (a stdio upstream, or no
-// authentication). Its lock lets several goroutines serving one request record theirs, as a
-// gateway's fan-out sub-requests will (#907 G4); the last one recorded is kept.
+// authentication). Its lock lets several goroutines serving one request record theirs (#907 G4);
+// the last one recorded is kept. Gateway mode will leave it out of a fan-out's record, which mints
+// one per upstream (ADR-0036 §15).
 type mintedAssertion struct {
 	mu  sync.Mutex
 	jti string

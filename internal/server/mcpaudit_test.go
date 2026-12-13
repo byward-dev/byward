@@ -391,9 +391,9 @@ func TestEachWayARequestEndsIsAuditedAsItEnded(t *testing.T) {
 	})
 }
 
-// A request served by several goroutines that each mint an assertion, as a gateway's fan-out
-// sub-requests will (#907 G4), is audited once, with the jti of one of them. Run with -race, the
-// test shows their records do not race.
+// A request served by several goroutines that each mint an identity assertion (#907 G4) is
+// audited once, with the jti of one of them. Run with -race, the test shows their records do not
+// race.
 func TestAssertionsMintedConcurrentlyForOneRequestAreAuditedOnceWithOneOfThem(t *testing.T) {
 	var logs bytes.Buffer
 	rec := audit.New(logging.New(&logs, "json"), nil, time.Now)
