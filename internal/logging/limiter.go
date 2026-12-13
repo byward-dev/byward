@@ -28,18 +28,19 @@ type limit struct {
 // NewLimiter allows burst events per source per window and tracks at most maxKeys sources. When a
 // new source finds the table full, sources whose window has ended are dropped, at most once per
 // window (the same throttle as internal/ratelimit/ratelimit.go's sweep and
-// internal/apptoken/apptoken.go's prune; each drops by its own rule); if the table is still full, the new source shares one
-// overflow entry with the same limit, as ratelimit's overflow bucket (#904). An attacker cycling
-// addresses can neither flood the log nor grow the map, and a full table is summarised by the
-// overflow entry's `suppressed=N`, not dropped silently: a dropped source's unreported count moves
-// to it too.
+// internal/apptoken/apptoken.go's prune; each drops by its own rule); if the table is still full,
+// the new source shares one overflow entry with the same limit, as ratelimit's overflow bucket
+// (#904). An attacker cycling addresses can neither flood the log nor grow the map, and a full
+// table is summarised, not dropped silently: what the overflow entry suppressed, and a dropped
+// source's unreported count, are reported with the overflow entry's next event or, once the table
+// has room, the next new source's first.
 func NewLimiter(burst int, window time.Duration, maxKeys int, now func() time.Time) *Limiter {
 	return &Limiter{burst: burst, window: window, maxKeys: maxKeys, now: now, sources: map[string]*limit{}}
 }
 
 // Allow reports whether an event from source may be logged, and how many events were suppressed
-// since the last one that was: from source, or, for a source that shares the overflow entry, from
-// every source that shared it or was dropped from a full table.
+// since the last one that was: from source, or, on the overflow entry's events and a new source's
+// first, from the sources that shared the overflow entry or were dropped from a full table.
 func (l *Limiter) Allow(source string) (ok bool, suppressed int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -53,6 +54,9 @@ func (l *Limiter) Allow(source string) (ok bool, suppressed int) {
 		if len(l.sources) < l.maxKeys {
 			s = &limit{start: now}
 			l.sources[source] = s
+			if l.overflow != nil { // the table has room again: the first new source reports what the overflow entry holds
+				s.suppressed, l.overflow.suppressed = l.overflow.suppressed, 0
+			}
 		} else {
 			s = l.overflowEntry(now)
 		}

@@ -63,7 +63,8 @@ Runtime (2026-11-06):
 5. **Abuse:** events from unauthenticated requests are rate-limited per source and summarised with
    `suppressed=N`. *Amended 2026-12-13 (#904):* the limit stays per replica (sharing it would cost a
    store write per limited event); a full key table gives new keys one shared overflow budget whose
-   `suppressed=N` also carries the counts of keys removed from it, so a full table is never silent.
+   `suppressed=N` also carries the counts of keys removed from it, reported on its next record or,
+   once the table has room, the next new key's first, so a full table is never silent.
 6. **stdio stderr:** each line becomes a log record tagged with the upstream, the process and the user
    key; lines over 8 KiB are truncated; rate-limited.
 7. **IdP errors** log the error code (AADSTS for Entra), `trace_id` and `correlation_id`.
