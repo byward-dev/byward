@@ -123,7 +123,7 @@ func (r *stdioRig) held() held {
 	var h held
 	r.m.mu.Lock()
 	h.live = len(r.m.entriesLocked())
-	for k, e := range r.m.pool.procs {
+	for k, e := range r.m.pool.procs { // the same filter as bobs in caps_test.go
 		if k.m != r.m {
 			continue
 		}

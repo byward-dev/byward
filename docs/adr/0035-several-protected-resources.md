@@ -226,7 +226,7 @@ audience is that resource. What clients actually do differs:
       `stdio-max-processes-per-resource`, unset by default (no resource tier), at most
       `stdio-max-processes`.
       _Amended 2026-12-12 (#883):_ the key table is the `Pool`'s, keyed by `Manager` and key, so two
-      resources may use the same key; the admission rules are the `Pool`'s too. One step decides which
+      resources still may use the same key; the admission rules are the `Pool`'s too. One step decides which
       cap is full and which process to wait for or evict, another evicts it; the victim's own
       `Manager`'s `Evicted` still reports it.
     - **The gate.** The global gate and a resource's rules compose into one value that implements the

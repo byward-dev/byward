@@ -676,7 +676,7 @@ func (m *Manager) openTokenSocket(dir string, id Identity, latest func() Identit
 func (m *Manager) forget(e *entry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if k := (procKey{m, e.key}); m.pool.procs[k] == e {
+	if k := (procKey{m, e.key}); m.pool.procs[k] == e { // as in evictLocked: the key may be another entry's now
 		delete(m.pool.procs, k)
 	}
 	delete(m.pool.live, e)
