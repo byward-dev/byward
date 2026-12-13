@@ -196,8 +196,29 @@ func checkClassified(reg []Setting) {
 			panic("config: setting " + s.Name + " has a StdioHint and BothUpstreams: give it one of them")
 		case !upstreamGroup && !s.BothUpstreams && s.StdioHint == "":
 			panic("config: setting " + s.Name + " does not say which upstream mode it is for: give it a StdioHint if only an HTTP upstream reads it, or BothUpstreams")
+		case s.resourceKey() && s.Secret() && s.level() != levelUpstream:
+			panic("config: setting " + s.Name + " is a secret of the resource, but only an upstream lists the files its secrets are read from: put it in an upstream's group")
 		}
 	}
+}
+
+// level is where a resource's key belongs (#955): on the resource itself (levelResource: its
+// metadata, scope, consent wording and gate) or on its upstream (levelUpstream).
+type level string
+
+const (
+	levelResource level = "resource"
+	levelUpstream level = "upstream"
+)
+
+// level is s's level as a resource's key, by its group: the upstream modes', the identity's to the
+// upstream and the downstream tokens' are the upstream's; any other is the resource's.
+func (s Setting) level() level {
+	switch s.Group {
+	case GroupHTTPUpstream, GroupStdioUpstream, GroupIdentity, GroupDownstreamTokens:
+		return levelUpstream
+	}
+	return levelResource
 }
 
 // familyEnablers are the settings EnabledBy may name, the families a walk checks by EnabledBy: cimd
