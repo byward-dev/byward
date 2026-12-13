@@ -40,6 +40,7 @@ func BenchmarkAllow(b *testing.B) {
 			}
 		}
 		b.Run(tc.name, func(b *testing.B) {
+			_, _, _ = l.Allow(context.Background(), Token, tc.ip) // the first new address sweeps; the loop then measures between sweeps
 			for b.Loop() {
 				if tc.sweep {
 					l.tables[Token].lastSweep = time.Time{} // a sweep is due; the clock stands, so no bucket refills

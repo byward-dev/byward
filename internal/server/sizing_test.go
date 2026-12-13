@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"runtime/metrics"
 	"slices"
 	"strconv"
@@ -109,13 +109,13 @@ func TestSizingCPUAndMemory(t *testing.T) {
 
 	up := httptest.NewServer(loadUpstream())
 	t.Cleanup(up.Close)
-	runtime.GC()
+	debug.FreeOSMemory()
 	before := goMemory()
 	proxy, tokens := loadProxy(t, up.URL, 0)
 	direct := &loadSide{name: "direct", base: up.URL, client: loadClient()}
 	via := &loadSide{name: "proxy", base: proxy.URL, host: "mcp.example.com", client: loadClient(), tokens: tokens}
 	via.openSessions(t)
-	runtime.GC()
+	debug.FreeOSMemory()
 	res.IdleMem = goMemory() - before
 	direct.openSessions(t)
 
@@ -149,7 +149,7 @@ func parseRates(s string) ([]int, error) {
 }
 
 // sizeRate measures pairs round pairs at rate after a discarded warm-up pair, alternating which side
-// goes first, and returns the medians of the proxy's share: the proxied round's CPU and peak memory
+// goes first (the pairing as runLoad's, internal/server/load_test.go), and returns the medians of the proxy's share: the proxied round's CPU and peak memory
 // minus the direct round's.
 func sizeRate(t *testing.T, direct, via *loadSide, rate, pairs int, d time.Duration) sizingRate {
 	t.Helper()
@@ -194,7 +194,7 @@ type measured struct {
 // and its peak Go memory, sampled every 20 ms.
 func measureRound(t *testing.T, side *loadSide, rate int, d time.Duration) measured {
 	t.Helper()
-	runtime.GC()
+	debug.FreeOSMemory()
 	stop := make(chan struct{})
 	var peak int64
 	var wg sync.WaitGroup
@@ -223,7 +223,8 @@ func measureRound(t *testing.T, side *loadSide, rate int, d time.Duration) measu
 // against direct, the HTTP upstream's direct side. Every request goes to the user's open session: an
 // echo of 2 KB (as the HTTP mix's tool result), and every fifth a request answered after two progress
 // notifications, streamed. The upstream processes' own CPU is not this process's and is not counted;
-// the in-process HTTP upstream the direct side reaches is, so the proxy's figure is slightly low.
+// the in-process HTTP upstream the direct side reaches is, and its mix differs, so the proxy's
+// figure is a lower bound.
 func sizeStdio(t *testing.T, direct *loadSide, rate, pairs int, d time.Duration) sizingStdio {
 	t.Helper()
 	bin, err := fakeStdio()
@@ -235,9 +236,9 @@ func sizeStdio(t *testing.T, direct *loadSide, rate, pairs int, d time.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.GC()
-	before := goMemory()
 	proxy, tokens := serveLoadProxy(t, cfg, 0)
+	debug.FreeOSMemory()
+	before := goMemory() // after the proxy's wiring: only the sessions and their processes count
 	arg := strings.Repeat("x", 2048)
 	via := &loadSide{name: "stdio", base: proxy.URL, host: "mcp.example.com", client: loadClient(), tokens: tokens, body: func(k int) string {
 		if k%5 == 4 {
@@ -246,7 +247,7 @@ func sizeStdio(t *testing.T, direct *loadSide, rate, pairs int, d time.Duration)
 		return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"echo","params":{"text":%q}}`, k, arg)
 	}}
 	via.openSessions(t)
-	runtime.GC()
+	debug.FreeOSMemory()
 	procs, rss := processesRunning(t, bin)
 	if procs != loadUsers {
 		t.Fatalf("%d upstream processes run, want one for each of the %d users", procs, loadUsers)
@@ -297,30 +298,23 @@ func goMemory() int64 {
 // sizeRefresh measures n refresh grants at /token, one after another, each rotating the refresh
 // token the one before returned, on the proxy wired as in production with its SQLite store. The IdP
 // adapter is refreshingIdP, which answers at once without signing, so the figure is byward's own.
-// Each comes from its own address, so the per-address limit lets every one through.
+// The /token limit is raised to its maximum, so the per-address limit lets every one through.
 func sizeRefresh(t *testing.T, n int) sizingRefresh {
 	t.Helper()
-	cfg := loadConfig(t, "https://mcp.example.com/mcp")
+	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_OAUTH_RATE_LIMITS=token=10000")
 	s, wired, _, _ := signedInServer(t, cfg)
 	rt := seedSignedInUser(t, wired, "sizing-grant", time.Now())
 	lat := make([]time.Duration, n)
 	start := cpuTime(t)
 	for i := range n {
-		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"test-app"}}
-		r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/token", strings.NewReader(form.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:1", i>>16&255, i>>8&255, i&255)
-		w := httptest.NewRecorder()
 		began := time.Now()
-		s.Public.Handler.ServeHTTP(w, r)
+		code, body := postRefresh(t, s, rt)
 		lat[i] = time.Since(began)
-		var body struct {
-			RefreshToken string `json:"refresh_token"`
+		next, _ := body["refresh_token"].(string)
+		if code != http.StatusOK || next == "" {
+			t.Fatalf("refresh %d: %d %v", i, code, body)
 		}
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.RefreshToken == "" {
-			t.Fatalf("refresh %d: %d %s", i, w.Code, w.Body)
-		}
-		rt = body.RefreshToken
+		rt = next
 	}
 	cpu := cpuTime(t) - start
 	slices.Sort(lat)
@@ -373,6 +367,7 @@ func sizeRebuild(t *testing.T) sizingRebuild {
 	return sizingRebuild{Revocations: len(revs), CPU: (cpuTime(t) - startCPU) / sizingRebuilds, Wall: time.Since(began) / sizingRebuilds, Every: sizingRebuildEvery}
 }
 
+// write saves r as JSON at path, as loadResult.write does.
 func (r sizingResult) write(t *testing.T, path string) {
 	t.Helper()
 	b, err := json.MarshalIndent(r, "", "  ")

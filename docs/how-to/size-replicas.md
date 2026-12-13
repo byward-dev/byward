@@ -11,12 +11,12 @@ order of magnitude, and measure on your own hardware before you set tight limits
 
 | What | Cost on the measured machine | Grows with |
 |---|---|---|
-| MCP requests, HTTP upstream | 302–419 µs of CPU each: **2,400–3,300 requests a second per core** | request rate |
-| Memory at idle | 4.7 MiB with 50 users and their MCP sessions | users and sessions |
-| Memory under load | No measurable rise up to 1,000 requests a second (at most 0.5 MiB) | requests in flight |
-| A stdio upstream | 92 KiB of byward's memory per upstream process, plus the MCP server's own | upstream processes (at most `BYWARD_STDIO_MAX_PROCESSES`, default 64) |
-| A refresh at `/token` | 1.5 ms of CPU, 14 ms at the median (SQLite) | active clients: one per access-token lifetime |
-| The deny list's rebuild, every 5 s | 10 ms of CPU for 11,000 revocations: 0.2 % of a core | revocations in the last 61 minutes |
+| MCP requests, HTTP upstream | 262–481 µs of CPU each: **2,100–3,800 requests a second per core** | request rate |
+| Memory at idle | 4.2 MiB with 50 users and their MCP sessions | users and sessions |
+| Memory under load | 1.8 MiB more at 1,000 requests a second; none measurable at 250 | requests in flight |
+| A stdio upstream | 136 KiB of byward's memory per upstream process, plus the MCP server's own | upstream processes (at most `BYWARD_STDIO_MAX_PROCESSES`, default 64) |
+| A refresh at `/token` | 1.3 ms of CPU, 9 ms at the median (SQLite) | active clients: one per access-token lifetime |
+| The deny list's rebuild, every 5 s | 9.6 ms of CPU for 11,000 revocations: 0.2 % of a core | revocations in the last 61 minutes |
 | The OAuth endpoints' rate limit | 49–53 ns a request; a 1.3 ms sweep of a full table at most once a second per endpoint | addresses seen |
 | The in-flight cap | 64 MCP requests at once per replica: the ceiling when the upstream is slow ([below](#the-in-flight-cap)) | the upstream's latency |
 
@@ -37,17 +37,17 @@ direct one, so it includes its own hop to the upstream.
 
 | Rate (requests a second) | Proxy CPU a request | Requests a second per core | Cores used | Proxied p50 | Proxied p99 |
 |---|---|---|---|---|---|
-| 250 | 419 µs | 2,380 | 0.10 | 0.87 ms | 3.3 ms |
-| 500 | 379 µs | 2,640 | 0.19 | 0.48 ms | 1.3 ms |
-| 1,000 | 302 µs | 3,310 | 0.30 | 0.35 ms | 1.8 ms |
+| 250 | 481 µs | 2,080 | 0.12 | 0.81 ms | 2.3 ms |
+| 500 | 368 µs | 2,710 | 0.18 | 0.50 ms | 1.6 ms |
+| 1,000 | 262 µs | 3,810 | 0.26 | 0.42 ms | 2.5 ms |
 
-- **CPU grows with the rate**, at 300–420 µs a request. The cost per request falls at higher
+- **CPU grows with the rate**, at 260–480 µs a request. The cost per request falls at higher
   rates, as connections and buffers are reused more.
 - **The p99s** come from a machine doing other work. The [load test](../maintainers/load-test.md)
   gates the latency byward adds, on an idle CI runner.
 - **What a request costs depends on it.** Signing the identity assertion is most of byward's own work
-  per request (`BenchmarkMint`, 27 µs; [benchmarks](../maintainers/benchmarks.md#baseline)). A
-  token with 200 groups costs 24 µs more to open than one with a few roles. Large or long-streamed
+  per request (`BenchmarkMint`, 27 µs in the [benchmarks' baseline](../maintainers/benchmarks.md#baseline)
+  of 2026-12-05). A token with 200 groups costs 23 µs more to open than one with a few roles. Large or long-streamed
   responses cost more to relay than this mix's 2 KB.
 
 ## The in-flight cap
@@ -71,18 +71,19 @@ answer:
   average does.
 - **Watch `byward_upstream_in_flight`** against 64. A replica that often reaches the cap needs
   another replica or a faster upstream, not more CPU.
-- The sizing run's upstream answers at once, so it measures the CPU, not this cap. Even so, a run
-  at 2,000 requests a second got `503`s from the cap on the measured machine, so the run's rates
-  stop at 1,000.
+- The sizing run's upstream answers at once, so it measures the CPU, not this cap. Even so, an
+  earlier run at 2,000 requests a second got `503`s from the cap on the measured machine, so the
+  run's rates stop at 1,000.
 
 ## Memory
 
-- **At idle**, the proxy held 4.7 MiB more than the harness without it, after a garbage
+- **At idle**, the proxy held 4.2 MiB more than the harness without it, after a garbage
   collection, with 50 users and an MCP session each. That is Go's memory taken from the operating
   system and not given back, close to resident memory.
-- **Under load**, the proxied round's peak memory, sampled every 20 ms, was 0.02 to 0.5 MiB
-  above the direct round's at every rate up to 1,000 requests a second: no rise this method can
-  tell from noise.
+- **Under load**, the proxied round's peak memory, sampled every 20 ms, was 1.8 MiB above the
+  direct round's at 1,000 requests a second and 0.4 MiB above at 500; at 250 the difference was
+  within noise (−0.3 MiB). Memory is returned to the operating system before each round, so one
+  round's peak does not carry into the next.
 - **What grows:** each request in flight holds its buffers, and each user's MCP session, rate-limit
   bucket and cached tokens hold a little. The tables that track client addresses are bounded:
   100,000 addresses for each OAuth endpoint's rate limit and 10,000 sources for the audit stream's
@@ -96,24 +97,24 @@ refuses to start with a stdio upstream and PostgreSQL ([deploy](deploy.md#1-choo
 
 | What | Measured |
 |---|---|
-| byward's memory per upstream process | 92 KiB |
+| byward's memory per upstream process | 136 KiB |
 | The fake upstream's own resident memory per process | 5.4 MiB (a small Go program; your MCP server's differs) |
-| byward's CPU per request through stdio, at 250 requests a second | 203 µs |
+| byward's CPU per request through stdio, at 250 requests a second | 182 µs |
 
 - **Memory is the MCP server's.** At the default `BYWARD_STDIO_MAX_PROCESSES` of 64, plan for 64
   times your server's resident memory, plus byward's own. Measure your server's with
   `ps -o rss= -p <pid>` while it serves a session.
 - **CPU is the MCP server's too**, in its own processes, which the figure above does not count.
   The run compares the stdio round with the HTTP upstream's direct round, which also spends CPU on
-  the in-process HTTP upstream, so byward's figure is slightly low.
+  the in-process HTTP upstream and sends a different mix, so byward's figure is a lower bound: by
+  how much was not measured.
 - The stdio run sends 2 KB echoes and requests answered after two progress notifications, all in
   each user's open session: the fake upstream serves no other tools.
 
 ## The OAuth endpoints
 
-- **A refresh** at `/token` cost 1.5 ms of CPU and took 14 ms at the median (p99 55 ms), 2,000
-  in a row, on the SQLite store, with an IdP adapter that answers at once. Most of the time is the
-  store's writes reaching the disk. A real refresh also waits for the IdP's token endpoint. Each
+- **A refresh** at `/token` cost 1.3 ms of CPU and took 9.0 ms at the median (p99 18 ms), 2,000
+  in a row, on the SQLite store, with an IdP adapter that answers at once. A real refresh also waits for the IdP's token endpoint. Each
   active client refreshes about once per access-token lifetime (`BYWARD_ACCESS_TOKEN_LIFETIME`,
   default 1 hour): 10,000 active users make about 3 refreshes a second, a few thousandths of a core.
 - **A sign-in** (`/authorize`, the IdP's callback, the consent page and the code's redemption) was
@@ -134,17 +135,19 @@ refuses to start with a stdio upstream and PostgreSQL ([deploy](deploy.md#1-choo
 
 Every replica rebuilds its deny list from the store every 5 s. The rebuild reads every revocation
 from the last 61 minutes. With 10,000 revoked grants and 1,000 user cut-offs on the SQLite store, it
-cost 10 ms of CPU and took 7 ms: 0.2 % of one core, whatever the request rate. It grows with the
+cost 9.6 ms of CPU and took 7.0 ms: 0.2 % of one core, whatever the request rate. It grows with the
 revocations of the last hour, not with traffic. Checking a token against the list costs 12–21 ns
-(`BenchmarkDenied`; [benchmarks](../maintainers/benchmarks.md#baseline)).
+(`BenchmarkDenied`, in the [benchmarks' baseline](../maintainers/benchmarks.md#baseline) of
+2026-12-05).
 
 ## The machine
 
 Measured on 2026-12-13 on `main` at 81c95efa (after #942) with this page's harness, with
 go1.27.5 darwin/arm64, on an Apple M4 Pro with 14 cores and 48 GB, running macOS 26.6.2, with the
-SQLite store on its internal SSD. The machine was shared with other work, with load averages of 6 to
-35 during the sizing run and 7 to 11 during the benchmarks. The benchmarks ran 10 rounds; the
-figures are their medians, within ±15 %.
+SQLite store on its internal SSD. The machine was shared with other work, with load averages of 3 to
+9 during the sizing run and 7 to 11 during the benchmarks. The `BenchmarkAllow` figures ran 10
+rounds; the figures are their medians. `BenchmarkMint`, `BenchmarkOpen` and `BenchmarkDenied` are
+the benchmarks' baseline of 2026-12-05.
 
 Not measured: the PostgreSQL store, TLS at the proxy (`BYWARD_TLS_CERT_FILE`), a full sign-in, and
 Linux. Expect TLS at the proxy to add the cost of each TLS handshake and of encrypting the
@@ -158,7 +161,8 @@ BENCH_PKGS="./internal/ratelimit/ ./internal/logging/" mise run bench   # the li
 ```
 
 `mise run sizing` runs `TestSizingCPUAndMemory` (`internal/server/sizing_test.go`, behind the `load`
-build tag). Most of its time goes to seeding the 11,000 revocations into SQLite. Flags, after
+build tag). About half of its time goes to the measured rounds, and much of the rest to seeding
+the 11,000 revocations into SQLite, one transaction each, so a slow disk makes it longer. Flags, after
 `-args` when you run `go test` directly:
 
 - `-sizing.rates`: the MCP request rates, default `250,500,1000`;
