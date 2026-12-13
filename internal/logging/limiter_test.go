@@ -27,22 +27,78 @@ func TestLimiterAllowsABurstPerSourceThenReportsTheSuppressedCount(t *testing.T)
 	}
 }
 
-func TestLimiterBoundsTheNumberOfSources(t *testing.T) {
+// The table never grows past maxKeys: while it is full, new sources share one overflow entry with
+// the same limit, and its next event reports what it suppressed, so a full table is summarised, not
+// silent (#904).
+func TestAFullTableSharesOneOverflowEntry(t *testing.T) {
 	c := fakeclock.New(time.Unix(1_800_000_000, 0))
 	l := NewLimiter(1, time.Minute, 2, c.Now)
+	steps := []struct {
+		source     string
+		advance    time.Duration
+		ok         bool
+		suppressed int
+	}{
+		{source: "a", ok: true},
+		{source: "b", ok: true},
+		{source: "c", ok: true},  // the table is full: c takes the overflow entry's one event
+		{source: "d", ok: false}, // d shares it, and is counted
+		{source: "e", ok: false},
+		{source: "f", advance: time.Minute, ok: true}, // a and b's windows ended: they are dropped, f is tracked
+		{source: "g", ok: true},
+		{source: "h", ok: true, suppressed: 2}, // full again: the overflow entry's next event reports d and e
+		{source: "h", ok: false},
+	}
+	for i, st := range steps {
+		c.Advance(st.advance)
+		if ok, n := l.Allow(st.source); ok != st.ok || n != st.suppressed {
+			t.Fatalf("step %d (%s): ok=%v suppressed=%d, want ok=%v suppressed=%d", i, st.source, ok, n, st.ok, st.suppressed)
+		}
+	}
+	if len(l.sources) != 2 {
+		t.Fatalf("%d sources tracked, want maxKeys 2", len(l.sources))
+	}
+}
+
+// A source dropped from a full table hands its unreported count to the overflow entry, which
+// reports it with its next event (#904).
+func TestADroppedSourcesCountIsReportedByTheOverflowEntry(t *testing.T) {
+	c := fakeclock.New(time.Unix(1_800_000_000, 0))
+	l := NewLimiter(1, time.Minute, 1, c.Now)
 	l.Allow("a")
-	l.Allow("b")
-	if ok, _ := l.Allow("c"); ok {
-		t.Fatal("a third source was tracked beyond maxKeys while the others' windows were open")
-	}
+	l.Allow("a")
+	l.Allow("a") // a has 2 unreported
 	c.Advance(time.Minute)
-	if ok, _ := l.Allow("c"); !ok {
-		t.Fatal("sources whose windows ended were not dropped to make room")
+	if ok, n := l.Allow("b"); !ok || n != 0 {
+		t.Fatalf("b: ok=%v suppressed=%d, want a's ended window dropped and b tracked", ok, n)
 	}
+	if ok, n := l.Allow("c"); !ok || n != 2 {
+		t.Fatalf("c: ok=%v suppressed=%d, want the overflow entry's event reporting a's 2", ok, n)
+	}
+}
+
+// A full table is swept at most once per window, so a flood of new sources does not scan it on
+// every event (#904; as internal/ratelimit's sweep).
+func TestAFullTableIsSweptAtMostOncePerWindow(t *testing.T) {
+	c := fakeclock.New(time.Unix(1_800_000_000, 0))
+	l := NewLimiter(1, time.Minute, 1, c.Now)
+	l.Allow("a")
+	c.Advance(30 * time.Second)
+	if ok, _ := l.Allow("b"); !ok { // swept: a's window is open, so b takes the overflow entry
+		t.Fatal("b: want the overflow entry's event")
+	}
+	c.Advance(31 * time.Second) // a's window has ended, but the last sweep was 31s ago
+	if ok, _ := l.Allow("c"); ok {
+		t.Fatal("c: the table was swept again within a window; want c to share the spent overflow entry")
+	}
+	if _, tracked := l.sources["a"]; !tracked {
+		t.Fatal("a was dropped within a window of the last sweep")
+	}
+	c.Advance(29 * time.Second) // a window since the last sweep
 	if ok, _ := l.Allow("d"); !ok {
-		t.Fatal("after the old windows ended, a second new source must fit (a and b were dropped)")
+		t.Fatal("d: want a dropped by the next sweep and d tracked")
 	}
-	if ok, _ := l.Allow("e"); ok {
-		t.Fatal("a third live source was admitted beyond maxKeys")
+	if _, tracked := l.sources["d"]; !tracked {
+		t.Fatal("d is not tracked after the sweep")
 	}
 }

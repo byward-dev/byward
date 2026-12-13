@@ -62,6 +62,11 @@ What changed in each byward release, for the operators who run it. The format fo
   alone, counted in `byward_rate_limit_degraded_total` and audited as `rate_limit_degraded`. The
   PostgreSQL schema moves to v6, after the consent answers' v5, migrated at startup. SQLite is unchanged
   ([several replicas](docs/reference/rate-limits.md#several-replicas)).
+- **A full audit limiter table is summarised, not silent:** when the 10,000-key table for unauthenticated
+  events is full, records with a new key share one overflow budget of 10 per minute instead of being
+  dropped uncounted, and what it drops, with the unreported counts of keys removed from the table, is
+  reported as `suppressed=N` on its next record. The table is swept at most once a minute. The limit stays
+  per replica ([#904](https://github.com/byward-dev/byward/issues/904)).
 
 ## [0.7.0] - 2026-12-12
 
