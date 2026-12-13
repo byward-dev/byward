@@ -38,10 +38,9 @@ type Resource struct {
 	Gate GateRules
 
 	// settings are the resource's keys as the resources file gives them, or their defaults, in
-	// registry order, for --print-config and the startup log; secretFiles the files its secrets were
-	// read from. Both are empty for the flat settings' resource: Config.Values has those.
-	settings    []Value
-	secretFiles []SecretFile
+	// registry order, for --print-config and the startup log; empty for the flat settings' resource:
+	// Config.Values has those.
+	settings []Value
 
 	values *Values // the resource's keys over the proxy's own settings; nil for the flat settings' resource
 }
@@ -50,6 +49,10 @@ type Resource struct {
 // byward sends it: the operator's credential, the identity assertion and a downstream token (ADR-0035
 // §11). Its fields are filled from the per-resource settings of the same names.
 type Upstream struct {
+	// Name is the upstream's own name in its resource; "" for a resource's one upstream, which every
+	// resource has. Resource is the name of the resource it serves: "" for the flat settings' resource.
+	Name, Resource string
+
 	URL *url.URL // nil for a stdio upstream
 	// HeaderTimeout bounds the wait for the HTTP upstream's response headers.
 	HeaderTimeout time.Duration
@@ -90,6 +93,25 @@ type Upstream struct {
 	// an upstream that adds Bearer itself, #827).
 	OBOScopes                              []string
 	OBOAudience, OBOHeader, OBOHeaderValue string
+
+	// values are the upstream's settings over the proxy's own, as ValuesOfUpstream gives them;
+	// secretFiles the files its secrets were read from. Both are empty for the flat settings'
+	// resource's upstream: Config.Values has those.
+	values      *Values
+	secretFiles []SecretFile
+}
+
+// Label names the upstream in a refusal or a session's upstream ID: its resource and its own name,
+// such as "resource a, upstream weather"; "" for the flat settings' resource's one upstream.
+func (u *Upstream) Label() string {
+	var parts []string
+	if u.Resource != "" {
+		parts = append(parts, "resource "+u.Resource)
+	}
+	if u.Name != "" {
+		parts = append(parts, "upstream "+u.Name)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // DownstreamTokens reports whether the upstream gets a downstream token: Entra's On-Behalf-Of
@@ -114,6 +136,15 @@ func (c *Config) Upstreams() iter.Seq2[*Resource, *Upstream] {
 func (c *Config) ValuesOf(r *Resource) *Values {
 	if r.values != nil {
 		return r.values
+	}
+	return c.Values
+}
+
+// ValuesOfUpstream are the Values u's settings were read from, which name them as the operator gave
+// them, as ValuesOf does for a resource.
+func (c *Config) ValuesOfUpstream(u *Upstream) *Values {
+	if u.values != nil {
+		return u.values
 	}
 	return c.Values
 }
@@ -429,7 +460,8 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	// A resource's checks read the proxy's IdP and other settings of its own from c, as the flat
 	// checks do, and fill only r; two of them also read proxy-level settings into c, alike for every
 	// resource: the stdio caps (upstream) and the exchange client (tokenExchange).
-	r := &Resource{Name: name, Path: mount, secretFiles: rv.SecretFiles(), values: rv}
+	// Every secret a resource's keys give is its upstream's (checkClassified), so the upstream lists the files.
+	r := &Resource{Name: name, Path: mount, values: rv, Upstream: Upstream{Resource: name, values: rv, secretFiles: rv.SecretFiles()}}
 	for _, val := range rv.Effective() {
 		if val.Setting.resourceKey() {
 			r.settings = append(r.settings, val)
@@ -454,7 +486,7 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 	if r.ResourceDocumentation, err = parseResourceDocumentation(v.value("resource-documentation")); err != nil {
 		errs = append(errs, err)
 	}
-	errs = append(errs, c.upstream(r, v, false)...)
+	errs = append(errs, c.upstream(&r.Upstream, v, false)...)
 	if c.NoAuth {
 		// A second copy of checkNoAuth's loop, for a resource's own keys.
 		for _, val := range v.Effective() {
@@ -466,14 +498,14 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 		if r.ScopeDescription, err = parseScopeDescription(v.value("scope-description")); err != nil {
 			errs = append(errs, err)
 		}
-		errs = append(errs, c.assertion(r, v)...)
+		errs = append(errs, c.assertion(&r.Upstream, v)...)
 		errs = append(errs, c.gateLists(v, &r.Gate)...)
 	}
-	errs = append(errs, c.upstreamCredential(r, v)...)
+	errs = append(errs, c.upstreamCredential(&r.Upstream, v)...)
 	if !c.NoAuth {
-		errs = append(errs, c.onBehalfOf(r, v)...)
+		errs = append(errs, c.onBehalfOf(&r.Upstream, v)...)
 	}
-	return append(errs, c.headerClashes(r, v)...)
+	return append(errs, c.headerClashes(&r.Upstream, v)...)
 }
 
 // resourceName reads a resource's name: [a-z0-9-], 1 to maxResourceName characters (ADR-0035 §3).
@@ -703,7 +735,7 @@ func unknownKey(label, key string, known map[string]bool, settings map[string]Se
 // parseScopeDescription reads scope-description: wording for the consent page, at most 200 characters.
 func parseScopeDescription(val Value) (string, error) { return parseWording(val, 200) }
 
-// SecretFiles lists the files secrets were read from: the proxy's own, then each resource's
+// SecretFiles lists the files secrets were read from: the proxy's own, then each upstream's
 // (Values.SecretFiles). The server checks their permissions, and keeps a stdio upstream process
 // out of them.
 func (c *Config) SecretFiles() []SecretFile {
@@ -715,8 +747,8 @@ func (c *Config) SecretFiles() []SecretFile {
 			}
 		}
 	}
-	for _, r := range c.Resources {
-		files = append(files, r.secretFiles...)
+	for _, u := range c.Upstreams() {
+		files = append(files, u.secretFiles...)
 	}
 	return files
 }

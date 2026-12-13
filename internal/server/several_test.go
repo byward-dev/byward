@@ -530,16 +530,17 @@ func TestTheUpstreamIDInSessionIDsNamesTheResourceAndKeepsTheFlatOne(t *testing.
 	mail, _ := url.Parse("https://mail.internal/mcp")
 	for _, c := range []struct {
 		name string
-		r    config.Resource
+		u    config.Upstream
 		want string
 	}{
-		{"flat HTTP", config.Resource{Upstream: config.Upstream{URL: mail}}, "https://mail.internal/mcp"},
-		{"flat stdio", config.Resource{Upstream: config.Upstream{Command: []string{"/usr/bin/mail-mcp"}}}, "stdio:mail-mcp"},
-		{"resource a", config.Resource{Name: "a", Upstream: config.Upstream{URL: mail}}, "resource a: https://mail.internal/mcp"},
-		{"resource b", config.Resource{Name: "b", Upstream: config.Upstream{URL: mail}}, "resource b: https://mail.internal/mcp"},
-		{"stdio resource", config.Resource{Name: "c", Upstream: config.Upstream{Command: []string{"/usr/bin/mail-mcp"}}}, "resource c: stdio:mail-mcp"},
+		{"flat HTTP", config.Upstream{URL: mail}, "https://mail.internal/mcp"},
+		{"flat stdio", config.Upstream{Command: []string{"/usr/bin/mail-mcp"}}, "stdio:mail-mcp"},
+		{"resource a", config.Upstream{Resource: "a", URL: mail}, "resource a: https://mail.internal/mcp"},
+		{"resource b", config.Upstream{Resource: "b", URL: mail}, "resource b: https://mail.internal/mcp"},
+		{"stdio resource", config.Upstream{Resource: "c", Command: []string{"/usr/bin/mail-mcp"}}, "resource c: stdio:mail-mcp"},
+		{"named upstream", config.Upstream{Resource: "g", Name: "mail", URL: mail}, "resource g, upstream mail: https://mail.internal/mcp"},
 	} {
-		if got := upstreamID(&c.r); got != c.want {
+		if got := upstreamID(&c.u); got != c.want {
 			t.Errorf("%s: upstreamID = %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -576,8 +577,8 @@ func TestLoadedSettingsKeepTheUpstreamIDsSealedInSessionIDs(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		var got []string
-		for r := range cfg.Upstreams() {
-			got = append(got, upstreamID(r))
+		for _, u := range cfg.Upstreams() {
+			got = append(got, upstreamID(u))
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: upstream IDs = %q, want %q", c.name, got, c.want)

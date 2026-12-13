@@ -144,16 +144,16 @@ func assertionKeyWarnings(cfg *config.Config, k *assertion.Keys) []Warning {
 }
 
 // assertedClaims maps BYWARD_ASSERTION_CLAIMS to the claims the broker seals into access tokens.
-func assertedClaims(r *config.Resource) broker.Asserted {
+func assertedClaims(u *config.Upstream) broker.Asserted {
 	var a broker.Asserted
-	for _, c := range r.Upstream.AssertionClaims {
+	for _, c := range u.AssertionClaims {
 		switch c {
 		case "roles":
 			a.Roles = true
 		case "groups":
 			a.Groups = true
 		case "email":
-			a.Email, a.UnverifiedEmail = true, r.Upstream.AssertionUnverifiedEmail
+			a.Email, a.UnverifiedEmail = true, u.AssertionUnverifiedEmail
 		case "name":
 			a.Name = true
 		default: // config.AssertionClaimNames and this switch must list the same names
@@ -165,12 +165,12 @@ func assertedClaims(r *config.Resource) broker.Asserted {
 
 // emailWarnings say, at every start, which emails the identity assertion leaves out or carries
 // unverified (ADR-0016, 2026-11-07 amendment).
-func emailWarnings(cfg *config.Config, r *config.Resource, entra bool) []Warning {
-	setting := cfg.ValuesOf(r).Named("assertion-unverified-email")
-	switch email := slices.Contains(r.Upstream.AssertionClaims, "email"); {
-	case !email && r.Upstream.AssertionUnverifiedEmail:
-		return []Warning{{Message: setting + " has no effect", Setting: cfg.ValuesOf(r).Named("assertion-claims"), Fix: "add email to it, or remove " + setting}}
-	case email && r.Upstream.AssertionUnverifiedEmail:
+func emailWarnings(cfg *config.Config, u *config.Upstream, entra bool) []Warning {
+	setting := cfg.ValuesOfUpstream(u).Named("assertion-unverified-email")
+	switch email := slices.Contains(u.AssertionClaims, "email"); {
+	case !email && u.AssertionUnverifiedEmail:
+		return []Warning{{Message: setting + " has no effect", Setting: cfg.ValuesOfUpstream(u).Named("assertion-claims"), Fix: "add email to it, or remove " + setting}}
+	case email && u.AssertionUnverifiedEmail:
 		return []Warning{{Message: "the identity assertion carries emails the IdP has not verified, marked email_verified false", Setting: setting,
 			Fix: "the upstream must never authorize on email; use sub"}}
 	case email && entra:
@@ -185,16 +185,16 @@ func emailWarnings(cfg *config.Config, r *config.Resource, entra bool) []Warning
 
 // wireAssertion is the identity assertion for r's HTTP upstream (ADR-0016): a minter with the shared
 // keys and the upstream as aud; nothing for a stdio upstream.
-func wireAssertion(w *wiring, r *config.Resource, u *unit) error {
+func wireAssertion(w *wiring, u *config.Upstream, part *upstreamUnit) error {
 	k := w.parts.assertionKeys
-	if k == nil || r.Upstream.Command != nil {
+	if k == nil || u.Command != nil {
 		return nil
 	}
 	var err error
-	if u.minter, err = assertion.NewMinter(k, w.cfg.Issuer(), r.Upstream.URL.String(), time.Now); err != nil {
+	if part.minter, err = assertion.NewMinter(k, w.cfg.Issuer(), u.URL.String(), time.Now); err != nil {
 		return err
 	}
 	w.log.Info("identity assertion", "reason", "signing with key "+k.SigningKeyID()+" ("+string(k.SigningAlgorithm())+"), keys "+strings.Join(k.KeyIDs(), " "),
-		"setting", w.cfg.ValuesOf(r).Named("assertion-header"), "value", r.Upstream.AssertionHeader)
+		"setting", w.cfg.ValuesOfUpstream(u).Named("assertion-header"), "value", u.AssertionHeader)
 	return nil
 }

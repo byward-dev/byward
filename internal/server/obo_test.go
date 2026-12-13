@@ -715,7 +715,7 @@ func jwtClaims(t *testing.T, tok string) map[string]any {
 // doctor names the downstream API, the header and the consent it needs.
 func TestDoctorDescribesOnBehalfOf(t *testing.T) {
 	cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{URL: mustURL(t, "https://upstream.example/mcp"), AssertionHeader: "Authorization", OBOScopes: []string{graphUserRead}, OBOHeader: "X-Byward-Downstream-Token"}}}}
-	msg := upstreamResult(cfg, &cfg.Resources[0], noProxy).Message
+	msg := upstreamResult(cfg, &cfg.Resources[0].Upstream, noProxy).Message
 	for _, want := range []string{"On-Behalf-Of", graphUserRead, "X-Byward-Downstream-Token", "admin consent"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("doctor says %q, missing %q", msg, want)
@@ -725,7 +725,7 @@ func TestDoctorDescribesOnBehalfOf(t *testing.T) {
 
 func TestDoctorDescribesOnBehalfOfForAStdioUpstream(t *testing.T) {
 	cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{Command: []string{"/usr/bin/server"}, OBOScopes: []string{graphUserRead}}}}}
-	msg := upstreamResult(cfg, &cfg.Resources[0], noProxy).Message
+	msg := upstreamResult(cfg, &cfg.Resources[0].Upstream, noProxy).Message
 	for _, want := range []string{"BYWARD_DOWNSTREAM_TOKEN_SOCKET", graphUserRead, "admin consent"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("doctor says %q, missing %q", msg, want)
@@ -740,7 +740,7 @@ func TestDoctorDescribesTheTokenExchange(t *testing.T) {
 		"HTTP":  {Resources: []config.Resource{{Upstream: config.Upstream{URL: mustURL(t, "https://upstream.example/mcp"), AssertionHeader: "Authorization", OBOAudience: "downstream-api", OBOHeader: "X-Byward-Downstream-Token"}}}},
 		"stdio": {Resources: []config.Resource{{Upstream: config.Upstream{Command: []string{"/usr/bin/server"}, OBOAudience: "downstream-api"}}}},
 	} {
-		msg := upstreamResult(cfg, &cfg.Resources[0], noProxy).Message
+		msg := upstreamResult(cfg, &cfg.Resources[0].Upstream, noProxy).Message
 		if !strings.Contains(msg, "a token-exchange token for downstream-api") || !strings.Contains(msg, "(set up the IdP for the token exchange") ||
 			strings.Contains(msg, "admin consent") || strings.Contains(msg, "On-Behalf-Of") {
 			t.Errorf("%s upstream: doctor says %q", name, msg)
@@ -877,7 +877,7 @@ func TestWithOBOInAuthorizationTheUpstreamGetsTheDownstreamTokenOrNothing(t *tes
 			return "idp-token", time.Now().Add(time.Hour), nil
 		},
 	}
-	relayTo := httpUpstream(&cfg.Resources[0], log, relay.WithInject(d.inject))
+	relayTo := httpUpstream(&cfg.Resources[0].Upstream, log, relay.WithInject(d.inject))
 	for _, c := range []struct {
 		name string
 		id   resource.Identity

@@ -1399,8 +1399,8 @@ func TestAListenAddressSetToNothingIsTheDefault(t *testing.T) {
 // upstream URL and issuer as Hidden: never as nothing a caller could take for unset, nor as given.
 func TestValuesThatDoNotHoldTheSettingShowTheUpstreamURLAndIssuerAsHidden(t *testing.T) {
 	for name, got := range map[string]string{
-		"its upstream URL":                (&Config{}).ShownUpstreamURL(&Resource{Upstream: Upstream{URL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}}}),
-		"Values without the upstream URL": (&Config{Values: &Values{}}).ShownUpstreamURL(&Resource{Upstream: Upstream{URL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}}}),
+		"its upstream URL":                (&Config{}).ShownUpstreamURL(&Upstream{URL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}}),
+		"Values without the upstream URL": (&Config{Values: &Values{}}).ShownUpstreamURL(&Upstream{URL: &url.URL{Scheme: "https", Host: "up.example", RawQuery: "k=" + canaryText}}),
 		"its issuer":                      (&Config{OIDCIssuer: "https://u:" + canaryText + "@idp.example"}).ShownIssuer(),
 		"Values without the issuer":       (&Config{OIDCIssuer: "https://idp.example/x?k=" + canaryText, Values: &Values{}}).ShownIssuer(),
 	} {
@@ -1425,7 +1425,7 @@ func TestTheUpstreamURLIsShownAsParsedThroughItsShapeOrAsHiddenForAStdioUpstream
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := c.ShownUpstreamURL(&c.Resources[0]); got != tc.want {
+			if got := c.ShownUpstreamURL(&c.Resources[0].Upstream); got != tc.want {
 				t.Errorf("shown as %q, want %q", got, tc.want)
 			}
 		})

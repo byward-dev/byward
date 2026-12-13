@@ -189,7 +189,7 @@ func LoadEnvironment(environ []string, readFile readFileFunc) (*Config, error) {
 
 // authSettings validate authenticated mode's settings, in this order; a feature with settings of its
 // own adds its check here. A check of the proxy's own settings ignores the Resource; one of a
-// resource's fills it.
+// resource's fills it, and one of its upstream's fills that.
 var authSettings = []func(*Config, *Resource, *Values) []error{
 	(*Config).consent,
 	proxyOwn((*Config).idp),
@@ -201,7 +201,7 @@ var authSettings = []func(*Config, *Resource, *Values) []error{
 	proxyOwn((*Config).rateLimitStoreTimeout),
 	proxyOwn((*Config).refreshGrace),
 	proxyOwn((*Config).lifetimes),
-	(*Config).assertion,
+	ofUpstream((*Config).assertion),
 	proxyOwn((*Config).clientSources),
 }
 
@@ -210,9 +210,14 @@ func proxyOwn(check func(*Config, *Values) []error) func(*Config, *Resource, *Va
 	return func(c *Config, _ *Resource, v *Values) []error { return check(c, v) }
 }
 
+// ofUpstream is a check of a resource's upstream's settings as an authSettings entry.
+func ofUpstream(check func(*Config, *Upstream, *Values) []error) func(*Config, *Resource, *Values) []error {
+	return func(c *Config, r *Resource, v *Values) []error { return check(c, &r.Upstream, v) }
+}
+
 // dependentAuthSettings run after every header setting, the upstream credential's included, for
-// checks that compare against them.
-var dependentAuthSettings = []func(*Config, *Resource, *Values) []error{
+// checks of the upstream's settings that compare against them.
+var dependentAuthSettings = []func(*Config, *Upstream, *Values) []error{
 	(*Config).onBehalfOf,
 }
 
@@ -273,7 +278,7 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 		}
 	}
 	if !withFile {
-		errs = append(errs, c.upstream(flat, v, dashes)...)
+		errs = append(errs, c.upstream(&flat.Upstream, v, dashes)...)
 	}
 	errs = append(errs, c.tls(v)...)
 
@@ -321,13 +326,13 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 		}
 		c.ListWarnings = append(c.ListWarnings, c.serverListWarnings()...) // a refused entry makes validate return no Config
 	}
-	errs = append(errs, c.upstreamCredential(flat, v)...)
+	errs = append(errs, c.upstreamCredential(&flat.Upstream, v)...)
 	if !c.NoAuth && !withFile {
 		for _, check := range dependentAuthSettings {
-			errs = append(errs, check(c, flat, v)...)
+			errs = append(errs, check(c, &flat.Upstream, v)...)
 		}
 	}
-	errs = append(errs, c.headerClashes(flat, v)...)
+	errs = append(errs, c.headerClashes(&flat.Upstream, v)...)
 	if withFile {
 		errs = append(errs, uniqueErrors(c.resources(v, readFile))...)
 	} else if c.PublicURL != nil {
@@ -358,14 +363,14 @@ func uniqueErrors(errs []error) []error {
 // Origin is the public URL's origin as browsers send it (browserOrigin).
 func (c *Config) Origin() string { return browserOrigin(c.PublicURL) }
 
-// ShownUpstreamURL is r's HTTP upstream URL as doctor names it: through BYWARD_UPSTREAM_URL's
+// ShownUpstreamURL is u's HTTP upstream URL as doctor names it: through BYWARD_UPSTREAM_URL's
 // shape, as the proxy parsed it, not as given (Values.display), so it is the URL the identity
 // assertion's aud names. A Config built by hand, without Values, shows it as Hidden.
-func (c *Config) ShownUpstreamURL(r *Resource) string {
-	if !c.ValuesOf(r).holds("upstream-url") || r.Upstream.URL == nil {
+func (c *Config) ShownUpstreamURL(u *Upstream) string {
+	if !c.ValuesOfUpstream(u).holds("upstream-url") || u.URL == nil {
 		return logging.Hidden
 	}
-	return lookup("upstream-url").shape.display(r.Upstream.URL.String())
+	return lookup("upstream-url").shape.display(u.URL.String())
 }
 
 // ShownIssuer is the oidc IdP's issuer as doctor names it: through BYWARD_OIDC_ISSUER's shape, or,

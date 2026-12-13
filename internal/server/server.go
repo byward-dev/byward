@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/byward-dev/byward/internal/assertion"
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/health"
@@ -266,12 +265,11 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 	for i, u := range units { // one per resource
 		r := &cfg.Resources[i]
 		m := mount{resource: r, validator: resource.NoTokens{}}
-		var minter *assertion.Minter
-		var down *downstreamTokens
+		var presents upstreamUnit
 		if u != nil {
-			m.validator, m.sessions, minter, down = u.validator, u.sessions, u.minter, u.downstream
+			m.validator, m.sessions, presents = u.validator, u.sessions, u.upstream
 		}
-		up, err := newUpstream(cfg, r, pool, log, o, minter, down)
+		up, err := newUpstream(cfg, &r.Upstream, pool, log, o, presents.minter, presents.downstream)
 		if err != nil {
 			return nil, upstream{}, err
 		}
@@ -279,12 +277,14 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 		if up.shutdown != nil {
 			ups = append(ups, up)
 		}
+		mounts = append(mounts, m)
+	}
+	for _, u := range cfg.Upstreams() {
 		resolveCtx, cancel := context.WithTimeout(ctx, startupResolveTimeout)
-		if w, ok := plainHTTPUpstream(resolveCtx, cfg, r, lookupNetIP); ok {
+		if w, ok := plainHTTPUpstream(resolveCtx, cfg, u, lookupNetIP); ok {
 			w.log(log)
 		}
 		cancel()
-		mounts = append(mounts, m)
 	}
 	if len(ups) > 0 {
 		o.Metrics.StdioProcesses(pool.Len)

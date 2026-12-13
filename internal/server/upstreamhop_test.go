@@ -47,7 +47,7 @@ func withResolver(t *testing.T, resolve func(context.Context, string) ([]netip.A
 
 // plainHTTPUpstream1 is plainHTTPUpstream for cfg's one resource.
 func plainHTTPUpstream1(ctx context.Context, cfg *config.Config, resolve func(context.Context, string) ([]netip.Addr, error)) (Warning, bool) {
-	return plainHTTPUpstream(ctx, cfg, &cfg.Resources[0], resolve)
+	return plainHTTPUpstream(ctx, cfg, &cfg.Resources[0].Upstream, resolve)
 }
 
 func hopConfig(t *testing.T, upstream string, edit func(*config.Config)) *config.Config {

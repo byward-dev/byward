@@ -47,8 +47,12 @@ type unit struct {
 	validator resource.Validator
 	// sessions binds legacy-era MCP sessions to the user (ADR-0004 §2, invariant 13).
 	sessions func(http.Handler) http.Handler
-	// minter signs the identity assertion, with the resource's upstream as aud; nil for a stdio
-	// upstream.
+	upstream upstreamUnit
+}
+
+// upstreamUnit is what one upstream presents to it, on top of its resource's unit.
+type upstreamUnit struct {
+	// minter signs the identity assertion, with the upstream as aud; nil for a stdio upstream.
 	minter *assertion.Minter
 	// downstream is On-Behalf-Of (ADR-0017); nil when it is off.
 	downstream *downstreamTokens
@@ -157,7 +161,7 @@ func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
 	for i := range cfg.Resources {
 		r := &cfg.Resources[i]
 		u := cfg.URL(r)
-		rs[i] = broker.Resource{Name: r.Name, URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: assertedClaims(r),
+		rs[i] = broker.Resource{Name: r.Name, URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: assertedClaims(&r.Upstream),
 			UpstreamName: r.ResourceName, ScopeText: r.ScopeDescription, CapAccessToIdPToken: r.Upstream.DownstreamTokens(), Default: r == cfg.DefaultResource}
 		if g, ok := parts.gates[u.String()]; ok && g != nil { // never a typed nil, which would not fall back to Config.Gate
 			rs[i].Gate = g
@@ -167,8 +171,8 @@ func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
 }
 
 // buildResource wires what resource r adds to the authorization server a (ADR-0035 §11): a
-// validator that opens only r's tokens, the MCP session binder, and, for its upstream, the
-// identity assertion's minter and On-Behalf-Of.
+// validator that opens only r's tokens and the MCP session binder; and, for its upstream
+// (upstreamFeatures), the identity assertion's minter and On-Behalf-Of.
 func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	w := a.w
 	sealed, err := token.NewValidator(w.parts.sealers[w.cfg.URL(r).String()], a.deny, w.parts.clientDeny, nil)
@@ -177,11 +181,11 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	}
 	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, a.app),
 		sessions: func(next http.Handler) http.Handler {
-			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: upstreamID(r), User: signedInUser,
+			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: upstreamID(&r.Upstream), User: signedInUser,
 				Lifetime: w.broker.GrantLifetime(), Audit: w.o.Audit, Log: w.log}, next)
 		}}
-	for _, feature := range resourceFeatures {
-		if err := feature(w, r, u); err != nil {
+	for _, feature := range upstreamFeatures {
+		if err := feature(w, &r.Upstream, &u.upstream); err != nil {
 			return nil, err
 		}
 	}
@@ -205,8 +209,8 @@ type wiring struct {
 // when its feature is off, and the registry that also registers clients (DCR) as the Registrar.
 var clientSources = []func(*wiring) (registration.Registry, broker.Registrar, error){wireCIMD, wireDCR}
 
-// resourceFeatures complete a resource's unit, in this order.
-var resourceFeatures = []func(*wiring, *config.Resource, *unit) error{wireAssertion, wireOBO}
+// upstreamFeatures complete what an upstream presents, in this order.
+var upstreamFeatures = []func(*wiring, *config.Upstream, *upstreamUnit) error{wireAssertion, wireOBO}
 
 // auditStartup records the keys and static clients the proxy starts with (ADR-0021 §3).
 func auditStartup(rec *audit.Log, ring *token.KeyRing, staticClients []string) {

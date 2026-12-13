@@ -15,7 +15,7 @@ import (
 
 // upstream reads the upstream: an HTTP URL or a stdio command, exactly one of them. dashes says the
 // command takes a stdio upstream command after --, so the URL's error also names a command after --.
-func (c *Config) upstream(r *Resource, v *Values, dashes bool) []error {
+func (c *Config) upstream(u *Upstream, v *Values, dashes bool) []error {
 	urlName, commandName := v.NameAsGiven("upstream-url"), v.CommandNameAsGiven()
 	raw := parseText(v.value("upstream-command"))
 	var errs []error
@@ -28,19 +28,19 @@ func (c *Config) upstream(r *Resource, v *Values, dashes bool) []error {
 			if err != nil {
 				errs = append(errs, err)
 			}
-			r.Upstream.HeaderTimeout = d
+			u.HeaderTimeout = d
 			strip, stripErrs := parseStripHeaders(v.value("upstream-strip-headers"))
-			r.Upstream.StripHeaders = strip
+			u.StripHeaders = strip
 			errs = append(errs, stripErrs...)
 		}
-		u, err := parseUpstreamURL(v.value("upstream-url"))
+		parsed, err := parseUpstreamURL(v.value("upstream-url"))
 		switch {
 		case err != nil && dashes:
 			return append(errs, errorf("%s (or %s, or a command after --)", err.Error(), commandName))
 		case err != nil:
 			return append(errs, errorf("%s (or %s)", err.Error(), commandName))
 		}
-		r.Upstream.URL = u
+		u.URL = parsed
 		return errs
 	}
 	if !v.empty("upstream-url") { // no mode chosen, so neither mode's settings are read
@@ -50,12 +50,12 @@ func (c *Config) upstream(r *Resource, v *Values, dashes bool) []error {
 	if err != nil {
 		errs = append(errs, err)
 	}
-	r.Upstream.Command = command
+	u.Command = command
 	env, err := parseEnvLines(parseText(v.value("upstream-env")))
 	if err != nil {
 		errs = append(errs, errorf("%s: want KEY=VALUE lines, each key once; got %v", v.NameAsGiven("upstream-env"), err)) // as given: the file setting, or inline under --dev
 	}
-	r.Upstream.Env = env
+	u.Env = env
 	limits := []struct {
 		name string
 		dst  *int
@@ -77,27 +77,27 @@ func (c *Config) upstream(r *Resource, v *Values, dashes bool) []error {
 			errs = append(errs, errorf("%s (%d) must not exceed %s (%d)", v.NameAsGiven("stdio-max-processes-per-resource"), n,
 				v.NameAsGiven("stdio-max-processes"), c.StdioMaxProcesses))
 		default:
-			r.Upstream.StdioMaxProcessesPerResource = n
+			u.StdioMaxProcessesPerResource = n
 		}
 	}
 	d, err := parseStreamIdleTimeout(v.value("stdio-stream-idle-timeout"))
 	if err != nil {
 		errs = append(errs, err)
 	}
-	r.Upstream.StdioStreamIdleTimeout = d
+	u.StdioStreamIdleTimeout = d
 	if d, err := parseHeaderTimeout(v.value("stdio-request-timeout")); err != nil {
 		errs = append(errs, err)
 	} else {
-		r.Upstream.StdioRequestTimeout = d
+		u.StdioRequestTimeout = d
 	}
 	mode, err := parseWord(v.value("stdio-isolation"), "auto", "on", "off")
 	if err != nil {
 		errs = append(errs, err)
 	}
-	r.Upstream.StdioIsolation = mode
+	u.StdioIsolation = mode
 	paths, pathErrs := parseIsolationPaths(v.value("stdio-isolation-paths"))
 	errs = append(errs, pathErrs...)
-	r.Upstream.StdioIsolationPaths = paths
+	u.StdioIsolationPaths = paths
 	if mode == "off" && len(paths) > 0 {
 		errs = append(errs, errorf("%s is set, but %s is off, so no path is confined or allowed: remove one of them",
 			v.NameAsGiven("stdio-isolation-paths"), v.NameAsGiven("stdio-isolation")))
@@ -256,7 +256,7 @@ const maxUpstreamCredential = 4 << 10
 // upstream (beside a stdio one, its StdioHint refuses it), a header value without control
 // characters, in a header that is not the assertion's. The credential's errors name it as the
 // operator gave it (Value.nameAsGiven), never its value.
-func (c *Config) upstreamCredential(r *Resource, v *Values) []error {
+func (c *Config) upstreamCredential(u *Upstream, v *Values) []error {
 	credentialName, credentialHeaderName := v.NameAsGiven("upstream-credential"), v.NameAsGiven("upstream-credential-header")
 	val, header := v.byKey["upstream-credential"], v.byKey["upstream-credential-header"]
 	if !v.httpUpstream() { // with stdio both are off-mode settings; with no upstream or both, upstream's error says enough
@@ -283,13 +283,13 @@ func (c *Config) upstreamCredential(r *Resource, v *Values) []error {
 	case cred != strings.TrimSpace(cred):
 		errs = append(errs, refused(cred, "it starts or ends with white space"))
 	default:
-		r.Upstream.Credential = cred
+		u.Credential = cred
 	}
 	h, err := parseHeaderName(v.value("upstream-credential-header"))
 	if err != nil {
 		return append(errs, err)
 	}
-	r.Upstream.CredentialHeader = h
+	u.CredentialHeader = h
 	return errs
 }
 

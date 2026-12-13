@@ -117,7 +117,7 @@ func TestTheFlatSettingsMakeOneUnnamedResourceAtThePublicURLsPath(t *testing.T) 
 	}
 	r := c.Resources[0]
 	if r.Name != "" || r.Path != "/mcp" || r.Upstream.URL.String() != "http://upstream:9000/mcp" || r.Scope != "files" || r.Upstream.Credential != "k3y" ||
-		r.Upstream.AssertionHeader != "X-Id" || r.settings != nil || r.secretFiles != nil {
+		r.Upstream.AssertionHeader != "X-Id" || r.settings != nil || r.Upstream.secretFiles != nil || r.Upstream.values != nil || r.Upstream.Resource != "" {
 		t.Errorf("the flat settings' resource = %+v", r)
 	}
 	if got := c.SecretFiles(); len(got) != 2 {
@@ -356,7 +356,7 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := c.Resources[0]
-		r.settings, r.secretFiles, r.values = nil, nil, nil
+		r.settings, r.values, r.Upstream.secretFiles, r.Upstream.values = nil, nil, nil, nil
 		return r
 	}
 	for key := range resourceSettings() {
@@ -443,7 +443,9 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	exchange := append(slices.Clone(oidcBase), append(slices.Clone(oidcExchange), "BYWARD_GATE_ROLES=r", "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope")...)
 	// Gate is a resources file's only: the flat settings' gate is the proxy's (Config.Gate*), which
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true}
+	// An upstream's Name and Resource are the resources file's, and its values and secretFiles a
+	// resource's of the file: the flat settings' Config.Values has those.
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {

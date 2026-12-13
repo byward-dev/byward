@@ -251,7 +251,7 @@ func TestEachAssertionClaimNameSelectsItsOwnClaim(t *testing.T) {
 			env = append(env, "BYWARD_ASSERTION_UNVERIFIED_EMAIL=true")
 		}
 		cfg := loadConfig(t, "https://mcp.example.com/mcp", env...)
-		if got := assertedClaims(&cfg.Resources[0]); got != tc.want {
+		if got := assertedClaims(&cfg.Resources[0].Upstream); got != tc.want {
 			t.Errorf("%s, unverified %v: %+v, want %+v", tc.claims, tc.unverified, got, tc.want)
 		}
 	}
@@ -280,7 +280,7 @@ func TestStartupSaysWhichEmailsTheAssertionLeavesOutOrCarriesUnverified(t *testi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{Resources: []config.Resource{{Upstream: config.Upstream{AssertionClaims: strings.Split(tc.claims, ","), AssertionUnverifiedEmail: tc.unverified}}}}
-			ws := emailWarnings(cfg, &cfg.Resources[0], tc.entra)
+			ws := emailWarnings(cfg, &cfg.Resources[0].Upstream, tc.entra)
 			if tc.want == "" {
 				if len(ws) != 0 {
 					t.Fatalf("warnings %v, want none", ws)
