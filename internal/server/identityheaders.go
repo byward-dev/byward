@@ -13,19 +13,27 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 )
 
-// setIdentityHeaders writes the user the guard admitted into the plain identity headers (ADR-0016
-// §5), from the same identity the assertion is minted from. A claim the identity does not carry
-// (not opted in, or absent for this user) gets no header; a list keeps every item, an empty one
-// too.
+// identityHeaders returns the injector that writes the caller the guard admitted into the plain
+// identity headers (ADR-0016 §5), with the claims the upstream's assertion carries: those asserted
+// opts in to, as its minter keeps them (#956). A claim the identity does not carry (not opted in, or
+// absent for this user) gets no header; a list keeps every item, an empty one too.
 //
-// Email: the same value the assertion carries, from the access token's sealed claims, where the
-// broker decides whether an email is asserted at all (ADR-0016, 2026-11-07 amendment); its
-// verification goes with it, exactly as the assertion's email_verified does.
-func setIdentityHeaders(ctx context.Context, h http.Header) {
-	id, ok := resource.IdentityFrom(ctx)
-	if !ok { // withAssertion has already refused the request
-		return
+// Email: the same value the assertion carries, from the access token's sealed claims, kept by the
+// same rule (resource.Asserted.Pick: a verified email, or an unverified one opted in; ADR-0016,
+// 2026-11-07 amendment); its verification goes with it, exactly as the assertion's email_verified
+// does.
+func identityHeaders(asserted resource.Asserted) func(ctx context.Context, h http.Header) {
+	return func(ctx context.Context, h http.Header) {
+		id, ok := resource.IdentityFrom(ctx)
+		if !ok { // withAssertion has already refused the request
+			return
+		}
+		setIdentityHeaders(h, id, asserted.Pick(id.Claims))
 	}
+}
+
+// setIdentityHeaders writes id's principal and the claims c into h.
+func setIdentityHeaders(h http.Header, id resource.Identity, c resource.Claims) {
 	// A list keeps every item, an empty one too, so it decodes to exactly the assertion's claim.
 	list := func(name string, items []string) {
 		if len(items) == 0 {
@@ -45,13 +53,13 @@ func setIdentityHeaders(ctx context.Context, h http.Header) {
 	one(config.HeaderSubject, id.Subject)
 	one(config.HeaderClientID, id.ClientID)
 	one(config.HeaderPrincipalType, id.PrincipalType)
-	list(config.HeaderRoles, id.Roles)
-	list(config.HeaderGroups, id.Groups)
-	one(config.HeaderEmail, id.Email)
-	if id.Email != "" {
-		h.Set(config.HeaderEmailVerified, strconv.FormatBool(id.EmailVerified))
+	list(config.HeaderRoles, c.Roles)
+	list(config.HeaderGroups, c.Groups)
+	one(config.HeaderEmail, c.Email)
+	if c.Email != "" {
+		h.Set(config.HeaderEmailVerified, strconv.FormatBool(c.EmailVerified))
 	}
-	one(config.HeaderName, id.Name)
+	one(config.HeaderName, c.Name)
 }
 
 // identityHeadersWarning is logged at every start, and reported by check and doctor, while the plain

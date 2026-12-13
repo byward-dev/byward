@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,9 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/golden"
 )
+
+// everyClaim opts in to every optional claim, so a minter keeps all the identity carries.
+var everyClaim = resource.Asserted{Roles: true, Groups: true, Email: true, Name: true, UnverifiedEmail: true}
 
 const (
 	issuer   = "https://mcp.example.com"
@@ -230,7 +234,7 @@ func verify(t *testing.T, k *Keys, raw string) (header jose.Header, c map[string
 
 func TestAnAssertionVerifiesWithThePublishedJWKS(t *testing.T) {
 	k, _ := keys(t)
-	m, err := NewMinter(k, issuer, audience, func() time.Time { return t0 })
+	m, err := NewMinter(k, issuer, audience, everyClaim, func() time.Time { return t0 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +267,7 @@ func TestAnAssertionVerifiesWithThePublishedJWKS(t *testing.T) {
 // taken for a user, since an app asserted as one would be a confused deputy.
 func TestMintRefusesAnIdentityWithoutSubjectClientOrPrincipalType(t *testing.T) {
 	k, _ := keys(t)
-	m, err := NewMinter(k, issuer, audience, nil)
+	m, err := NewMinter(k, issuer, audience, everyClaim, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +288,7 @@ func TestMintRefusesAnIdentityWithoutSubjectClientOrPrincipalType(t *testing.T) 
 			}
 		})
 	}
-	if _, err := NewMinter(k, issuer, "", nil); err == nil {
+	if _, err := NewMinter(k, issuer, "", everyClaim, nil); err == nil {
 		t.Error("a minter without an audience")
 	}
 }
@@ -293,7 +297,7 @@ func TestMintRefusesAnIdentityWithoutSubjectClientOrPrincipalType(t *testing.T) 
 // ours are only ever added. The golden file pins the decoded header and claims; jti is random.
 func TestAnAssertionCarriesExactlyTheDocumentedHeaderAndClaims(t *testing.T) {
 	k, _ := keys(t)
-	m, _ := NewMinter(k, issuer, audience, func() time.Time { return t0 })
+	m, _ := NewMinter(k, issuer, audience, everyClaim, func() time.Time { return t0 })
 	raw, _, err := m.Mint(resource.Identity{Subject: "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111",
 		ClientID: "https://claude.ai/oauth/claude-code-client-metadata", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"},
 		Groups: []string{"22222222-2222-2222-2222-222222222222"}, Email: "alex@contoso.example", EmailVerified: true, Name: "Alex"})
@@ -319,7 +323,7 @@ func TestAnAssertionCarriesExactlyTheDocumentedHeaderAndClaims(t *testing.T) {
 // for the address.
 func TestAnAssertionSaysWhetherItsEmailIsVerified(t *testing.T) {
 	k, _ := keys(t)
-	m, _ := NewMinter(k, issuer, audience, func() time.Time { return t0 })
+	m, _ := NewMinter(k, issuer, audience, everyClaim, func() time.Time { return t0 })
 	for _, tc := range []struct {
 		name string
 		id   resource.Identity
@@ -364,12 +368,64 @@ func BenchmarkMint(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	m, _ := NewMinter(k, issuer, audience, nil)
+	m, _ := NewMinter(k, issuer, audience, everyClaim, nil)
 	id := resource.Identity{Subject: "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111",
 		ClientID: "https://claude.ai/oauth/claude-code-client-metadata", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"}}
 	for b.Loop() {
 		if _, _, err := m.Mint(id); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// Minters with different assertion-claims, as two upstreams of one resource will have, given an
+// identity sealed with every claim, each assert only the optional claims they opted into (#956,
+// invariant 22). An app-only caller is filtered alike: without roles opted in, its app roles are left
+// out.
+func TestEachUpstreamsAssertionCarriesOnlyTheClaimsItOptedInto(t *testing.T) {
+	k, _ := keys(t)
+	for _, tc := range []struct {
+		name      string
+		asserted  resource.Asserted
+		principal string
+		verified  bool           // the IdP vouched for the email
+		want      map[string]any // the optional claims the assertion carries
+	}{
+		{"an upstream with roles only", resource.Asserted{Roles: true}, resource.PrincipalUser, true,
+			map[string]any{"roles": []any{"r"}}},
+		{"an upstream with groups, email and name", resource.Asserted{Groups: true, Email: true, Name: true}, resource.PrincipalUser, true,
+			map[string]any{"groups": []any{"g"}, "email": "a@example.com", "email_verified": true, "name": "A"}},
+		{"an upstream with none", resource.Asserted{}, resource.PrincipalUser, true, map[string]any{}},
+		{"an unverified email without the opt-in", resource.Asserted{Email: true}, resource.PrincipalUser, false, map[string]any{}},
+		{"an unverified email with the opt-in", resource.Asserted{Email: true, UnverifiedEmail: true}, resource.PrincipalUser, false,
+			map[string]any{"email": "a@example.com", "email_verified": false}},
+		{"an app, its upstream without roles", resource.Asserted{Groups: true}, resource.PrincipalClient, true, map[string]any{}},
+		{"an app, its upstream with roles", resource.Asserted{Roles: true}, resource.PrincipalClient, true, map[string]any{"roles": []any{"r"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := NewMinter(k, issuer, audience, tc.asserted, func() time.Time { return t0 })
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := resource.Identity{Subject: "tid:oid", ClientID: "claude-code", PrincipalType: tc.principal, Claims: resource.Claims{
+				Roles: []string{"r"}, Groups: []string{"g"}, Email: "a@example.com", EmailVerified: tc.verified, Name: "A"}}
+			if tc.principal == resource.PrincipalClient { // an app-only caller carries only its app roles
+				id.Groups, id.Email, id.EmailVerified, id.Name = nil, "", false, ""
+			}
+			raw, _, err := m.Mint(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, c := verify(t, k, raw)
+			got := map[string]any{}
+			for _, name := range []string{"roles", "groups", "email", "email_verified", "name"} {
+				if v, ok := c[name]; ok {
+					got[name] = v
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) || c["sub"] != "tid:oid" || c["principal_type"] != tc.principal {
+				t.Errorf("claims %v; want the optional claims %v", c, tc.want)
+			}
+		})
 	}
 }

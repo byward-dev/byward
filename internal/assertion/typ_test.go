@@ -18,7 +18,7 @@ func TestTheAssertionIsTypAtJWT(t *testing.T) {
 		t.Fatalf("Type = %q, want at+jwt", Type)
 	}
 	k, _ := keys(t) // keys fails the test itself on an error
-	m, err := NewMinter(k, issuer, audience, func() time.Time { return t0 })
+	m, err := NewMinter(k, issuer, audience, everyClaim, func() time.Time { return t0 })
 	if err != nil {
 		t.Fatal(err)
 	}

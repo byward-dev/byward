@@ -83,7 +83,7 @@ func writeFamily(dir, suffix string, newKey func() (any, error), jwksOf func(*as
 	}
 	id := resource.Identity{Subject: subject, ClientID: clientID, PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"}}
 	mint := func(k *assertion.Keys, aud string, now time.Time) (string, error) {
-		m, err := assertion.NewMinter(k, issuer, aud, func() time.Time { return now })
+		m, err := assertion.NewMinter(k, issuer, aud, resource.Asserted{Roles: true}, func() time.Time { return now })
 		if err != nil {
 			return "", err
 		}

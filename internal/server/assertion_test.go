@@ -23,9 +23,9 @@ import (
 
 	"github.com/byward-dev/byward/internal/assertion"
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -219,7 +219,7 @@ func TestARequestWithoutAnIdentityNeverReachesTheUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := assertion.NewMinter(k, "https://mcp.example.com", "http://u/mcp", time.Now)
+	m, err := assertion.NewMinter(k, "https://mcp.example.com", "http://u/mcp", resource.Asserted{}, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,20 +238,20 @@ func TestEachAssertionClaimNameSelectsItsOwnClaim(t *testing.T) {
 	for _, tc := range []struct {
 		claims     string
 		unverified bool
-		want       broker.Asserted
+		want       resource.Asserted
 	}{
-		{"none", false, broker.Asserted{}},
-		{"roles", false, broker.Asserted{Roles: true}},
-		{"groups,email,name", false, broker.Asserted{Groups: true, Email: true, Name: true}},
-		{"email", true, broker.Asserted{Email: true, UnverifiedEmail: true}},
-		{"roles", true, broker.Asserted{Roles: true}}, // no email to assert unverified
+		{"none", false, resource.Asserted{}},
+		{"roles", false, resource.Asserted{Roles: true}},
+		{"groups,email,name", false, resource.Asserted{Groups: true, Email: true, Name: true}},
+		{"email", true, resource.Asserted{Email: true, UnverifiedEmail: true}},
+		{"roles", true, resource.Asserted{Roles: true}}, // no email to assert unverified
 	} {
 		env := []string{"BYWARD_ASSERTION_CLAIMS=" + tc.claims}
 		if tc.unverified {
 			env = append(env, "BYWARD_ASSERTION_UNVERIFIED_EMAIL=true")
 		}
 		cfg := loadConfig(t, "https://mcp.example.com/mcp", env...)
-		if got := assertedClaims(&cfg.Resources[0].Upstream); got != tc.want {
+		if got := brokerResources(cfg, &authParts{})[0].Assert; got != tc.want { // what the broker seals
 			t.Errorf("%s, unverified %v: %+v, want %+v", tc.claims, tc.unverified, got, tc.want)
 		}
 	}

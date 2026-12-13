@@ -27,12 +27,15 @@ type Minter struct {
 	signer   jose.Signer
 	issuer   string
 	audience string
+	asserted resource.Asserted
 	now      func() time.Time
 }
 
 // NewMinter signs with the keys' signing key, in its algorithm. issuer is the broker's issuer; audience is the
-// upstream's URL exactly as configured, which verifiers must expect.
-func NewMinter(keys *Keys, issuer, audience string, now func() time.Time) (*Minter, error) {
+// upstream's URL exactly as configured, which verifiers must expect. asserted is what the upstream's
+// assertion-claims opt in to: its assertions carry no other optional claim, whatever the access
+// token sealed for the resource's other upstreams (#956).
+func NewMinter(keys *Keys, issuer, audience string, asserted resource.Asserted, now func() time.Time) (*Minter, error) {
 	if keys == nil || issuer == "" || audience == "" {
 		return nil, errors.New("assertion: a minter needs keys, an issuer and an audience")
 	}
@@ -44,7 +47,7 @@ func NewMinter(keys *Keys, issuer, audience string, now func() time.Time) (*Mint
 	if err != nil {
 		return nil, err
 	}
-	return &Minter{signer: signer, issuer: issuer, audience: audience, now: now}, nil
+	return &Minter{signer: signer, issuer: issuer, audience: audience, asserted: asserted, now: now}, nil
 }
 
 // claims is the assertion's payload: the RFC 9068 claims, then ours (only ever added to).
@@ -69,8 +72,9 @@ type claims struct {
 var errNoIdentity = errors.New("assertion: no subject, client or principal type to assert")
 
 // Mint signs an assertion for id and returns it with its jti, which the audit stream records
-// (mcp_request_handled's assertion_id) so an upstream that logs the jti can find the request. Claims
-// id does not carry are left out, never sent empty.
+// (mcp_request_handled's assertion_id) so an upstream that logs the jti can find the request. Only
+// the optional claims the upstream opted into are kept; claims id does not carry are left out, never
+// sent empty.
 func (m *Minter) Mint(id resource.Identity) (token, jti string, err error) {
 	// Never a default principal type: an app asserted as a user would be a confused deputy.
 	if id.Subject == "" || id.ClientID == "" || (id.PrincipalType != resource.PrincipalUser && id.PrincipalType != resource.PrincipalClient) {
@@ -80,15 +84,16 @@ func (m *Minter) Mint(id resource.Identity) (token, jti string, err error) {
 	_, _ = rand.Read(random[:]) // never fails (crypto/rand, Go 1.24+)
 	jti = base64.RawURLEncoding.EncodeToString(random[:])
 	now := m.now().Truncate(time.Second)
+	c := m.asserted.Pick(id.Claims)
 	var verified *bool
-	if id.Email != "" {
-		verified = &id.EmailVerified
+	if c.Email != "" {
+		verified = &c.EmailVerified
 	}
 	token, err = jwt.Signed(m.signer).Claims(claims{
 		Issuer: m.issuer, Audience: m.audience, Subject: id.Subject, ClientID: id.ClientID,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(Lifetime)),
 		ID: jti, PrincipalType: id.PrincipalType,
-		Roles: id.Roles, Groups: id.Groups, Email: id.Email, EmailVerified: verified, Name: id.Name,
+		Roles: c.Roles, Groups: c.Groups, Email: c.Email, EmailVerified: verified, Name: c.Name,
 	}).Serialize()
 	if err != nil {
 		return "", "", err

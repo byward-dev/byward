@@ -132,7 +132,8 @@ other way.
 
 The caller's token never reaches the upstream. An HTTP upstream gets byward's
 [identity assertion](identity-assertion.md) with `principal_type: client`, `sub` the service
-principal's `tid:oid`, `client_id` the caller's application ID, and `roles` its app roles; with
+principal's `tid:oid`, `client_id` the caller's application ID, and, with `roles` in
+`BYWARD_ASSERTION_CLAIMS` (the default), `roles` its app roles; with
 [plain identity headers](plain-identity-headers.md) on, `X-Byward-Principal-Type: client` says the
 same. A stdio
 upstream gets one process per caller, with `BYWARD_PRINCIPAL_TYPE=client` and `BYWARD_SUBJECT` its

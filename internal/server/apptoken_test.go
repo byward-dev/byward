@@ -150,6 +150,26 @@ func TestAnAppIsAClientInThePlainIdentityHeaders(t *testing.T) {
 	}
 }
 
+// An app whose upstream did not opt into roles reaches it without its app roles, in the assertion
+// and the plain identity headers alike: the upstream gets only what it opted into (#956).
+func TestAnAppReachesAnUpstreamWithoutRolesOptedInWithoutItsRoles(t *testing.T) {
+	p := newAppProxy(t, func(*appProxy) []string {
+		return []string{"BYWARD_ASSERTION_CLAIMS=none", "BYWARD_IDENTITY_HEADERS=true"}
+	})
+	if res := p.mcp(t, p.token(t, p.withRole)); res.StatusCode != http.StatusOK {
+		t.Fatalf("MCP request: %d", res.StatusCode)
+	}
+	got, _ := p.up.Last()
+	raw, _ := strings.CutPrefix(got.Header.Get("Authorization"), "Bearer ")
+	c := verified(t, jwks(t, p.public, "mcp.example.com"), raw, p.cfg.Resources[0].Upstream.URL.String())
+	if _, ok := c["roles"]; ok || c["principal_type"] != "client" {
+		t.Errorf("assertion claims %v; want a client with no roles", c)
+	}
+	if v := got.Header.Get(config.HeaderRoles); v != "" || got.Header.Get(config.HeaderPrincipalType) != "client" {
+		t.Errorf("plain headers %v; want a client with no %s", got.Header, config.HeaderRoles)
+	}
+}
+
 // Entra issues a token to a caller with no role assignment (ADR-0022 Context); the app gate
 // refuses it with 403, and nothing reaches the upstream.
 func TestAnAppWithoutTheRoleIsForbiddenAndNeverReachesTheUpstream(t *testing.T) {
