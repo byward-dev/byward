@@ -1,6 +1,6 @@
 # ADR-0035: Several protected resources on one byward — a resources file, one upstream per resource
 
-- Status: Accepted; built for v0.7 (#859 to #865), resources told apart by path. §11 amended 2026-12-08 (#872, #863). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
+- Status: Accepted; built for v0.7 (#859 to #865), resources told apart by path. §11 amended 2026-12-08 (#872, #863) and 2026-12-12 (#883). Amends ADR-0001 (§4), ADR-0003 (§2, §5, amendment §5, §7), ADR-0005 (§4), ADR-0007 (§4),
   ADR-0013 (§1), ADR-0015, ADR-0020 (§3), ADR-0022 and ADR-0029. Amended by ADR-0036 (proposed).
 - Date: 2026-12-07
 - Issue: #859 to #865, one per slice below
@@ -225,6 +225,10 @@ audience is that resource. What clients actually do differs:
       process, which that resource's own `Manager` stops and audits. The resource cap is
       `stdio-max-processes-per-resource`, unset by default (no resource tier), at most
       `stdio-max-processes`.
+      _Amended 2026-12-12 (#883):_ the key table is the `Pool`'s, keyed by `Manager` and key, so two
+      resources still may use the same key; the admission rules are the `Pool`'s too. One step decides which
+      cap is full and which process to wait for or evict, another evicts it; the victim's own
+      `Manager`'s `Evicted` still reports it.
     - **The gate.** The global gate and a resource's rules compose into one value that implements the
       broker's existing `Gate` interface (an AND). The broker sees one gate per grant. This adds an
       implementation, not an interface.

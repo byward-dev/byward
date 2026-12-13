@@ -285,3 +285,37 @@ func TestWhereOneFullCapHasNothingToFreeNothingIsEvicted(t *testing.T) {
 		t.Fatal("alice's process of b was stopped for a start that was refused")
 	}
 }
+
+// Two upstreams of one pool may use the same key, even for different users: each key names its own
+// upstream's process. An eviction or a Stop through one upstream leaves the other's key and process.
+func TestTwoUpstreamsOfOnePoolKeepTheirOwnProcessUnderTheSameKey(t *testing.T) {
+	p := newPooled(t, 2, 8, 0)
+	ofA := p.a.getAt(t, "k", alice)
+	ofB := p.b.getAt(t, "k", bob) // not ErrUserMismatch: the key's process in a is alice's, in b none yet
+	if ofA == ofB {
+		t.Fatal("a and b got one process for the key")
+	}
+	if got := p.a.getAt(t, "k", alice); got != ofA {
+		t.Fatal("a's key leased another process than a's")
+	}
+	if got := p.b.getAt(t, "k", bob); got != ofB {
+		t.Fatal("b's key leased another process than b's")
+	}
+
+	p.b.get(t, "k2", bob) // the pool is full: a's process, the least recently used, goes
+	waitDone(t, ofA)
+	if got := p.evA.wait(t, 1); got[0] != alice.Subject || p.evA.reasons[0] != "upstream_cap" {
+		t.Fatalf("a evicted %v for %v, want alice's process for upstream_cap", got, p.evA.reasons)
+	}
+	noEviction(t, "b", p.evB)
+	if got := p.b.get(t, "k", bob); got != ofB {
+		t.Fatal("after a's process under the key was evicted, b's key leased another process than b's")
+	}
+
+	p.a.m.Stop("k") // a has no process under the key any more; b's is not a's to stop
+	select {
+	case <-ofB.Done():
+		t.Fatal("a's Stop of the key ended b's process")
+	case <-time.After(100 * time.Millisecond):
+	}
+}

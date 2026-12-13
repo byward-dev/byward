@@ -59,11 +59,8 @@ type Config struct {
 	KillGrace       time.Duration // wait after closing stdin, and again after SIGTERM
 	MaxMessageBytes int           // longest stdout line; a longer one stops the process
 	TempDir         string        // parent of session directories; default os.TempDir()
-	// MaxProcesses and MaxPerUser cap live processes, overall and for each user, for a Manager
-	// without a Pool, which then has one of its own; with a Pool they are not read. A process counts
-	// until it has exited, so a stopping one still holds its slot.
-	MaxProcesses, MaxPerUser int
-	// Pool, when set, is the caps this upstream shares with others (ADR-0035 §7).
+	// Pool is the caps this upstream shares with others (ADR-0035 §7); nil gives it a Pool of its
+	// own with the default caps.
 	Pool *Pool
 	// MaxForUpstream caps this upstream's own live processes, between the user's cap and the
 	// overall one (audit reason resource_cap); 0 sets no cap of its own.
@@ -96,12 +93,20 @@ type Eviction struct {
 	OpenStreams int      // the streams the stop ends; 0 for an idle process
 }
 
-// Pool is the process caps several stdio upstreams share (ADR-0035 §7): the per-user cap and the
-// overall cap count the processes of every Manager made with it.
+// Pool is the process table several stdio upstreams share, and its caps (ADR-0035 §7): the
+// per-user cap and the overall cap count the processes of every Manager made with it. A process
+// counts until it has exited, so a stopping one still holds its slot.
 type Pool struct {
 	mu                       sync.Mutex // every Manager's of the pool, too
 	maxProcesses, maxPerUser int
+	procs                    map[procKey]*entry  // by Manager and key; an evicted entry leaves at once
 	live                     map[*entry]struct{} // every entry holding a cap slot, until its process has exited
+}
+
+// procKey is a process's place in the pool: two upstreams may use the same key.
+type procKey struct {
+	m   *Manager
+	key string
 }
 
 // NewPool returns a Pool with these caps; one at most 0 takes its default.
@@ -112,7 +117,7 @@ func NewPool(maxProcesses, maxPerUser int) *Pool {
 	if maxPerUser <= 0 {
 		maxPerUser = DefaultMaxPerUser
 	}
-	return &Pool{maxProcesses: maxProcesses, maxPerUser: maxPerUser, live: map[*entry]struct{}{}}
+	return &Pool{maxProcesses: maxProcesses, maxPerUser: maxPerUser, procs: map[procKey]*entry{}, live: map[*entry]struct{}{}}
 }
 
 // Caps are the pool's overall cap and its per-user cap.
@@ -133,13 +138,13 @@ type Manager struct {
 	start func(*exec.Cmd) error // (*exec.Cmd).Start; tests slow it down or fail it
 
 	pool   *Pool
-	mu     *sync.Mutex       // the pool's
-	procs  map[string]*entry // by key; an evicted entry leaves at once
+	mu     *sync.Mutex // the pool's
 	closed bool
 }
 
 type entry struct {
 	m        *Manager      // whose process it is
+	key      string        // its key in m's upstream
 	id       Identity      // whom the process was started for; never changes
 	latest   Identity      // the same user, as of the request that leased the process last; under m.mu
 	ready    chan struct{} // closed when the spawn finished
@@ -203,10 +208,10 @@ func New(cfg Config) (*Manager, error) {
 	}
 	pool := cfg.Pool
 	if pool == nil {
-		pool = NewPool(cfg.MaxProcesses, cfg.MaxPerUser)
+		pool = NewPool(0, 0)
 	}
 	return &Manager{cfg: cfg, cmd: cmd, log: cfg.Log.With("upstream", cfg.Name), start: (*exec.Cmd).Start,
-		pool: pool, mu: &pool.mu, procs: map[string]*entry{}}, nil
+		pool: pool, mu: &pool.mu}, nil
 }
 
 // leaseKind is what a lease is for. A request lease keeps its process from eviction until it is
@@ -239,13 +244,13 @@ func (m *Manager) get(ctx context.Context, key string, id Identity, kind leaseKi
 			m.mu.Unlock()
 			return nil, nil, ErrClosed
 		}
-		e, ok := m.procs[key]
+		e, ok := m.pool.procs[procKey{m, key}]
 		if !ok {
 			if err := ctx.Err(); err != nil { // a request that has ended makes no room: it evicts nobody (#551)
 				m.mu.Unlock()
 				return nil, nil, err
 			}
-			wait, err := m.admitLocked(id)
+			wait, err := m.pool.admitLocked(m, id)
 			if err != nil {
 				m.mu.Unlock()
 				return nil, nil, err
@@ -257,20 +262,20 @@ func (m *Manager) get(ctx context.Context, key string, id Identity, kind leaseKi
 				}
 				continue
 			}
-			e = &entry{m: m, id: id, latest: id, ready: make(chan struct{}), leases: 1}
+			e = &entry{m: m, key: key, id: id, latest: id, ready: make(chan struct{}), leases: 1}
 			if kind == streamLease {
 				e.streams = 1
 			}
-			m.procs[key] = e
+			m.pool.procs[procKey{m, key}] = e
 			m.pool.live[e] = struct{}{}
 			m.mu.Unlock()
-			p, err := m.spawn(ctx, id, func() { m.forget(key, e) }, m.latest(e))
-			m.mu.Lock() // admitLocked reads e.p under m.mu
+			p, err := m.spawn(ctx, id, func() { m.forget(e) }, m.latest(e))
+			m.mu.Lock() // decideLocked reads e.p under the pool's lock
 			e.p, e.err = p, err
 			m.mu.Unlock()
 			close(e.ready)
 			if e.err != nil {
-				m.forget(key, e)
+				m.forget(e)
 				return nil, nil, e.err
 			}
 			e.p.hold() // the spawning Get holds the first lease
@@ -280,7 +285,7 @@ func (m *Manager) get(ctx context.Context, key string, id Identity, kind leaseKi
 		if e.id.user() != id.user() {
 			return nil, nil, ErrUserMismatch
 		}
-		p, release, err := m.lease(ctx, key, e, id, kind)
+		p, release, err := m.lease(ctx, e, id, kind)
 		if errors.Is(err, errNotFound) {
 			continue // that spawn failed or the process exited; try our own
 		}
@@ -301,7 +306,7 @@ func (m *Manager) get(ctx context.Context, key string, id Identity, kind leaseKi
 // serving another user with ErrUserMismatch.
 func (m *Manager) leaseKey(ctx context.Context, key string, id Identity, kind leaseKind) (func(), error) {
 	m.mu.Lock()
-	e, ok := m.procs[key]
+	e, ok := m.pool.procs[procKey{m, key}]
 	m.mu.Unlock()
 	if !ok {
 		return nil, errNotFound
@@ -309,7 +314,7 @@ func (m *Manager) leaseKey(ctx context.Context, key string, id Identity, kind le
 	if e.id.user() != id.user() {
 		return nil, ErrUserMismatch
 	}
-	p, release, err := m.lease(ctx, key, e, id, kind)
+	p, release, err := m.lease(ctx, e, id, kind)
 	if err == nil && p.isStopping() {
 		// Not in lease: Get would spin on a stopping entry that still holds its key.
 		release()
@@ -322,7 +327,7 @@ func (m *Manager) leaseKey(ctx context.Context, key string, id Identity, kind le
 // errNotFound when the spawn failed or the process has exited. ctx bounds only the wait: a process
 // already started is leased even to a request that has ended, whose Send then refuses it, so that
 // request is answered the same way whenever it ended (#529).
-func (m *Manager) lease(ctx context.Context, key string, e *entry, id Identity, kind leaseKind) (*Process, func(), error) {
+func (m *Manager) lease(ctx context.Context, e *entry, id Identity, kind leaseKind) (*Process, func(), error) {
 	select {
 	case <-e.ready:
 	default:
@@ -337,12 +342,12 @@ func (m *Manager) lease(ctx context.Context, key string, e *entry, id Identity, 
 	}
 	select {
 	case <-e.p.Done():
-		m.forget(key, e)
+		m.forget(e)
 		return nil, nil, errNotFound
 	default:
 	}
 	m.mu.Lock()
-	if e.evicted || m.procs[key] != e {
+	if e.evicted || m.pool.procs[procKey{m, e.key}] != e {
 		m.mu.Unlock()
 		return nil, nil, errNotFound
 	}
@@ -381,21 +386,39 @@ func (m *Manager) releaser(e *entry, kind leaseKind) func() {
 	}
 }
 
-// admitLocked decides whether id may start a process now. Three caps count the pool's processes:
-// the user's own, counted across the pool; this upstream's own (MaxForUpstream); and the pool's
-// overall cap. Where several are full, the candidates are the processes that free a slot under each
-// of them, such as the user's own processes of this upstream, so one eviction makes the room; only
-// when none of those can go are the candidates those of the first full cap alone, in that order, and
-// then only if every other full cap has a candidate too, so no eviction is spent on a start the next
-// cap would refuse. A
-// candidate that is already stopping is waited for; otherwise the least recently used idle one is
-// evicted and waited for. Only when no candidate is idle may one held by streams alone, quiet for its
-// upstream's StreamIdleTimeout, be evicted: the one quiet longest. Nothing to wait for fails with
-// errBusy. The eviction is reported for the first full cap. Callers hold m.mu.
-func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
+// admitLocked lets m start a process for id now, or says which process to wait for first: it
+// decides, then carries out an eviction the decision chose. Callers hold p.mu.
+func (p *Pool) admitLocked(m *Manager, id Identity) (wait *entry, err error) {
+	a, err := p.decideLocked(m, id)
+	if err != nil || a.victim == nil {
+		return a.wait, err
+	}
+	p.evictLocked(a.victim, a.tier)
+	return a.victim, nil // its slot frees once it has exited
+}
+
+// admission is what decideLocked chose: nothing to do (both nil), a process already stopping to
+// wait for, or one to evict, reported for tier.
+type admission struct {
+	wait, victim *entry
+	tier         capTier
+}
+
+// decideLocked decides whether m may start a process for id now, and changes nothing. Three caps
+// count the pool's processes: the user's own, counted across the pool; m's upstream's own
+// (MaxForUpstream); and the pool's overall cap. Where several are full, the candidates are the
+// processes that free a slot under each of them, such as the user's own processes of this
+// upstream, so one eviction makes the room; only when none of those can go are the candidates those
+// of the first full cap alone, in that order, and then only if every other full cap has a candidate
+// too, so no eviction is spent on a start the next cap would refuse. A candidate that is already
+// stopping is waited for; otherwise the least recently used idle one is evicted and waited for. Only
+// when no candidate is idle may one held by streams alone, quiet for its upstream's
+// StreamIdleTimeout, be evicted: the one quiet longest. Nothing to wait for fails with errBusy. The
+// eviction is reported for the first full cap. Callers hold p.mu.
+func (p *Pool) decideLocked(m *Manager, id Identity) (admission, error) {
 	user := id.user()
 	mine, ours := 0, 0
-	for e := range m.pool.live {
+	for e := range p.live {
 		if e.id.user() == user {
 			mine++
 		}
@@ -404,17 +427,17 @@ func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
 		}
 	}
 	var full []capTier // in order
-	if mine >= m.pool.maxPerUser {
+	if mine >= p.maxPerUser {
 		full = append(full, capUser)
 	}
 	if m.cfg.MaxForUpstream > 0 && ours >= m.cfg.MaxForUpstream {
 		full = append(full, capUpstream)
 	}
-	if len(m.pool.live) >= m.pool.maxProcesses {
+	if len(p.live) >= p.maxProcesses {
 		full = append(full, capOverall)
 	}
 	if len(full) == 0 {
-		return nil, nil
+		return admission{}, nil
 	}
 	frees := func(t capTier, e *entry) bool { // whether e's exit frees a slot under t
 		switch t {
@@ -425,8 +448,9 @@ func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
 		}
 		return true
 	}
+	now := m.cfg.Clock.Now()
 	tier := full[0]
-	wait, victim := m.victimLocked(func(e *entry) bool {
+	wait, victim := p.victimLocked(now, func(e *entry) bool {
 		for _, t := range full {
 			if !frees(t, e) {
 				return false
@@ -436,24 +460,26 @@ func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
 	})
 	if wait == nil && victim == nil && len(full) > 1 {
 		for _, t := range full[1:] {
-			if w, v := m.victimLocked(func(e *entry) bool { return frees(t, e) }); w == nil && v == nil {
-				return nil, errBusy // evicting for the first cap would not make room under this one
+			if w, v := p.victimLocked(now, func(e *entry) bool { return frees(t, e) }); w == nil && v == nil {
+				return admission{}, errBusy // evicting for the first cap would not make room under this one
 			}
 		}
-		wait, victim = m.victimLocked(func(e *entry) bool { return frees(tier, e) })
+		wait, victim = p.victimLocked(now, func(e *entry) bool { return frees(tier, e) })
 	}
-	if wait != nil {
-		return wait, nil // its slot frees once it has exited
+	if wait == nil && victim == nil {
+		return admission{}, errBusy
 	}
-	if victim == nil {
-		return nil, errBusy
-	}
+	return admission{wait: wait, victim: victim, tier: tier}, nil
+}
+
+// evictLocked stops victim to make room under tier: it leaves its key at once and keeps its slot
+// until it has exited. Its own upstream's Evicted is told, which may be another of the pool's.
+// Callers hold p.mu.
+func (p *Pool) evictLocked(victim *entry, tier capTier) {
 	openStreams := victim.streams
 	victim.evicted = true
-	for k, e := range victim.m.procs {
-		if e == victim {
-			delete(victim.m.procs, k)
-		}
+	if k := (procKey{victim.m, victim.key}); p.procs[k] == victim {
+		delete(p.procs, k)
 	}
 	auditReason, logReason := "upstream_cap", stopEvictedUpstreamCap
 	switch tier {
@@ -462,23 +488,21 @@ func (m *Manager) admitLocked(id Identity) (wait *entry, err error) {
 	case capUpstream:
 		auditReason, logReason = "resource_cap", stopEvictedResourceCap
 	}
-	evicted := victim.m.cfg.Evicted // the victim's upstream's: it may be another of the pool
-	go func() {                     // outside m.mu: retire takes the process lock, and Evicted may log or audit
+	evicted := victim.m.cfg.Evicted
+	go func() { // outside p.mu: retire takes the process lock, and Evicted may log or audit
 		victim.p.retire(logReason)
 		evicted(Eviction{ID: victim.id, Reason: auditReason, OpenStreams: openStreams})
 	}()
-	return victim, nil
 }
 
 // victimLocked chooses among the pool's processes that candidate accepts: one already stopping to
-// wait for; else the least recently used idle one; else, held by streams
-// alone and quiet for StreamIdleTimeout, the one quiet longest. Both nil: nothing can make room.
-// Callers hold m.mu.
-func (m *Manager) victimLocked(candidate func(*entry) bool) (wait, victim *entry) {
+// wait for; else the least recently used idle one; else, held by streams alone and quiet for
+// StreamIdleTimeout at now, the one quiet longest. Both nil: nothing can make room. Callers hold
+// p.mu.
+func (p *Pool) victimLocked(now time.Time, candidate func(*entry) bool) (wait, victim *entry) {
 	var quiet *entry
 	var quietSince time.Time
-	now := m.cfg.Clock.Now()
-	for e := range m.pool.live {
+	for e := range p.live {
 		if !candidate(e) {
 			continue
 		}
@@ -515,7 +539,7 @@ func quietStreamsLocked(e *entry, now time.Time) (time.Time, bool) {
 	return since, now.Sub(since) >= idle
 }
 
-// capTier is a cap admitLocked may find full, in the order it reports them.
+// capTier is a cap decideLocked may find full, in the order it reports them.
 type capTier int
 
 const (
@@ -545,7 +569,7 @@ func (m *Manager) awaitExit(ctx context.Context, e *entry) error {
 // Stop starts a graceful stop of the process for key, if any.
 func (m *Manager) Stop(key string) {
 	m.mu.Lock()
-	e, ok := m.procs[key]
+	e, ok := m.pool.procs[procKey{m, key}]
 	m.mu.Unlock()
 	if !ok {
 		return
@@ -649,11 +673,11 @@ func (m *Manager) openTokenSocket(dir string, id Identity, latest func() Identit
 }
 
 // forget drops e: from the keys if it is still there, and from the cap count.
-func (m *Manager) forget(key string, e *entry) {
+func (m *Manager) forget(e *entry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.procs[key] == e {
-		delete(m.procs, key)
+	if k := (procKey{m, e.key}); m.pool.procs[k] == e { // as in evictLocked: the key may be another entry's now
+		delete(m.pool.procs, k)
 	}
 	delete(m.pool.live, e)
 }

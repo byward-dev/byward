@@ -722,7 +722,7 @@ func TestRequestsWhoseIDsDecodeToTheSameReplacementCharacterAreEachAnswered(t *t
 }
 
 func TestUserAtTheirCapWithEveryProcessInUseGets503WhileOthersStillStart(t *testing.T) {
-	b := newBridge(t, func(c *Config) { c.MaxPerUser = 1 })
+	b := newBridge(t, func(c *Config) { c.Pool = NewPool(0, 1) })
 	s := b.initialize(t, "alice")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1106,7 +1106,7 @@ func TestProtocolVersionHeaderIs400WhenRepeatedOrNamingAnotherVersion(t *testing
 func TestRejectedProtocolVersionLeavesTheProcessIdle(t *testing.T) {
 	// At a per-user cap of one, a new MCP session can start only by evicting the idle process: a
 	// rejected request that kept its lease would make that a 503.
-	b := newBridge(t, func(c *Config) { c.MaxPerUser = 1 })
+	b := newBridge(t, func(c *Config) { c.Pool = NewPool(0, 1) })
 	s := b.initialize(t, "alice")
 	if res := b.do(t, context.Background(), http.MethodPost, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"echo","params":{}}`,
 		"MCP-Protocol-Version", "2025-03-26"); res.StatusCode != http.StatusBadRequest {
@@ -1120,7 +1120,7 @@ func TestRejectedProtocolVersionLeavesTheProcessIdle(t *testing.T) {
 // Lifecycle cells legacy GET, timeout / streaming (TestTheStdioBridgeLifecycleMatrix); kept for what it pins beyond them.
 func TestAQuietGETStreamsProcessIsEvictedForANewSessionAndItsSessionThenGets404(t *testing.T) {
 	b := newBridge(t, func(c *Config) {
-		c.MaxPerUser = 1
+		c.Pool = NewPool(0, 1)
 		c.StreamIdleTimeout = streamIdle
 	})
 	s := b.initialize(t, "alice")
@@ -1144,7 +1144,7 @@ func TestAQuietGETStreamsProcessIsEvictedForANewSessionAndItsSessionThenGets404(
 
 func TestALegacyRequestAwaitingItsAnswerKeepsItsProcessBesideAQuietGETStream(t *testing.T) {
 	b := newBridge(t, func(c *Config) {
-		c.MaxPerUser = 1
+		c.Pool = NewPool(0, 1)
 		c.StreamIdleTimeout = streamIdle
 	})
 	s := b.initialize(t, "alice")

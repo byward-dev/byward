@@ -51,7 +51,7 @@ func (e *evictions) wait(t *testing.T, n int) []string {
 
 func capped(perUser, total int, ev *evictions) func(*Config) {
 	return func(c *Config) {
-		c.MaxPerUser, c.MaxProcesses = perUser, total
+		c.Pool = NewPool(total, perUser)
 		if ev != nil {
 			c.Evicted = ev.record
 		}
@@ -213,7 +213,7 @@ func TestAProcessStoppedForAClosedStdinFreesItsUsersSlotOnceItExits(t *testing.T
 func TestStoppingProcessHoldsItsSlotUntilItHasExited(t *testing.T) {
 	h := newHarness(t, func(c *Config) {
 		c.Command = []string{fakeBin, "-stubborn"} // survives stdin closing and SIGTERM
-		c.MaxPerUser = 1
+		c.Pool = NewPool(0, 1)
 	})
 	old := h.get(t, "a1", alice)
 	h.m.Stop("a1")
@@ -565,21 +565,24 @@ func TestARequestThatHasEndedEvictsNoProcessAtTheUpstreamCapAndIsAnsweredByHowIt
 		for _, e := range lifecycle.ContextEndings {
 			t.Run(req.name+", "+e.Ending.String(), func(t *testing.T) {
 				b := newModernBridge(t, capped(1, 1, nil))
-				// bobs is the one process, bob's: an evicted one has left procs already, under this lock.
+				// bobs is the one process, bob's: an evicted one has left the pool's keys already, under this lock.
 				bobs := func() *Process {
 					t.Helper()
 					b.m.mu.Lock()
 					defer b.m.mu.Unlock()
-					if len(b.m.procs) != 1 {
-						t.Fatalf("%d processes, want only bob's", len(b.m.procs))
-					}
-					for _, en := range b.m.procs {
-						if en.id.Subject != bob.Subject {
-							t.Fatalf("the process is %s's, want bob's", en.id.Subject)
+					var keyed []*entry
+					for k, en := range b.m.pool.procs {
+						if k.m == b.m {
+							keyed = append(keyed, en)
 						}
-						return en.p
 					}
-					return nil
+					if len(keyed) != 1 {
+						t.Fatalf("%d processes, want only bob's", len(keyed))
+					}
+					if en := keyed[0]; en.id.Subject != bob.Subject {
+						t.Fatalf("the process is %s's, want bob's", en.id.Subject)
+					}
+					return keyed[0].p
 				}
 				readEvents(t, b.modern(t, "bob", modernBody(`1`, "echo", "", ""))) // bob's process, now idle, fills the cap
 				kept := bobs()

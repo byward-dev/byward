@@ -810,7 +810,7 @@ func TestAnEndedProcessesPumpNeverRemovesItsSuccessor(t *testing.T) {
 
 func TestUserAtTheirCapWithEveryProcessInUseGets503ForAModernRequest(t *testing.T) {
 	// The cap refuses before any probe, so a legacy fake serves the MCP session that holds the slot.
-	b := newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"}; c.MaxPerUser = 1 })
+	b := newBridge(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"}; c.Pool = NewPool(0, 1) })
 	s := b.initialize(t, "alice")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1094,7 +1094,7 @@ func TestARequestTrailerIsNeverReadAsAHeader(t *testing.T) {
 // Lifecycle cells modern listen, timeout / streaming (TestTheStdioBridgeLifecycleMatrix); kept for what it pins beyond them.
 func TestAQuietListensProcessIsEvictedForAnotherUserAndTheListenGetsACompletionResult(t *testing.T) {
 	b := newModernBridge(t, func(c *Config) {
-		c.MaxProcesses = 1
+		c.Pool = NewPool(1, 0)
 		c.StreamIdleTimeout = streamIdle
 	})
 	ev := b.listenModern(t, context.Background(), `"L"`)
@@ -1172,7 +1172,7 @@ func sameJSON(t *testing.T, got []byte, want string) bool {
 
 func TestAModernRequestInFlightKeepsItsProcessBesideAQuietListen(t *testing.T) {
 	b := newModernBridge(t, func(c *Config) {
-		c.MaxProcesses = 1
+		c.Pool = NewPool(1, 0)
 		c.StreamIdleTimeout = streamIdle
 	})
 	b.listenModern(t, context.Background(), `"L"`)
