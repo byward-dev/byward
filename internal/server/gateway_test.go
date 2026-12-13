@@ -22,6 +22,7 @@ import (
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
@@ -459,5 +460,29 @@ func TestOneGatewayUpstreamsAdmissionDoesNotStallAnother(t *testing.T) {
 	}
 	if call := readAnswer(t, e.modern(access, "tools/call", "b_y")); call.Result.IsError || len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called y" {
 		t.Errorf("b's call beside a full a: %+v, want b's answer", call)
+	}
+}
+
+// A gateway resource's access tokens seal every claim any of its upstreams opts into, so each
+// upstream's minter can pick its own (#956): one opted in by its second upstream alone included.
+func TestAGatewayResourceSealsEveryClaimAnyUpstreamOptsInto(t *testing.T) {
+	for _, c := range []struct {
+		claims     []string
+		unverified bool
+		want       resource.Asserted
+	}{
+		{[]string{"roles"}, false, resource.Asserted{Roles: true}},
+		{[]string{"groups"}, false, resource.Asserted{Groups: true}},
+		{[]string{"email"}, false, resource.Asserted{Email: true}},
+		{[]string{"email"}, true, resource.Asserted{Email: true, UnverifiedEmail: true}},
+		{[]string{"name"}, false, resource.Asserted{Name: true}},
+	} {
+		r := &config.Resource{Name: "g", Gateway: []config.Upstream{{Name: "a"}, {Name: "b", AssertionClaims: c.claims, AssertionUnverifiedEmail: c.unverified}}}
+		if got := resourceAsserted(r); got != c.want {
+			t.Errorf("b opting into %v (unverified %v): sealed %+v, want %+v", c.claims, c.unverified, got, c.want)
+		}
+	}
+	if got := len(config.AssertionClaimNames); got != 4 {
+		t.Errorf("%d assertion claims, want a row above for each new one", got)
 	}
 }
