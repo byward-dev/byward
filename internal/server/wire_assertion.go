@@ -183,7 +183,7 @@ func emailWarnings(cfg *config.Config, u *config.Upstream, entra bool) []Warning
 	return nil
 }
 
-// wireAssertion is the identity assertion for r's HTTP upstream (ADR-0016): a minter with the shared
+// wireAssertion is the identity assertion for HTTP upstream u (ADR-0016): a minter with the shared
 // keys and the upstream as aud; nothing for a stdio upstream.
 func wireAssertion(w *wiring, u *config.Upstream, part *upstreamUnit) error {
 	k := w.parts.assertionKeys

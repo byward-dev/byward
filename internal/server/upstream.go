@@ -78,7 +78,7 @@ func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *
 	return &upstream{handler: h, drain: b.Drain, shutdown: m.Shutdown, kill: m.Kill}, nil
 }
 
-// stdioConfig is r's stdio upstream's settings, in pool, with each eviction audited.
+// stdioConfig is stdio upstream u's settings, in pool, with each eviction audited.
 func stdioConfig(u *config.Upstream, pool *stdio.Pool, name string, log *slog.Logger, o Observability) stdio.Config {
 	return stdio.Config{Name: name, Command: u.Command, Env: u.Env, Pool: pool, MaxForUpstream: u.StdioMaxProcessesPerResource,
 		StreamIdleTimeout: u.StdioStreamIdleTimeout, Log: log,

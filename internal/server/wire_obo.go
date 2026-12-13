@@ -12,7 +12,7 @@ import (
 	"github.com/byward-dev/byward/internal/idp/oidc"
 )
 
-// wireOBO turns r's downstream tokens on: Entra's On-Behalf-Of for obo-scopes (ADR-0017), or an
+// wireOBO turns u's downstream tokens on: Entra's On-Behalf-Of for obo-scopes (ADR-0017), or an
 // oidc IdP's token exchange for obo-audience (ADR-0033). Config refuses each with any other IdP, so
 // ip.entra or ip.oidc is set.
 func wireOBO(w *wiring, u *config.Upstream, part *upstreamUnit) error {

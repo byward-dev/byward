@@ -349,7 +349,7 @@ func unwrapPath(err error) error {
 	return err
 }
 
-// landlockIsolates reports whether r's stdio processes start confined by Landlock on this host.
+// landlockIsolates reports whether u's stdio processes start confined by Landlock on this host.
 func landlockIsolates(cfg *config.Config, u *config.Upstream) bool {
 	iso, _, err := planIsolation(cfg, u, hostIsolation())
 	return err == nil && iso != nil
