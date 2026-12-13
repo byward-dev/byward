@@ -1,8 +1,8 @@
 # Size a replica
 
 How much CPU and memory one byward replica spends, measured, so you can size replicas and set
-container requests and limits. Every figure below comes from one command, and you can run it on
-your own hardware (see [measure on your machine](#measure-on-your-machine)).
+container requests and limits. The figures come from the commands in
+[measure on your machine](#measure-on-your-machine), which you can run on your own hardware (see [measure on your machine](#measure-on-your-machine)).
 
 The figures were measured on one shared machine (see [the machine](#the-machine)). Treat them as an
 order of magnitude, and measure on your own hardware before you set tight limits.
@@ -13,7 +13,7 @@ order of magnitude, and measure on your own hardware before you set tight limits
 |---|---|---|
 | MCP requests, HTTP upstream | 262–481 µs of CPU each: **2,100–3,800 requests a second per core** | request rate |
 | Memory at idle | 4.2 MiB with 50 users and their MCP sessions | users and sessions |
-| Memory under load | 1.8 MiB more at 1,000 requests a second; none measurable at 250 | requests in flight |
+| Memory under load | At most 1.8 MiB more, up to 1,000 requests a second: close to noise | requests in flight |
 | A stdio upstream | 136 KiB of byward's memory per upstream process, plus the MCP server's own | upstream processes (at most `BYWARD_STDIO_MAX_PROCESSES`, default 64) |
 | A refresh at `/token` | 1.3 ms of CPU, 9 ms at the median (SQLite) | active clients: one per access-token lifetime |
 | The deny list's rebuild, every 5 s | 9.6 ms of CPU for 11,000 revocations: 0.2 % of a core | revocations in the last 61 minutes |
@@ -71,19 +71,21 @@ answer:
   average does.
 - **Watch `byward_upstream_in_flight`** against 64. A replica that often reaches the cap needs
   another replica or a faster upstream, not more CPU.
-- The sizing run's upstream answers at once, so it measures the CPU, not this cap. Even so, an
-  earlier run at 2,000 requests a second got `503`s from the cap on the measured machine, so the
-  run's rates stop at 1,000.
+- The sizing run's upstream answers at once, so it measures the CPU, not this cap. On a busy
+  machine it can still reach the cap: one run, at a load average of 44, got `503`s at 500
+  requests a second and failed. Run it on an otherwise idle machine.
 
 ## Memory
 
-- **At idle**, the proxy held 4.2 MiB more than the harness without it, after a garbage
-  collection, with 50 users and an MCP session each. That is Go's memory taken from the operating
-  system and not given back, close to resident memory.
-- **Under load**, the proxied round's peak memory, sampled every 20 ms, was 1.8 MiB above the
-  direct round's at 1,000 requests a second and 0.4 MiB above at 500; at 250 the difference was
-  within noise (−0.3 MiB). Memory is returned to the operating system before each round, so one
-  round's peak does not carry into the next.
+- **At idle**, the proxy held 4.2 MiB more than the harness without it, with 50 users and an MCP
+  session each, after a garbage collection that returned free memory to the operating system.
+  That is Go's memory taken from the operating system and not given back, close to resident
+  memory.
+- **Under load**, the proxied round's peak memory, sampled every 20 ms, was −0.3 to +1.8 MiB from
+  the direct round's at 250 to 1,000 requests a second. Other runs gave different values in that
+  range: with requests this fast, few are in flight at once, so the rise is close to noise. Memory
+  is returned to the operating system before each round, so one round's peak does not carry into
+  the next.
 - **What grows:** each request in flight holds its buffers, and each user's MCP session, rate-limit
   bucket and cached tokens hold a little. The tables that track client addresses are bounded:
   100,000 addresses for each OAuth endpoint's rate limit and 10,000 sources for the audit stream's
@@ -120,13 +122,13 @@ refuses to start with a stdio upstream and PostgreSQL ([deploy](deploy.md#1-choo
 - **A sign-in** (`/authorize`, the IdP's callback, the consent page and the code's redemption) was
   not measured. A user who stays active signs in about once per refresh-token lifetime (default 30
   days), far less often than they refresh.
-- **The rate limit** on every OAuth request costs 49 ns, or 53 ns for a new address once the
+- **The rate limit** on every OAuth request costs 49–52 ns, or 53 ns for a new address once the
   table is full (`BenchmarkAllow` in `internal/ratelimit`). When an endpoint's table is full, a new
   address starts a sweep of the whole table at most once a second: 1.3 ms of CPU, so at most 8 ms
   a second over the six endpoints. With the PostgreSQL store, each request the replica lets
   through also waits for the shared count
   ([several replicas](../reference/rate-limits.md#several-replicas)), which was not measured here.
-- **The audit stream's limit** on unauthenticated events costs 14–21 ns a source, also once its
+- **The audit stream's limit** on unauthenticated events costs 14–20 ns a source, also once its
   table holds 10,000 sources and a new one arrives: those share one overflow entry. A full table
   is swept for ended minutes at most once a minute, at 107 µs (`BenchmarkAllow` in
   `internal/logging`).
@@ -142,10 +144,10 @@ revocations of the last hour, not with traffic. Checking a token against the lis
 
 ## The machine
 
-Measured on 2026-12-13 on `main` at 81c95efa (after #942) with this page's harness, with
+Measured on 2026-12-13 on `main` at 81c95efa (after #942) plus this page's harness, with
 go1.27.5 darwin/arm64, on an Apple M4 Pro with 14 cores and 48 GB, running macOS 26.6.2, with the
-SQLite store on its internal SSD. The machine was shared with other work, with load averages of 3 to
-9 during the sizing run and 7 to 11 during the benchmarks. The `BenchmarkAllow` figures ran 10
+SQLite store on its internal SSD. The machine was shared with other work: the load average was 9
+when the sizing run started and 3 when it ended, and 7 and 11 around the benchmarks. The `BenchmarkAllow` figures ran 10
 rounds; the figures are their medians. `BenchmarkMint`, `BenchmarkOpen` and `BenchmarkDenied` are
 the benchmarks' baseline of 2026-12-05.
 

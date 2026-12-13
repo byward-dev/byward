@@ -25,7 +25,6 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/denylist"
-	"github.com/byward-dev/byward/internal/store"
 )
 
 // The sizing run (#906): the CPU and memory one replica spends, for docs/how-to/size-replicas.md.
@@ -333,9 +332,7 @@ func sizeRebuild(t *testing.T) sizingRebuild {
 	now := time.Now()
 	for i := range sizingRevokedGrants {
 		id := fmt.Sprint("revoked-", i)
-		g := store.Grant{ID: id, ClientID: "test-app", Subject: signedInSubject, Issuer: signedInIssuer,
-			Resource: "https://mcp.example.com/mcp", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-		if _, err := wired.Store.CreateGrant(ctx, g); err != nil {
+		if _, err := wired.Store.CreateGrant(ctx, grantFor(id, now)); err != nil {
 			t.Fatal(err)
 		}
 		if err := wired.Store.RevokeGrant(ctx, id, now); err != nil {
