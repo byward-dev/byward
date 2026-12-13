@@ -351,7 +351,8 @@ its latest release yet (#817). Grafana is closest; its support is tracked in gra
   and jwx v3's default parse (#789).
 - **Discovery follows the signing key.** `jwks_uri` names the ML-DSA document, and
   `id_token_signing_alg_values_supported` its algorithm, only while an ML-DSA key signs.
-- **What can verify it:** go-jose v4.1.9 on Go 1.27, go-oidc v3.22.0 on Go 1.27 and panva/jose 6.3.1
-  on Node 24, which byward's tests and contract lane run. The Go example above works unchanged with
+- **What can verify it:** go-jose v4.1.9 on Go 1.27 and panva/jose 6.3.1 on Node 24, which byward's
+  tests and contract lane run, and go-oidc v3.22.0 on Go 1.27, checked by hand for #817. FastMCP's
+  `JWTVerifier` cannot: joserfc 1.8.0, its current release, has no ML-DSA. The Go example above works unchanged with
   `jose.MLDSA65` in place of `jose.ES256`; in TypeScript, `algorithms: ['ML-DSA-65']`, and Node prints
   an experimental-feature warning for ML-DSA.

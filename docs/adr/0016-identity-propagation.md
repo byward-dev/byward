@@ -161,5 +161,5 @@ from `<issuer>/.well-known/openid-configuration`, as OpenSearch's `openid` authe
 4. **ML-DSA-65 is the documented choice.** Its assertion is about 4.9 KB. ML-DSA-87's is about 6.7 KB,
    close to common 8 KiB header limits, so it warns at start.
 5. **It stays a preview** while no upstream in the how-tos verifies ML-DSA in its current release.
-   Byward's tests and contract lane verify it with go-jose v4.1.9, go-oidc v3.22.0 and panva/jose
-   6.3.1. At each release cut, check grafana/grafana#139728.
+   Byward's tests and contract lane verify it with go-jose v4.1.9 and panva/jose 6.3.1; go-oidc
+   v3.22.0 was checked by hand. FastMCP cannot verify it (joserfc 1.8.0 has no ML-DSA). At each release cut, check grafana/grafana#139728.

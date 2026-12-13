@@ -189,14 +189,15 @@ func TestTheMLDSAJWKSRoundTripsThroughGoJose(t *testing.T) {
 	}
 }
 
-// mldsaPKCS8 is a PEM PKCS#8 ML-DSA-65 key whose private key is inner: the form, not a working key.
-func mldsaPKCS8(t *testing.T, inner []byte) []byte {
+// mldsaPKCS8 is a PEM PKCS#8 ML-DSA key of the parameter set whose OID ends in arc (17, 18 or 19 for
+// ML-DSA-44, -65 or -87) and whose private key is inner: the form, not a working key.
+func mldsaPKCS8(t *testing.T, arc int, inner []byte) []byte {
 	t.Helper()
 	der, err := asn1.Marshal(struct {
 		Version    int
 		Algorithm  pkix.AlgorithmIdentifier
 		PrivateKey []byte
-	}{0, pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18}}, inner})
+	}{0, pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, arc}}, inner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,17 +209,21 @@ func mldsaPKCS8(t *testing.T, inner []byte) []byte {
 // with the command that creates a new one (#817).
 func TestAnMLDSAKeyThatIsNotSeedOnlyIsRefusedWithTheWayToOne(t *testing.T) {
 	seed := make([]byte, 32)
-	expanded := make([]byte, 4032) // ML-DSA-65's expanded private key size
+	expanded := make([]byte, 4032) // only the CHOICE tag is read, so one size serves every parameter set
 	both, _ := asn1.Marshal(struct{ Seed, Expanded []byte }{seed, expanded})
 	expandedOnly, _ := asn1.Marshal(expanded)
-	for name, tc := range map[string]struct {
+	type refusal struct {
 		pem          []byte
 		inErr, notIn string
-	}{
-		"OpenSSL's default form": {mldsaPKCS8(t, both), "openssl pkey -in <this file> -provparam ml-dsa.output_formats=seed-only", "cannot be converted"},
-		"the expanded-only form": {mldsaPKCS8(t, expandedOnly), "without its seed, which cannot be converted; want seed-only: create one with openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only", "openssl pkey"},
-		"another form":           {mldsaPKCS8(t, []byte{0x05, 0x00}), "want an ECDSA P-256 private key (ES256) or a seed-only ML-DSA private key", "openssl"},
-	} {
+	}
+	cases := map[string]refusal{
+		"another form": {mldsaPKCS8(t, 18, []byte{0x05, 0x00}), "want an ECDSA P-256 private key (ES256) or a seed-only ML-DSA private key", "openssl"},
+	}
+	for arc, set := range map[int]string{17: "ML-DSA-44", 18: "ML-DSA-65", 19: "ML-DSA-87"} {
+		cases[set+" in OpenSSL's default form"] = refusal{mldsaPKCS8(t, arc, both), "openssl pkey -in <this file> -provparam ml-dsa.output_formats=seed-only", "cannot be converted"}
+		cases[set+" in the expanded-only form"] = refusal{mldsaPKCS8(t, arc, expandedOnly), "without its seed, which cannot be converted; want seed-only: create one with openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only", "openssl pkey"}
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			dir := assertionkey.EmptyDir(t)
 			write(t, dir, "k1", tc.pem)

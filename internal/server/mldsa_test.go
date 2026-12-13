@@ -4,10 +4,8 @@ import (
 	"crypto/mldsa"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
@@ -15,13 +13,6 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/token"
 )
-
-// get answers path on h, as host.
-func get(h http.Handler, host, path string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+path, nil))
-	return rec
-}
 
 // discovered is what both discovery documents say about the assertion's keys, as a verifier reads it.
 type discovered struct {
@@ -34,8 +25,8 @@ func discoveredKeys(t *testing.T, a asserting) []discovered {
 	var docs []discovered
 	for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
 		var doc discovered
-		if rec := get(a.public, "mcp.example.com", path); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &doc) != nil {
-			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		if code, body := getBody(t, a.public, "mcp.example.com", path); code != http.StatusOK || json.Unmarshal([]byte(body), &doc) != nil {
+			t.Fatalf("%s: %d %s", path, code, body)
 		}
 		docs = append(docs, doc)
 	}
@@ -73,30 +64,21 @@ func TestDiscoveryNamesTheJWKSHoldingTheSigningKeyAndARotationFlipsIt(t *testing
 				name, host string
 				h          http.Handler
 			}{{"public", "mcp.example.com", a.public}, {"internal", "127.0.0.1", a.internal}} {
-				def := get(l.h, l.host, jwksPath)
-				if def.Code != http.StatusOK || strings.Contains(def.Body.String(), "AKP") || !strings.Contains(def.Body.String(), `"kty":"EC"`) {
-					t.Errorf("%s %s: %d %s, want EC keys only", l.name, jwksPath, def.Code, def.Body)
+				code, def := getBody(t, l.h, l.host, jwksPath)
+				if code != http.StatusOK || strings.Contains(def, "AKP") || !strings.Contains(def, `"kty":"EC"`) {
+					t.Errorf("%s %s: %d %s, want EC keys only", l.name, jwksPath, code, def)
 				}
-				ml := get(l.h, l.host, jwksMLDSAPath)
-				if served := ml.Code == http.StatusOK; served != step.mlDoc || (served && (strings.Contains(ml.Body.String(), `"EC"`) || !strings.Contains(ml.Body.String(), `"kty":"AKP"`))) {
-					t.Errorf("%s %s: %d %s, want served %v, AKP keys only", l.name, jwksMLDSAPath, ml.Code, ml.Body, step.mlDoc)
+				code, ml := getBody(t, l.h, l.host, jwksMLDSAPath)
+				if served := code == http.StatusOK; served != step.mlDoc || (served && (strings.Contains(ml, `"EC"`) || !strings.Contains(ml, `"kty":"AKP"`))) {
+					t.Errorf("%s %s: %d %s, want served %v, AKP keys only", l.name, jwksMLDSAPath, code, ml, step.mlDoc)
 				}
 			}
 			got := a.call(t, token.Claims{GrantID: "g1", Subject: "tid:oid", ClientID: "claude-code"}, nil)
 			raw, _ := strings.CutPrefix(got.Header.Get("Authorization"), "Bearer ")
+			verifiedAs(t, jwksAt(t, a.public, "mcp.example.com", strings.TrimPrefix(step.wantURI, "https://mcp.example.com")), raw, a.cfg.Resources[0].Upstream.URL.String(), step.alg)
 			tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{step.alg})
 			if err != nil {
-				t.Fatalf("the upstream's assertion: %v, want %s", err, step.alg)
-			}
-			var set jose.JSONWebKeySet
-			if rec := get(a.public, "mcp.example.com", strings.TrimPrefix(step.wantURI, "https://mcp.example.com")); json.Unmarshal(rec.Body.Bytes(), &set) != nil {
-				t.Fatalf("the discovered JWKS: %s", rec.Body)
-			}
-			keys := set.Key(tok.Headers[0].KeyID)
-			var c jwt.Claims
-			if len(keys) != 1 || tok.Claims(keys[0].Key, &c) != nil ||
-				c.ValidateWithLeeway(jwt.Expected{AnyAudience: jwt.Audience{a.cfg.Resources[0].Upstream.URL.String()}, Time: time.Now()}, 0) != nil {
-				t.Fatalf("the assertion does not verify with the discovered JWKS %s", step.wantURI)
+				t.Fatal(err)
 			}
 			if want := "signing with key " + tok.Headers[0].KeyID + " (" + string(step.alg) + ")"; !strings.Contains(a.logs.String(), want) {
 				t.Errorf("the startup log lacks %q:\n%s", want, a.logs)

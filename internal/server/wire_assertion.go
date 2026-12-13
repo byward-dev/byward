@@ -27,6 +27,7 @@ const (
 // jwksDoc is one JWKS document the proxy serves, on both listeners.
 type jwksDoc struct {
 	path    string
+	set     jose.JSONWebKeySet
 	handler http.Handler
 	// signing is set on the document holding the key that signs new assertions: jwks_uri names it.
 	signing bool
@@ -55,7 +56,7 @@ func newJWKSDoc(path string, set jose.JSONWebKeySet, signing bool) jwksDoc {
 			algs = append(algs, key.Algorithm)
 		}
 	}
-	return jwksDoc{path: path, handler: assertion.JWKSHandler(set), signing: signing, algs: algs}
+	return jwksDoc{path: path, set: set, handler: assertion.JWKSHandler(set), signing: signing, algs: algs}
 }
 
 // mountJWKS serves each document at its path.
@@ -87,8 +88,8 @@ var ErrNoIdentityAssertionWithoutAuthentication = errors.New("with BYWARD_INSECU
 var ErrNoIdentityAssertionWithAStdioUpstream = errors.New("with a stdio upstream (BYWARD_UPSTREAM_COMMAND) no identity assertion is sent, so there are no assertion keys to export; only an HTTP upstream gets one")
 
 // ExportJWKS is `byward jwks`: the public keys of BYWARD_ASSERTION_KEYS_DIR as a JWKS, for an
-// upstream that loads them from a file instead of fetching them (ADR-0016 §3): the ES256 keys, or with
-// mldsa the ML-DSA keys, as the proxy serves them at jwksPath and jwksMLDSAPath. Run it again after
+// upstream that loads them from a file instead of fetching them (ADR-0016 §3): the document jwksDocs
+// serves at jwksPath, or with mldsa the one at jwksMLDSAPath. Run it again after
 // every key rotation. Without authentication, or with a stdio upstream, there is no identity
 // assertion, so no keys to export: that is refused before any path is read, as revoke-user,
 // revoke-all and store new-epoch refuse no authentication (L175, #429).
@@ -102,14 +103,17 @@ func ExportJWKS(cfg *config.Config, mldsa bool) ([]byte, error) {
 		return nil, err
 	case keys == nil:
 		return nil, ErrNoIdentityAssertionWithAStdioUpstream
-	case mldsa && !keys.HasMLDSA():
-		return nil, ErrNoMLDSAKey
 	}
-	set := keys.JWKS()
+	path := jwksPath
 	if mldsa {
-		set = keys.MLDSAJWKS()
+		path = jwksMLDSAPath
 	}
-	return json.MarshalIndent(set, "", "  ")
+	for _, d := range jwksDocs(keys) {
+		if d.path == path {
+			return json.MarshalIndent(d.set, "", "  ")
+		}
+	}
+	return nil, ErrNoMLDSAKey
 }
 
 // assertionKeys loads the identity assertion's signing keys from BYWARD_ASSERTION_KEYS_DIR. A stdio
