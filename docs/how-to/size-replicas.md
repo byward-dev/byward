@@ -2,7 +2,7 @@
 
 How much CPU and memory one byward replica spends, measured, so you can size replicas and set
 container requests and limits. The figures come from the commands in
-[measure on your machine](#measure-on-your-machine), which you can run on your own hardware (see [measure on your machine](#measure-on-your-machine)).
+[measure on your machine](#measure-on-your-machine), which you can run on your own hardware.
 
 The figures were measured on one shared machine (see [the machine](#the-machine)). Treat them as an
 order of magnitude, and measure on your own hardware before you set tight limits.
@@ -44,11 +44,12 @@ direct one, so it includes its own hop to the upstream.
 - **CPU grows with the rate**, at 260–480 µs a request. The cost per request falls at higher
   rates, as connections and buffers are reused more.
 - **The p99s** come from a machine doing other work. The [load test](../maintainers/load-test.md)
-  gates the latency byward adds, on an idle CI runner.
-- **What a request costs depends on it.** Signing the identity assertion is most of byward's own work
-  per request (`BenchmarkMint`, 27 µs in the [benchmarks' baseline](../maintainers/benchmarks.md#baseline)
-  of 2026-12-05). A token with 200 groups costs 23 µs more to open than one with a few roles. Large or long-streamed
-  responses cost more to relay than this mix's 2 KB.
+  gates the latency byward adds, on a GitHub-hosted runner.
+- **What a request costs depends on it.** Signing the identity assertion is the largest of the hot
+  paths the benchmarks measure: 27 µs of about 29 µs (`BenchmarkMint`, in the
+  [benchmarks' baseline](../maintainers/benchmarks.md#baseline) of 2026-12-05). A token with 200
+  groups costs 23 µs more to open than one with a few roles. Large or long-streamed responses cost
+  more to relay than this mix's 2 KB.
 
 ## The in-flight cap
 
@@ -164,8 +165,8 @@ BENCH_PKGS="./internal/ratelimit/ ./internal/logging/" mise run bench   # the li
 
 `mise run sizing` runs `TestSizingCPUAndMemory` (`internal/server/sizing_test.go`, behind the `load`
 build tag). About half of its time goes to the measured rounds, and much of the rest to seeding
-the 11,000 revocations into SQLite, one transaction each, so a slow disk makes it longer. Flags, after
-`-args` when you run `go test` directly:
+the 11,000 revocations into SQLite, about 21,000 writes one after another, so a slow disk makes
+it longer. Flags, after `-args` when you run `go test` directly:
 
 - `-sizing.rates`: the MCP request rates, default `250,500,1000`;
 - `-sizing.pairs`: measured round pairs per rate, default 3;
