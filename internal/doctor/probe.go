@@ -339,6 +339,14 @@ func (p *prober) assertionKeys(target string) Result {
 	if err := json.Unmarshal(k.body, &set); err != nil || !slices.ContainsFunc(set.Keys, func(key jwk) bool { return key.KeyID == p.t.AssertionKeyID }) {
 		return check.Result(Fail, shown+" does not serve the signing key "+p.t.AssertionKeyID+", so verifiers refuse every assertion", "route "+discovered+" on this host to the proxy, not to the upstream or another service")
 	}
+	// isJWKS: a JSON object with a keys array, empty included (the ES256 document while only ML-DSA
+	// keys are loaded); a JSON catch-all such as {"error":"not found"} is not one.
+	isJWKS := func(body []byte) bool {
+		var other struct {
+			Keys *[]json.RawMessage `json:"keys"`
+		}
+		return json.Unmarshal(body, &other) == nil && other.Keys != nil
+	}
 	others := ""
 	for _, path := range p.t.AssertionJWKS {
 		if path == discovered {
@@ -352,7 +360,7 @@ func (p *prober) assertionKeys(target string) Result {
 			return check.Result(Fail, target+": "+o.err.Error(), "make whatever is in front of the proxy pass this path through unchanged")
 		case o.status != http.StatusOK:
 			return p.unexpected(check, target, o, http.StatusOK)
-		case !json.Valid(o.body):
+		case !isJWKS(o.body):
 			return check.Result(Fail, target+" is not a JWKS, so verifiers configured with it refuse the assertions its keys sign", "route "+path+" on this host to the proxy, not to the upstream or another service")
 		}
 		others += "; " + target + " answers too"
