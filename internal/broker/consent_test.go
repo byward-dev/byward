@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -439,6 +440,55 @@ func TestAChangedAnswerIsRefused(t *testing.T) {
 			}
 			e.oneAuditEvent(t, consentEvents[c.first], nil)
 			e.noAuditEvent(t, consentEvents[c.then])
+		})
+	}
+}
+
+// Answers to one flow that arrive together have one winner: the first answer recorded decides, once
+// (one audit record), every answer the same as it gets its response, and every other answer is
+// refused as a changed one.
+func TestAnswersArrivingTogetherHaveOneWinner(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		actions []string
+	}{
+		{"the same answer", slices.Repeat([]string{"allow"}, 12)},
+		{"different answers", slices.Repeat([]string{"allow", "deny"}, 6)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// newEnv's IdP observer appends unguarded, for one request at a time.
+			e := newEnv(t, func(cfg *Config) { cfg.ObserveIdP = func(string, string, time.Duration) {} })
+			p := e.showConsent(t, nil)
+			e.now = e.now.Add(ConsentDelay)
+			client := e.srv.Client()
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			status := make([]int, len(c.actions))
+			var wg sync.WaitGroup
+			for i, action := range c.actions {
+				wg.Go(func() {
+					res, err := client.Do(e.answerRequest(p, action, nil))
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					_ = res.Body.Close()
+					status[i] = res.StatusCode
+				})
+			}
+			wg.Wait()
+			granted, denied := e.auditEvents(t, "consent_granted"), e.auditEvents(t, "consent_denied")
+			if len(granted)+len(denied) != 1 {
+				t.Fatalf("%d consent_granted and %d consent_denied records, want one decision", len(granted), len(denied))
+			}
+			winner, proceeds := "allow", http.StatusSeeOther
+			if len(denied) == 1 {
+				winner, proceeds = "deny", http.StatusFound
+			}
+			for i, action := range c.actions {
+				if want := map[bool]int{true: proceeds, false: http.StatusConflict}[action == winner]; status[i] != want {
+					t.Errorf("answer %d (%s, %s won): %d, want %d", i, action, winner, status[i], want)
+				}
+			}
 		})
 	}
 }

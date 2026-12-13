@@ -368,6 +368,11 @@ func (e *env) showConsent(t *testing.T, extra url.Values) consentPage {
 // headers replaces request headers; an empty value removes one.
 func (e *env) answer(t *testing.T, p consentPage, action string, headers http.Header) *http.Response {
 	t.Helper()
+	return e.send(t, e.answerRequest(p, action, headers))
+}
+
+// answerRequest is the consent page's form post of action, as answer sends it.
+func (e *env) answerRequest(p consentPage, action string, headers http.Header) *http.Request {
 	r, _ := http.NewRequest("POST", e.srv.URL+"/consent", strings.NewReader(url.Values{"flow": {p.flow}, "action": {action}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Origin", issuer)
@@ -382,7 +387,7 @@ func (e *env) answer(t *testing.T, p consentPage, action string, headers http.He
 	if p.binding != nil {
 		r.AddCookie(p.binding)
 	}
-	return e.send(t, r)
+	return r
 }
 
 // startLogin runs /authorize → consent (Allow, after the delay) → fake Entra (auto-login) and
