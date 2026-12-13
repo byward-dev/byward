@@ -74,6 +74,21 @@ func TestADroppedSourcesCountIsReportedByTheOverflowEntry(t *testing.T) {
 	}
 }
 
+// Every dropped source's count is added to the overflow entry, none overwritten (#904).
+func TestDroppedSourcesCountsAddUpInTheOverflowEntry(t *testing.T) {
+	c := fakeclock.New(time.Unix(1_800_000_000, 0))
+	l := NewLimiter(1, time.Minute, 2, c.Now)
+	for _, src := range []string{"a", "a", "a", "b", "b"} { // a has 2 unreported, b has 1
+		l.Allow(src)
+	}
+	c.Advance(time.Minute)
+	l.Allow("c") // the sweep drops a and b; c and d are tracked
+	l.Allow("d")
+	if ok, n := l.Allow("e"); !ok || n != 3 {
+		t.Fatalf("e: ok=%v suppressed=%d, want the overflow entry reporting a's 2 and b's 1", ok, n)
+	}
+}
+
 // A full table is swept at most once per window, so a flood of new sources does not scan it on
 // every event (#904; as internal/ratelimit's sweep).
 func TestAFullTableIsSweptAtMostOncePerWindow(t *testing.T) {
