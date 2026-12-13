@@ -10,6 +10,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -22,9 +23,10 @@ type Resource struct {
 	URL    *url.URL // the public MCP URL
 	Scope  string
 	Sealer *token.Sealer // proxy tokens: access and code
-	// Assert selects the optional identity claims access tokens carry for the upstream's
-	// assertion (ADR-0016 §1).
-	Assert Asserted
+	// Assert selects the optional identity claims access tokens carry for the upstreams'
+	// assertions (ADR-0016 §1): the union of what each upstream opted into. Each upstream's minter
+	// then keeps only its own (#956).
+	Assert resource.Asserted
 	// Consent page wording (ADR-0010 §4): the upstream's name (default: the public host, and its
 	// path for a resource that is not the default) and what the scope lets an app do in plain words.
 	// Both optional.

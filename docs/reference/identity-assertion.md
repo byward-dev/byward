@@ -49,7 +49,8 @@ Claims:
 | `name` | `name` opted in | display only |
 
 A claim the user has no value for is left out; it is never sent empty. An app-only caller's
-assertion carries its app roles and never `groups`, `email`, `email_verified` or `name`. Roles and
+assertion carries its app roles when `roles` is opted in, and never `groups`, `email`,
+`email_verified` or `name`. Roles and
 groups can be up to one hour old ([How fresh the claims are](#how-fresh-the-claims-are)).
 
 Example (from `internal/assertion/testdata/assertion.golden.json`; `jti` is random):

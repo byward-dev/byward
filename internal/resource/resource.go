@@ -56,6 +56,35 @@ type Claims struct {
 	Name          string
 }
 
+// Asserted selects the optional identity claims asserted to an upstream: those its
+// assertion-claims opt in to (ADR-0016 §1). The broker seals into a resource's access tokens the
+// union of what its upstreams opted into, and each upstream's minter keeps only its own (#956).
+type Asserted struct {
+	Roles, Groups, Email, Name bool
+	// UnverifiedEmail also asserts an email the IdP does not vouch for (every Entra email); without
+	// it only a verified email is asserted.
+	UnverifiedEmail bool
+}
+
+// Pick is c with only the claims a selects. It is the one place that decides whether an email is
+// asserted: only one the IdP verified, unless the operator opted in to unverified ones.
+func (a Asserted) Pick(c Claims) Claims {
+	var p Claims
+	if a.Roles {
+		p.Roles = c.Roles
+	}
+	if a.Groups {
+		p.Groups = c.Groups
+	}
+	if a.Email && (c.EmailVerified || a.UnverifiedEmail) {
+		p.Email, p.EmailVerified = c.Email, c.EmailVerified && c.Email != ""
+	}
+	if a.Name {
+		p.Name = c.Name
+	}
+	return p
+}
+
 // Principal types (ADR-0016 §1, ADR-0022 §5).
 const (
 	PrincipalUser   = "user"

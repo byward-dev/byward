@@ -48,6 +48,11 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Changed
 
+- **An app-only caller's assertion follows `BYWARD_ASSERTION_CLAIMS`:** without `roles` in it, the
+  identity assertion and the plain identity headers leave out an app-only caller's app roles, as
+  they already did a user's. Before, they always carried them. With `roles` in the setting, the
+  default, nothing changes. Each upstream's minter now keeps only the claims its own setting opts
+  in to, which gateway mode needs ([#962](https://github.com/byward-dev/byward/pull/962), [#956](https://github.com/byward-dev/byward/issues/956)).
 - **The metadata lists the secret methods when a static client uses one:** when the static clients
   file has a client with `client_secret_basic` or `client_secret_post`, the token and revocation
   endpoints' `*_auth_methods_supported` add both after `none` and `private_key_jwt`. The MCP

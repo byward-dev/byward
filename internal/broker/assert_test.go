@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/byward-dev/byward/internal/idp"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/token"
@@ -25,7 +26,9 @@ func (e *env) opened(t *testing.T, body map[string]any) token.Claims {
 	return c
 }
 
-func withAssert(a Asserted) func(*Config) { return func(c *Config) { c.Resources[0].Assert = a } }
+func withAssert(a resource.Asserted) func(*Config) {
+	return func(c *Config) { c.Resources[0].Assert = a }
+}
 
 // The access token carries the client and exactly the identity claims the operator opted in to;
 // the user's other attributes stay out (ADR-0016 §1, ADR-0021 §4).
@@ -33,17 +36,17 @@ func TestAccessTokensCarryTheClientAndOnlyTheOptedInClaims(t *testing.T) {
 	user := fakeidp.User{Roles: []string{"byward.user"}, Groups: []string{fakeidp.NewGUID()}, Email: "alex@contoso.example", Name: "Alex"}
 	cases := []struct {
 		name                string
-		assert              Asserted
+		assert              resource.Asserted
 		wantRoles, wantGrps []string
 		wantEmail, wantName string
 	}{
 		{name: "nothing opted in"},
-		{name: "roles (the default)", assert: Asserted{Roles: true}, wantRoles: user.Roles},
+		{name: "roles (the default)", assert: resource.Asserted{Roles: true}, wantRoles: user.Roles},
 		// The user's email is unverified, as every Entra email is, so it is asserted only with the
 		// opt-in to unverified ones.
-		{name: "everything but the unverified email", assert: Asserted{Roles: true, Groups: true, Email: true, Name: true},
+		{name: "everything but the unverified email", assert: resource.Asserted{Roles: true, Groups: true, Email: true, Name: true},
 			wantRoles: user.Roles, wantGrps: user.Groups, wantName: user.Name},
-		{name: "everything and unverified emails", assert: Asserted{Roles: true, Groups: true, Email: true, Name: true, UnverifiedEmail: true},
+		{name: "everything and unverified emails", assert: resource.Asserted{Roles: true, Groups: true, Email: true, Name: true, UnverifiedEmail: true},
 			wantRoles: user.Roles, wantGrps: user.Groups, wantEmail: user.Email, wantName: user.Name},
 	}
 	for _, tc := range cases {
@@ -68,19 +71,19 @@ func TestAnEmailIsAssertedOnlyWhenTheIdPVerifiedItOrTheOperatorOptedIn(t *testin
 	verified, unverified := idp.Identity{Email: email, EmailVerified: true}, idp.Identity{Email: email}
 	for _, tc := range []struct {
 		name   string
-		assert Asserted
+		assert resource.Asserted
 		id     idp.Identity
 		want   assertedClaims
 	}{
-		{"a verified email", Asserted{Email: true}, verified, assertedClaims{Email: email, EmailVerified: true}},
-		{"an unverified email is left out", Asserted{Email: true}, unverified, assertedClaims{}},
-		{"an unverified email with the opt-in", Asserted{Email: true, UnverifiedEmail: true}, unverified, assertedClaims{Email: email}},
-		{"a verified email with the opt-in", Asserted{Email: true, UnverifiedEmail: true}, verified, assertedClaims{Email: email, EmailVerified: true}},
-		{"the opt-in alone asserts no email", Asserted{UnverifiedEmail: true}, verified, assertedClaims{}},
-		{"verified but no address", Asserted{Email: true}, idp.Identity{EmailVerified: true}, assertedClaims{}},
+		{"a verified email", resource.Asserted{Email: true}, verified, assertedClaims{Email: email, EmailVerified: true}},
+		{"an unverified email is left out", resource.Asserted{Email: true}, unverified, assertedClaims{}},
+		{"an unverified email with the opt-in", resource.Asserted{Email: true, UnverifiedEmail: true}, unverified, assertedClaims{Email: email}},
+		{"a verified email with the opt-in", resource.Asserted{Email: true, UnverifiedEmail: true}, verified, assertedClaims{Email: email, EmailVerified: true}},
+		{"the opt-in alone asserts no email", resource.Asserted{UnverifiedEmail: true}, verified, assertedClaims{}},
+		{"verified but no address", resource.Asserted{Email: true}, idp.Identity{EmailVerified: true}, assertedClaims{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.assert.claimsOf(tc.id); !reflect.DeepEqual(got, tc.want) {
+			if got := claimsOf(tc.assert, tc.id); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("claims %+v, want %+v", got, tc.want)
 			}
 		})
@@ -89,7 +92,7 @@ func TestAnEmailIsAssertedOnlyWhenTheIdPVerifiedItOrTheOperatorOptedIn(t *testin
 
 // Every refresh asks the IdP again, so the claims are at most one access-token lifetime old.
 func TestRefreshAssertsTheRolesTheIdPReturnsNow(t *testing.T) {
-	e := newEnv(t, withAssert(Asserted{Roles: true}))
+	e := newEnv(t, withAssert(resource.Asserted{Roles: true}))
 	e.fake.Set(fakeidp.WithUser(fakeidp.User{Roles: []string{"byward.user"}}))
 	body := e.offline(t)
 	u := e.fake.User() // the same user, whose roles changed at the IdP
@@ -107,7 +110,7 @@ func TestRefreshAssertsTheRolesTheIdPReturnsNow(t *testing.T) {
 // A grant sealed before the claims were kept (the IdP tokens alone) still redeems and refreshes;
 // its first access token carries no claims, and every refresh after it does.
 func TestAGrantSealedWithoutClaimsStillWorks(t *testing.T) {
-	e := newEnv(t, withAssert(Asserted{Roles: true}))
+	e := newEnv(t, withAssert(resource.Asserted{Roles: true}))
 	e.fake.Set(fakeidp.WithUser(fakeidp.User{Roles: []string{"byward.user"}}))
 	e.resealBlob(t, func(plain []byte) []byte {
 		s, err := unmarshalSecrets(plain)
@@ -130,7 +133,7 @@ func TestAGrantSealedWithoutClaimsStillWorks(t *testing.T) {
 // Too many groups for a token: the sign-in still works and the assertion carries no groups, as
 // with Entra's groups overage; the operator sees why.
 func TestGroupsThatDoNotFitAreLeftOutWithAWarning(t *testing.T) {
-	e := newEnv(t, withAssert(Asserted{Roles: true, Groups: true}))
+	e := newEnv(t, withAssert(resource.Asserted{Roles: true, Groups: true}))
 	var groups []string // within Entra's 200-group limit, but too long for a token
 	for i := range 200 {
 		groups = append(groups, fmt.Sprintf("%03d-%s", i, strings.Repeat("g", 96)))
@@ -148,7 +151,7 @@ func TestGroupsThatDoNotFitAreLeftOutWithAWarning(t *testing.T) {
 // Groups the IdP left out (Entra overage) are never asserted as an incomplete list, even when it
 // still sent some.
 func TestGroupsOverageAssertsNoGroups(t *testing.T) {
-	c := Asserted{Roles: true, Groups: true}.claimsOf(idp.Identity{Roles: []string{"r"}, Groups: []string{"g"}, GroupsUnavailable: true})
+	c := claimsOf(resource.Asserted{Roles: true, Groups: true}, idp.Identity{Roles: []string{"r"}, Groups: []string{"g"}, GroupsUnavailable: true})
 	if c.Groups != nil || !reflect.DeepEqual(c.Roles, []string{"r"}) {
 		t.Fatalf("claims %+v", c)
 	}
@@ -176,7 +179,7 @@ func (e *env) resealBlob(t *testing.T, rewrite func(plain []byte) []byte) {
 func TestAGrantWithAnUnreadableBlobIssuesNoToken(t *testing.T) {
 	for name, plain := range map[string]string{"a newer layout": `{"v":2,"t":{}}`, "not JSON": "x"} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, withAssert(Asserted{Roles: true}))
+			e := newEnv(t, withAssert(resource.Asserted{Roles: true}))
 			e.resealBlob(t, func([]byte) []byte { return []byte(plain) })
 			code := e.signIn(t, url.Values{"scope": {"mcp offline_access"}}).Query().Get("code")
 			res, body := e.redeem(t, code, nil)

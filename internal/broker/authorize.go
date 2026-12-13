@@ -510,7 +510,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		remembered = c
 	}
 	now := b.cfg.Now()
-	sealedTokens, err := b.cfg.IdPTokenBox.Seal(marshalSecrets(toks, res.Assert.claimsOf(id)), now.Add(b.cfg.GrantLifetime))
+	sealedTokens, err := b.cfg.IdPTokenBox.Seal(marshalSecrets(toks, claimsOf(res.Assert, id)), now.Add(b.cfg.GrantLifetime))
 	if err != nil {
 		failed(err)
 		return

@@ -86,7 +86,9 @@ func TestPlainIdentityHeadersCarryTheAssertionsClaimsAndNeverAClientsCopies(t *t
 			t.Fatalf("the assertion claim %q has no plain identity header", claim)
 		}
 	}
-	a := newAsserting(t, "BYWARD_IDENTITY_HEADERS=true", "BYWARD_ASSERTION_CLAIMS="+strings.Join(config.AssertionClaimNames, ","))
+	// With unverified emails opted in, as the broker seals one only then: the upstream's minter keeps it.
+	a := newAsserting(t, "BYWARD_IDENTITY_HEADERS=true", "BYWARD_ASSERTION_CLAIMS="+strings.Join(config.AssertionClaimNames, ","),
+		"BYWARD_ASSERTION_UNVERIFIED_EMAIL=true")
 	for _, emailVerified := range []bool{true, false} {
 		t.Run(fmt.Sprintf("email verified %v", emailVerified), func(t *testing.T) {
 			got := a.call(t, token.Claims{GrantID: "g1", Subject: "tid:oid", ClientID: "https://claude.ai/oauth/client", Roles: []string{"byward.user", "Data,Read", ""},
@@ -137,6 +139,39 @@ func TestAnAbsentClaimSendsNoPlainHeader(t *testing.T) {
 	}
 	if got.Header.Get(config.HeaderSubject) != "tid%3Aoid" || got.Header.Get(config.HeaderClientID) != "c" {
 		t.Fatalf("subject %q client %q", got.Header.Get(config.HeaderSubject), got.Header.Get(config.HeaderClientID))
+	}
+}
+
+// A token sealed with more claims than the upstream now opts into (sealed before the operator
+// narrowed BYWARD_ASSERTION_CLAIMS) reaches it with only the opted-in ones, in the assertion and the
+// plain identity headers alike (#956).
+func TestAClaimTheUpstreamDidNotOptIntoNeverReachesIt(t *testing.T) {
+	sealed := token.Claims{GrantID: "g1", Subject: "tid:oid", ClientID: "c", Roles: []string{"r"}, Groups: []string{"g"},
+		Email: "alex@contoso.example", EmailVerified: true, Name: "Alex"}
+	for _, tc := range []struct {
+		optedIn string
+		kept    map[string]string // header: decoded value; every other claim header is absent
+		claims  map[string]any    // assertion claim: value; every other optional claim is absent
+	}{
+		{"name", map[string]string{config.HeaderName: "Alex"}, map[string]any{"name": "Alex"}},
+		{"roles", map[string]string{config.HeaderRoles: "r"}, map[string]any{"roles": []any{"r"}}},
+	} {
+		t.Run(tc.optedIn, func(t *testing.T) {
+			a := newAsserting(t, "BYWARD_IDENTITY_HEADERS=true", "BYWARD_ASSERTION_CLAIMS="+tc.optedIn)
+			got := a.call(t, sealed, nil)
+			for _, h := range []string{config.HeaderRoles, config.HeaderGroups, config.HeaderEmail, config.HeaderEmailVerified, config.HeaderName} {
+				if v, ok := got.Header[h]; ok != (tc.kept[h] != "") || ok && v[0] != tc.kept[h] {
+					t.Errorf("%s = %q, %v; want %q", h, v, ok, tc.kept[h])
+				}
+			}
+			raw, _ := strings.CutPrefix(got.Header.Get("Authorization"), "Bearer ")
+			c := verified(t, jwks(t, a.public, "mcp.example.com"), raw, a.cfg.Resources[0].Upstream.URL.String())
+			for _, claim := range []string{"roles", "groups", "email", "email_verified", "name"} {
+				if v, ok := c[claim]; ok != (tc.claims[claim] != nil) || ok && !reflect.DeepEqual(v, tc.claims[claim]) {
+					t.Errorf("assertion claim %s = %v, %v; want %v", claim, v, ok, tc.claims[claim])
+				}
+			}
+		})
 	}
 }
 

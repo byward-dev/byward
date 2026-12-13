@@ -12,8 +12,8 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/byward-dev/byward/internal/assertion"
-	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/resource"
 )
 
 // The identity assertion's JWKS documents (ADR-0016 §3): the ES256 keys at jwksPath, always, and the
@@ -143,9 +143,9 @@ func assertionKeyWarnings(cfg *config.Config, k *assertion.Keys) []Warning {
 		Setting: cfg.Values.NameAsGiven("assertion-keys-dir"), Fix: "sign with an ML-DSA-65 key instead (docs/how-to/identity-assertion.md)"}}
 }
 
-// assertedClaims maps BYWARD_ASSERTION_CLAIMS to the claims the broker seals into access tokens.
-func assertedClaims(u *config.Upstream) broker.Asserted {
-	var a broker.Asserted
+// assertedClaims maps an upstream's BYWARD_ASSERTION_CLAIMS to the claims it opted into.
+func assertedClaims(u *config.Upstream) resource.Asserted {
+	var a resource.Asserted
 	for _, c := range u.AssertionClaims {
 		switch c {
 		case "roles":
@@ -191,7 +191,7 @@ func wireAssertion(w *wiring, u *config.Upstream, part *upstreamUnit) error {
 		return nil
 	}
 	var err error
-	if part.minter, err = assertion.NewMinter(k, w.cfg.Issuer(), u.URL.String(), time.Now); err != nil {
+	if part.minter, err = assertion.NewMinter(k, w.cfg.Issuer(), u.URL.String(), assertedClaims(u), time.Now); err != nil {
 		return err
 	}
 	w.log.Info("identity assertion", "reason", "signing with key "+k.SigningKeyID()+" ("+string(k.SigningAlgorithm())+"), keys "+strings.Join(k.KeyIDs(), " "),

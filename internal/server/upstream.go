@@ -313,7 +313,7 @@ func assertingUpstream(u *config.Upstream, log *slog.Logger, m *assertion.Minter
 		}
 	})}, extra...)
 	if u.IdentityHeaders {
-		opts = append(opts, relay.WithInject(setIdentityHeaders))
+		opts = append(opts, relay.WithInject(identityHeaders(assertedClaims(u))))
 	}
 	if down == nil {
 		return withAssertion(m, log, httpUpstream(u, log, opts...))

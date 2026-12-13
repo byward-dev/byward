@@ -125,7 +125,7 @@ func TestEachKeyTypeSignsWithItsAlgorithm(t *testing.T) {
 	headers := map[string]any{}
 	for _, f := range []keyFile{ecFile("k1"), mlFile("k1", &ml44, jose.MLDSA44), mlFile("k1", &ml65, jose.MLDSA65), mlFile("k1", &ml87, jose.MLDSA87)} {
 		k := loadFiles(t, f)
-		m, err := NewMinter(k, issuer, audience, func() time.Time { return time.Now() })
+		m, err := NewMinter(k, issuer, audience, everyClaim, func() time.Time { return time.Now() })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestTheMLDSAJWKSRoundTripsThroughGoJose(t *testing.T) {
 	if err := json.Unmarshal(body, &parsed); err != nil || len(parsed.Keys) != 1 || parsed.Keys[0].Algorithm != "ML-DSA-65" || !parsed.Keys[0].IsPublic() {
 		t.Fatalf("parsing %s: %v", body, err)
 	}
-	m, _ := NewMinter(k, issuer, audience, nil)
+	m, _ := NewMinter(k, issuer, audience, everyClaim, nil)
 	raw, _, err := m.Mint(resource.Identity{Subject: "tid:oid", ClientID: "claude-code", PrincipalType: resource.PrincipalUser})
 	if err != nil {
 		t.Fatal(err)

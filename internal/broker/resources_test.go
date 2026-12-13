@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -73,7 +74,7 @@ func (e *env) cfgServingOnlyTheDefault() Config {
 // resource's sealer only.
 func TestATokenSealedAgainWithoutGroupsIsStillForItsOwnResource(t *testing.T) {
 	files := anotherResource(t, "https://mcp.example.com/files", "files")
-	files.Assert = Asserted{Roles: true, Groups: true}
+	files.Assert = resource.Asserted{Roles: true, Groups: true}
 	e := newEnv(t, func(c *Config) { c.Resources = append(c.Resources, files) })
 	var groups []string // too long for a token, as TestGroupsThatDoNotFitAreLeftOutWithAWarning
 	for i := range 200 {

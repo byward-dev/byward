@@ -95,7 +95,7 @@ func goSDKAcceptsTheAssertion(t *testing.T, alg jose.SignatureAlgorithm, write f
 	id := resource.Identity{Subject: "tid:oid", ClientID: "claude-code", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"}}
 	mint := func(audience string, now time.Time, k *assertion.Keys) string {
 		t.Helper()
-		m, err := assertion.NewMinter(k, "https://mcp.example.com", audience, func() time.Time { return now })
+		m, err := assertion.NewMinter(k, "https://mcp.example.com", audience, resource.Asserted{Roles: true, Groups: true, Email: true, Name: true, UnverifiedEmail: true}, func() time.Time { return now })
 		if err != nil {
 			t.Fatal(err)
 		}
