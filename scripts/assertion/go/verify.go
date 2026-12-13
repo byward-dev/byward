@@ -73,7 +73,10 @@ func run(dir string) (failed int, err error) {
 		fmt.Println("ok   valid assertion accepted")
 	}
 	for _, tc := range []struct{ name, token string }{{"wrong_audience", f.WrongAudience}, {"expired", f.Expired}, {"other_key", f.OtherKey}} {
-		if _, err := verify(tc.token, keys, f); err == nil {
+		if tc.token == "" {
+			fmt.Fprintf(os.Stderr, "FAIL %s: missing from tokens.json\n", tc.name)
+			failed++
+		} else if _, err := verify(tc.token, keys, f); err == nil {
 			fmt.Fprintf(os.Stderr, "FAIL %s: accepted\n", tc.name)
 			failed++
 		} else {
@@ -85,11 +88,15 @@ func run(dir string) (failed int, err error) {
 	var m fixture
 	switch err := readJSON(filepath.Join(dir, "tokens-ml-dsa.json"), &m); {
 	case errors.Is(err, os.ErrNotExist):
+		fmt.Println("skip ML-DSA cases: no tokens-ml-dsa.json in the fixture")
 	case err != nil:
 		return failed, err
 	default:
 		for _, tc := range []struct{ name, token string }{{"valid", m.Valid}, {"wrong_audience", m.WrongAudience}, {"expired", m.Expired}, {"other_key", m.OtherKey}} {
-			if _, err := verify(tc.token, keys, m); err == nil {
+			if tc.token == "" {
+				fmt.Fprintf(os.Stderr, "FAIL ML-DSA %s: missing from tokens-ml-dsa.json\n", tc.name)
+				failed++
+			} else if _, err := verify(tc.token, keys, m); err == nil {
 				fmt.Fprintf(os.Stderr, "FAIL ML-DSA %s: accepted by an EC-only verifier\n", tc.name)
 				failed++
 			} else {

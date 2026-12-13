@@ -58,6 +58,11 @@ async function cases(label, jwksFile, tokensFile, algorithms) {
     console.log(`ok   ${label} valid assertion accepted`);
   }
   for (const name of ['wrong_audience', 'expired', 'other_key']) {
+    if (!f[name]) {
+      console.error(`FAIL ${label} ${name}: missing from ${tokensFile}`);
+      failed++;
+      continue;
+    }
     const r = await call(auth, f[name]);
     if (r.status !== 401) {
       console.error(`FAIL ${label} ${name}: status ${r.status}, want 401`);
@@ -70,5 +75,7 @@ async function cases(label, jwksFile, tokensFile, algorithms) {
 await cases('ES256', 'jwks.json', 'tokens.json', ['ES256']);
 if (existsSync(`${dir}/tokens-ml-dsa.json`)) {
   await cases('ML-DSA', 'jwks-ml-dsa.json', 'tokens-ml-dsa.json', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']);
+} else {
+  console.log('skip ML-DSA cases: no tokens-ml-dsa.json in the fixture');
 }
 process.exit(failed ? 1 : 0);
