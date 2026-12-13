@@ -3,7 +3,8 @@
 Choose the shape of a production deployment and set it up: how many replicas, where TLS ends,
 which ports are public, and how secrets reach the proxy. Start from a working first run
 ([run byward](run-byward.md)). Every setting is in the [settings reference](../reference/settings.md);
-the checklist behind each choice is [harden a deployment](harden-a-deployment.md).
+the checklist behind each choice is [harden a deployment](harden-a-deployment.md). On Azure Container
+Apps, also follow [deploy on Azure Container Apps](azure-container-apps.md).
 
 Items about a feature in no release yet say "(on `main`)". The examples use the image
 `ghcr.io/byward-dev/byward:v0.8.0`.
