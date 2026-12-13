@@ -27,7 +27,8 @@ type limit struct {
 
 // NewLimiter allows burst events per source per window and tracks at most maxKeys sources. When a
 // new source finds the table full, sources whose window has ended are dropped, at most once per
-// window, as internal/ratelimit sweeps; if the table is still full, the new source shares one
+// window (the same throttle as internal/ratelimit/ratelimit.go's sweep and
+// internal/apptoken/apptoken.go's prune; each drops by its own rule); if the table is still full, the new source shares one
 // overflow entry with the same limit, as ratelimit's overflow bucket (#904). An attacker cycling
 // addresses can neither flood the log nor grow the map, and a full table is summarised by the
 // overflow entry's `suppressed=N`, not dropped silently: a dropped source's unreported count moves
