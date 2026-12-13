@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -493,6 +493,116 @@ func TestAnswersArrivingTogetherHaveOneWinner(t *testing.T) {
 	}
 }
 
+// otherReplica serves a second broker built from e's configuration: the same store, keys and clock,
+// as a replica behind the same load balancer.
+func (e *env) otherReplica(t *testing.T) *env {
+	t.Helper()
+	o := *e
+	o.start(t, e.cfg)
+	return &o
+}
+
+// An answer given at one replica decides the flow at every other (#903): the same answer repeats
+// the response there, unrecorded, and a different one is refused.
+func TestAnAnswerAtOneReplicaHoldsAtAnother(t *testing.T) {
+	for _, c := range []struct {
+		first, then string
+		status      int
+	}{
+		{"allow", "allow", http.StatusSeeOther},
+		{"allow", "deny", http.StatusConflict},
+		{"deny", "deny", http.StatusFound},
+		{"deny", "allow", http.StatusConflict},
+	} {
+		t.Run(c.first+" then "+c.then, func(t *testing.T) {
+			e := newEnv(t)
+			other := e.otherReplica(t)
+			p := e.showConsent(t, nil)
+			e.now = e.now.Add(ConsentDelay)
+			if res := e.answer(t, p, c.first, nil); res.StatusCode != map[string]int{"allow": http.StatusSeeOther, "deny": http.StatusFound}[c.first] {
+				t.Fatalf("%s at the first replica: %d", c.first, res.StatusCode)
+			}
+			if res := other.answer(t, p, c.then, nil); res.StatusCode != c.status {
+				t.Fatalf("%s at the other replica: %d, want %d", c.then, res.StatusCode, c.status)
+			}
+			e.oneAuditEvent(t, consentEvents[c.first], nil)
+			if c.then != c.first {
+				e.noAuditEvent(t, consentEvents[c.then])
+			}
+		})
+	}
+}
+
+// PriorAnswer is a fast path only: an answer whose read finds nothing, because another replica
+// records its answer just after, is still decided by the answer recorded first.
+func TestAnAnswerRecordedBetweenTheReadAndTheWriteAtAnotherReplicaWins(t *testing.T) {
+	for _, c := range []struct{ late, first string }{{"deny", "allow"}, {"allow", "deny"}} {
+		t.Run(c.first+" recorded during a "+c.late, func(t *testing.T) {
+			e := newEnv(t)
+			other := e.otherReplica(t)
+			p := e.showConsent(t, nil)
+			e.now = e.now.Add(ConsentDelay)
+			client := other.srv.Client()
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			var answered atomic.Bool
+			var firstStatus int
+			var firstErr error
+			e.st.AfterCall("PriorAnswer", func(context.Context) {
+				if answered.Swap(true) { // the other replica's own PriorAnswer runs this too
+					return
+				}
+				res, err := client.Do(other.answerRequest(p, c.first, nil))
+				if firstErr = err; err == nil {
+					firstStatus = res.StatusCode
+					res.Body.Close()
+				}
+			})
+			if res := e.answer(t, p, c.late, nil); res.StatusCode != http.StatusConflict {
+				t.Fatalf("the late %s: %d, want 409", c.late, res.StatusCode)
+			}
+			if firstErr != nil {
+				t.Fatal(firstErr)
+			}
+			if want := map[string]int{"allow": http.StatusSeeOther, "deny": http.StatusFound}[c.first]; firstStatus != want {
+				t.Fatalf("the other replica's %s: %d, want %d", c.first, firstStatus, want)
+			}
+			e.oneAuditEvent(t, consentEvents[c.first], nil)
+			e.noAuditEvent(t, consentEvents[c.late])
+		})
+	}
+}
+
+// A store outage records no answer: the page says the proxy failed, nothing is audited, and the
+// same answer once the store is back is the first.
+func TestAStoreOutageAtConsentRecordsNoAnswer(t *testing.T) {
+	for _, method := range []string{"PriorAnswer", "AnswerFlow"} {
+		for _, action := range []string{"allow", "deny"} {
+			t.Run(method+" "+action, func(t *testing.T) {
+				e := newEnv(t)
+				p := e.showConsent(t, nil)
+				e.now = e.now.Add(ConsentDelay)
+				e.st.Fail(errStoreDown, method)
+				res := e.answer(t, p, action, nil)
+				if title := pageTitle(t, res); res.StatusCode != http.StatusInternalServerError || res.Header.Get("Location") != "" ||
+					title != "Something went wrong on the proxy." {
+					t.Fatalf("%d %q, Location %q", res.StatusCode, title, res.Header.Get("Location"))
+				}
+				if !strings.Contains(e.logs.String(), "broker error") {
+					t.Errorf("no broker error logged: %s", e.logs)
+				}
+				e.noAuditEvent(t, consentEvents[action])
+				e.noAuditEvent(t, "authorization_refused") // an outage, not a refusal
+				e.st.Fail(nil, method)
+				other := map[string]string{"allow": "deny", "deny": "allow"}[action]
+				if res := e.answer(t, p, other, nil); res.StatusCode == http.StatusConflict {
+					t.Fatalf("%s after the outage: 409; the failed %s was recorded", other, action)
+				}
+				e.oneAuditEvent(t, consentEvents[other], nil)
+			})
+		}
+	}
+}
+
 // tamperFlow changes one character in the middle of the sealed flow, so it always differs.
 func tamperFlow(f string) string {
 	i := len(f) / 2
@@ -595,12 +705,6 @@ func TestARegistryOutageIsAServerError(t *testing.T) {
 	})
 }
 
-func fillAnswers(a *answers, now time.Time) {
-	for i := range maxFlows {
-		a.record("filler-"+strconv.Itoa(i), true, now, now.Add(time.Minute))
-	}
-}
-
 func TestABrowserWithoutFetchMetadataCanStillAllow(t *testing.T) {
 	e := newEnv(t)
 	p := e.showConsent(t, nil)
@@ -683,105 +787,6 @@ func TestAMalformedBindingCookieIsReplacedWithAWorkingOne(t *testing.T) {
 	e.now = e.now.Add(ConsentDelay)
 	if ans := e.answer(t, consentPage{flow: flowOf(t, string(body)), binding: got[0]}, "allow", nil); ans.StatusCode != http.StatusSeeOther {
 		t.Fatalf("allow with the fresh cookie: %d", ans.StatusCode)
-	}
-}
-
-// Anyone can mint flows, so a flood must not lock real users out, and an answer given before the
-// flood stays remembered, even when the flood's pages were shown earlier and expire sooner.
-func TestAFullAnswerTableForgetsTheFlowAnsweredLast(t *testing.T) {
-	a := newAnswers()
-	a.record("victim", false, t0, t0.Add(10*time.Minute))
-	for i := range maxFlows - 1 {
-		a.record("flood-"+strconv.Itoa(i), true, t0, t0.Add(5*time.Minute))
-	}
-	if ok, _, evicted := a.record("new", true, t0, t0.Add(5*time.Minute)); !ok || !evicted {
-		t.Fatalf("full table: ok %v evicted %v, want the new flow accepted by evicting one", ok, evicted)
-	}
-	if _, kept := a.prior("flood-"+strconv.Itoa(maxFlows-2), t0); kept {
-		t.Fatal("the flow answered last before the new one was kept")
-	}
-	for _, id := range []string{"victim", "flood-0", "new"} {
-		if _, kept := a.prior(id, t0); !kept {
-			t.Errorf("%s was forgotten", id)
-		}
-	}
-	if _, _, evicted := a.record("one more", true, t0, t0.Add(time.Minute)); !evicted {
-		t.Fatal("the table grew past its bound")
-	}
-}
-
-// Two answers to one flow can both pass the first check; the table itself must still refuse the
-// second, different one.
-func TestTheAnswerTableAcceptsTheSameAnswerAgainAndRefusesAnother(t *testing.T) {
-	a := newAnswers()
-	expires := t0.Add(FlowLifetime)
-	if ok, _, _ := a.record("x", true, t0, expires); !ok {
-		t.Fatal("the first answer was refused")
-	}
-	if ok, _, _ := a.record("x", true, t0, expires); !ok {
-		t.Fatal("the same answer again was refused")
-	}
-	if ok, _, _ := a.record("x", false, t0, expires); ok {
-		t.Fatal("a different answer was accepted")
-	}
-	if _, kept := a.prior("x", expires); kept {
-		t.Fatal("an expired flow is still remembered")
-	}
-	if ok, _, _ := a.record("x", false, expires, expires.Add(FlowLifetime)); !ok {
-		t.Fatal("an answer after the flow expired was refused")
-	}
-}
-
-// Two identical answers arriving together: both proceed, exactly one is the decision that is
-// audited.
-func TestConcurrentSameAnswersRecordOneDecision(t *testing.T) {
-	a := newAnswers()
-	const n = 16
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	firsts, oks := 0, 0
-	for range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ok, first, _ := a.record("x", true, t0, t0.Add(FlowLifetime))
-			mu.Lock()
-			defer mu.Unlock()
-			if ok {
-				oks++
-			}
-			if first {
-				firsts++
-			}
-		}()
-	}
-	wg.Wait()
-	if oks != n || firsts != 1 {
-		t.Fatalf("%d of %d answers proceeded and %d were first; want all to proceed and exactly 1 first", oks, n, firsts)
-	}
-}
-
-func TestExpiredAnswersMakeRoomForNewFlowsWithoutForgettingLiveOnes(t *testing.T) {
-	a := newAnswers()
-	fillAnswers(a, t0) // expire at t0+1m
-	later := t0.Add(2 * time.Minute)
-	for i := range maxFlows {
-		if ok, _, evicted := a.record("new-"+strconv.Itoa(i), true, later, later.Add(time.Minute)); !ok || evicted {
-			t.Fatalf("record %d: ok %v evicted %v, want room from expired flows, no live flow forgotten", i, ok, evicted)
-		}
-	}
-}
-
-func TestAFloodOfAnswersDoesNotLockOutAUser(t *testing.T) {
-	e := newEnv(t)
-	p := e.showConsent(t, nil)
-	e.now = e.now.Add(ConsentDelay)
-	fillAnswers(e.b.answers, e.now)
-	if res := e.answer(t, p, "allow", nil); res.StatusCode != http.StatusSeeOther {
-		t.Fatalf("allow with a full table: %d", res.StatusCode)
-	}
-	if !strings.Contains(e.logs.String(), "consent answer table full") {
-		t.Errorf("no warning about the full table in %s", e.logs)
 	}
 }
 

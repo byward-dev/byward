@@ -11,14 +11,16 @@ import (
 // Spent names a record of spent hashes by the SQL adapters' table for it.
 type Spent string
 
-// The two records of spent hashes.
+// The records of spent hashes, and of consent answers, which are spent likewise: the first answer
+// to a flow holds until the flow expires.
 const (
-	SpentLogins     Spent = "spent_logins"
-	SpentAssertions Spent = "spent_assertions"
+	SpentLogins          Spent = "spent_logins"
+	SpentAssertions      Spent = "spent_assertions"
+	ConsentAnswerRecords Spent = "consent_answers"
 )
 
-// CollectDropsExpiredSpent checks that Collect drops spent logins and spent client assertions once
-// they expire, so neither record outgrows a lifetime's worth. An expired one already counts as
+// CollectDropsExpiredSpent checks that Collect drops spent logins, spent client assertions and
+// consent answers once they expire, so no record outgrows a lifetime's worth. An expired one already counts as
 // absent, so Run cannot see it collected: open returns a new store with rows, the adapter's own
 // count of a record's rows in that store, which shows it.
 func CollectDropsExpiredSpent(t *testing.T, open func(t *testing.T) (store.Store, func(Spent) int)) {
@@ -28,6 +30,7 @@ func CollectDropsExpiredSpent(t *testing.T, open func(t *testing.T) (store.Store
 	}{
 		{SpentLogins, store.Store.SpendLogin},
 		{SpentAssertions, store.Store.SpendAssertion},
+		{ConsentAnswerRecords, answerAllow},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			s, rows := open(t)

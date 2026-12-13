@@ -430,6 +430,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			{"DELETE FROM consents WHERE expires_at <= $1", n},
 			{"DELETE FROM spent_logins WHERE expires_at <= $1", n},
 			{"DELETE FROM spent_assertions WHERE expires_at <= $1", n},
+			{"DELETE FROM consent_answers WHERE expires_at <= $1", n},
 			{"DELETE FROM clients WHERE expires_at <= $1", n},
 			{"DELETE FROM clients WHERE used_at IS NULL AND created_at <= $1", ts(now.Add(-store.UnusedClientLifetime))},
 		} {
@@ -479,6 +480,47 @@ func (s *Store) SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now,
 		}
 		return nil
 	})
+}
+
+// PriorAnswer implements store.ConsentAnswers.
+func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error) {
+	err = s.pool.QueryRow(ctx, "SELECT allow FROM consent_answers WHERE hash = $1 AND expires_at > $2",
+		hash[:], ts(now)).Scan(&allow)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("postgres store: read consent answer: %w", err)
+	}
+	return allow, true, nil
+}
+
+// AnswerFlow implements store.ConsentAnswers.
+func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (recorded, first bool, err error) {
+	if err := store.CheckSpend(now, expiresAt); err != nil {
+		return false, false, err
+	}
+	err = s.write(ctx, func(tx pgx.Tx) error { // write retries the whole function, so it sets both results each time
+		// As SpendLogin: it inserts, or replaces only an expired record; no row affected means a
+		// live answer exists, which this transaction then reads.
+		tag, err := tx.Exec(ctx, `INSERT INTO consent_answers (hash, allow, expires_at) VALUES ($1, $2, $3)
+			ON CONFLICT (hash) DO UPDATE SET allow = excluded.allow, expires_at = excluded.expires_at
+			WHERE consent_answers.expires_at <= $4`,
+			hash[:], allow, ts(expiresAt), ts(now))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			recorded, first = allow, true
+			return nil
+		}
+		first = false
+		return tx.QueryRow(ctx, "SELECT allow FROM consent_answers WHERE hash = $1", hash[:]).Scan(&recorded)
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return recorded, first, nil
 }
 
 // RememberConsent implements store.Consents.

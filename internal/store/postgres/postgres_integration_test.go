@@ -308,7 +308,7 @@ func anOperatorOpenFindsTheSchemaOrCreatesNothing(t *testing.T, srv *server) {
 }
 
 // The schema version that first holds each part of the migration fixture.
-var fixtureSince = storetest.FixtureSince{RevokeAll: 1, RotatedToken: 1, Client: 1, Consent: 1, SpentLogin: 1, SpentAssertion: 2, MarkedConsents: 3, ShownLifetimes: 4}
+var fixtureSince = storetest.FixtureSince{RevokeAll: 1, RotatedToken: 1, Client: 1, Consent: 1, SpentLogin: 1, SpentAssertion: 2, MarkedConsents: 3, ShownLifetimes: 4, ConsentAnswer: 5}
 
 // Migration fixtures (ADR-0024 §11): each released schema version, with data, migrated to the
 // current schema and read back through the store, in UTC.

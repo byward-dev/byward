@@ -123,8 +123,20 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		b.refuseAuthorization(r, known)
 		b.page(w, r, http.StatusConflict, "You already answered this request.", "Start again from your app if you want to change your answer.")
 	}
-	now := b.cfg.Now()
-	if prev, answered := b.answers.prior(f.ID, now); answered && prev != allow {
+	// storeDown answers a store failure: no answer goes on unrecorded.
+	storeDown := func(err error) {
+		if !endedStoreCall(w, r, err) {
+			b.serverError(w, r, err)
+		}
+	}
+	// The store holds the answer by the flow's hash, so every replica sees it (#903).
+	hash, now := sha256.Sum256([]byte(f.ID)), b.cfg.Now()
+	prev, answered, err := b.cfg.Store.PriorAnswer(ctx, hash, now)
+	if err != nil {
+		storeDown(err)
+		return
+	}
+	if answered && prev != allow {
 		answeredAlready()
 		return
 	}
@@ -134,11 +146,14 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "Take a moment to check the details, then choose again.")
 		return
 	}
-	recorded, first, evicted := b.answers.record(f.ID, allow, now, time.UnixMilli(f.Shown).Add(FlowLifetime))
-	if evicted {
-		b.cfg.Log.WarnContext(ctx, "consent answer table full; forgot the most recently answered flow")
+	// PriorAnswer was a fast path; this records the answer, or returns the one another request (at
+	// any replica) recorded first, which decides.
+	recorded, first, err := b.cfg.Store.AnswerFlow(ctx, hash, allow, now, time.UnixMilli(f.Shown).Add(FlowLifetime))
+	if err != nil {
+		storeDown(err)
+		return
 	}
-	if !recorded {
+	if recorded != allow {
 		answeredAlready()
 		return
 	}

@@ -44,7 +44,7 @@ competes for time.
    - A Helm chart, if operators ask for one.
 3. **Several replicas done right.** The state kept per replica today moves to the shared store, with
    a test that runs two or more replicas: the per-address rate limits (whose budgets operators now
-   divide by hand), the consent answer table and the audit limiter
+   divide by hand) and the audit limiter; the consent answers have moved ([#903](https://github.com/byward-dev/byward/issues/903))
    ([PostgreSQL](docs/how-to/postgres.md), [Known gaps](docs/security-posture.md#known-gaps)).
 4. **Token hardening.**
    - A sealing key per purpose ([ADR-0006](docs/adr/0006-token-model.md) §8).

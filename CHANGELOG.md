@@ -29,6 +29,14 @@ What changed in each byward release, for the operators who run it. The format fo
   A resource whose upstream needs the user's IdP token refuses it. The setting is refused at startup
   with Entra or another subject claim ([#923](https://github.com/byward-dev/byward/pull/923), [#804](https://github.com/byward-dev/byward/issues/804)).
 
+### Changed
+
+- **A consent answer holds at every replica:** the first answer to a consent page is now kept in the
+  store, SQLite or PostgreSQL, for the page's 10 minutes, so with several replicas a second, different
+  answer at another replica is refused as it is at the first. Before, each replica kept its own
+  table of at most 10,000 answers. The store's schema moves to SQLite v10 and PostgreSQL v5, migrated
+  at startup ([#903](https://github.com/byward-dev/byward/issues/903)).
+
 ## [0.7.0] - 2026-12-12
 
 ### Breaking

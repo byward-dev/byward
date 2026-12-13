@@ -28,6 +28,13 @@ type Store struct {
 	consents map[store.ConsentKey]store.Consent
 	logins   map[[sha256.Size]byte]time.Time // spent logins, by hash, until their expiry
 	asserts  map[[sha256.Size]byte]time.Time // spent client assertions, by hash, until their expiry
+	answers  map[[sha256.Size]byte]answer    // consent answers, by the flow's hash
+}
+
+// answer is a recorded consent answer and its expiry.
+type answer struct {
+	allow   bool
+	expires time.Time
 }
 
 // token is a stored refresh token with its successor, set when it is rotated.
@@ -53,6 +60,7 @@ func New() *Store {
 		consents: map[store.ConsentKey]store.Consent{},
 		logins:   map[[sha256.Size]byte]time.Time{},
 		asserts:  map[[sha256.Size]byte]time.Time{},
+		answers:  map[[sha256.Size]byte]answer{},
 	}
 }
 
@@ -88,6 +96,37 @@ func (s *Store) SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now,
 	}
 	s.asserts[hash] = expiresAt
 	return nil
+}
+
+// PriorAnswer implements store.ConsentAnswers.
+func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error) {
+	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
+		return false, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.answers[hash]
+	if !ok || !now.Before(a.expires) {
+		return false, false, nil
+	}
+	return a.allow, true, nil
+}
+
+// AnswerFlow implements store.ConsentAnswers.
+func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (recorded, first bool, err error) {
+	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
+		return false, false, err
+	}
+	if err := store.CheckSpend(now, expiresAt); err != nil {
+		return false, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a, ok := s.answers[hash]; ok && now.Before(a.expires) {
+		return a.allow, false, nil
+	}
+	s.answers[hash] = answer{allow: allow, expires: expiresAt}
+	return allow, true, nil
 }
 
 // CreateGrant implements store.Grants.
@@ -381,6 +420,11 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			if !now.Before(until) {
 				delete(spent, h)
 			}
+		}
+	}
+	for h, a := range s.answers {
+		if !now.Before(a.expires) {
+			delete(s.answers, h)
 		}
 	}
 	unused := now.Add(-store.UnusedClientLifetime)

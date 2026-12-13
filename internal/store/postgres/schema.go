@@ -127,6 +127,15 @@ var migrations = []string{
 	// approved_at of the write that stored it and counts like records_lifetime_at, so a re-approval
 	// by an older binary leaves no stale lifetime. NULL on every row from before this version.
 	`ALTER TABLE consents ADD COLUMN shown_lifetime bigint, ADD COLUMN shown_lifetime_at timestamptz;`,
+
+	// v5: consent answers (#903), so an answer given at one replica holds at every other. hash is
+	// SHA-256 of the flow's ID. A row lives as long as the flow.
+	`CREATE TABLE consent_answers (
+		hash       bytea PRIMARY KEY,
+		allow      boolean NOT NULL,
+		expires_at timestamptz NOT NULL
+	);
+	CREATE INDEX consent_answers_expires ON consent_answers (expires_at);`,
 }
 
 // schemaVersion is the schema this binary writes.

@@ -68,6 +68,7 @@ type Store interface {
 	Codes
 	Logins
 	ClientAssertions
+	ConsentAnswers
 	RefreshTokens
 	Revocations
 	Clients
@@ -81,9 +82,9 @@ type Collector interface {
 	// IdleExpiresAt <= now, grants with ExpiresAt <= now together with their codes and refresh
 	// tokens, revocations with At <= now - RevocationRetention, clients with ExpiresAt <= now or
 	// never used and CreatedAt <= now - UnusedClientLifetime, consents with ExpiresAt <= now, and
-	// spent logins and spent client assertions with expiresAt <= now. An expired spent login or
-	// assertion already counts as absent, so the shared suite cannot see it collected: each adapter
-	// tests that with its own row count. A store
+	// spent logins, spent client assertions and consent answers with expiresAt <= now. An expired
+	// spent login, assertion or answer already counts as absent, so the shared suite cannot see it
+	// collected: each adapter tests that with its own row count. A store
 	// shared by several replicas may return nil having deleted nothing while another replica
 	// collects; the rows go at a later call.
 	Collect(ctx context.Context, now time.Time) error
@@ -204,7 +205,23 @@ type ClientAssertions interface {
 	SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error
 }
 
-// CheckSpend is the ErrInvalid rule of SpendLogin and SpendAssertion: an expiresAt not after now.
+// ConsentAnswers records the answer to each consent page (a flow), so a flow is answered once across
+// every replica: the first answer wins, and the same answer again repeats it (#903). Rows last as
+// long as the flow, so its lifetime bounds them.
+type ConsentAnswers interface {
+	// PriorAnswer returns the answer recorded for the flow with this hash: ok is false when none is,
+	// or the record has expired by now. It is a fast path only, read before a check that may turn
+	// the answer away unrecorded; AnswerFlow decides.
+	PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error)
+	// AnswerFlow records allow as the answer to the flow with this hash until expiresAt, unless an
+	// answer is already recorded, in one atomic step. It returns the recorded answer, which is allow
+	// when this call recorded it (first). A record past its expiry counts as absent. An expiresAt
+	// not after now is ErrInvalid.
+	AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (recorded, first bool, err error)
+}
+
+// CheckSpend is the ErrInvalid rule of SpendLogin, SpendAssertion and AnswerFlow: an expiresAt not
+// after now.
 func CheckSpend(now, expiresAt time.Time) error {
 	if !expiresAt.After(now) {
 		return ErrInvalid

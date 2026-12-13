@@ -26,7 +26,7 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 	must(t, s.CreateClient(ctx, c, 10))
 	k := consent(g.ID, g.Subject, "http://127.0.0.1/cb")
 	must(t, s.RememberConsent(ctx, k))
-	login, assertion := sha256.Sum256([]byte("login")), sha256.Sum256([]byte("assertion"))
+	login, assertion, flow := sha256.Sum256([]byte("login")), sha256.Sum256([]byte("assertion")), sha256.Sum256([]byte("flow"))
 	at, later := t0.Add(30*time.Second), t0.Add(48*time.Hour) // at is inside the code's minute
 
 	ended, cancel := context.WithCancel(ctx)
@@ -43,6 +43,8 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 		"ConsumeCode":    func() error { _, err := s.ConsumeCode(ended, g.ID, at); return err },
 		"SpendLogin":     func() error { return s.SpendLogin(ended, login, at, later) },
 		"SpendAssertion": func() error { return s.SpendAssertion(ended, assertion, at, later) },
+		"PriorAnswer":    func() error { _, _, err := s.PriorAnswer(ended, flow, at); return err },
+		"AnswerFlow":     func() error { _, _, err := s.AnswerFlow(ended, flow, false, at, later); return err },
 		"PutRefreshToken": func() error {
 			return s.PutRefreshToken(ended, refresh(other.ID, 1))
 		},
@@ -99,6 +101,9 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 	}
 	must(t, s.SpendLogin(ctx, login, at, later))         // not spent under the ended context
 	must(t, s.SpendAssertion(ctx, assertion, at, later)) // nor this
+	if recorded, first, err := s.AnswerFlow(ctx, flow, true, at, later); err != nil || !recorded || !first {
+		t.Errorf("an answer after the calls = %v, %v, %v; want it the first (none recorded under the ended context)", recorded, first, err)
+	}
 	if got, err := s.Client(ctx, c.ID); err != nil || !clientsEqual(got, c) {
 		t.Errorf("client after the calls: %+v, %v; want it unchanged (not used)", got, err)
 	}

@@ -167,9 +167,8 @@ type Limiter interface {
 
 // Broker is the authorization server.
 type Broker struct {
-	cfg     Config
-	deny    *denylist.List
-	answers *answers
+	cfg  Config
+	deny *denylist.List
 	// refreshing serializes refreshes per grant on this replica, so two concurrent refreshes do not
 	// both spend the IdP's refresh token. Sharded: memory stays fixed.
 	refreshing [64]sync.Mutex
@@ -205,7 +204,7 @@ func New(cfg Config) (*Broker, error) {
 	if err := withLifetimes(&cfg); err != nil {
 		return nil, err
 	}
-	return &Broker{cfg: cfg, deny: denylist.New(cfg.Store, cfg.Now), answers: newAnswers()}, nil
+	return &Broker{cfg: cfg, deny: denylist.New(cfg.Store, cfg.Now)}, nil
 }
 
 // Paths the broker serves.

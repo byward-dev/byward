@@ -75,7 +75,7 @@ What is shared and what is not:
 | Shared through the store | Per replica |
 |---|---|
 | Grants, codes, refresh tokens, revocations, client registrations, remembered consent | The per-address rate limits: three replicas allow three times the budget ([rate limits](../reference/rate-limits.md)) |
-| Spent logins and spent client assertions: each is single use across replicas | The On-Behalf-Of token cache and the CIMD document cache |
+| Spent logins, spent client assertions and consent answers: each is single use across replicas | The On-Behalf-Of token cache and the CIMD document cache |
 | The store epoch | The deny list, rebuilt from the store every 5 s |
 
 A revocation on one replica, or with `byward revoke-user` / `byward revoke-all`, reaches every
