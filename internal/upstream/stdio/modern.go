@@ -147,7 +147,7 @@ func checkHeaders(h http.Header, method, version string, msg []byte) error {
 			return fmt.Errorf("header %s missing or repeated", w.name)
 		}
 		got := vals[0]
-		if !plainHeaderValue(got) {
+		if !mcpheader.PlainCharacters(got) {
 			return fmt.Errorf("header %s has characters a header value may not", w.name)
 		}
 		if w.base64 { // Mcp-Name, and Mcp-Param-* should they come, only
@@ -161,17 +161,6 @@ func checkHeaders(h http.Header, method, version string, msg []byte) error {
 		}
 	}
 	return nil
-}
-
-// plainHeaderValue reports whether v holds only what a header value may: visible ASCII, space and
-// tab (2026-07-28 streamable-http, Value Encoding). Anything else must come Base64-encoded.
-func plainHeaderValue(v string) bool {
-	for i := 0; i < len(v); i++ {
-		if c := v[i]; (c < 0x20 || c > 0x7e) && c != '\t' {
-			return false
-		}
-	}
-	return true
 }
 
 // capability is what the proxy has learned about the upstream's era.

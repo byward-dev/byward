@@ -1,8 +1,8 @@
-// Package mcpheader reads the MCP transport's request headers that mirror the body (2026-07-28
-// streamable-http, ADR-0004 §3): their Base64 sentinel form, which a client uses for a value that is
-// not plain ASCII. The stdio bridge checks them against the body with it, and the audit stream shows
-// Mcp-Name decoded with it. It also names the transport's request headers, which the header rules
-// check against.
+// Package mcpheader reads and writes the MCP transport's request headers that mirror the body
+// (2026-07-28 streamable-http, ADR-0004 §3) in their Base64 sentinel form, which carries a value that
+// is not plain ASCII. The stdio bridge checks them against the body with it, the audit stream shows
+// Mcp-Name decoded with it, and HeaderValue writes it when byward sends such a header. It also names
+// the transport's request headers, which the header rules check against.
 package mcpheader
 
 import (
@@ -42,8 +42,36 @@ func Decode(v string) (string, error) {
 	return string(b), nil
 }
 
-// Encode is v in the Base64 sentinel form, as a client sends a value that is not plain ASCII. The
-// proxy never encodes; tests build such headers with it.
+// Encode is v in the Base64 sentinel form, whatever v is. A header byward sends uses HeaderValue,
+// which encodes only a value that is not plain; tests build encoded headers with Encode.
 func Encode(v string) string {
 	return "=?base64?" + base64.StdEncoding.EncodeToString([]byte(v)) + "?="
 }
+
+// HeaderValue is v as a mirrored header (Mcp-Name, Mcp-Param-{name}) carries it: as it is when it is
+// a plain header value, else in the Base64 sentinel form (2026-07-28 streamable-http, "Value
+// Encoding"). Plain is visible ASCII, space and tab, with no space or tab at either end. A value that
+// starts the sentinel form is encoded too, so Decode gives it back: the spec asks that only of a value
+// that also ends with "?=", and Decode refuses one that does not.
+func HeaderValue(v string) string {
+	blankEnd := v != "" && (isBlank(v[0]) || isBlank(v[len(v)-1]))
+	if blankEnd || !PlainCharacters(v) || strings.HasPrefix(v, "=?base64?") {
+		return Encode(v)
+	}
+	return v
+}
+
+// PlainCharacters reports whether v holds only what a header value may: visible ASCII, space and tab
+// (2026-07-28 streamable-http, "Value Encoding"). Anything else comes Base64-encoded. The stdio bridge
+// refuses a received mirrored header that fails it; HeaderValue also encodes a value with a space or
+// tab at either end, which a receiver's HTTP reader may trim.
+func PlainCharacters(v string) bool {
+	for i := range len(v) {
+		if c := v[i]; c != '\t' && (c < 0x20 || c > 0x7e) {
+			return false
+		}
+	}
+	return true
+}
+
+func isBlank(c byte) bool { return c == ' ' || c == '\t' }
