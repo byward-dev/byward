@@ -2,8 +2,10 @@ package server
 
 import (
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/token"
 )
 
 // A warning shows its fix after the setting it names; one without a setting (the access gate's,
@@ -26,6 +28,41 @@ func TestAWarningNamesItsSettingInItsFixAndOneWithoutASettingShowsNoFix(t *testi
 			want := doctor.Result{Class: doctor.ClassProxy, Name: "configuration", Status: doctor.Warn, Message: "m", Fix: tc.wantFix}
 			if got := tc.w.result(doctor.CheckConfiguration); got != want {
 				t.Errorf("doctor result %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
+// Each box the proxy wires seals for the purpose its name says: what an earlier build sealed for
+// that purpose, and from #938 with that purpose's key, still opens after an upgrade. Within one
+// build a swap would go unseen, since a box opens what it sealed.
+func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
+	parts, err := loadAuthParts(loadConfig(t, "https://mcp.example.com/mcp"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		box     *token.Box
+		purpose token.Purpose
+	}{
+		{"login", parts.loginBox, token.PurposeLogin},
+		{"IdP tokens", parts.idpBox, token.PurposeIdPTokens},
+		{"consent", parts.consentBox, token.PurposeConsent},
+		{"consent hint", parts.hintBox, token.PurposeConsentHint},
+		{"MCP session", parts.sessionBox, token.PurposeMCPSession},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sealed, err := tc.box.Seal([]byte(tc.name), time.Now().Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := token.NewBox(parts.ring, tc.purpose, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := want.Open(sealed); err != nil || string(got) != tc.name {
+				t.Fatalf("the %s box's seal opens for %q as %q, %v; want it sealed for that purpose", tc.name, tc.purpose, got, err)
 			}
 		})
 	}

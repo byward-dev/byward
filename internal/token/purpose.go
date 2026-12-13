@@ -3,8 +3,9 @@ package token
 import "slices"
 
 // Purpose names what a key ring seals: a Box's kind of content, or one of the Sealer's token types.
-// It is bound into every sealed artifact, and #938 derives one key per purpose, so the set is closed:
-// a misspelt purpose would seal with a new key, and every artifact of that kind would stop opening.
+// A Box binds its purpose into every box it seals (the Sealer binds its Type instead, until #938
+// maps each Type to its Purpose), and #938 derives one key per purpose, so the set is closed: a
+// misspelt purpose would seal with a new key, and every artifact of that kind would stop opening.
 type Purpose string
 
 // The sealing purposes. The first five are Boxes; the last two are the Sealer's token types.
