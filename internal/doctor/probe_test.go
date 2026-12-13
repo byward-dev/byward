@@ -43,6 +43,9 @@ type proxy struct {
 	noOpenIDJWKS bool
 	// mlKey, when set, is the key ID the ML-DSA JWKS serves, and jwks_uri names that document (#817).
 	mlKey string
+	// mlHTML answers the ML-DSA JWKS path with 200 and an HTML page, as a catch-all in front of the
+	// proxy does.
+	mlHTML bool
 }
 
 func (p proxy) handler(origin string) http.Handler {
@@ -131,6 +134,10 @@ func (p proxy) handler(origin string) http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{{"kty": "EC", "kid": p.jwksKey}}})
 	})
 	mux.HandleFunc("GET /.well-known/jwks-ml-dsa.json", func(w http.ResponseWriter, r *http.Request) {
+		if p.mlHTML {
+			_, _ = w.Write([]byte("<!doctype html><title>app</title>"))
+			return
+		}
 		if p.mlKey == "" {
 			http.NotFound(w, r)
 			return
@@ -217,6 +224,8 @@ func TestSelfProbeChecksEveryAssertionJWKSAndNamesTheAlgorithm(t *testing.T) {
 			"does not serve the signing key k2", "route /.well-known/jwks-ml-dsa.json on this host to the proxy", ""},
 		"EC signs, the ML-DSA document is missing": {proxy{jwksKey: "k1"}, "k1", "ES256", both, Fail, "/.well-known/jwks-ml-dsa.json answered 404", "", ""},
 		"ML-DSA signs, the EC document is missing": {proxy{jwksKey: "k1", mlKey: "k2", jwks404: true}, "k2", "ML-DSA-65", both, Fail, "/.well-known/jwks.json answered 404", "", ""},
+		"EC signs, an HTML page answers the ML-DSA document": {proxy{jwksKey: "k1", mlHTML: true}, "k1", "ES256", both, Fail,
+			"/.well-known/jwks-ml-dsa.json is not a JWKS", "route /.well-known/jwks-ml-dsa.json on this host to the proxy", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			origin := serve(t, tc.p)
