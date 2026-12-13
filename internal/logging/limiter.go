@@ -80,9 +80,7 @@ func (l *Limiter) overflowEntry(now time.Time) *limit {
 func (l *Limiter) dropEnded(now time.Time) {
 	for k, s := range l.sources {
 		if now.Sub(s.start) >= l.window {
-			if s.suppressed > 0 {
-				l.overflowEntry(now).suppressed += s.suppressed
-			}
+			l.overflowEntry(now).suppressed += s.suppressed
 			delete(l.sources, k)
 		}
 	}

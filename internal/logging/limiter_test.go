@@ -46,7 +46,7 @@ func TestAFullTableSharesOneOverflowEntry(t *testing.T) {
 		{source: "e", ok: false},
 		{source: "f", advance: time.Minute, ok: true}, // a and b's windows ended: they are dropped, f is tracked
 		{source: "g", ok: true},
-		{source: "h", ok: true, suppressed: 2}, // full again: the overflow entry's next event reports d and e
+		{source: "h", ok: true, suppressed: 2}, // full again: the overflow entry, its window ended, reports d and e
 		{source: "h", ok: false},
 	}
 	for i, st := range steps {

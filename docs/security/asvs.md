@@ -388,7 +388,7 @@ Every row that is Partly met or Not met.
 | 13.2.2, 13.3.2 | Partly met | stdio upstream processes run as byward's uid and can read its secret files | Known gap "stdio upstream processes share byward's uid" (#182) |
 | 13.2.4, 13.2.5 | Partly met | The SSRF guard refuses private addresses but allows any public host: CIMD hosts by default, and any DCR client's `jwks_uri` | Known gap "Client-supplied URLs may name any public host" |
 | 14.3.1 | Partly met | The consent hint cookie stays in the browser after a revocation, and byward sends no `Clear-Site-Data` | Known gap "The consent hint cookie outlives a revocation" |
-| 16.3.1 | Partly met | Records of unauthenticated events are limited per source; when the key table is full, new keys share one overflow budget | Known gap "The audit log's limit on unauthenticated events tracks at most 10,000 keys per replica" |
+| 16.3.1 | Partly met | Records of unauthenticated events are limited per source; when the key table is full, new keys share one overflow budget | Known gap "The audit log's limit on unauthenticated events is per replica and tracks at most 10,000 keys" |
 
 ## Not verified
 
