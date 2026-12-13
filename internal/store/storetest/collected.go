@@ -5,25 +5,32 @@ import (
 	"testing"
 )
 
-// collectedBy names, for each table of the SQL adapters with an expiry column that is not a Spent
-// record, the case of Run that fails when Collect stops dropping the table's expired rows. Spent
-// records are CollectDropsExpiredSpent's.
+// collectedBy names, for each table of the SQL adapters that is not a Spent record but whose rows
+// Collect drops once they expire or age out, the case of Run that fails when Collect stops dropping
+// them. Spent records are CollectDropsExpiredSpent's.
 var collectedBy = map[string]string{
 	"grants":         "CollectRemovesExpiredRowsOnly",
 	"codes":          "CollectRemovesExpiredRowsOnly",
 	"refresh_tokens": "CollectRemovesExpiredRowsOnly",
+	"revocations":    "CollectRemovesOldRevocations",
 	"clients":        "CollectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay",
 	"consents":       "CollectRemovesExpiredConsentsAndAnExpiredGrantForgetsNothing",
 }
 
-// CheckCollected checks that expiring, the tables of an SQL adapter's migrated schema with a column
-// whose name ends in expires_at, are exactly the tables a test pins Collect to drop: a Spent record,
-// or a table collectedBy names a case of Run for. So a new expiring table fails it until a test shows
-// Collect drops its expired rows, and the table cannot grow without bound unnoticed.
-func CheckCollected(t *testing.T, expiring []string) {
+// bounded names the tables Collect leaves alone, each with why it cannot grow without bound.
+var bounded = map[string]string{
+	"meta":           "one row per store-wide value, such as the epoch",
+	"schema_version": "PostgreSQL's one row naming the schema version",
+}
+
+// CheckCollected checks that tables, every table of an SQL adapter's migrated schema, are each a
+// Spent record, a table collectedBy names a case of Run for, or bounded; and that every Spent record
+// and collectedBy table is in the schema. So a new table fails it until a test shows Collect drops its
+// old rows, or it is named bounded with a reason, and no table grows without bound unnoticed.
+func CheckCollected(t *testing.T, tables []string) {
 	t.Helper()
 	inRun := map[string]bool{}
-	for _, c := range cases {
+	for _, c := range runCases {
 		inRun[c.name] = true
 	}
 	pinnedBy := map[string]string{}
@@ -36,15 +43,15 @@ func CheckCollected(t *testing.T, expiring []string) {
 	for _, r := range spentRecords {
 		pinnedBy[string(r.kind)] = "CollectDropsExpiredSpent"
 	}
-	for _, table := range expiring {
-		if _, ok := pinnedBy[table]; !ok {
-			t.Errorf("table %s has an expiry column, but no test shows Collect drops its expired rows: "+
-				"add it to storetest's Spent records or to collectedBy", table)
+	for _, table := range tables {
+		if _, ok := pinnedBy[table]; !ok && bounded[table] == "" {
+			t.Errorf("table %s has no test showing Collect drops its old rows: add it to storetest's "+
+				"Spent records or collectedBy, or to bounded with why it cannot grow without bound", table)
 		}
 	}
 	for table, by := range pinnedBy {
-		if !slices.Contains(expiring, table) {
-			t.Errorf("%s is said to pin Collect for table %s, which has no expiry column in this schema", by, table)
+		if !slices.Contains(tables, table) {
+			t.Errorf("%s is said to pin Collect for table %s, which is not in this schema", by, table)
 		}
 	}
 }

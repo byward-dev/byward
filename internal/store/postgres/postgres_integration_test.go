@@ -64,7 +64,7 @@ func TestIntegrationPostgres(t *testing.T) {
 				{"AnEpochBumpCountsAtOnceWithoutAReopen", anEpochBumpCountsAtOnceWithoutAReopen},
 				{"OnlyCommittedWritesAdvanceTheWriteSequence", onlyCommittedWritesAdvanceTheWriteSequence},
 				{"CollectDropsExpiredSpentRecords", collectDropsExpiredSpentRecords},
-				{"EveryExpiringTableIsCollected", everyExpiringTableIsCollected},
+				{"EveryTableIsCollectedOrBounded", everyTableIsCollectedOrBounded},
 				{"CollectSkipsWhileAnotherReplicaCollects", collectSkipsWhileAnotherReplicaCollects},
 				{"VerifyFullRefusesAnotherCAOrHostName", verifyFullRefusesAnotherCAOrHostName},
 				{"PingAnswersWhileOpenAndFailsAfterClose", pingAnswersWhileOpenAndFailsAfterClose},
@@ -431,16 +431,16 @@ func collectDropsExpiredSpentRecords(t *testing.T, srv *server) {
 	})
 }
 
-// Every table of the migrated schema with an expiry column is one a test shows Collect drops the
-// expired rows of (#933).
-func everyExpiringTableIsCollected(t *testing.T, srv *server) {
+// Every table of the migrated schema is one a test shows Collect drops the old rows of, or one
+// that cannot grow without bound (#933).
+func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
 	_, db := srv.open(t)
-	rows, err := srv.conn(t, db).Query(ctx, `SELECT DISTINCT table_name FROM information_schema.columns
-		WHERE table_schema = current_schema() AND right(column_name, 10) = 'expires_at' ORDER BY table_name`)
+	rows, err := srv.conn(t, db).Query(ctx, `SELECT table_name FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name`)
 	must(t, err)
-	expiring, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	must(t, err)
-	storetest.CheckCollected(t, expiring)
+	storetest.CheckCollected(t, tables)
 }
 
 // While another replica collects (it holds the collect lock), Collect returns at once having

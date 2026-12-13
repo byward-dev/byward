@@ -810,20 +810,21 @@ func TestCollectDropsExpiredSpentRecords(t *testing.T) {
 	})
 }
 
-// Every table of the migrated schema with an expiry column is one a test shows Collect drops the
-// expired rows of (#933).
-func TestEveryExpiringTableIsCollected(t *testing.T) {
-	rows, err := openTemp(t).db.Query(`SELECT DISTINCT m.name FROM sqlite_schema m, pragma_table_info(m.name) c
-		WHERE m.type = 'table' AND substr(c.name, -10) = 'expires_at' ORDER BY m.name`)
+// Every table of the migrated schema is one a test shows Collect drops the old rows of, or one
+// that cannot grow without bound (#933).
+func TestEveryTableIsCollectedOrBounded(t *testing.T) {
+	rows, err := openTemp(t).db.Query(`SELECT name FROM sqlite_schema
+		WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY name`)
 	must(t, err)
-	var expiring []string
+	defer func() { _ = rows.Close() }()
+	var tables []string
 	for rows.Next() {
 		var name string
 		must(t, rows.Scan(&name))
-		expiring = append(expiring, name)
+		tables = append(tables, name)
 	}
 	must(t, rows.Err())
-	storetest.CheckCollected(t, expiring)
+	storetest.CheckCollected(t, tables)
 }
 
 // Migration fixtures (ADR-0024 §11): one per released schema version, each migrated to the current

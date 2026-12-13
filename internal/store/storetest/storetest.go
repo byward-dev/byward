@@ -28,8 +28,8 @@ const tick = time.Millisecond
 // otherZone checks that adapters compare instants, not wall-clock text.
 var otherZone = time.FixedZone("UTC+2", 2*60*60)
 
-// cases are Run's: every contract of store.Store, each checked on a fresh store.
-var cases = []struct {
+// runCases are Run's: every contract of store.Store, each checked on a fresh store.
+var runCases = []struct {
 	name string
 	fn   func(*testing.T, store.Store)
 }{
@@ -95,7 +95,7 @@ var cases = []struct {
 
 // Run runs every contract of store.Store against stores from newStore, one fresh store per test.
 func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
-	for _, tc := range cases {
+	for _, tc := range runCases {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, newStore(t)) })
 	}
 }
