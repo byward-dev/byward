@@ -777,18 +777,28 @@ func TestAnAnswerAsItsFlowExpiresIsRefusedAsExpired(t *testing.T) {
 	}
 }
 
-// Each flow's answer is its own: a Deny in one browser leaves another browser's flow to be
-// answered, here at another replica.
+// Each flow's answer is its own: a Deny on one page leaves another page of the same browser, so
+// of the same binding, to be answered, here at another replica.
 func TestAnAnswerDecidesOnlyItsOwnFlow(t *testing.T) {
 	e := newEnv(t)
 	other := e.otherReplica(t)
-	denied, allowed := e.showConsent(t, nil), e.showConsent(t, nil) // two browsers
+	// A second tab, built as TestTwoConsentPagesInOneBrowserCanEachBeAllowedSeparately does.
+	denied := e.showConsent(t, nil)
+	res := e.do(t, "GET", "/authorize?"+authorizeQuery(nil).Encode(), nil, []*http.Cookie{denied.binding})
+	body, _ := io.ReadAll(res.Body)
+	if got := res.Cookies(); len(got) == 1 {
+		denied.binding = got[0]
+	}
+	allowed := consentPage{flow: flowOf(t, string(body)), binding: denied.binding}
+	if allowed.flow == denied.flow {
+		t.Fatal("the second tab reused the first flow")
+	}
 	e.now = e.now.Add(ConsentDelay)
 	if res := e.answer(t, denied, "deny", nil); res.StatusCode != consentProceeds["deny"] {
 		t.Fatalf("deny: %d", res.StatusCode)
 	}
 	if res := other.answer(t, allowed, "allow", nil); res.StatusCode != consentProceeds["allow"] {
-		t.Fatalf("allow of another flow after a deny: %d, want %d", res.StatusCode, consentProceeds["allow"])
+		t.Fatalf("allow of the other tab after a deny: %d, want %d", res.StatusCode, consentProceeds["allow"])
 	}
 	e.oneAuditEvent(t, "consent_denied", nil)
 	e.oneAuditEvent(t, "consent_granted", nil)
