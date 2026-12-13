@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -18,7 +19,7 @@ import (
 // a follow-up.
 type Box struct {
 	ring    *KeyRing
-	purpose string
+	purpose Purpose
 	now     func() time.Time
 }
 
@@ -36,10 +37,13 @@ const boxVersion = 2
 // for an expiry that has already passed.
 var ErrBoxExpired = errors.New("token: box expired")
 
-// NewBox binds ring to purpose (a short constant such as "login" or "idp-tokens").
-func NewBox(ring *KeyRing, purpose string, now func() time.Time) (*Box, error) {
-	if ring == nil || purpose == "" || len(purpose) > 64 {
-		return nil, errors.New("token: a box needs a key ring and a purpose of at most 64 bytes")
+// NewBox binds ring to purpose, one of the Box purposes (PurposeLogin … PurposeMCPSession).
+func NewBox(ring *KeyRing, purpose Purpose, now func() time.Time) (*Box, error) {
+	if ring == nil {
+		return nil, errors.New("token: a box needs a key ring")
+	}
+	if !isBoxPurpose(purpose) {
+		return nil, fmt.Errorf("token: %q is not a box purpose", purpose)
 	}
 	if now == nil {
 		now = time.Now
@@ -112,6 +116,6 @@ func (b *Box) ad(kid string, exp int64) []byte {
 	a = binary.BigEndian.AppendUint16(a, uint16(len(kid))) //nolint:gosec // G115: at most 64
 	a = append(a, kid...)
 	a = binary.BigEndian.AppendUint64(a, uint64(exp))            //nolint:gosec // G115: positive
-	a = binary.BigEndian.AppendUint16(a, uint16(len(b.purpose))) //nolint:gosec // G115: at most 64
+	a = binary.BigEndian.AppendUint16(a, uint16(len(b.purpose))) //nolint:gosec // G115: a constant of at most 12 bytes
 	return append(a, b.purpose...)
 }

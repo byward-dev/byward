@@ -235,9 +235,9 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	e.keyDir = keyDir
 	res, _ := url.Parse(resourceID)
 	e.sealer, _ = token.NewSealer(ring, resourceID)
-	login, _ := token.NewBox(ring, "login", clock)
-	consent, _ := token.NewBox(ring, "consent", clock)
-	e.idpBox, _ = token.NewBox(ring, "idp-tokens", clock)
+	login, _ := token.NewBox(ring, token.PurposeLogin, clock)
+	consent, _ := token.NewBox(ring, token.PurposeConsent, clock)
+	e.idpBox, _ = token.NewBox(ring, token.PurposeIdPTokens, clock)
 	// The production loggers, so tests see only the attributes their allowlist keeps.
 	cfg := Config{Issuer: issuer, Origin: issuer, Resources: []Resource{{URL: res, Scope: "mcp", Sealer: e.sealer, Default: true}}, IdPName: "entra", IdPLabel: "Microsoft Entra",
 		IdPScopes: prov.Scope(), IdP: prov, Clients: e.reg, Store: e.st, LoginBox: login, IdPTokenBox: e.idpBox,
@@ -1442,7 +1442,7 @@ func TestALoginAtTheSizeBoundFitsTheBrowserCookieLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newEnv(t, func(c *Config) { c.LoginBox, _ = token.NewBox(ring, "login", c.Now) })
+	e := newEnv(t, func(c *Config) { c.LoginBox, _ = token.NewBox(ring, token.PurposeLogin, c.Now) })
 	l := login{ClientID: clientID, RedirectURI: clientCB, Challenge: challenge(), Scopes: []string{"mcp", "offline_access"},
 		IdPState: randomID() + randomID(), Nonce: randomID(), Verifier: randomID() + randomID(), State: "a"}
 	base, err := encodeLogin(l)

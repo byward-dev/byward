@@ -42,7 +42,7 @@ func keyDir(t *testing.T, ids ...string) string {
 	return dir
 }
 
-func box(t *testing.T, dir, purpose string, now *time.Time) *token.Box {
+func box(t *testing.T, dir string, purpose token.Purpose, now *time.Time) *token.Box {
 	t.Helper()
 	ring, err := token.LoadKeyRing(dir, func(string) error { return nil })
 	if err != nil {
@@ -127,7 +127,7 @@ type env struct {
 func newEnv(t *testing.T, handler http.Handler) *env {
 	t.Helper()
 	e := &env{dir: keyDir(t, "k1"), now: t0, up: &upstream{}}
-	e.box = box(t, e.dir, "mcp-session", &e.now)
+	e.box = box(t, e.dir, token.PurposeMCPSession, &e.now)
 	if handler == nil {
 		handler = e.up
 	}
@@ -270,7 +270,7 @@ func TestASessionThatIsNotTheCallersGets404AndNeverReachesTheUpstream(t *testing
 		}, 0, reasonInvalid},
 		{"the upstream's own ID", func(*testing.T, *env) string { return upstreamSession }, 0, reasonInvalid},
 		{"sealed for another purpose", func(t *testing.T, e *env) string {
-			return sealedFor(t, box(t, e.dir, "consent", &e.now), e.now, binding{Session: upstreamSession, User: alice, Upstream: upstreamURL})
+			return sealedFor(t, box(t, e.dir, token.PurposeConsent, &e.now), e.now, binding{Session: upstreamSession, User: alice, Upstream: upstreamURL})
 		}, 0, reasonInvalid},
 		{"sealed without a session", func(t *testing.T, e *env) string {
 			return sealedFor(t, e.box, e.now, binding{User: alice, Upstream: upstreamURL})
@@ -345,10 +345,10 @@ func TestTwoSessionHeadersAreRefused(t *testing.T) {
 func TestASessionWorksOnAnotherReplicaAndAfterAKeyRotation(t *testing.T) {
 	dir := keyDir(t, "2026-11-01")
 	now := t0
-	id := newProxy(box(t, dir, "mcp-session", &now), upstreamURL, &now, lifetime, &upstream{}).initialize(t, alice)
+	id := newProxy(box(t, dir, token.PurposeMCPSession, &now), upstreamURL, &now, lifetime, &upstream{}).initialize(t, alice)
 	sealingkey.Write(t, dir, "2026-11-06") // sorts last: the new signing key
 	up := &upstream{}
-	other := newProxy(box(t, dir, "mcp-session", &now), upstreamURL, &now, lifetime, up)
+	other := newProxy(box(t, dir, token.PurposeMCPSession, &now), upstreamURL, &now, lifetime, up)
 	if w := other.do(t, http.MethodPost, alice, id); w.Code != http.StatusOK || up.got[0] != upstreamSession {
 		t.Fatalf("on another replica after a rotation: %d, upstream got %q", w.Code, up.got)
 	}

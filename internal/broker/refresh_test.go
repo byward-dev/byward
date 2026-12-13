@@ -976,10 +976,10 @@ func (e *env) rotateKeys(t *testing.T, add, remove []string) {
 	clock := func() time.Time { return e.now }
 	cfg := e.cfg
 	e.sealer, _ = token.NewSealer(ring, resourceID)
-	e.idpBox, _ = token.NewBox(ring, "idp-tokens", clock)
+	e.idpBox, _ = token.NewBox(ring, token.PurposeIdPTokens, clock)
 	cfg.Resources[0].Sealer, cfg.IdPTokenBox = e.sealer, e.idpBox
-	cfg.LoginBox, _ = token.NewBox(ring, "login", clock)
-	cfg.ConsentBox, _ = token.NewBox(ring, "consent", clock)
+	cfg.LoginBox, _ = token.NewBox(ring, token.PurposeLogin, clock)
+	cfg.ConsentBox, _ = token.NewBox(ring, token.PurposeConsent, clock)
 	e.start(t, cfg)
 }
 

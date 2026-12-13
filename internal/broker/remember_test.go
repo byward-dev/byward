@@ -42,7 +42,7 @@ func (o *consentOutcomes) list() []string {
 func withRemember(t *testing.T, counted *consentOutcomes) func(*Config) {
 	ring, _ := keyRing(t)
 	return func(c *Config) {
-		box, err := token.NewBox(ring, "consent-hint", c.Now)
+		box, err := token.NewBox(ring, token.PurposeConsentHint, c.Now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestTheConsentPageReturnsForWhatIsNotRemembered(t *testing.T) {
 		}},
 		"another proxy's hint for this user": {before: func(e *env, h **http.Cookie) {
 			ring, _ := keyRing(t)
-			other, _ := token.NewBox(ring, "consent-hint", e.cfg.Now)
+			other, _ := token.NewBox(ring, token.PurposeConsentHint, e.cfg.Now)
 			v, _ := other.Seal([]byte(`{"i":"`+user(e).Issuer+`","s":"`+user(e).Subject+`"}`), e.now.Add(time.Hour))
 			(*h).Value = v //nolint:gosec // G124: a forged hint the test sends, not a cookie the proxy sets
 		}},

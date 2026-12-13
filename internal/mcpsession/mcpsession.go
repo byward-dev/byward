@@ -27,7 +27,7 @@ const Prefix = "byw_ms_"
 
 // Config is what Bind needs.
 type Config struct {
-	// Box seals the binding; give it a purpose of its own ("mcp-session").
+	// Box seals the binding; give it a purpose of its own (token.PurposeMCPSession).
 	Box *token.Box
 	// Upstream identifies the upstream the sessions belong to, so a session ID cannot be replayed
 	// against another upstream.
