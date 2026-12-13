@@ -216,7 +216,7 @@ func TestSealedButInvalidClaimsAreRejected(t *testing.T) {
 	s := newSealer(t)
 	k := s.ring.signing
 	seal := func(plain string) string {
-		b := k.seal(PurposeAccessToken, append([]byte{formatVersion, byte(len(k.id))}, k.id...), []byte(plain), s.ad(Access, k.id))
+		b := k.seal(PurposeAccessToken, append([]byte{formatVersion, byte(len(k.id))}, k.id...), []byte(plain), s.ad(Access, k.id)) //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
 		return AccessPrefix + base64.RawURLEncoding.EncodeToString(b)
 	}
 	valid := `{"gid":"g","sub":"u","iat":100,"exp":200,"cid":"c"}`
