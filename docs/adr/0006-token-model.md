@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287) and 2026-11-28 (#722)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722) and 2026-12-13 (#804)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -55,6 +55,8 @@ server.
    background with a timeout; tokens are revocable only by the client they were issued to; unknown
    tokens get 200; a store failure gets 503 with `Retry-After`, never a false 200. Advertised with
    `revocation_endpoint_auth_methods_supported` `none` and `private_key_jwt`. No introspection.
+   _Amended 2026-12-13 (#804):_ the list follows the token endpoint's (ADR-0008 §1): with a static
+   client that authenticates with a secret, `client_secret_basic` and `client_secret_post` follow.
    _Note 2026-12-05 (#810):_ the revocation at the IdP is not built. No IdP adapter has a revocation
    endpoint, so the IdP's tokens are deleted with the grant and expire at the IdP
    (`internal/broker/revoke.go`).

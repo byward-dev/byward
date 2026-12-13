@@ -92,6 +92,50 @@ func TestLoadStaticAllMethods(t *testing.T) {
 	}
 }
 
+// The broker advertises the secret methods only when a static client authenticates with a secret
+// (ADR-0008 §1, amended for #804): a client with none or private_key_jwt, or no file, adds nothing.
+func TestOnlyAStaticClientWithASecretCountsAsASecretClient(t *testing.T) {
+	cert := fakeidp.NewCertificate(t)
+	entry := map[string]string{
+		"none":      `{"client_id":"cli","token_endpoint_auth_method":"none","redirect_uris":["http://127.0.0.1/callback"]}`,
+		"jwt":       `{"client_id":"jwt","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://app.example/cb"],"jwks":` + publicJWKS(t, cert) + `}`,
+		"basic":     `{"client_id":"basic","token_endpoint_auth_method":"client_secret_basic","redirect_uris":["https://app.example/cb"],"client_secret_file":"secret"}`,
+		"post":      `{"client_id":"post","token_endpoint_auth_method":"client_secret_post","redirect_uris":["https://app.example/cb"],"client_secret_file":"secret"}`,
+		"jwtbearer": `{"client_id":"jag","token_endpoint_auth_method":"client_secret_basic","grant_types":["urn:ietf:params:oauth:grant-type:jwt-bearer"],"client_secret_file":"secret"}`,
+	}
+	for name, c := range map[string]struct {
+		entries []string
+		want    bool
+	}{
+		"no file":                          {nil, false},
+		"a public client":                  {[]string{"none"}, false},
+		"a private_key_jwt client":         {[]string{"jwt"}, false},
+		"public and private_key_jwt":       {[]string{"none", "jwt"}, false},
+		"a client_secret_basic client":     {[]string{"basic"}, true},
+		"a client_secret_post client":      {[]string{"post"}, true},
+		"a secret client among others":     {[]string{"none", "jwt", "post"}, true},
+		"a secret client for ID-JAGs only": {[]string{"jwtbearer"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := files{"/etc/mcp/secret": goodSecret}
+			if c.entries != nil {
+				var es []string
+				for _, e := range c.entries {
+					es = append(es, entry[e])
+				}
+				fs["/etc/mcp/clients.json"] = `{"clients":[` + strings.Join(es, ",") + `]}`
+			}
+			reg, err := LoadStatic("/etc/mcp/clients.json", fs.read, NewStoreJTICache(memory.New()), AllowMissingFile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := reg.HasSecretClient(); got != c.want {
+				t.Errorf("HasSecretClient = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestLoadStaticRejects(t *testing.T) {
 	cert := fakeidp.NewCertificate(t)
 	private, _ := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: cert.Key, KeyID: "k", Use: "sig"}}})

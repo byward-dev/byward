@@ -665,9 +665,16 @@ func TestNewServesTheBrokerRoutes(t *testing.T) {
 		return res
 	}
 	res := get("/.well-known/oauth-authorization-server")
-	var m struct{ Issuer string }
+	var m struct {
+		Issuer  string
+		Methods []string `json:"token_endpoint_auth_methods_supported"`
+	}
 	if err := json.NewDecoder(res.Body).Decode(&m); err != nil || res.StatusCode != 200 || m.Issuer != "https://mcp.example.com" {
 		t.Fatalf("metadata: %d issuer=%q err=%v", res.StatusCode, m.Issuer, err)
+	}
+	// The only static client is public, so no secret method is advertised (ADR-0008 §1).
+	if !slices.Equal(m.Methods, []string{"none", "private_key_jwt"}) {
+		t.Fatalf("token_endpoint_auth_methods_supported = %v, want none and private_key_jwt", m.Methods)
 	}
 	// Without PKCE the broker answers itself (no IdP call): a redirect back to the registered client.
 	res = get("/authorize?" + authorizeQuery(url.Values{"code_challenge": nil, "code_challenge_method": nil}).Encode())

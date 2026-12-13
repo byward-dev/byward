@@ -1,6 +1,6 @@
 # ADR-0008: Client registration — static, CIMD and DCR, strictly validated
 
-- Status: Accepted; amended 2026-11-14 (#338); amended by ADR-0032 (§4, §8–9)
+- Status: Accepted; amended 2026-11-14 (#338) and 2026-12-13 (#804, §1); amended by ADR-0032 (§4, §8–9)
 - Date: 2026-11-05
 - Issue: #7 (F6)
 
@@ -34,6 +34,14 @@ domain; nobody offers operator-trusted hosts.
    `client_id_metadata_document_supported`, `token_endpoint_auth_methods_supported`
    `["none","private_key_jwt"]`, `code_challenge_methods_supported` `["S256"]` and
    `authorization_response_iss_parameter_supported`.
+   _Amended 2026-12-13 (#804):_ when the static clients file has a client that authenticates with
+   a secret, `token_endpoint_auth_methods_supported` also lists `client_secret_basic` and
+   `client_secret_post`, after `none` and `private_key_jwt`. RFC 8414 lists the methods the token
+   endpoint supports, and the MCP TypeScript SDK (2.3.1, in mcpc 0.8.0) picks its method from that
+   list: without a secret method there, it sends a static client's request with `none`, and byward
+   refuses it. No ID-JAG (ADR-0034) could be redeemed with it, and the SDK picks the method the same
+   way for its other token requests. DCR still accepts only `none` and `private_key_jwt` (§2), and
+   CIMD never a secret (§5).
 2. **DCR accepts** `token_endpoint_auth_method` `none` or `private_key_jwt` (with `jwks` or
    `jwks_uri`), never issues a client secret, only `authorization_code` + `refresh_token` and
    `response_type=code`, only supported scopes, redirect URIs per ADR-0009; `software_statement`

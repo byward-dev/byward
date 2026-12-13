@@ -26,18 +26,23 @@ import (
 
 // metadataHandler serves RFC 8414 metadata, identical at both well-known paths (ADR-0013 §2).
 func (b *Broker) metadataHandler() http.Handler {
+	// ADR-0008 §1, amended for #804: a secret method is listed only when a static client uses one, so
+	// an SDK that picks its method from this list (the MCP TypeScript SDK) sends that client's secret.
+	methods := registration.MetadataAuthMethods()
+	if b.cfg.StaticSecrets {
+		methods = append(methods, string(registration.ClientSecretBasic), string(registration.ClientSecretPost))
+	}
 	md := map[string]any{
-		"issuer":                   b.cfg.Issuer,
-		"authorization_endpoint":   b.cfg.Issuer + "/authorize",
-		"token_endpoint":           b.tokenEndpoint(),
-		"response_types_supported": []string{"code"},
-		"response_modes_supported": []string{"query"},
-		"grant_types_supported":    b.grantTypes(),
-		"revocation_endpoint":      b.cfg.Issuer + "/revoke",
-		// ADR-0006 §7: like the token endpoint, secret methods are not advertised.
-		"revocation_endpoint_auth_methods_supported":       registration.MetadataAuthMethods(),
+		"issuer":                                           b.cfg.Issuer,
+		"authorization_endpoint":                           b.cfg.Issuer + "/authorize",
+		"token_endpoint":                                   b.tokenEndpoint(),
+		"response_types_supported":                         []string{"code"},
+		"response_modes_supported":                         []string{"query"},
+		"grant_types_supported":                            b.grantTypes(),
+		"revocation_endpoint":                              b.cfg.Issuer + "/revoke",
+		"revocation_endpoint_auth_methods_supported":       methods, // ADR-0006 §7: as the token endpoint's
 		"code_challenge_methods_supported":                 []string{"S256"},
-		"token_endpoint_auth_methods_supported":            registration.MetadataAuthMethods(), // ADR-0008 §1: DCR clients are never offered a secret; configured static secrets still work
+		"token_endpoint_auth_methods_supported":            methods,
 		"token_endpoint_auth_signing_alg_values_supported": registration.AssertionAlgs(),
 		// offline_access: a client MAY add it when it is listed here (MCP 2026-07-28, Refresh Tokens),
 		// as VS Code (since 1.142), the v2 SDKs and, per its docs, Claude Code do. byward issues a

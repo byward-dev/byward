@@ -139,6 +139,26 @@ func TestAnIDJAGFromTheIdPReachesTheUpstreamAsItsUser(t *testing.T) {
 	}
 }
 
+// The agent, a static client with a secret, is offered the secret methods in the metadata, so an SDK
+// that picks its method from that list sends its secret (ADR-0008 §1, amended for #804; mcpc 0.8.0
+// sent none without them).
+func TestAStaticSecretClientIsOfferedTheSecretMethods(t *testing.T) {
+	e := newIDJAGEnv(t)
+	res := e.send(t, http.DefaultClient, "GET", "/.well-known/oauth-authorization-server", nil, nil)
+	defer func() { _ = res.Body.Close() }()
+	var md struct {
+		Methods []string `json:"token_endpoint_auth_methods_supported"`
+		Revoke  []string `json:"revocation_endpoint_auth_methods_supported"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&md); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"none", "private_key_jwt", "client_secret_basic", "client_secret_post"}
+	if !slices.Equal(md.Methods, want) || !slices.Equal(md.Revoke, want) {
+		t.Fatalf("token methods %v, revocation methods %v, want %v", md.Methods, md.Revoke, want)
+	}
+}
+
 // An ID token, as the assertion, is refused as invalid_grant, though the IdP's keys signed it
 // (ADR-0034 §1). Which check refuses it is the oidc unit tests' to show.
 func TestAnIDTokenAsTheAssertionIsRefused(t *testing.T) {

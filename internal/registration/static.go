@@ -120,6 +120,17 @@ func (r *StaticRegistry) Client(_ context.Context, id string) (Client, error) {
 	return c, nil
 }
 
+// HasSecretClient is true when a static client authenticates with a secret, so the broker's
+// metadata advertises the secret methods too (ADR-0008 §1, amended for #804).
+func (r *StaticRegistry) HasSecretClient() bool {
+	for _, c := range r.clients {
+		if c.secret != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // IDs lists the static clients' IDs, sorted (for the client_registered audit events at startup).
 func (r *StaticRegistry) IDs() []string {
 	ids := make([]string, 0, len(r.clients))
