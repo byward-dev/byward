@@ -475,6 +475,7 @@ Direct modules (`go.mod`), checked against `go.mod` by `lint:docs`
 | `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | Tests only: the real-client and assertion-contract tests |
 | `github.com/google/jsonschema-go` | v0.4.3 | Tests only: validates files against the generated resources file schema (`internal/config`) |
 | `github.com/prometheus/client_golang` | v1.25.0 | `/metrics` |
+| `github.com/tailscale/hujson` | v0.0.0-20261208193648-91791f591629 | Blanks comments and trailing commas in the resources and static clients files before the strict readers; its error text is never shown, only the line and column (`internal/registration`, ADR-0036 §9) |
 | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/sdk`, `go.opentelemetry.io/otel/trace` | v1.47.0 | Traces, used only when `OTEL_TRACES_EXPORTER` is set |
 | `go.opentelemetry.io/contrib/exporters/autoexport` | v0.72.0 | The span exporter `OTEL_TRACES_EXPORTER` names (`internal/tracing`) |
 

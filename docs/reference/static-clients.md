@@ -20,7 +20,9 @@ is always an error. The startup log line `client sources`
 shows the active sources, for example `static_clients=0 cimd=true dcr=true`.
 
 Field names follow RFC 7591. Unknown fields, trailing data after the JSON object and inline secrets
-are startup errors, so a typo never silently weakens a client.
+are startup errors, so a typo never silently weakens a client. The file may hold `//` and `/* */`
+comments and trailing commas (ADR-0036 §9); a file that does not parse is refused by line and
+column, never with its text. A `jwks_file` stays strict JSON, a key set as RFC 7517 writes it.
 
 ## Example
 

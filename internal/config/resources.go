@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/registration"
 )
 
 // Resource is one protected resource (ADR-0035): its name, the path it is mounted at, and the fields
@@ -141,7 +142,7 @@ const (
 var ReservedPaths = []string{"/.well-known", "/authorize", "/consent", "/assets", "/callback", "/token", "/revoke", "/register", "/metrics", "/livez", "/readyz"}
 
 // resourceFileKeys are the keys of the resources file's top level.
-var resourceFileKeys = map[string]bool{"resources": true}
+var resourceFileKeys = map[string]bool{"resources": true, "$schema": true}
 
 // resourceOwnKeys are a resource's keys that are not settings: its name and its path (ADR-0035 §3).
 var resourceOwnKeys = map[string]bool{"name": true, "path": true}
@@ -290,7 +291,11 @@ func readResourcesFile(fileName, path string, readFile readFileFunc) ([]json.Raw
 	case len(data) > maxResourcesFileBytes:
 		return nil, errorf("%s: want a file of at most %d bytes; got %d bytes", fileName, maxResourcesFileBytes, len(data))
 	}
-	order, top, reason := jsonObject(data)
+	std, err := registration.StandardizeJSON(data) // comments and trailing commas (ADR-0036 §9)
+	if err != nil {
+		return nil, errorf("%s: want JSON, with comments and trailing commas allowed; got a file that %s", fileName, err)
+	}
+	order, top, reason := jsonObject(std)
 	if reason != "" {
 		return nil, errorf("%s: want a JSON object with the key resources; got a file where %s", fileName, reason)
 	}
@@ -302,6 +307,12 @@ func readResourcesFile(fileName, path string, readFile readFileFunc) ([]json.Raw
 	}
 	if len(errs) > 0 {
 		return nil, joinErrors(errs)
+	}
+	if raw, ok := top["$schema"]; ok { // an editor's pointer to the schema (ADR-0036 §9); not read
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return nil, errorf("%s: $schema: want a string, the schema's URL; got %s", fileName, jsonKind(raw))
+		}
 	}
 	var entries []json.RawMessage
 	raw, ok := top["resources"]

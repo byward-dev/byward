@@ -81,7 +81,7 @@ func pathLeakScenarios() []pathLeakScenario {
 		{"a missing static clients file", "BYWARD_STATIC_CLIENTS_FILE", []string{"BYWARD_STATIC_CLIENTS_FILE: static clients: no such file or directory"}, func(_ *testing.T, dir string) []string {
 			return []string{"BYWARD_STATIC_CLIENTS_FILE=" + filepath.Join(dir, "clients.json")}
 		}, nil},
-		{"a malformed static clients file", "BYWARD_STATIC_CLIENTS_FILE", []string{"BYWARD_STATIC_CLIENTS_FILE: static clients: not valid JSON: unexpected end of input"}, func(t *testing.T, dir string) []string {
+		{"a malformed static clients file", "BYWARD_STATIC_CLIENTS_FILE", []string{"BYWARD_STATIC_CLIENTS_FILE: static clients: the file does not parse at line 1, column 12"}, func(t *testing.T, dir string) []string {
 			return []string{"BYWARD_STATIC_CLIENTS_FILE=" + writeFile(t, filepath.Join(dir, "clients.json"), `{"clients":`, 0o600)}
 		}, nil},
 		{"a missing assertion key directory", "BYWARD_ASSERTION_KEYS_DIR", []string{"BYWARD_ASSERTION_KEYS_DIR: assertion key directory: no such file or directory"}, func(_ *testing.T, dir string) []string {

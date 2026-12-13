@@ -493,7 +493,7 @@ func TestTheStaticClientsFileThePlanCannotUseRefusesTheStartWhereBywardReadsIt(t
 		want string // "" for no refusal
 	}{
 		{"not JSON", func(t *testing.T, c *config.Config) { c.StaticClientsFile = fileOf(t, "x", 0o600) },
-			"BYWARD_STATIC_CLIENTS_FILE: static clients: not valid JSON at byte 1 (see docs/reference/static-clients.md)"},
+			"BYWARD_STATIC_CLIENTS_FILE: static clients: the file does not parse at line 1, column 1 (see docs/reference/static-clients.md)"},
 		{"absent", func(t *testing.T, c *config.Config) { c.StaticClientsFile = filepath.Join(t.TempDir(), "clients.json") },
 			"BYWARD_STATIC_CLIENTS_FILE: static clients: no such file or directory (see docs/reference/static-clients.md)"},
 		{"not JSON, without authentication", func(t *testing.T, c *config.Config) {

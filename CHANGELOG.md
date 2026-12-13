@@ -26,6 +26,9 @@ What changed in each byward release, for the operators who run it. The format fo
 - **Discovery lists the identity assertion's algorithm** in `id_token_signing_alg_values_supported`,
   beside `jwks_uri`, so go-oidc verifies the assertion without `SupportedSigningAlgs`
   ([#947](https://github.com/byward-dev/byward/pull/947)).
+- **Comments in config files:** the resources file and the static clients file take `//` and `/* */`
+  comments and trailing commas, and the resources file a top-level `"$schema"` for an editor. A file
+  that does not parse is refused by line and column, never with its text (ADR-0036 §9, [#907](https://github.com/byward-dev/byward/issues/907)).
 - **A static client lists its grant types:** the static clients file's optional `grant_types` takes
   `authorization_code`, `refresh_token` and the jwt-bearer grant an ID-JAG is redeemed with. Left
   out, a client has the code and refresh grants as before. `redirect_uris` are needed only with

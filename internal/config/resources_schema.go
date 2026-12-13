@@ -28,7 +28,8 @@ func resourcesSchema() string {
 		"type":                 "object",
 		"required":             []string{"resources"},
 		"additionalProperties": false,
-		"properties":           map[string]any{"resources": map[string]any{"type": "array", "minItems": 1, "maxItems": maxResources, "items": resource}},
+		"properties": map[string]any{"resources": map[string]any{"type": "array", "minItems": 1, "maxItems": maxResources, "items": resource},
+			"$schema": map[string]any{"type": "string", "description": "the URL of this schema, for an editor; byward does not read it"}},
 	}
 	out, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {
@@ -69,7 +70,9 @@ func resourcesReference() string {
 	b.WriteString("A resource's key it leaves out takes the setting's default, never another resource's value. Lists are JSON arrays,\n")
 	b.WriteString("`\"\"` and `null` are refused, and a secret comes only from its `-file` key, a path relative to the file's directory or\n")
 	b.WriteString("absolute. Errors name the file, the resource and the key, such as `--resources-file: resource graph: upstream-url`.\n")
-	b.WriteString("Its JSON Schema, generated from the registry, is [resources-file.schema.json](resources-file.schema.json).\n\n")
+	b.WriteString("Its JSON Schema, generated from the registry, is [resources-file.schema.json](resources-file.schema.json).\n")
+	b.WriteString("The file may hold `//` and `/* */` comments, trailing commas and a top-level `\"$schema\"` string for an editor, which\n")
+	b.WriteString("byward does not read (ADR-0036 §9). A file that does not parse is refused by line and column, never with its text.\n\n")
 	b.WriteString("```json\n{\"resources\": [\n  {\"name\": \"graph\", \"path\": \"/graph/mcp\", \"upstream-url\": \"http://graph:9000/mcp\", \"upstream-credential-file\": \"graph.key\"},\n  {\"name\": \"tools\", \"path\": \"/tools\", \"upstream-command\": [\"/usr/local/bin/tools\", \"--stdio\"]}\n]}\n```\n\n")
 	b.WriteString("| Key | Setting | Default |\n|---|---|---|\n")
 	b.WriteString("| `name` | — | required: 1 to 32 characters a to z, 0 to 9 and -, unique |\n")
