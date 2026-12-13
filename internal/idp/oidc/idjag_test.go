@@ -217,12 +217,15 @@ func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
 	fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClock(now))
 	for name, tc := range map[string]struct {
 		okta     bool
+		gone     bool                       // the configured issuer does not answer
 		issuer   func(origin string) string // what the origin's discovery names
 		keys     string                     // the origin's key set; "" serves none (404)
 		want     doctor.Status
 		msg, fix string
+		notFix   string // what the fix must not say
 	}{
 		"the configured issuer":      {want: doctor.Pass, msg: "from the configured issuer: its discovery matches and its key set has 1 signing key(s)"},
+		"the configured issuer gone": {gone: true, want: doctor.Fail, msg: "from the configured issuer, whose discovery failed", fix: "reaches the IdP", notFix: "Okta"},
 		"okta's org server":          {okta: true, issuer: func(o string) string { return o }, keys: "fake", want: doctor.Pass, msg: "from the org authorization server, the origin of BYWARD_OIDC_ISSUER: its discovery matches"},
 		"okta's org server misnamed": {okta: true, issuer: func(o string) string { return o + "/oauth2/default" }, keys: "fake", want: doctor.Fail, msg: "whose discovery failed", fix: "Okta custom domain"},
 		"keys out of reach":          {okta: true, issuer: func(o string) string { return o }, want: doctor.Fail, msg: "cannot fetch the signing keys of the org authorization server"},
@@ -231,6 +234,11 @@ func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			issuer := fake.Issuer()
+			if tc.gone {
+				closed := httptest.NewServer(http.NotFoundHandler())
+				closed.Close()
+				issuer = closed.URL
+			}
 			if tc.okta {
 				var org *httptest.Server
 				org = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -270,8 +278,11 @@ func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
 			if r.Name != doctor.CheckIDJAGIssuer.Name() || r.Status != tc.want || !strings.Contains(r.Message, tc.msg) || !strings.Contains(r.Fix, tc.fix) {
 				t.Fatalf("%v %q (fix %q), want %v containing %q (fix %q)", r.Status, r.Message, r.Fix, tc.want, tc.msg, tc.fix)
 			}
-			if tc.want == doctor.Fail && r.Fix == "" {
-				t.Fatal("a failure without a fix")
+			if (tc.want == doctor.Fail) == (r.Fix == "") {
+				t.Fatalf("%v with fix %q: a failure has a fix, a pass none", r.Status, r.Fix)
+			}
+			if tc.notFix != "" && strings.Contains(r.Fix, tc.notFix) {
+				t.Fatalf("fix %q names %q", r.Fix, tc.notFix)
 			}
 		})
 	}

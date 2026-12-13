@@ -30,6 +30,7 @@ func (b *Broker) metadataHandler() http.Handler {
 	// an SDK that picks its method from this list (the MCP TypeScript SDK) sends that client's secret.
 	methods := registration.MetadataAuthMethods()
 	if b.cfg.StaticSecrets {
+		// The pair a static secret client accepts (registration's parseEntry).
 		methods = append(methods, string(registration.ClientSecretBasic), string(registration.ClientSecretPost))
 	}
 	md := map[string]any{

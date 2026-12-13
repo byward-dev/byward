@@ -2,7 +2,6 @@ package oidc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -116,8 +115,9 @@ func resourceClaim(v any) ([]string, error) {
 }
 
 // DiagnoseIDJAG is doctor's check of ID-JAG redemption (ADR-0034 §2): the ID-JAG issuer's discovery
-// document names it exactly, and its key set has a signing key. The issuer is named by which it is,
-// never printed: with the okta preset it is derived from BYWARD_OIDC_ISSUER.
+// document names it exactly, and its key set has a signing key. The message names the issuer by
+// which it is (with the okta preset it is derived from BYWARD_OIDC_ISSUER); a failure adds the
+// fetch's error, which may quote its URL, as doctor's discovery check does.
 func (p *Provider) DiagnoseIDJAG(ctx context.Context) doctor.Result {
 	check := doctor.CheckIDJAGIssuer
 	which, fix := "the configured issuer", "check that the proxy's host reaches the IdP"
@@ -129,13 +129,12 @@ func (p *Provider) DiagnoseIDJAG(ctx context.Context) doctor.Result {
 	if err != nil {
 		return check.Result(doctor.Fail, "ID-JAGs are redeemed from "+which+", whose discovery failed: "+err.Error(), fix)
 	}
-	var raw json.RawMessage
-	if err := p.fetch.GetJSON(ctx, m.JWKSURI, &raw); err != nil {
-		return check.Result(doctor.Fail, "cannot fetch the signing keys of "+which+": "+err.Error(), fix)
-	}
-	set, err := idp.ParseJWKS(raw)
-	if err != nil {
+	set, err := idp.FetchJWKS(ctx, p.fetch, m.JWKSURI)
+	switch {
+	case errors.Is(err, idp.ErrNotAKeySet):
 		return check.Result(doctor.Fail, "the key set of "+which+" is not a JWK Set: "+err.Error(), fix)
+	case err != nil:
+		return check.Result(doctor.Fail, "cannot fetch the signing keys of "+which+": "+err.Error(), fix)
 	}
 	n := idp.SigningKeys(set)
 	if n == 0 {

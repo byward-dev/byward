@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"context"
 
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/registration"
@@ -229,5 +228,25 @@ func TestDoctorChecksIDJAGRedemptionOnlyWithTheSettingOn(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// With several resources, doctor warns only for the one whose upstream needs the user's IdP token,
+// naming that resource and its own obo-audience key (ADR-0036 §7).
+func TestDoctorNamesTheResourceThatRefusesIDJAGs(t *testing.T) {
+	e := severalServerWith(t, severalOptions{exchange: true, env: []string{"BYWARD_ID_JAG=true"},
+		keys: map[string]map[string]any{"b": {"obo-audience": "api-b", "obo-scopes": []string{"api-b"}}}})
+	ip, err := newIdentityProvider(e.cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warns []doctor.Result
+	for _, r := range ip.diagnose(context.Background(), time.Now()) {
+		if r.Name == doctor.CheckIDJAGIssuer.Name() && r.Status == doctor.Warn {
+			warns = append(warns, r)
+		}
+	}
+	if len(warns) != 1 || warns[0].Resource != "b" || !strings.Contains(warns[0].Fix, "resource b: obo-audience") {
+		t.Fatalf("ID-JAG warnings %+v, want one for resource b naming its obo-audience", warns)
 	}
 }
