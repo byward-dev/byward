@@ -177,10 +177,8 @@ func TestAnAgentMaySendItsSecretByBasic(t *testing.T) {
 			if tc.bodySecret {
 				form.Set("client_secret", agentSecret)
 			}
-			h := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
-			r, _ := http.NewRequest(http.MethodPost, "/", nil)
-			r.SetBasicAuth(url.QueryEscape(agent), url.QueryEscape(agentSecret))
-			h.Set("Authorization", r.Header.Get("Authorization"))
+			h := fakeidp.BasicHeader(agent, agentSecret)
+			h.Set("Content-Type", "application/x-www-form-urlencoded")
 			res := e.send(t, http.DefaultClient, "POST", "/token", strings.NewReader(form.Encode()), h)
 			defer func() { _ = res.Body.Close() }()
 			var body map[string]any

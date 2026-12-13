@@ -69,12 +69,6 @@ func (e *authEnv) auth(t *testing.T, id string, form url.Values, h http.Header) 
 	return c.Authenticate(context.Background(), form, h, tokenEndpoint, now)
 }
 
-func basicHeader(id, secret string) http.Header {
-	r, _ := http.NewRequest(http.MethodPost, "/", nil)
-	r.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))
-	return r.Header
-}
-
 func (e *authEnv) assertion(t *testing.T, signer *fakeidp.Certificate, alg string, override map[string]any) url.Values {
 	t.Helper()
 	claims := map[string]any{"iss": "jwt", "sub": "jwt", "aud": tokenEndpoint, "jti": fakeidp.NewGUID(),
@@ -104,17 +98,17 @@ func TestAuthenticate(t *testing.T) {
 	}{
 		"none":                                 {id: "cli", form: func() url.Values { return url.Values{"client_id": {"cli"}} }},
 		"none with secret":                     {id: "cli", form: func() url.Values { return url.Values{"client_id": {"cli"}, "client_secret": {"x"}} }, reason: "registered none, sent client_secret_post"},
-		"basic":                                {id: "basic", form: url.Values{}.Clone, header: basicHeader("basic", goodSecret)},
-		"basic wrong secret":                   {id: "basic", form: url.Values{}.Clone, header: basicHeader("basic", goodSecret+"x"), reason: "secret does not match"},
-		"basic other id":                       {id: "basic", form: url.Values{}.Clone, header: basicHeader("post", goodSecret), reason: "Basic client ID"},
+		"basic":                                {id: "basic", form: url.Values{}.Clone, header: fakeidp.BasicHeader("basic", goodSecret)},
+		"basic wrong secret":                   {id: "basic", form: url.Values{}.Clone, header: fakeidp.BasicHeader("basic", goodSecret+"x"), reason: "secret does not match"},
+		"basic other id":                       {id: "basic", form: url.Values{}.Clone, header: fakeidp.BasicHeader("post", goodSecret), reason: "Basic client ID"},
 		"basic-registered, secret in the body": {id: "basic", form: func() url.Values { return url.Values{"client_id": {"basic"}, "client_secret": {goodSecret}} }},
 		"basic-registered, wrong secret in the body": {id: "basic", form: func() url.Values { return url.Values{"client_id": {"basic"}, "client_secret": {goodSecret + "x"}} }, reason: "secret does not match"},
-		"post-registered, secret by Basic":           {id: "post", form: url.Values{}.Clone, header: basicHeader("post", goodSecret)},
-		"post-registered, wrong secret by Basic":     {id: "post", form: url.Values{}.Clone, header: basicHeader("post", goodSecret+"x"), reason: "secret does not match"},
-		"post-registered, Basic and body":            {id: "post", form: func() url.Values { return url.Values{"client_secret": {goodSecret}} }, header: basicHeader("post", goodSecret), reason: "more than one"},
-		"none with Basic":                            {id: "cli", form: url.Values{}.Clone, header: basicHeader("cli", goodSecret), reason: "registered none, sent client_secret_basic"},
-		"jwt with Basic":                             {id: "jwt", form: url.Values{}.Clone, header: basicHeader("jwt", goodSecret), reason: "registered private_key_jwt, sent client_secret_basic"},
-		"basic and post":                             {id: "basic", form: func() url.Values { return url.Values{"client_secret": {goodSecret}} }, header: basicHeader("basic", goodSecret), reason: "more than one"},
+		"post-registered, secret by Basic":           {id: "post", form: url.Values{}.Clone, header: fakeidp.BasicHeader("post", goodSecret)},
+		"post-registered, wrong secret by Basic":     {id: "post", form: url.Values{}.Clone, header: fakeidp.BasicHeader("post", goodSecret+"x"), reason: "secret does not match"},
+		"post-registered, Basic and body":            {id: "post", form: func() url.Values { return url.Values{"client_secret": {goodSecret}} }, header: fakeidp.BasicHeader("post", goodSecret), reason: "more than one"},
+		"none with Basic":                            {id: "cli", form: url.Values{}.Clone, header: fakeidp.BasicHeader("cli", goodSecret), reason: "registered none, sent client_secret_basic"},
+		"jwt with Basic":                             {id: "jwt", form: url.Values{}.Clone, header: fakeidp.BasicHeader("jwt", goodSecret), reason: "registered private_key_jwt, sent client_secret_basic"},
+		"basic and post":                             {id: "basic", form: func() url.Values { return url.Values{"client_secret": {goodSecret}} }, header: fakeidp.BasicHeader("basic", goodSecret), reason: "more than one"},
 		"post":                                       {id: "post", form: func() url.Values { return url.Values{"client_id": {"post"}, "client_secret": {goodSecret}} }},
 		"post empty":                                 {id: "post", form: func() url.Values { return url.Values{"client_id": {"post"}, "client_secret": {""}} }, reason: "secret does not match"},
 		"post no credential":                         {id: "post", form: func() url.Values { return url.Values{"client_id": {"post"}} }, reason: "registered client_secret_basic or client_secret_post, sent none"},
@@ -397,7 +391,7 @@ func TestAClientAssertionIsAcceptedForTheAdvertisedAlgorithmsOnly(t *testing.T) 
 // The method a /token request presents is the one its credential uses, and none without one
 // (ADR-0034 §4): the ID-JAG redemption refuses none.
 func TestATokenRequestPresentsTheMethodItsCredentialUses(t *testing.T) {
-	basic := basicHeader("agent", "s3cret")
+	basic := fakeidp.BasicHeader("agent", "s3cret")
 	for name, tc := range map[string]struct {
 		form url.Values
 		h    http.Header

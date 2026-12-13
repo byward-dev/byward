@@ -33,20 +33,20 @@ func TestTokenEndpointAuthenticatesClientSecrets(t *testing.T) {
 		"rolled-over secret": {form: func(f *fixture) url.Values {
 			return url.Values{"client_id": {f.client.ID}, "client_secret": {"previous-secret"}}
 		}, status: 200},
-		"secret basic":       {basic: func(f *fixture) http.Header { return basic(f.client.ID, testSecret) }, status: 200},
-		"basic form-encoded": {basic: func(f *fixture) http.Header { return basic(f.client.ID, special) }, status: 200},
+		"secret basic":       {basic: func(f *fixture) http.Header { return BasicHeader(f.client.ID, testSecret) }, status: 200},
+		"basic form-encoded": {basic: func(f *fixture) http.Header { return BasicHeader(f.client.ID, special) }, status: 200},
 		"wrong secret":       {form: func(f *fixture) url.Values { return url.Values{"client_id": {f.client.ID}, "client_secret": {"nope"}} }, status: 401, err: "invalid_client", code: 7000215},
 		"no credential":      {form: func(f *fixture) url.Values { return url.Values{"client_id": {f.client.ID}} }, status: 401, err: "invalid_client", code: 7000218},
 		"unknown client":     {form: func(*fixture) url.Values { return url.Values{"client_id": {NewGUID()}, "client_secret": {testSecret}} }, status: 400, err: "unauthorized_client", code: 700016},
 		"basic and form id differ": {
 			form:  func(*fixture) url.Values { return url.Values{"client_id": {NewGUID()}} },
-			basic: func(f *fixture) http.Header { return basic(f.client.ID, testSecret) }, status: 400, err: "invalid_request", code: 9002313,
+			basic: func(f *fixture) http.Header { return BasicHeader(f.client.ID, testSecret) }, status: 400, err: "invalid_request", code: 9002313,
 		},
 		"two methods": {
 			form: func(f *fixture) url.Values {
 				return url.Values{"client_id": {f.client.ID}, "client_secret": {testSecret}}
 			},
-			basic: func(f *fixture) http.Header { return basic(f.client.ID, testSecret) }, status: 400, err: "invalid_request", code: 9002313,
+			basic: func(f *fixture) http.Header { return BasicHeader(f.client.ID, testSecret) }, status: 400, err: "invalid_request", code: 9002313,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -191,12 +191,6 @@ func TestPublicClientLoginHasAzpacrZero(t *testing.T) {
 	wantStatus(t, r, http.StatusOK)
 	_, at := f.verified(t, r.str("access_token"))
 	wantClaim(t, at, "azpacr", "0")
-}
-
-func basic(id, secret string) http.Header {
-	req, _ := http.NewRequest(http.MethodPost, "/", nil)
-	req.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))
-	return req.Header
 }
 
 func assertionForm(t *testing.T, f *fixture, now time.Time, cert *Certificate, alg string, header, override map[string]any) url.Values {
