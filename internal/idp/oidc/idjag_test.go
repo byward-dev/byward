@@ -16,6 +16,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/idp"
+	"github.com/byward-dev/byward/internal/testutil/closedport"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
@@ -235,9 +236,7 @@ func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			issuer := fake.Issuer()
 			if tc.gone {
-				closed := httptest.NewServer(http.NotFoundHandler())
-				closed.Close()
-				issuer = closed.URL
+				issuer = "http://" + closedport.Addr(t)
 			}
 			if tc.okta {
 				var org *httptest.Server
