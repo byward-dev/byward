@@ -100,6 +100,27 @@ func TestARenewedUpstreamClientCertificateIsPresentedWithoutARestart(t *testing.
 	}
 }
 
+// #189: a renewed client certificate file other users can read is never presented: the proxy keeps
+// presenting the previous one (security invariant 24's secret-file check, which at a reload is the
+// reloader's own). The upstream trusts only the previous certificate's CA, so presenting the loose
+// one would fail the request.
+func TestALooseRenewedUpstreamClientCertificateIsNeverPresented(t *testing.T) {
+	now := time.Now()
+	previous := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
+	loose := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
+	m := startMTLSUpstream(t, previous.Roots)
+	certFile := previous.WriteOne(t, t.TempDir())
+	s := started(t, loadNoAuthConfig(t, m.up.URL+"/mcp", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE="+certFile, "BYWARD_UPSTREAM_TLS_CA_FILE="+m.caFile),
+		slog.New(slog.DiscardHandler))
+	fileAt(t, certFile, string(append(slices.Clone(loose.Cert), loose.Key...)), 0o644) // after the start, before any connection
+	if err := os.Chtimes(certFile, time.Time{}, now.Add(time.Hour)); err != nil {      // a changed file whatever the clock's resolution
+		t.Fatal(err)
+	}
+	if got := throughProxy(t, s); got != http.StatusOK {
+		t.Fatalf("after a loose renewal: status %d, want 200 with the previous certificate", got)
+	}
+}
+
 // #189: the proxy does not start with a client certificate it could not present, or a CA file with no
 // certificate, nor does check --offline pass it; doctor refuses what no time would fix, as startup
 // does, and reports the rest as a check (TestDoctorReportsTheUpstreamsClientCertificateAndCABundle).
