@@ -52,6 +52,8 @@ func theFirstAnswerToAFlowHoldsUntilItsExpiry(t *testing.T, s store.Store) {
 	answerIs(t, "a different answer", answer, first, err, true, false)
 	allow, ok, err = s.PriorAnswer(ctx, a, expires.Add(-tick))
 	priorIs(t, "just before expiry", allow, ok, err, true, true)
+	answer, first, err = s.AnswerFlow(ctx, a, false, expires.Add(-tick), expires.Add(10*time.Minute))
+	answerIs(t, "a different answer just before expiry", answer, first, err, true, false)
 
 	answer, first, err = s.AnswerFlow(ctx, b, false, t0, expires)
 	answerIs(t, "a Deny to another flow", answer, first, err, false, true)
