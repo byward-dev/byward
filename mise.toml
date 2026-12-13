@@ -116,6 +116,11 @@ description = "Scheduled load test (ADR-0024 §10): the latency the wired proxy 
 run = "go test -count=1 -v -timeout 15m -tags=load -run ^TestLoad ./internal/server/"
 extends = "go-test"
 
+[tasks.sizing]
+description = "Sizing figures (#906): the CPU and memory one replica spends per MCP request at several rates, per stdio process, per refresh and per deny-list rebuild; about 10 minutes; results in build/sizing/results.json (docs/how-to/size-replicas.md)"
+run = "go test -count=1 -v -timeout 30m -tags=load -run ^TestSizing ./internal/server/"
+extends = "go-test"
+
 [tasks.bench]
 description = "Hot-path benchmarks (ADR-0024 §10) of two revisions, compared with benchstat: `mise run bench [OLD [NEW]]`, default origin/main against the working tree; results in build/bench (docs/maintainers/benchmarks.md)"
 run = "sh scripts/bench.sh"

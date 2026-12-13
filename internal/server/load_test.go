@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -171,13 +172,18 @@ func loadUpstream() http.Handler {
 // tokens. The IdP is never called: tokens are pre-sealed, and any IdP request fails the test.
 func loadProxy(t *testing.T, upstream string, extra time.Duration) (*httptest.Server, []string) {
 	t.Helper()
+	return serveLoadProxy(t, loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+upstream+"/mcp"), extra)
+}
+
+// serveLoadProxy is loadProxy for any upstream cfg configures (the sizing run's stdio one too).
+func serveLoadProxy(t *testing.T, cfg *config.Config, extra time.Duration) (*httptest.Server, []string) {
+	t.Helper()
 	orig := idpHTTPClient
 	idpHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("the load test reached the IdP: %s", r.URL.Host)
 		return nil, errors.New("no IdP in the load test")
 	})}
 	t.Cleanup(func() { idpHTTPClient = orig })
-	cfg := loadConfig(t, "https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL="+upstream+"/mcp")
 	s, err := New(context.Background(), cfg, discard)
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +232,9 @@ type loadSide struct {
 	client           *http.Client
 	tokens           []string // through the proxy only
 	sessions         []string // per user, as initialize returned it on this side
+	// body, if set, is request k's JSON-RPC message instead of the mix loadUpstream answers (the
+	// sizing run's stdio upstream answers other methods), every one in the user's open session.
+	body func(k int) string
 }
 
 func (s *loadSide) openSessions(t *testing.T) {
@@ -249,6 +258,9 @@ func (s *loadSide) send(ctx context.Context, u, k int, session string) (string, 
 		body = fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"echo","arguments":{}}}`, k)
 	case 4:
 		body = fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"stream","arguments":{}}}`, k)
+	}
+	if s.body != nil && session != "" {
+		body = s.body(k)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/mcp", bytes.NewBufferString(body))
 	if err != nil {
@@ -296,7 +308,7 @@ func (s *loadSide) round(t *testing.T, rate int, d time.Duration) loadStats {
 		time.Sleep(time.Until(due))
 		u := (k / 5) % loadUsers // every user sends the whole mix, in turn
 		session := ""
-		if k%5 != 0 {
+		if k%5 != 0 || s.body != nil {
 			session = s.sessions[u]
 		}
 		wg.Go(func() {
