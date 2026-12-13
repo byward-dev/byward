@@ -179,7 +179,7 @@ func TestAValidAccessTokenGivesTheUserAndTheSealedClaims(t *testing.T) {
 	}
 	got.ExpiresAt = time.Time{}
 	want := resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("Validate: %+v, %v; want %+v", got, err, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Validate: %+v; want %+v", got, want)
 	}
 }
