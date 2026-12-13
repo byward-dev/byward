@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -74,6 +75,34 @@ type Config struct {
 	// the client's answer (§3).
 	RetryAfter, ParkFor time.Duration
 	Log                 *slog.Logger
+	// AddOns present the caller's visible catalogue in other forms, in order (§22); each answers
+	// its own methods.
+	AddOns []AddOn
+	// LongName is told once per upstream and tool whose prefixed name is longer than a tool group's
+	// name may be, 64 characters (§23); the tool stays listed.
+	LongName func(r *http.Request, upstream, tool string)
+}
+
+// AddOn is a merged-view add-on (ADR-0036 §22): it reads only the caller's visible catalogue, the
+// definitions tools/list gives, and may add methods, _meta or another serialization. It never adds
+// items and never routes calls: it is handed no upstream.
+type AddOn interface {
+	// Methods are the JSON-RPC methods it answers.
+	Methods() []string
+	// Serve answers method with params, from tools, the caller's tools/list definitions.
+	Serve(method string, params json.RawMessage, tools []json.RawMessage) (json.RawMessage, error)
+}
+
+// ReplicaLocal declares the gateway's state that lives on one replica only, by the field that holds
+// it (ADR-0036 §10): a registry walk checks every such field of Gateway and conn is here, so the
+// multi-replica store's refusal cannot miss one.
+var ReplicaLocal = map[string]string{
+	"Gateway.lists":    "each caller's last list of each upstream (§20)",
+	"Gateway.sessions": "2025-11-25 client sessions and their GET streams (§10)",
+	"Gateway.parked":   "parked calls (§3)",
+	"Gateway.retrying": "background retries of left-out upstreams (§5)",
+	"Gateway.warned":   "the names already warned about (§23)",
+	"conn.sessions":    "2025-11-25 upstream sessions and their GET listeners (§3)",
 }
 
 // Gateway is the handler of a gateway resource.
@@ -86,6 +115,7 @@ type Gateway struct {
 	sessions map[string]*clientSession // a 2025-11-25 client's, by the gateway's own session ID
 	parked   map[string]*parkedCall    // by the requestState handed to the client
 	retrying map[listKey]bool
+	warned   sync.Map // of upstream + "\x00" + tool, for LongName
 }
 
 // clientSession is a 2025-11-25 client's session: who opened it and the metadata its initialize
@@ -325,8 +355,37 @@ func (g *Gateway) post(w http.ResponseWriter, r *http.Request) {
 	case "tools/call":
 		g.toolsCall(w, req, msg.ID)
 	default:
+		if a := g.addOn(msg.Method); a != nil {
+			g.serveAddOn(w, req, msg.ID, a)
+			return
+		}
 		writeError(w, http.StatusOK, msg.ID, codeMethodNotFound, "Method not found")
 	}
+}
+
+// addOn is the first add-on that answers method, or nil.
+func (g *Gateway) addOn(method string) AddOn {
+	for _, a := range g.c.AddOns {
+		if slices.Contains(a.Methods(), method) {
+			return a
+		}
+	}
+	return nil
+}
+
+// serveAddOn answers req by a, from the caller's visible catalogue only (§22).
+func (g *Gateway) serveAddOn(w http.ResponseWriter, req request, id json.RawMessage, a AddOn) {
+	cat := g.catalogue(req, false)
+	tools := make([]json.RawMessage, 0, len(cat.listed))
+	for _, e := range cat.listed {
+		tools = append(tools, slices.Clone(e.def))
+	}
+	res, err := a.Serve(req.method, req.params, tools)
+	if err != nil {
+		writeError(w, http.StatusOK, id, codeInvalidParams, "Invalid params")
+		return
+	}
+	writeResult(w, id, res)
 }
 
 // discoverResult is the gateway's DiscoverResult (2026-07-28).

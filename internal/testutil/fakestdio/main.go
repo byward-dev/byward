@@ -103,6 +103,8 @@ func main() {
 			signal.Notify(holdDiscover, syscall.SIGUSR1)
 		case "-invaliddiscover":
 			invalidDiscover = true
+		case "-probetools":
+			probeTools = true
 		}
 	}
 	if mcp {
@@ -331,6 +333,10 @@ var silentDiscover bool
 // -32602 "Invalid request parameters", as the Python SDK answers any request before initialize.
 var invalidDiscover bool
 
+// probeTools adds the tools env and open to -mcp's list (flag -probetools): the gateway spike's
+// isolation probes, which a gateway reaches only through tools/call (#907).
+var probeTools bool
+
 // holdDiscover (flag -holddiscover, given before -modern) makes serveModern write "holding
 // discover" to stderr once it has read server/discover, then answer it only on SIGUSR1; with -mcp
 // -invaliddiscover, serveMCP holds its -32602 the same way.
@@ -489,6 +495,21 @@ func serveMCP() {
 				result(m.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": "fakestdio " + string(call.Arguments)}}})
 				break
 			}
+			if probeTools && (call.Name == "env" || call.Name == "open") { // the process's own answer, as text (#907)
+				var arg struct{ Path string }
+				_ = json.Unmarshal(call.Arguments, &arg)
+				answer := outcome(nil)
+				if call.Name == "env" {
+					b, _ := json.Marshal(os.Environ())
+					answer = string(b)
+				} else if f, err := os.Open(arg.Path); err != nil { //nolint:gosec // G304: the test names the path it probes
+					answer = outcome(err)
+				} else {
+					_ = f.Close()
+				}
+				result(m.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": answer}}})
+				break
+			}
 			if call.Name == "changetools" { // answers, then says its tools changed, outside the request (#907)
 				result(m.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": "changing"}}})
 				go func() {
@@ -506,11 +527,16 @@ func serveMCP() {
 			asks[string(id)] = m.ID
 			write(message{ID: id, Method: "elicitation/create", Params: call.Arguments})
 		case "tools/list": // the gateway spike's list (#907)
-			result(m.ID, map[string]any{"tools": []map[string]any{
+			tools := []map[string]any{
 				{"name": "whoami", "description": "Says who answered.", "inputSchema": map[string]any{"type": "object"}},
 				{"name": "elicit", "description": "Asks the user.", "inputSchema": map[string]any{"type": "object"}},
 				{"name": "changetools", "description": "Changes its tools.", "inputSchema": map[string]any{"type": "object"}},
-			}})
+			}
+			if probeTools {
+				tools = append(tools, map[string]any{"name": "env", "inputSchema": map[string]any{"type": "object"}},
+					map[string]any{"name": "open", "inputSchema": map[string]any{"type": "object"}})
+			}
+			result(m.ID, map[string]any{"tools": tools})
 		case "release":
 			for _, id := range held {
 				result(id, "released")

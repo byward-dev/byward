@@ -99,6 +99,34 @@ func TestAToolPermissionShapeThatCannotBeMeantRefusesStartup(t *testing.T) {
 			}
 		})
 	}
+	for name, tc := range map[string]struct {
+		keys map[string]any
+		want string
+	}{
+		"the search view": {map[string]any{"tools-view": "search"}, "tools-view: the search view is not built yet"},
+		"another view":    {map[string]any{"tools-view": "grouped"}, "tools-view: want merged or search"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := gatewayStartup(t, nil, map[string]map[string]any{"$resource": tc.keys}, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("startup: %v, want a refusal with %q", err, tc.want)
+			}
+		})
+	}
+	t.Run("the merged view", func(t *testing.T) {
+		if err := gatewayStartup(t, nil, map[string]map[string]any{"$resource": {"tools-view": "merged"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("the PostgreSQL store (§10)", func(t *testing.T) {
+		dsn := filepath.Join(t.TempDir(), "dsn")
+		if err := os.WriteFile(dsn, []byte("postgres://byward@db.example.com/byward"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := gatewayStartup(t, nil, nil, append(authEnv(t), "BYWARD_STORE_POSTGRES_DSN_FILE="+dsn))
+		if err == nil || !strings.Contains(err.Error(), "gateway mode keeps state on one replica") {
+			t.Fatalf("startup with the PostgreSQL store: %v, want a refusal", err)
+		}
+	})
 	t.Run("without authentication", func(t *testing.T) {
 		err := gatewayStartup(t, users, rule(map[string]any{"callers": []string{"users"}, "allow": []string{"*"}}), []string{"BYWARD_INSECURE_NO_AUTH=true"})
 		if err == nil || !strings.Contains(err.Error(), "need authentication") {
@@ -114,7 +142,9 @@ func gatewayStartup(t *testing.T, callers map[string]any, upstreamKeys map[strin
 	t.Helper()
 	weather := map[string]any{"name": "weather", "upstream-url": "https://weather.example.com/mcp"}
 	maps.Copy(weather, upstreamKeys["weather"])
-	top := map[string]any{"resources": []map[string]any{{"name": "a", "path": "/a", "upstreams": []map[string]any{weather}}}}
+	res := map[string]any{"name": "a", "path": "/a", "upstreams": []map[string]any{weather}}
+	maps.Copy(res, upstreamKeys["$resource"]) // the resource's own keys
+	top := map[string]any{"resources": []map[string]any{res}}
 	if callers != nil {
 		top["callers"] = callers
 	}

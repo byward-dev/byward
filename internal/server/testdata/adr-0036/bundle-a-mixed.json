@@ -1,8 +1,11 @@
+// The Bundle A probes behind one gateway resource with tool permissions, beside a direct resource
+// with its own gate (ADR-0036 §§4, 24). Comments and trailing commas are allowed (§9).
 {
   "callers": {
     "readers":    { "roles": ["Probe.Read"] },
     "operators":  { "roles": ["Probe.Operate"] },
-    "night-jobs": { "app-roles": ["Probe.Read"] }
+    // The nightly report job: an app, never a user. A set never mixes the two (§24).
+    "night-jobs": { "app-roles": ["Probe.Read"] },
   },
   "resources": [
     {
@@ -10,6 +13,7 @@
       "path": "/mcp/probes",
       "resource-name": "byward probes",
       "scope-description": "Call the probe tools (bundle A test)",
+      // Tool permissions read roles from the proxy token, so roles must be opted in (§11, T2).
       "assertion-claims": ["roles", "email", "name"],
       "upstreams": [
         {
@@ -17,22 +21,24 @@
           "upstream-url": "https://probe-a.example.com/mcp",
           "assertion-header": "X-Byward-Assertion",
           "toolsets": {
-            "read": ["whoami", "echo"]
+            "read": ["whoami", "echo"],
           },
           "tools": [
+            // The night job only reads: it runs unattended, so it gets nothing that changes state.
             { "callers": ["readers", "night-jobs"], "toolsets": ["read"] },
-            { "callers": ["operators"], "allow": ["*"] }
+            { "callers": ["operators"], "allow": ["*"] },
           ],
           "prompts": [
-            { "callers": ["readers", "operators"], "allow": ["*"] }
-          ]
+            { "callers": ["readers", "operators"], "allow": ["*"] },
+          ],
         },
         {
+          // No rules: everyone the gate admits uses every tool of b (§4).
           "name": "b",
           "upstream-url": "https://probe-b.example.com/mcp",
-          "assertion-header": "X-Byward-Assertion"
-        }
-      ]
+          "assertion-header": "X-Byward-Assertion",
+        },
+      ],
     },
     {
       "name": "mail",
@@ -41,7 +47,8 @@
       "assertion-header": "X-Byward-Assertion",
       "resource-name": "Mail",
       "scope-description": "Read your mail",
-      "gate-roles": ["Mail.User"]
-    }
-  ]
+      // A gate refuses at sign-in; a tool rule would admit the user and hide tools (T4).
+      "gate-roles": ["Mail.User"],
+    },
+  ],
 }

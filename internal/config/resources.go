@@ -152,7 +152,7 @@ const (
 var ReservedPaths = []string{"/.well-known", "/authorize", "/consent", "/assets", "/callback", "/token", "/revoke", "/register", "/metrics", "/livez", "/readyz"}
 
 // resourceFileKeys are the keys of the resources file's top level.
-var resourceFileKeys = map[string]bool{"resources": true, "callers": true} // SPIKE (#907): callers
+var resourceFileKeys = map[string]bool{"resources": true, "callers": true, "$schema": true} // SPIKE (#907): callers, $schema (ADR-0036 §9)
 
 // resourceOwnKeys are a resource's keys that are not settings: its name and its path (ADR-0035 §3).
 var resourceOwnKeys = map[string]bool{"name": true, "path": true}
@@ -217,7 +217,8 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	}
 	seenName, seenPath := map[string]bool{}, map[string]bool{}
 	anyHTTP, anyAudience := false, false
-	stdioName := "" // the first stdio resource's
+	stdioName := ""   // the first stdio resource's
+	gatewayName := "" // the first gateway resource's (SPIKE, #907)
 	for i, raw := range entries {
 		r, rErrs := c.resource(v, fileName, path, i, len(entries), raw, readFile)
 		errs = append(errs, rErrs...)
@@ -235,6 +236,9 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		if len(rErrs) > 0 {
 			continue
 		}
+		if gatewayName == "" && len(r.Gateway) > 0 {
+			gatewayName = r.Name
+		}
 		for _, u := range append([]Resource{*r}, r.Gateway...) { // SPIKE (#907): a gateway's upstreams too
 			anyHTTP = anyHTTP || u.Upstream.URL != nil
 			if stdioName == "" && u.Upstream.Command != nil {
@@ -246,6 +250,10 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	}
 	if len(errs) > 0 {
 		return errs
+	}
+	if gatewayName != "" && v.given("store-postgres-dsn") { // SPIKE (#907): ADR-0036 §10
+		errs = append(errs, errorf("%s: the PostgreSQL store is for several replicas, and gateway mode keeps state on one replica in v1 (resource %s in %s; ADR-0036 §10); use the SQLite store",
+			v.NameAsGiven("store-postgres-dsn"), gatewayName, fileName))
 	}
 	if c.NoAuth && (c.Callers != nil || slices.ContainsFunc(c.Resources, func(r Resource) bool { // SPIKE (#907)
 		return slices.ContainsFunc(r.Gateway, func(u Resource) bool { return !u.Permissions.empty() })
@@ -314,7 +322,11 @@ func readResourcesFile(fileName, path string, readFile readFileFunc) ([]json.Raw
 	case len(data) > maxResourcesFileBytes:
 		return nil, nil, errorf("%s: want a file of at most %d bytes; got %d bytes", fileName, maxResourcesFileBytes, len(data))
 	}
-	order, top, reason := jsonObject(data)
+	std, err := standardize(data)
+	if err != nil {
+		return nil, nil, errorf("%s: want JSON, with comments and trailing commas allowed; got a file that %s", fileName, err)
+	}
+	order, top, reason := jsonObject(std)
 	if reason != "" {
 		return nil, nil, errorf("%s: want a JSON object with the key resources; got a file where %s", fileName, reason)
 	}
@@ -852,6 +864,7 @@ func (c *Config) gatewayResource(v *Values, fileName, path, label string, entry 
 	}
 	own := maps.Clone(entry)
 	delete(own, "upstreams")
+	delete(own, "tools-view")
 	for k, val := range list[0] {
 		if k != "name" {
 			own[k] = val
@@ -863,6 +876,16 @@ func (c *Config) gatewayResource(v *Values, fileName, path, label string, entry 
 		return nil, rErrs
 	}
 	r.Gateway = subs
+	if raw, ok := entry["tools-view"]; ok { // ADR-0036 §18: only the merged view is built
+		var view string
+		switch _ = json.Unmarshal(raw, &view); view {
+		case "merged":
+		case "search":
+			rErrs = append(rErrs, errorf("%s: tools-view: the search view is not built yet (ADR-0036 §18); use merged, the default", label))
+		default:
+			rErrs = append(rErrs, errorf("%s: tools-view: want merged or search; got %s", label, jsonKind(raw)))
+		}
+	}
 	for _, sub := range subs[1:] {
 		r.secretFiles = append(r.secretFiles, sub.secretFiles...)
 	}

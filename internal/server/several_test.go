@@ -81,6 +81,9 @@ type severalOptions struct {
 	// name (ADR-0036 §24). SPIKE (#907).
 	callers      map[string]any
 	upstreamKeys map[string]map[string]any
+	// gatewayUpstreams, when set, replace the gateway's two upstreams; "$STDIO" in an upstream's
+	// command is the fake stdio upstream's binary.
+	gatewayUpstreams []map[string]any
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
@@ -157,6 +160,14 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 				{"name": "weather", "upstream-url": up.URL + "/mcp", "assertion-header": "X-Byward-Identity",
 					"upstream-credential-file": cred, "upstream-credential-header": "X-Api-Key"},
 				{"name": "files", "upstream-command": []string{bin, "-mcp"}},
+			}
+			if o.gatewayUpstreams != nil {
+				gups = o.gatewayUpstreams
+				for _, g := range gups {
+					if cmd, ok := g["upstream-command"].([]string); ok && len(cmd) > 0 && cmd[0] == "$STDIO" {
+						g["upstream-command"] = append([]string{bin}, cmd[1:]...)
+					}
+				}
 			}
 			for _, g := range gups {
 				maps.Copy(g, o.upstreamKeys[g["name"].(string)])

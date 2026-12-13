@@ -81,6 +81,11 @@ func (g *Gateway) catalogue(req request, fresh bool) *catalogue {
 			if g.c.Visible != nil && !g.c.Visible(req.r, up, t.name) {
 				continue // refused: missing from the catalogue, so missing from every list and call
 			}
+			if len(prefixed) > maxGroupedName && g.c.LongName != nil {
+				if _, seen := g.warned.LoadOrStore(up+"\x00"+t.name, true); !seen {
+					g.c.LongName(req.r, up, t.name)
+				}
+			}
 			def := map[string]json.RawMessage{}
 			_ = json.Unmarshal(t.def, &def)
 			def["name"], _ = json.Marshal(prefixed)
@@ -100,6 +105,9 @@ type tool struct {
 	name string
 	def  json.RawMessage
 }
+
+// maxGroupedName is the longest tool name a tool group may list (ADR-0036 §23).
+const maxGroupedName = 64
 
 var errTooManyTools = errors.New("its list is over the item bound")
 

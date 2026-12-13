@@ -46,6 +46,9 @@ func buildGateway(cfg *config.Config, r *config.Resource, subs []*unit, pool *st
 		Omitted: func(req *http.Request, upstream, reason string) {
 			glog.WarnContext(req.Context(), "gateway upstream left out of a list", "upstream", upstream, "reason", reason)
 		},
+		LongName: func(req *http.Request, upstream, tool string) {
+			glog.WarnContext(req.Context(), "gateway tool name longer than a tool group's 64 characters (ADR-0036 §23)", "upstream", upstream, "mcp_tool", tool)
+		},
 		Hidden: func(req *http.Request, upstream, tool, reason string) {
 			glog.WarnContext(req.Context(), "gateway tool hidden", "upstream", upstream, "reason", reason)
 		},
