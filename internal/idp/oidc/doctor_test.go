@@ -83,7 +83,8 @@ func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, Config{ClientAuth: idp.ClientSecret(tc.secret)}, fakeidp.WithTokenEndpointAuthMethods(tc.methods))
 			r := e.p.DiagnoseClient(context.Background(), secretDiagnosis)
-			if r.Status != tc.status || strings.Contains(r.Message, notListed) != tc.notListed || r.Fix != tc.fix {
+			refused := strings.HasPrefix(r.Message, "the IdP refused the client ID or its credential (")
+			if r.Status != tc.status || refused != (tc.status == doctor.Fail) || strings.Contains(r.Message, notListed) != tc.notListed || r.Fix != tc.fix {
 				t.Fatalf("result %+v; want %v, the discovery note %v, fix %q", r, tc.status, tc.notListed, tc.fix)
 			}
 		})
