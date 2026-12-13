@@ -237,20 +237,24 @@ func listsPublicDir(dirs string) bool {
 	return slices.ContainsFunc(filepath.SplitList(dirs), func(d string) bool { return slices.Contains(publicCertsDirs, filepath.Clean(d)) })
 }
 
-// countCertificates is the number of PEM certificates in data that Go accepts as roots: blocks of
-// type CERTIFICATE without headers that parse (crypto/x509, CertPool.AppendCertsFromPEM).
-func countCertificates(data []byte) int {
-	n := 0
+// countCertificates is the number of PEM certificates in data that Go accepts as roots.
+func countCertificates(data []byte) int { return len(Roots(data)) }
+
+// Roots are the PEM certificates in data that Go accepts as roots, in file order: blocks of type
+// CERTIFICATE without headers that parse (crypto/x509, CertPool.AppendCertsFromPEM). An upstream's
+// CA bundle is read with it too (#189).
+func Roots(data []byte) []*x509.Certificate {
+	var roots []*x509.Certificate
 	for {
 		var b *pem.Block
 		if b, data = pem.Decode(data); b == nil {
-			return n
+			return roots
 		}
 		if b.Type != "CERTIFICATE" || len(b.Headers) != 0 {
 			continue
 		}
-		if _, err := x509.ParseCertificate(b.Bytes); err == nil {
-			n++
+		if c, err := x509.ParseCertificate(b.Bytes); err == nil {
+			roots = append(roots, c)
 		}
 	}
 }

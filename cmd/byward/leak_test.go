@@ -68,7 +68,7 @@ var hostForm = struct{ name, value string }{"in the host", "https://LK7CANARY.Ex
 // config accepts, and none of those may show a canary.
 // client-denylist shows a non-URL entry as given, but config refuses every form here without a :// as a
 // host name.
-var hidingSettings = []string{"upstream-credential", "upstream-env", "entra-client-secret", "entra-client-certificate",
+var hidingSettings = []string{"upstream-credential", "upstream-tls-client-cert", "upstream-env", "entra-client-secret", "entra-client-certificate",
 	"oidc-client-secret", "oidc-client-key", "obo-client-secret", "obo-client-key", "store-postgres-dsn", "public-url", "upstream-url", "resource-documentation",
 	"oidc-issuer", "client-denylist", "upstream-command"}
 
@@ -277,6 +277,9 @@ var contextOf = map[string]string{
 	"obo-client-key-alg": "oidc, an exchange client's key",
 	"obo-client-key-id":  "oidc, an exchange client's key",
 	"resources-file":     "entra, an origin", // the flat upstream is refused beside it
+	// Refused with an http upstream (#189).
+	"upstream-tls-client-cert": "entra, an https upstream",
+	"upstream-tls-ca-file":     "entra, an https upstream",
 }
 
 // leakContext is the context a setting is tried in: one where it applies, so config refuses a value
@@ -342,6 +345,7 @@ func leakContexts(t *testing.T, program string) map[string][]string {
 		"stdio":                             append(append(stdioAuthEnv(t), listen...), "BYWARD_UPSTREAM_COMMAND="+string(command)),
 		"app":                               append(slices.Clone(entra), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"),
 		"entra, an origin":                  append(authEnv(t), originServe...),
+		"entra, an https upstream":          append(slices.Clone(entra), "BYWARD_UPSTREAM_URL=https://127.0.0.1:9/mcp"),
 	}
 	// These need the setting tried in them, so config refuses each alone; every other loads as it is.
 	needsItsSetting := map[string]bool{"entra, no secret": true, "oidc, no secret": true,

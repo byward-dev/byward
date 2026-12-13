@@ -79,6 +79,7 @@ func TestANamedSecretFileThatIsEmptyIsRefusedNotTakenAsUnset(t *testing.T) {
 // empty file named for it is checked. A new secret setting must be added here or to emptyFileAllowed.
 var emptyFileContext = map[string]func() []string{
 	"upstream-credential":      func() []string { return slices.Clone(base) },
+	"upstream-tls-client-cert": func() []string { return withHTTPS(slices.Clone(base)) },
 	"entra-client-secret":      func() []string { return withoutSecret() },
 	"entra-client-certificate": func() []string { return withoutSecret() },
 	"oidc-client-secret":       func() []string { return without("BYWARD_OIDC_CLIENT_SECRET_FILE")(slices.Clone(oidcBase)) },

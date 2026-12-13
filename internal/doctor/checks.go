@@ -41,6 +41,8 @@ var (
 	CheckTLSCertificateExpiry         = declare(ClassProxy, "TLS certificate expiry")
 	CheckTLSCertificateNames          = declare(ClassProxy, "TLS certificate names")
 	CheckUpstream                     = declare(ClassProxy, "upstream")
+	CheckUpstreamClientCertificate    = declare(ClassProxy, "upstream TLS client certificate")
+	CheckUpstreamCABundle             = declare(ClassProxy, "upstream TLS CA bundle")
 	CheckStdioIsolation               = declare(ClassProxy, "stdio isolation")
 	CheckTrustStore                   = declare(ClassProxy, "trust store")
 	CheckTLSKeyExchange               = declare(ClassProxy, "TLS key exchange")

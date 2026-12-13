@@ -115,6 +115,8 @@ the cause, never by its path.
 | `--upstream-credential-file` | `BYWARD_UPSTREAM_CREDENTIAL_FILE` or `BYWARD_UPSTREAM_CREDENTIAL` | — | HTTP upstream: a header value the proxy sends with every upstream request, such as an API key the upstream needs from the proxy itself; never the user's or the client's token; read at start, never logged (ADR-0016 §7, docs/how-to/upstream-credential.md) |
 | `--upstream-credential-header` | `BYWARD_UPSTREAM_CREDENTIAL_HEADER` | Authorization | the header that carries upstream-credential; inbound copies are always removed; it never shares a header with the identity assertion, so with Authorization here set assertion-header to another header (ADR-0016 §7) |
 | `--upstream-strip-headers` | `BYWARD_UPSTREAM_STRIP_HEADERS` | — | HTTP upstream: comma-separated request headers removed before every upstream request, besides the built-in ones, compared in any case with _ read as -: the headers an upstream takes its settings or credentials from, such as x-argocd-base-url; exact names only, so list a family such as X-Atlassian-*-Url name by name; MCP's own headers are refused (docs/how-to/harden-a-deployment.md) |
+| `--upstream-tls-client-cert-file` | `BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE` | — | HTTP upstream: a PEM file with the client certificate the proxy presents to an upstream that requires one (mTLS), then any intermediates, then its unencrypted private key, with no permission for its group or others; needs an https upstream-url; a replaced file is presented from the next connection on, with no restart (docs/how-to/upstream-mtls.md) |
+| `--upstream-tls-ca-file` | `BYWARD_UPSTREAM_TLS_CA_FILE` | — | HTTP upstream: an absolute path to a PEM bundle of the CA certificates the upstream's certificate must chain to, such as a private CA's; they replace the system roots for this upstream alone; needs an https upstream-url; read at start (docs/how-to/upstream-mtls.md) *(path)* |
 
 ## Upstream: stdio
 
@@ -239,6 +241,8 @@ Only HTTP upstreams are served in a gateway resource so far, and `tools-view` ta
 | `upstream-credential-env` | [`--upstream-credential`](#upstream-http) | upstream | — |
 | `upstream-credential-header` | [`--upstream-credential-header`](#upstream-http) | upstream | Authorization |
 | `upstream-strip-headers` | [`--upstream-strip-headers`](#upstream-http) | upstream | — |
+| `upstream-tls-client-cert-file` | [`--upstream-tls-client-cert`](#upstream-http) | upstream | — |
+| `upstream-tls-ca-file` | [`--upstream-tls-ca-file`](#upstream-http) | upstream | — |
 | `upstream-command` | [`--upstream-command`](#upstream-stdio) | upstream | — |
 | `upstream-env-file` | [`--upstream-env`](#upstream-stdio) | upstream | — |
 | `stdio-max-processes-per-resource` | [`--stdio-max-processes-per-resource`](#upstream-stdio) | upstream | — |

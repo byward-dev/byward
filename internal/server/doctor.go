@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -72,6 +73,13 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 	pair, err := servableCert(cfg, now)
 	if err != nil {
 		return OfflineReport{}, err
+	}
+	for _, u := range cfg.Upstreams() { // each upstream's client certificate, at now as startup loads it
+		if u.Command == nil {
+			if _, err := upstreamTLS(cfg, u, slog.New(slog.DiscardHandler), func() time.Time { return now }); err != nil {
+				return OfflineReport{}, err
+			}
+		}
 	}
 	common := append(servingCertWarnings(cfg, pair, now), upstreamWarnings(cfg)...)
 	if cfg.NoAuth {
@@ -244,7 +252,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		return out
 	}
 	environment := eachUpstream(func(u *config.Upstream) []doctor.Result {
-		return append([]doctor.Result{upstreamResult(cfg, u, o.UpstreamProxy)}, stdioIsolationResults(cfg, u)...)
+		return slices.Concat([]doctor.Result{upstreamResult(cfg, u, o.UpstreamProxy)}, upstreamTLSChecks(u, o.Now()), stdioIsolationResults(cfg, u))
 	})
 	environment = append(environment, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")), doctor.FIPS(doctor.SystemFIPSMode()))
 	environment = append(environment, eachUpstream(func(u *config.Upstream) []doctor.Result {

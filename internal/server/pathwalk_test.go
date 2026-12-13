@@ -33,6 +33,8 @@ func pathSetting(t *testing.T, name string) (*config.Config, string) {
 		return append(oidc(), "BYWARD_OIDC_CLIENT_SECRET_FILE="+fileOf(t, "s3cret", 0o600), "BYWARD_OBO_AUDIENCE=downstream-api",
 			"BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_CLIENT_ID=exchange-client")
 	}
+	// An https upstream, which the upstream's TLS settings need (#189).
+	httpsServed := func() []string { return append(servedEnv(t), "BYWARD_UPSTREAM_URL=https://u/mcp") }
 	tlsPair := []string{"BYWARD_TLS_CERT_FILE=" + fileOf(t, "x", 0o644), "BYWARD_TLS_KEY_FILE=" + fileOf(t, "x", 0o600)}
 	rows := map[string]struct {
 		content string
@@ -40,6 +42,8 @@ func pathSetting(t *testing.T, name string) (*config.Config, string) {
 	}{
 		"BYWARD_UPSTREAM_CREDENTIAL_FILE":      {"x", func() []string { return append(servedEnv(t), "BYWARD_ASSERTION_HEADER=X-Byward-Identity") }},
 		"BYWARD_UPSTREAM_ENV_FILE":             {"KEY=value", stdio},
+		"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE": {"x", httpsServed},
+		"BYWARD_UPSTREAM_TLS_CA_FILE":          {"x", httpsServed},
 		"BYWARD_TLS_KEY_FILE":                  {"x", func() []string { return append(servedEnv(t), tlsPair...) }},
 		"BYWARD_ENTRA_CLIENT_SECRET_FILE":      {"x", func() []string { return servedEnv(t) }},
 		"BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE": {"x", func() []string { return servedEnv(t, "BYWARD_ENTRA_CLIENT_SECRET_FILE") }},
@@ -89,8 +93,9 @@ func walkVariables(t *testing.T, names []string, exempt map[string]string, check
 // (ADR-0003, decision 5), or is exempt with its reason (#825).
 func TestEveryPathSettingIsOneOfBywardsOwnPathsUnlessExempt(t *testing.T) {
 	exempt := map[string]string{
-		"BYWARD_TLS_CERT_FILE": "the certificate is public: every client is sent it",
-		"BYWARD_DATA_DIR":      "byward uses it only as the default parent of the keys, the assertion keys, the static clients and the store, which are walked themselves",
+		"BYWARD_TLS_CERT_FILE":        "the certificate is public: every client is sent it",
+		"BYWARD_UPSTREAM_TLS_CA_FILE": "the CA bundle is public: the upstream's own certificate chains to it",
+		"BYWARD_DATA_DIR":             "byward uses it only as the default parent of the keys, the assertion keys, the static clients and the store, which are walked themselves",
 	}
 	walkVariables(t, config.PathVariables(), exempt, func(t *testing.T, name string) {
 		cfg, p := pathSetting(t, name)
@@ -109,14 +114,15 @@ func TestEveryPathSettingIsOneOfBywardsOwnPathsUnlessExempt(t *testing.T) {
 // its setting, or is exempt with the reason it needs no check of its own (ADR-0018 §11, #825).
 func TestEveryPathSettingIsCheckedAsASecretFileUnlessExempt(t *testing.T) {
 	exempt := map[string]string{
-		"BYWARD_TLS_CERT_FILE":       "the certificate is public: every client is sent it",
-		"BYWARD_DATA_DIR":            "a directory: byward reads no file of its own in it, only the settings that default inside it",
-		"BYWARD_KEYS_DIR":            "a directory: token.LoadKeyRing checks each key file in it",
-		"BYWARD_ASSERTION_KEYS_DIR":  "a directory: assertion.LoadKeys checks each key file in it",
-		"BYWARD_STATIC_CLIENTS_FILE": "holds no secret: registration.LoadStatic checks each client_secret_file it names",
-		"BYWARD_STORE_DIR":           "a directory: the SQLite store creates it with mode 0700 and sets its database files to 0600 itself (ensureFile)",
-		"BYWARD_STORE_COUNTER_FILE":  "a count of the store's writes, no secret",
-		"BYWARD_RESOURCES_FILE":      "holds no secret: each resource's secret files are checked themselves (TestEveryResourcesSecretFileIsOwnAndChecked)",
+		"BYWARD_TLS_CERT_FILE":        "the certificate is public: every client is sent it",
+		"BYWARD_UPSTREAM_TLS_CA_FILE": "the CA bundle is public: the upstream's own certificate chains to it",
+		"BYWARD_DATA_DIR":             "a directory: byward reads no file of its own in it, only the settings that default inside it",
+		"BYWARD_KEYS_DIR":             "a directory: token.LoadKeyRing checks each key file in it",
+		"BYWARD_ASSERTION_KEYS_DIR":   "a directory: assertion.LoadKeys checks each key file in it",
+		"BYWARD_STATIC_CLIENTS_FILE":  "holds no secret: registration.LoadStatic checks each client_secret_file it names",
+		"BYWARD_STORE_DIR":            "a directory: the SQLite store creates it with mode 0700 and sets its database files to 0600 itself (ensureFile)",
+		"BYWARD_STORE_COUNTER_FILE":   "a count of the store's writes, no secret",
+		"BYWARD_RESOURCES_FILE":       "holds no secret: each resource's secret files are checked themselves (TestEveryResourcesSecretFileIsOwnAndChecked)",
 	}
 	walkVariables(t, config.PathVariables(), exempt, func(t *testing.T, name string) {
 		cfg, _ := pathSetting(t, name)

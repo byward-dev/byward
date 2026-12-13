@@ -5,6 +5,7 @@ package fakeupstream
 
 import (
 	"bytes"
+	"crypto/tls"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,9 @@ type Request struct {
 	// Trailer is every trailer the request announced (nil when no value arrived) and every trailer
 	// field it sent after the body, as a Go upstream reads them once the body is read.
 	Trailer http.Header
+	// ClientCert is the subject of the client certificate the request's connection presented, ""
+	// for none or over plain HTTP.
+	ClientCert string
 }
 
 // Server is a running fake upstream.
@@ -41,6 +45,17 @@ func New() *Server {
 	return s
 }
 
+// NewTLS starts a fake upstream that serves HTTPS, and HTTP/2, with c: its certificate and whether
+// it asks for or requires a client certificate. Close it with t.Cleanup(s.Close).
+func NewTLS(c *tls.Config) *Server {
+	s := &Server{}
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
+	s.EnableHTTP2 = true
+	s.TLS = c.Clone()
+	s.StartTLS()
+	return s
+}
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	live, h := s.Live, s.Handler
@@ -50,9 +65,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := io.ReadAll(r.Body)
+	var cert string
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		cert = r.TLS.PeerCertificates[0].Subject.String()
+	}
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery,
-		Host: r.Host, Header: r.Header.Clone(), Body: body, Trailer: r.Trailer.Clone()})
+		Host: r.Host, Header: r.Header.Clone(), Body: body, Trailer: r.Trailer.Clone(), ClientCert: cert})
 	s.mu.Unlock()
 	if h != nil {
 		r.Body = io.NopCloser(bytes.NewReader(body))

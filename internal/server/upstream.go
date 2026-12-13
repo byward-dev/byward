@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/byward-dev/byward/internal/assertion"
 	"github.com/byward-dev/byward/internal/audit"
@@ -44,13 +45,20 @@ type upstream struct {
 // pool is the process caps every stdio upstream shares.
 func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens) (*upstream, error) {
 	if u.Command == nil {
-		countRefusals := relay.WithRefusalObserver(func(status int) {
+		opts := []relay.Option{relay.WithRefusalObserver(func(status int) {
 			o.Metrics.UpstreamRefused(metrics.Upstream{Resource: u.Resource, Name: u.Name}, status)
-		})
-		if minter != nil {
-			return &upstream{handler: assertingUpstream(u, log, minter, down, countRefusals)}, nil
+		})}
+		tc, err := upstreamTLS(cfg, u, log, time.Now)
+		if err != nil {
+			return nil, err
 		}
-		return &upstream{handler: httpUpstream(u, log, countRefusals)}, nil
+		if tc != nil {
+			opts = append(opts, relay.WithTLS(tc))
+		}
+		if minter != nil {
+			return &upstream{handler: assertingUpstream(u, log, minter, down, opts...)}, nil
+		}
+		return &upstream{handler: httpUpstream(u, log, opts...)}, nil
 	}
 	name := stdioName(u)
 	sc := stdioConfig(u, pool, name, log, o)
@@ -129,10 +137,11 @@ func stdioSettingNames(cfg *config.Config, u *config.Upstream) string {
 
 // checkUpstream is what check --offline and doctor ask of the upstream without reaching it: a stdio
 // command that can be found and, with On-Behalf-Of, a temporary directory short enough for the
-// token socket, with the same checks startup makes. An HTTP upstream has nothing to check offline.
+// token socket, with the same checks startup makes. Of an HTTP upstream, its TLS files must read as
+// startup reads them (readUpstreamTLS, #189).
 func checkUpstream(cfg *config.Config, u *config.Upstream) error {
 	if u.Command == nil {
-		return nil
+		return readUpstreamTLS(cfg, u)
 	}
 	host := hostIsolation()
 	iso, _, err := planIsolation(cfg, u, host)

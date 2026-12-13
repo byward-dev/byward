@@ -573,3 +573,54 @@ func TestANewIntermediateBehindTheSameLeafIsAnnounced(t *testing.T) {
 		t.Fatalf("a new intermediate was not announced:\n%s", logs)
 	}
 }
+
+// #189: a client certificate the proxy presents to an upstream reloads as a serving one does, from
+// one file that holds the certificate and its key, and its log lines say it is the upstream's.
+func TestARenewedClientCertificateIsPresentedAtTheNextHandshake(t *testing.T) {
+	first := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
+	p := first.WriteOne(t, t.TempDir())
+	f := Files{Cert: p, Key: p}
+	logs := new(logsink.Buffer)
+	r, err := Load(f, Options{Now: fakeclock.New(now).Now, Log: slog.New(slog.NewJSONHandler(logs, nil)), CheckKey: othersHaveAccess, Client: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	presented := func() *x509.Certificate {
+		c, err := r.GetClientCertificate(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, err := x509.ParseCertificate(c.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return leaf
+	}
+	if !presented().Equal(leafOf(t, first)) {
+		t.Fatal("the loaded certificate is not presented")
+	}
+	rewrite := func(content []byte) {
+		if err := os.WriteFile(p, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		touch(t, p)
+	}
+	second := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
+	rewrite(append(slices.Clone(second.Cert), second.Key...))
+	if !presented().Equal(leafOf(t, second)) {
+		t.Fatal("the renewed certificate is not presented at the next handshake")
+	}
+	mismatched := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
+	rewrite(append(slices.Clone(mismatched.Cert), second.Key...))
+	if !presented().Equal(leafOf(t, second)) {
+		t.Fatal("a certificate with another's key replaced the one presented")
+	}
+	got := logs.String()
+	if strings.Count(got, "presenting a new TLS client certificate to the upstream") != 1 ||
+		strings.Count(got, "the upstream's TLS client certificate file changed but cannot be used; presenting the previous certificate") != 1 {
+		t.Errorf("want one reload and one refused reload, in the upstream's words:\n%s", got)
+	}
+	if strings.Contains(got, "serving") || strings.Contains(got, filepath.Dir(p)) {
+		t.Errorf("the logs speak of serving, or show the path:\n%s", got)
+	}
+}
