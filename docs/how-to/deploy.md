@@ -20,6 +20,7 @@ Items about a feature in no release yet say "(on `main`)". The examples use the 
 
 The SQLite store lives inside the proxy process, on that replica's disk, so it serves one replica
 ([ADR-0007](../adr/0007-state-and-storage.md)). Use PostgreSQL when you need more than one.
+How much CPU and memory a replica needs is in [size a replica](size-replicas.md).
 
 ## 2. One replica on SQLite
 

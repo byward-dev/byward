@@ -39,7 +39,8 @@ competes for time.
 2. **Evidence and packaging.**
    - Benchmarks for the hot paths ADR-0024 §10 names: token open, the deny-list check and the
      request rewrite.
-   - Sizing figures for CPU and memory.
+   - Sizing figures for CPU and memory: done ([size a replica](docs/how-to/size-replicas.md),
+     [#906](https://github.com/byward-dev/byward/issues/906)).
    - A CHANGELOG in the repository and an upgrade guide.
    - A Helm chart, if operators ask for one.
 3. **Several replicas done right.** The state kept per replica today moves to the shared store, with

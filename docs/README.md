@@ -39,6 +39,8 @@ Then, for every deployment:
 - [Run byward](how-to/run-byward.md): the data directory, the keys, the settings, the container or
   the binary, and the first checks.
 - [Deploy byward](how-to/deploy.md): one replica or several, TLS, the internal listener.
+- [Size a replica](how-to/size-replicas.md): the CPU and memory one replica spends, measured, and
+  the command that measures it.
 - [Upgrade byward](how-to/upgrade.md): the steps for every upgrade, and for each release with
   breaking changes; what changed is in the [CHANGELOG](../CHANGELOG.md).
 - [Restrict who can sign in](how-to/access-gate.md) (the access gate).

@@ -16,7 +16,7 @@ set -eu
 old_ref=${1:-origin/main}
 new_ref=${2:-}
 count=${BENCH_COUNT:-10}
-pkgs=${BENCH_PKGS:-./internal/token/ ./internal/denylist/ ./internal/upstream/relay/ ./internal/assertion/}
+pkgs=${BENCH_PKGS:-./internal/token/ ./internal/denylist/ ./internal/upstream/relay/ ./internal/assertion/ ./internal/ratelimit/ ./internal/logging/}
 filter=${BENCH_FILTER:-.}
 
 root=$(git rev-parse --show-toplevel)

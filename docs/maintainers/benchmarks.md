@@ -2,8 +2,9 @@
 
 [ADR-0024 §10](../adr/0024-testing-strategy.md) asks for Go benchmarks on the hot path, compared
 with the previous run. They measure what each MCP request pays in byward's own code, one path at a
-time. The [load test](load-test.md) measures the whole request against the 2 ms p99 budget; the
-benchmarks show which path moved when it does.
+time, and what the OAuth endpoints and the audit stream pay for their limits. The
+[load test](load-test.md) measures the whole request against the 2 ms p99 budget; the benchmarks
+show which path moved when it does. The [sizing page](../how-to/size-replicas.md) builds on both.
 
 ## What they measure
 
@@ -15,6 +16,8 @@ Every benchmark reports time (`sec/op`), bytes (`B/op`) and allocations (`allocs
 | `BenchmarkDenied` | `internal/denylist` | the deny-list check (`List.Denied`) | `list=empty`, and `list=large`: 10,000 revoked grants and 1,000 subject cut-offs, all within the retention window; each with a live token, one whose grant is revoked, and one issued before its subject's cut-off |
 | `BenchmarkRewrite` | `internal/upstream/relay` | the relay's `Rewrite` of an MCP tool call, with the inbound request's clone that `ReverseProxy` makes before it | `headers=none`; `headers=assertion`: an identity assertion; `headers=assertion+downstream`: and a downstream token |
 | `BenchmarkMint` | `internal/assertion` | signing the identity assertion | one |
+| `BenchmarkAllow` | `internal/ratelimit` | the per-address limit on the OAuth endpoints (`Limiter.Allow`), without the shared PostgreSQL budget | `table=one/addr=known`; on a full table of 100,000 addresses, every bucket draining: `addr=known`, `addr=new` (counted in the overflow bucket) and `addr=new-sweep` (a sweep of the whole table is due, at most once a second) |
+| `BenchmarkAllow` | `internal/logging` | the audit stream's limit on unauthenticated events (`Limiter.Allow`) | `table=one/source=known`; on a full table of 10,000 sources, none of whose minute has ended: `source=known`, `source=new` (sharing the overflow entry) and `source=new-sweep` (a sweep of the whole table is due, at most once a minute) |
 
 `BenchmarkRewrite` sets ready strings: minting the assertion is `BenchmarkMint`, and getting a
 downstream token is a call to the IdP, cached per user.
@@ -32,7 +35,7 @@ the order every round so that drift on the machine falls on both. `benchstat` co
 
 - `BENCH_COUNT`: rounds, default 10; `benchstat` needs at least 6 for a confidence interval.
 - `BENCH_FILTER`: a `-bench` pattern, default all.
-- `BENCH_PKGS`: the packages, default the four above.
+- `BENCH_PKGS`: the packages, default the six above.
 - `BENCH_OUT`: where the outputs go, default `build/bench` (`old.txt`, `new.txt`, `benchstat.txt`,
   `summary.md`).
 
