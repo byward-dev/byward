@@ -90,6 +90,10 @@ _Avoid_: identity header (alone), trusted headers, forwarded user
 An **IdP token** that a headless caller (CI job, managed identity, agent) got with its own credential, with no **user** behind it, and sends the MCP endpoint instead of a **proxy token**; accepted only from Entra, opt-in, with a required app role (ADR-0022). Its caller is a client principal (see **principal type**).
 _Avoid_: service token, machine token, M2M token (alone)
 
+**ID-JAG**:
+An Identity Assertion JWT Authorization Grant: a JWT the **IdP** issues an **MCP client** for a **user**, by token exchange of the user's ID token, naming the **broker** as its audience. The client redeems it at `/token` with the jwt-bearer grant for one **proxy token**, without a sign-in at byward; opt-in (`BYWARD_ID_JAG`), OIDC IdPs only (ADR-0034). Each redemption creates a **grant** with no refresh token.
+_Avoid_: assertion (alone), JAG, enterprise token
+
 **Upstream credential**:
 The operator's own header value (e.g. an API key) the proxy sends an HTTP **upstream** on every request, read from a secret file, in a header the **identity assertion** does not use; never a **user**'s or **MCP client**'s token (ADR-0016 §7).
 _Avoid_: upstream token, service token, passthrough
@@ -227,11 +231,12 @@ _Avoid_: stop (alone), drain (alone)
   **downstream API**; in this repo **upstream** is always the MCP server behind the proxy. When
   quoting the spec, keep its words and add the mapping.
 
-- "Assertion" alone means three things; say which. The **identity assertion** is the JWT the proxy
+- "Assertion" alone means four things; say which. The **identity assertion** is the JWT the proxy
   signs for an HTTP **upstream**. A client assertion is the RFC 7523 JWT a client authenticates
   with (`private_key_jwt`): an **MCP client**'s at the **broker**, or the proxy's own at the **IdP**.
   The On-Behalf-Of request sends the **user**'s **IdP token** in a parameter the protocol names
-  `assertion`; in prose and code it is the IdP token. Keep `assertion` only where a protocol names it.
+  `assertion`; in prose and code it is the IdP token. The jwt-bearer grant sends an **ID-JAG** in
+  `assertion`; call it the ID-JAG. Keep `assertion` only where a protocol names it.
 
 - "Issuer" alone is the **broker**'s: the origin of `BYWARD_PUBLIC_URL`, the `iss` of every
   **identity assertion**. The IdP's is the **IdP issuer**, the `iss` of its ID tokens.

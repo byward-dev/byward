@@ -1,6 +1,6 @@
 # ADR-0034: Enterprise-Managed Authorization — the broker redeems ID-JAGs, built when a mainstream client ships it
 
-- Status: Accepted as a design; not built. The build is gated on §11.
+- Status: Accepted; built in v0.8, opt-in (`BYWARD_ID_JAG`, #804: #920, #923). Amended 2026-12-13: §3, §5, §6, §8, §11 and Consequences (dated notes).
 - Date: 2026-12-04
 - Issue: #796
 
@@ -105,6 +105,13 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
    - `scope` is granted as the authorization code grant grants it today.
    - `authorization_details` is refused with `invalid_grant`, since byward implements no RFC 9396 type.
 
+   _Amended 2026-12-13 (#804, as built):_ with several protected resources (ADR-0035), the resource follows
+   ADR-0035 §4 as at `/authorize`: the one served URL the `resource` claim names (given once or more), else
+   the default resource, else the one resource the `scope` names. A URL byward does not serve, or two
+   different URLs, is `invalid_grant`: a grant belongs to one resource. A `resource` form parameter that
+   names another resource is `invalid_target`. A `scope` claim that is not a string is `invalid_grant`, and
+   `offline_access` is dropped from the granted scope (§6).
+
 4. **Client.**
    - The `client_id` claim must name a client registered at the broker: a static client, or a CIMD URL [2, §5].
    - DCR client IDs are random per registration, so an IdP cannot name one in advance. A DCR client is refused.
@@ -125,10 +132,22 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
    invariant 15). A claim the gate needs but the ID-JAG lacks denies: `groups`, or `email_verified` for an email
    domain rule. Whether each IdP puts roles or groups in its ID-JAGs is unverified; Okta's claim table lists neither [5].
 
+   _Amended 2026-12-13 (#804, as built):_ a client the denylist refuses at lookup is `invalid_client`, as
+   every grant at `/token` answers it, and so is a request with no client credential (§4). A denial found
+   after the client authenticated is `access_denied`: a client without the jwt-bearer grant, a client
+   denied by its redirect host, a gate denial, and a resource whose upstream gets the user's IdP token
+   (On-Behalf-Of or token exchange), which an ID-JAG does not carry (ADR-0036 §7). The IdP's keys out of
+   reach is `503 temporarily_unavailable` with `Retry-After`, as a store failure is.
+
 6. **What is issued.** Each redemption creates a grant with no refresh-token family and no IdP tokens. It lasts one
    proxy-token lifetime, and one proxy token is issued under it (ADR-0006 §2). No refresh token is issued
    [3, §4.4.3][4, §4.4.4] (D7). The response carries the granted `scope` (D6). The grant is what `/revoke`, the
    deny list, `revoke-user` and the audit stream already act on. The grant record notes that it came from an ID-JAG.
+
+   _Amended 2026-12-13 (#804, as built):_ the grant record has no origin column. The `token_issued` audit
+   record carries `grant_origin: "id-jag"` instead. With the `okta` preset, the grant's issuer is the org
+   authorization server, not the configured issuer a sign-in's grant has; `revoke-user` and the access gate
+   key on the user key alone, so both cover such grants.
 
 7. **Replay.** An ID-JAG is single use. Its replay key is the hash of `iss` and `jti`, spent atomically in the store
    until the ID-JAG's `exp` across replicas, on the pattern of `ClientAssertions`. RFC 7523 §3 lets the AS keep "the set
@@ -140,6 +159,10 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
    subjects for one person, that person gets two user keys. They would then have two stdio processes, and
    `revoke-user` on one key misses the other. The docs tell the operator to check this per IdP; for Okta it is
    unverified [5].
+
+   _Amended 2026-12-13 (#804, maintainer decision):_ `BYWARD_ID_JAG` is refused at startup unless
+   `BYWARD_OIDC_SUBJECT_CLAIM` is `sub`, the default, so the ID-JAG's `sub` and the ID token's user key
+   are the same claim. Relaxing this later is not breaking.
 
 9. **Discovery.** With the setting on, AS metadata adds `authorization_grant_profiles_supported`:
    `["urn:ietf:params:oauth:grant-profile:id-jag"]`, and adds `urn:ietf:params:oauth:grant-type:jwt-bearer` to
@@ -158,6 +181,10 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
 11. **Trigger.** Build this when the first mainstream MCP client ships EMA: Claude, VS Code GitHub Copilot, Cursor
     or ChatGPT, per the client matrix [6] or that client's own docs. Until then the jwt-bearer grant stays refused.
     The coordinating session re-checks [6] at each release cut.
+
+    _Amended 2026-12-13 (#804):_ built in v0.8, opt-in, without waiting for a mainstream client (maintainer
+    decision 2026-12-05, ROADMAP "Release sequence"). The re-check at each release cut stays, to run that
+    client when one ships.
 
 12. **First IdPs.** First, the generic OIDC IdP with the issuer rule of §2, tested against the fake IdP
     (`internal/testutil/fakeidp`) issuing ID-JAGs. Second, the `okta` preset, with the derived org issuer. Okta
@@ -180,6 +207,10 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
   all.
 - **Audit:** ADR-0021 §3 gains an event per redemption (accepted, refused with its reason class, gate denial),
   carrying the `jti`, the client and the user key, never the ID-JAG (invariant 2).
+  _Amended 2026-12-13 (#804, as built):_ an accepted redemption is the `token_issued` record with
+  `grant_origin: "id-jag"`, and a gate denial is the gate's own audit record, as at sign-in. A refused
+  ID-JAG is logged at Info with the client ID and the reason, never the ID-JAG itself; there is no audit
+  record or metric for it yet.
 - **A fourth assertion:** "assertion" alone already means three things (CONTEXT.md, flagged ambiguities). The
   ID-JAG becomes a fourth, and CONTEXT.md gains an **ID-JAG** entry when this is built.
 - The MCP spec still cites -04. A later spec revision citing -06 or an RFC needs a re-read of the table above.

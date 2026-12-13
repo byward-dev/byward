@@ -1,6 +1,6 @@
 # ADR-0015: Authorization — an access gate at login and refresh, no per-request denials in v0.1
 
-- Status: Accepted; clarified 2026-11-06, 2026-11-07 (#126); amended 2026-11-06 (slice 1.5), by ADR-0014 (#64) and ADR-0011 (#286); amended by ADR-0035; amended by ADR-0036 (proposed)
+- Status: Accepted; clarified 2026-11-06, 2026-11-07 (#126); amended 2026-11-06 (slice 1.5), by ADR-0014 (#64) and ADR-0011 (#286); amended by ADR-0035; amended by ADR-0036 (proposed); amended by ADR-0034 (#804)
 - Date: 2026-11-05
 - Issue: #13 (F12)
 
@@ -41,6 +41,10 @@ Nobody ships 403 step-up.
    default).
    _Amended by ADR-0035:_ a resource may add gate rules of its own; a user must pass both the
    global gate and the resource's.
+   _Amended by ADR-0034 (2026-12-13, #804):_ with `BYWARD_ID_JAG` on, the gate also runs at each ID-JAG
+   redemption at `/token`, on the identity the ID-JAG maps to. A redemption creates a grant with no refresh
+   token, so it takes the place of both "grant created" and "every refresh". A denial is audited as at
+   sign-in and answered `access_denied`.
    _Amended by ADR-0036 (proposed, built after v0.7):_ in gateway mode, tool permissions also decide, per MCP request
    and from the proxy token's roles and groups, which tools, prompts and resources a caller may see and use.
    The gate itself is still checked at login and refresh only.

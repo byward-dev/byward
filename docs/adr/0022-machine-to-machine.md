@@ -69,10 +69,15 @@ Runtime (2026-11-06):
    token caching.
 9. **Never send our IdP credential on a caller's behalf** (invariant 19). `/token` answers
    `client_credentials` and `jwt-bearer` with `unsupported_grant_type`; metadata does not list them.
+   _Amended by ADR-0034 (2026-12-13, #804):_ with `BYWARD_ID_JAG` on, `/token` answers `jwt-bearer`
+   for an ID-JAG only, and the metadata lists it. The caller presents an assertion its IdP issued; byward
+   still sends no credential of its own. `client_credentials` stays refused.
 10. **v0.2:** client credentials at our own authorization server; ID-JAG once Entra issues it or users
     ask.
     _Amended by ADR-0034 (2026-12-04, #796):_ ID-JAG is designed there for any IdP that issues it, not
     only Entra, and is built when a mainstream MCP client ships the extension; until then §9 holds.
+    _Amended by ADR-0034 (2026-12-13, #804):_ built in v0.8, opt-in, without waiting for a mainstream
+    client (ADR-0034 §11).
 
 ## Consequences
 
