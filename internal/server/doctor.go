@@ -182,7 +182,8 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		}
 	}
 	// As CheckOfflineReport, but the IdP's refusal and a serving certificate that cannot be served
-	// yet are reported as checks (diagnose, servingCertChecks) instead of stopping doctor.
+	// now (expired or not valid yet) are reported as checks (diagnose, servingCertChecks) instead of
+	// stopping doctor.
 	var parts *authParts // nil without authentication
 	if cfg.NoAuth {
 		if err := errors.Join(looseSecretFiles(cfg)...); err != nil {
