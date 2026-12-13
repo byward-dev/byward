@@ -179,7 +179,7 @@ type settings struct {
 	jwksEmpty     bool
 	// authMethods replaces the generic discovery's token_endpoint_auth_methods_supported when
 	// authMethodsSet; nil then leaves the field out.
-	authMethods    []string
+	authMethods    any
 	authMethodsSet bool
 	jwksUnusable   bool
 	jwksNotASet    bool
@@ -382,10 +382,10 @@ func WithClientAssertionAlgs(algs ...string) Option {
 	return func(s *settings) { s.assertionAlgs = append([]string{}, algs...) }
 }
 
-// WithTokenEndpointAuthMethods makes the generic discovery document list methods as its
-// token_endpoint_auth_methods_supported, or leave the field out with nil. The token endpoint still
-// accepts every method.
-func WithTokenEndpointAuthMethods(methods []string) Option {
+// WithTokenEndpointAuthMethods makes the generic discovery document's
+// token_endpoint_auth_methods_supported methods (a []string, or any other JSON value an IdP might
+// send), or leaves the field out with nil. The token endpoint still accepts every method.
+func WithTokenEndpointAuthMethods(methods any) Option {
 	return func(s *settings) { s.authMethods, s.authMethodsSet = methods, true }
 }
 

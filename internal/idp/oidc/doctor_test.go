@@ -68,7 +68,7 @@ func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) 
 	withoutPost, withPost := []string{"client_secret_basic", "private_key_jwt"}, []string{"client_secret_basic", "client_secret_post"}
 	for _, tc := range []struct {
 		name      string
-		methods   []string // discovery's token_endpoint_auth_methods_supported; nil leaves it out
+		methods   any // discovery's token_endpoint_auth_methods_supported; nil leaves it out
 		secret    string
 		status    doctor.Status
 		notListed bool
@@ -77,6 +77,7 @@ func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) 
 		{name: "refused secret, post not listed", methods: withoutPost, secret: "wrong-secret", status: doctor.Fail, notListed: true, fix: secretFix},
 		{name: "refused secret, post listed", methods: withPost, secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
 		{name: "refused secret, discovery lists no methods", secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
+		{name: "refused secret, methods not a list", methods: "client_secret_basic", secret: "wrong-secret", status: doctor.Fail, fix: secretFix}, // discovery still works
 		{name: "accepted secret, post not listed", methods: withoutPost, secret: secret, status: doctor.Pass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

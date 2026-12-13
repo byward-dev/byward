@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -58,7 +59,7 @@ func (p *Provider) DiagnoseClient(ctx context.Context, d Diagnosis) doctor.Resul
 		return check.Result(doctor.Fail, "the IdP's token endpoint gave no OAuth answer: "+err.Error(), "check "+logging.URL(m.TokenEndpoint)+": it must be the IdP's token endpoint")
 	case refusesClient(ie):
 		msg := fmt.Sprintf("the IdP refused the client ID or its credential (%s)", answer(ie))
-		if !d.KeyCredential && m.TokenEndpointAuthMethods != nil && !slices.Contains(m.TokenEndpointAuthMethods, "client_secret_post") {
+		if !d.KeyCredential && listsWithout(m.TokenEndpointAuthMethods, "client_secret_post") {
 			msg += "; the IdP's discovery does not list client_secret_post"
 		}
 		return check.Result(doctor.Fail, msg, p.credentialFix(d, ie.OAuth == "invalid_client"))
@@ -71,6 +72,13 @@ func (p *Provider) DiagnoseClient(ctx context.Context, d Diagnosis) doctor.Resul
 	}
 	return check.Result(doctor.Warn, fmt.Sprintf("the IdP's answer (%s) does not tell whether it accepted the credential", answer(ie)),
 		"sign in once to check the credential")
+}
+
+// listsWithout reports whether raw is a list of methods without method; absent, null or not a list
+// of strings, it lists nothing.
+func listsWithout(raw json.RawMessage, method string) bool {
+	var methods []string
+	return json.Unmarshal(raw, &methods) == nil && methods != nil && !slices.Contains(methods, method)
 }
 
 // credentialFix is the fix for a refused credential; badClient is an invalid_client answer, the only
