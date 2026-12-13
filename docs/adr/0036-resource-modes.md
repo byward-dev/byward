@@ -6,7 +6,7 @@
 - Date: 2026-12-08; amended 2026-12-12 (§§18–25: tool views, tool groups and the tool-permission shape);
   amended 2026-12-12 (#917: §20, one visible catalogue per caller; §15, the in-flight cap per upstream;
   §§6, 23, when the name-length warning fires); amended 2026-12-13 (#907, the §17 prototype's
-  phases 1 and 2: §§3, 5, 10, 15)
+  phases 1 and 2: §§3, 5, 10, 15); amended 2026-12-13 (#907, the prototype's phase 3: §§4, 11, 24)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -181,6 +181,10 @@ decides something):
      (§11). Both read the caller's visible catalogue (§20).
    - A caller set a rule names but `callers` does not define refuses startup; one that no rule uses
      gives a warning. An error while evaluating denies.
+   - _Amended 2026-12-13 (#907, phase 3, finding T3; the phase's findings are in the research note
+     `907-prototype/phase-3.md`, kept outside the repository):_ `callers` and tool-permission rules
+     are refused when authentication is off. No request would carry claims, and no rule would be compiled, so the
+     gateway would serve every tool: a rule that fails open.
    - `check --offline` and `--print-config` print the effective access, by caller set and by upstream.
    - It meets ADR-0015 §6's bar: batches are refused (removed from MCP in 2025-06-18); the decision
      reads the body, and a modern request's `Mcp-Method` and `Mcp-Name` must match it (400, `-32020`);
@@ -338,6 +342,12 @@ decides something):
         upstream. So §11's slice moves the claim filter into the minter, with a test that pins it: a
         role or group in the token but not opted in by `assertion-claims` is absent from the assertion.
         This is a note, not a design change.
+      - _Amended 2026-12-13 (#907, phase 3, finding T2), build order:_ the broker's sealing of the
+        caller-set intersection ships in the same slice as tool permissions, never after. Without it,
+        the token carries only what `assertion-claims` opts in to (by default `roles`), so a caller set
+        by a kind it leaves out (`groups`, or `roles` with `assertion-claims` `none`) matches nobody, and
+        every user loses the tool with no warning. The prototype showed this. Until the sealing is
+        built, startup refuses a caller set whose kind the resource's `assertion-claims` leaves out.
     - A refused name is hidden from every list: it is not in the caller's visible catalogue (§20). A
       call to it answers JSON-RPC `-32602` "Unknown tool: <name>", as 2026-07-28's tools page defines for an unknown tool (and the spec's
       own message for a prompt or resource). Never a 403.
@@ -583,10 +593,17 @@ summarised where it decides something.
     3. **An unknown kind refuses startup,** on an older byward too: the strict reader names the key.
        Ignoring it would widen access, since kinds are ANDed.
     4. **Empty sets and dangling references refuse startup.**
+       - _Amended 2026-12-13 (#907, decided on the issue, built in the prototype's phase 3):_ a
+         caller set that mixes user kinds (`roles`, `groups`) with app kinds (`app-roles`,
+         `app-client-ids`) refuses startup, with a hint to split it into two sets, since rules combine
+         sets as a union. The principal type is checked before any kind, so `roles` never matches an
+         app.
     5. **Toolsets:** an upstream may name lists of its tools' exact names, and its rules may use them.
        A rule never references a tool group. _Deferred:_ whether a tool group may reference a toolset
        is decided when groups across upstreams are built; the default group per upstream never needs
        it.
+       - _Amended 2026-12-13 (#907, phase 3):_ only `tools` rules use toolsets; a toolset in a
+         `prompts` or `resources` rule refuses startup.
     6. **Tooling:** `check --explain`, `--as <user>`, `--diff --no-new-access` and JSON output; a
        `permission_rule` field on `mcp_request_handled`; `doctor` warns about allowed names the upstream
        does not serve.
