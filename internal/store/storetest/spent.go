@@ -19,19 +19,22 @@ const (
 	ConsentAnswers  Spent = "consent_answers"
 )
 
+// spentRecords are the Spent records CollectDropsExpiredSpent checks, each with how to spend one.
+var spentRecords = []struct {
+	kind  Spent
+	spend spendFunc
+}{
+	{SpentLogins, store.Store.SpendLogin},
+	{SpentAssertions, store.Store.SpendAssertion},
+	{ConsentAnswers, answerAllow},
+}
+
 // CollectDropsExpiredSpent checks that Collect drops spent logins, spent client assertions and
 // consent answers once they expire, so no record outgrows a lifetime's worth. An expired one already counts as
 // absent, so Run cannot see it collected: open returns a new store with rows, the adapter's own
 // count of a record's rows in that store, which shows it.
 func CollectDropsExpiredSpent(t *testing.T, open func(t *testing.T) (store.Store, func(Spent) int)) {
-	for _, tc := range []struct {
-		kind  Spent
-		spend spendFunc
-	}{
-		{SpentLogins, store.Store.SpendLogin},
-		{SpentAssertions, store.Store.SpendAssertion},
-		{ConsentAnswers, answerAllow},
-	} {
+	for _, tc := range spentRecords {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			s, rows := open(t)
 			must(t, tc.spend(s, ctx, sha256.Sum256([]byte("x")), t0, t0.Add(time.Minute)))
