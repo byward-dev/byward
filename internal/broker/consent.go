@@ -130,7 +130,13 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The store holds the answer by the flow's hash, so every replica sees it (#903).
-	hash, now := sha256.Sum256([]byte(f.ID)), b.cfg.Now()
+	hash, now, expires := sha256.Sum256([]byte(f.ID)), b.cfg.Now(), time.UnixMilli(f.Shown).Add(FlowLifetime)
+	if !now.Before(expires) { // the flow opened a moment earlier (readAnswer) and has expired since
+		known.Reason = refusedExpired
+		b.refuseAuthorization(r, known)
+		b.page(w, r, http.StatusBadRequest, "This consent page has expired.", "Start again from your app.") // as readAnswer
+		return
+	}
 	prev, answered, err := b.cfg.Store.PriorAnswer(ctx, hash, now)
 	if err != nil {
 		storeDown(err)
@@ -148,7 +154,7 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 	}
 	// PriorAnswer was a fast path; this records the answer, or returns the one another request (at
 	// any replica) recorded first, which decides.
-	answer, first, err := b.cfg.Store.AnswerFlow(ctx, hash, allow, now, time.UnixMilli(f.Shown).Add(FlowLifetime))
+	answer, first, err := b.cfg.Store.AnswerFlow(ctx, hash, allow, now, expires)
 	if err != nil {
 		storeDown(err)
 		return

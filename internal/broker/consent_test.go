@@ -747,6 +747,36 @@ func TestConsentRejectsAnUnreadableAnswer(t *testing.T) {
 	}
 }
 
+// A flow that expires between its opening and the answer's record is refused as expired, not as a
+// proxy failure: the flow opens on the consent box's clock, the answer is recorded at a later reading.
+func TestAnAnswerAsItsFlowExpiresIsRefusedAsExpired(t *testing.T) {
+	for _, action := range []string{"allow", "deny"} {
+		t.Run(action, func(t *testing.T) {
+			var e *env
+			var skew time.Duration // the broker's clock ahead of the consent box's
+			e = newEnv(t, func(c *Config) {
+				c.Now = func() time.Time {
+					if e == nil { // New reads the clock before newEnv returns
+						return t0
+					}
+					return e.now.Add(skew)
+				}
+			})
+			p := e.showConsent(t, nil)
+			e.now, skew = e.now.Add(FlowLifetime-time.Second), time.Second // the box still opens; the flow has expired
+			res := e.answer(t, p, action, nil)
+			if title := pageTitle(t, res); res.StatusCode != http.StatusBadRequest || title != "This consent page has expired." {
+				t.Fatalf("%d %q, want 400 with the expired page", res.StatusCode, title)
+			}
+			if strings.Contains(e.logs.String(), "broker error") {
+				t.Errorf("an expired flow logged as a proxy failure: %s", e.logs)
+			}
+			e.oneAuditEvent(t, "authorization_refused", map[string]any{"reason": "expired"})
+			e.noAuditEvent(t, consentEvents[action])
+		})
+	}
+}
+
 // Each flow's answer is its own: one user's Deny leaves another flow, another user's, to be
 // answered, at either replica.
 func TestAnAnswerDecidesOnlyItsOwnFlow(t *testing.T) {
