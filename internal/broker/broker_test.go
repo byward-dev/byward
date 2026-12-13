@@ -271,12 +271,18 @@ func (e *env) start(t *testing.T, cfg Config) {
 	t.Cleanup(e.srv.Close)
 }
 
+// client is the broker's test client, set not to follow redirects. It is the server's one shared
+// client and each call sets it again, so concurrent requests take it once and share it.
+func (e *env) client() *http.Client {
+	c := e.srv.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
 // send runs r against the broker without following redirects.
 func (e *env) send(t *testing.T, r *http.Request) *http.Response {
 	t.Helper()
-	c := e.srv.Client()
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := c.Do(r)
+	res, err := e.client().Do(r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,6 +374,11 @@ func (e *env) showConsent(t *testing.T, extra url.Values) consentPage {
 // headers replaces request headers; an empty value removes one.
 func (e *env) answer(t *testing.T, p consentPage, action string, headers http.Header) *http.Response {
 	t.Helper()
+	return e.send(t, e.answerRequest(p, action, headers))
+}
+
+// answerRequest is the consent page's form post of action, as answer sends it.
+func (e *env) answerRequest(p consentPage, action string, headers http.Header) *http.Request {
 	r, _ := http.NewRequest("POST", e.srv.URL+"/consent", strings.NewReader(url.Values{"flow": {p.flow}, "action": {action}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Origin", issuer)
@@ -382,7 +393,7 @@ func (e *env) answer(t *testing.T, p consentPage, action string, headers http.He
 	if p.binding != nil {
 		r.AddCookie(p.binding)
 	}
-	return e.send(t, r)
+	return r
 }
 
 // startLogin runs /authorize → consent (Allow, after the delay) → fake Entra (auto-login) and

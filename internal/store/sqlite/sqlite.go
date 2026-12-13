@@ -672,6 +672,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			{"DELETE FROM consents WHERE expires_at <= ?", n},
 			{"DELETE FROM spent_logins WHERE expires_at <= ?", n},
 			{"DELETE FROM spent_assertions WHERE expires_at <= ?", n},
+			{"DELETE FROM consent_answers WHERE expires_at <= ?", n},
 			{"DELETE FROM clients WHERE expires_at <= ?", n},
 			{"DELETE FROM clients WHERE used_at IS NULL AND created_at <= ?", micros(now.Add(-store.UnusedClientLifetime))},
 		} {
@@ -721,6 +722,51 @@ func (s *Store) SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now,
 		}
 		return nil
 	})
+}
+
+// PriorAnswer implements store.ConsentAnswers.
+func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT allow FROM consent_answers WHERE hash = ? AND expires_at > ?",
+		hash[:], micros(now)).Scan(&allow)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("sqlite store: read consent answer: %w", err)
+	}
+	return allow, true, nil
+}
+
+// AnswerFlow implements store.ConsentAnswers.
+func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error) {
+	if err := store.CheckSpend(now, expiresAt); err != nil {
+		return false, false, err
+	}
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		// As SpendLogin: it inserts, or replaces only an expired record; no row affected means a
+		// live answer exists, which this transaction then reads.
+		res, err := tx.ExecContext(ctx, `INSERT INTO consent_answers (hash, allow, expires_at) VALUES (?, ?, ?)
+			ON CONFLICT (hash) DO UPDATE SET allow = excluded.allow, expires_at = excluded.expires_at
+			WHERE consent_answers.expires_at <= ?`,
+			hash[:], allow, micros(expiresAt), micros(now))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			answer, first = allow, true
+			return nil
+		}
+		first = false
+		return tx.QueryRowContext(ctx, "SELECT allow FROM consent_answers WHERE hash = ?", hash[:]).Scan(&answer)
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return answer, first, nil
 }
 
 // RememberConsent implements store.Consents.

@@ -56,6 +56,7 @@ type FixtureSince struct {
 	SpentAssertion int // a spent client assertion
 	MarkedConsents int // a consent marked under the lifetime rule (#363), and one re-approved after it
 	ShownLifetimes int // a consent that recorded its page's lifetime (#727), and one re-approved after it
+	ConsentAnswer  int // an Allow recorded for a consent flow (#903)
 }
 
 // CheckFixture checks that s, migrated from the fixture of schema version v, holds that fixture's
@@ -106,6 +107,15 @@ func CheckFixture(t *testing.T, s store.Store, v int, since FixtureSince) {
 	}
 	if v >= since.ShownLifetimes {
 		checkShownLifetimeFixtureConsents(t, s)
+	}
+	if v >= since.ConsentAnswer { // the recorded Allow still decides the flow
+		flow := sha256.Sum256([]byte("fixture-flow"))
+		if allow, ok, err := s.PriorAnswer(ctx, flow, FixtureCreated); err != nil || !ok || !allow {
+			t.Fatalf("PriorAnswer of the fixture flow = %v, %v, %v; want true, true, nil", allow, ok, err)
+		}
+		if answer, first, err := s.AnswerFlow(ctx, flow, false, FixtureCreated, FixtureExpires); err != nil || !answer || first {
+			t.Fatalf("Deny of the fixture flow = %v, %v, %v; want the recorded Allow kept", answer, first, err)
+		}
 	}
 }
 

@@ -237,6 +237,22 @@ func (s *Store) SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now,
 	return s.Store.SpendAssertion(ctx, hash, now, expiresAt)
 }
 
+func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error) {
+	if err := s.err("PriorAnswer"); err != nil {
+		return false, false, err
+	}
+	defer s.ran("PriorAnswer", ctx)
+	return s.Store.PriorAnswer(ctx, hash, now)
+}
+
+func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error) {
+	if err := s.err("AnswerFlow"); err != nil {
+		return false, false, err
+	}
+	defer s.ran("AnswerFlow", ctx)
+	return s.Store.AnswerFlow(ctx, hash, allow, now, expiresAt)
+}
+
 func (s *Store) PutRefreshToken(ctx context.Context, t store.RefreshToken) error {
 	if err := s.err("PutRefreshToken"); err != nil {
 		return err

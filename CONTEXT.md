@@ -171,7 +171,7 @@ The MCP endpoint's URL as **MCP clients** reach it (`BYWARD_PUBLIC_URL`); its or
 _Avoid_: base URL, external URL
 
 **Store**:
-The **broker**'s persistent state: **grants**, codes, refresh-token hashes, revocations, **client registrations**, remembered **consents**, spent logins, client assertions and ID-JAGs. SQLite by default, PostgreSQL for several replicas; keys never live in it (ADR-0007).
+The **broker**'s persistent state: **grants**, codes, refresh-token hashes, revocations, **client registrations**, remembered **consents**, consent answers, spent logins, client assertions and ID-JAGs. SQLite by default, PostgreSQL for several replicas; keys never live in it (ADR-0007).
 _Avoid_: database (alone), cache
 
 **Store epoch**:

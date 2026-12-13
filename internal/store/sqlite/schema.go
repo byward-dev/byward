@@ -119,6 +119,14 @@ var migrations = []string{
 	// by an older binary leaves no stale lifetime. NULL on every row from before this version.
 	`ALTER TABLE consents ADD COLUMN shown_lifetime INTEGER;
 	ALTER TABLE consents ADD COLUMN shown_lifetime_at INTEGER;`,
+	// v10: consent answers (#903), so an answer given at one replica holds at every other. hash is
+	// SHA-256 of the flow's ID; allow is 1 for Allow, 0 for Deny. A row lives as long as the flow.
+	`CREATE TABLE consent_answers (
+		hash       BLOB PRIMARY KEY,
+		allow      INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL
+	) STRICT;
+	CREATE INDEX consent_answers_expires ON consent_answers (expires_at);`,
 }
 
 // schemaVersion is the schema this binary writes.

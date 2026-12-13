@@ -123,8 +123,26 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		b.refuseAuthorization(r, known)
 		b.page(w, r, http.StatusConflict, "You already answered this request.", "Start again from your app if you want to change your answer.")
 	}
-	now := b.cfg.Now()
-	if prev, answered := b.answers.prior(f.ID, now); answered && prev != allow {
+	// storeDown answers a store failure: no answer goes on unrecorded.
+	storeDown := func(err error) {
+		if !endedStoreCall(w, r, err) {
+			b.serverError(w, r, err)
+		}
+	}
+	// The store holds the answer by the flow's hash, so every replica sees it (#903).
+	hash, now, expires := sha256.Sum256([]byte(f.ID)), b.cfg.Now(), time.UnixMilli(f.Shown).Add(FlowLifetime)
+	if !now.Before(expires) { // the flow opened a moment earlier (readAnswer) and has expired since
+		known.Reason = refusedExpired
+		b.refuseAuthorization(r, known)
+		b.page(w, r, http.StatusBadRequest, "This consent page has expired.", "Start again from your app.") // as readAnswer
+		return
+	}
+	prev, answered, err := b.cfg.Store.PriorAnswer(ctx, hash, now)
+	if err != nil {
+		storeDown(err)
+		return
+	}
+	if answered && prev != allow {
 		answeredAlready()
 		return
 	}
@@ -134,11 +152,14 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "Take a moment to check the details, then choose again.")
 		return
 	}
-	recorded, first, evicted := b.answers.record(f.ID, allow, now, time.UnixMilli(f.Shown).Add(FlowLifetime))
-	if evicted {
-		b.cfg.Log.WarnContext(ctx, "consent answer table full; forgot the most recently answered flow")
+	// PriorAnswer was a fast path; this records the answer, or returns the one another request (at
+	// any replica) recorded first, which decides.
+	answer, first, err := b.cfg.Store.AnswerFlow(ctx, hash, allow, now, expires)
+	if err != nil {
+		storeDown(err)
+		return
 	}
-	if !recorded {
+	if answer != allow {
 		answeredAlready()
 		return
 	}
@@ -165,7 +186,8 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 
 // readAnswer checks that the answer is genuine: a POST from our own page (CSRF), a known action,
 // an intact unexpired flow, and the browser the flow was shown in. Otherwise it writes the error
-// page, records authorization_refused with the check that failed, and returns ok false.
+// page, records authorization_refused with the check that failed, and returns ok false. The flow is
+// unexpired on the consent box's clock; consent checks it again when it reads the broker's.
 func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sealed string, allow, ok bool) {
 	if !b.fromConsentPage(r) {
 		b.refuseAuthorization(r, audit.Event{Reason: refusedOrigin, Origin: audit.SentOrigin(r)})

@@ -48,6 +48,14 @@ What changed in each byward release, for the operators who run it. The format fo
   must allow `client_secret_post`, and the message notes a discovery document that lists methods
   without it. What byward sends is unchanged ([#929](https://github.com/byward-dev/byward/issues/929)).
 
+### Changed
+
+- **A consent answer holds at every replica:** the first answer to a consent page is now kept in the
+  store, SQLite or PostgreSQL, for the page's 10 minutes, so with several replicas a second, different
+  answer at another replica is refused as it is at the first. Before, each replica kept its own
+  table of at most 10,000 answers. The store's schema moves to SQLite v10 and PostgreSQL v5, migrated
+  at startup ([#928](https://github.com/byward-dev/byward/pull/928), [#903](https://github.com/byward-dev/byward/issues/903)).
+
 ## [0.7.0] - 2026-12-12
 
 ### Breaking

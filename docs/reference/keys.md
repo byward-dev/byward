@@ -52,8 +52,8 @@ keys protect are in the [token model](../security-posture.md#token-model).
   `SSL_CERT_DIR` ([private CA](../how-to/private-ca.md)); for PostgreSQL, the connection string's
   `sslrootcert`. The IdP's signing keys and a client's `jwks_uri` keys are fetched
   ([outbound connections](outbound-connections.md)).
-- **Hashes:** refresh tokens, spent logins and spent client-assertion `jti`s are stored as SHA-256
-  digests, without a key.
+- **Hashes:** refresh tokens, spent logins, spent client-assertion `jti`s and answered consent flows'
+  IDs are stored as SHA-256 digests, without a key.
 - **Downstream tokens** from On-Behalf-Of or token exchange: held in memory only, at most
   10,000, each dropped 60 s before it expires (`internal/downstream`).
 - **The stdio token socket** has no secret: it is mode `0600` and answers only its upstream

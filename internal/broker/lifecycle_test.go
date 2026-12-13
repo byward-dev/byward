@@ -290,6 +290,13 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					r.AddCookie(h)
 					return e, r
 				},
+				"/consent, its answer": func(t *testing.T) (*env, *http.Request) {
+					e := newEnv(t)
+					p := e.showConsent(t, nil)
+					e.now = e.now.Add(ConsentDelay)
+					r := e.answerRequest(p, "allow", nil)
+					return e, r
+				},
 				"/callback, its login": func(t *testing.T) (*env, *http.Request) {
 					e := newEnv(t)
 					cookie, cb := e.startLogin(t, nil)
@@ -315,7 +322,8 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					"/token, a DCR client's code with offline_access": http.StatusOK, "/token, a reused code": http.StatusBadRequest,
 					"/token, a refresh reused past the grace": http.StatusBadRequest, "/revoke, a DCR client's refresh token": http.StatusOK,
 					"/authorize, a DCR client's lookup": http.StatusOK, "/authorize, a remembered consent": http.StatusSeeOther,
-					"/authorize prompt=none, a remembered consent": http.StatusSeeOther, "/callback, its login": http.StatusFound,
+					"/authorize prompt=none, a remembered consent": http.StatusSeeOther, "/consent, its answer": http.StatusSeeOther,
+					"/callback, its login":             http.StatusFound,
 					"/callback prompt=none, its login": http.StatusFound, "/register": http.StatusCreated,
 				},
 				landed: map[string]func(*testing.T, *env){
@@ -423,6 +431,8 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					warns: []string{"checking remembered consent failed; asking"}, audit: []string{"consent_shown success"}}},
 				{site: "/authorize prompt=none, a remembered consent", fail: "Consent", want: brokerCell{status: http.StatusFound, body: "temporarily_unavailable",
 					warns: []string{"checking remembered consent failed"}, audit: []string{"consent_silent failure"}}},
+				{site: "/consent, its answer", fail: "PriorAnswer", want: brokerCell{status: http.StatusInternalServerError, body: "Something went wrong",
+					warns: []string{"broker error"}}},
 				{site: "/callback, its login", fail: "SpendLogin", want: brokerCell{status: http.StatusInternalServerError, body: "Something went wrong",
 					warns: []string{"broker error"}}},
 				{site: "/callback prompt=none, its login", fail: "SpendLogin", want: brokerCell{status: http.StatusFound, body: "could+not+record+the+sign-in",
@@ -505,8 +515,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				e.now = e.now.Add(ConsentDelay)
 				mode.Store(modeWaits)
 				lm, am := e.marks()
-				r := formRequest("/consent", strings.NewReader(url.Values{"flow": {p.flow}, "action": {"allow"}}.Encode()))
-				r.AddCookie(p.binding)
+				r := e.answerRequest(p, "allow", nil)
 				e.endedAnswer(t, end, e.serveIn(endedCtx(end), r), lm, am)
 			})
 			t.Run("/token, a code", func(t *testing.T) {
@@ -541,7 +550,8 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					}
 				})
 			}
-			// /consent's allow starts the sign-in at the IdP (AuthCodeURL). Its discovery, before a
+			// /consent's allow, once recorded, starts the sign-in at the IdP (AuthCodeURL). The request
+			// ends after the answer is recorded (before that, the store walk's rows answer it). Its discovery, before a
 			// replica has it, fails as the request's ending explains (Unavailable): nothing is logged
 			// or audited for it. Or it fails for real (any other class), and keeps its ERROR and its
 			// login failure. Either way the answer follows the ending (requestEnded's rule, #700).
@@ -571,9 +581,8 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					p := e.showConsent(t, nil)
 					e.now = e.now.Add(ConsentDelay)
 					lm, am := e.marks()
-					r := formRequest("/consent", strings.NewReader(url.Values{"flow": {p.flow}, "action": {"allow"}}.Encode()))
-					r.AddCookie(p.binding)
-					w := e.serveIn(endedCtx(end), r)
+					r := e.answerRequest(p, "allow", nil)
+					w := e.serveIn(e.endingAfter(t, end, "AnswerFlow"), r)
 					end.Answered(t, w)
 					e.pinned(t, w, lm, am, brokerCell{status: end.Status, body: end.Body, warns: tc.warns, audit: tc.audit})
 				})

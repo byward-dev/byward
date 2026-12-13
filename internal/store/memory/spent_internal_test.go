@@ -8,13 +8,19 @@ import (
 )
 
 func TestCollectDropsExpiredSpentRecords(t *testing.T) {
-	storetest.CollectDropsExpiredSpent(t, func(*testing.T) (store.Store, func(storetest.Spent) int) {
+	storetest.CollectDropsExpiredSpent(t, func(t *testing.T) (store.Store, func(storetest.Spent) int) {
 		s := New()
 		return s, func(kind storetest.Spent) int {
-			if kind == storetest.SpentLogins {
+			switch kind {
+			case storetest.SpentLogins:
 				return len(s.logins)
+			case storetest.SpentAssertions:
+				return len(s.asserts)
+			case storetest.ConsentAnswers:
+				return len(s.answers)
 			}
-			return len(s.asserts)
+			t.Fatalf("no count for %s", kind)
+			return 0
 		}
 	})
 }
