@@ -35,6 +35,70 @@ supply ([Serve TLS at the proxy](tls.md), [ADR-0019](../adr/0019-packaging.md) �
       `SSL_CERT_FILE`: either drops the public roots, and doctor's "trust store" line warns of the
       second. Every outbound TLS connection trusts the CA you add ([trust a private CA](private-ca.md)).
 
+## Post-quantum key exchange
+
+byward offers hybrid post-quantum key exchange (X25519MLKEM768 first) on every TLS connection it
+accepts or makes, and needs no setting for it ([cryptography](../security-posture.md#cryptography)).
+A connection is hybrid only if the other end also offers it, and on these hops the other end is
+yours to configure:
+
+| Hop | Who decides | Hybrid by default? |
+|---|---|---|
+| Client to the ingress | The ingress | Depends on the ingress: table below |
+| Ingress to byward | The ingress, as a TLS client | Depends on the ingress: table below. With no TLS on this hop, there is no key exchange to protect |
+| byward to PostgreSQL | PostgreSQL's `ssl_groups` | **No**: see below |
+| byward to the IdP, the upstream, an OTLP collector | Their TLS servers | Usually yes for Go 1.24 or later and OpenSSL 3.5 or later. Not checked per IdP |
+
+- [ ] **Check your ingress or load balancer.** What each offers, as documented or run (checked
+      2026-12-13; vendors change defaults, so re-check yours). Hybrid key exchange needs TLS 1.3 on
+      that hop: a TLS 1.2 client gets a classical group everywhere.
+
+      | Ingress | Client hop | Hop to byward | Source |
+      |---|---|---|---|
+      | nginx, built with OpenSSL 3.5 or later | Hybrid by default | Hybrid by default (`proxy_pass https://`) | Run: nginx 1.31.11 image with OpenSSL 3.5.10, both hops agreed X25519MLKEM768. Use OpenSSL 3.5.6 or later in 3.5, 3.6.2 or later in 3.6: before those, a server whose group list uses the `DEFAULT` keyword can settle on a classical group when the client's first keyshare is classical ([CVE-2026-2673](https://openssl-library.org/news/secadv/20260313.txt)) |
+      | Envoy 1.40 or later | Hybrid by default | Hybrid by default: the same default groups apply to upstream TLS | [Envoy 1.40.0 changelog](https://github.com/envoyproxy/envoy/blob/main/changelogs/1.40.0.yaml) (runtime flag `envoy.reloadable_features.pqc_default_ecdh_curves`); [`ecdh_curves`](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/transport_sockets/tls/v3/common.proto). Envoy 1.39 and earlier: classical unless `ecdh_curves` names it |
+      | AWS Application and Network Load Balancer | Hybrid with a post-quantum security policy, such as `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`: the console's default. **Classical** with `ELBSecurityPolicy-2016-08`, the default from the AWS CLI, CloudFormation and the CDK | Follows the listener's policy: hybrid with a post-quantum one, classical otherwise; not separately configurable | AWS security policies for [ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html) and [NLB](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/describe-ssl-policies.html) |
+      | Azure Front Door | Hybrid by default (the `Standard` key exchange policy) | **Not covered**: a separate connection the policy doesn't configure; Microsoft documents no groups for it | [Azure: TLS key exchange policy](https://learn.microsoft.com/en-us/azure/frontdoor/tls-key-exchange-policy) |
+      | Google Cloud load balancers | Hybrid by default | **Not supported**: post-quantum key exchange is for frontend connections only | [Google Cloud: post-quantum TLS](https://docs.cloud.google.com/load-balancing/docs/post-quantum-tls) |
+      | Azure Application Gateway | Unverified: Microsoft documents no key exchange groups | Unverified | |
+
+      Where the hop to byward is classical, keep it on a private network, as for any hop the
+      ingress ends.
+- [ ] **PostgreSQL: add the hybrid group to `ssl_groups`.** PostgreSQL 18 defaults to
+      `ssl_groups = 'X25519:prime256v1'`, so the store connection is classical X25519 even with
+      OpenSSL 3.5 ([PostgreSQL: ssl_groups](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-SSL-GROUPS)).
+      On a server built with OpenSSL 3.5 or later, put the hybrid group first:
+
+      ```
+      ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
+      ```
+
+      It takes effect on reload (`SELECT pg_reload_conf()`) for new connections. Checked in a run
+      on PostgreSQL 18.7 with OpenSSL 3.5.9: a Go client agreed X25519 before and X25519MLKEM768
+      after. PostgreSQL 17 and earlier have only `ssl_ecdh_curve`, which takes one classical curve:
+      17.12 refuses `X25519MLKEM768` at startup ("unrecognized curve name"), so their store
+      connection stays classical. Managed services, per their documentation:
+
+      | Service | `ssl_groups` | Source |
+      |---|---|---|
+      | Amazon RDS for PostgreSQL 18 | Settable in the parameter group, without a reboot. Its default, `prime256v1:X25519`, is classical; put `X25519MLKEM768` first | [RDS: SSL with PostgreSQL](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html) |
+      | Azure Database for PostgreSQL | **Read-only**, `X25519:prime256v1`: the connection stays classical | [Azure: SSL server parameters](https://learn.microsoft.com/en-us/azure/postgresql/server-parameters/param-connections-authentication-ssl) |
+      | Cloud SQL for PostgreSQL | Not among the supported flags, so not settable | [Cloud SQL: flags](https://docs.cloud.google.com/sql/docs/postgres/flags) |
+- [ ] **An ML-DSA listener certificate works, for a private PKI.** Go 1.27 signs TLS 1.3 handshakes
+      with ML-DSA, and byward loads an ML-DSA certificate in `BYWARD_TLS_CERT_FILE` (checked in a run:
+      byward served ML-DSA-65 with X25519MLKEM768, and `byward check` and `byward doctor` read its
+      expiry and names). Give the key in PKCS#8 seed-only form (OpenSSL:
+      `-provparam ml-dsa.output_formats=seed-only`). Chrome has no plan to trust post-quantum X.509
+      certificates from public roots, and expects to support them for private PKIs only
+      ([Chrome, 2026-02-27](https://security.googleblog.com/2026/02/cultivating-robust-and-efficient.html));
+      check your clients. byward serves one certificate pair, so it cannot offer ECDSA to old clients
+      and ML-DSA to new ones. A signature cannot be forged after the fact, so this is less urgent
+      than the key exchange.
+- [ ] **CNSA 2.0.** byward's SecP384r1MLKEM1024 hybrid includes ML-KEM-1024. CNSA 2.0 requires
+      ML-KEM-1024 on its own, exclusively by 2033 for web browsers, servers and cloud services. Go
+      1.27 supports pure `MLKEM1024` through `CurvePreferences`, but byward has no setting for it
+      (#190). Whether NSA accepts a hybrid group during the transition is unverified here.
+
 ## Host and Origin allowlists
 
 Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) §1–2).
