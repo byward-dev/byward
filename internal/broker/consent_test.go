@@ -554,7 +554,7 @@ func TestAnAnswerRecordedBetweenTheReadAndTheWriteAtAnotherReplicaWins(t *testin
 				res, err := client.Do(other.answerRequest(p, c.first, nil))
 				if firstErr = err; err == nil {
 					firstStatus = res.StatusCode
-					res.Body.Close()
+					_ = res.Body.Close()
 				}
 			})
 			if res := e.answer(t, p, c.late, nil); res.StatusCode != http.StatusConflict {
