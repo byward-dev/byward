@@ -7,7 +7,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -392,7 +391,7 @@ func TestAClientAssertionIsAcceptedForTheAdvertisedAlgorithmsOnly(t *testing.T) 
 // The method a /token request presents is the one its credential uses, and none without one
 // (ADR-0034 §4): the ID-JAG redemption refuses none.
 func TestATokenRequestPresentsTheMethodItsCredentialUses(t *testing.T) {
-	basic := http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("agent:s3cret"))}}
+	basic := basicHeader("agent", "s3cret")
 	for name, tc := range map[string]struct {
 		form url.Values
 		h    http.Header

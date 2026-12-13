@@ -248,7 +248,7 @@ func TestAnIDJAGIsRedeemedOnce(t *testing.T) {
 // An ID-JAG's replay key and a client assertion's never meet (ADR-0034 §7): a client assertion
 // whose client ID is the ID-JAG issuer, with the ID-JAG's jti, spends iss + 0x00 + jti, which does
 // not block the ID-JAG.
-func TestAnIDJAGAndAClientAssertionWithOneJTIDoNotBlockEachOther(t *testing.T) {
+func TestAClientAssertionWithAnIDJAGsJTIDoesNotBlockIt(t *testing.T) {
 	e := newEnv(t, withIDJAGs(newIDJAGs()))
 	assertionKey := sha256.Sum256([]byte(idjagIssuer + "\x00" + "jti-1")) // registration's key: client ID, 0x00, jti
 	exp := t0.Add(10 * time.Minute)
