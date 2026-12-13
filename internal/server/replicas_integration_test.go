@@ -5,10 +5,13 @@ package server
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
@@ -185,6 +189,107 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		replayIsRefusedAcrossReplicas(t, pgEnv(t, srv.NewDatabase(t)))
 	})
 
+	// signInPair starts two replicas, as pair does, that sign users in at a fake Entra, each with a
+	// browser at it under the one public URL. Their broker clock runs ahead of the wall clock by what
+	// ahead adds, so a consent page's delay passes without a sleep.
+	signInPair := func(t *testing.T) (fake *fakeidp.IdP, atA, atB *testBrowser, a, b *replica, ahead func(time.Duration)) {
+		t.Helper()
+		app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{replicaPublic + "/callback/entra"}}
+		fake = fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app))
+		useFakeEntra(t, fake, app)
+		var skew atomic.Int64
+		orig := newBroker // startReplica wraps this one in turn
+		newBroker = func(c broker.Config) (*broker.Broker, error) {
+			c.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+			return orig(c)
+		}
+		_, _, a, b = pair(t)
+		newBroker = orig
+		at := func(r *replica) *testBrowser {
+			h := httptest.NewServer(r.s.Public.Handler)
+			t.Cleanup(h.Close)
+			return newTestBrowser(t, h.URL, replicaPublic)
+		}
+		return fake, at(a), at(b), a, b, func(d time.Duration) { skew.Add(int64(d)) }
+	}
+	// consentPage opens a consent page at the browser and returns how to answer it, at either replica.
+	consentPage := func(t *testing.T, at *testBrowser) (answer func(on *testBrowser, action string) *http.Response) {
+		t.Helper()
+		page := at.send(http.MethodGet, "/authorize?"+authorizeQuery(nil).Encode(), nil, nil)
+		body := readAll(t, page)
+		flow := consentFlow.FindStringSubmatch(body)
+		if page.StatusCode != http.StatusOK || flow == nil {
+			t.Fatalf("authorize: %d, want the consent page: %.300s", page.StatusCode, body)
+		}
+		return func(on *testBrowser, action string) *http.Response {
+			t.Helper()
+			res := on.send(http.MethodPost, "/consent", url.Values{"flow": {html.UnescapeString(flow[1])}, "action": {action}}, page.Cookies())
+			_ = res.Body.Close()
+			return res
+		}
+	}
+
+	t.Run("a consent answer at one replica is the answer at the other", func(t *testing.T) {
+		// Allow goes on to the IdP (303); Deny goes back to the client (302). A different answer at B
+		// is refused (409), and the first answer sent again at B gets the first answer's response (#903).
+		for _, tc := range []struct {
+			first, then string
+			proceeds    int
+		}{
+			{"allow", "deny", http.StatusSeeOther},
+			{"deny", "allow", http.StatusFound},
+		} {
+			t.Run(tc.first+" at A, then "+tc.then+" at B", func(t *testing.T) {
+				_, atA, atB, a, b, ahead := signInPair(t)
+				answer := consentPage(t, atA)
+				ahead(broker.ConsentDelay)
+				if res := answer(atA, tc.first); res.StatusCode != tc.proceeds {
+					t.Fatalf("%s at A: %d, want %d", tc.first, res.StatusCode, tc.proceeds)
+				}
+				if res := answer(atB, tc.then); res.StatusCode != http.StatusConflict {
+					t.Fatalf("%s at B after %s at A: %d, want 409", tc.then, tc.first, res.StatusCode)
+				}
+				if res := answer(atB, tc.first); res.StatusCode != tc.proceeds {
+					t.Fatalf("%s again at B: %d, want %d as at A", tc.first, res.StatusCode, tc.proceeds)
+				}
+				// One answer, so one record of it between the replicas.
+				event := map[string]string{"allow": `"event":"consent_granted"`, "deny": `"event":"consent_denied"`}[tc.first]
+				if n := strings.Count(a.logs.String()+b.logs.String(), event); n != 1 {
+					t.Fatalf("%s records: %d, want 1 between the replicas", event, n)
+				}
+			})
+		}
+	})
+
+	t.Run("a sign-in finished at one replica is refused at the other", func(t *testing.T) {
+		// The IdP's redirect back is replayed at B with the same login cookie: the login is spent in the
+		// store, so B refuses it before it reaches the IdP (#150, #905).
+		fake, atA, atB, _, b, ahead := signInPair(t)
+		answer := consentPage(t, atA)
+		ahead(broker.ConsentDelay)
+		toIdP := answer(atA, "allow")
+		if toIdP.StatusCode != http.StatusSeeOther {
+			t.Fatalf("allow at A: %d, want 303 to the IdP", toIdP.StatusCode)
+		}
+		idpRes, err := fake.HTTPClient().Get(toIdP.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = idpRes.Body.Close()
+		back, _ := url.Parse(idpRes.Header.Get("Location"))
+		callback := back.Path + "?" + back.RawQuery
+		res := atA.send(http.MethodGet, callback, nil, toIdP.Cookies())
+		_ = res.Body.Close()
+		if loc, err := url.Parse(res.Header.Get("Location")); res.StatusCode != http.StatusFound || err != nil || loc.Query().Get("code") == "" {
+			t.Fatalf("callback at A: %d to %q, want the client's code", res.StatusCode, res.Header.Get("Location"))
+		}
+		res = atB.send(http.MethodGet, callback, nil, toIdP.Cookies())
+		if body := readAll(t, res); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "This sign-in has expired.") ||
+			!strings.Contains(b.logs.String(), `"reason":"sign-in state missing, invalid or expired"`) {
+			t.Fatalf("the same callback at B: %d, want 400 \"This sign-in has expired.\" and a refused login recorded: %.300s", res.StatusCode, body)
+		}
+	})
+
 	t.Run("a restore is found while the replicas run, with one new epoch", func(t *testing.T) {
 		_, db, a, b := pair(t)
 		ua := seedSignedInUser(t, a.wired, "ua", time.Now())
@@ -218,6 +323,9 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		}
 	})
 }
+
+// replicaPublic is the replicas' public URL, as postgresEnv sets it, without its path.
+const replicaPublic = "https://mcp.example.com"
 
 // replica is one wired server with its background work running.
 type replica struct {
