@@ -40,6 +40,11 @@ func (b *Broker) grantTypes() []string {
 // token may still be good, so it is not the client's fault.
 var cannotIssue = tokenError{http.StatusInternalServerError, "server_error", "the proxy could not issue a token"}
 
+// clientAuthFailed is the one answer to an unknown client ID and to a known client whose
+// authentication failed, at /token and /revoke: the same status, code and description, so the
+// answer does not say whether a client ID exists (#939).
+var clientAuthFailed = tokenError{http.StatusUnauthorized, "invalid_client", "client authentication failed"}
+
 // tokenError is an RFC 6749 §5.2 error. Descriptions are fixed strings plus the request ID, never
 // IdP or store text (ADR-0013 §4, ADR-0021 §2).
 type tokenError struct {
@@ -107,7 +112,7 @@ func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, 
 		// RFC 6749 §2.3.1: the Basic user is form-encoded, as registration compares it.
 		u, err := url.QueryUnescape(user)
 		if err != nil {
-			b.tokenFail(w, r, tokenError{http.StatusUnauthorized, "invalid_client", "client authentication failed"})
+			b.tokenFail(w, r, clientAuthFailed)
 			return nil, false
 		}
 		clientID = u
@@ -135,7 +140,7 @@ func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, 
 		if why, refused := refusalReason(err); refused && onRefused != nil {
 			onRefused(r, clientID, now, why)
 		}
-		b.tokenFail(w, r, tokenError{http.StatusUnauthorized, "invalid_client", "unknown client"})
+		b.tokenFail(w, r, clientAuthFailed)
 		return nil, false
 	}
 	if err := client.Authenticate(ctx, f, r.Header, b.tokenEndpoint(), now); err != nil {
@@ -155,7 +160,7 @@ func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, 
 		if errors.Is(err, registration.ErrKeysRefused) { // the client's jwks_uri is unusable, not its assertion
 			b.clientLookupFailed(ctx, clientID, client, err)
 		}
-		b.tokenFail(w, r, tokenError{http.StatusUnauthorized, "invalid_client", "client authentication failed"})
+		b.tokenFail(w, r, clientAuthFailed)
 		return nil, false
 	}
 	return client, true

@@ -49,7 +49,6 @@ competes for time.
    ([PostgreSQL](docs/how-to/postgres.md), [Known gaps](docs/security-posture.md#known-gaps)).
 4. **Token hardening.**
    - A sealing key per purpose ([ADR-0006](docs/adr/0006-token-model.md) §8).
-   - Failed client authentication throttled per client.
    - Sender-constrained refresh tokens (DPoP) once clients support them.
    - A page where users review and revoke their own access.
 
