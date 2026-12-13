@@ -55,8 +55,8 @@ yours to configure:
 
       | Ingress | Client hop | Hop to byward | Source |
       |---|---|---|---|
-      | nginx, built with OpenSSL 3.5 or later | Hybrid by default | Hybrid by default (`proxy_pass https://`) | Run: nginx 1.31.11 image with OpenSSL 3.5.10, both hops agreed X25519MLKEM768. Use OpenSSL 3.5.6 or later in 3.5, 3.6.2 or later in 3.6: before those, a server whose group list uses the `DEFAULT` keyword can settle on a classical group when the client's first keyshare is classical ([CVE-2026-2673](https://openssl-library.org/news/secadv/20260313.txt)) |
-      | Envoy 1.40 or later | Hybrid by default | Hybrid by default: the same default groups apply to upstream TLS | [Envoy 1.40.0 changelog](https://github.com/envoyproxy/envoy/blob/main/changelogs/1.40.0.yaml) (runtime flag `envoy.reloadable_features.pqc_default_ecdh_curves`); [`ecdh_curves`](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/transport_sockets/tls/v3/common.proto). Envoy 1.39 and earlier: classical unless `ecdh_curves` names it |
+      | nginx, built with OpenSSL 3.5 or later | Hybrid by default | Hybrid by default (`proxy_pass https://`) | Run: nginx 1.31.11 image with OpenSSL 3.5.10, both hops agreed X25519MLKEM768. Use OpenSSL 3.5.6 or later in 3.5, 3.6.2 or later in 3.6: before those, a server whose group list uses the `DEFAULT` keyword can settle on a classical group when the client's initial keyshares hold only classical groups ([CVE-2026-2673](https://openssl-library.org/news/secadv/20260313.txt)) |
+      | Envoy 1.40 or later | Hybrid by default | Hybrid by default: the same default groups apply to upstream TLS | [Envoy 1.40.0 changelog](https://github.com/envoyproxy/envoy/blob/v1.40.0/changelogs/1.40.0.yaml) (runtime flag `envoy.reloadable_features.pqc_default_ecdh_curves`). Envoy 1.39 and earlier: classical unless `ecdh_curves` names it |
       | AWS Application and Network Load Balancer | Hybrid with a post-quantum security policy, such as `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`: the console's default. **Classical** with `ELBSecurityPolicy-2016-08`, the default from the AWS CLI, CloudFormation and the CDK | Follows the listener's policy: hybrid with a post-quantum one, classical otherwise; not separately configurable | AWS security policies for [ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html) and [NLB](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/describe-ssl-policies.html) |
       | Azure Front Door | Hybrid by default (the `Standard` key exchange policy) | **Not covered**: a separate connection the policy doesn't configure; Microsoft documents no groups for it | [Azure: TLS key exchange policy](https://learn.microsoft.com/en-us/azure/frontdoor/tls-key-exchange-policy) |
       | Google Cloud load balancers | Hybrid by default | **Not supported**: post-quantum key exchange is for frontend connections only | [Google Cloud: post-quantum TLS](https://docs.cloud.google.com/load-balancing/docs/post-quantum-tls) |
@@ -82,22 +82,25 @@ yours to configure:
       | Service | `ssl_groups` | Source |
       |---|---|---|
       | Amazon RDS for PostgreSQL 18 | Settable in the parameter group, without a reboot. Its default, `prime256v1:X25519`, is classical; put `X25519MLKEM768` first | [RDS: SSL with PostgreSQL](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html) |
-      | Azure Database for PostgreSQL | **Read-only**, `X25519:prime256v1`: the connection stays classical | [Azure: SSL server parameters](https://learn.microsoft.com/en-us/azure/postgresql/server-parameters/param-connections-authentication-ssl) |
+      | Azure Database for PostgreSQL | **Read-only**, `X25519:prime256v1`: the connection stays classical | [Azure: SSL server parameters](https://learn.microsoft.com/en-us/azure/postgresql/parameters/parameters-connections-authentication-ssl) |
       | Cloud SQL for PostgreSQL | Not among the supported flags, so not settable | [Cloud SQL: flags](https://docs.cloud.google.com/sql/docs/postgres/flags) |
 - [ ] **An ML-DSA listener certificate works, for a private PKI.** Go 1.27 signs TLS 1.3 handshakes
       with ML-DSA, and byward loads an ML-DSA certificate in `BYWARD_TLS_CERT_FILE` (checked in a run:
       byward served ML-DSA-65 with X25519MLKEM768, and `byward check` and `byward doctor` read its
       expiry and names). Give the key in PKCS#8 seed-only form (OpenSSL:
-      `-provparam ml-dsa.output_formats=seed-only`). Chrome has no plan to trust post-quantum X.509
-      certificates from public roots, and expects to support them for private PKIs only
-      ([Chrome, 2026-02-27](https://security.googleblog.com/2026/02/cultivating-robust-and-efficient.html));
+      `-provparam ml-dsa.output_formats=seed-only`). Chrome has no immediate plan to add traditional
+      X.509 certificates with post-quantum algorithms to its root store, and expects to support them
+      for private PKIs only
+      ([Chrome, 2026-02-27](https://blog.google/security/cultivating-a-robust-and-efficient-quantum-safe-https/));
       check your clients. byward serves one certificate pair, so it cannot offer ECDSA to old clients
       and ML-DSA to new ones. A signature cannot be forged after the fact, so this is less urgent
       than the key exchange.
-- [ ] **CNSA 2.0.** byward's SecP384r1MLKEM1024 hybrid includes ML-KEM-1024. CNSA 2.0 requires
-      ML-KEM-1024 on its own, exclusively by 2033 for web browsers, servers and cloud services. Go
-      1.27 supports pure `MLKEM1024` through `CurvePreferences`, but byward has no setting for it
-      (#190). Whether NSA accepts a hybrid group during the transition is unverified here.
+- [ ] **CNSA 2.0.** byward's SecP384r1MLKEM1024 hybrid includes ML-KEM-1024. CNSA 2.0 asks for
+      ML-KEM-1024 on its own, exclusively by 2033 for web browsers, servers and cloud services as its
+      timeline is widely reported; this was not checked against NSA's own documents, which could not
+      be fetched. Go 1.27 supports pure `MLKEM1024` through `CurvePreferences`, but byward has no
+      setting for it (#190). Whether NSA accepts a hybrid group during the transition is also
+      unverified here.
 
 ## Host and Origin allowlists
 
