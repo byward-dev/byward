@@ -480,13 +480,17 @@ const alertProtocolVersion = 70
 // TLS 1.1 client may (RFC 4346 §7.4.1.2), so no supported_versions extension names a later version.
 func offerTLS11(t *testing.T, addr string) byte {
 	t.Helper()
-	hello := []byte{0x03, 0x02}                                                       // client_version: TLS 1.1
-	hello = append(hello, make([]byte, 32)...)                                        // random
-	hello = append(hello, 0)                                                          // session_id: empty
-	hello = append(hello, 0x00, 0x02, 0xc0, 0x13)                                     // cipher_suites: TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
-	hello = append(hello, 0x01, 0x00)                                                 // compression_methods: null
-	msg := append([]byte{0x01, 0, byte(len(hello) >> 8), byte(len(hello))}, hello...) // client_hello
-	record := append([]byte{0x16, 0x03, 0x01, byte(len(msg) >> 8), byte(len(msg))}, msg...)
+	// The record and handshake lengths are written out: the hello is 41 bytes, its message 45.
+	record := []byte{0x16, 0x03, 0x01, 0x00, 45}    // handshake record, TLS 1.0 record version
+	record = append(record, 0x01, 0x00, 0x00, 41)   // client_hello
+	record = append(record, 0x03, 0x02)             // client_version: TLS 1.1
+	record = append(record, make([]byte, 32)...)    // random
+	record = append(record, 0)                      // session_id: empty
+	record = append(record, 0x00, 0x02, 0xc0, 0x13) // cipher_suites: TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+	record = append(record, 0x01, 0x00)             // compression_methods: null
+	if len(record) != 5+45 {
+		t.Fatalf("the hand-written TLS 1.1 ClientHello is %d bytes, want 50", len(record))
+	}
 	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)

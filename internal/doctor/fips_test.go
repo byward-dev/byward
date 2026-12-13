@@ -57,7 +57,7 @@ func TestEveryPinnedFIPSModuleIsValidated(t *testing.T) {
 	pinned := regexp.MustCompile(`GOFIPS140\s*=\s*"?(v[0-9.]+|[a-z]+)\b|fips_module=(v[0-9.]+|[a-z]+)\b`)
 	versions := map[string][]string{}
 	for _, f := range []string{".goreleaser.yaml", "mise.toml", "scripts/dist-check.sh", "scripts/image-smoke.sh"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", f))
+		b, err := os.ReadFile(filepath.Join("..", "..", f)) //nolint:gosec // G304: a repository file the test names
 		if err != nil {
 			t.Fatal(err)
 		}
