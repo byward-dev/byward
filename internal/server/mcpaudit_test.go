@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -387,4 +389,28 @@ func TestEachWayARequestEndsIsAuditedAsItEnded(t *testing.T) {
 			t.Fatalf("answered %v, logged %q; want the request answered and nothing logged", answered, logs.String())
 		}
 	})
+}
+
+// A request served by several goroutines that each mint an assertion, as a gateway's fan-out
+// sub-requests will (#907 G4), is audited once, with the jti of one of them. Run with -race, the
+// test shows their records do not race.
+func TestAssertionsMintedConcurrentlyForOneRequestAreAuditedOnceWithOneOfThem(t *testing.T) {
+	var logs bytes.Buffer
+	rec := audit.New(logging.New(&logs, "json"), nil, time.Now)
+	jtis := []string{"jti-a", "jti-b", "jti-c", "jti-d"}
+	h := auditRequests(rec, "entra", func(string) bool { return true }, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var wg sync.WaitGroup
+		for _, jti := range jtis {
+			wg.Go(func() { recordMinted(r.Context(), jti) })
+		}
+		wg.Wait()
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(toolCall)))
+	events := auditRecords(t, logs.String(), audit.MCPRequestHandled)
+	if len(events) != 1 {
+		t.Fatalf("want one mcp_request_handled: %s", logs.String())
+	}
+	if got, _ := events[0]["assertion_id"].(string); !slices.Contains(jtis, got) {
+		t.Errorf("assertion_id %q; want one of %v", got, jtis)
+	}
 }
