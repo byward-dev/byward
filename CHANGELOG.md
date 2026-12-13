@@ -73,6 +73,11 @@ What changed in each byward release, for the operators who run it. The format fo
   dropped uncounted, and what it drops, with the unreported counts of keys removed from the table, is
   reported as `suppressed=N` on its next record or, once the table has room, the next new key's first. The table is swept at most once a minute. The limit stays
   per replica ([#904](https://github.com/byward-dev/byward/issues/904)).
+- **An unknown client ID gets the same answer as a wrong credential:** at `/token` and `/revoke`, both
+  are 401 `invalid_client` with the description "client authentication failed"; an unknown client ID
+  was "unknown client" before, which told whether a client ID exists. The audit record is unchanged
+  (`token_rejected`, `reason` `invalid_client`). Failed client authentication stays limited per
+  address, by decision ([security posture](docs/security-posture.md#ways-to-authenticate), [#939](https://github.com/byward-dev/byward/issues/939)).
 
 ## [0.7.0] - 2026-12-12
 

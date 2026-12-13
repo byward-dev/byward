@@ -172,7 +172,8 @@ verifier that expects anything else refuses every request. The issuer is byward'
 There is no replay cache: the 60-second lifetime and the per-upstream `aud` bound replay.
 
 These examples are the verifiers byward's contract tests run (`internal/assertion/gosdk_contract_test.go`,
-`scripts/assertion/`). Examples, not a library.
+`scripts/assertion/`). Examples, not a library. The contract tests also run an ES256-only verifier on
+go-jose v4.1.7, a release from before ML-DSA, which accepts the proxy's EC assertions.
 
 ### Go: go-sdk
 
