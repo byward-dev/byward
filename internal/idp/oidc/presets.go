@@ -36,6 +36,9 @@ type Preset struct {
 	// ExchangeSetup is what the operator configures at the IdP for an RFC 8693 token exchange by
 	// byward's client (ADR-0033): the fix named when the IdP refuses one. "" is the generic advice.
 	ExchangeSetup string
+	// IDJAGIssuer derives the issuer of the IdP's ID-JAGs from the configured issuer, when it is
+	// another (ADR-0034 §2); nil means the configured issuer.
+	IDJAGIssuer func(issuer string) string
 }
 
 // Presets by name; "" is plain OIDC.
@@ -78,6 +81,16 @@ var Presets = map[string]Preset{
 		// Okta refuses PS256 ("The client_assertion JWT signature algorithm is invalid.") and its
 		// discovery lists no client assertion algorithms (measured 2026-11-13, #306).
 		RefusedAssertionAlgs: []string{"PS256"},
+		// Okta's org authorization server issues its ID-JAGs (developer.okta.com, Validate an ID-JAG):
+		// its issuer is the origin of the custom server's issuer, which ADR-0034 §2 derives and the
+		// discovery check (issuer equal, exactly) verifies, also on a custom domain.
+		IDJAGIssuer: func(iss string) string {
+			u, err := url.Parse(iss)
+			if err != nil {
+				return ""
+			}
+			return u.Scheme + "://" + u.Host
+		},
 		CheckIssuer: func(iss string) error {
 			if !strings.Contains(iss, "/oauth2/") {
 				return errors.New("okta: use a custom authorization server issuer (https://{domain}/oauth2/{id}), not the org authorization server")

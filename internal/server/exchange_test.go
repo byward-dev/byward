@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/broker"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/idp"
@@ -76,22 +74,7 @@ func newExchangeEnvWithKey(t *testing.T, idpName string, key *fakeidp.Certificat
 		"BYWARD_PUBLIC_URL="+oboPublic+"/mcp", "BYWARD_UPSTREAM_URL="+e.up.URL+"/mcp")
 	settings = append(settings, env...)
 	// The fake serves http on loopback, which only development mode accepts for an issuer.
-	cfg, _, err := config.Load([]string{"--dev"}, settings, os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(context.Background(), cfg, logging.New(e.logs, "json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if s.closeStore != nil {
-			_ = s.closeStore()
-		}
-	})
-	e.proxy = s
-	e.srv = httptest.NewServer(s.Public.Handler)
-	t.Cleanup(e.srv.Close)
+	e.serve(t, []string{"--dev"}, settings)
 	return e
 }
 

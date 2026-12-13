@@ -95,6 +95,7 @@ the cause, never by its path.
 | `--cimd` | `BYWARD_CIMD` | true | accept MCP clients identified by a Client ID Metadata Document URL (Claude, VS Code) and advertise it; false turns it off (docs/how-to/cimd.md) |
 | `--cimd-trusted-hosts` | `BYWARD_CIMD_TRUSTED_HOSTS` | — | comma-separated hosts whose client metadata documents you vouch for: their apps show as trusted by you on the consent page (docs/how-to/cimd.md) |
 | `--cimd-allowed-hosts` | `BYWARD_CIMD_ALLOWED_HOSTS` | — | comma-separated hosts allowed to publish client metadata documents besides the trusted ones; empty allows any host (docs/how-to/cimd.md) |
+| `--id-jag` | `BYWARD_ID_JAG` | false | redeem ID-JAGs at /token (Enterprise-Managed Authorization): a static or CIMD client that lists the jwt-bearer grant and authenticates with a secret or a signed assertion exchanges an ID-JAG from the IdP for an access token, with no sign-in page; OIDC IdPs only, refused with entra and with BYWARD_OIDC_SUBJECT_CLAIM other than sub (ADR-0034) |
 
 ## App-only callers
 

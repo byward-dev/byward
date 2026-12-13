@@ -123,7 +123,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		Audit: o.Audit, Limiter: ratelimit.New(cfg.OAuthRateLimits, maxRateLimitKeys, time.Now, o.Metrics.RateLimited),
 		ObserveIdP:      func(op, outcome string, d time.Duration) { o.Metrics.IdP(ip.name, op, outcome, d) },
 		ObserveIdPAlert: func(op, reason string) { o.Metrics.IdPAlert(ip.name, op, reason) },
-		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: assertionJWKSURI(cfg, parts)})
+		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: assertionJWKSURI(cfg, parts), IDJAG: idJAGVerifier(cfg, ip)})
 	if err != nil {
 		return nil, err
 	}
@@ -269,4 +269,13 @@ func alertReasons() []string {
 		r[i] = string(a)
 	}
 	return r
+}
+
+// idJAGVerifier is the OIDC adapter when BYWARD_ID_JAG is on (ADR-0034), else nil, which leaves the
+// jwt-bearer grant unsupported. Config refuses the setting with Entra, which issues no ID-JAGs.
+func idJAGVerifier(cfg *config.Config, ip *identityProvider) broker.IDJAGVerifier {
+	if !cfg.IDJAG || ip.oidc == nil {
+		return nil
+	}
+	return ip.oidc
 }

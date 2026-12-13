@@ -322,7 +322,9 @@ func (s switchable) Client(ctx context.Context, id string) (registration.Client,
 
 type noRefresh struct{ registration.Client }
 
-func (noRefresh) AllowsGrantType(g string) bool { return g != "refresh_token" }
+func (n noRefresh) AllowsGrantType(g string) bool {
+	return g != "refresh_token" && n.Client.AllowsGrantType(g)
+}
 
 type badAssertion struct{ registration.Client }
 

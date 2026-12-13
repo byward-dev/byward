@@ -194,9 +194,9 @@ type Logins interface {
 	SpendLogin(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error
 }
 
-// ClientAssertions records the private_key_jwt client assertions /token has accepted (ADR-0008 §6,
-// #227), so an assertion is single use across every replica. Only a hash of its replay key is
-// stored, never the jti itself.
+// ClientAssertions records the assertions /token has accepted, so each is single use across every
+// replica: private_key_jwt client assertions (ADR-0008 §6, #227) and ID-JAGs (ADR-0034 §7), in key
+// spaces that never meet. Only a hash of its replay key is stored, never the jti itself.
 type ClientAssertions interface {
 	// SpendAssertion records the assertion with this hash as spent until expiresAt, in one atomic
 	// step: the first call is nil, a later one before expiresAt ErrConsumed. A record past its expiry

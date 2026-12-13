@@ -74,7 +74,15 @@ func newOBOEnvWith(t *testing.T, scopes string, env []string, opts ...fakeidp.Op
 	}
 	t.Cleanup(e.up.Close)
 	settings := append(authEnv(t), "BYWARD_PUBLIC_URL="+oboPublic+"/mcp", "BYWARD_UPSTREAM_URL="+e.up.URL+"/mcp", "BYWARD_OBO_SCOPES="+scopes)
-	cfg, _, err := config.Load(nil, append(settings, env...), os.ReadFile)
+	e.serve(t, nil, append(settings, env...))
+	return e
+}
+
+// serve starts the proxy loaded from args and settings, logging to e.logs, on e.srv; both are
+// closed when the test ends.
+func (e *oboEnv) serve(t *testing.T, args, settings []string) {
+	t.Helper()
+	cfg, _, err := config.Load(args, settings, os.ReadFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +98,6 @@ func newOBOEnvWith(t *testing.T, scopes string, env []string, opts ...fakeidp.Op
 	e.proxy = s
 	e.srv = httptest.NewServer(s.Public.Handler)
 	t.Cleanup(e.srv.Close)
-	return e
 }
 
 // send makes a request to the proxy as the browser or client would, for host mcp.example.com.

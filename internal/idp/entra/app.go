@@ -27,24 +27,17 @@ func (p *Provider) VerifyApp(ctx context.Context, raw string) (idp.App, error) {
 	if err := p.checkIssuer(idp.StringClaim(c, "iss"), c); err != nil {
 		return idp.App{}, err
 	}
-	if !onlyAudience(c["aud"], p.cfg.ClientID) {
+	if !idp.OnlyAudience(c["aud"], p.cfg.ClientID) {
 		return idp.App{}, errors.New("entra: app-only token audience is not our client only")
 	}
-	now := p.cfg.Now()
-	exp, ok := idp.TimeClaim(c, "exp")
-	if !ok {
-		return idp.App{}, errors.New("entra: app-only token has no exp")
-	}
-	if !now.Before(exp.Add(idp.Leeway)) {
+	exp, err := idp.CheckTimes(c, p.cfg.Now(), idp.TimeRules{RequireIAT: true})
+	switch {
+	case errors.Is(err, idp.ErrExpired):
 		return idp.App{}, idp.ErrAppTokenExpired
+	case err != nil:
+		return idp.App{}, fmt.Errorf("entra: app-only token %w", err)
 	}
-	iat, ok := idp.TimeClaim(c, "iat")
-	if !ok || iat.After(now.Add(idp.Leeway)) {
-		return idp.App{}, errors.New("entra: app-only token iat missing or in the future")
-	}
-	if nbf, ok := idp.TimeClaim(c, "nbf"); ok && nbf.After(now.Add(idp.Leeway)) {
-		return idp.App{}, errors.New("entra: app-only token not yet valid")
-	}
+	iat, _ := idp.TimeClaim(c, "iat") // required by CheckTimes
 	// idtyp is "the most accurate way" to tell app-only from delegated; scp is only on delegated
 	// tokens. Either one wrong is a user's token (ADR-0022 Context).
 	if _, scp := c["scp"]; scp || idp.StringClaim(c, "idtyp") != "app" {
@@ -61,17 +54,6 @@ func (p *Provider) VerifyApp(ctx context.Context, raw string) (idp.App, error) {
 		return idp.App{}, err
 	}
 	return idp.App{Tenant: tid, ObjectID: oid, ClientID: azp, Roles: roles, TokenID: idp.StringClaim(c, "uti"), IssuedAt: iat, Expiry: exp}, nil
-}
-
-// onlyAudience is aud naming our client and nothing else.
-func onlyAudience(aud any, clientID string) bool {
-	switch a := aud.(type) {
-	case string:
-		return a == clientID
-	case []any:
-		return len(a) == 1 && a[0] == clientID
-	}
-	return false
 }
 
 // stringList is an absent claim (no roles) or an array of strings; anything else is malformed.

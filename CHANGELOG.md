@@ -22,6 +22,12 @@ What changed in each byward release, for the operators who run it. The format fo
   out, a client has the code and refresh grants as before. `redirect_uris` are needed only with
   `authorization_code`. A CIMD client keeps the jwt-bearer grant its document lists; a DCR client
   never gets it. Nothing redeems an ID-JAG yet ([#920](https://github.com/byward-dev/byward/pull/920), [#804](https://github.com/byward-dev/byward/issues/804)).
+- **ID-JAG redemption at `/token`, off by default:** with `BYWARD_ID_JAG=true` and an OIDC IdP whose
+  user key is `sub`, a static or CIMD client that authenticates and lists the jwt-bearer grant can
+  redeem an ID-JAG its IdP issued it for one access token, without a sign-in. Each redemption runs
+  the access gate, is spent once, gets no refresh token, and is audited with `grant_origin: id-jag`.
+  A resource whose upstream needs the user's IdP token refuses it. The setting is refused at startup
+  with Entra or another subject claim ([#923](https://github.com/byward-dev/byward/pull/923), [#804](https://github.com/byward-dev/byward/issues/804)).
 
 ## [0.7.0] - 2026-12-12
 

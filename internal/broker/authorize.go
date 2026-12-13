@@ -32,7 +32,7 @@ func (b *Broker) metadataHandler() http.Handler {
 		"token_endpoint":           b.tokenEndpoint(),
 		"response_types_supported": []string{"code"},
 		"response_modes_supported": []string{"query"},
-		"grant_types_supported":    grantTypes,
+		"grant_types_supported":    b.grantTypes(),
 		"revocation_endpoint":      b.cfg.Issuer + "/revoke",
 		// ADR-0006 §7: like the token endpoint, secret methods are not advertised.
 		"revocation_endpoint_auth_methods_supported":       registration.MetadataAuthMethods(),
@@ -47,6 +47,9 @@ func (b *Broker) metadataHandler() http.Handler {
 		"scopes_supported": SupportedScopes(b.cfg.Resources...),
 		"authorization_response_iss_parameter_supported": true,
 		"client_id_metadata_document_supported":          b.cfg.CIMD, // ADR-0008 §1
+	}
+	if b.cfg.IDJAG != nil {
+		md["authorization_grant_profiles_supported"] = []string{idJAGProfile} // ADR-0034 §9
 	}
 	if b.cfg.Registrar != nil {
 		md["registration_endpoint"] = b.cfg.Issuer + "/register" // ADR-0008 §1, RFC 7591
@@ -472,15 +475,10 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		b.page(w, r, http.StatusBadRequest, staleResourceTitle, staleResourceHint)
 		return
 	}
-	if err := b.gate(res).Allow(ctx, id); err != nil {
-		var d Denial
-		if !errors.As(err, &d) {
-			failed(err)
-			return
-		}
-		// Every denial is audited (ADR-0015 §5): the rule and pseudonymous keys only, no email or name.
-		b.cfg.Audit.Record(r, audit.Event{Name: audit.AccessDenied, Outcome: audit.Failure, Reason: d.DeniedRule(),
-			ClientID: l.ClientID, UserKey: id.Subject, IdP: b.cfg.IdPName})
+	if denied, err := b.admit(r, res, id, l.ClientID, ""); err != nil {
+		failed(err)
+		return
+	} else if denied {
 		if l.Silent { // a silent sign-in's browser shows no page to anyone (ADR-0015 §2, clarified for #126); never name the rule
 			b.redirectError(w, r, l.RedirectURI, l.State, "access_denied", "access denied by the operator's policy")
 			return

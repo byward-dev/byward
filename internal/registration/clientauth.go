@@ -36,7 +36,7 @@ const clientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bea
 const (
 	MaxAssertionLifetime = 5 * time.Minute
 	AssertionLeeway      = idp.Leeway
-	MaxJTILen            = 256
+	MaxJTILen            = idp.MaxJTILen
 )
 
 var assertionAlgs = []jose.SignatureAlgorithm{jose.RS256, jose.PS256, jose.ES256}
@@ -137,6 +137,18 @@ func presented(hasBasic bool, form url.Values) []AuthMethod {
 	return m
 }
 
+// PresentedMethod is the authentication method a /token request presents, by presented's rule: None
+// when it presents no credential. After Authenticate passed, one method or none was presented, so it
+// is the one Authenticate checked: a client registered for none and another method may send none,
+// which the ID-JAG redemption refuses (ADR-0034 §4).
+func PresentedMethod(form url.Values, h http.Header) AuthMethod {
+	_, _, hasBasic, _ := basicAuth(h)
+	if used := presented(hasBasic, form); len(used) > 0 {
+		return used[0]
+	}
+	return None
+}
+
 // basicAuth parses RFC 6749 §2.3.1 Basic credentials, which are form-encoded inside.
 func basicAuth(h http.Header) (id, secret string, ok bool, err error) {
 	r := http.Request{Header: h}
@@ -181,19 +193,12 @@ func (c *clientAuth) checkAssertion(ctx context.Context, raw, tokenEndpoint stri
 	if !audienceContains(claims["aud"], tokenEndpoint) {
 		return invalid("client assertion aud is not our token endpoint")
 	}
-	exp, ok := idp.TimeClaim(claims, "exp")
+	exp, err := idp.CheckTimes(claims, now, idp.TimeRules{MaxAhead: MaxAssertionLifetime})
 	switch {
-	case !ok:
-		return invalid("client assertion has no exp")
-	case !now.Before(exp.Add(AssertionLeeway)):
-		return invalid("client assertion expired")
-	case exp.After(now.Add(MaxAssertionLifetime + AssertionLeeway)):
+	case errors.Is(err, idp.ErrExpTooFarAhead):
 		return invalid("client assertion exp is more than 5 minutes ahead")
-	}
-	for _, k := range []string{"nbf", "iat"} {
-		if t, ok := idp.TimeClaim(claims, k); ok && t.After(now.Add(AssertionLeeway)) {
-			return invalid("client assertion " + k + " is in the future")
-		}
+	case err != nil:
+		return invalid("client assertion " + err.Error())
 	}
 	jti := idp.StringClaim(claims, "jti")
 	if jti == "" || len(jti) > MaxJTILen {

@@ -118,6 +118,8 @@ type Config struct {
 	// Dynamic client registration (slice 2.2, ADR-0008 §2-3) and the client denylist (§9).
 	DCR            bool
 	ClientDenylist []string
+	// IDJAG: /token redeems ID-JAGs with the jwt-bearer grant (ADR-0034).
+	IDJAG bool
 	// InContainer is set when the proxy runs in a container (/.dockerenv or /run/.containerenv)
 	// with its own network namespace; host networking does not count (see ownNetwork).
 	InContainer bool
@@ -190,6 +192,7 @@ var authSettings = []func(*Config, *Resource, *Values) []error{
 	proxyOwn((*Config).idp),
 	proxyOwn((*Config).gate),
 	proxyOwn((*Config).appTokens),
+	proxyOwn((*Config).idJAG),
 	proxyOwn((*Config).paths),
 	proxyOwn((*Config).storeBackend),
 	proxyOwn((*Config).refreshGrace),

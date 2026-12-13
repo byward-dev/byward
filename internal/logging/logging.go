@@ -56,6 +56,8 @@ var allowed = map[string]bool{
 	// identifiers, never credentials.
 	"log.type": true, "schema_version": true, "event": true, "outcome": true, "client_id": true,
 	"client_trust": true, "grant_id": true, "key_id": true, "idp": true,
+	// Where a token_issued record's grant came from when not a sign-in: id-jag, a fixed word (ADR-0034 §6).
+	"grant_origin": true,
 	// An MCP request Guard admitted (mcp_request_handled, #773): who sent it, the Mcp-Name header
 	// decoded (client-supplied text, so redacted and escaped as every value is), and the identity
 	// assertion's jti, an identifier, never the assertion.

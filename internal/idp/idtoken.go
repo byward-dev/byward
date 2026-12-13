@@ -96,32 +96,19 @@ func checkClaims(c map[string]any, r TokenRules) error {
 	if err := r.Issuer(iss, c); err != nil {
 		return err
 	}
-	switch aud := c["aud"].(type) {
-	case string:
-		if aud != r.ClientID {
-			return errors.New("idp: ID token audience is not our client")
-		}
-	case []any:
-		// No audience besides ours is trusted (OIDC Core §3.1.3.7 step 3).
-		if len(aud) != 1 || aud[0] != r.ClientID {
-			return errors.New("idp: ID token audience must be our client only")
-		}
-	default:
-		return errors.New("idp: ID token has no audience")
+	if !OnlyAudience(c["aud"], r.ClientID) {
+		return errors.New("idp: ID token audience is not our client only")
 	}
 	if azp, ok := c["azp"]; ok && azp != r.ClientID {
 		return errors.New("idp: ID token azp is not our client")
 	}
-	now := r.Now()
-	exp, ok := numericDate(c["exp"])
-	if !ok || !now.Before(exp.Add(Leeway)) {
+	// The doctor quotes these texts (entra's tokenChecks).
+	switch _, err := CheckTimes(c, r.Now(), TimeRules{RequireIAT: true}); {
+	case errors.Is(err, ErrNoExp), errors.Is(err, ErrExpired):
 		return errors.New("idp: ID token expired")
-	}
-	iat, ok := numericDate(c["iat"])
-	if !ok || iat.After(now.Add(Leeway)) {
+	case errors.Is(err, ErrNoIAT), errors.Is(err, ErrIATInFuture):
 		return errors.New("idp: ID token iat missing or in the future")
-	}
-	if nbf, ok := numericDate(c["nbf"]); ok && nbf.After(now.Add(Leeway)) {
+	case err != nil:
 		return errors.New("idp: ID token not yet valid")
 	}
 	if r.Nonce != "" {

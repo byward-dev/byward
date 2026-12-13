@@ -110,6 +110,12 @@ type Client struct {
 	// (or an API that needs none), false for an API that requires one the client lacks; an API not
 	// listed does not exist.
 	ExchangeAudiences map[string]bool
+	// IDJAG lets the client exchange an ID token for an ID-JAG (ADR-0034; Janssen's
+	// identity_assertion_authz_grant feature, generic only).
+	IDJAG bool
+	// IDJAGClientID is the client_id the ID-JAGs issued to the client name: its client ID at the
+	// resource's authorization server. Empty means its own ID.
+	IDJAGClientID string
 }
 
 // FederatedCredential is a federated identity credential on an app registration: a client
@@ -537,6 +543,11 @@ func (p *IdP) Mint(claims map[string]any) string {
 func (p *IdP) MintWithHeader(alg, typ string, claims map[string]any) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.signWithHeader(alg, typ, claims)
+}
+
+// signWithHeader is MintWithHeader for a caller that holds p.mu.
+func (p *IdP) signWithHeader(alg, typ string, claims map[string]any) string {
 	k := p.keys[len(p.keys)-1]
 	h := map[string]any{"alg": alg, "kid": k.kid}
 	if typ != "" {
@@ -603,4 +614,12 @@ func (p *IdP) keyByID(kid string) *signingKey {
 func (p *IdP) signedHere(j *jws) bool {
 	key := p.keyByID(j.str("kid"))
 	return key != nil && j.verify(&key.cert.Key.PublicKey, "RS256") == nil
+}
+
+// liveHere reports whether j is a token of this IdP still live at now: signed here, issued by the
+// default issuer, with an exp after now, which it returns. The subject-token check every token
+// exchange starts with; each adds its own audience or session rule.
+func (p *IdP) liveHere(j *jws, now time.Time) (time.Time, bool) {
+	exp, hasExp := numericDate(j.claims["exp"])
+	return exp, p.signedHere(j) && j.claims["iss"] == p.issuerFor("") && hasExp && now.Before(exp)
 }
