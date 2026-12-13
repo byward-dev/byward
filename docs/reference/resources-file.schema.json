@@ -5,6 +5,7 @@
   "properties": {
     "$schema": {
       "description": "the URL of this schema, for an editor; byward does not read it",
+      "minLength": 1,
       "type": "string"
     },
     "resources": {

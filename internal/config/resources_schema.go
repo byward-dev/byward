@@ -29,7 +29,7 @@ func resourcesSchema() string {
 		"required":             []string{"resources"},
 		"additionalProperties": false,
 		"properties": map[string]any{"resources": map[string]any{"type": "array", "minItems": 1, "maxItems": maxResources, "items": resource},
-			"$schema": map[string]any{"type": "string", "description": "the URL of this schema, for an editor; byward does not read it"}},
+			"$schema": map[string]any{"type": "string", "minLength": 1, "description": "the URL of this schema, for an editor; byward does not read it"}},
 	}
 	out, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {

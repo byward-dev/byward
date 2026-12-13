@@ -310,8 +310,12 @@ func readResourcesFile(fileName, path string, readFile readFileFunc) ([]json.Raw
 	}
 	if raw, ok := top["$schema"]; ok { // an editor's pointer to the schema (ADR-0036 §9); not read
 		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return nil, errorf("%s: $schema: want a string, the schema's URL; got %s", fileName, jsonKind(raw))
+		if json.Unmarshal(raw, &s) != nil || s == "" { // null and "" are refused, as for every key
+			got := jsonKind(raw)
+			if got == "a string" {
+				got = "an empty string"
+			}
+			return nil, errorf("%s: $schema: want a string, the schema's URL; got %s", fileName, got)
 		}
 	}
 	var entries []json.RawMessage

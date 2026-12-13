@@ -17,8 +17,9 @@ import (
 //
 // A file that does not parse is refused by line and column, the column in characters, never with
 // hujson's message, which quotes what it found there (#907). hujson gives no typed error, so the place
-// is read from its message's "hujson: line L, column C:" prefix, which TestARefusedJSONFileSaysWhere
-// pins against the pinned version; a message without that prefix gives no place at all.
+// is read from its message's "hujson: line L, column C:" prefix, which
+// TestARefusedJSONFileSaysWhereButNotWhat pins against the pinned version; a message without that
+// prefix gives no place at all.
 func StandardizeJSON(data []byte) ([]byte, error) {
 	std, err := hujson.Standardize(slices.Clone(data)) // it blanks in place
 	if err == nil {

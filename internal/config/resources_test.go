@@ -761,6 +761,10 @@ func TestAResourcesFileTakesCommentsTrailingCommasAndASchema(t *testing.T) {
 	for name, tc := range map[string]struct{ file, want string }{
 		"a $schema that is not a string": {`{"$schema": 1, "resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`,
 			"BYWARD_RESOURCES_FILE: $schema: want a string, the schema's URL; got a number"},
+		"a $schema that is null": {`{"$schema": null, "resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`,
+			"BYWARD_RESOURCES_FILE: $schema: want a string, the schema's URL; got null"},
+		"an empty $schema": {`{"$schema": "", "resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`,
+			"BYWARD_RESOURCES_FILE: $schema: want a string, the schema's URL; got an empty string"},
 		"an unknown key after a comment": {"{\n  // a\n  \"resources\": [{\"name\": \"a\", \"path\": \"/a\", \"upstream-url\": \"http://a:9000/mcp\", \"nope\": 1}]\n}",
 			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (4 characters, not shown)"},
 	} {
