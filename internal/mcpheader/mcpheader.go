@@ -54,16 +54,18 @@ func Encode(v string) string {
 // starts the sentinel form is encoded too, so Decode gives it back: the spec asks that only of a value
 // that also ends with "?=", and Decode refuses one that does not.
 func HeaderValue(v string) string {
-	if !plain(v) || strings.HasPrefix(v, "=?base64?") {
+	blankEnd := v != "" && (isBlank(v[0]) || isBlank(v[len(v)-1]))
+	if blankEnd || !PlainCharacters(v) || strings.HasPrefix(v, "=?base64?") {
 		return Encode(v)
 	}
 	return v
 }
 
-func plain(v string) bool {
-	if v != "" && (isBlank(v[0]) || isBlank(v[len(v)-1])) {
-		return false
-	}
+// PlainCharacters reports whether v holds only what a header value may: visible ASCII, space and tab
+// (2026-07-28 streamable-http, "Value Encoding"). Anything else comes Base64-encoded. The stdio bridge
+// refuses a received mirrored header that fails it; HeaderValue also encodes a value with a space or
+// tab at either end, which a receiver's HTTP reader may trim.
+func PlainCharacters(v string) bool {
 	for i := range len(v) {
 		if c := v[i]; c != '\t' && (c < 0x20 || c > 0x7e) {
 			return false

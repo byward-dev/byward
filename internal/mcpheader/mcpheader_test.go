@@ -56,6 +56,10 @@ func TestAHeaderValueIsEncodedOnlyWhenItIsNotPlain(t *testing.T) {
 		"spaces at both ends (spec)": {" padded ", "=?base64?IHBhZGRlZCA=?="},
 		"a leading space":            {" x", "=?base64?IHg=?="},
 		"a trailing tab":             {"x\t", "=?base64?eAk=?="},
+		"a lone space":               {" ", "=?base64?IA==?="},
+		"a lone tab":                 {"\t", "=?base64?CQ==?="},
+		"US, the byte below space":   {"a\x1fb", "=?base64?YR9i?="},
+		"almost the sentinel prefix": {"=?base64x", "=?base64x"},
 		"a line break (spec)":        {"line1\nline2", "=?base64?bGluZTEKbGluZTI=?="},
 		"a carriage return":          {"a\rb", "=?base64?YQ1i?="},
 		"DEL":                        {"a\x7fb", "=?base64?YX9i?="},
@@ -76,7 +80,7 @@ func TestAHeaderValueIsEncodedOnlyWhenItIsNotPlain(t *testing.T) {
 // Any value, sent through HeaderValue, is a valid HTTP field value that Decode gives back, and is
 // left as it is exactly when it needs no encoding.
 func FuzzHeaderValueIsAValidFieldValueDecodeGivesBack(f *testing.F) {
-	for _, v := range []string{"", "get_weather", "Hello, 世界", " padded ", "line1\nline2", "=?base64?literal?=", "=?base64?x", "a\tb", "\x00", "\xff"} {
+	for _, v := range []string{"", "get_weather", "Hello, 世界", " padded ", "line1\nline2", "=?base64?literal?=", "=?base64?x", "a\tb", " ", "\t", "\x00", "\x1f", "\xff"} {
 		f.Add(v)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
