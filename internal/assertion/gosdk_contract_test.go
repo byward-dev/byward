@@ -60,7 +60,7 @@ func TestGoSDKBearerMiddlewareAcceptsTheAssertion(t *testing.T) {
 	}
 	// The JWKS as the upstream fetches it from the proxy.
 	rec := httptest.NewRecorder()
-	keys.JWKSHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
+	assertion.JWKSHandler(keys.JWKS()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
 	var set jose.JSONWebKeySet
 	if err := json.Unmarshal(rec.Body.Bytes(), &set); err != nil {
 		t.Fatal(err)

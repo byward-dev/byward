@@ -4,26 +4,68 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/byward-dev/byward/internal/assertion"
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 )
 
-// jwksPath serves the assertion keys (ADR-0016 §3).
-const jwksPath = "/.well-known/jwks.json"
+// The identity assertion's JWKS documents (ADR-0016 §3): the ES256 keys at jwksPath, always, and the
+// ML-DSA keys apart at jwksMLDSAPath, since an AKP key beside an EC key makes many verifiers refuse
+// the whole set (#817).
+const (
+	jwksPath      = "/.well-known/jwks.json"
+	jwksMLDSAPath = "/.well-known/jwks-ml-dsa.json"
+)
 
-// assertionJWKSURI is the public JWKS the authorization-server metadata advertises, when there are
-// assertion keys to verify (an HTTP upstream); "" otherwise.
-func assertionJWKSURI(cfg *config.Config, parts *authParts) string {
-	if parts.assertionKeys == nil {
-		return ""
-	}
-	return strings.TrimSuffix(cfg.Issuer(), "/") + jwksPath
+// jwksDoc is one JWKS document the proxy serves, on both listeners.
+type jwksDoc struct {
+	path    string
+	handler http.Handler
+	// signing is set on the document holding the key that signs new assertions: jwks_uri names it.
+	signing bool
 }
+
+// jwksDocs are the documents k's keys are served in: the ES256 one always, the ML-DSA one while an
+// ML-DSA key is loaded. Nil without keys (no HTTP upstream). Mounting, jwks_uri, `byward jwks` and
+// doctor all read this list.
+func jwksDocs(k *assertion.Keys) []jwksDoc {
+	if k == nil {
+		return nil
+	}
+	docs := []jwksDoc{{path: jwksPath, handler: assertion.JWKSHandler(k.JWKS()), signing: !k.SignsMLDSA()}}
+	if k.HasMLDSA() {
+		docs = append(docs, jwksDoc{path: jwksMLDSAPath, handler: assertion.JWKSHandler(k.MLDSAJWKS()), signing: k.SignsMLDSA()})
+	}
+	return docs
+}
+
+// mountJWKS serves each document at its path.
+func mountJWKS(mux *http.ServeMux, docs []jwksDoc) {
+	for _, d := range docs {
+		mux.Handle("GET "+d.path, d.handler)
+	}
+}
+
+// assertionJWKSURI is the public JWKS the discovery documents advertise: the one holding the signing
+// key, so it flips with a rotation between ES256 and ML-DSA; "" without assertion keys.
+func assertionJWKSURI(cfg *config.Config, parts *authParts) string {
+	for _, d := range jwksDocs(parts.assertionKeys) {
+		if d.signing {
+			return strings.TrimSuffix(cfg.Issuer(), "/") + d.path
+		}
+	}
+	return ""
+}
+
+// ErrNoMLDSAKey is ExportJWKS's answer for the ML-DSA set when no ML-DSA key is loaded.
+var ErrNoMLDSAKey = errors.New("BYWARD_ASSERTION_KEYS_DIR holds no ML-DSA key, so there is no ML-DSA JWKS to export")
 
 // ErrNoIdentityAssertionWithoutAuthentication is ExportJWKS's answer without authentication.
 var ErrNoIdentityAssertionWithoutAuthentication = errors.New("with BYWARD_INSECURE_NO_AUTH no identity assertion is sent, so there are no assertion keys to export")
@@ -32,11 +74,12 @@ var ErrNoIdentityAssertionWithoutAuthentication = errors.New("with BYWARD_INSECU
 var ErrNoIdentityAssertionWithAStdioUpstream = errors.New("with a stdio upstream (BYWARD_UPSTREAM_COMMAND) no identity assertion is sent, so there are no assertion keys to export; only an HTTP upstream gets one")
 
 // ExportJWKS is `byward jwks`: the public keys of BYWARD_ASSERTION_KEYS_DIR as a JWKS, for an
-// upstream that loads them from a file instead of fetching them (ADR-0016 §3). Run it again after
+// upstream that loads them from a file instead of fetching them (ADR-0016 §3): the ES256 keys, or with
+// mldsa the ML-DSA keys, as the proxy serves them at jwksPath and jwksMLDSAPath. Run it again after
 // every key rotation. Without authentication, or with a stdio upstream, there is no identity
 // assertion, so no keys to export: that is refused before any path is read, as revoke-user,
 // revoke-all and store new-epoch refuse no authentication (L175, #429).
-func ExportJWKS(cfg *config.Config) ([]byte, error) {
+func ExportJWKS(cfg *config.Config, mldsa bool) ([]byte, error) {
 	if cfg.NoAuth {
 		return nil, ErrNoIdentityAssertionWithoutAuthentication
 	}
@@ -46,8 +89,14 @@ func ExportJWKS(cfg *config.Config) ([]byte, error) {
 		return nil, err
 	case keys == nil:
 		return nil, ErrNoIdentityAssertionWithAStdioUpstream
+	case mldsa && !keys.HasMLDSA():
+		return nil, ErrNoMLDSAKey
 	}
-	return json.MarshalIndent(keys.JWKS(), "", "  ")
+	set := keys.JWKS()
+	if mldsa {
+		set = keys.MLDSAJWKS()
+	}
+	return json.MarshalIndent(set, "", "  ")
 }
 
 // assertionKeys loads the identity assertion's signing keys from BYWARD_ASSERTION_KEYS_DIR. A stdio
@@ -64,6 +113,17 @@ func assertionKeys(cfg *config.Config) (*assertion.Keys, error) {
 		return nil, fmt.Errorf("%s: %w (see docs/how-to/identity-assertion.md)", cfg.Values.NameAsGiven("assertion-keys-dir"), err)
 	}
 	return keys, nil
+}
+
+// assertionKeyWarnings warn, at every start, of an ML-DSA-87 signing key: its assertion makes the
+// upstream's header about 6.7 KB, close to the 8 KiB header-line limit common in proxies and servers
+// (#817). ML-DSA-65's is about 4.9 KB.
+func assertionKeyWarnings(cfg *config.Config, k *assertion.Keys) []Warning {
+	if k == nil || k.SigningAlgorithm() != jose.MLDSA87 {
+		return nil
+	}
+	return []Warning{{Message: "the identity assertion is signed with ML-DSA-87, which makes its header about 6.7 KB, close to the 8 KiB header limits common in front of upstreams",
+		Setting: cfg.Values.NameAsGiven("assertion-keys-dir"), Fix: "sign with an ML-DSA-65 key instead (docs/how-to/identity-assertion.md)"}}
 }
 
 // assertedClaims maps BYWARD_ASSERTION_CLAIMS to the claims the broker seals into access tokens.
@@ -117,7 +177,7 @@ func wireAssertion(w *wiring, r *config.Resource, u *unit) error {
 	if u.minter, err = assertion.NewMinter(k, w.cfg.Issuer(), r.Upstream.URL.String(), time.Now); err != nil {
 		return err
 	}
-	w.log.Info("identity assertion", "reason", "signing with key "+k.SigningKeyID()+", keys "+strings.Join(k.KeyIDs(), " "),
+	w.log.Info("identity assertion", "reason", "signing with key "+k.SigningKeyID()+" ("+string(k.SigningAlgorithm())+"), keys "+strings.Join(k.KeyIDs(), " "),
 		"setting", w.cfg.ValuesOf(r).Named("assertion-header"), "value", r.Upstream.AssertionHeader)
 	return nil
 }

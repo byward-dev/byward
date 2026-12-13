@@ -345,7 +345,7 @@ func TestAnAssertionSaysWhetherItsEmailIsVerified(t *testing.T) {
 func TestTheJWKSIsServedCacheable(t *testing.T) {
 	k, _ := keys(t)
 	rec := httptest.NewRecorder()
-	k.JWKSHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
+	JWKSHandler(k.JWKS()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
 	var set jose.JSONWebKeySet
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "public, max-age=300" || rec.Header().Get("Content-Type") != "application/json" ||
 		json.Unmarshal(rec.Body.Bytes(), &set) != nil || len(set.Keys) != 2 {

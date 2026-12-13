@@ -58,17 +58,19 @@ func checkOffline(ctx context.Context, args, environ []string, stdout, stderr io
 	return exitOK
 }
 
-// exportJWKS is `jwks` (ADR-0016 §3): the assertion's public keys on standard output.
+// exportJWKS is `jwks` (ADR-0016 §3): the assertion's public ES256 keys, or with --ml-dsa its ML-DSA
+// keys, on standard output.
 func exportJWKS(_ context.Context, args, environ []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		_, _ = fmt.Fprintln(stderr, "byward: usage: byward jwks (prints the JWKS; redirect it to a file)")
+	mldsa := len(args) == 1 && args[0] == "--ml-dsa"
+	if len(args) > 0 && !mldsa {
+		_, _ = fmt.Fprintln(stderr, "byward: usage: byward jwks [--ml-dsa] (prints the JWKS; redirect it to a file)")
 		return exitConfig
 	}
 	cfg, err := config.LoadEnvironment(environ, os.ReadFile) // jwks takes no --, so no error suggests a command after it (#499)
 	if err != nil {
 		return reportConfigError(stderr, err)
 	}
-	set, err := server.ExportJWKS(cfg)
+	set, err := server.ExportJWKS(cfg, mldsa)
 	if err != nil {
 		return reportConfigError(stderr, err)
 	}

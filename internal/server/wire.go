@@ -33,8 +33,8 @@ type auth struct {
 	background func(ctx context.Context)
 	// closeStore releases the store; Run calls it after the background work has stopped.
 	closeStore func() error
-	// jwks serves the identity assertion's keys; nil when no resource's upstream is HTTP.
-	jwks http.Handler
+	// jwks are the identity assertion's JWKS documents; nil when no resource's upstream is HTTP.
+	jwks []jwksDoc
 	w    *wiring
 	deny *denylist.List
 	// app validates app-only tokens (ADR-0022); nil while they are off.
@@ -146,9 +146,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit), rateLimitSweep(st, log))
 	}, closeStore: st.Close,
 		w: w, deny: deny, app: app}
-	if k := parts.assertionKeys; k != nil {
-		a.jwks = k.JWKSHandler()
-	}
+	a.jwks = jwksDocs(parts.assertionKeys)
 	return a, nil
 }
 

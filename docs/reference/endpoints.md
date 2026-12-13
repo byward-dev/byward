@@ -26,6 +26,7 @@ of the `405` a method it does not take gets.
 
 | Route | Listener | Methods | What it does | Notes |
 |---|---|---|---|---|
+| `GET /.well-known/jwks-ml-dsa.json` | public and internal | GET, HEAD | The ML-DSA public keys of the identity assertion (`kty` `AKP`), apart from the EC keys | Only while an ML-DSA key is in the assertion key directory. `jwks_uri` names it while an ML-DSA key signs. No authentication. [ADR-0016](../adr/0016-identity-propagation.md) §3; [identity assertion](identity-assertion.md) |
 | `GET /.well-known/jwks.json` | public and internal | GET, HEAD | The public keys of the identity assertion, for an upstream to verify it | Only with an HTTP upstream (a stdio upstream gets no assertion). No authentication. [ADR-0016](../adr/0016-identity-propagation.md) §3; [identity assertion](identity-assertion.md) |
 | `/.well-known/oauth-authorization-server` | public | GET, HEAD, OPTIONS | Authorization server metadata | RFC 8414. No authentication; CORS for browser clients; cached 1 h. [ADR-0013](../adr/0013-discovery-and-errors.md) |
 | `/.well-known/oauth-protected-resource` | public | GET, HEAD, OPTIONS | Protected resource metadata, at the root | RFC 9728. No authentication; CORS; cached 1 h. With a resources file, 404: no one resource owns it (ADR-0035 §5). [ADR-0013](../adr/0013-discovery-and-errors.md) |

@@ -29,6 +29,12 @@ type Target struct {
 	// AssertionKeyID is the key that signs identity assertions (an HTTP upstream); "" when there is
 	// no assertion, and the discovery check is skipped.
 	AssertionKeyID string
+	// AssertionAlg is the signing key's algorithm, such as ES256 or ML-DSA-65.
+	AssertionAlg string
+	// AssertionJWKS are the paths of every JWKS document the proxy serves for the assertion (#817):
+	// the one discovery names must hold the signing key, and every other must answer too, for
+	// verifiers configured with its URL.
+	AssertionJWKS []string
 }
 
 // NamedResource is a resources file's protected resource: its name and its public MCP URL.
@@ -329,10 +335,38 @@ func (p *prober) assertionKeys(target string) Result {
 	var set struct {
 		Keys []jwk `json:"keys"`
 	}
+	discovered := jwksPathOf(doc.JWKSURI)
 	if err := json.Unmarshal(k.body, &set); err != nil || !slices.ContainsFunc(set.Keys, func(key jwk) bool { return key.KeyID == p.t.AssertionKeyID }) {
-		return check.Result(Fail, shown+" does not serve the signing key "+p.t.AssertionKeyID+", so verifiers refuse every assertion", "route /.well-known/jwks.json on this host to the proxy, not to the upstream or another service")
+		return check.Result(Fail, shown+" does not serve the signing key "+p.t.AssertionKeyID+", so verifiers refuse every assertion", "route "+discovered+" on this host to the proxy, not to the upstream or another service")
 	}
-	return check.Result(Pass, "discovery names "+shown+", which serves the signing key "+p.t.AssertionKeyID, "")
+	others := ""
+	for _, path := range p.t.AssertionJWKS {
+		if path == discovered {
+			continue
+		}
+		target := strings.TrimSuffix(p.t.Issuer, "/") + path
+		switch o := p.do(http.MethodGet, target, nil, nil); {
+		case o.err != nil && o.status == 0:
+			return p.unreachable(check, target, o.err)
+		case o.err != nil:
+			return check.Result(Fail, target+": "+o.err.Error(), "make whatever is in front of the proxy pass this path through unchanged")
+		case o.status != http.StatusOK:
+			return p.unexpected(check, target, o, http.StatusOK)
+		case !json.Valid(o.body):
+			return check.Result(Fail, target+" is not a JWKS, so verifiers configured with it refuse the assertions its keys sign", "route "+path+" on this host to the proxy, not to the upstream or another service")
+		}
+		others += "; " + target + " answers too"
+	}
+	return check.Result(Pass, "discovery names "+shown+", which serves the signing key "+p.t.AssertionKeyID+" ("+p.t.AssertionAlg+")"+others, "")
+}
+
+// jwksPathOf is the path of a jwks_uri, for a fix that names where to route it; the proxy's default
+// when it does not parse, which the fetch has already reported.
+func jwksPathOf(uri string) string {
+	if u, err := url.Parse(uri); err == nil && u.Path != "" {
+		return u.Path
+	}
+	return "/.well-known/jwks.json"
 }
 
 // redirectTarget is where a redirect points, resolved against target, as logs may show it: a

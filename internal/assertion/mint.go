@@ -30,7 +30,7 @@ type Minter struct {
 	now      func() time.Time
 }
 
-// NewMinter signs with the keys' signing key. issuer is the broker's issuer; audience is the
+// NewMinter signs with the keys' signing key, in its algorithm. issuer is the broker's issuer; audience is the
 // upstream's URL exactly as configured, which verifiers must expect.
 func NewMinter(keys *Keys, issuer, audience string, now func() time.Time) (*Minter, error) {
 	if keys == nil || issuer == "" || audience == "" {
@@ -39,7 +39,7 @@ func NewMinter(keys *Keys, issuer, audience string, now func() time.Time) (*Mint
 	if now == nil {
 		now = time.Now
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: keys.signing.key},
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: keys.signing.alg, Key: keys.signing.key},
 		(&jose.SignerOptions{}).WithType(Type).WithHeader(jose.HeaderKey("kid"), keys.signing.id))
 	if err != nil {
 		return nil, err

@@ -534,7 +534,7 @@ func TestOperatorCommandsShowNoArgumentTheyAreGiven(t *testing.T) {
 	const (
 		checkUsage           = "byward: usage: byward check --offline [-- stdio-upstream-command [args...]] (for the network checks, run byward doctor)\n"
 		doctorUsage          = "byward: usage: byward doctor [--json] [-- stdio-upstream-command [args...]]\n"
-		jwksUsage            = "byward: usage: byward jwks (prints the JWKS; redirect it to a file)\n"
+		jwksUsage            = "byward: usage: byward jwks [--ml-dsa] (prints the JWKS; redirect it to a file)\n"
 		downstreamTokenUsage = "byward: usage: byward downstream-token [--json] (run by a stdio upstream process or one of its descendants)\n"
 		storeMissingLine     = "byward: revoke-user: BYWARD_STORE_DIR" + storeMissing
 	)
