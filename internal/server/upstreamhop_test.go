@@ -192,6 +192,30 @@ func TestThePlainHTTPWarningIsLoggedAtStartup(t *testing.T) {
 	}
 }
 
+// With a resources file, each upstream is judged at startup, not only the first: the warning names
+// the resource whose plain-http upstream gets a secret, behind one that is reached over https.
+func TestThePlainHTTPWarningIsLoggedForEachUpstreamAtStartup(t *testing.T) {
+	withResolver(t, resolvesTo("mcp.example.com", "203.0.113.7"))
+	file := filepath.Join(t.TempDir(), "resources.json")
+	entries := `{"resources":[{"name":"a","path":"/a","upstream-url":"https://203.0.113.8/mcp"},` +
+		`{"name":"b","path":"/b","upstream-url":"http://203.0.113.7:9/mcp","upstream-credential-file":"` + credentialFile(t, 0o600) + `"}]}`
+	if err := os.WriteFile(file, []byte(entries), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := config.Load(nil, []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file}, os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	if _, err := New(context.Background(), cfg, logging.New(&logs, "text")); err != nil {
+		t.Fatal(err)
+	}
+	warned := regexp.MustCompile(`level=WARN msg="[^"]*travel in clear[^"]*" setting="?([^ "]*[^"]*)"? reason=`).FindAllStringSubmatch(logs.String(), -1)
+	if len(warned) != 1 || !strings.Contains(warned[0][1], "resource b") {
+		t.Fatalf("plain-http warnings naming %q, want one, for resource b; log %s", warned, logs.String())
+	}
+}
+
 // check --offline judges only an upstream given as an address: a name, even one that resolves to a
 // public address, is not looked up. With authentication it names the assertion.
 func TestCheckOfflineWarnsOfAPlainHTTPUpstreamGivenAsAPublicAddress(t *testing.T) {
