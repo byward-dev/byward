@@ -4,6 +4,7 @@ package oidc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -90,6 +91,9 @@ type metadata struct {
 	JWKSURI               string   `json:"jwks_uri"`
 	IssParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
 	GrantTypesSupported   []string `json:"grant_types_supported"`
+	// TokenEndpointAuthMethods is kept raw: only doctor reads it (#929), so a value of the wrong
+	// type must not fail discovery and with it sign-in.
+	TokenEndpointAuthMethods json.RawMessage `json:"token_endpoint_auth_methods_supported"`
 }
 
 var _ interface {
