@@ -1,6 +1,6 @@
 # ADR-0016: Identity propagation — an RFC 9068 assertion for the upstream, strip then inject
 
-- Status: Accepted; amended 2026-11-07 (#151, #64), 2026-11-08 (#187, #207), 2026-11-14 (#330)
+- Status: Accepted; amended 2026-11-07 (#151, #64), 2026-11-08 (#187, #207), 2026-11-14 (#330), 2026-12-13 (#817)
 - Date: 2026-11-06
 - Issue: #14 (F13)
 
@@ -140,3 +140,26 @@ from `<issuer>/.well-known/openid-configuration`, as OpenSearch's `openid` authe
 4. `byward doctor` follows discovery to the signing key ("identity assertion keys (discovery)").
    The internal listener serves no discovery document; a discovery-only verifier uses the public
    origin.
+
+## Amendment 2026-12-13 (#817): ML-DSA, chosen by the key
+
+§1's ES256 stays the default. ML-DSA is an opt-in preview, decided on 2026-12-05 (#789, #816).
+
+1. **The key decides the algorithm; there is no setting.** The newest key file still signs. Its type
+   gives `alg`: a P-256 key gives ES256, and a seed-only ML-DSA key gives ML-DSA-44, -65 or -87
+   (RFC 9964). One function decides (`parseKey`). OpenSSL's default ML-DSA form and the expanded-only
+   form are refused, because Go 1.27 refuses them; the error gives the way to a seed-only key.
+2. **A second JWKS.** ML-DSA public keys (`kty` `AKP`) are served at `/.well-known/jwks-ml-dsa.json`
+   on both listeners, while one is loaded, and `byward jwks --ml-dsa` exports them. `/.well-known/jwks.json`
+   stays EC only, always: an `AKP` key there makes the whole set fail to parse in several verifiers,
+   which would stop ES256 verification too (#789).
+3. **Discovery follows the signing key.** `jwks_uri` names the document that holds it, and
+   `id_token_signing_alg_values_supported` lists the algorithms of its keys. OpenID Connect Discovery
+   1.0 §3 defines that field for ID tokens and requires RS256 in it. byward issues no ID tokens and
+   has no RSA key, so it lists only what it signs with. go-oidc v3.22.0 reads the list and otherwise
+   accepts only RS256.
+4. **ML-DSA-65 is the documented choice.** Its assertion is about 4.9 KB. ML-DSA-87's is about 6.7 KB,
+   close to common 8 KiB header limits, so it warns at start.
+5. **It stays a preview** while no upstream in the how-tos verifies ML-DSA in its current release.
+   Byward's tests and contract lane verify it with go-jose v4.1.9, go-oidc v3.22.0 and panva/jose
+   6.3.1. At each release cut, check grafana/grafana#139728.

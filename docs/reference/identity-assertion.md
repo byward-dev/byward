@@ -16,13 +16,17 @@ The header is `BYWARD_ASSERTION_HEADER` (default `Authorization`), and the value
 read as `-`), so a client can never supply the assertion. The client's own token never reaches the
 upstream, whichever header carries the assertion.
 
+The value is about 0.5 KB with ES256. With ML-DSA it is about 4.9 KB (ML-DSA-65) or 6.7 KB
+(ML-DSA-87), so every proxy and server between byward and the upstream must accept a header that
+long ([ML-DSA, preview](#ml-dsa-preview)).
+
 ## The JWT
 
 Header:
 
 | Field | Value |
 |---|---|
-| `alg` | `ES256`, always |
+| `alg` | the signing key's: `ES256` for a P-256 key, or `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` for an ML-DSA key ([ML-DSA, preview](#ml-dsa-preview)) |
 | `typ` | `at+jwt` (RFC 9068 §2.1) |
 | `kid` | the signing key's ID: its file name in `BYWARD_ASSERTION_KEYS_DIR` |
 
@@ -111,15 +115,22 @@ removed role stops being asserted at the client's next refresh. To end a user's 
 ## Keys
 
 - JWKS at `/.well-known/jwks.json` on the public and the internal listener, `Cache-Control: public,
-  max-age=300`, or exported with `byward jwks`. Which of the three an upstream should use, and when
+  max-age=300`, or exported with `byward jwks`. It holds the ES256 keys only, always. ML-DSA keys
+  are in a second document, `/.well-known/jwks-ml-dsa.json`, served the same way while an ML-DSA key
+  is in the key directory, or exported with `byward jwks --ml-dsa`
+  ([ML-DSA, preview](#ml-dsa-preview)). Which of the three an upstream should use, and when
   the plain-http internal listener is safe, is
   [step 2 of the how-to](../how-to/identity-assertion.md#2-point-the-upstream-at-the-public-keys).
 - The key whose ID sorts last signs. Older keys stay in the JWKS until you remove their files, so a
   rotation needs no change in an upstream that fetches the JWKS
   ([rotation](../how-to/identity-assertion.md#5-rotate-the-signing-key)).
-- With an HTTP upstream, the authorization server metadata advertises the JWKS as `jwks_uri`, at
-  `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server`, so a verifier
-  that only uses OIDC discovery finds it (see [By discovery](#by-discovery)). The keys verify
+- With an HTTP upstream, the authorization server metadata advertises the JWKS that holds the
+  signing key as `jwks_uri`, at `/.well-known/openid-configuration` and
+  `/.well-known/oauth-authorization-server`, so a verifier that only uses OIDC discovery finds it
+  (see [By discovery](#by-discovery)). Beside it, `id_token_signing_alg_values_supported` lists the
+  algorithms of the keys there, such as `["ES256"]`. OpenID Connect Discovery defines that field for
+  ID tokens and requires `RS256` in it; byward issues no ID tokens and has no RSA key, so it lists
+  only what it signs with. The keys verify
   identity assertions only: proxy tokens are opaque `byw_` strings, so an MCP client has nothing
   to verify with them. With a stdio upstream there is no assertion and no `jwks_uri`
   ([below](#stdio-upstream)).
@@ -148,7 +159,8 @@ identity to assert: an HTTP upstream gets no assertion header, and a stdio proce
 
 ## Verifying
 
-Check the signature against the JWKS (ES256 only), `iss`, `aud`, and `exp` with a leeway of about
+Check the signature against the JWKS, accepting only the algorithm byward signs with (`ES256`, or
+the ML-DSA one after a [switch](#ml-dsa-preview)), then `iss`, `aud`, and `exp` with a leeway of about
 30 seconds. Check `typ` = `at+jwt` where the library allows it, so no other JWT signed by these keys
 is mistaken for an assertion. Rely on `sub` for who the user is.
 
@@ -301,9 +313,11 @@ http_authenticator:
 [OpenSearch MCP behind byward](../how-to/behind-byward/opensearch-mcp.md) has a verified run of the
 `jwt` authenticator with the OpenSearch MCP server.
 
-**Go: go-oidc** (v3.21.0). Discovery checks that the document's `issuer` is the one given. byward's
-metadata does not list `id_token_signing_alg_values_supported`, so name ES256, and check `typ`
-yourself: go-oidc does not.
+**Go: go-oidc** (v3.22.0). Discovery checks that the document's `issuer` is the one given, and the
+verifier takes its algorithms from the document's `id_token_signing_alg_values_supported` when
+`SupportedSigningAlgs` is unset. Without that list it accepts only `RS256` and refuses every
+assertion, and below Go 1.27 it drops the ML-DSA algorithms from the list, so name the algorithm
+anyway, as below. Check `typ` yourself: go-oidc does not.
 
 ```go
 provider, err := oidc.NewProvider(ctx, "https://mcp.example.com") // fetches the discovery document
@@ -319,3 +333,25 @@ tok, err := v.Verify(ctx, raw) // checks the signature, iss, aud and exp; tok.Su
 
 Without discovery, `oidc.NewVerifier("https://mcp.example.com", oidc.NewRemoteKeySet(ctx, jwksURL), cfg)`
 does the same with the JWKS URL given directly.
+
+## ML-DSA (preview)
+
+byward can sign the assertion with ML-DSA (FIPS 204), a signature believed to resist quantum
+computers. It is a preview: no upstream that byward's how-tos cover verifies an ML-DSA assertion at
+its latest release yet (#817). Grafana is closest; its support is tracked in grafana/grafana#139728.
+
+- **The key decides.** There is no setting: the key whose ID sorts last signs, and its type gives
+  `alg`. An ML-DSA key is a seed-only PEM PKCS#8 file
+  ([how-to](../how-to/identity-assertion.md#ml-dsa-keys-preview)); byward accepts ML-DSA-44, -65 and
+  -87, and warns at start for -87 because of its header size. ML-DSA-65 is the documented choice.
+- **Its own JWKS.** ML-DSA public keys (`kty` `AKP`, RFC 9964, each with its `alg`) are served at
+  `/.well-known/jwks-ml-dsa.json`, never in `/.well-known/jwks.json`. An `AKP` key beside an EC key
+  makes many verifiers refuse the whole set, and so stop verifying ES256 too: Grafana 13.3.2,
+  mcp-trino 4.3.1, go-jose before v4.1.9 or on Go before 1.27, go-oidc 3.16 and earlier, authlib,
+  and jwx v3's default parse (#789).
+- **Discovery follows the signing key.** `jwks_uri` names the ML-DSA document, and
+  `id_token_signing_alg_values_supported` its algorithm, only while an ML-DSA key signs.
+- **What can verify it:** go-jose v4.1.9 on Go 1.27, go-oidc v3.22.0 on Go 1.27 and panva/jose 6.3.1
+  on Node 24, which byward's tests and contract lane run. The Go example above works unchanged with
+  `jose.MLDSA65` in place of `jose.ES256`; in TypeScript, `algorithms: ['ML-DSA-65']`, and Node prints
+  an experimental-feature warning for ML-DSA.
