@@ -48,6 +48,9 @@ BYWARD_STORE_POSTGRES_DSN_FILE=/run/secrets/byward-postgres
   `require` and `verify-ca` at startup. `sslrootcert` names the CA that signed the server's
   certificate; without it, the system's roots apply (`sslrootcert=system` also works). Only
   `--dev` accepts less, and logs it as a relaxation.
+- **The key exchange is the server's choice.** PostgreSQL 18 offers only classical groups by
+  default; add `X25519MLKEM768` to `ssl_groups` for a hybrid post-quantum connection
+  ([post-quantum key exchange](harden-a-deployment.md#post-quantum-key-exchange)).
 - **The `PG*` environment variables, a service file and `~/.pgpass` are read too.** The TLS rule is
   checked on the result, so none of them can weaken it.
 - **The files that hold a secret must be private.** These are the client key (`sslkey`), the
