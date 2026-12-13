@@ -13,6 +13,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+  # Only the root module: scripts/assertion/go stays on go-jose v4.1.7 on purpose, the last release
+  # before ML-DSA, as a user's verifier that predates it (its go.mod says why), so it is not listed.
   - package-ecosystem: gomod
     directory: /
     schedule:
