@@ -43,19 +43,23 @@ or the IdP's `error_description`.
 | `mcp_name` | The request's `Mcp-Name` header, decoded from its Base64 form (`=?base64?…?=`): the tool's name for `tools/call`, the prompt's for `prompts/get`, and for `resources/read` the resource's URI without user information, query, fragment or path parameters, as the logs show a URL (left out when it is no URL with a scheme). Absent for any other method and for a value that does not decode. Redacted when it looks like a secret, and escaped like every logged value; `mcp_request_handled` only |
 | `assertion_id` | The `jti` of the [identity assertion](identity-assertion.md) sent to an HTTP upstream with the request, never the assertion: an upstream that logs the `jti` can find its own record of the request. Absent for a stdio upstream, without authentication, and when no assertion was sent; `mcp_request_handled` only |
 | `status`, `duration_ms`, `error_type` | The status the proxy sent, how long the request took, and why a response was cut off after its headers, as on the [request line](#logs); `mcp_request_handled` only |
-| `suppressed` | How many records of the same event and outcome from the same source (the `remote_ip`, or its IPv6 /64) were dropped by the rate limit since the previous one |
+| `suppressed` | How many records of the same event and outcome from the same source (the `remote_ip`, or its IPv6 /64) were dropped by the rate limit since the previous one; after the limiter's key table was full, the overflow budget's record, or the first record of the next new key once the table has room, counts records of other sources, events and outcomes instead (below) |
 
 Events from requests whose sender is not authenticated (marked *limited* below) are rate-limited per source address
 (IPv6 grouped by /64, as for the OAuth rate limits), event and outcome: 10 per minute for each, then counted and
-reported as `suppressed=N` on the next record with the same event and outcome from that source. Until the key
+reported as `suppressed=N` on the next record with the same event and outcome from that source (from the overflow
+budget below, when the key table is full). Until the key
 table below is full, a source can therefore only crowd out its own records of the same event and outcome: consent
 page views never hide consent decisions, and successful registrations never hide refused ones. Senders sharing an
 IPv6 /64 share one budget, so `suppressed=N` can count drops from addresses other than the record's `remote_ip`.
-Each replica tracks at most 10,000 (source, event, outcome) keys at once: a sender with a larger block, such as an
-IPv6 /48, can fill that table and, while it keeps sending, records with a new key (a new source, or a known source's
-new event or outcome) are dropped. These drops carry no `suppressed=N`, and when a new key finds the table full,
-every key whose minute has ended is removed, together with its unreported `suppressed` count; only the metric counts
-these records ([known gap](../security-posture.md#known-gaps)).
+Each replica tracks at most 10,000 (source, event, outcome) keys at once, and limits on its own: across N replicas
+the total is N times these limits. A sender with a larger block, such as an IPv6 /48, can fill the table. Then, at
+most once a minute, keys whose minute has ended are removed, and records with a new key (a new source, or a known
+source's new event or outcome) share one overflow budget of 10 per minute. What the overflow budget drops, and the
+unreported counts of removed keys, are reported as `suppressed=N` on the overflow budget's next record or, once the
+table has room again, on the next new key's first record, so that record's `suppressed` counts other sources, events
+and outcomes than its own
+([known gap](../security-posture.md#known-gaps)).
 Metrics count every event, logged or not.
 
 ### Events and OCSF mapping
