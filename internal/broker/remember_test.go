@@ -75,7 +75,7 @@ func hintIn(e *env, res *http.Response) *http.Cookie {
 	return nil
 }
 
-// authorizeWith sends an authorization request carrying the hint cookie.
+// authorizeWith sends an authorization request carrying the cookie h (a hint or a binding), if any.
 func (e *env) authorizeWith(t *testing.T, extra url.Values, h *http.Cookie) *http.Response {
 	t.Helper()
 	var cookies []*http.Cookie

@@ -782,14 +782,9 @@ func TestAnAnswerAsItsFlowExpiresIsRefusedAsExpired(t *testing.T) {
 func TestAnAnswerDecidesOnlyItsOwnFlow(t *testing.T) {
 	e := newEnv(t)
 	other := e.otherReplica(t)
-	// A second tab, built as TestTwoConsentPagesInOneBrowserCanEachBeAllowedSeparately does.
 	denied := e.showConsent(t, nil)
-	res := e.do(t, "GET", "/authorize?"+authorizeQuery(nil).Encode(), nil, []*http.Cookie{denied.binding})
-	body, _ := io.ReadAll(res.Body)
-	if got := res.Cookies(); len(got) == 1 {
-		denied.binding = got[0]
-	}
-	allowed := consentPage{flow: flowOf(t, string(body)), binding: denied.binding}
+	allowed := e.anotherPage(t, denied.binding) // a second tab
+	denied.binding = allowed.binding
 	if allowed.flow == denied.flow {
 		t.Fatal("the second tab reused the first flow")
 	}
@@ -807,15 +802,8 @@ func TestAnAnswerDecidesOnlyItsOwnFlow(t *testing.T) {
 func TestTwoConsentPagesInOneBrowserCanEachBeAllowedSeparately(t *testing.T) {
 	e := newEnv(t)
 	first := e.showConsent(t, nil)
-	res := e.do(t, "GET", "/authorize?"+authorizeQuery(nil).Encode(), nil, []*http.Cookie{first.binding})
-	body, _ := io.ReadAll(res.Body)
-	// The browser holds whatever cookie the proxy last set; both pages must work with it.
-	held := first.binding
-	if got := res.Cookies(); len(got) == 1 {
-		held = got[0]
-	}
-	first.binding = held
-	second := consentPage{flow: flowOf(t, string(body)), binding: held}
+	second := e.anotherPage(t, first.binding)
+	first.binding = second.binding // the browser holds whatever cookie the proxy last set; both pages must work with it
 	if second.flow == first.flow {
 		t.Fatal("the second page reused the first flow")
 	}
@@ -833,6 +821,18 @@ func TestTwoConsentPagesInOneBrowserCanEachBeAllowedSeparately(t *testing.T) {
 	}
 }
 
+// anotherPage opens a consent page in a browser holding the binding cookie held, as a second tab
+// does. The page's binding is the cookie the browser then holds: the one the proxy set, else held.
+func (e *env) anotherPage(t *testing.T, held *http.Cookie) consentPage {
+	t.Helper()
+	res := e.authorizeWith(t, nil, held)
+	body, _ := io.ReadAll(res.Body)
+	if got := res.Cookies(); len(got) == 1 {
+		held = got[0]
+	}
+	return consentPage{flow: flowOf(t, string(body)), binding: held}
+}
+
 func flowOf(t *testing.T, body string) string {
 	t.Helper()
 	m := flowRE.FindStringSubmatch(body)
@@ -845,14 +845,12 @@ func flowOf(t *testing.T, body string) string {
 func TestAMalformedBindingCookieIsReplacedWithAWorkingOne(t *testing.T) {
 	e := newEnv(t)
 	name := e.showConsent(t, nil).binding.Name
-	res := e.do(t, "GET", "/authorize?"+authorizeQuery(nil).Encode(), nil, []*http.Cookie{testCookie(name, "short")})
-	body, _ := io.ReadAll(res.Body)
-	got := res.Cookies()
-	if len(got) != 1 || got[0].Value == "short" {
-		t.Fatalf("binding cookie %v: want a fresh value", got)
+	p := e.anotherPage(t, testCookie(name, "short"))
+	if p.binding.Value == "short" {
+		t.Fatalf("binding cookie %v: want a fresh value", p.binding)
 	}
 	e.now = e.now.Add(ConsentDelay)
-	if ans := e.answer(t, consentPage{flow: flowOf(t, string(body)), binding: got[0]}, "allow", nil); ans.StatusCode != http.StatusSeeOther {
+	if ans := e.answer(t, p, "allow", nil); ans.StatusCode != http.StatusSeeOther {
 		t.Fatalf("allow with the fresh cookie: %d", ans.StatusCode)
 	}
 }
