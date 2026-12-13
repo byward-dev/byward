@@ -231,7 +231,7 @@ func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
 		"okta's org server misnamed": {okta: true, issuer: func(o string) string { return o + "/oauth2/default" }, keys: "fake", want: doctor.Fail, msg: "whose discovery failed", fix: "Okta custom domain"},
 		"keys out of reach":          {okta: true, issuer: func(o string) string { return o }, want: doctor.Fail, msg: "cannot fetch the signing keys of the org authorization server"},
 		"no signing key":             {okta: true, issuer: func(o string) string { return o }, keys: `{"keys":[]}`, want: doctor.Fail, msg: "has no signing key"},
-		"not a key set":              {okta: true, issuer: func(o string) string { return o }, keys: `{"keys":7}`, want: doctor.Fail, msg: "is not a JWK Set"},
+		"not a key set":              {okta: true, issuer: func(o string) string { return o }, keys: `{"keys":7}`, want: doctor.Fail, msg: "is not a JWK Set: idp: JWKS:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			issuer := fake.Issuer()
