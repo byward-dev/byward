@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -41,6 +42,53 @@ func TestMain(m *testing.M) {
 // suite, then what only PostgreSQL has (ADR-0007 §2, amended for #227).
 func TestIntegrationPostgres(t *testing.T) {
 	requirePostgres(t)
+	cases := []struct {
+		name string
+		fn   func(*testing.T, *server)
+	}{
+		{"RevocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant", revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant},
+		{"AConcurrentInsertOfTheSameIDIsErrExists", aConcurrentInsertOfTheSameIDIsErrExists},
+		{"MigrationsRunOneAtATime", migrationsRunOneAtATime},
+		{"NewerSchemaIsRefused", newerSchemaIsRefused},
+		{"AnOperatorOpenFindsTheSchemaOrCreatesNothing", anOperatorOpenFindsTheSchemaOrCreatesNothing},
+		{"FixturesMigrateToTheCurrentSchemaKeepingTheirData", fixturesMigrateToTheCurrentSchemaKeepingTheirData},
+		{"FailedMigrationChangesNothing", failedMigrationChangesNothing},
+		{"AnEpochBumpCountsAtOnceWithoutAReopen", anEpochBumpCountsAtOnceWithoutAReopen},
+		{"OnlyCommittedWritesAdvanceTheWriteSequence", onlyCommittedWritesAdvanceTheWriteSequence},
+		{"CollectDropsExpiredSpentRecords", collectDropsExpiredSpentRecords},
+		{"EveryTableIsCollectedOrBounded", everyTableIsCollectedOrBounded},
+		{"CollectSkipsWhileAnotherReplicaCollects", collectSkipsWhileAnotherReplicaCollects},
+		{"VerifyFullRefusesAnotherCAOrHostName", verifyFullRefusesAnotherCAOrHostName},
+		{"PingAnswersWhileOpenAndFailsAfterClose", pingAnswersWhileOpenAndFailsAfterClose},
+		{"EmptyIdPTokensReadBackAsNone", emptyIdPTokensReadBackAsNone},
+		{"AnOlderBinarysReapprovalDropsWhatItDoesNotRecord", anOlderBinarysReapprovalDropsWhatItDoesNotRecord},
+		{"ARestoreStartsOneEpochAcrossReplicas", aRestoreStartsOneEpochAcrossReplicas},
+		{"AReplicasFirstCheckFindsARestore", aReplicasFirstCheckFindsARestore},
+		{"AValueLostInACrashIsNoRestore", aValueLostInACrashIsNoRestore},
+		{"ConcurrentWritesAreNoRestore", concurrentWritesAreNoRestore},
+		{"NewEpochStartsAnEpochEachTimeThatRunningReplicasAdopt", newEpochStartsAnEpochEachTimeThatRunningReplicasAdopt},
+		{"DescribeNamesTheDatabaseAndItsTLSNeverThePassword", describeNamesTheDatabaseAndItsTLSNeverThePassword},
+		{"AReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant", aReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant},
+		{"TheSharedBucketAnswersTheSharedCases", theSharedBucketAnswersTheSharedCases},
+		{"ConcurrentTakesOnTwoReplicasLoseNoCount", concurrentTakesOnTwoReplicasLoseNoCount},
+		{"TheSweepDropsOnlyFullBuckets", theSweepDropsOnlyFullBuckets},
+		{"TakesRunAtReadCommittedWhateverTheDefault", takesRunAtReadCommittedWhateverTheDefault},
+		{"TheTableIsUnloggedAndKeepsNoAddress", theTableIsUnloggedAndKeepsNoAddress},
+		{"ATakesDeadlineCoversThePoolAndTheQuery", aTakesDeadlineCoversThePoolAndTheQuery},
+		{"TheSweepDeletesInBatchesAndSkipsWhileAnotherSweeps", theSweepDeletesInBatchesAndSkipsWhileAnotherSweeps},
+		{"EachEndpointHasItsOwnBucket", eachEndpointHasItsOwnBucket},
+		{"TheSweepTakesNoStoreWrite", theSweepTakesNoStoreWrite},
+	}
+	// A swept table's case must run, or the walk would pass on a sweep nothing tests.
+	ours := map[string]bool{}
+	for _, c := range cases {
+		ours[c.name] = true
+	}
+	for table, name := range sweptBy {
+		if !ours[name] {
+			t.Fatalf("sweptBy[%q] = %q, which is no case of this test", table, name)
+		}
+	}
 	for _, img := range postgresImages {
 		t.Run(img.Name, func(t *testing.T) {
 			srv := startPostgres(t, img.Image)
@@ -50,42 +98,7 @@ func TestIntegrationPostgres(t *testing.T) {
 					return s
 				})
 			})
-			for _, tc := range []struct {
-				name string
-				fn   func(*testing.T, *server)
-			}{
-				{"RevocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant", revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant},
-				{"AConcurrentInsertOfTheSameIDIsErrExists", aConcurrentInsertOfTheSameIDIsErrExists},
-				{"MigrationsRunOneAtATime", migrationsRunOneAtATime},
-				{"NewerSchemaIsRefused", newerSchemaIsRefused},
-				{"AnOperatorOpenFindsTheSchemaOrCreatesNothing", anOperatorOpenFindsTheSchemaOrCreatesNothing},
-				{"FixturesMigrateToTheCurrentSchemaKeepingTheirData", fixturesMigrateToTheCurrentSchemaKeepingTheirData},
-				{"FailedMigrationChangesNothing", failedMigrationChangesNothing},
-				{"AnEpochBumpCountsAtOnceWithoutAReopen", anEpochBumpCountsAtOnceWithoutAReopen},
-				{"OnlyCommittedWritesAdvanceTheWriteSequence", onlyCommittedWritesAdvanceTheWriteSequence},
-				{"CollectDropsExpiredSpentRecords", collectDropsExpiredSpentRecords},
-				{"CollectSkipsWhileAnotherReplicaCollects", collectSkipsWhileAnotherReplicaCollects},
-				{"VerifyFullRefusesAnotherCAOrHostName", verifyFullRefusesAnotherCAOrHostName},
-				{"PingAnswersWhileOpenAndFailsAfterClose", pingAnswersWhileOpenAndFailsAfterClose},
-				{"EmptyIdPTokensReadBackAsNone", emptyIdPTokensReadBackAsNone},
-				{"AnOlderBinarysReapprovalDropsWhatItDoesNotRecord", anOlderBinarysReapprovalDropsWhatItDoesNotRecord},
-				{"ARestoreStartsOneEpochAcrossReplicas", aRestoreStartsOneEpochAcrossReplicas},
-				{"AReplicasFirstCheckFindsARestore", aReplicasFirstCheckFindsARestore},
-				{"AValueLostInACrashIsNoRestore", aValueLostInACrashIsNoRestore},
-				{"ConcurrentWritesAreNoRestore", concurrentWritesAreNoRestore},
-				{"NewEpochStartsAnEpochEachTimeThatRunningReplicasAdopt", newEpochStartsAnEpochEachTimeThatRunningReplicasAdopt},
-				{"DescribeNamesTheDatabaseAndItsTLSNeverThePassword", describeNamesTheDatabaseAndItsTLSNeverThePassword},
-				{"AReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant", aReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant},
-				{"TheSharedBucketAnswersTheSharedCases", theSharedBucketAnswersTheSharedCases},
-				{"ConcurrentTakesOnTwoReplicasLoseNoCount", concurrentTakesOnTwoReplicasLoseNoCount},
-				{"TheSweepDropsOnlyFullBuckets", theSweepDropsOnlyFullBuckets},
-				{"TakesRunAtReadCommittedWhateverTheDefault", takesRunAtReadCommittedWhateverTheDefault},
-				{"TheTableIsUnloggedAndKeepsNoAddress", theTableIsUnloggedAndKeepsNoAddress},
-				{"ATakesDeadlineCoversThePoolAndTheQuery", aTakesDeadlineCoversThePoolAndTheQuery},
-				{"TheSweepDeletesInBatchesAndSkipsWhileAnotherSweeps", theSweepDeletesInBatchesAndSkipsWhileAnotherSweeps},
-				{"EachEndpointHasItsOwnBucket", eachEndpointHasItsOwnBucket},
-				{"TheSweepTakesNoStoreWrite", theSweepTakesNoStoreWrite},
-			} {
+			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) { tc.fn(t, srv) })
 			}
 		})
@@ -428,6 +441,25 @@ func collectDropsExpiredSpentRecords(t *testing.T, srv *server) {
 		c := srv.conn(t, db)
 		return s, func(kind storetest.Spent) int { return count(t, c, string(kind)) }
 	})
+}
+
+// sweptBy names the adapter's own tables that another sweep than Collect empties, each with the case
+// of TestIntegrationPostgres that fails when the sweep stops removing their rows; that test checks
+// each such case is one of its own.
+var sweptBy = map[string]string{
+	"rate_limits": "TheSweepDropsOnlyFullBuckets", // SweepRateLimits (#902)
+}
+
+// Every table of the migrated schema is one a test shows Collect, or the adapter's own sweep, drops
+// the old rows of, or one that cannot grow without bound (#933).
+func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
+	_, db := srv.open(t)
+	rows, err := srv.conn(t, db).Query(ctx, `SELECT table_name FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name`)
+	must(t, err)
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	must(t, err)
+	storetest.CheckCollected(t, tables, slices.Collect(maps.Keys(sweptBy))...)
 }
 
 // While another replica collects (it holds the collect lock), Collect returns at once having

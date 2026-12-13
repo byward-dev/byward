@@ -810,6 +810,23 @@ func TestCollectDropsExpiredSpentRecords(t *testing.T) {
 	})
 }
 
+// Every table of the migrated schema is one a test shows Collect drops the old rows of, or one
+// that cannot grow without bound (#933).
+func TestEveryTableIsCollectedOrBounded(t *testing.T) {
+	rows, err := openTemp(t).db.Query(`SELECT name FROM sqlite_schema
+		WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY name`)
+	must(t, err)
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var name string
+		must(t, rows.Scan(&name))
+		tables = append(tables, name)
+	}
+	must(t, rows.Err())
+	storetest.CheckCollected(t, tables)
+}
+
 // Migration fixtures (ADR-0024 §11): one per released schema version, each migrated to the current
 // schema and read back through the store.
 func TestEverySchemaVersionHasAFixture(t *testing.T) {
