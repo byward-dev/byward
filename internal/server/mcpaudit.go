@@ -14,31 +14,48 @@ import (
 	"github.com/byward-dev/byward/internal/shutdown"
 )
 
-// mintedAssertion holds the jti of the identity assertion withAssertion minted for a request, for
-// the request's mcp_request_handled record; empty when none was (a stdio upstream, or no
-// authentication). Its lock lets several goroutines serving one request record theirs (#907 G4);
-// the last one recorded is kept. Gateway mode will leave it out of a fan-out's record, which mints
-// one per upstream (ADR-0036 §15).
-type mintedAssertion struct {
-	mu  sync.Mutex
-	jti string
+// handled is what the layers after auditRequests learn of a request, for its mcp_request_handled
+// record: the jti of the identity assertion withAssertion minted, empty when none was (a stdio
+// upstream, or no authentication); and in a gateway resource (ADR-0036 §15) the method and name the
+// body gives, the upstream and tool a call was routed to, whether the name was unknown, and whether
+// the request fanned out to every upstream, which mints one assertion per upstream and so records
+// none. Its lock lets the goroutines serving one request record theirs (#907 G4); of several jtis
+// the last one recorded is kept.
+type handled struct {
+	mu                                sync.Mutex
+	jti, method, name, upstream, tool string
+	read, unknown, fanOut             bool
 }
 
-// get is the jti recorded last, or "" when none was.
-func (m *mintedAssertion) get() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.jti
+type handledKey struct{}
+
+// withHandled runs set on the request's handled, when auditRequests gave it one.
+func withHandled(ctx context.Context, set func(*handled)) {
+	if h, ok := ctx.Value(handledKey{}).(*handled); ok {
+		h.mu.Lock()
+		set(h)
+		h.mu.Unlock()
+	}
 }
 
-type mintedAssertionKey struct{}
-
-// recordMinted stores jti in the request's mintedAssertion, when auditRequests gave it one.
+// recordMinted stores jti in the request's handled record.
 func recordMinted(ctx context.Context, jti string) {
-	if m, ok := ctx.Value(mintedAssertionKey{}).(*mintedAssertion); ok {
-		m.mu.Lock()
-		m.jti = jti
-		m.mu.Unlock()
+	withHandled(ctx, func(h *handled) { h.jti = jti })
+}
+
+// fill sets e's fields from what was learnt of the request.
+func (h *handled) fill(e *audit.Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.read { // a gateway resource: the method and name from the body, never the headers
+		e.MCPMethod, e.MCPName = h.method, audit.ShownMCPName(h.method, h.name)
+	}
+	e.Upstream, e.MCPTool = h.upstream, h.tool
+	if !h.fanOut {
+		e.AssertionID = h.jti
+	}
+	if h.unknown {
+		e.Outcome, e.Reason = audit.Failure, "unknown_tool"
 	}
 }
 
@@ -73,15 +90,16 @@ func auditRequests(rec *audit.Log, idp string, audited func(method string) bool,
 			return
 		}
 		start := time.Now()
-		minted := &mintedAssertion{}
-		r = r.WithContext(context.WithValue(r.Context(), mintedAssertionKey{}, minted))
+		facts := &handled{}
+		r = r.WithContext(context.WithValue(r.Context(), handledKey{}, facts))
 		logging.Observe(w, r, next, func(status int, cut logging.CutOff) {
 			e := audit.Event{Name: audit.MCPRequestHandled, Outcome: audit.Success, MCPMethod: method,
-				MCPName: audit.MCPName(method, r.Header.Get("Mcp-Name")), AssertionID: minted.get(), Status: status,
+				MCPName: audit.MCPName(method, r.Header.Get("Mcp-Name")), Status: status,
 				DurationMS: time.Since(start).Milliseconds(), ErrorType: string(cut)}
 			if status >= http.StatusBadRequest && !shutdown.Ended(r.Context()) { // its 503 or 499 is no failure
 				e.Outcome = audit.Failure
 			}
+			facts.fill(&e)
 			if id, ok := resource.IdentityFrom(r.Context()); ok {
 				e.UserKey, e.ClientID, e.PrincipalType, e.GrantID, e.IdP = id.Subject, id.ClientID, id.PrincipalType, id.GrantID, idp
 			}

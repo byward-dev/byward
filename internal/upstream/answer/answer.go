@@ -1,7 +1,8 @@
 // Package answer writes a proxy answer: the JSON-RPC response the proxy sends in its own name when
 // the upstream's answer cannot or did not come (an upstream refusal, ADR-0025; an upstream timeout,
 // ADR-0018 §7). The HTTP relay and the stdio bridge both answer this way, so a client and its model
-// see the same message whichever upstream timed out.
+// see the same message whichever upstream timed out. Encode writes any JSON-RPC message the proxy
+// builds itself, such as the gateway's merged list and its routed answers.
 package answer
 
 import (
@@ -24,12 +25,27 @@ func JSONRPC(method string, id json.RawMessage, msg string, data any) []byte {
 		v = map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
 			"code": -32603, "message": msg, "data": data}}
 	}
-	// No HTML escaping: the id must come back byte for byte, and `<`, `>`, `&` are valid in it.
+	return Encode(v)
+}
+
+// Error is a JSON-RPC error response to id with code and msg, and no data: the proxy's answer to a
+// message it refuses before any upstream sees it. A nil id answers null, as JSON-RPC 2.0 §5 asks
+// when the request's id could not be read.
+func Error(id json.RawMessage, code int, msg string) []byte {
+	if id == nil {
+		id = json.RawMessage("null")
+	}
+	return Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
+}
+
+// Encode writes v as one line of JSON. No HTML escaping: the id must come back byte for byte, and
+// `<`, `>`, `&` are valid in it; a gateway resource's tool definitions too, as the upstream wrote them.
+func Encode(v any) []byte {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		panic(err) // only maps of strings, ints, bools and a validated raw id
+		panic(err) // only maps of strings, numbers, bools and raw JSON already parsed
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }

@@ -98,13 +98,13 @@ func warningFix(w Warning) string {
 // upstream's strip list. The error is the store's configuration error.
 func configWarnings(cfg *config.Config, parts *authParts) ([]Warning, error) {
 	if parts == nil {
-		return append(viewsRedundantStrips(cfg), listWarnings(cfg)...), nil
+		return append(append(viewsRedundantStrips(cfg), listWarnings(cfg)...), gatewayWarnings(cfg)...), nil
 	}
 	store, err := checkStore(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return append(append(append(slices.Clone(parts.warnings), store...), viewsRedundantStrips(cfg)...), listWarnings(cfg)...), nil
+	return append(append(append(append(slices.Clone(parts.warnings), store...), viewsRedundantStrips(cfg)...), listWarnings(cfg)...), gatewayWarnings(cfg)...), nil
 }
 
 // viewsRedundantStrips are redundantStrips for each resource.
@@ -216,22 +216,23 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 }
 
 // resourceWarnings are the startup warnings about resource r's settings: the emails and plain
-// headers its assertion carries, its stdio processes' memory, and its consent wording.
+// headers each upstream's assertion carries, its stdio processes' memory, and its consent wording.
 func resourceWarnings(cfg *config.Config, r *config.Resource, entra bool) []Warning {
 	var w []Warning
-	u := &r.Upstream
-	if u.Command == nil { // a stdio upstream gets no assertion and no email (ADR-0016 §6)
-		w = append(w, emailWarnings(cfg, u, entra)...)
-		if u.IdentityHeaders { // they ride on the assertion (ADR-0016 §5); config refuses them otherwise
-			named := identityHeadersWarning
-			named.Setting = cfg.ValuesOfUpstream(u).Named("identity-headers")
-			w = append(w, named)
+	for _, u := range r.Upstreams() {
+		if u.Command == nil { // a stdio upstream gets no assertion and no email (ADR-0016 §6)
+			w = append(w, emailWarnings(cfg, u, entra)...)
+			if u.IdentityHeaders { // they ride on the assertion (ADR-0016 §5); config refuses them otherwise
+				named := identityHeadersWarning
+				named.Setting = cfg.ValuesOfUpstream(u).Named("identity-headers")
+				w = append(w, named)
+			}
 		}
-	}
-	// Landlock isolation closes another process's memory too (a tracee must be in its tracer's
-	// domain), so the host's ptrace setting matters only for processes byward does not isolate.
-	if p := isolationWarning(cfg, u, hostPtraceWarning); p != nil && !landlockIsolates(cfg, u) {
-		w = append(w, *p)
+		// Landlock isolation closes another process's memory too (a tracee must be in its tracer's
+		// domain), so the host's ptrace setting matters only for processes byward does not isolate.
+		if p := isolationWarning(cfg, u, hostPtraceWarning); p != nil && !landlockIsolates(cfg, u) {
+			w = append(w, *p)
+		}
 	}
 	if r.ScopeDescription == "" {
 		w = append(w, Warning{Message: "consent page uses generic wording", Setting: cfg.ValuesOf(r).Named("scope-description"),

@@ -31,8 +31,8 @@ func exercise(m *Metrics) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/mcp?user=alice", nil))
 	m.IdP("entra", "callback", "success", 120*time.Millisecond)
 	m.IdPAlert("entra", "callback", "credential_rejected")
-	m.InFlight("", "request", 1)
-	m.Busy("", "stream")
+	m.InFlight(Upstream{}, "request", 1)
+	m.Busy(Upstream{}, "stream")
 	m.AuditEvent("login", "success")
 	m.RateLimited("authorize")
 	m.RateLimitDegraded("token")
@@ -40,9 +40,10 @@ func exercise(m *Metrics) {
 	m.CIMDFetch("ok")
 	m.DCRRegistration("registered")
 	m.Consent("verified", "remembered")
-	m.Downstream("", "issued")
+	m.Downstream(Upstream{}, "issued")
 	m.AppToken("accepted")
-	m.UpstreamRefused("", 403)
+	m.UpstreamRefused(Upstream{}, 403)
+	m.UpstreamOmitted(Upstream{}, "timeout")
 }
 
 // Every family except the Go runtime's own collectors: a metric with the wrong prefix must reach the
@@ -96,17 +97,17 @@ func TestNilMetricsIsSafeToCall(t *testing.T) {
 	m.IdP("entra", "callback", "success", time.Second)
 	m.IdPAlert("entra", "callback", "credential_rejected")
 	m.SeedIdPAlerts("entra", []string{"callback"}, []string{"protocol"})
-	m.InFlight("", "request", 1)
-	m.Busy("", "request")
+	m.InFlight(Upstream{}, "request", 1)
+	m.Busy(Upstream{}, "request")
 	m.AuditEvent("login", "success")
 	m.RateLimited("authorize")
 	m.RateLimitDegraded("token")
 	m.CIMDFetch("ok")
 	m.DCRRegistration("registered")
 	m.Consent("verified", "remembered")
-	m.Downstream("", "issued")
+	m.Downstream(Upstream{}, "issued")
 	m.AppToken("accepted")
-	m.UpstreamRefused("", 401)
+	m.UpstreamRefused(Upstream{}, 401)
 }
 
 // #204: seeding exports each given operation and reason of the IdP at 0, and nothing else, so an
@@ -137,8 +138,10 @@ func TestUpstreamRefusalsAreCountedByStatusFromZero(t *testing.T) {
 			t.Fatalf("before any refusal, want %s in\n%s", want, before)
 		}
 	}
-	m.UpstreamRefused("", 403)
-	m.UpstreamRefused("", 403)
+	m.UpstreamRefused(Upstream{}, 403)
+	m.UpstreamOmitted(Upstream{}, "timeout")
+	m.UpstreamRefused(Upstream{}, 403)
+	m.UpstreamOmitted(Upstream{}, "timeout")
 	after := scrape(t, m)
 	for _, want := range []string{`byward_upstream_refusals_total{status="401"} 0`, `byward_upstream_refusals_total{status="403"} 2`} {
 		if !strings.Contains(after, want) {
@@ -172,20 +175,22 @@ func TestARequestCutOffAfterItsHeadersIsObservedWithWhy(t *testing.T) {
 // The resource label is defined only when the resources are named (a resources file, ADR-0035 §9):
 // then the request, admission, refusal and downstream token series carry it, and each resource's
 // refusal series start at 0; without names every series is as before.
-func TestTheResourceLabelIsDefinedOnlyWhenTheResourcesAreNamed(t *testing.T) {
+func TestTheResourceAndUpstreamLabelsAreDefinedOnlyWhenTheConfigurationNamesThem(t *testing.T) {
+	a, w := Upstream{Resource: "a"}, Upstream{Resource: "g", Name: "w"}
 	for _, c := range []struct {
-		name  string
-		names []string
-		want  []string
+		name      string
+		upstreams []Upstream
+		at        Upstream // the upstream the test's requests reach
+		want      []string
 	}{
-		{"flat settings", nil, []string{
+		{"flat settings", nil, Upstream{}, []string{
 			`byward_http_request_duration_seconds_count{error_type="",route="mcp",status_class="4xx"} 1`,
 			`byward_upstream_in_flight{kind="request"} 1`,
 			`byward_upstream_busy_total{kind="stream"} 1`,
 			`byward_upstream_refusals_total{status="403"} 1`,
 			`byward_downstream_tokens_total{outcome="issued"} 1`,
 		}},
-		{"a resources file", []string{"a", "b"}, []string{
+		{"a resources file", []Upstream{a, {Resource: "b"}}, a, []string{
 			`byward_http_request_duration_seconds_count{error_type="",resource="a",route="mcp",status_class="4xx"} 1`,
 			`byward_upstream_in_flight{kind="request",resource="a"} 1`,
 			`byward_upstream_busy_total{kind="stream",resource="a"} 1`,
@@ -193,23 +198,35 @@ func TestTheResourceLabelIsDefinedOnlyWhenTheResourcesAreNamed(t *testing.T) {
 			`byward_upstream_refusals_total{resource="b",status="401"} 0`,
 			`byward_downstream_tokens_total{outcome="issued",resource="a"} 1`,
 		}},
+		{"a gateway resource", []Upstream{a, w, {Resource: "g", Name: "v"}}, w, []string{
+			`byward_http_request_duration_seconds_count{error_type="",resource="a",route="mcp",status_class="4xx"} 1`,
+			`byward_upstream_in_flight{kind="request",resource="g",upstream="w"} 1`,
+			`byward_upstream_busy_total{kind="stream",resource="g",upstream="w"} 1`,
+			`byward_upstream_refusals_total{resource="g",status="403",upstream="w"} 1`,
+			`byward_upstream_refusals_total{resource="g",status="401",upstream="v"} 0`,
+			`byward_upstream_refusals_total{resource="a",status="401",upstream=""} 0`,
+			`byward_downstream_tokens_total{outcome="issued",resource="g",upstream="w"} 1`,
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			m := New(c.names...)
+			m := New(c.upstreams...)
 			h := m.Middleware(func(*http.Request) string { return "mcp" }, func(*http.Request) string { return "a" }, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }))
 			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/mcp", nil))
-			m.InFlight("a", "request", 1)
-			m.Busy("a", "stream")
-			m.UpstreamRefused("a", 403)
-			m.Downstream("a", "issued")
+			m.InFlight(c.at, "request", 1)
+			m.Busy(c.at, "stream")
+			m.UpstreamRefused(c.at, 403)
+			m.Downstream(c.at, "issued")
 			out := scrape(t, m)
 			for _, want := range c.want {
 				if !strings.Contains(out, want) {
 					t.Errorf("no %s in\n%s", want, out)
 				}
 			}
-			if named := strings.Contains(out, `resource="`); named != (c.names != nil) {
-				t.Errorf("a resource label: %v, want %v", named, c.names != nil)
+			if named := strings.Contains(out, `resource="`); named != (c.upstreams != nil) {
+				t.Errorf("a resource label: %v, want %v", named, c.upstreams != nil)
+			}
+			if gateway := strings.Contains(out, `upstream="`); gateway != (c.at.Name != "") {
+				t.Errorf("an upstream label: %v, want %v", gateway, c.at.Name != "")
 			}
 		})
 	}

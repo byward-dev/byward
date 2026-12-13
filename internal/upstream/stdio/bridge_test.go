@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/byward-dev/byward/internal/mcpmessage"
 )
 
 const userHeader = "X-Test-User" // the bridge harness's stand-in for the signed-in user
@@ -234,8 +236,8 @@ func TestPostWithoutAnMCPSessionOtherThanInitializeIs400AndStartsNoUpstreamProce
 			res := b.post(t, "alice", "", body)
 			raw, _ := io.ReadAll(res.Body)
 			// Not a modern error code (-32020, -32022), so a dual-era client falls back to initialize.
-			if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != codeInvalidRequest {
-				t.Fatalf("status %d, body %s; want 400 with code %d", res.StatusCode, raw, codeInvalidRequest)
+			if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != mcpmessage.CodeInvalidRequest {
+				t.Fatalf("status %d, body %s; want 400 with code %d", res.StatusCode, raw, mcpmessage.CodeInvalidRequest)
 			}
 		})
 	}
@@ -250,21 +252,21 @@ func TestMalformedPostsAre400AndStartNothing(t *testing.T) {
 		body string
 		code int
 	}{
-		"batch":                            {`[` + initialize + `]`, codeInvalidRequest},
-		"not JSON":                         {`{"jsonrpc":`, codeParseError},
-		"not object":                       {`"initialize"`, codeParseError},
-		"empty":                            {``, codeParseError},
-		"no method":                        {`{"jsonrpc":"2.0","id":1}`, codeInvalidRequest},
-		"null response id":                 {`{"jsonrpc":"2.0","id":null,"result":{}}`, codeInvalidRequest},
-		"null request id":                  {`{"jsonrpc":"2.0","id":null,"method":"initialize"}`, codeInvalidRequest},
-		"boolean id":                       {`{"jsonrpc":"2.0","id":true,"method":"initialize"}`, codeInvalidRequest},
-		"fractional id":                    {`{"jsonrpc":"2.0","id":1.5,"method":"initialize"}`, codeInvalidRequest},
-		"object id":                        {`{"jsonrpc":"2.0","id":{},"method":"initialize"}`, codeInvalidRequest},
-		"method repeated, initialize last": {`{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"initialize"}`, codeInvalidRequest},
-		"method also in another case, initialize last": {`{"jsonrpc":"2.0","id":1,"method":"tools/call","METHOD":"initialize"}`, codeInvalidRequest},
-		"id in another case":                           {`{"jsonrpc":"2.0","ID":1,"method":"initialize"}`, codeInvalidRequest},
-		"id in another case, title case":               {`{"jsonrpc":"2.0","Id":1,"method":"initialize"}`, codeInvalidRequest},
-		"another top-level key repeated":               {`{"jsonrpc":"2.0","jsonrpc":"2.0","id":1,"method":"initialize"}`, codeInvalidRequest},
+		"batch":                            {`[` + initialize + `]`, mcpmessage.CodeInvalidRequest},
+		"not JSON":                         {`{"jsonrpc":`, mcpmessage.CodeParseError},
+		"not object":                       {`"initialize"`, mcpmessage.CodeParseError},
+		"empty":                            {``, mcpmessage.CodeParseError},
+		"no method":                        {`{"jsonrpc":"2.0","id":1}`, mcpmessage.CodeInvalidRequest},
+		"null response id":                 {`{"jsonrpc":"2.0","id":null,"result":{}}`, mcpmessage.CodeInvalidRequest},
+		"null request id":                  {`{"jsonrpc":"2.0","id":null,"method":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"boolean id":                       {`{"jsonrpc":"2.0","id":true,"method":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"fractional id":                    {`{"jsonrpc":"2.0","id":1.5,"method":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"object id":                        {`{"jsonrpc":"2.0","id":{},"method":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"method repeated, initialize last": {`{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"method also in another case, initialize last": {`{"jsonrpc":"2.0","id":1,"method":"tools/call","METHOD":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"id in another case":                           {`{"jsonrpc":"2.0","ID":1,"method":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"id in another case, title case":               {`{"jsonrpc":"2.0","Id":1,"method":"initialize"}`, mcpmessage.CodeInvalidRequest},
+		"another top-level key repeated":               {`{"jsonrpc":"2.0","jsonrpc":"2.0","id":1,"method":"initialize"}`, mcpmessage.CodeInvalidRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := b.post(t, "alice", "", tc.body)
@@ -294,7 +296,7 @@ func TestAmbiguousMessagesInASessionAreRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			res := b.post(t, "alice", session, body)
 			raw, _ := io.ReadAll(res.Body)
-			if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != codeInvalidRequest || !strings.Contains(string(raw), "ambiguous") {
+			if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != mcpmessage.CodeInvalidRequest || !strings.Contains(string(raw), "ambiguous") {
 				t.Fatalf("status %d, body %s; want 400 -32600 naming the ambiguity", res.StatusCode, raw)
 			}
 		})
@@ -601,7 +603,7 @@ func TestDuplicateInFlightRequestIDIs400AndLeavesTheFirstRequestRunning(t *testi
 	held := eventsOf(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":7,"method":"hold"}`))
 	res := b.post(t, "alice", s, `{"jsonrpc":"2.0","id":7,"method":"echo"}`)
 	raw, _ := io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != codeInvalidRequest {
+	if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != mcpmessage.CodeInvalidRequest {
 		t.Fatalf("status %d, body %s; want 400", res.StatusCode, raw)
 	}
 	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":8,"method":"release"}`))
@@ -681,7 +683,7 @@ func TestARequestWhoseIDHasTheValueOfAnInFlightOneIs400AndLeavesTheFirstRunning(
 	defer cancel()
 	res := b.do(t, ctx, http.MethodPost, "alice", s, `{"jsonrpc":"2.0","id":"\u00e9","method":"echo"}`)
 	raw, _ := io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != codeInvalidRequest || !strings.Contains(string(raw), "already in flight") {
+	if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != mcpmessage.CodeInvalidRequest || !strings.Contains(string(raw), "already in flight") {
 		t.Fatalf("status %d, body %s; want 400, a request with this id is already in flight", res.StatusCode, raw)
 	}
 	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":8,"method":"release"}`))
@@ -1087,7 +1089,7 @@ func TestProtocolVersionHeaderIs400WhenRepeatedOrNamingAnotherVersion(t *testing
 				}
 				if tc.problem != "" {
 					body, _ := io.ReadAll(res.Body)
-					if rpcErrorCode(t, body) != codeInvalidRequest || !strings.Contains(string(body), `"id":null`) ||
+					if rpcErrorCode(t, body) != mcpmessage.CodeInvalidRequest || !strings.Contains(string(body), `"id":null`) ||
 						!strings.Contains(string(body), `"message":"Bad Request: `+tc.problem+`"`) {
 						t.Fatalf("%s: body %s, want a -32600 error with no id and the message %q", m.method, body, "Bad Request: "+tc.problem)
 					}

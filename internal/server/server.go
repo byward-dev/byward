@@ -146,7 +146,11 @@ func steps(cfg *config.Config, m mount, origins []string, o Observability) []fun
 			return auditRequests(o.Audit, cfg.IdP, auditedMethods(cfg), next)
 		},
 		func(next http.Handler) http.Handler { return limitBody(MaxMCPBody, next) },
-		func(next http.Handler) http.Handler { return admit(MaxInFlight, MaxStreams, o.Metrics, next) },
+	}
+	if !m.resource.IsGateway() { // a gateway resource admits per upstream (gatewayHandler)
+		s = append(s, func(next http.Handler) http.Handler {
+			return admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: m.resource.Name}, next)
+		})
 	}
 	if m.sessions != nil {
 		s = append(s, m.sessions)
@@ -154,16 +158,16 @@ func steps(cfg *config.Config, m mount, origins []string, o Observability) []fun
 	return s
 }
 
-// resourceNames are the protected resources' names when they are named (a resources file), for the
-// metrics' resource label; none for the flat settings' unnamed resource (ADR-0035 §11).
-func resourceNames(cfg *config.Config) []string {
-	var names []string
-	for i := range cfg.Resources {
-		if n := cfg.Resources[i].Name; n != "" {
-			names = append(names, n)
+// metricUpstreams are the upstreams when their resources are named (a resources file), for the
+// metrics' resource and upstream labels; none for the flat settings' unnamed resource (ADR-0035 §11).
+func metricUpstreams(cfg *config.Config) []metrics.Upstream {
+	var us []metrics.Upstream
+	for _, u := range cfg.Upstreams() {
+		if u.Resource != "" {
+			us = append(us, metrics.Upstream{Resource: u.Resource, Name: u.Name})
 		}
 	}
-	return names
+	return us
 }
 
 // named attaches the resource's name to the request context, first, for every layer after it
@@ -182,7 +186,7 @@ const startupResolveTimeout = 2 * time.Second
 // per-request deadlines are set where needed through http.ResponseController. Errors are
 // configuration problems (a key directory, a clients file, IdP settings).
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, error) {
-	m := metrics.New(resourceNames(cfg)...)
+	m := metrics.New(metricUpstreams(cfg)...)
 	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m}
 	var checks []health.Check
 	var background func(context.Context)
@@ -265,17 +269,25 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 	for i, u := range units { // one per resource
 		r := &cfg.Resources[i]
 		m := mount{resource: r, validator: resource.NoTokens{}}
-		var presents upstreamUnit
+		rus := r.Upstreams()
+		presents := make([]upstreamUnit, len(rus))
 		if u != nil {
-			m.validator, m.sessions, presents = u.validator, u.sessions, u.upstream
+			m.validator, m.sessions, presents = u.validator, u.sessions, u.upstreams
 		}
-		up, err := newUpstream(cfg, &r.Upstream, pool, log, o, presents.minter, presents.downstream)
-		if err != nil {
-			return nil, upstream{}, err
+		handlers := make([]http.Handler, len(rus))
+		for j, ru := range rus {
+			up, err := newUpstream(cfg, ru, pool, log, o, presents[j].minter, presents[j].downstream)
+			if err != nil {
+				return nil, upstream{}, err
+			}
+			handlers[j] = up.handler
+			if up.shutdown != nil {
+				ups = append(ups, up)
+			}
 		}
-		m.up = up.handler
-		if up.shutdown != nil {
-			ups = append(ups, up)
+		m.up = handlers[0]
+		if r.IsGateway() {
+			m.up = gatewayHandler(r, handlers, log, o)
 		}
 		mounts = append(mounts, m)
 	}
@@ -354,9 +366,9 @@ func mcpMethods(next http.Handler) http.Handler {
 	})
 }
 
-// admit caps concurrent requests: GET streams against maxStreams, everything else against
-// maxRequests; over a cap the answer is 503 with Retry-After.
-func admit(maxRequests, maxStreams int, m *metrics.Metrics, next http.Handler) http.Handler {
+// admit caps concurrent requests to upstream u: GET streams against maxStreams, everything else
+// against maxRequests; over a cap the answer is 503 with Retry-After.
+func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, next http.Handler) http.Handler {
 	requests, streams := make(chan struct{}, maxRequests), make(chan struct{}, maxStreams)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sem, kind := requests, "request"
@@ -367,10 +379,10 @@ func admit(maxRequests, maxStreams int, m *metrics.Metrics, next http.Handler) h
 		}
 		select {
 		case sem <- struct{}{}:
-			m.InFlight(logging.Resource(r.Context()), kind, 1)
-			defer func() { <-sem; m.InFlight(logging.Resource(r.Context()), kind, -1) }()
+			m.InFlight(u, kind, 1)
+			defer func() { <-sem; m.InFlight(u, kind, -1) }()
 		default:
-			m.Busy(logging.Resource(r.Context()), kind)
+			m.Busy(u, kind)
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "upstream busy", http.StatusServiceUnavailable)
 			return

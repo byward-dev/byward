@@ -15,6 +15,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -36,29 +37,13 @@ const (
 )
 
 var (
-	pathVersion  = jsonPath{"params", "_meta", "io.modelcontextprotocol/protocolVersion"}
-	pathToken    = jsonPath{"params", "_meta", "progressToken"}
-	pathLogLevel = jsonPath{"params", "_meta", "io.modelcontextprotocol/logLevel"}
-	pathProgress = jsonPath{"params", "progressToken"}
-	pathName     = jsonPath{"params", "name"}
-	pathURI      = jsonPath{"params", "uri"}
-	pathSub      = jsonPath{"params", "_meta", "io.modelcontextprotocol/subscriptionId"}
-	pathResSub   = jsonPath{"result", "_meta", "io.modelcontextprotocol/subscriptionId"}
-	pathCancelID = jsonPath{"params", "requestId"}
+	pathToken    = mcpmessage.Path{"params", "_meta", "progressToken"}
+	pathLogLevel = mcpmessage.Path{"params", "_meta", "io.modelcontextprotocol/logLevel"}
+	pathProgress = mcpmessage.Path{"params", "progressToken"}
+	pathSub      = mcpmessage.Path{"params", "_meta", "io.modelcontextprotocol/subscriptionId"}
+	pathResSub   = mcpmessage.Path{"result", "_meta", "io.modelcontextprotocol/subscriptionId"}
+	pathCancelID = mcpmessage.Path{"params", "requestId"}
 )
-
-// Request metadata headers (2026-07-28 streamable-http). A stdio upstream never sees headers, so
-// the bridge is the server that validates them (ADR-0004 §3, amended).
-// MCP-Protocol-Version is headerProtocolVersion (bridge.go), which both eras read.
-const (
-	headerMethod       = "Mcp-Method"
-	headerName         = "Mcp-Name"
-	codeHeaderMismatch = -32020
-)
-
-// nameSource is the body field Mcp-Name mirrors, for the methods that require it. audit.MCPName shows
-// Mcp-Name for the same methods: keep both in step.
-var nameSource = map[string]jsonPath{"tools/call": pathName, "prompts/get": pathName, "resources/read": pathURI}
 
 // probeRequest is the proxy's server/discover: does the upstream speak the modern era?
 var probeRequest = []byte(`{"jsonrpc":"2.0","id":` + probeID + `,"method":"server/discover","params":{"_meta":{` +
@@ -68,22 +53,22 @@ var probeRequest = []byte(`{"jsonrpc":"2.0","id":` + probeID + `,"method":"serve
 
 // requestMeta is what the proxy reads of a client message, found in one pass.
 type requestMeta struct {
-	id, token *span  // nil when absent
-	logs      bool   // _meta asks for notifications/message
-	version   string // _meta protocol version; "" when absent or not a string
+	id, token *mcpmessage.Span // nil when absent
+	logs      bool             // _meta asks for notifications/message
+	version   string           // _meta protocol version; "" when absent or not a string
 }
 
 // readMeta locates a message's id, progress token, log level and protocol version. Ambiguous JSON
 // is refused: the ids are rewritten, and a wrong guess would route one client's answer to another.
 func readMeta(msg []byte) (requestMeta, error) {
 	// parseMessage has already refused a repeated top-level key and a method or id in another case.
-	at, err := locate(msg, pathID, pathToken, pathLogLevel, pathVersion)
+	at, err := mcpmessage.Locate(msg, mcpmessage.PathID, pathToken, pathLogLevel, mcpmessage.PathVersion)
 	if err != nil {
 		return requestMeta{}, err
 	}
 	m := requestMeta{id: at[0], token: at[1], logs: at[2] != nil}
 	if at[3] != nil {
-		_ = json.Unmarshal(at[3].value(msg), &m.version)
+		_ = json.Unmarshal(at[3].Value(msg), &m.version)
 	}
 	return m, nil
 }
@@ -107,58 +92,13 @@ func (m requestMeta) modern() bool { return m.version >= modernVersion }
 // checkRequest refuses a request whose id or progress token is not a string or an integer.
 func (m requestMeta) checkRequest(msg []byte) error {
 	if m.id == nil {
-		return errAmbiguous
+		return mcpmessage.ErrAmbiguous
 	}
-	if err := scalarID(m.id.value(msg)); err != nil {
+	if err := mcpmessage.ScalarID(m.id.Value(msg)); err != nil {
 		return err
 	}
 	if m.token != nil {
-		return scalarID(m.token.value(msg))
-	}
-	return nil
-}
-
-// checkHeaders applies the transport's header rules to a request: MCP-Protocol-Version and
-// Mcp-Method, and Mcp-Name where the method mirrors one, must be present and equal the body's
-// values (case-sensitive, after decoding a Base64 sentinel). Notification POSTs have no header
-// requirements in this revision.
-func checkHeaders(h http.Header, method, version string, msg []byte) error {
-	type mirrored struct {
-		name, value string
-		base64      bool // may arrive in the Base64 sentinel form
-	}
-	want := []mirrored{{headerProtocolVersion, version, false}, {headerMethod, method, false}}
-	if path, ok := nameSource[method]; ok {
-		at, err := locate(msg, path)
-		if err != nil {
-			return err
-		}
-		if at[0] != nil { // absent: the body is the upstream's to refuse
-			var v string
-			if json.Unmarshal(at[0].value(msg), &v) != nil {
-				return fmt.Errorf("%s mirrors a value that is not a string", headerName)
-			}
-			want = append(want, mirrored{headerName, v, true})
-		}
-	}
-	for _, w := range want {
-		vals := h.Values(w.name)
-		if len(vals) != 1 {
-			return fmt.Errorf("header %s missing or repeated", w.name)
-		}
-		got := vals[0]
-		if !mcpheader.PlainCharacters(got) {
-			return fmt.Errorf("header %s has characters a header value may not", w.name)
-		}
-		if w.base64 { // Mcp-Name, and Mcp-Param-* should they come, only
-			var err error
-			if got, err = mcpheader.Decode(got); err != nil {
-				return fmt.Errorf("header %s: %w", w.name, err)
-			}
-		}
-		if got != w.value {
-			return fmt.Errorf("header %s does not match the body", w.name)
-		}
+		return mcpmessage.ScalarID(m.token.Value(msg))
 	}
 	return nil
 }
@@ -229,34 +169,34 @@ type modernRequest struct {
 }
 
 // modernPost serves one session-less modern-era POST; meta is the message's, already read.
-func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity, msg []byte, env envelope, meta requestMeta) {
+func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity, msg []byte, env mcpmessage.Envelope, meta requestMeta) {
 	if b.cap.legacy() {
 		legacyFallback(w, r)
 		return
 	}
-	switch env.kind() {
-	case kindResponse: // the modern era has no server-to-client requests to answer (MRTR instead)
-		writeRPCError(w, nil, codeInvalidRequest, "Invalid Request: no request awaits a client response")
+	switch env.Kind() {
+	case mcpmessage.KindResponse: // the modern era has no server-to-client requests to answer (MRTR instead)
+		writeRPCError(w, nil, mcpmessage.CodeInvalidRequest, "Invalid Request: no request awaits a client response")
 		return
-	case kindNotification:
+	case mcpmessage.KindNotification:
 		if env.Method == "notifications/cancelled" {
 			// Over HTTP, closing the response stream cancels; an id here could be any client's.
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-	case kindRequest:
+	case mcpmessage.KindRequest:
 		if err := meta.checkRequest(msg); err != nil { // refused before any process starts
-			writeRPCError(w, nil, codeInvalidRequest, "Invalid Request: "+err.Error())
+			writeRPCError(w, nil, mcpmessage.CodeInvalidRequest, "Invalid Request: "+err.Error())
 			return
 		}
-		if err := checkHeaders(r.Header, env.Method, meta.version, msg); err != nil {
-			writeRPCError(w, meta.id.value(msg), codeHeaderMismatch, "Header mismatch: "+err.Error())
+		if err := mcpheader.CheckMirrored(r.Header, env.Method, meta.version, msg); err != nil {
+			writeRPCError(w, meta.id.Value(msg), mcpmessage.CodeHeaderMismatch, "Header mismatch: "+err.Error())
 			return
 		}
 	}
 	key := userProcessKey(id)
 	// A subscriptions/listen is a stream lease: its process can be evicted once it has been quiet.
-	listen := env.kind() == kindRequest && env.Method == listenMethod
+	listen := env.Kind() == mcpmessage.KindRequest && env.Method == listenMethod
 	kind := requestLease
 	if listen {
 		kind = streamLease
@@ -277,7 +217,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 		legacyFallback(w, r)
 		return
 	}
-	if env.kind() == kindNotification {
+	if env.Kind() == mcpmessage.KindNotification {
 		if err := p.Send(r.Context(), msg); err != nil {
 			upstreamFailed(w, r, c.log, relayFailed, err)
 			return
@@ -299,7 +239,7 @@ func legacyFallback(w http.ResponseWriter, r *http.Request) {
 	if shutdown.AnswerIfEnded(w, r) {
 		return
 	}
-	writeRPCError(w, nil, codeInvalidRequest,
+	writeRPCError(w, nil, mcpmessage.CodeInvalidRequest,
 		"Bad Request: this server speaks MCP 2025-11-25; start a session with initialize")
 }
 
@@ -414,11 +354,11 @@ func (c *userConn) awaitProbe(deadline <-chan struct{}) (bool, error) {
 func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, method string, listen bool, meta requestMeta) {
 	var token []byte
 	if meta.token != nil {
-		token = meta.token.value(msg)
+		token = meta.token.Value(msg)
 	}
-	q := c.register(meta.id.value(msg), token, meta.logs, listen)
+	q := c.register(meta.id.Value(msg), token, meta.logs, listen)
 	defer c.unregister(q)
-	if err := c.p.Send(r.Context(), replace(msg, edit{meta.id, []byte(q.proxyID)}, edit{meta.token, []byte(q.proxyTok)})); err != nil {
+	if err := c.p.Send(r.Context(), mcpmessage.Replace(msg, mcpmessage.Edit{At: meta.id, Val: []byte(q.proxyID)}, mcpmessage.Edit{At: meta.token, Val: []byte(q.proxyTok)})); err != nil {
 		upstreamFailed(w, r, c.log, relayFailed, err)
 		return
 	}
@@ -509,7 +449,7 @@ func exitAnswer(q *modernRequest, chosen bool) []byte {
 	if q.listen && chosen {
 		return listenComplete(q.id)
 	}
-	return rpcError(q.id, codeInternalError, "upstream process exited")
+	return answer.Error(q.id, mcpmessage.CodeInternalError, "upstream process exited")
 }
 
 // listenComplete is the completion result of the subscriptions/listen with id: the subscription is
@@ -560,18 +500,18 @@ func (c *userConn) pump() {
 
 // route sends one upstream message to the request it belongs to, under the client's own ids.
 func (c *userConn) route(msg []byte) {
-	env, err := parseEnvelope(msg)
-	if err != nil || env.kind() == kindInvalid {
+	env, err := mcpmessage.ParseEnvelope(msg)
+	if err != nil || env.Kind() == mcpmessage.KindInvalid {
 		c.log.Warn("upstream wrote a line that is not a JSON-RPC message", "reason", "invalid_upstream_message")
 		return
 	}
-	switch env.kind() {
-	case kindResponse:
+	switch env.Kind() {
+	case mcpmessage.KindResponse:
 		c.routeResponse(msg, string(compactID(env.ID)))
-	case kindRequest: // a modern server MUST NOT write requests to stdout (2026-07-28 stdio)
+	case mcpmessage.KindRequest: // a modern server MUST NOT write requests to stdout (2026-07-28 stdio)
 		c.log.Warn("upstream sent a request, which the modern era does not allow", "reason", "upstream_request", "method", env.Method)
-		c.p.sendDetached(rpcError(env.ID, codeInternalError, "server-to-client requests are not part of MCP 2026-07-28"))
-	case kindNotification:
+		c.p.sendDetached(answer.Error(env.ID, mcpmessage.CodeInternalError, "server-to-client requests are not part of MCP 2026-07-28"))
+	case mcpmessage.KindNotification:
 		c.routeNotification(msg, env.Method)
 	}
 }
@@ -589,24 +529,24 @@ func (c *userConn) routeResponse(msg []byte, proxyID string) {
 		c.log.Warn("upstream response for no waiting request", "reason", "response_unrouted")
 		return
 	}
-	paths := []jsonPath{pathID}
+	paths := []mcpmessage.Path{mcpmessage.PathID}
 	if q.listen { // a graceful end names the subscription in result._meta too
 		paths = append(paths, pathResSub)
 	}
 	var out []byte
-	if at, err := locate(msg, paths...); err == nil && at[0] != nil {
+	if at, err := mcpmessage.Locate(msg, paths...); err == nil && at[0] != nil {
 		// This answers q by its id, so whatever a listen's _meta names is q's subscription: every
 		// located id becomes the client's, never a proxy id.
-		edits := make([]edit, len(at))
+		edits := make([]mcpmessage.Edit, len(at))
 		for i, s := range at {
-			edits[i] = edit{s, q.id}
+			edits[i] = mcpmessage.Edit{At: s, Val: q.id}
 		}
-		out = replace(msg, edits...)
+		out = mcpmessage.Replace(msg, edits...)
 	} else {
 		// Routable, but its id (or a listen's subscription id) cannot be placed with certainty: the
 		// client gets an error, not silence, and never the proxy's id.
 		c.log.Warn("upstream response is ambiguous", "reason", "response_ambiguous")
-		out = rpcError(q.id, codeInternalError, "the upstream sent an ambiguous response")
+		out = answer.Error(q.id, mcpmessage.CodeInternalError, "the upstream sent an ambiguous response")
 	}
 	select {
 	case q.final <- out:
@@ -624,19 +564,19 @@ func (c *userConn) byProxyID(id string) *modernRequest {
 func (c *userConn) routeNotification(msg []byte, method string) {
 	switch method {
 	case "notifications/progress":
-		at, err := locate(msg, pathProgress)
+		at, err := mcpmessage.Locate(msg, pathProgress)
 		if err != nil || at[0] == nil {
 			c.drop(method, "progress_unrouted")
 			return
 		}
 		c.mu.Lock()
-		q := c.byToken[string(compactID(at[0].value(msg)))]
+		q := c.byToken[string(compactID(at[0].Value(msg)))]
 		c.mu.Unlock()
 		if q == nil {
 			c.drop(method, "progress_unrouted")
 			return
 		}
-		c.deliver(q, replace(msg, edit{at[0], q.token}), method)
+		c.deliver(q, mcpmessage.Replace(msg, mcpmessage.Edit{At: at[0], Val: q.token}), method)
 	case "notifications/message":
 		// No correlation key on stdio (2026-07-28 logging): delivered only when exactly one request
 		// in flight asked for log messages; otherwise it could reach the wrong client.
@@ -655,10 +595,10 @@ func (c *userConn) routeNotification(msg []byte, method string) {
 		}
 		c.deliver(only, msg, method)
 	case "notifications/cancelled": // the upstream tearing down a subscriptions/listen
-		at, err := locate(msg, pathCancelID)
+		at, err := mcpmessage.Locate(msg, pathCancelID)
 		var q *modernRequest
 		if err == nil && at[0] != nil {
-			q = c.byProxyID(string(compactID(at[0].value(msg))))
+			q = c.byProxyID(string(compactID(at[0].Value(msg))))
 		}
 		if q == nil || !q.listen { // only a subscription is the upstream's to end
 			c.drop(method, "cancel_unrouted")
@@ -673,17 +613,17 @@ func (c *userConn) routeNotification(msg []byte, method string) {
 // routeSubscription delivers a notification of a subscriptions/listen stream: its _meta names the
 // listen request's id, the proxy's, which is put back to the client's.
 func (c *userConn) routeSubscription(msg []byte, method string) {
-	at, err := locate(msg, pathSub)
+	at, err := mcpmessage.Locate(msg, pathSub)
 	if err != nil || at[0] == nil {
 		c.drop(method, "notification_unrouted")
 		return
 	}
-	q := c.byProxyID(string(compactID(at[0].value(msg))))
+	q := c.byProxyID(string(compactID(at[0].Value(msg))))
 	if q == nil || !q.listen {
 		c.drop(method, "subscription_unrouted")
 		return
 	}
-	c.deliver(q, replace(msg, edit{at[0], q.id}), method)
+	c.deliver(q, mcpmessage.Replace(msg, mcpmessage.Edit{At: at[0], Val: q.id}), method)
 }
 
 func (c *userConn) deliver(q *modernRequest, msg []byte, method string) {

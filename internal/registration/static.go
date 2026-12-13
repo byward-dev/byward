@@ -266,8 +266,8 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 // path: its keys, and array indexes in decimal; key is the first spelling. data must be valid JSON.
 // It is the static clients file's copy of the rule config's jsonObject (resources.go) applies to the
 // resources file's objects; config imports this package, so the two cannot share it. Its frame walk
-// is stdio's locate's (rewrite.go), which checks only the objects on the way to its targeted paths;
-// registration, a core package, cannot import an upstream adapter (AGENTS.md rule 3).
+// follows mcpmessage.Locate's, which checks only the objects on the way to its targeted paths,
+// where this one checks every object.
 func duplicateKey(data []byte) (at []string, key string, found bool) {
 	type frame struct {
 		object, expectKey, fold bool

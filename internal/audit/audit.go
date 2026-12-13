@@ -53,6 +53,12 @@ const (
 	// sent it, the method and name its headers claim, never its body (ADR-0021 §3, amended
 	// 2026-12-04, #773). BYWARD_AUDIT_MCP_METHODS chooses the methods recorded.
 	MCPRequestHandled = "mcp_request_handled"
+	// UpstreamOmitted: a gateway resource left an upstream out of a caller's list (ADR-0036 §5); the
+	// reason is the class (timeout, unavailable, error, invalid, over_bound), never the upstream's text.
+	UpstreamOmitted = "upstream_omitted"
+	// ToolHidden: a gateway resource hides an upstream's tool, whose prefixed name breaks the spec's
+	// tool name rule (ADR-0036 §6); once per upstream and tool on each replica.
+	ToolHidden = "tool_hidden"
 )
 
 // Outcomes.
@@ -95,9 +101,12 @@ type Event struct {
 	// of the identity assertion sent with it, the status sent, how long it took in milliseconds,
 	// and why a response was cut off after its headers (logging.CutOff).
 	MCPMethod, MCPName, AssertionID string
-	Status                          int
-	DurationMS                      int64
-	ErrorType                       string
+	// In a gateway resource (ADR-0036 §15): the upstream's name, and MCPTool, the tool's name without
+	// its upstream's prefix, both read from the request's body.
+	Upstream, MCPTool string
+	Status            int
+	DurationMS        int64
+	ErrorType         string
 }
 
 // Observer is told about every event, including suppressed ones (metrics count them all).
@@ -165,7 +174,7 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
 	for _, f := range []struct{ k, v string }{{"resource", cmp.Or(e.Resource, logging.Resource(ctx))}, {"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
 		{"grant_id", e.GrantID}, {"grant_origin", e.GrantOrigin}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
-		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
+		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"upstream", e.Upstream}, {"mcp_tool", e.MCPTool}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {
 			attrs = append(attrs, slog.String(f.k, f.v))
 		}
@@ -209,16 +218,22 @@ func SentOrigin(r *http.Request) string {
 // shows a URL (logging.URL: no user information, query, fragment or path parameters). It is "" for
 // any other method, for a value that does not decode, and for a URI logging.URL will not show. The
 // logger redacts a secret-shaped name and escapes what is not printable. The methods are those whose
-// Mcp-Name mirrors the body, as the stdio bridge checks them (stdio's nameSource): keep both in step.
+// Mcp-Name mirrors the body (mcpheader.MirroredName).
 func MCPName(method, header string) string {
 	name, err := mcpheader.Decode(header)
 	if err != nil {
 		return ""
 	}
-	switch method {
-	case "tools/call", "prompts/get":
+	return ShownMCPName(method, name)
+}
+
+// ShownMCPName is name, the name or URI of an MCP request of method, as the audit stream shows it:
+// MCPName's rules, for a name read from the body (a gateway resource's, ADR-0036 §15).
+func ShownMCPName(method, name string) string {
+	switch field, _ := mcpheader.MirroredName(method); field {
+	case "name":
 		return name
-	case "resources/read":
+	case "uri":
 		shown := logging.URL(name)
 		if shown == logging.InvalidURL {
 			return ""

@@ -1,0 +1,187 @@
+package gateway
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"mime"
+	"net/http"
+	"strings"
+
+	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/upstream/answer"
+)
+
+// conn is the core's side of one upstream: a sub-request through its own handler.
+type conn struct {
+	u   Upstream
+	log *slog.Logger
+}
+
+// response is an upstream's JSON-RPC answer to a sub-request: its result or its error.
+type response struct {
+	Result json.RawMessage
+	Error  json.RawMessage
+}
+
+// withID is r as the answer to the client's request id.
+func (r response) withID(id json.RawMessage) []byte {
+	if r.Error != nil {
+		return answer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": r.Error})
+	}
+	return answer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": r.Result})
+}
+
+// subID is the id of every sub-request: each is a request of its own, answered on its own response.
+const subID = `1`
+
+var errNoAnswer = errors.New("it gave no answer to the request")
+
+// send sends method with params to the upstream for req's caller, through its handler, and reads
+// its answer, at most limit bytes of it. name, for a routed call, is the tool's own name: it is the
+// request's Mcp-Name, and the client's Mcp-Param-* headers go with it; a fan-out (name "") sends
+// neither (#917 G1). The core sets every MCP header itself, so no header of the client's reaches the
+// upstream by this path, its token included (invariant 1). An error is the upstream being
+// unavailable: unreachable, answering no JSON-RPC response, or over a bound.
+func (c conn) send(req request, method string, params map[string]json.RawMessage, name string, limit int64) (response, error) {
+	body := answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(subID), "method": method, "params": params})
+	sub, err := http.NewRequestWithContext(subContext(req.r.Context()), http.MethodPost, req.r.URL.String(), bytes.NewReader(body))
+	if err != nil {
+		return response{}, err
+	}
+	sub.Host, sub.RemoteAddr = req.r.Host, req.r.RemoteAddr
+	sub.Header.Set("Content-Type", "application/json")
+	sub.Header.Set("Accept", "application/json, text/event-stream")
+	sub.Header.Set(mcpheader.ProtocolVersion, req.version)
+	sub.Header.Set(mcpheader.Method, method)
+	if name != "" {
+		sub.Header.Set(mcpheader.Name, mcpheader.HeaderValue(name))
+		for k, v := range req.r.Header {
+			if strings.HasPrefix(k, mcpheader.MCPParamPrefix) {
+				sub.Header[k] = v
+			}
+		}
+	}
+	w := &capture{header: http.Header{}, limit: limit}
+	if err := c.serve(w, sub); err != nil {
+		return response{}, err
+	}
+	switch {
+	case w.over:
+		return response{}, fmt.Errorf("%w: its answer is over %d bytes", errOverLimit, limit)
+	case w.status != http.StatusOK:
+		return response{}, fmt.Errorf("it answered HTTP %d", w.status)
+	}
+	return readAnswer(w.header.Get("Content-Type"), w.body.Bytes())
+}
+
+// serve runs c's handler for sub into w. A panic in it is the upstream being unavailable, never
+// re-raised, since a fan-out runs it on a goroutine nothing else recovers, where a panic would end
+// the process (invariant 15). It is logged as the server's recoverer logs one, which leaves
+// http.ErrAbortHandler, an answer broken off on purpose, unlogged.
+func (c conn) serve(w http.ResponseWriter, sub *http.Request) (err error) {
+	defer func() {
+		p := recover()
+		switch {
+		case p == nil:
+		case p == http.ErrAbortHandler: //nolint:errorlint // sentinel compared as net/http does
+			err = errors.New("its answer broke off")
+		default:
+			c.log.ErrorContext(sub.Context(), "panic", "upstream", c.u.Name, "panic", fmt.Sprint(p))
+			err = errors.New("its handler panicked")
+		}
+	}()
+	c.u.Handler.ServeHTTP(w, sub)
+	return nil
+}
+
+// subContext is the context of a sub-request: the client request's, for its identity, deadline and
+// cancellation, without the server's own value, so the relay does not take the capture for the
+// server's writer (#917 G1), and with a cut-off record of its own, so sub-requests ending together
+// never write the client request's (ADR-0036 §17, P5-3).
+func subContext(ctx context.Context) context.Context {
+	return logging.Detached(context.WithValue(ctx, http.ServerContextKey, nil))
+}
+
+// readAnswer reads the JSON-RPC response to subID from body: one JSON message, or an event stream
+// whose events before it (progress, logs) are passed over. A request from the upstream on the way
+// cannot be answered here, so the answer never comes.
+func readAnswer(contentType string, body []byte) (response, error) {
+	ct, _, _ := mime.ParseMediaType(contentType)
+	if ct != "text/event-stream" {
+		return parseAnswer(body)
+	}
+	sc := bufio.NewScanner(bytes.NewReader(body))
+	sc.Buffer(nil, len(body)+1)
+	var data []string
+	flush := func() (response, bool) {
+		defer func() { data = data[:0] }()
+		if len(data) == 0 {
+			return response{}, false
+		}
+		r, err := parseAnswer([]byte(strings.Join(data, "\n")))
+		return r, err == nil
+	}
+	for sc.Scan() {
+		line := sc.Text()
+		if line == "" {
+			if r, ok := flush(); ok {
+				return r, nil
+			}
+			continue
+		}
+		if v, ok := strings.CutPrefix(line, "data:"); ok {
+			data = append(data, strings.TrimPrefix(v, " "))
+		}
+	}
+	if r, ok := flush(); ok {
+		return r, nil
+	}
+	return response{}, errNoAnswer
+}
+
+// parseAnswer reads one message, the response to subID: a result or an error.
+func parseAnswer(msg []byte) (response, error) {
+	e, err := mcpmessage.ParseEnvelope(msg)
+	if err != nil || e.Kind() != mcpmessage.KindResponse || string(e.ID) != subID || (e.Result == nil) == (e.Error == nil) {
+		return response{}, errNoAnswer
+	}
+	return response{Result: e.Result, Error: e.Error}, nil
+}
+
+// capture is a sub-request's ResponseWriter: its status, headers and body, at most limit bytes.
+type capture struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+	limit  int64
+	over   bool
+}
+
+func (w *capture) Header() http.Header { return w.header }
+
+func (w *capture) WriteHeader(status int) {
+	if w.status == 0 && status >= 200 { // an informational (1xx) response is not the answer
+		w.status = status
+	}
+}
+
+func (w *capture) Write(b []byte) (int, error) {
+	w.WriteHeader(http.StatusOK)
+	if int64(w.body.Len()+len(b)) > w.limit {
+		w.over = true
+		return 0, errOverLimit
+	}
+	return w.body.Write(b)
+}
+
+// Flush is a no-op: the answer is read once the handler returns.
+func (w *capture) Flush() {}
+
+var errOverLimit = errors.New("gateway: a sub-response is over its bound")

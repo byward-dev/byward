@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -77,22 +78,10 @@ func parseRequest(body []byte) (rpcRequest, bool) {
 	if err := json.Unmarshal(body, &m); err != nil || m.JSONRPC != "2.0" || m.Method == "" {
 		return rpcRequest{}, false
 	}
-	if m.ID != nil && !validID(m.ID) {
+	if m.ID != nil && !mcpmessage.ValidID(m.ID) {
 		return rpcRequest{}, false
 	}
 	return rpcRequest{id: m.ID, method: m.Method}, true
-}
-
-// validID reports whether id, a JSON value, is an id MCP allows: a string or an integer literal (no
-// fraction or exponent), never null. The stdio upstream holds the same rule (stdio.validID).
-func validID(id json.RawMessage) bool {
-	switch c := id[0]; {
-	case c == '"':
-		return true
-	case c == '-' || (c >= '0' && c <= '9'):
-		return !bytes.ContainsAny(id, ".eE")
-	}
-	return false
 }
 
 // matchingResponse reports whether body is already a JSON-RPC response to id (some upstreams

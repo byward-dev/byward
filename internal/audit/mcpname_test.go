@@ -70,3 +70,26 @@ func TestARecordShowsASecretShapedNameRedactedAndAnInvisibleOneEscaped(t *testin
 		})
 	}
 }
+
+// mcp_tool, a gateway's unprefixed tool name, is client-supplied text as mcp_name is: the logger
+// redacts a secret-shaped one and escapes one that is not printable (ADR-0036 §15, invariant 2).
+func TestAGatewayRecordsUnprefixedToolNameIsRedactedAndEscapedAsMcpNameIs(t *testing.T) {
+	for name, tc := range map[string]struct{ tool, want, notIn string }{
+		"a Bearer credential": {"Bearer abc.def", "[REDACTED]", "abc.def"},
+		"a GitHub token":      {"ghp_0123456789abcdefghijklmnopqrstuvwxyzAB", "[REDACTED]", "ghp_"},
+		"a line break":        {"search\nlevel=ERROR", "search\nlevel=ERROR", "search\n"},
+		"a plain name, as is": {"forecast", "forecast", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, buf, _ := stoppedClockLog(nil)
+			l.Record(from("192.0.2.7:1"), Event{Name: MCPRequestHandled, Outcome: Success, MCPMethod: "tools/call", Upstream: "weather", MCPTool: tc.tool, Status: 200})
+			var rec map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+				t.Fatal(err)
+			}
+			if rec["mcp_tool"] != tc.want || rec["upstream"] != "weather" || tc.notIn != "" && strings.Contains(buf.String(), tc.notIn) {
+				t.Fatalf("mcp_tool %q, upstream %q; want %q, with no %q in the line: %s", rec["mcp_tool"], rec["upstream"], tc.want, tc.notIn, buf)
+			}
+		})
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/envproxy"
+	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/tokensocket"
 	"github.com/byward-dev/byward/internal/tracing"
@@ -43,7 +44,9 @@ type upstream struct {
 // pool is the process caps every stdio upstream shares.
 func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens) (*upstream, error) {
 	if u.Command == nil {
-		countRefusals := relay.WithRefusalObserver(func(status int) { o.Metrics.UpstreamRefused(u.Resource, status) })
+		countRefusals := relay.WithRefusalObserver(func(status int) {
+			o.Metrics.UpstreamRefused(metrics.Upstream{Resource: u.Resource, Name: u.Name}, status)
+		})
 		if minter != nil {
 			return &upstream{handler: assertingUpstream(u, log, minter, down, countRefusals)}, nil
 		}
@@ -254,6 +257,15 @@ func upstreamID(u *config.Upstream) string {
 		id = label + ": " + id
 	}
 	return id
+}
+
+// resourceUpstreamID is upstreamID for resource r's session IDs: its upstream's, or for a gateway
+// resource, which has several, the resource's own name (#917 G6). A direct resource's is unchanged.
+func resourceUpstreamID(r *config.Resource) string {
+	if r.IsGateway() {
+		return "gateway: resource " + r.Name
+	}
+	return upstreamID(&r.Upstream)
 }
 
 // stdioName names a stdio upstream in logs: its program's file name.

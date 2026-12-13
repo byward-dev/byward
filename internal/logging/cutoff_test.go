@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,6 +163,73 @@ func TestNestedObserversRecordOneCause(t *testing.T) {
 	}()
 	if inner.cut != UpstreamAborted || outer.cut != UpstreamAborted {
 		t.Errorf("inner %q, outer %q; want both %q", inner.cut, outer.cut, UpstreamAborted)
+	}
+}
+
+// A sub-request a handler makes on the way, under Detached, records its own cut-off: a sub-request's
+// stream that ends cut off leaves the request that made it with none (ADR-0036 §17, P5-3).
+func TestADetachedSubRequestRecordsItsOwnCutOffNeverItsParents(t *testing.T) {
+	var parent, sub recorded
+	Observe(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Observe(httptest.NewRecorder(), r.WithContext(Detached(r.Context())), http.HandlerFunc(streamThenEnd), sub.record)
+		w.WriteHeader(http.StatusOK)
+	}), parent.record)
+	if sub.cut != ClientClosed || parent.cut != "" || parent.status != http.StatusOK {
+		t.Errorf("sub-request %q, parent %q %d; want %q, and none with 200", sub.cut, parent.cut, parent.status, ClientClosed)
+	}
+}
+
+// Sub-requests that end together, as at shutdown, each record one cause, with no data race on the
+// request they share: detached or not (P5-3; run with -race).
+func TestSubRequestsThatEndTogetherRecordOneCauseEach(t *testing.T) {
+	for _, detach := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		firsts, subs := make([]recorded, 16), make([]recorded, 16)
+		var parent recorded
+		Observe(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := make(chan struct{})
+			for i := range subs {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					sr := r
+					if detach {
+						sr = r.WithContext(Detached(r.Context()))
+					}
+					<-start
+					firsts[i], _ = observe(sr, func(w http.ResponseWriter, r *http.Request) {
+						if i%2 == 0 {
+							streamThenEnd(w, r)
+							return
+						}
+						streamThenAbort(w, r)
+					})
+					subs[i], _ = observe(sr, accepted) // a second record over the same context
+				}()
+			}
+			close(start)
+			wg.Wait()
+		}), parent.record)
+		cancel()
+		if parent.called != 1 {
+			t.Errorf("detached %v: the parent recorded %d times", detach, parent.called)
+		}
+		if !detach {
+			continue
+		}
+		if parent.cut != "" {
+			t.Errorf("detached sub-requests set the parent's cut-off: %q", parent.cut)
+		}
+		for i := range subs {
+			want := ClientClosed
+			if i%2 == 1 {
+				want = UpstreamAborted
+			}
+			if firsts[i].called != 1 || firsts[i].cut != want || subs[i].called != 1 || subs[i].cut != "" || subs[i].status != http.StatusAccepted {
+				t.Errorf("detached sub-request %d recorded %+v then %+v; want its own %q once, then 202 with none", i, firsts[i], subs[i], want)
+			}
+		}
 	}
 }
 

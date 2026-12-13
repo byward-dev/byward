@@ -370,7 +370,7 @@ func TestAdmitCapsRequestsAndStreamsSeparately(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{}, 4)
 	m := metrics.New()
-	h := admit(1, 2, m, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := admit(1, 2, m, metrics.Upstream{}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		entered <- struct{}{}
 		<-release
 	}))

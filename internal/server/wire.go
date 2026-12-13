@@ -47,7 +47,8 @@ type unit struct {
 	validator resource.Validator
 	// sessions binds legacy-era MCP sessions to the user (ADR-0004 §2, invariant 13).
 	sessions func(http.Handler) http.Handler
-	upstream upstreamUnit
+	// upstreams are what each of the resource's upstreams presents, in Resource.Upstreams' order.
+	upstreams []upstreamUnit
 }
 
 // upstreamUnit is what one upstream presents to it, on top of its resource's unit.
@@ -161,9 +162,9 @@ func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
 	for i := range cfg.Resources {
 		r := &cfg.Resources[i]
 		u := cfg.URL(r)
-		// Assert is the union of what the resource's upstreams opted into; today a resource has one.
-		rs[i] = broker.Resource{Name: r.Name, URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: assertedClaims(&r.Upstream),
-			UpstreamName: r.ResourceName, ScopeText: r.ScopeDescription, CapAccessToIdPToken: r.Upstream.DownstreamTokens(), Default: r == cfg.DefaultResource}
+		rs[i] = broker.Resource{Name: r.Name, URL: u, Scope: r.Scope, Sealer: parts.sealers[u.String()], Assert: resourceAsserted(r),
+			UpstreamName: r.ResourceName, ScopeText: r.ScopeDescription, CapAccessToIdPToken: slices.ContainsFunc(r.Upstreams(), (*config.Upstream).DownstreamTokens),
+			Default: r == cfg.DefaultResource}
 		if g, ok := parts.gates[u.String()]; ok && g != nil { // never a typed nil, which would not fall back to Config.Gate
 			rs[i].Gate = g
 		}
@@ -172,8 +173,8 @@ func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
 }
 
 // buildResource wires what resource r adds to the authorization server a (ADR-0035 §11): a
-// validator that opens only r's tokens and the MCP session binder; and, for its upstream
-// (upstreamFeatures), the identity assertion's minter and On-Behalf-Of.
+// validator that opens only r's tokens and the MCP session binder; and, for each of its upstreams
+// (upstreamFeatures), the identity assertion's minter and On-Behalf-Of (ADR-0036 §15: per upstream).
 func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	w := a.w
 	sealed, err := token.NewValidator(w.parts.sealers[w.cfg.URL(r).String()], a.deny, w.parts.clientDeny, nil)
@@ -182,12 +183,16 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	}
 	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, a.app),
 		sessions: func(next http.Handler) http.Handler {
-			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: upstreamID(&r.Upstream), User: signedInUser,
+			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: resourceUpstreamID(r), User: signedInUser,
 				Lifetime: w.broker.GrantLifetime(), Audit: w.o.Audit, Log: w.log}, next)
 		}}
-	for _, feature := range upstreamFeatures {
-		if err := feature(w, &r.Upstream, &u.upstream); err != nil {
-			return nil, err
+	ups := r.Upstreams()
+	u.upstreams = make([]upstreamUnit, len(ups))
+	for j, up := range ups {
+		for _, feature := range upstreamFeatures {
+			if err := feature(w, up, &u.upstreams[j]); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return u, nil
