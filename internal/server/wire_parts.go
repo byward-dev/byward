@@ -151,8 +151,8 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	}
 	for _, b := range []struct {
 		box     **token.Box
-		purpose string
-	}{{&p.loginBox, "login"}, {&p.idpBox, "idp-tokens"}, {&p.consentBox, "consent"}, {&p.hintBox, "consent-hint"}, {&p.sessionBox, "mcp-session"}} {
+		purpose token.Purpose
+	}{{&p.loginBox, token.PurposeLogin}, {&p.idpBox, token.PurposeIdPTokens}, {&p.consentBox, token.PurposeConsent}, {&p.hintBox, token.PurposeConsentHint}, {&p.sessionBox, token.PurposeMCPSession}} {
 		if *b.box, err = token.NewBox(ring, b.purpose, nil); err != nil {
 			return nil, err
 		}

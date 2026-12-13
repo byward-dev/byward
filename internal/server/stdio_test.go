@@ -152,7 +152,7 @@ func TestEachStdioMCPSessionIsItsOwnUpstreamProcessBoundToItsUserWithNoTokenOrPr
 		t.Fatalf("initialize: %d, session %q; want a sealed ID", res.StatusCode, id)
 	}
 	ring := keyRing(t, cfg)
-	box, _ := token.NewBox(ring, "mcp-session", nil)
+	box, _ := token.NewBox(ring, token.PurposeMCPSession, nil)
 	plain, err := box.Open(strings.TrimPrefix(id, mcpsession.Prefix))
 	var bound struct{ S, U, X string }
 	if err != nil || json.Unmarshal(plain, &bound) != nil || bound.U != "tid:alice" || bound.X != "stdio:fakestdio" || len(bound.S) != 43 {

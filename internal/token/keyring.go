@@ -40,6 +40,9 @@ type KeyRing struct {
 type key struct {
 	id   string
 	aead cipher.AEAD
+	// material is the key file's KeySize bytes, kept for deriving one key per purpose (#938). It is
+	// never logged or printed.
+	material []byte
 }
 
 // LoadKeyRing reads every key file in dir. The file name is the key ID; the content is the
@@ -132,7 +135,7 @@ func readKey(path, id string) (*key, error) {
 	if err != nil {
 		return nil, fmt.Errorf("token: key file %q: %w", id, err)
 	}
-	return &key{id: id, aead: aead}, nil
+	return &key{id: id, aead: aead, material: material}, nil
 }
 
 // SigningKeyID is the ID of the key that seals new tokens.

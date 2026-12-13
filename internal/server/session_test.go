@@ -65,7 +65,7 @@ func TestALegacySessionIsBoundToTheUserWhoStartedIt(t *testing.T) {
 	// lifetime.
 	ring := keyRing(t, cfg)
 	opensAt := func(at time.Time) ([]byte, error) {
-		b, _ := token.NewBox(ring, "mcp-session", func() time.Time { return at })
+		b, _ := token.NewBox(ring, token.PurposeMCPSession, func() time.Time { return at })
 		return b.Open(strings.TrimPrefix(id, mcpsession.Prefix))
 	}
 	plain, err := opensAt(time.Now().Add(broker.DefaultGrantLifetime - time.Hour))

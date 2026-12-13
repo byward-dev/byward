@@ -29,7 +29,7 @@ func TestABoxSealedByAnEarlierBuildOpensAndANewBoxKeepsItsLayoutByte(t *testing.
 		sealed = "AgJrMQAAAAD0hlcAw5RYjIcB06RDHCZDmZ7JsAA-_EuTUYbe2q0JYdO7y87kNVO6tuF4PdX1IzoIlw2wn4RI"
 	)
 	ring := mustRing(t, keyDir(t, map[string]string{"k1": key}))
-	box, err := NewBox(ring, "login", func() time.Time { return time.Unix(1_800_000_000, 0) })
+	box, err := NewBox(ring, PurposeLogin, func() time.Time { return time.Unix(1_800_000_000, 0) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +53,8 @@ func TestBoxRoundTripAndBindings(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	clock := func() time.Time { return now }
 	ring := boxRing(t, "k1")
-	login, _ := NewBox(ring, "login", clock)
-	idpTokens, _ := NewBox(ring, "idp-tokens", clock)
+	login, _ := NewBox(ring, PurposeLogin, clock)
+	idpTokens, _ := NewBox(ring, PurposeIdPTokens, clock)
 
 	s, err := login.Seal([]byte("flow"), now.Add(10*time.Minute))
 	if err != nil {
@@ -66,10 +66,10 @@ func TestBoxRoundTripAndBindings(t *testing.T) {
 	if _, err := idpTokens.Open(s); err == nil {
 		t.Fatal("a box opened for another purpose")
 	}
-	if _, err := NewBox(boxRing(t, "k1"), "login", clock); err != nil {
+	if _, err := NewBox(boxRing(t, "k1"), PurposeLogin, clock); err != nil {
 		t.Fatal(err)
 	}
-	other, _ := NewBox(boxRing(t, "k1"), "login", clock)
+	other, _ := NewBox(boxRing(t, "k1"), PurposeLogin, clock)
 	if _, err := other.Open(s); err == nil {
 		t.Fatal("a box opened with a different key of the same ID")
 	}
@@ -85,7 +85,7 @@ func TestBoxRoundTripAndBindings(t *testing.T) {
 
 func TestBoxExpiry(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	b, _ := NewBox(boxRing(t, "k1"), "login", func() time.Time { return now })
+	b, _ := NewBox(boxRing(t, "k1"), PurposeLogin, func() time.Time { return now })
 	if _, err := b.Seal([]byte("x"), now); err == nil {
 		t.Fatal("sealed an already expired box")
 	}
@@ -105,7 +105,7 @@ func TestBoxExpiry(t *testing.T) {
 
 func TestBoxJSONRoundTrip(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	b, _ := NewBox(boxRing(t, "k1"), "login", func() time.Time { return now })
+	b, _ := NewBox(boxRing(t, "k1"), PurposeLogin, func() time.Time { return now })
 	type doc struct {
 		A string `json:"a"`
 	}
@@ -137,7 +137,7 @@ func FuzzBoxOpen(f *testing.F) {
 	f.Add("")
 	f.Add("AQJrMQ")
 	f.Fuzz(func(t *testing.T, s string) {
-		b, _ := NewBox(boxRingF(), "login", nil)
+		b, _ := NewBox(boxRingF(), PurposeLogin, nil)
 		_, _ = b.Open(s) // must not panic
 	})
 }

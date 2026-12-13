@@ -99,8 +99,9 @@ func (s *Store) sweepRateLimits(ctx context.Context, batch int) (passes int, err
 	for {
 		var deleted int64
 		// Not inTx: a pass is no store write. Taking from store_writes every second would push the
-		// sequence past a restore before CheckRestore sees it (ADR-0007 §9); the table is UNLOGGED and
-		// no backup holds it.
+		// sequence past a restore before CheckRestore sees it (ADR-0007 §9). The table is UNLOGGED,
+		// yet pg_dump on a primary still dumps its rows unless given --no-unlogged-table-data
+		// (postgresql.org/docs/current/app-pgdump.html).
 		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			var mine bool
 			if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", sweepLock).Scan(&mine); err != nil {
