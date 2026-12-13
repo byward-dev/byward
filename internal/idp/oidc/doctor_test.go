@@ -2,6 +2,7 @@ package oidc
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -77,6 +78,7 @@ func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) 
 		{name: "refused secret, post not listed", methods: withoutPost, secret: "wrong-secret", status: doctor.Fail, notListed: true, fix: secretFix},
 		{name: "refused secret, post listed", methods: withPost, secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
 		{name: "refused secret, discovery lists no methods", secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
+		{name: "refused secret, methods null", methods: json.RawMessage("null"), secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
 		{name: "refused secret, methods not a list", methods: "client_secret_basic", secret: "wrong-secret", status: doctor.Fail, fix: secretFix}, // discovery still works
 		{name: "accepted secret, post not listed", methods: withoutPost, secret: secret, status: doctor.Pass},
 	} {
