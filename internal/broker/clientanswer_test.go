@@ -17,6 +17,8 @@ import (
 // invalid_client, as observability.md documents.
 func TestAnUnknownClientAndAWrongSecretGetTheSameAnswer(t *testing.T) {
 	const secret = "0123456789abcdef0123456789abcdef" // registration.MinSecretBytes long
+	// A real static registry, as keyheaders_test.go builds one, since the env's fake clients check no
+	// secret.
 	clients := `{"clients":[{"client_id":"post","token_endpoint_auth_method":"client_secret_post","redirect_uris":["https://a.example/cb"],"client_secret_file":"/s"}]}`
 	reg, err := registration.LoadStatic("/c.json", func(p string) ([]byte, error) {
 		if p == "/s" {
@@ -27,7 +29,7 @@ func TestAnUnknownClientAndAWrongSecretGetTheSameAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newEnv(t, func(c *Config) { c.Clients = reg })
+	withReg := func(c *Config) { c.Clients = reg }
 	for endpoint, form := range map[string]url.Values{
 		"token":  {"grant_type": {"refresh_token"}, "refresh_token": {"unknown"}},
 		"revoke": {"token": {"unknown"}},
@@ -37,6 +39,7 @@ func TestAnUnknownClientAndAWrongSecretGetTheSameAnswer(t *testing.T) {
 			"a known client, a wrong secret": {"client_id": {"post"}, "client_secret": {strings.Repeat("x", len(secret))}},
 		} {
 			t.Run(endpoint+"/"+name, func(t *testing.T) {
+				e := newEnv(t, withReg)
 				f := url.Values{}
 				for k, v := range form {
 					f[k] = v
@@ -55,15 +58,12 @@ func TestAnUnknownClientAndAWrongSecretGetTheSameAnswer(t *testing.T) {
 					res.Header.Get("WWW-Authenticate") != `Basic realm="token"` || len(body) != 2 {
 					t.Fatalf("%d %q %v, want 401 invalid_client \"client authentication failed\"", res.StatusCode, res.Header.Get("WWW-Authenticate"), body)
 				}
-				recs := e.auditEvents(t, "token_rejected")
-				if len(recs) == 0 || recs[len(recs)-1]["reason"] != "invalid_client" {
-					t.Fatalf("token_rejected records %v, want the last with reason invalid_client", recs)
-				}
+				e.oneAuditEvent(t, "token_rejected", map[string]any{"outcome": "failure", "reason": "invalid_client"})
 			})
 		}
 	}
 	// The right secret passes, so the wrong-secret case above failed on its secret alone.
-	res := e.do(t, "POST", "/revoke", url.Values{"token": {"unknown"}, "client_id": {"post"}, "client_secret": {secret}}, nil)
+	res := newEnv(t, withReg).do(t, "POST", "/revoke", url.Values{"token": {"unknown"}, "client_id": {"post"}, "client_secret": {secret}}, nil)
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("the right secret at /revoke: status %d, want 200", res.StatusCode)
