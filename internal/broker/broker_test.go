@@ -271,8 +271,8 @@ func (e *env) start(t *testing.T, cfg Config) {
 	t.Cleanup(e.srv.Close)
 }
 
-// client is a client of the broker that does not follow redirects. Each call returns a new one, so
-// goroutines may each use their own.
+// client is the broker's test client, set not to follow redirects. It is the server's one shared
+// client and each call sets it again, so concurrent requests take it once and share it.
 func (e *env) client() *http.Client {
 	c := e.srv.Client()
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

@@ -47,13 +47,6 @@ func formRequest(path string, body io.Reader) *http.Request {
 	return r
 }
 
-// consentAllowRequest is the Allow of page p from its browser, to serve in a chosen context.
-func consentAllowRequest(p consentPage) *http.Request {
-	r := formRequest("/consent", strings.NewReader(url.Values{"flow": {p.flow}, "action": {"allow"}}.Encode()))
-	r.AddCookie(p.binding)
-	return r
-}
-
 // pinned fails t unless w and the broker's logs since mark are want.
 func (e *env) pinned(t *testing.T, w *httptest.ResponseRecorder, logMark, auditMark int, want brokerCell) {
 	t.Helper()
@@ -301,7 +294,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					e := newEnv(t)
 					p := e.showConsent(t, nil)
 					e.now = e.now.Add(ConsentDelay)
-					r := consentAllowRequest(p)
+					r := e.answerRequest(p, "allow", nil)
 					return e, r
 				},
 				"/callback, its login": func(t *testing.T) (*env, *http.Request) {
@@ -522,7 +515,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				e.now = e.now.Add(ConsentDelay)
 				mode.Store(modeWaits)
 				lm, am := e.marks()
-				r := consentAllowRequest(p)
+				r := e.answerRequest(p, "allow", nil)
 				e.endedAnswer(t, end, e.serveIn(endedCtx(end), r), lm, am)
 			})
 			t.Run("/token, a code", func(t *testing.T) {
@@ -588,7 +581,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					p := e.showConsent(t, nil)
 					e.now = e.now.Add(ConsentDelay)
 					lm, am := e.marks()
-					r := consentAllowRequest(p)
+					r := e.answerRequest(p, "allow", nil)
 					w := e.serveIn(e.endingAfter(t, end, "AnswerFlow"), r)
 					end.Answered(t, w)
 					e.pinned(t, w, lm, am, brokerCell{status: end.Status, body: end.Body, warns: tc.warns, audit: tc.audit})

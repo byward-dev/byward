@@ -33,7 +33,7 @@ func priorIs(t *testing.T, what string, allow, ok bool, err error, wantAllow, wa
 	}
 }
 
-// The first answer to a flow is answer and holds until the flow expires: the same answer again
+// The first answer to a flow is recorded and holds until the flow expires: the same answer again
 // is not first, a different one is overruled by it, and PriorAnswer reads it. Another flow is
 // independent, and an Allow is told from a Deny. Once the record has expired it counts as absent,
 // and a new answer is first again. An expiry not after now is ErrInvalid and records nothing, as
@@ -71,7 +71,7 @@ func theFirstAnswerToAFlowHoldsUntilItsExpiry(t *testing.T, s store.Store) {
 
 	_, _, err = s.AnswerFlow(ctx, c, true, t0, t0)
 	wantErr(t, "an expiry not after now", err, store.ErrInvalid)
-	// The refused answer answer nothing: an answer to c before t0, while a record expiring at t0
+	// The refused answer recorded nothing: an answer to c before t0, while a record expiring at t0
 	// would still count, is the first.
 	answer, first, err = s.AnswerFlow(ctx, c, false, t0.Add(-time.Minute), t0.Add(time.Minute))
 	answerIs(t, "after the refused answer", answer, first, err, false, true)
@@ -160,7 +160,7 @@ func aPriorAnswerReadNeverDisagreesWithTheRecordedAnswer(t *testing.T, s store.S
 				t.Fatalf("flow %d: answers report %v and %v", f, want, answers[f][i])
 			}
 			if r := read[f][i]; r.ok && r.allow != want {
-				t.Fatalf("flow %d: a racing PriorAnswer read %v, but AnswerFlow answer %v", f, r.allow, want)
+				t.Fatalf("flow %d: a racing PriorAnswer read %v, but AnswerFlow recorded %v", f, r.allow, want)
 			}
 		}
 		allow, ok, err := s.PriorAnswer(ctx, sha256.Sum256(fmt.Appendf(nil, "flow-%d", f)), t0)

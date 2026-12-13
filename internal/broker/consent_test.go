@@ -777,8 +777,8 @@ func TestAnAnswerAsItsFlowExpiresIsRefusedAsExpired(t *testing.T) {
 	}
 }
 
-// Each flow's answer is its own: one user's Deny leaves another flow, another user's, to be
-// answered, at either replica.
+// Each flow's answer is its own: a Deny in one browser leaves another browser's flow to be
+// answered, here at another replica.
 func TestAnAnswerDecidesOnlyItsOwnFlow(t *testing.T) {
 	e := newEnv(t)
 	other := e.otherReplica(t)
