@@ -217,8 +217,7 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	}
 	seenName, seenPath := map[string]bool{}, map[string]bool{}
 	anyHTTP, anyAudience := false, false
-	stdioName := ""   // the first stdio resource's
-	gatewayName := "" // the first gateway resource's (SPIKE, #907)
+	stdioName := "" // the first stdio resource's
 	for i, raw := range entries {
 		r, rErrs := c.resource(v, fileName, path, i, len(entries), raw, readFile)
 		errs = append(errs, rErrs...)
@@ -236,9 +235,6 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		if len(rErrs) > 0 {
 			continue
 		}
-		if gatewayName == "" && len(r.Gateway) > 0 {
-			gatewayName = r.Name
-		}
 		for _, u := range append([]Resource{*r}, r.Gateway...) { // SPIKE (#907): a gateway's upstreams too
 			anyHTTP = anyHTTP || u.Upstream.URL != nil
 			if stdioName == "" && u.Upstream.Command != nil {
@@ -250,10 +246,6 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	}
 	if len(errs) > 0 {
 		return errs
-	}
-	if gatewayName != "" && v.given("store-postgres-dsn") { // SPIKE (#907): ADR-0036 §10
-		errs = append(errs, errorf("%s: the PostgreSQL store is for several replicas, and gateway mode keeps state on one replica in v1 (resource %s in %s; ADR-0036 §10); use the SQLite store",
-			v.NameAsGiven("store-postgres-dsn"), gatewayName, fileName))
 	}
 	if c.NoAuth && (c.Callers != nil || slices.ContainsFunc(c.Resources, func(r Resource) bool { // SPIKE (#907)
 		return slices.ContainsFunc(r.Gateway, func(u Resource) bool { return !u.Permissions.empty() })

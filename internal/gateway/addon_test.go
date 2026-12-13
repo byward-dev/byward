@@ -102,7 +102,8 @@ func TestANameOverTheGroupLimitIsWarnedAboutOnceAndStaysListed(t *testing.T) {
 
 // ADR-0036 §10's registry walk: every field of Gateway and conn that holds state across requests
 // (a map, a cache or a sync.Map) is declared in ReplicaLocal, and every declaration names such a
-// field, so the multi-replica store's refusal cannot miss state the gateway keeps on one replica.
+// field, and says how gateway mode stays right on several replicas with it: no state the gateway
+// keeps on one replica goes unanswered when the PostgreSQL store runs it on several (phase 5).
 func TestEveryReplicaLocalFieldIsDeclared(t *testing.T) {
 	stateful := func(f reflect.StructField) bool {
 		k := f.Type.Kind()
@@ -116,8 +117,8 @@ func TestEveryReplicaLocalFieldIsDeclared(t *testing.T) {
 			}
 			key := typ.Name() + "." + f.Name
 			found[key] = true
-			if ReplicaLocal[key] == "" {
-				t.Errorf("%s keeps state across requests but is not declared in ReplicaLocal", key)
+			if l := ReplicaLocal[key]; l.Holds == "" || l.Across == "" {
+				t.Errorf("%s keeps state across requests but is not declared in ReplicaLocal with how it stays right on several replicas", key)
 			}
 		}
 	}

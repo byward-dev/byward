@@ -272,11 +272,7 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 			m.validator, m.sessions, minter, down = u.validator, u.sessions, u.minter, u.downstream
 		}
 		if len(r.Gateway) > 0 { // SPIKE (#907): gateway mode (ADR-0036)
-			var subs []*unit
-			if u != nil {
-				subs = u.gateway
-			}
-			gw, gwUps, err := buildGateway(cfg, r, subs, pool, log, o)
+			gw, gwUps, err := buildGateway(cfg, r, u, pool, log, o)
 			if err != nil {
 				return nil, upstream{}, err
 			}

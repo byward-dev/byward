@@ -55,6 +55,12 @@ func StreamEnded(ctx context.Context) {
 	}
 }
 
+// Detached is ctx for a request of its own made on the way (a gateway's sub-request): its response's
+// cut-off is its own, never recorded on ctx's request. SPIKE (#907).
+func Detached(ctx context.Context) context.Context {
+	return context.WithValue(ctx, endingKey{}, (*ending)(nil))
+}
+
 // Observe serves r with next through a statusRecorder over w, then calls record with the status
 // sent and the CutOff (empty unless the response was cut off). A handler that aborts the response
 // with http.ErrAbortHandler, as ReverseProxy does when the upstream's body fails mid-copy, is

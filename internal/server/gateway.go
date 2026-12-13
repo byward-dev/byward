@@ -14,8 +14,14 @@ import (
 
 // buildGateway builds a gateway resource's handler (ADR-0036 §1): each upstream's own adapter, as a
 // direct resource's, with its own minter and On-Behalf-Of from subs, and its own in-flight cap
-// (§15, #917 G5). It returns the stdio upstreams' lifecycles. SPIKE (#907).
-func buildGateway(cfg *config.Config, r *config.Resource, subs []*unit, pool *stdio.Pool, log *slog.Logger, o Observability) (http.Handler, []*upstream, error) {
+// (§15, #917 G5), and the resource's box and relay from u (nil without authentication). It returns
+// the stdio upstreams' lifecycles and the gateway's own. SPIKE (#907).
+func buildGateway(cfg *config.Config, r *config.Resource, u *unit, pool *stdio.Pool, log *slog.Logger, o Observability) (http.Handler, []*upstream, error) {
+	var subs []*unit
+	var gc gateway.Config
+	if u != nil {
+		subs, gc.Box, gc.Relay = u.gateway, u.gatewayBox, u.gatewayRelay
+	}
 	var gups []gateway.Upstream
 	perms := map[string]*gate.Permissions{}
 	var ups []*upstream
@@ -38,21 +44,23 @@ func buildGateway(cfg *config.Config, r *config.Resource, subs []*unit, pool *st
 		gups = append(gups, gateway.Upstream{Name: sub.Name, Handler: h})
 	}
 	glog := log.With("resource", r.Name)
-	return gateway.New(gateway.Config{Upstreams: gups, Log: glog,
-		Visible: func(req *http.Request, upstream, tool string) bool {
-			return perms[upstream].Allows(gate.Tools, callerOf(req), tool)
-		},
-		Routed: func(req *http.Request, upstream, tool string) { recordRouted(req.Context(), upstream, tool) },
-		Omitted: func(req *http.Request, upstream, reason string) {
-			glog.WarnContext(req.Context(), "gateway upstream left out of a list", "upstream", upstream, "reason", reason)
-		},
-		LongName: func(req *http.Request, upstream, tool string) {
-			glog.WarnContext(req.Context(), "gateway tool name longer than a tool group's 64 characters (ADR-0036 §23)", "upstream", upstream, "mcp_tool", tool)
-		},
-		Hidden: func(req *http.Request, upstream, tool, reason string) {
-			glog.WarnContext(req.Context(), "gateway tool hidden", "upstream", upstream, "reason", reason)
-		},
-	}), ups, nil
+	gc.Upstreams, gc.Log = gups, glog
+	gc.Visible = func(req *http.Request, upstream, tool string) bool {
+		return perms[upstream].Allows(gate.Tools, callerOf(req), tool)
+	}
+	gc.Routed = func(req *http.Request, upstream, tool string) { recordRouted(req.Context(), upstream, tool) }
+	gc.Omitted = func(req *http.Request, upstream, reason string) {
+		glog.WarnContext(req.Context(), "gateway upstream left out of a list", "upstream", upstream, "reason", reason)
+	}
+	gc.LongName = func(req *http.Request, upstream, tool string) {
+		glog.WarnContext(req.Context(), "gateway tool name longer than a tool group's 64 characters (ADR-0036 §23)", "upstream", upstream, "mcp_tool", tool)
+	}
+	gc.Hidden = func(req *http.Request, upstream, tool, reason string) {
+		glog.WarnContext(req.Context(), "gateway tool hidden", "upstream", upstream, "reason", reason)
+	}
+	g := gateway.New(gc)
+	ups = append(ups, &upstream{drain: func() {}, kill: g.Close, shutdown: func(context.Context) error { g.Close(); return nil }})
+	return g, ups, nil
 }
 
 // fanOutUnaudited gives a fan-out's sub-requests no audit holder: one client request has one

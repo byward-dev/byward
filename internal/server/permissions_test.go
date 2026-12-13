@@ -117,16 +117,6 @@ func TestAToolPermissionShapeThatCannotBeMeantRefusesStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	t.Run("the PostgreSQL store (§10)", func(t *testing.T) {
-		dsn := filepath.Join(t.TempDir(), "dsn")
-		if err := os.WriteFile(dsn, []byte("postgres://byward@db.example.com/byward"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		err := gatewayStartup(t, nil, nil, append(authEnv(t), "BYWARD_STORE_POSTGRES_DSN_FILE="+dsn))
-		if err == nil || !strings.Contains(err.Error(), "gateway mode keeps state on one replica") {
-			t.Fatalf("startup with the PostgreSQL store: %v, want a refusal", err)
-		}
-	})
 	t.Run("without authentication", func(t *testing.T) {
 		err := gatewayStartup(t, users, rule(map[string]any{"callers": []string{"users"}, "allow": []string{"*"}}), []string{"BYWARD_INSECURE_NO_AUTH=true"})
 		if err == nil || !strings.Contains(err.Error(), "need authentication") {

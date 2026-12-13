@@ -120,7 +120,7 @@ func (c *conn) call(ctx context.Context, req request, method string, params json
 		return outcome{msg: msg}, err
 	}
 	for attempt := 0; ; attempt++ {
-		s, err := c.legacySession(ctx, req)
+		s, err := c.session(ctx, req, attempt > 0)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -167,7 +167,13 @@ func (p *parkedStream) read(canAsk bool) (outcome, error) {
 		if canAsk && msg.Method == "elicitation/create" { // §3 offers no roots or sampling, so elicitation alone is parked
 			return outcome{asked: &msg, park: p}, nil
 		}
-		refusal, _ := json.Marshal(map[string]any{"code": codeMethodNotFound, "message": "The client cannot be asked through the gateway"})
+		// An elicitation/create the client's capabilities, as declared to the upstream, did not offer:
+		// -32602, as 2025-11-25 tells a client to answer (phase-5 research Q4); anything else -32601.
+		code := codeMethodNotFound
+		if msg.Method == "elicitation/create" {
+			code = codeInvalidParams
+		}
+		refusal, _ := json.Marshal(map[string]any{"code": code, "message": "The client cannot be asked through the gateway"})
 		if err := p.answer(message{JSONRPC: "2.0", ID: msg.ID, Error: refusal}); err != nil {
 			return outcome{}, err
 		}
@@ -239,25 +245,62 @@ func (c *conn) era(ctx context.Context, req request) (bool, error) {
 	return modern, nil
 }
 
-// legacySession is req's caller's session with a 2025-11-25 upstream, opened with initialize and the
-// client's own capabilities when there is none yet. Once open, the core listens on its GET stream.
-func (c *conn) legacySession(ctx context.Context, req request) (*legacySession, error) {
-	key := req.caller + "\x00" + string(req.meta.Caps)
+// sessionKey keys req's session with the upstream here: a 2025-11-25 client session's sealed one by
+// its ID, else the caller's with the client's capabilities.
+func (c *conn) sessionKey(req request) (string, *upSession) {
+	for i := range req.ups {
+		if req.ups[i].Name == c.name {
+			return req.caller + "\x00s" + req.ups[i].ID, &req.ups[i]
+		}
+	}
+	return req.caller + "\x00c" + string(req.meta.Caps), nil
+}
+
+// session is req's session with the 2025-11-25 upstream: the one held here; else the client
+// session's sealed one, adopted, with a GET listener of this replica's own (§10); else, or when
+// fresh (the upstream ended the one held), a new one, kept here under the same key.
+func (c *conn) session(ctx context.Context, req request, fresh bool) (*legacySession, error) {
+	key, sealed := c.sessionKey(req)
 	c.mu.Lock()
 	s := c.sessions[key]
+	if s == nil && sealed != nil && !fresh {
+		s = &legacySession{id: sealed.ID, version: sealed.Version}
+		listen, stop := context.WithCancel(context.WithValue(context.WithoutCancel(ctx), fanOutKey{}, true))
+		s.stop = stop
+		c.sessions[key] = s
+		go c.listen(listen, req, s)
+	}
 	c.mu.Unlock()
 	if s != nil {
 		return s, nil
 	}
-	caps, info := req.meta.Caps, req.meta.Info
-	if len(caps) == 0 {
-		caps = json.RawMessage(`{}`)
+	return c.legacySession(ctx, req)
+}
+
+// upstreamCaps are the client's capabilities as declared to a 2025-11-25 upstream: never roots nor
+// sampling (§3), and elicitation only for a 2026-07-28 client, whose answers a parked call carries;
+// a 2025-11-25 client's pass-through is not built (SPIKE #907).
+func upstreamCaps(caps json.RawMessage, modernClient bool) json.RawMessage {
+	m := map[string]json.RawMessage{}
+	_ = json.Unmarshal(caps, &m)
+	delete(m, "roots")
+	delete(m, "sampling")
+	if !modernClient {
+		delete(m, "elicitation")
 	}
+	b, _ := json.Marshal(m)
+	return b
+}
+
+// legacySession opens req's caller's session with a 2025-11-25 upstream, with initialize and the
+// client's own capabilities as upstreamCaps passes them, and keeps it here. Once open, the core
+// listens on its GET stream.
+func (c *conn) legacySession(ctx context.Context, req request) (*legacySession, error) {
+	key, _ := c.sessionKey(req)
+	caps, info := upstreamCaps(req.meta.Caps, req.meta.Version >= modernVersion), req.meta.Info
 	if len(info) == 0 {
 		info = json.RawMessage(`{"name":"byward-gateway","version":"0"}`)
 	}
-	// SPIKE (#907): §3 forbids offering roots or sampling to a legacy upstream by default, and the
-	// client's capabilities are passed as given here.
 	params, _ := json.Marshal(map[string]json.RawMessage{"protocolVersion": json.RawMessage(`"` + legacyVersion + `"`), "capabilities": caps, "clientInfo": info})
 	msg, hdr, err := c.roundTripHeader(ctx, req, c.headers(""), c.request("initialize", params))
 	if err != nil {
@@ -269,7 +312,7 @@ func (c *conn) legacySession(ctx context.Context, req request) (*legacySession, 
 	if msg.Error != nil || json.Unmarshal(msg.Result, &res) != nil || res.Version == "" {
 		return nil, errors.New("it refused initialize")
 	}
-	s = &legacySession{id: hdr.Get("Mcp-Session-Id"), version: res.Version}
+	s := &legacySession{id: hdr.Get("Mcp-Session-Id"), version: res.Version}
 	if _, _, err := c.roundTrip(ctx, req, c.sessionHeaders(s), []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); err != nil && !errors.Is(err, errNoMessage) {
 		return nil, err
 	}
@@ -278,6 +321,9 @@ func (c *conn) legacySession(ctx context.Context, req request) (*legacySession, 
 	listen, stop := context.WithCancel(context.WithValue(context.WithoutCancel(ctx), fanOutKey{}, true))
 	s.stop = stop
 	c.mu.Lock()
+	if old := c.sessions[key]; old != nil && old.stop != nil {
+		old.stop()
+	}
 	c.sessions[key] = s
 	c.mu.Unlock()
 	if s.id != "" {
@@ -300,8 +346,21 @@ func (c *conn) listen(ctx context.Context, req request, s *legacySession) {
 	_, _ = st.next(nil, c.notified(req.caller))
 }
 
+// closeSessions forgets every session held here and stops their GET listeners.
+func (c *conn) closeSessions() {
+	c.mu.Lock()
+	sessions := c.sessions
+	c.sessions = map[string]*legacySession{}
+	c.mu.Unlock()
+	for _, s := range sessions {
+		if s.stop != nil {
+			s.stop()
+		}
+	}
+}
+
 func (c *conn) dropSession(req request, s *legacySession) {
-	key := req.caller + "\x00" + string(req.meta.Caps)
+	key, _ := c.sessionKey(req)
 	c.mu.Lock()
 	if c.sessions[key] == s {
 		delete(c.sessions, key)

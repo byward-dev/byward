@@ -184,10 +184,15 @@ func (c *listCache) get(k listKey) *upstreamList {
 	return c.m[k]
 }
 
-func (c *listCache) drop(k listKey) {
+// dropWhere drops every list whose key matches.
+func (c *listCache) dropWhere(match func(listKey) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.m, k)
+	for k := range c.m {
+		if match(k) {
+			delete(c.m, k)
+		}
+	}
 }
 
 func (c *listCache) put(k listKey, l *upstreamList) {

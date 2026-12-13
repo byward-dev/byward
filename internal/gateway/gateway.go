@@ -23,10 +23,13 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/token"
 )
 
 // Protocol versions the gateway serves (§3).
@@ -81,6 +84,15 @@ type Config struct {
 	// LongName is told once per upstream and tool whose prefixed name is longer than a tool group's
 	// name may be, 64 characters (§23); the tool stays listed.
 	LongName func(r *http.Request, upstream, tool string)
+	// Box seals a parked call's requestState and the relay's rows (§3); nil parks nothing.
+	Box *token.Box
+	// Relay carries parked calls' answers and changed lists between replicas (§3, §10); nil is one
+	// replica. Replica names this one in it; PollEvery is how often it is read, and PickupWait how
+	// long a relayed answer waits for the replica holding the call before the client is told to call
+	// again.
+	Relay                 Relay
+	Replica               string
+	PollEvery, PickupWait time.Duration
 }
 
 // AddOn is a merged-view add-on (ADR-0036 §22): it reads only the caller's visible catalogue, the
@@ -96,14 +108,18 @@ type AddOn interface {
 // ReplicaLocal declares the gateway's state that lives on one replica only, by the field that holds
 // it (ADR-0036 §10): a registry walk checks every such field of Gateway and conn is here, so the
 // multi-replica store's refusal cannot miss one.
-var ReplicaLocal = map[string]string{
-	"Gateway.lists":    "each caller's last list of each upstream (§20)",
-	"Gateway.sessions": "2025-11-25 client sessions and their GET streams (§10)",
-	"Gateway.parked":   "parked calls (§3)",
-	"Gateway.retrying": "background retries of left-out upstreams (§5)",
-	"Gateway.warned":   "the names already warned about (§23)",
-	"conn.sessions":    "2025-11-25 upstream sessions and their GET listeners (§3)",
+var ReplicaLocal = map[string]Local{
+	"Gateway.lists":    {"each caller's last list of each upstream (§20)", "a cache: a changed list is dropped on every replica through the relay's events"},
+	"Gateway.streams":  {"the GET streams of 2025-11-25 client sessions (§10)", "a session's state is sealed in its ID; a changed list reaches every replica's streams through the relay's events"},
+	"Gateway.parked":   {"parked calls (§3)", "the replica holding the call is named in the sealed requestState; an answer elsewhere goes to it through the relay"},
+	"Gateway.retrying": {"background retries of left-out upstreams (§5)", "each replica retries its own; a recovery is an event every replica hears"},
+	"Gateway.warned":   {"the names already warned about (§23)", "once per replica"},
+	"conn.sessions":    {"2025-11-25 upstream sessions and their GET listeners (§3)", "a 2025-11-25 client's are sealed in its session ID and adopted; a 2026-07-28 client's are each replica's own"},
 }
+
+// Local is a replica-local field's declaration: what it holds, and how gateway mode stays right on
+// several replicas regardless.
+type Local struct{ Holds, Across string }
 
 // Gateway is the handler of a gateway resource.
 type Gateway struct {
@@ -111,29 +127,50 @@ type Gateway struct {
 	conns []*conn
 	lists *listCache
 
+	replica string
+	stop    context.CancelFunc
+
 	mu       sync.Mutex
-	sessions map[string]*clientSession // a 2025-11-25 client's, by the gateway's own session ID
-	parked   map[string]*parkedCall    // by the requestState handed to the client
+	streams  map[*clientStream]bool // the GET streams of 2025-11-25 sessions open here
+	parked   map[string]*parkedCall // by its round's park ID
 	retrying map[listKey]bool
 	warned   sync.Map // of upstream + "\x00" + tool, for LongName
 }
 
-// clientSession is a 2025-11-25 client's session: who opened it and the metadata its initialize
-// gave, which the core needs with every request. changed signals its GET stream (§10).
-type clientSession struct {
+// sessionState is a 2025-11-25 client session's resumable part: the gateway's session ID, which the
+// session binding seals for the user, so any replica serves the session (§10): who opened it, the
+// metadata its initialize gave, and its sessions with 2025-11-25 upstreams (ADR-0004 §2).
+type sessionState struct {
+	ID     string          `json:"r"`
+	Caller string          `json:"k"`
+	Info   json.RawMessage `json:"i,omitempty"`
+	Caps   json.RawMessage `json:"c,omitempty"`
+	Ups    []upSession     `json:"u,omitempty"`
+}
+
+// upSession is a 2025-11-25 upstream's session within a client session.
+type upSession struct {
+	Name    string `json:"n"`
+	ID      string `json:"s"`
+	Version string `json:"v"`
+}
+
+// clientStream is a 2025-11-25 session's GET stream open here. changed signals it (§10).
+type clientStream struct {
 	caller  string
-	meta    clientMeta
 	changed chan struct{}
 }
 
 // parkedCall is a 2025-11-25 upstream's call held for a 2026-07-28 client, which was answered
-// input_required and is to retry with the answer (§3).
+// input_required and is to retry with the answer (§3). answered stays set until the park ends, so a
+// second answer is refused.
 type parkedCall struct {
-	caller, name string
-	key          string          // the input request's key in inputRequests
-	asked        json.RawMessage // the upstream's request id
-	p            *parkedStream
-	timer        *time.Timer
+	req      request
+	name     string
+	key      string          // the input request's key in inputRequests
+	asked    json.RawMessage // the upstream's request id
+	p        *parkedStream
+	answered bool
 }
 
 // clientMeta is what a request carries of its client in 2026-07-28 terms.
@@ -166,21 +203,68 @@ func New(c Config) *Gateway {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	g := &Gateway{c: c, lists: newListCache(), sessions: map[string]*clientSession{}, parked: map[string]*parkedCall{}, retrying: map[listKey]bool{}}
+	if c.PollEvery == 0 {
+		c.PollEvery = 250 * time.Millisecond
+	}
+	if c.PickupWait == 0 {
+		c.PickupWait = 5 * time.Second
+	}
+	g := &Gateway{c: c, lists: newListCache(), streams: map[*clientStream]bool{}, parked: map[string]*parkedCall{}, retrying: map[listKey]bool{}}
+	g.replica = c.Replica
+	if g.replica == "" {
+		g.replica = randomID()
+	}
 	for _, u := range c.Upstreams {
 		g.conns = append(g.conns, newConn(u, c.Log, g.listChanged))
+	}
+	if c.Relay != nil {
+		ctx, stop := context.WithCancel(context.Background())
+		g.stop = stop
+		go g.serveRelay(ctx)
 	}
 	return g
 }
 
-// listChanged drops caller's list of upstream and tells every session of caller (§10). The next
-// list or call asks the upstream again.
+// Close stops the replica's relay loop, ends the calls parked here, and stops its GET listeners to
+// 2025-11-25 upstreams.
+func (g *Gateway) Close() {
+	if g.stop != nil {
+		g.stop()
+	}
+	g.mu.Lock()
+	parked := g.parked
+	g.parked = map[string]*parkedCall{}
+	g.mu.Unlock()
+	for _, pc := range parked {
+		if !pc.answered {
+			pc.p.end()
+		}
+	}
+	for _, c := range g.conns {
+		c.closeSessions()
+	}
+}
+
+// listChanged drops caller's list of upstream and tells every session of caller, on this replica
+// and, through the relay, on every other (§10). The next list or call asks the upstream again.
 func (g *Gateway) listChanged(upstream, caller string) {
-	g.lists.drop(listKey{caller: caller, upstream: upstream})
+	k := callerHash(caller)
+	g.changedHere(upstream, k)
+	if g.c.Relay != nil {
+		b, _ := json.Marshal(listEvent{Upstream: upstream, Caller: k, Origin: g.replica})
+		if err := g.c.Relay.Publish(context.Background(), b); err != nil {
+			g.c.Log.Warn("gateway relay unavailable: a changed list stays on this replica", "upstream", upstream, "error", err)
+		}
+	}
+}
+
+// changedHere is listChanged on this replica, for the caller whose hash is k.
+func (g *Gateway) changedHere(upstream, k string) {
+	g.lists.dropWhere(func(l listKey) bool { return l.upstream == upstream && callerHash(l.caller) == k })
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, s := range g.sessions {
-		if s.caller == caller {
+	for s := range g.streams {
+		if callerHash(s.caller) == k {
 			select {
 			case s.changed <- struct{}{}:
 			default: // one signal pending is enough
@@ -273,13 +357,20 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the caller's lists changes (§10). SPIKE (#907): a 2026-07-28 client's subscriptions/listen is not
 // served yet.
 func (g *Gateway) stream(w http.ResponseWriter, r *http.Request) {
-	g.mu.Lock()
-	s := g.sessions[r.Header.Get("Mcp-Session-Id")]
-	g.mu.Unlock()
-	if s == nil || s.caller != callerOf(r) {
+	st, ok := openSession(r)
+	if !ok {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
+	s := &clientStream{caller: st.Caller, changed: make(chan struct{}, 1)}
+	g.mu.Lock()
+	g.streams[s] = true
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		delete(g.streams, s)
+		g.mu.Unlock()
+	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	rc := http.NewResponseController(w)
@@ -318,17 +409,16 @@ func (g *Gateway) post(w http.ResponseWriter, r *http.Request) {
 	}
 	caller := callerOf(r)
 	var meta clientMeta
-	if sid := r.Header.Get("Mcp-Session-Id"); sid != "" {
-		g.mu.Lock()
-		s := g.sessions[sid]
-		g.mu.Unlock()
-		if s == nil || s.caller != caller { // the session binding has checked the user already; this is the second check
+	var ups []upSession
+	if r.Header.Get("Mcp-Session-Id") != "" {
+		st, ok := openSession(r)
+		if !ok {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
-		meta = s.meta
+		meta, ups = clientMeta{Version: legacyVersion, Info: st.Info, Caps: st.Caps}, st.Ups
 	} else if msg.Method == "initialize" {
-		g.initialize(w, caller, msg)
+		g.initialize(w, r, caller, msg)
 		return
 	} else if m, ok := requestMeta(msg.Params); ok && m.Version >= modernVersion {
 		meta = m
@@ -344,7 +434,7 @@ func (g *Gateway) post(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	req := request{r: r, caller: caller, meta: meta, method: msg.Method, params: withoutMeta(msg.Params)}
+	req := request{r: r, caller: caller, meta: meta, ups: ups, method: msg.Method, params: withoutMeta(msg.Params)}
 	switch msg.Method {
 	case "ping":
 		writeResult(w, msg.ID, json.RawMessage(`{}`))
@@ -392,8 +482,20 @@ func (g *Gateway) serveAddOn(w http.ResponseWriter, req request, id json.RawMess
 var discoverResult = json.RawMessage(`{"supportedVersions":["` + modernVersion + `"],"capabilities":{"tools":{"listChanged":true}},` +
 	`"serverInfo":{"name":"byward","version":"gateway-spike"}}`)
 
-// initialize opens a 2025-11-25 client session, which the session binding seals for the user.
-func (g *Gateway) initialize(w http.ResponseWriter, caller string, msg message) {
+// openSession is r's 2025-11-25 session state, from its session ID, which the session binding has
+// opened and checked for the user; the caller is the second check.
+func openSession(r *http.Request) (sessionState, bool) {
+	var st sessionState
+	if json.Unmarshal([]byte(r.Header.Get("Mcp-Session-Id")), &st) != nil || st.ID == "" || st.Caller != callerOf(r) {
+		return sessionState{}, false
+	}
+	return st, true
+}
+
+// initialize opens a 2025-11-25 client session: with each 2025-11-25 upstream, a session of its own,
+// opened now so its ID is sealed with the rest of the session's state (ADR-0004 §2). An upstream
+// that does not answer gets its session at the first call, on that replica (§10).
+func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, caller string, msg message) {
 	var p struct {
 		Version string          `json:"protocolVersion"`
 		Caps    json.RawMessage `json:"capabilities"`
@@ -403,24 +505,38 @@ func (g *Gateway) initialize(w http.ResponseWriter, caller string, msg message) 
 		writeError(w, http.StatusBadRequest, msg.ID, codeInvalidParams, "Invalid params")
 		return
 	}
-	sid := randomID()
-	g.mu.Lock()
-	g.sessions[sid] = &clientSession{caller: caller, meta: clientMeta{Version: legacyVersion, Info: p.Info, Caps: p.Caps}, changed: make(chan struct{}, 1)}
-	g.mu.Unlock()
-	w.Header().Set("Mcp-Session-Id", sid)
+	st := sessionState{ID: randomID()[:16], Caller: caller, Info: p.Info, Caps: p.Caps}
+	req := request{r: r, caller: caller, meta: clientMeta{Version: legacyVersion, Info: p.Info, Caps: p.Caps}}
+	ups := make([]*upSession, len(g.conns))
+	var wg sync.WaitGroup
+	for i, c := range g.conns {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), fanOutKey{}, true), g.c.ListTimeout)
+			defer cancel()
+			if modern, err := c.era(ctx, req); err != nil || modern {
+				return
+			}
+			if s, err := c.legacySession(ctx, req); err == nil && s.id != "" {
+				ups[i] = &upSession{Name: c.name, ID: s.id, Version: s.version}
+			}
+		})
+	}
+	wg.Wait()
+	for _, u := range ups {
+		if u != nil {
+			st.Ups = append(st.Ups, *u)
+		}
+	}
+	sid, _ := json.Marshal(st)
+	w.Header().Set("Mcp-Session-Id", string(sid))
 	writeResult(w, msg.ID, json.RawMessage(`{"protocolVersion":"`+legacyVersion+`","capabilities":{"tools":{"listChanged":true}},`+
 		`"serverInfo":{"name":"byward","version":"gateway-spike"}}`))
 }
 
+// delete ends a 2025-11-25 session. SPIKE (#907): its upstream sessions are left to the upstreams'
+// own expiry, and a sealed session ID stays valid until it expires: nothing is held to revoke it.
 func (g *Gateway) delete(w http.ResponseWriter, r *http.Request) {
-	sid := r.Header.Get("Mcp-Session-Id")
-	g.mu.Lock()
-	s := g.sessions[sid]
-	if s != nil && s.caller == callerOf(r) {
-		delete(g.sessions, sid)
-	}
-	g.mu.Unlock()
-	if s == nil {
+	if _, ok := openSession(r); !ok {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
@@ -432,6 +548,7 @@ type request struct {
 	r      *http.Request
 	caller string
 	meta   clientMeta
+	ups    []upSession // a 2025-11-25 client session's upstream sessions
 	method string
 	params json.RawMessage // without the era's _meta keys
 }
@@ -463,23 +580,9 @@ func (g *Gateway) toolsCall(w http.ResponseWriter, req request, id json.RawMessa
 		return
 	}
 	var state string
-	if json.Unmarshal(p["requestState"], &state) == nil && state != "" {
-		g.mu.Lock()
-		pc := g.parked[state]
-		if pc != nil && pc.caller == req.caller && pc.name == name {
-			delete(g.parked, state)
-		} else {
-			pc = nil
-		}
-		g.mu.Unlock()
-		if pc != nil { // the client's answer to a parked call (§3)
-			pc.timer.Stop()
-			var answers map[string]json.RawMessage
-			_ = json.Unmarshal(p["inputResponses"], &answers)
-			out, err := pc.p.resume(answers[pc.key], pc.asked)
-			g.answerCall(w, req, id, name, pc.p.c.name, out, err)
-			return
-		}
+	if json.Unmarshal(p["requestState"], &state) == nil && strings.HasPrefix(state, statePrefix) { // the client's answer to a parked call (§3)
+		g.resumeState(w, req, id, name, state, p["inputResponses"])
+		return
 	}
 	e, ok := g.catalogue(req, false).lookup(name)
 	if !ok { // the only "unknown" path: hidden and missing answer alike (§11, §20)
@@ -494,38 +597,45 @@ func (g *Gateway) toolsCall(w http.ResponseWriter, req request, id json.RawMessa
 	// Only a 2026-07-28 client can be asked through a parked call; a 2025-11-25 upstream's request
 	// to a 2025-11-25 client is refused. SPIKE (#907): that pair's pass-through is not built.
 	canAsk := req.meta.Version >= modernVersion
-	out, err := g.conn(e.upstream).call(req.r.Context(), req, "tools/call", params, e.original, false, canAsk)
-	g.answerCall(w, req, id, name, e.upstream, out, err)
+	out, err := g.conn(e.upstream).call(req.r.Context(), req, "tools/call", params, e.original, false, canAsk && g.c.Box != nil)
+	writeJSON(w, http.StatusOK, g.outcome(req, name, e.upstream, out, err).with(id))
 }
 
-// answerCall writes a call's outcome: its result, its error, the upstream's unavailability, or, for
-// a parked call, input_required with a requestState of the gateway's own (§3).
-func (g *Gateway) answerCall(w http.ResponseWriter, req request, id json.RawMessage, name, upstream string, out outcome, err error) {
+// outcome is a call's: its result, its error, the upstream's unavailability, or, for a parked call,
+// input_required with a sealed requestState of the gateway's own naming this replica (§3).
+func (g *Gateway) outcome(req request, name, upstream string, out outcome, err error) relayOutcome {
 	switch {
 	case err != nil: // availability is checked after the hit (§5 as amended)
 		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", upstream, "error", err)
 		b, _ := json.Marshal(map[string]any{"isError": true, "content": []map[string]string{{"type": "text",
 			"text": "The upstream " + upstream + " is temporarily unavailable."}}})
-		writeResult(w, id, b)
+		return relayOutcome{Result: b}
 	case out.park != nil:
-		state := randomID()
-		pc := &parkedCall{caller: req.caller, name: name, key: "input", asked: out.asked.ID, p: out.park}
-		pc.timer = time.AfterFunc(g.c.ParkFor, func() {
-			g.mu.Lock()
-			if g.parked[state] == pc {
-				delete(g.parked, state)
-			}
-			g.mu.Unlock()
-			pc.p.end()
-		})
+		park := randomID()
+		pc := &parkedCall{req: req, name: name, key: "input", asked: out.asked.ID, p: out.park}
+		state, err := g.sealState(parkState{Caller: req.caller, Tool: name, Park: park, Owner: g.replica})
+		if err != nil {
+			out.park.end()
+			return g.outcome(req, name, upstream, outcome{}, err)
+		}
 		g.mu.Lock()
-		g.parked[state] = pc
+		g.parked[park] = pc
 		g.mu.Unlock()
+		time.AfterFunc(g.c.ParkFor, func() { // the park ends: unanswered, the call ends at the upstream
+			g.mu.Lock()
+			answered := pc.answered
+			delete(g.parked, park)
+			pc.answered = true
+			g.mu.Unlock()
+			if !answered {
+				pc.p.end()
+			}
+		})
 		b, _ := json.Marshal(map[string]any{"resultType": "input_required", "requestState": state,
 			"inputRequests": map[string]any{pc.key: map[string]json.RawMessage{"method": json.RawMessage(`"` + out.asked.Method + `"`), "params": out.asked.Params}}})
-		writeResult(w, id, b)
+		return relayOutcome{Result: b}
 	case out.msg.Error != nil:
-		writeJSON(w, http.StatusOK, message{JSONRPC: "2.0", ID: id, Error: out.msg.Error})
+		return relayOutcome{Error: out.msg.Error}
 	default:
 		res := out.msg.Result
 		if req.meta.Version >= modernVersion { // a 2025-11-25 upstream's result, in 2026-07-28 terms
@@ -535,7 +645,7 @@ func (g *Gateway) answerCall(w http.ResponseWriter, req request, id json.RawMess
 				res, _ = json.Marshal(m)
 			}
 		}
-		writeResult(w, id, res)
+		return relayOutcome{Result: res}
 	}
 }
 
@@ -627,7 +737,8 @@ func writeJSON(w http.ResponseWriter, status int, m message) {
 
 // subContext is the context of a sub-request: the client request's, for its identity and
 // cancellation, without the server's own value, so the relay does not take the gateway's writer
-// for the server's (#917 G1a).
+// for the server's (#917 G1a), and without the client response's cut-off record, which sub-requests
+// ending at once would otherwise all write (phase 5: a data race when the listeners stop together).
 func subContext(ctx context.Context) context.Context {
-	return context.WithValue(ctx, http.ServerContextKey, nil)
+	return logging.Detached(context.WithValue(ctx, http.ServerContextKey, nil))
 }

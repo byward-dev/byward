@@ -14,6 +14,7 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/denylist"
 	"github.com/byward-dev/byward/internal/gate"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/mcpsession"
@@ -21,6 +22,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/ssrfguard"
 	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/store/postgres"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -40,6 +42,34 @@ type auth struct {
 	deny *denylist.List
 	// app validates app-only tokens (ADR-0022); nil while they are off.
 	app resource.Validator
+	// relay is the gateway relay on a PostgreSQL store, opened for the first gateway resource;
+	// closeRelay stops it. SPIKE (#907).
+	relay      gateway.Relay
+	closeRelay func()
+}
+
+// gatewayListen is whether the gateway relay listens for notifications; false polls only. A test
+// knob of the spike (#907): production has no such setting.
+var gatewayListen = true
+
+// gatewayRelay is the relay gateway resources share: on a PostgreSQL store, opened once; nil on
+// SQLite, which runs one replica.
+func (a *auth) gatewayRelay() (gateway.Relay, error) {
+	if a.relay != nil {
+		return a.relay, nil
+	}
+	pg, ok := a.w.store.(interface {
+		GatewayRelay(ctx context.Context, listen bool) (*postgres.Relay, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	r, err := pg.GatewayRelay(context.Background(), gatewayListen)
+	if err != nil {
+		return nil, err
+	}
+	a.relay, a.closeRelay = r, r.Close
+	return r, nil
 }
 
 // unit is what one resource adds to the authorization server (ADR-0035 §11): its access-token
@@ -58,6 +88,10 @@ type unit struct {
 	gateway []*unit
 	// permissions are a gateway upstream's tool permissions; nil allows everything. SPIKE (#907).
 	permissions *gate.Permissions
+	// gatewayBox seals a gateway resource's parked calls and relay rows, and gatewayRelay carries
+	// them between replicas: nil on SQLite, one replica (ADR-0036 §3, §10). SPIKE (#907).
+	gatewayBox   *token.Box
+	gatewayRelay gateway.Relay
 }
 
 // buildAuth wires the authorization server: sealing keys, the IdP, client registration, the access
@@ -150,8 +184,8 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	w.broker = b
 	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context) {
 		runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit), rateLimitSweep(st, log))
-	}, closeStore: st.Close,
-		w: w, deny: deny, app: app}
+	}, w: w, deny: deny, app: app, closeRelay: func() {}}
+	a.closeStore = func() error { a.closeRelay(); return st.Close() }
 	if k := parts.assertionKeys; k != nil {
 		a.jwks = k.JWKSHandler()
 	}
@@ -200,6 +234,14 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 			}
 		}
 		u.gateway = append(u.gateway, sub)
+	}
+	if len(r.Gateway) > 0 {
+		if u.gatewayBox, err = token.NewBox(w.parts.ring, "gateway", nil); err != nil {
+			return nil, err
+		}
+		if u.gatewayRelay, err = a.gatewayRelay(); err != nil {
+			return nil, err
+		}
 	}
 	return u, nil
 }
