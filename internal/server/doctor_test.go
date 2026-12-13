@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -478,7 +479,13 @@ func TestDoctorReportsTheKeyExchangeFromGODEBUG(t *testing.T) {
 // Doctor reports FIPS 140-3 mode, with and without authentication, as this process runs it
 // (doctor.FIPS's own test walks every mode, #190). mise run test:fips runs this in FIPS 140-3 mode.
 func TestDoctorReportsFIPSModeAsTheProcessRunsIt(t *testing.T) {
-	want := doctor.FIPS(doctor.SystemFIPSMode())
+	// The two ways the suite runs: mise run test (the standard build) and mise run test:fips (built
+	// with GOFIPS140=v1.26.0, GODEBUG=fips140=on). doctor.SystemFIPSMode's own test reads the build.
+	want := doctor.Result{Class: doctor.ClassProxy, Name: "FIPS 140-3 mode", Status: doctor.Pass,
+		Message: "off: this is the standard build; the FIPS 140-3 variant is the -fips image and archives"}
+	if info, ok := debug.ReadBuildInfo(); ok && slices.ContainsFunc(info.Settings, func(s debug.BuildSetting) bool { return s.Key == "GOFIPS140" }) {
+		want.Message = "on, with the Go Cryptographic Module v1.26.0 (CMVP certificate #5581)"
+	}
 	for mode, rep := range map[string]doctor.Report{"with authentication": runProxy(t).report(t), "without authentication": noAuthReport(t)} {
 		if c := checkNamed(t, rep, "FIPS 140-3 mode"); c != want {
 			t.Errorf("%s: %+v; want %+v", mode, c, want)

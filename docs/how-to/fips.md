@@ -71,7 +71,8 @@ OTLP, client metadata documents). Go's TLS negotiates only what FIPS 140-3 appro
   Plain X25519 is dropped, while the hybrid X25519MLKEM768 stays. A peer that offers only X25519
   as its classical group still connects when it offers a hybrid group.
 - Certificates: RSA of 2048 bits or more, ECDSA on P-256, P-384 or P-521, Ed25519 and ML-DSA. A peer
-  with a smaller RSA key fails the handshake.
+  with a smaller RSA key fails the handshake. So does byward's own listener certificate
+  (`BYWARD_TLS_CERT_FILE`) with another key: `doctor` does not check its key type.
 
 A peer that supports none of these fails to connect. Test the IdP, the upstream, PostgreSQL and the
 OTLP collector with the `-fips` build before you switch.

@@ -4,8 +4,37 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"testing"
 )
+
+// SystemFIPSMode is the mode the test binary's build and GODEBUG set, read independently of
+// crypto/fips140: a GOFIPS140 version in the build information turns FIPS 140-3 mode on unless
+// GODEBUG says fips140=off, GODEBUG fips140=on or only turns it on in any build, and only enforces
+// it. mise run test:fips runs this built with the module (#190).
+func TestSystemFIPSModeIsTheModeTheBuildAndGODEBUGSet(t *testing.T) {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Fatal("no build information")
+	}
+	want := FIPSMode{Version: "latest"}
+	for _, s := range info.Settings {
+		if m := regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+`).FindString(s.Value); s.Key == "GOFIPS140" && m != "" {
+			want = FIPSMode{Enabled: true, Version: m}
+		}
+	}
+	switch godebugValue(os.Getenv("GODEBUG"), "fips140") {
+	case "off":
+		want.Enabled = false
+	case "on":
+		want.Enabled = true
+	case "only":
+		want.Enabled, want.Enforced = true, true
+	}
+	if got := SystemFIPSMode(); got != want {
+		t.Fatalf("SystemFIPSMode() = %+v; want %+v from the build information and GODEBUG=%q", got, want, os.Getenv("GODEBUG"))
+	}
+}
 
 // FIPS reports FIPS 140-3 mode and the module providing it (#190): a pass for the standard build with
 // the mode off and for a validated module with the mode on; a warning for the FIPS build with the mode

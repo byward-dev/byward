@@ -19,6 +19,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
+- **A FIPS 140-3 variant of each release:** the `ghcr.io/byward-dev/byward:vX.Y.Z-fips` image and
+  `byward-fips_<version>_linux_<arch>.tar.gz` archives, built with `GOFIPS140=v1.26.0`. They use the
+  FIPS 140-3 validated Go Cryptographic Module (CMVP certificate #5581) and run in FIPS 140-3 mode,
+  which drops TLS 1.0 and 1.1, ChaCha20-Poly1305 and plain X25519. `byward doctor` has a new
+  **FIPS 140-3 mode** check. The standard build is unchanged. See
+  [run the FIPS 140-3 variant](docs/how-to/fips.md) ([#988](https://github.com/byward-dev/byward/pull/988), [#190](https://github.com/byward-dev/byward/issues/190)).
 - **The identity assertion can be signed with ML-DSA, as a preview** ([#947](https://github.com/byward-dev/byward/pull/947), [#817](https://github.com/byward-dev/byward/issues/817)).
   There is no setting: when the newest key in `BYWARD_ASSERTION_KEYS_DIR` is a seed-only ML-DSA key,
   it signs with ML-DSA-44, -65 or -87. Its keys are served apart, at `/.well-known/jwks-ml-dsa.json`

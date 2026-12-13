@@ -16,7 +16,8 @@ metadata:
   mod_timestamp: "{{ .CommitTimestamp }}"
 
 builds:
-  - id: byward
+  - &build
+    id: byward
     main: ./cmd/byward
     binary: byward
     env:
@@ -31,20 +32,16 @@ builds:
   # v1.26.0 (CMVP certificate #5581), which turns on FIPS 140-3 mode by default. Pinned by version,
   # never by the "certified" alias, which at Go 1.27.5 still names v1.0.0, the module without ML-DSA.
   # Linux only: darwin is for development. scripts/dist-check.sh checks the setting in each binary.
-  - id: byward-fips
-    main: ./cmd/byward
-    binary: byward
+  - <<: *build
+    id: byward-fips
     env:
       - CGO_ENABLED=0
       - GOFIPS140=v1.26.0
     goos: [linux]
-    goarch: [amd64, arm64]
-    flags: [-trimpath, -buildvcs=true]
-    ldflags: [-s -w]
-    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
-  - id: byward
+  - &archive
+    id: byward
     ids: [byward]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
@@ -60,19 +57,10 @@ archives:
       - src: build/licenses
         dst: third_party
         info: *fileinfo
-  - id: byward-fips
+  - <<: *archive
+    id: byward-fips
     ids: [byward-fips]
-    formats: [tar.gz]
     name_template: "{{ .ProjectName }}-fips_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    builds_info: *fileinfo
-    files:
-      - src: LICENSE
-        info: *fileinfo
-      - src: README.md
-        info: *fileinfo
-      - src: build/licenses
-        dst: third_party
-        info: *fileinfo
 
 checksum:
   name_template: checksums.txt
