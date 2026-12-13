@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
@@ -15,15 +16,29 @@ import (
 
 // mintedAssertion holds the jti of the identity assertion withAssertion minted for a request, for
 // the request's mcp_request_handled record; empty when none was (a stdio upstream, or no
-// authentication).
-type mintedAssertion struct{ jti string }
+// authentication). Its lock lets several goroutines serving one request record theirs (#907 G4);
+// the last one recorded is kept. Gateway mode will leave it out of a fan-out's record, which mints
+// one per upstream (ADR-0036 §15).
+type mintedAssertion struct {
+	mu  sync.Mutex
+	jti string
+}
+
+// get is the jti recorded last, or "" when none was.
+func (m *mintedAssertion) get() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.jti
+}
 
 type mintedAssertionKey struct{}
 
 // recordMinted stores jti in the request's mintedAssertion, when auditRequests gave it one.
 func recordMinted(ctx context.Context, jti string) {
 	if m, ok := ctx.Value(mintedAssertionKey{}).(*mintedAssertion); ok {
+		m.mu.Lock()
 		m.jti = jti
+		m.mu.Unlock()
 	}
 }
 
@@ -62,7 +77,7 @@ func auditRequests(rec *audit.Log, idp string, audited func(method string) bool,
 		r = r.WithContext(context.WithValue(r.Context(), mintedAssertionKey{}, minted))
 		logging.Observe(w, r, next, func(status int, cut logging.CutOff) {
 			e := audit.Event{Name: audit.MCPRequestHandled, Outcome: audit.Success, MCPMethod: method,
-				MCPName: audit.MCPName(method, r.Header.Get("Mcp-Name")), AssertionID: minted.jti, Status: status,
+				MCPName: audit.MCPName(method, r.Header.Get("Mcp-Name")), AssertionID: minted.get(), Status: status,
 				DurationMS: time.Since(start).Milliseconds(), ErrorType: string(cut)}
 			if status >= http.StatusBadRequest && !shutdown.Ended(r.Context()) { // its 503 or 499 is no failure
 				e.Outcome = audit.Failure
