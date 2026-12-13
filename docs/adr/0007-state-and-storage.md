@@ -1,6 +1,6 @@
 # ADR-0007: State and storage — one store interface, embedded SQLite by default
 
-- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365); amended by ADR-0035; amended by ADR-0036 (proposed)
+- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #6 (F5)
 
@@ -46,9 +46,12 @@ history; rotating the sealing key (ADR-0006) does not touch stored refresh token
    (ADR-0003); a multi-replica store with a stdio upstream is rejected at startup.
    _Amended by ADR-0035:_ with a resources file, the PostgreSQL store is refused when any
    resource is stdio.
-   _Amended by ADR-0036 (proposed, built after v0.7):_ the rule generalises. Each part of a resource that keeps
+   _Amended by ADR-0036 (built after v0.7):_ the rule generalises. Each part of a resource that keeps
    replica-local state declares it, and the PostgreSQL store is refused when any part does: stdio upstreams
    and gateway resources today. A registry walk checks the declarations.
+   _Amended by ADR-0036 §10, rewritten at its acceptance (2026-12-13, #907):_ each declaration also says
+   how the resource stays correct on several replicas, and gateway resources run on several replicas.
+   The PostgreSQL store is refused only for stdio upstreams, a gateway resource's included.
 5. **Keys never live in the store.** They come from a file or env with a key ID and a list of
    previous keys; generating and persisting keys is allowed only in an explicit single-node
    development mode, into a separate `0600` key file. A KMS key-unwrapping seam (Azure Key Vault

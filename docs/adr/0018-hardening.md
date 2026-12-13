@@ -38,7 +38,7 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
    configured CIDRs (none by default), untrusted values deleted.
 7. **Upstream:** an in-flight cap per upstream (64, then 503); dial and response-header timeouts; request
    contexts cancelled when the client disconnects.
-   _Note 2026-12-12 (#917):_ in a gateway resource of ADR-0036 (proposed, §15) the cap stays per
+   _Note 2026-12-12 (#917):_ in a gateway resource of ADR-0036 (§15) the cap stays per
    upstream, not per resource.
 8. **Rate limits on OAuth endpoints only,** per IP (IPv6 grouped by /64): `/authorize` 30/min, `/token`
    60/min, `/register` 30/min, `/revoke` 30/min. No rate limiting of MCP traffic (ADR-0001), only the

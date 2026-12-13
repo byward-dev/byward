@@ -1,12 +1,14 @@
 # ADR-0036: Resource modes — direct mode, and gateway mode over several upstreams with optional tool permissions
 
-- Status: Proposed; built after v0.7. It is accepted only when the prototype in §17 passes. Amends ADR-0001 (§4),
-  ADR-0003 (§1, §3), ADR-0007 (§4), ADR-0015 (§1, §6, Context), ADR-0020 (§2, §3) and ADR-0035 (§1, §2,
-  §7, §8, Consequences); supersedes ADR-0004 for resources in gateway mode.
+- Status: Accepted 2026-12-13, after the §17 prototype (#907, phases 1–5); built after v0.7. Amends ADR-0001 (§4),
+  ADR-0003 (§1, §3), ADR-0007 (§4), ADR-0015 (§1, §6, Context), ADR-0020 (§2, §3), ADR-0021 (§1, §3)
+  and ADR-0035 (§1, §2, §7, §8, Consequences); supersedes ADR-0004 for resources in gateway mode.
 - Date: 2026-12-08; amended 2026-12-12 (§§18–25: tool views, tool groups and the tool-permission shape);
   amended 2026-12-12 (#917: §20, one visible catalogue per caller; §15, the in-flight cap per upstream;
   §§6, 23, when the name-length warning fires); amended 2026-12-13 (#907, the §17 prototype's
-  phases 1 and 2: §§3, 5, 10, 15); amended 2026-12-13 (#907, the prototype's phase 3: §§4, 11, 24)
+  phases 1 and 2: §§3, 5, 10, 15); amended 2026-12-13 (#907, the prototype's phase 3: §§4, 11, 24);
+  amended 2026-12-13 (#907, the prototype's phases 4 and 5: §§3, 5, 9, 10, 14, 17, 22, 23,
+  Consequences; §10 rewritten for several replicas); accepted 2026-12-13
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -160,6 +162,40 @@ decides something):
      - **The build order gains a last step** (P1): a legacy client with a legacy upstream that sends
        requests during a call. Those requests pass through on the client's POST stream, with request IDs
        namespaced per upstream. Until that step is built, such a request is refused.
+   - _Amended 2026-12-13 (#907, phase 5, at acceptance):_ several replicas (§10 as rewritten). Findings
+     are cited by ID from the research notes `907-prototype/phase-5.md` and `phase-5-research.md`, kept
+     outside the repository.
+     - **A legacy client's legacy upstream sessions** are opened at its `initialize` and sealed into its
+       `Mcp-Session-Id` with the rest of the session's resumable part. Any replica adopts them, with a
+       GET listener of its own (P5-1, P5-2). This replaces "never put in the client's session ID"
+       above, and the last _Rejected_ entry below no longer holds. A modern client's legacy upstream
+       sessions are each replica's own, keyed as above.
+     - **Toward a legacy upstream,** `elicitation` is declared only for a modern client, whose answers a
+       parked call carries. An `elicitation/create` the declared capabilities do not cover gets
+       `-32602`, as 2025-11-25 tells a client to answer. Servers built on mcp-go, the Python SDK or
+       FastMCP send one anyway (research Q4, Q5).
+     - **Parked calls,** design D. This replaces P1's rule above that a `requestState` byward does not
+       hold passes through as a fresh call (P5-11):
+       - the `requestState` is byward's own, sealed with the token keyring, and names the caller, the
+         tool, the round and the replica holding the call. A state without byward's prefix passes
+         through untouched, as a 2026-07-28 upstream's own;
+       - byward's own state that does not open, or names another caller or another tool, gets `-32602`
+         "Invalid or expired requestState", with `data.reason` and a hint to call the tool again, over
+         HTTP 200. Never `-32020`, which makes the SDKs restart the call and ask the user again, and
+         never a 5xx or a 429, which the Go SDK's client reduces to its own `-32005` (research Q1);
+       - an answer at the replica holding the call resumes it there. Elsewhere it goes through the
+         **store relay**: the answer is spent once, so a second one is refused; the sealed answer row
+         goes to the replica holding the call, which resumes it and writes back the outcome or the next
+         round, over as many rounds as the upstream asks;
+       - relay rows are UNLOGGED, sealed with the token keyring (an elicitation answer can be
+         sensitive), bound to the caller and the tool, size-capped, and expire with the park;
+       - polling (every 250 ms in the prototype) is the correctness path. LISTEN/NOTIFY on a dedicated
+         connection only wakes a waiting replica sooner, and its payload is the row's addressee alone
+         (research Q6);
+       - when the replica holding the call does not pick the answer up within a bound, it is gone: the
+         answer is taken back, and the client gets the same `-32602` with the hint to call again;
+       - until the relay is built, byward declares no `elicitation` to legacy upstreams for modern
+         clients (interim E). E never ships in a release.
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.
@@ -216,6 +252,8 @@ decides something):
    - _Amended 2026-12-13 (#907, finding F9):_ a call to a left-out upstream resolves its name from the
      caller's last good list of that upstream, which is kept for calls only and never served as a list.
      With no good list, the name is unknown (`-32602`).
+   - _Amended 2026-12-13 (#907, phase 4, finding Q4):_ a stdio upstream whose process is still starting
+     is a slow upstream: §14 as amended.
    - An On-Behalf-Of exchange the IdP refuses affects only that user.
    - No "required upstream" flag, since no one has asked for one; the docs say clearly that a resource
      degrades by default. A resource-wide strict switch is added only if asked.
@@ -283,6 +321,11 @@ decides something):
    - Errors give a line, a column and the path of keys, never text from the file, and never hujson's own
      message (it quotes a character). Columns are byte-based, so they are converted if errors count runes.
    - The top level accepts `"$schema"`.
+   - _Amended 2026-12-13 (#907, phase 4, finding Q1; research notes `907-prototype/phase-4.md`, kept
+     outside the repository):_ hujson gives no typed error. A refusal gives the line and the character
+     column read from its message's prefix (`hujson: line L, column C:`), never the message's cause,
+     which can quote the file. A test pins the prefix against the pinned version, so an update that
+     changes it fails a test instead of leaking text.
    - One example file per deployment shape is loaded by a test. `byward init resources` writes a starting
      file. The effective access is printed (§4).
    - _Why:_ comments let an operator say why a rule exists, with no second decoder: the registry, the
@@ -291,31 +334,57 @@ decides something):
      quote the file); TOML (deep arrays of tables read poorly); a `"description"` key as a comment field
      (clumsier than comments for the same result).
 
-10. **Replicas: gateway mode runs on one replica in v1** (amends ADR-0007 §4).
-    - **The general rule:** each part of a resource that keeps replica-local state declares it. The
-      multi-replica (PostgreSQL) store is refused at startup when any part does, which today means stdio
-      upstreams and gateway resources. A registry walk tests the declarations.
-    - **Lifted later per client-and-upstream era pair, without breaking anything:** modern client and
-      modern upstream (stateless) first; legacy client and legacy upstream next, with the per-upstream
-      sessions sealed into the client's `Mcp-Session-Id` (agentgateway's model, and direct mode's sealing,
-      ADR-0004 §2); modern client and legacy upstream last, only on demand, with the state loss documented.
-      A parked elicitation needs replica affinity.
-    - **Pairs with a legacy client** (with a legacy or a modern upstream) are lifted by sealing the
-      resumable part of the client session in its `Mcp-Session-Id`: the user, the protocol version, the
-      capabilities, the log level and the subscriptions. Its open streams stay replica-local. Where the
-      legacy-client, modern-upstream pair falls in the order above is open (Consequences).
-    - Sealing the client session does not lose `list_changed` for legacy clients: they hold one GET
-      stream, through whichever replica serves it.
-    - _Amended 2026-12-13 (#907, finding P2):_ "every session" means every session of the caller whose
-      list changed, since lists are per caller (§20); for a list its upstream marks `cacheScope:
-      "public"`, every session of the resource. A 2026-07-28 client hears `list_changed` through
-      `subscriptions/listen`, which the prototype does not serve.
-    - _Why:_ no peer moves live upstream sessions between replicas; owner pinning (ContextForge, Obot),
-      client-IP affinity (ToolHive), a sealed ID (agentgateway), statelessness (Microsoft) and a single
-      process (Docker) are the choices made. One replica is the smallest honest start.
-    - _Rejected:_ multi-replica in v1 with sticky routing recommended (an SDK client on a replica miss
-      fails, and only VS Code recovers); upstream sessions in the store (state that cannot be sealed stays
-      replica-local anyway).
+10. **Replicas: gateway mode runs on several replicas** (amends ADR-0007 §4).
+    - _Rewritten 2026-12-13 (#907, phase 5, at acceptance), by the maintainer's decision for v0.10:_ the
+      first text ran gateway mode on one replica in v1 and lifted the era pairs later, with replica
+      affinity for a parked elicitation. The prototype's phase 5 built every lift. Findings are cited
+      by ID from the research notes `907-prototype/phase-4.md`, `phase-5.md` and
+      `phase-5-research.md`, kept outside the repository.
+    - **The general rule:** each part of a resource that keeps replica-local state declares it, and
+      says how the resource stays correct on several replicas regardless. A registry walk tests both.
+      The PostgreSQL store is refused only where a part cannot: stdio upstreams, a gateway resource's
+      included, since their processes live on one replica (ADR-0007 §4).
+      - _From phase 4 (Q3):_ one declaration per part. The gateway's fields and stdio's processes
+        declare the same way, and one walk checks both; the slice folds stdio's own refusal into it.
+    - **Every client-and-upstream era pair runs on several replicas, with no affinity:**
+      - modern client, modern upstream: stateless;
+      - legacy client, legacy upstream: the upstream sessions are sealed into the client's
+        `Mcp-Session-Id` (agentgateway's model, and direct mode's sealing, ADR-0004 §2; §3 as amended);
+      - legacy client, modern upstream: the resumable part of the client session is sealed in its
+        `Mcp-Session-Id`: the user, the protocol version, the client's info and capabilities, and,
+        once built, the log level and the subscriptions;
+      - modern client, legacy upstream: each replica holds its own upstream sessions, and a parked
+        call crosses replicas through the store relay (§3 as amended).
+    - **Open streams stay replica-local:** a legacy client's GET stream, through whichever replica
+      serves it, and the core's GET listeners to legacy upstreams, which each replica holds for the
+      sessions it opened or adopted (P5-2).
+    - **`list_changed` reaches every replica.** A legacy upstream sends a message on one of a session's
+      streams only, so the replica that hears it drops its list, tells its own sessions and publishes
+      an event through the relay; every other replica drops its list and tells its own sessions.
+      - "Every session" means every session of the caller whose list changed, since lists are per
+        caller (§20); for a list its upstream marks `cacheScope: "public"`, every session of the
+        resource (finding P2, phase 2).
+      - A modern client hears `list_changed` through `subscriptions/listen`, which the prototype does
+        not serve.
+      - **The events cursor** (the structure review at acceptance): events are read so that one
+        committed out of order is not missed (§17's requirements, P5-7), and a replica whose cursor is
+        above the newest event's number resets it to that number. Event numbers can go back: a restore
+        brings the events table back as it was at the dump (`pg_dump` keeps an UNLOGGED table's rows
+        unless told not to), and a crash empties an UNLOGGED table.
+    - **The header budget is 8 KB** (the nginx and ingress-nginx defaults, and Azure Application
+      Gateway's limit per HTTP/2 field; research Q2). Measured at 10 legacy upstreams: 1.8 to 2.0 KB
+      with typical session IDs, 3.2 KB with 128-character ones. 32 upstreams with long IDs exceed it
+      (P5-4; §17's requirements).
+    - **LISTEN needs a real session:** a direct connection or a session-mode pool. Through a
+      transaction-mode pooler, which is the default of Azure's built-in PgBouncer, LISTEN receives
+      nothing, silently, and the relay runs at polling speed (research Q6). The docs say so.
+    - _Why:_ every pair can be served from sealed state and the store, so no request needs the replica
+      that started its session. Cookie-only load balancers give MCP clients no affinity at all, and no
+      peer recommends load-balancer stickiness (research Q3).
+    - _Rejected:_ affinity, and affinity advice in the docs (AWS ALB, every Azure option and Traefik
+      are cookie only, MCP clients keep no cookies, and a hash of `Mcp-Session-Id` does not reach the
+      replica that minted it); upstream sessions in the store (their in-flight state cannot be stored
+      anyway); one replica in v1 (the first text).
 
 11. **Tool permissions decide on claims, never on scopes; refused means unknown.**
     - The decision reads, per request, the roles and groups in the proxy token (`rol`, `grp`), or an
@@ -348,6 +417,14 @@ decides something):
         by a kind it leaves out (`groups`, or `roles` with `assertion-claims` `none`) matches nobody, and
         every user loses the tool with no warning. The prototype showed this. Until the sealing is
         built, startup refuses a caller set whose kind the resource's `assertion-claims` leaves out.
+      - _Amended 2026-12-13 (#907, the structure review at acceptance; squares §11 with §1):_ the
+        assertion settings are per upstream (§1), so `assertion-claims` is each upstream's, not the
+        resource's. The broker seals into the proxy token the caller-set intersection above together
+        with the union of what the resource's upstreams opt in to. Each upstream's minter asserts only
+        the claims that upstream opts in to (invariant 22, per upstream). That filter moves from §11's
+        slice, as the note above places it, to slice 1: the first gateway resource with two upstreams
+        needs it. The T2 interim reads accordingly: until the sealing is built, startup refuses a
+        caller set whose kind no upstream of the resource opts in to.
     - A refused name is hidden from every list: it is not in the caller's visible catalogue (§20). A
       call to it answers JSON-RPC `-32602` "Unknown tool: <name>", as 2026-07-28's tools page defines for an unknown tool (and the spec's
       own message for a prompt or resource). Never a 403.
@@ -400,6 +477,10 @@ decides something):
       of the same resource included.
     - **Caps** keep their three tiers; the per-resource tier counts all of the resource's upstreams.
       Processes start lazily. A cap refusal leaves the upstream out as in §5, with the cap's audit reason.
+    - _Amended 2026-12-13 (#907, phase 4, finding Q4):_ a first list waits for each stdio upstream's
+      process to start, up to the list timeout (§5). A slower upstream is left out of that list and
+      recovers through `list_changed`, degraded by design; the docs say so. The prototype timed it with
+      fake processes; the slice measures it with one real Node and one real Python server.
     - **A startup check:** a gateway resource's stdio upstreams may not outnumber
       `stdio-max-processes-per-user` (default 8); otherwise startup is refused, naming the resource, the
       count and the setting, since the user's own processes would evict each other. The docs size
@@ -419,6 +500,11 @@ decides something):
       each upstream left out already has §5's event. A call to one upstream keeps `assertion_id`.
     - _Amended 2026-12-13 (#907, finding F5):_ the method is taken from the body too, not only the name,
       so a 2025-11-25 client's requests, which carry no `Mcp-Method` header, are audited by method.
+    - _Amended 2026-12-13 (#907, the structure review at acceptance; amends ADR-0021 §1, §3):_ ADR-0021
+      says bodies are never parsed for logs and that the MCP audit reads no body. Gateway mode is a
+      narrow exception: the gateway reads a request's JSON-RPC method and its tool, prompt or resource
+      name from the body, and logs and the audit take only these two from it. Nothing else of a body,
+      arguments and results included, reaches a log or the audit.
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
     - **In-flight cap** (amended 2026-12-12, #917)**:** ADR-0018 §7's cap stays per upstream. Each
       upstream's handler in a gateway resource is wrapped with the same `admit` as a direct resource, its
@@ -447,23 +533,46 @@ decides something):
 
 17. **Acceptance condition: a code prototype.** This ADR is accepted, and the build sliced, only when a
     prototype of the core and the legacy upstream adapter, with one parked elicitation, shows:
-    - [ ] the core and a legacy upstream adapter carrying one parked elicitation end to end (§3);
-    - [ ] the scenarios of the Bundle A sitting (ADR-0035 §3) written as resources files in the rule shape
+    - [x] the core and a legacy upstream adapter carrying one parked elicitation end to end (§3);
+    - [x] the scenarios of the Bundle A sitting (ADR-0035 §3) written as resources files in the rule shape
       (§4), as the last readability check;
-    - [ ] the hujson pseudo-version pinned, and an offset test: a line comment, a block comment, a
+    - [x] the hujson pseudo-version pinned, and an offset test: a line comment, a block comment, a
       trailing comma and a non-ASCII comment each leave lines and offsets unchanged (§9);
-    - [ ] the replica-local state declarations checked by a registry walk (§10);
-    - [ ] a test that `list_changed` reaches every session, before the modern-client, legacy-upstream pair
+    - [x] the replica-local state declarations checked by a registry walk (§10);
+    - [x] a test that `list_changed` reaches every session, before the modern-client, legacy-upstream pair
       is lifted to several replicas (§10);
-    - [ ] a `tools/list` over N stdio upstreams, timed (§14);
-    - [ ] a cross-upstream Landlock test in Linux CI (§14);
-    - [ ] the per-resource `tools-view` key, with only `merged` implemented (§18);
-    - [ ] the merged-view add-on seam with a trivial test add-on, and a test that every add-on's output is
+    - [x] a `tools/list` over N stdio upstreams, timed (§14);
+    - [x] a cross-upstream Landlock test in Linux CI (§14);
+    - [x] the per-resource `tools-view` key, with only `merged` implemented (§18);
+    - [x] the merged-view add-on seam with a trivial test add-on, and a test that every add-on's output is
       a subset of the caller's `tools/list`, with identical definitions (§22);
-    - [ ] the tool-permission config shape of §24 (points 1 to 4), with tests that an unknown kind, an
+    - [x] the tool-permission config shape of §24 (points 1 to 4), with tests that an unknown kind, an
       empty set and a dangling reference each refuse startup;
     - [ ] only if the search view is prototyped: `call_tool_read` never reaches a tool that is not read,
-      and the tier check runs after the permission check (§19).
+      and the tier check runs after the permission check (§19). Not prototyped, so not required;
+    - [x] tests on two replicas over one PostgreSQL store, one per era pair, with `list_changed` reaching
+      sessions on both replicas (§10);
+    - [x] the store relay's cases: an answer at the other replica, two rounds, a second answer refused,
+      the replica holding the call gone, and polling only, with no LISTEN (§3);
+    - [x] the parked-call miss error: `-32602` with `data.reason` and the hint to call again, over HTTP
+      200 (§3).
+    - _Amended 2026-12-13 (#907, phase 5):_ the last three items were added for several replicas
+      (§10 as rewritten). The prototype (phases 1 to 5, draft PR #925) met every required item, and
+      this ADR was accepted on 2026-12-13.
+    - **Requirements for the slices, from the prototype** (findings cited by ID from
+      `907-prototype/phase-5.md`):
+      - every sub-request to an upstream gets a cut-off record of its own, never the client response's
+        (`logging.Detached` in the gateway's sub-request context). Sub-requests that end together, as
+        the core's listeners do at shutdown, otherwise write one record at once: a data race (P5-3);
+      - the session state is sealed as raw JSON, not as a JSON string inside the session binding, and
+        startup warns above about 16 legacy upstreams in one gateway resource, before the 8 KB header
+        budget is reached (P5-4);
+      - the session state is always sealed, with authentication or without. Unsealed, a client could
+        change which upstream session its state names (P5-6);
+      - `list_changed` events are read so that one committed out of order is not missed, for example by
+        reading a window behind the last one seen, and a cursor above the newest event is reset (P5-7;
+        §10's events cursor);
+      - the relay's tables come as a store migration, not created when the relay opens (P5-9).
 
 **Amendment of 2026-12-12: tool views, tool groups and the tool-permission shape.** Sections 18 to 25
 were settled with the maintainer on 2026-12-12, from research of that date outside the repository: a
@@ -565,6 +674,9 @@ summarised where it decides something.
       definitions.
     - The prototype ships a trivial test add-on to prove the seam. Tool groups (§23) are expected to be
       the first real add-on; deferred schemas may follow.
+    - _Amended 2026-12-13 (#907, phase 4, finding Q2):_ an add-on reads the caller's listed tools only,
+      never a left-out upstream's last good list, which only resolves calls (§5 as amended). A mutant
+      that handed it the whole catalogue showed tools that `tools/list` hides.
     - _Why:_ a discovery feature then changes how the catalogue is presented, never what a caller may see
       or call.
 
@@ -577,6 +689,9 @@ summarised where it decides something.
     - **Names:** upstream names follow the draft's group-name rule (1 to 64 characters: lowercase
       letters, digits and single hyphens, none leading or trailing), and share one namespace with group
       names. A prefixed tool name over 64 characters gives a warning, when and where §6's does.
+    - _Amended 2026-12-13 (#907, phase 4, finding Q5):_ the warning is given for names in some
+      caller's visible catalogue, once per upstream and tool, and names the upstream and the tool. A
+      name every caller is refused never warns, which reveals nothing.
     - The resource's `instructions` are built from the upstream list.
     - An upstream byward trusts may feed discovery (instructions, groups), never access.
     - _Why:_ the draft itself says "discovery gating is not access control", and a group that granted
@@ -640,6 +755,8 @@ summarised where it decides something.
     resource (ADR-0035's planned invariant 22, per upstream);
   - a name a tool permission refuses is missing from every list, and a call to it is refused as unknown;
   - a legacy upstream session is never shared across users and never reaches the MCP client unsealed;
+  - a parked call's answer is spent once, and resumes the call only for its caller and tool (§3,
+    added 2026-12-13);
   - with stdio isolation in effect, a stdio process reaches only its own upstream's secrets and token
     (ADR-0035's planned invariant 24, per upstream).
 - **The Bundle A sitting's table gains two columns:** the negotiated protocol revision, and whether
@@ -647,14 +764,21 @@ summarised where it decides something.
 - **More configuration:** `callers`, rules per upstream, `-env` keys, and comments in the resources file;
   with the amendment, `tools-view`, `merged-addons`, `toolsets` and `tiers`.
 - **A known gap until pins ship (§25):** a changed tool definition is served as it changes.
-- **Gateway mode is single-replica in v1;** deployments with several replicas keep their gateway
-  resources on one, or wait for §10's lifts.
+- **Gateway mode runs on several replicas on the PostgreSQL store** (§10, rewritten 2026-12-13). A
+  parked call answered at another replica costs store round trips. LISTEN needs a direct or
+  session-mode connection, or the relay runs at polling speed. stdio upstreams stay on one replica
+  (ADR-0007 §4).
+- **Open checks for the real-client sitting** (ROADMAP's client runs):
+  - how Claude Code handles the parked-call miss error. The TypeScript, Python and Go SDKs surface it
+    once, with no retry; VS Code 1.150.0 does not implement the flow (research Q1);
+  - whether LISTEN works through AWS RDS Proxy, which pins the connection: AWS documents the pinning,
+    not the delivery (research Q6). Polling keeps the relay correct either way.
 - **Open:**
   - how a permission change reaches an open session beyond §12 (agentgateway #4569);
   - whether `--dev`'s inline secret (ADR-0020 §2) stays beside the `-env` form (§2);
   - whether `app-tokens` stays the global switch that turns app-only tokens on (§7);
-  - where the legacy-client, modern-upstream pair falls in §10's order of lifts (modern-modern first,
-    legacy-legacy next and modern client with legacy upstream last are decided);
+  - _Closed 2026-12-13:_ where the legacy-client, modern-upstream pair falls in §10's order of lifts.
+    Every pair runs on several replicas (§10 as rewritten);
   - whether a tool group may reference a toolset (§24, point 5).
 
 ## Considered options
