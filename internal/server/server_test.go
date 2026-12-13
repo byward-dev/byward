@@ -587,7 +587,7 @@ func TestNewNamesTheSettingAtFault(t *testing.T) {
 			}},
 		{"missing keys dir", "BYWARD_KEYS_DIR", "BYWARD_KEYS_DIR: token: key directory: no such file or directory (see docs/how-to/sealing-keys.md)", missing},
 		{"malformed clients file", "BYWARD_STATIC_CLIENTS_FILE",
-			"BYWARD_STATIC_CLIENTS_FILE: static clients: not valid JSON: unexpected end of input (see docs/reference/static-clients.md)",
+			"BYWARD_STATIC_CLIENTS_FILE: static clients: the file does not parse at line 1, column 12 (see docs/reference/static-clients.md)",
 			func(t *testing.T) string {
 				p := filepath.Join(t.TempDir(), "clients.json")
 				if err := os.WriteFile(p, []byte(`{"clients":`), 0o600); err != nil {

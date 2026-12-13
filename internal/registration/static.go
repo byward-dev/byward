@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"path/filepath"
 	"reflect"
@@ -239,6 +238,9 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 	if len(data) > MaxStaticFileBytes {
 		return f, false, fmt.Errorf("static clients: file larger than %d bytes", MaxStaticFileBytes)
 	}
+	if data, err = StandardizeJSON(data); err != nil { // comments and trailing commas (ADR-0036 §9)
+		return f, false, fmt.Errorf("static clients: the file %w", err)
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
@@ -248,9 +250,6 @@ func readStatic(path string, readFile func(string) ([]byte, error), o loadOption
 			return f, false, errors.New("static clients: unknown field" + didYouMean(strings.Trim(name, `"`)) + " (field names must match the documented format)")
 		}
 		return f, false, fmt.Errorf("static clients: %w", idp.JSONError(err))
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return f, false, errors.New("static clients: unexpected data after the JSON object")
 	}
 	if at, key, found := duplicateKey(data); found {
 		return f, false, duplicateKeyError(f, at, key)

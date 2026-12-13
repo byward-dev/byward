@@ -3,6 +3,11 @@
   "additionalProperties": false,
   "description": "Generated from the settings registry (internal/config); do not edit by hand. See docs/reference/settings.md#resources-file.",
   "properties": {
+    "$schema": {
+      "description": "the URL of this schema, for an editor; byward does not read it",
+      "minLength": 1,
+      "type": "string"
+    },
     "resources": {
       "items": {
         "additionalProperties": false,

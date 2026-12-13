@@ -94,6 +94,28 @@ func TestLoadStaticAllMethods(t *testing.T) {
 	}
 }
 
+// The static clients file takes comments and trailing commas (ADR-0036 §9), and a client's fields
+// are read as they would be without them.
+func TestAStaticClientsFileTakesCommentsAndTrailingCommas(t *testing.T) {
+	reg, err := load(t, files{"/etc/mcp/clients.json": `{
+		// the CLI, from the operator's laptop
+		"clients": [
+			{"client_id": "cli", /* shown on consent */ "client_name": "CLI", "token_endpoint_auth_method": "none",
+			 "redirect_uris": ["http://127.0.0.1/callback",],},
+		],
+	}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := reg.Client(context.Background(), "cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Name() != "CLI" || !slices.Equal(c.AuthMethods(), []AuthMethod{None}) {
+		t.Errorf("name %q methods %v", c.Name(), c.AuthMethods())
+	}
+}
+
 // The broker advertises the secret methods only when a static client authenticates with a secret
 // (ADR-0008 §1, amended for #804): a client with none or private_key_jwt, or no file, adds nothing.
 func TestOnlyAStaticClientWithASecretCountsAsASecretClient(t *testing.T) {
@@ -148,9 +170,9 @@ func TestLoadStaticRejects(t *testing.T) {
 		extra   files
 		wantErr string
 	}{
-		"not JSON":             {file: `{`, wantErr: "unexpected end of input"},
+		"not JSON":             {file: `{`, wantErr: "static clients: the file does not parse at line 1, column 2"},
 		"wrong type":           {file: `{"clients":[{"client_id":7}]}`, wantErr: "wrong JSON type at byte"},
-		"trailing data":        {file: entry(ok) + `{}`, wantErr: "unexpected data"},
+		"trailing data":        {file: entry(ok) + `{}`, wantErr: "static clients: the file does not parse at line 1, column "},
 		"unknown field":        {file: entry(ok + `,"scope":"x"`), wantErr: "unknown field"},
 		"unknown top field":    {file: `{"clients":[{` + ok + `}],"extra":1}`, wantErr: "unknown field"},
 		"a misspelt field":     {file: entry(ok + `,"redirect_uri":["https://a.example/cb"]`), wantErr: "static clients: unknown field (did you mean redirect_uris?) (field names must match the documented format)"},
@@ -473,7 +495,7 @@ func TestStaticSecretFilesListsEachClientsSecretFileWithoutReadingIt(t *testing.
 			[]StaticSecretFile{{"a", "/s/a"}, {"clients[1]", "/s/b"}}, ""},
 		{"an absent file, allowed to be missing", "", []LoadOption{AllowMissingFile()}, nil, ""},
 		{"an absent file", "", nil, nil, "static clients: file does not exist"},
-		{"a file that is not JSON", "x", nil, nil, "static clients: not valid JSON at byte 1"},
+		{"a file that is not JSON", "x", nil, nil, "static clients: the file does not parse at line 1, column 1"},
 		{"an unknown field", `{"clients":[],"extra":1}`, nil, nil, "static clients: unknown field (field names must match the documented format)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

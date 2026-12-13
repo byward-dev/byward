@@ -202,6 +202,8 @@ A resource's key it leaves out takes the setting's default, never another resour
 `""` and `null` are refused, and a secret comes only from its `-file` key, a path relative to the file's directory or
 absolute. Errors name the file, the resource and the key, such as `--resources-file: resource graph: upstream-url`.
 Its JSON Schema, generated from the registry, is [resources-file.schema.json](resources-file.schema.json).
+The file may hold `//` and `/* */` comments, trailing commas and a top-level `"$schema"` string for an editor, which
+byward does not read (ADR-0036 §9). A file that does not parse is refused by line and column, never with its text.
 
 ```json
 {"resources": [

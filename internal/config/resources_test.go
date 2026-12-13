@@ -142,10 +142,10 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 		{"app-only callers", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"},
 			"BYWARD_APP_TOKENS is set, but app-only callers are not served beside BYWARD_RESOURCES_FILE yet (ADR-0035 §8)"},
 		{"a relative file", file(ok), []string{"BYWARD_RESOURCES_FILE=resources.json"}, "BYWARD_RESOURCES_FILE: want an absolute path"},
-		{"not JSON", `{"resources": [`, nil, "BYWARD_RESOURCES_FILE: want a JSON object with the key resources; got a file where JSON that does not parse"},
+		{"not JSON", `{"resources": [`, nil, "BYWARD_RESOURCES_FILE: want JSON, with comments and trailing commas allowed; got a file that does not parse at line 1, column 16"},
 		{"an array at the top", `[]`, nil, "got a file where a value that is not a JSON object"},
 		{"a key twice", `{"resources": [], "resources": []}`, nil, "got a file where an object that holds a key twice"},
-		{"data after it", file(ok) + `{}`, nil, "got a file where data after the JSON object"},
+		{"data after it", file(ok) + `{}`, nil, "got a file that does not parse at line 1, column "},
 		{"an unknown top key", `{"resource": []}`, nil, "BYWARD_RESOURCES_FILE: want keys it takes; got an unknown key (8 characters, not shown) (did you mean resources?)"},
 		{"no resources key", `{}`, nil, "got one without it"},
 		{"resources not an array", `{"resources": {}}`, nil, "BYWARD_RESOURCES_FILE: resources: want an array of resources; got an object"},
@@ -736,5 +736,43 @@ func TestTheFlatSettingsLeaveTheResourcesGateEmpty(t *testing.T) {
 	}
 	if !slices.Equal(c.GateRoles, []string{"MCP.User"}) || len(c.GateTenants) != 1 {
 		t.Errorf("the proxy's gate: roles %q, tenants %q", c.GateRoles, c.GateTenants)
+	}
+}
+
+// A resources file may carry comments, trailing commas and a $schema key for an editor (ADR-0036 §9):
+// it loads as the same file without them. A $schema that is not a string is refused, and an error in
+// a commented file names the resource the strict reader would name.
+func TestAResourcesFileTakesCommentsTrailingCommasAndASchema(t *testing.T) {
+	const commented = `{
+  "$schema": "https://byward.dev/resources-file.schema.json",
+  // Why this resource exists: the graph team's tools.
+  "resources": [
+    {"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", /* the old one */},
+  ],
+}
+`
+	c, err := loadResources(t, commented, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Resources) != 1 || c.Resources[0].Name != "a" || c.Resources[0].Upstream.URL.String() != "http://a:9000/mcp" {
+		t.Fatalf("resources = %+v", c.Resources)
+	}
+	for name, tc := range map[string]struct{ file, want string }{
+		"a $schema that is not a string": {`{"$schema": 1, "resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`,
+			"BYWARD_RESOURCES_FILE: $schema: want a string, the schema's URL; got a number"},
+		"a $schema that is null": {`{"$schema": null, "resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`,
+			"BYWARD_RESOURCES_FILE: $schema: want a string, the schema's URL; got null"},
+		"an empty $schema": {`{"$schema": "", "resources": [{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}]}`,
+			"BYWARD_RESOURCES_FILE: $schema: want a string, the schema's URL; got an empty string"},
+		"an unknown key after a comment": {"{\n  // a\n  \"resources\": [{\"name\": \"a\", \"path\": \"/a\", \"upstream-url\": \"http://a:9000/mcp\", \"nope\": 1}]\n}",
+			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (4 characters, not shown)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadResources(t, tc.file, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v\nwant an error containing %q", err, tc.want)
+			}
+		})
 	}
 }
