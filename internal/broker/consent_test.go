@@ -771,7 +771,7 @@ func TestAnAnswerAsItsFlowExpiresIsRefusedAsExpired(t *testing.T) {
 			if strings.Contains(e.logs.String(), "broker error") {
 				t.Errorf("an expired flow logged as a proxy failure: %s", e.logs)
 			}
-			e.oneAuditEvent(t, "authorization_refused", map[string]any{"reason": "expired"})
+			e.oneAuditEvent(t, "authorization_refused", map[string]any{"reason": "expired", "client_id": clientID}) // the client is known by now
 			e.noAuditEvent(t, consentEvents[action])
 		})
 	}
