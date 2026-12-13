@@ -2,10 +2,12 @@ package oidc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/idp"
 )
 
@@ -111,6 +113,35 @@ func resourceClaim(v any) ([]string, error) {
 		}
 	}
 	return nil, errors.New("oidc: the ID-JAG's resource is not a URL or an array of them")
+}
+
+// DiagnoseIDJAG is doctor's check of ID-JAG redemption (ADR-0034 §2): the ID-JAG issuer's discovery
+// document names it exactly, and its key set has a signing key. The issuer is named by which it is,
+// never printed: with the okta preset it is derived from BYWARD_OIDC_ISSUER.
+func (p *Provider) DiagnoseIDJAG(ctx context.Context) doctor.Result {
+	check := doctor.CheckIDJAGIssuer
+	which, fix := "the configured issuer", "check that the proxy's host reaches the IdP"
+	if p.IDJAGIssuer() != p.cfg.Issuer {
+		which = "the org authorization server, the origin of BYWARD_OIDC_ISSUER"
+		fix += "; on an Okta custom domain the org authorization server's issuer may not be that origin, which byward does not support yet (ADR-0034 §2)"
+	}
+	m, err := p.fetchMetadata(ctx, p.IDJAGIssuer())
+	if err != nil {
+		return check.Result(doctor.Fail, "ID-JAGs are redeemed from "+which+", whose discovery failed: "+err.Error(), fix)
+	}
+	var raw json.RawMessage
+	if err := p.fetch.GetJSON(ctx, m.JWKSURI, &raw); err != nil {
+		return check.Result(doctor.Fail, "cannot fetch the signing keys of "+which+": "+err.Error(), fix)
+	}
+	set, err := idp.ParseJWKS(raw)
+	if err != nil {
+		return check.Result(doctor.Fail, "the key set of "+which+" is not a JWK Set: "+err.Error(), fix)
+	}
+	n := idp.SigningKeys(set)
+	if n == 0 {
+		return check.Result(doctor.Fail, "the key set of "+which+" has no signing key", fix)
+	}
+	return check.Result(doctor.Pass, fmt.Sprintf("ID-JAGs are redeemed from %s: its discovery matches and its key set has %d signing key(s)", which, n), "")
 }
 
 // idjagKeySet is the ID-JAG issuer's key set: the configured issuer's, or one of its own, from its

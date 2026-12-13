@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
@@ -205,5 +207,72 @@ func TestOktaIDJAGsComeFromTheOrgAuthorizationServer(t *testing.T) {
 	p2, _ := New(Config{Preset: "okta", Issuer: org.URL + "/oauth2/default", ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now})
 	if _, _, err := p2.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(org.URL, u)), broker); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("org discovery naming another issuer: err = %v", err)
+	}
+}
+
+// Doctor's ID-JAG issuer check (ADR-0034 §2) passes when the issuer's discovery names it and its key
+// set has a signing key, and fails, naming which issuer, when discovery, the keys or the key set fail.
+// With okta, the issuer is the org authorization server, the origin of the configured one.
+func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
+	fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClock(now))
+	for name, tc := range map[string]struct {
+		okta     bool
+		issuer   func(origin string) string // what the origin's discovery names
+		keys     string                     // the origin's key set; "" serves none (404)
+		want     doctor.Status
+		msg, fix string
+	}{
+		"the configured issuer":      {want: doctor.Pass, msg: "from the configured issuer: its discovery matches and its key set has 1 signing key(s)"},
+		"okta's org server":          {okta: true, issuer: func(o string) string { return o }, keys: "fake", want: doctor.Pass, msg: "from the org authorization server, the origin of BYWARD_OIDC_ISSUER: its discovery matches"},
+		"okta's org server misnamed": {okta: true, issuer: func(o string) string { return o + "/oauth2/default" }, keys: "fake", want: doctor.Fail, msg: "whose discovery failed", fix: "Okta custom domain"},
+		"keys out of reach":          {okta: true, issuer: func(o string) string { return o }, want: doctor.Fail, msg: "cannot fetch the signing keys of the org authorization server"},
+		"no signing key":             {okta: true, issuer: func(o string) string { return o }, keys: `{"keys":[]}`, want: doctor.Fail, msg: "has no signing key"},
+		"not a key set":              {okta: true, issuer: func(o string) string { return o }, keys: `{"keys":7}`, want: doctor.Fail, msg: "is not a JWK Set"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issuer := fake.Issuer()
+			if tc.okta {
+				var org *httptest.Server
+				org = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.URL.Path == "/.well-known/openid-configuration":
+						_ = json.NewEncoder(w).Encode(map[string]string{"issuer": tc.issuer(org.URL), "authorization_endpoint": org.URL + "/authorize",
+							"token_endpoint": org.URL + "/token", "jwks_uri": org.URL + "/keys"})
+					case r.URL.Path == "/keys" && tc.keys == "fake":
+						res, err := http.Get(fake.Issuer() + "/keys")
+						if err != nil {
+							http.Error(w, err.Error(), http.StatusBadGateway)
+							return
+						}
+						defer func() { _ = res.Body.Close() }()
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = io.Copy(w, res.Body)
+					case r.URL.Path == "/keys" && tc.keys != "":
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = io.WriteString(w, tc.keys)
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				t.Cleanup(org.Close)
+				issuer = org.URL + "/oauth2/default"
+			}
+			preset := ""
+			if tc.okta {
+				preset = "okta"
+			}
+			p, err := New(Config{Preset: preset, Issuer: issuer, ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.fetch.Backoff = 0
+			r := p.DiagnoseIDJAG(context.Background())
+			if r.Name != doctor.CheckIDJAGIssuer.Name() || r.Status != tc.want || !strings.Contains(r.Message, tc.msg) || !strings.Contains(r.Fix, tc.fix) {
+				t.Fatalf("%v %q (fix %q), want %v containing %q (fix %q)", r.Status, r.Message, r.Fix, tc.want, tc.msg, tc.fix)
+			}
+			if tc.want == doctor.Fail && r.Fix == "" {
+				t.Fatal("a failure without a fix")
+			}
+		})
 	}
 }

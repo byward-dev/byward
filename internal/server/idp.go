@@ -167,7 +167,8 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 	ip := &identityProvider{name: cfg.IdP, redirect: redirect, label: oidcLabel(cfg), adapter: p, oidc: p, scope: p.Scope(), gateIdP: gate.Generic, userKey: p.UserKey,
 		credentialDesc: credentialDesc,
 		diagnose: func(ctx context.Context, _ time.Time) []doctor.Result {
-			return append(diagnoseExchangeDiscovery(ctx, cfg, p, diagnoseDiscovery(ctx, p, cfg.ShownIssuer(), loopbackHTTP)), withCredential(p.DiagnoseClient(ctx, oidcDiagnosis(cfg)), credentialDesc, refused))
+			out := append(diagnoseExchangeDiscovery(ctx, cfg, p, diagnoseDiscovery(ctx, p, cfg.ShownIssuer(), loopbackHTTP)), withCredential(p.DiagnoseClient(ctx, oidcDiagnosis(cfg)), credentialDesc, refused))
+			return append(out, diagnoseIDJAG(ctx, cfg, p)...)
 		}}
 	if oidc.Presets[preset].HostedDomains {
 		ip.gateIdP = gate.Google // the gate's kind for an IdP with hosted domains
@@ -344,6 +345,24 @@ func diagnoseExchangeDiscovery(ctx context.Context, cfg *config.Config, p *oidc.
 		r.Fix = unadvertisedExchangeFix
 	}
 	return results
+}
+
+// diagnoseIDJAG is doctor's check of ID-JAG redemption, with BYWARD_ID_JAG on (ADR-0034): the ID-JAG
+// issuer and its keys, and a warning for each resource whose upstream needs the user's IdP token,
+// which refuses ID-JAGs (ADR-0036 §7).
+func diagnoseIDJAG(ctx context.Context, cfg *config.Config, p *oidc.Provider) []doctor.Result {
+	if !cfg.IDJAG {
+		return nil
+	}
+	out := []doctor.Result{p.DiagnoseIDJAG(ctx)}
+	for i := range cfg.Resources {
+		if res := &cfg.Resources[i]; res.Upstream.DownstreamTokens() {
+			out = append(out, doctor.CheckIDJAGIssuer.Result(doctor.Warn,
+				"this resource refuses ID-JAGs: its upstream needs the user's IdP token (On-Behalf-Of or token exchange), which an ID-JAG does not carry",
+				"its callers sign in instead; an agent that redeems ID-JAGs needs a resource without "+cfg.ValuesOf(res).Named("obo-audience")+" (ADR-0036 §7)").For(res.Name))
+		}
+	}
+	return out
 }
 
 // diagnoseDiscovery is doctor's check of an oidc IdP: discovery, and that config's issuer matches

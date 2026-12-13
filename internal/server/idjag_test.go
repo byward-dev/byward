@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"context"
+
+	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
@@ -165,6 +168,45 @@ func TestWithoutTheSettingNoIDJAGIsRedeemed(t *testing.T) {
 			}
 			if _, ok := md["authorization_grant_profiles_supported"]; ok || slices.Contains(md["grant_types_supported"].([]any), any(registration.GrantJWTBearer)) {
 				t.Fatalf("metadata advertises ID-JAGs: %v", md)
+			}
+		})
+	}
+}
+
+// Doctor checks the ID-JAG issuer only with BYWARD_ID_JAG on, and warns for a resource whose upstream
+// needs the user's IdP token, which refuses ID-JAGs (ADR-0034, ADR-0036 §7), naming the setting.
+func TestDoctorChecksIDJAGRedemptionOnlyWithTheSettingOn(t *testing.T) {
+	fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, TokenExchange: true}))
+	for name, tc := range map[string]struct {
+		env   []string
+		want  []doctor.Status
+		warns string
+	}{
+		"left unset":              {},
+		"on":                      {env: []string{"BYWARD_ID_JAG=true"}, want: []doctor.Status{doctor.Pass}},
+		"on, with token exchange": {env: []string{"BYWARD_ID_JAG=true", "BYWARD_OBO_AUDIENCE=downstream-api"}, want: []doctor.Status{doctor.Pass, doctor.Warn}, warns: "BYWARD_OBO_AUDIENCE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ip, err := newIdentityProvider(loadOIDC(t, "oidc", fake.Issuer(), "byward", tc.env...), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []doctor.Result
+			for _, r := range ip.diagnose(context.Background(), time.Now()) {
+				if r.Name == doctor.CheckIDJAGIssuer.Name() {
+					got = append(got, r)
+				}
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("%d ID-JAG results %+v, want %d", len(got), got, len(tc.want))
+			}
+			for i, r := range got {
+				if r.Status != tc.want[i] {
+					t.Fatalf("result %d: %v %q, want %v", i, r.Status, r.Message, tc.want[i])
+				}
+				if r.Status == doctor.Warn && (!strings.Contains(r.Message, "refuses ID-JAGs") || !strings.Contains(r.Fix, tc.warns)) {
+					t.Fatalf("warning %q (fix %q), want it to name %s", r.Message, r.Fix, tc.warns)
+				}
 			}
 		})
 	}
