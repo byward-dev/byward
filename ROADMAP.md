@@ -42,11 +42,12 @@ competes for time.
    - Sizing figures for CPU and memory: done ([size a replica](docs/how-to/size-replicas.md),
      [#906](https://github.com/byward-dev/byward/issues/906)).
    - A CHANGELOG in the repository and an upgrade guide.
-   - A Helm chart, if operators ask for one.
+   - A Helm chart ([#946](https://github.com/byward-dev/byward/issues/946), v0.10).
 3. **Several replicas done right.** The state kept per replica today moves to the shared store, with
-   a test that runs two or more replicas: the audit limiter is left; the consent answers
-   ([#903](https://github.com/byward-dev/byward/issues/903)) and the per-address rate limits
-   ([#902](https://github.com/byward-dev/byward/issues/902)) have moved
+   a test that runs two replicas ([#905](https://github.com/byward-dev/byward/issues/905)). Done in
+   v0.8: the consent answers ([#903](https://github.com/byward-dev/byward/issues/903)) and the
+   per-address rate limits ([#902](https://github.com/byward-dev/byward/issues/902)) moved; the audit
+   limiter stays per replica by decision ([#904](https://github.com/byward-dev/byward/issues/904))
    ([PostgreSQL](docs/how-to/postgres.md), [Known gaps](docs/security-posture.md#known-gaps)).
 4. **Token hardening.**
    - A sealing key per purpose ([ADR-0006](docs/adr/0006-token-model.md) §8).
@@ -57,27 +58,33 @@ competes for time.
 
 The order of the next releases, with no dates promised:
 
-- **v0.8:** internal refactors, redeeming ID-JAGs ([#804](https://github.com/byward-dev/byward/issues/804)),
-  ML-DSA signatures for the identity assertion ([#817](https://github.com/byward-dev/byward/issues/817)),
+- **v0.8 (released 2026-12-13):** redeeming ID-JAGs ([#804](https://github.com/byward-dev/byward/issues/804)),
+  ML-DSA signatures for the identity assertion as a preview ([#817](https://github.com/byward-dev/byward/issues/817)),
   and, with PostgreSQL, the rate limits and the consent answers shared across replicas
-  ([#902](https://github.com/byward-dev/byward/issues/902), [#903](https://github.com/byward-dev/byward/issues/903)).
-- **v0.9:** the rest of several replicas done right (the audit limiter, tests across two replicas),
-  sizing figures, and the prototype that decides whether gateway mode is accepted
-  ([ADR-0036](docs/adr/0036-resource-modes.md) §17).
-- **v0.10:** gateway mode built, on several replicas (the prototype passed, and ADR-0036 was accepted
-  on 2026-12-13), then the real client runs and the guide to connecting each client
+  ([#902](https://github.com/byward-dev/byward/issues/902), [#903](https://github.com/byward-dev/byward/issues/903)),
+  with a test that runs two replicas ([#905](https://github.com/byward-dev/byward/issues/905)), and
+  sizing figures ([#906](https://github.com/byward-dev/byward/issues/906)).
+- **v0.9:** gateway mode ([ADR-0036](docs/adr/0036-resource-modes.md)), accepted after its prototype
+  ([#907](https://github.com/byward-dev/byward/issues/907)), on several replicas from the start: a call
+  parked for an answer resumes at any replica through the store, with no session affinity
+  ([#963](https://github.com/byward-dev/byward/issues/963) and the slices after it). Then the real client runs and the guide to connecting each client
   ([#869](https://github.com/byward-dev/byward/issues/869)); and Harden-Runner in CI
   ([#265](https://github.com/byward-dev/byward/issues/265)).
+- **v0.10:** token hardening (a sealing key per purpose, [#938](https://github.com/byward-dev/byward/issues/938);
+  DPoP when clients send it, [#940](https://github.com/byward-dev/byward/issues/940)), and packaging for
+  larger deployments: a Helm chart ([#946](https://github.com/byward-dev/byward/issues/946)), a FIPS 140-3
+  build ([#190](https://github.com/byward-dev/byward/issues/190)) and mTLS to an HTTP upstream
+  ([#189](https://github.com/byward-dev/byward/issues/189)).
 
 ### Next authorization standards
 
-Both are designed and will be built in 2027, opt-in:
+Both are built, opt-in, since v0.8:
 
 - Redeeming identity assertion authorization grants, known as ID-JAGs or Enterprise-Managed
   Authorization ([#804](https://github.com/byward-dev/byward/issues/804),
   [ADR-0034](docs/adr/0034-enterprise-managed-authorization-id-jag.md)).
 - Post-quantum signatures for the identity assertion, ML-DSA-65 in a separate JWKS
-  ([#817](https://github.com/byward-dev/byward/issues/817)).
+  ([#817](https://github.com/byward-dev/byward/issues/817)), a preview.
 
 ### Security assurance
 
