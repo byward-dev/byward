@@ -13,7 +13,8 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
-// bywardModule prefixes every import of a byward package (go.mod's module line).
+// bywardModule prefixes every import of a byward package (go.mod's module line); a literal copy of
+// what internal/host/imports_test.go's module reads from go.mod.
 const bywardModule = "github.com/byward-dev/byward/"
 
 // adapterKinds are the directories whose packages are concrete adapters, one per subdirectory
@@ -28,7 +29,8 @@ var notAdapters = map[string]string{
 }
 
 // mayWire reports whether the package in dir may import a concrete adapter: internal/server, which
-// wires them (AGENTS.md layout rule 3), and the shared fakes in internal/testutil (rule 5).
+// wires them (AGENTS.md layout rule 3), and the test-only packages under internal/testutil (rule 5:
+// the shared fakes, and test commands such as pageserver).
 func mayWire(dir string) bool {
 	return dir == "internal/server" || strings.HasPrefix(dir, "internal/testutil/")
 }
