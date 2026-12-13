@@ -32,7 +32,16 @@ Several agents often work on this repo at once. These rules keep their work from
 - **One session files issues.** When several agents work at once, send issue drafts to the
   coordinating session instead of filing them, so nothing is filed twice.
 - **Closing keywords before the queue.** Before it enqueues a PR, the coordinating session checks
-  that every issue the PR finishes is in a closing keyword in its body.
+  that the issues GitHub will close (`gh pr view <n> --json closingIssuesReferences`) are exactly
+  the issues the PR finishes. GitHub reads "closes #N" anywhere in the body, prose included, so a
+  stacked PR names a later PR's issue with "Ref #N", never "closes", "fixes" or "resolves".
+- **A gate tells "passed" from "did not run".** A merge check that waits for a signal (a check run,
+  a review) reports when the signal never arrived, instead of passing. A reviewer that stops
+  running must show up the first time, not days later.
+- **A real client before READY.** A change to what `/token` accepts, or to what the authorization
+  server metadata advertises, runs against at least one real client SDK before READY, not only the
+  fakes in `internal/testutil`: clients choose their behaviour from the metadata in ways no fake
+  models.
 - **Weekly triage.** The coordinating session triages `needs-triage` issues at least once a week.
 - **Fix review at each release cut.** Classify the fixes since the last release by cause: a second
   copy of a rule, complexity, unrequested scope, or a missing lifecycle cell. A new class goes into
