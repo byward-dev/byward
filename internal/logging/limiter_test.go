@@ -55,9 +55,6 @@ func TestAFullTableSharesOneOverflowEntry(t *testing.T) {
 			t.Fatalf("step %d (%s): ok=%v suppressed=%d, want ok=%v suppressed=%d", i, st.source, ok, n, st.ok, st.suppressed)
 		}
 	}
-	if len(l.sources) != 2 {
-		t.Fatalf("%d sources tracked, want maxKeys 2", len(l.sources))
-	}
 }
 
 // A source dropped from a full table hands its unreported count to the overflow entry, which
@@ -87,18 +84,15 @@ func TestAFullTableIsSweptAtMostOncePerWindow(t *testing.T) {
 	if ok, _ := l.Allow("b"); !ok { // swept: a's window is open, so b takes the overflow entry
 		t.Fatal("b: want the overflow entry's event")
 	}
-	c.Advance(31 * time.Second) // a's window has ended, but the last sweep was 31s ago
+	c.Advance(31 * time.Second) // a's window has ended, but b's sweep was only 31s ago
 	if ok, _ := l.Allow("c"); ok {
 		t.Fatal("c: the table was swept again within a window; want c to share the spent overflow entry")
 	}
-	if _, tracked := l.sources["a"]; !tracked {
-		t.Fatal("a was dropped within a window of the last sweep")
+	c.Advance(29 * time.Second) // a window since b's sweep
+	if ok, n := l.Allow("d"); !ok || n != 0 {
+		t.Fatalf("d: ok=%v suppressed=%d; want a dropped by the next sweep and d tracked with its own count", ok, n)
 	}
-	c.Advance(29 * time.Second) // a window since the last sweep
-	if ok, _ := l.Allow("d"); !ok {
-		t.Fatal("d: want a dropped by the next sweep and d tracked")
-	}
-	if _, tracked := l.sources["d"]; !tracked {
-		t.Fatal("d is not tracked after the sweep")
+	if ok, n := l.Allow("e"); !ok || n != 1 {
+		t.Fatalf("e: ok=%v suppressed=%d; want the overflow entry, its window ended, reporting c", ok, n)
 	}
 }
