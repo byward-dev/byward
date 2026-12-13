@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/mldsa"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/gosource"
 	"github.com/byward-dev/byward/internal/testutil/reftable"
 )
@@ -42,7 +44,8 @@ var patternRoutes = map[string]patternRoute{
 	"internal/broker/broker.go: StylesheetPath":   {1, []string{broker.StylesheetPath}},
 	"internal/broker/broker.go: b.callbackPath()": {1, []string{"/callback/{idp}"}},
 	"internal/server/server.go: m.resource.Path":  {1, []string{"{path}"}},
-	`internal/server/server.go: "GET "+jwksPath`:  {2, []string{"GET " + jwksPath}}, // the public and the internal listener
+	// mountJWKS, called for the public and the internal listener: every JWKS document (#817).
+	`internal/server/wire_assertion.go: "GET "+d.path`: {1, []string{"GET " + jwksPath, "GET " + jwksMLDSAPath}},
 	// The loop over resource.Metadata.Paths(): path-inserted, then the root.
 	"internal/server/server.go: p": {1, resource.Metadata{Resource: &url.URL{Path: "{path}"}}.Paths()},
 }
@@ -239,7 +242,9 @@ func TestTheEndpointsReferenceListsEveryRoute(t *testing.T) {
 	if len(routes) < 15 {
 		t.Fatalf("found %d routes, want every one: %q", len(routes), routes)
 	}
-	s, err := New(context.Background(), loadConfig(t, "https://mcp.example.com/mcp"), slog.New(slog.DiscardHandler))
+	cfg := loadConfig(t, "https://mcp.example.com/mcp")
+	assertionkey.WriteMLDSA(t, cfg.AssertionKeysDir, "k0", mldsa.MLDSA65()) // beside the ES256 key, so the ML-DSA JWKS is served
+	s, err := New(context.Background(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

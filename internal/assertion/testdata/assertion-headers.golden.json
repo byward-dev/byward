@@ -1,0 +1,22 @@
+{
+  "ES256": {
+    "alg": "ES256",
+    "kid": "k1",
+    "typ": "at+jwt"
+  },
+  "ML-DSA-44": {
+    "alg": "ML-DSA-44",
+    "kid": "k1",
+    "typ": "at+jwt"
+  },
+  "ML-DSA-65": {
+    "alg": "ML-DSA-65",
+    "kid": "k1",
+    "typ": "at+jwt"
+  },
+  "ML-DSA-87": {
+    "alg": "ML-DSA-87",
+    "kid": "k1",
+    "typ": "at+jwt"
+  }
+}

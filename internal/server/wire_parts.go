@@ -183,6 +183,7 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	if p.assertionKeys, err = assertionKeys(cfg); err != nil {
 		return nil, err
 	}
+	p.warnings = append(p.warnings, assertionKeyWarnings(cfg, p.assertionKeys)...)
 	if p.idp, err = newIdentityProvider(cfg, idpHTTP); err != nil {
 		return nil, err
 	}

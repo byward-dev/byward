@@ -259,8 +259,11 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 			target.Resources = append(target.Resources, doctor.NamedResource{Name: res.Name, URL: cfg.URL(res)})
 		}
 	}
-	if parts.assertionKeys != nil {
-		target.AssertionKeyID = parts.assertionKeys.SigningKeyID()
+	if k := parts.assertionKeys; k != nil {
+		target.AssertionKeyID, target.AssertionAlg = k.SigningKeyID(), string(k.SigningAlgorithm())
+		for _, d := range jwksDocs(k) {
+			target.AssertionJWKS = append(target.AssertionJWKS, d.path)
+		}
 	}
 	r.Checks = append(r.Checks, doctor.SelfProbe(ctx, o.Proxy, target)...)
 	r.Checks = append(r.Checks, parts.idp.diagnose(ctx, o.Now())...)

@@ -32,7 +32,25 @@ install -d -m 0700 byward-data/assertion-keys
 - As with the sealing keys, a world-writable key file is refused, and so is a world-writable
   directory unless it is on a read-only mount (a Kubernetes secret volume's root is mode `1777`);
   `--dev` relaxes neither.
-- The startup log names the key IDs, never key material.
+- The startup log names the key IDs and the signing algorithm, never key material.
+
+### ML-DSA keys (preview)
+
+byward can also sign with ML-DSA ([reference](../reference/identity-assertion.md#ml-dsa-preview)).
+Start with ES256: switch only once your upstream verifies ML-DSA. An ML-DSA key file is a
+**seed-only** PEM PKCS#8 key, which needs OpenSSL 3.5 or later:
+
+```sh
+(umask 077; openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only \
+  -out "byward-data/assertion-keys/$(date -u +%Y-%m-%d)")
+```
+
+OpenSSL's default ML-DSA key holds the seed and the expanded key, and byward refuses it, as Go does.
+Convert one to seed-only with
+`openssl pkey -in key.pem -provparam ml-dsa.output_formats=seed-only -out <new key ID>`. A key
+without its seed cannot be converted: create a new one. byward accepts ML-DSA-44, -65 and -87;
+ML-DSA-65 is the one to use. ML-DSA-87 makes the assertion header about 6.7 KB, close to common 8 KiB
+header limits, and byward warns about it at every start.
 
 ## 2. Point the upstream at the public keys
 
@@ -102,3 +120,17 @@ again.
    at step 1, after adding the file and before restarting, and at step 3.
 
 With several replicas, give them the same key files and restart them all at step 1 before step 3.
+
+**Switch to ML-DSA (preview).** First make sure the upstream verifies ML-DSA, accepts the
+`ML-DSA-65` algorithm, and can read `/.well-known/jwks-ml-dsa.json`, which byward serves while an
+ML-DSA key is in the directory:
+
+1. Add an [ML-DSA key](#ml-dsa-keys-preview) whose name sorts after the EC key, and restart. The
+   ML-DSA key signs; `/.well-known/jwks.json` keeps the EC keys, and discovery's `jwks_uri` now names
+   `/.well-known/jwks-ml-dsa.json`. An upstream that loads a static JWKS needs
+   `byward jwks --ml-dsa` before this restart.
+2. Wait at least 6 minutes, as for any rotation, then remove the EC key file and restart.
+
+**Switch back to ES256:** add an EC key whose name sorts last and restart; discovery names
+`/.well-known/jwks.json` again. Each type's old keys stay in their own JWKS until you remove their
+files.

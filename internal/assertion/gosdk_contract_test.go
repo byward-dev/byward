@@ -2,6 +2,7 @@ package assertion_test
 
 import (
 	"context"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,11 +23,12 @@ import (
 // verifier docs/reference/identity-assertion.md shows, accepts the proxy's assertion and refuses
 // one for another audience, an expired one and one signed with another key.
 
-// verifier is the docs' example: the proxy's JWKS, ES256 only, typ at+jwt, aud this upstream's URL
-// exactly as the proxy's BYWARD_UPSTREAM_URL says, 30 s leeway.
-func verifier(keys jose.JSONWebKeySet, audience string) auth.TokenVerifier {
+// verifier is the docs' example: the proxy's JWKS, the one algorithm it signs with (ES256, or
+// ML-DSA-65 after a switch), typ at+jwt, aud this upstream's URL exactly as the proxy's
+// BYWARD_UPSTREAM_URL says, 30 s leeway.
+func verifier(keys jose.JSONWebKeySet, audience string, alg jose.SignatureAlgorithm) auth.TokenVerifier {
 	return func(_ context.Context, raw string, _ *http.Request) (*auth.TokenInfo, error) {
-		tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
+		tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{alg})
 		if err != nil || len(tok.Headers) != 1 || tok.Headers[0].ExtraHeaders["typ"] != "at+jwt" {
 			return nil, auth.ErrInvalidToken
 		}
@@ -51,22 +53,36 @@ func verifier(keys jose.JSONWebKeySet, audience string) auth.TokenVerifier {
 }
 
 func TestGoSDKBearerMiddlewareAcceptsTheAssertion(t *testing.T) {
+	// Each signing algorithm, with the JWKS that holds its keys, as the proxy serves them (#817).
+	for _, tc := range []struct {
+		alg   jose.SignatureAlgorithm
+		write func(dir string)
+		jwks  func(*assertion.Keys) jose.JSONWebKeySet
+	}{
+		{jose.ES256, func(dir string) { assertionkey.Write(t, dir, "k1", false) }, (*assertion.Keys).JWKS},
+		{jose.MLDSA65, func(dir string) { assertionkey.WriteMLDSA(t, dir, "k1", mldsa.MLDSA65()) }, (*assertion.Keys).MLDSAJWKS},
+	} {
+		t.Run(string(tc.alg), func(t *testing.T) { goSDKAcceptsTheAssertion(t, tc.alg, tc.write, tc.jwks) })
+	}
+}
+
+func goSDKAcceptsTheAssertion(t *testing.T, alg jose.SignatureAlgorithm, write func(dir string), jwksOf func(*assertion.Keys) jose.JSONWebKeySet) {
 	const upstream = "http://mcp-upstream.internal:3001/mcp"
 	dir := assertionkey.EmptyDir(t)
-	assertionkey.Write(t, dir, "k1", false)
+	write(dir)
 	keys, err := assertion.LoadKeys(dir, func(string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The JWKS as the upstream fetches it from the proxy.
 	rec := httptest.NewRecorder()
-	keys.JWKSHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
+	assertion.JWKSHandler(jwksOf(keys)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
 	var set jose.JSONWebKeySet
 	if err := json.Unmarshal(rec.Body.Bytes(), &set); err != nil {
 		t.Fatal(err)
 	}
 	var seen *auth.TokenInfo
-	h := auth.RequireBearerToken(verifier(set, upstream), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := auth.RequireBearerToken(verifier(set, upstream, alg), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = auth.TokenInfoFromContext(r.Context())
 	}))
 	call := func(raw string) int {
@@ -93,7 +109,7 @@ func TestGoSDKBearerMiddlewareAcceptsTheAssertion(t *testing.T) {
 		t.Fatalf("a valid assertion: %d, %+v", code, seen)
 	}
 	otherDir := assertionkey.EmptyDir(t)
-	assertionkey.Write(t, otherDir, "k1", false)
+	write(otherDir)
 	other, err := assertion.LoadKeys(otherDir, func(string) error { return nil })
 	if err != nil {
 		t.Fatal(err)

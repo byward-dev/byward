@@ -33,8 +33,8 @@ type auth struct {
 	background func(ctx context.Context)
 	// closeStore releases the store; Run calls it after the background work has stopped.
 	closeStore func() error
-	// jwks serves the identity assertion's keys; nil when no resource's upstream is HTTP.
-	jwks http.Handler
+	// jwks are the identity assertion's JWKS documents; nil when no resource's upstream is HTTP.
+	jwks []jwksDoc
 	w    *wiring
 	deny *denylist.List
 	// app validates app-only tokens (ADR-0022); nil while they are off.
@@ -111,6 +111,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		ops = append(slices.Clone(ops), opOnBehalfOf)
 	}
 	o.Metrics.SeedIdPAlerts(ip.name, ops, alertReasons())
+	jwksURI, jwksAlgs := assertionJWKSURI(cfg, parts)
 	b, err := newBroker(broker.Config{Issuer: cfg.Issuer(), Origin: cfg.Origin(), Resources: w.resources,
 		IdPName: ip.name, IdPLabel: ip.label, IdPScopes: ip.scope, IdP: ip.adapter, Clients: clients, CIMD: cfg.CIMD, StaticSecrets: parts.static.HasSecretClient(), Registrar: registrar, ObserveRegistration: o.Metrics.DCRRegistration,
 		Store: st, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, Gate: g,
@@ -119,7 +120,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		Audit: o.Audit, Limiter: rateLimiter(cfg, st, o.Metrics, o.Audit, time.Now),
 		ObserveIdP:      func(op, outcome string, d time.Duration) { o.Metrics.IdP(ip.name, op, outcome, d) },
 		ObserveIdPAlert: func(op, reason string) { o.Metrics.IdPAlert(ip.name, op, reason) },
-		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: assertionJWKSURI(cfg, parts), IDJAG: idJAGVerifier(cfg, ip)})
+		RefreshGrace:    cfg.RefreshGrace, AccessLifetime: cfg.AccessTokenLifetime, GrantLifetime: cfg.RefreshTokenLifetime, RefreshIdleLifetime: cfg.RefreshTokenIdleLifetime, JWKSURI: jwksURI, JWKSAlgs: jwksAlgs, IDJAG: idJAGVerifier(cfg, ip)})
 	if err != nil {
 		return nil, err
 	}
@@ -146,9 +147,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 		runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit), rateLimitSweep(st, log))
 	}, closeStore: st.Close,
 		w: w, deny: deny, app: app}
-	if k := parts.assertionKeys; k != nil {
-		a.jwks = k.JWKSHandler()
-	}
+	a.jwks = jwksDocs(parts.assertionKeys)
 	return a, nil
 }
 

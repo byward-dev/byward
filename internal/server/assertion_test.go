@@ -108,7 +108,13 @@ func mcpAssertion(t *testing.T, base, host string, up *fakeupstream.Server, acce
 // jwks fetches the JWKS from h, as an upstream's verifier does.
 func jwks(t *testing.T, h http.Handler, host string) jose.JSONWebKeySet {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodGet, "http://"+host+"/.well-known/jwks.json", nil)
+	return jwksAt(t, h, host, jwksPath)
+}
+
+// jwksAt fetches the JWKS document at path from h.
+func jwksAt(t *testing.T, h http.Handler, host, path string) jose.JSONWebKeySet {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "http://"+host+path, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
 	var set jose.JSONWebKeySet
@@ -123,7 +129,13 @@ func jwks(t *testing.T, h http.Handler, host string) jose.JSONWebKeySet {
 // kid in the JWKS, typ at+jwt, aud the upstream URL exactly as configured, not expired.
 func verified(t *testing.T, set jose.JSONWebKeySet, raw, audience string) map[string]any {
 	t.Helper()
-	tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
+	return verifiedAs(t, set, raw, audience, jose.ES256)
+}
+
+// verifiedAs is verified with alg as the one algorithm the verifier accepts.
+func verifiedAs(t *testing.T, set jose.JSONWebKeySet, raw, audience string, alg jose.SignatureAlgorithm) map[string]any {
+	t.Helper()
+	tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{alg})
 	if err != nil {
 		t.Fatalf("not a JWS: %v", err)
 	}
@@ -392,7 +404,7 @@ func TestAVerifierUsingDiscoveryFindsTheAssertionKeys(t *testing.T) {
 	}
 }
 
-// A stdio upstream gets no assertion, so the metadata advertises no keys.
+// A stdio upstream gets no assertion, so the metadata advertises no keys and no algorithms.
 func TestAStdioUpstreamAdvertisesNoAssertionKeys(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -405,7 +417,7 @@ func TestAStdioUpstreamAdvertisesNoAssertionKeys(t *testing.T) {
 	t.Cleanup(func() { _ = s.closeStore() })
 	rec := httptest.NewRecorder()
 	s.Public.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://mcp.example.com/.well-known/openid-configuration", nil))
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "jwks_uri") {
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "jwks_uri") || strings.Contains(rec.Body.String(), "id_token_signing_alg_values_supported") {
 		t.Fatalf("discovery %d: %s", rec.Code, rec.Body)
 	}
 }

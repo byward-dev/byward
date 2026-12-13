@@ -17,6 +17,15 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
+- **The identity assertion can be signed with ML-DSA, as a preview** ([#947](https://github.com/byward-dev/byward/pull/947), [#817](https://github.com/byward-dev/byward/issues/817)).
+  There is no setting: when the newest key in `BYWARD_ASSERTION_KEYS_DIR` is a seed-only ML-DSA key,
+  it signs with ML-DSA-44, -65 or -87. Its keys are served apart, at `/.well-known/jwks-ml-dsa.json`
+  (`byward jwks --ml-dsa`); `/.well-known/jwks.json` stays EC only. Discovery's `jwks_uri` names the
+  document that holds the signing key. ML-DSA-65 makes the header about 4.9 KB; ML-DSA-87 warns at
+  start. See [ML-DSA keys](docs/how-to/identity-assertion.md#ml-dsa-keys-preview).
+- **Discovery lists the identity assertion's algorithm** in `id_token_signing_alg_values_supported`,
+  beside `jwks_uri`, so go-oidc verifies the assertion without `SupportedSigningAlgs`
+  ([#947](https://github.com/byward-dev/byward/pull/947)).
 - **A static client lists its grant types:** the static clients file's optional `grant_types` takes
   `authorization_code`, `refresh_token` and the jwt-bearer grant an ID-JAG is redeemed with. Left
   out, a client has the code and refresh grants as before. `redirect_uris` are needed only with

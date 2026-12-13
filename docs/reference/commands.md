@@ -18,7 +18,7 @@ them.
 | `byward revoke-user (--key=<user key> \| <user key>) [-- <command>]` | ends one user's access ([below](#byward-revoke-user)) | the store | 0, 1, 2 |
 | `byward revoke-all --yes [-- <command>]` | ends every user's access ([below](#byward-revoke-all)) | the store | 0, 1, 2 |
 | `byward store new-epoch --yes [-- <command>]` | after restoring the PostgreSQL store: starts a new store epoch, so refresh tokens from before it are refused ([below](#byward-store-new-epoch)) | the store | 0, 1, 2 |
-| `byward jwks` | prints the identity assertion's public keys as a JWKS, for an upstream that loads them from a file ([below](#byward-jwks)) | none | 0, 2 |
+| `byward jwks` | prints the identity assertion's public keys as a JWKS, for an upstream that loads them from a file ([below](#byward-jwks)) | `--ml-dsa` | 0, 2 |
 | `byward downstream-token [--json]` | run by a stdio upstream process or one of its descendants: prints its user's On-Behalf-Of token from `BYWARD_DOWNSTREAM_TOKEN_SOCKET`, for a server that takes a credential command ([below](#byward-downstream-token)) | the token socket | 0, 1, 2 |
 
 Decisions: [ADR-0020](../adr/0020-configuration.md) §7–8, [ADR-0021](../adr/0021-observability.md) §11,
@@ -274,12 +274,17 @@ restore by itself at startup ([state](../how-to/state.md#restore-detection)). Se
 
 ```sh
 byward jwks > byward-jwks.json
+byward jwks --ml-dsa > byward-jwks-ml-dsa.json
 ```
 
 Prints the identity assertion's public keys as a JWKS, for an upstream that loads them from a file
 instead of the JWKS URL. Run it again after every assertion key rotation
 ([identity assertion](../how-to/identity-assertion.md)). Only an HTTP upstream gets an identity
 assertion: with a stdio upstream, jwks prints no keys, says why and exits 2.
+
+Without a flag it prints the ES256 keys, as `/.well-known/jwks.json` serves them. With `--ml-dsa` it
+prints the ML-DSA keys, as `/.well-known/jwks-ml-dsa.json` serves them (preview, #817); with no
+ML-DSA key loaded, `--ml-dsa` exits 2.
 
 ## `byward downstream-token`
 

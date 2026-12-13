@@ -234,7 +234,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 		if a.jwks != nil { // on both listeners: some upstreams reach only the internal one
 			register = func(mux *http.ServeMux) {
 				a.register(mux)
-				mux.Handle("GET "+jwksPath, a.jwks)
+				mountJWKS(mux, a.jwks)
 			}
 		}
 		checks = a.checks
@@ -247,8 +247,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	if cfg.InternalListen != "" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /metrics", m.Handler())
-		if a != nil && a.jwks != nil {
-			mux.Handle("GET "+jwksPath, a.jwks)
+		if a != nil {
+			mountJWKS(mux, a.jwks)
 		}
 		s.Health.Register(mux)
 		s.Internal = hardened(cfg.InternalListen, origin.InternalHosts(o.Audit, cfg.AllowedHosts, mux), log)

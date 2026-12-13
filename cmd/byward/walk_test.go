@@ -283,7 +283,7 @@ func walkSurfaces(t *testing.T) []walkSurface {
 var walkNoValue = map[string]string{
 	"revoke-all":       "takes only --yes, and a stdio upstream's command after --, read as the proxy reads it (the program surface): TestOperatorCommandsShowNoArgumentTheyAreGiven",
 	"store":            "takes only new-epoch --yes, and a stdio upstream's command after --, read as the proxy reads it (the program surface): TestOperatorCommandsShowNoArgumentTheyAreGiven",
-	"jwks":             "takes no argument: TestOperatorCommandsShowNoArgumentTheyAreGiven",
+	"jwks":             "takes only --ml-dsa: TestOperatorCommandsShowNoArgumentTheyAreGiven",
 	"downstream-token": "takes only --json; reads only its socket: TestOperatorCommandsShowNoArgumentTheyAreGiven",
 }
 

@@ -1,10 +1,10 @@
 // Contract test (ADR-0016 §8): an upstream on the TypeScript SDK's requireBearerAuth, with the
 // verifier docs/reference/identity-assertion.md shows, accepts the proxy's assertion and refuses one
-// for another audience, an expired one and one signed with another key. When the fixture also holds
-// ML-DSA assertions (jwks-ml-dsa.json and tokens-ml-dsa.json, #817), the same cases run against the
-// ML-DSA key set with the ML-DSA algorithms.
+// for another audience, an expired one and one signed with another key. The same cases then run on
+// the fixture's ML-DSA assertions (jwks-ml-dsa.json and tokens-ml-dsa.json, #817) with the ML-DSA key
+// set and the ML-DSA algorithms.
 //   node verify.mjs <fixture dir>   (scripts/assertion/run.sh)
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
@@ -73,9 +73,5 @@ async function cases(label, jwksFile, tokensFile, algorithms) {
   }
 }
 await cases('ES256', 'jwks.json', 'tokens.json', ['ES256']);
-if (existsSync(`${dir}/tokens-ml-dsa.json`)) {
-  await cases('ML-DSA', 'jwks-ml-dsa.json', 'tokens-ml-dsa.json', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']);
-} else {
-  console.log('skip ML-DSA cases: no tokens-ml-dsa.json in the fixture');
-}
+await cases('ML-DSA', 'jwks-ml-dsa.json', 'tokens-ml-dsa.json', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']);
 process.exit(failed ? 1 : 0);

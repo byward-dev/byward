@@ -43,7 +43,7 @@ var commands = map[string]command{
 		run:   runDoctor,
 	},
 	"jwks": {
-		usage: "byward jwks\n      print the public keys of the identity assertion as a JWKS, for an upstream that loads them from a file; run again after every key rotation",
+		usage: "byward jwks [--ml-dsa]\n      print the public keys of the identity assertion as a JWKS, for an upstream that loads them from a file: the ES256 keys, or with --ml-dsa the ML-DSA keys; run again after every key rotation",
 		run:   exportJWKS,
 	},
 	"init": {

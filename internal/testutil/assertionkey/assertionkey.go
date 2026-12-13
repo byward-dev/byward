@@ -5,6 +5,7 @@ package assertionkey
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -35,6 +36,27 @@ func Write(t testing.TB, dir, id string, sec1 bool) *ecdsa.PrivateKey {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, id), pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// WriteMLDSA creates an ML-DSA key of params named id in dir, mode 0600, as the seed-only PEM PKCS#8
+// that `openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only` writes.
+func WriteMLDSA(t testing.TB, dir, id string, params mldsa.Parameters) *mldsa.PrivateKey {
+	t.Helper()
+	k, err := mldsa.GenerateKey(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, id), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return k
