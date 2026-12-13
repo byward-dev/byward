@@ -174,6 +174,7 @@ func TestEveryOffCheckRefusesAFlagSetToNothingAndTakesAVariableSetToNothingAsUns
 		{"the plain identity headers beside a stdio upstream", "identity-headers", stdio, "--identity-headers is for an HTTP upstream; a stdio upstream gets the user in its environment"},
 		{"the SQLite store beside PostgreSQL", "store-dir", postgres, "give one store, PostgreSQL or a SQLite state directory, not both"},
 		{"the SQLite counter file beside PostgreSQL", "store-counter-file", postgres, "--store-counter-file: the counter file belongs to the SQLite store"},
+		{"the shared rate-limit timeout beside SQLite", "oauth-rate-limit-store-timeout", base, "--oauth-rate-limit-store-timeout"},
 		{"authentication beside --insecure-no-auth", "gate-roles", anon, "BYWARD_INSECURE_NO_AUTH cannot be combined with --gate-roles"},
 		{"a stdio setting beside an HTTP upstream", "stdio-max-processes", base, "--stdio-max-processes is set, but the upstream is HTTP: it applies only to a stdio upstream"},
 	} {

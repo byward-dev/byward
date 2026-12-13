@@ -31,10 +31,15 @@ func (s *server) open(t *testing.T) (*Store, string) {
 	return s.openOn(t, db), db
 }
 
-// openOn opens a store on database db, closed when the test ends.
-func (s *server) openOn(t *testing.T, db string) *Store {
+// openOn opens a store on database db, closed when the test ends. Each of params, such as
+// "pool_max_conns=1", is added to the DSN's query.
+func (s *server) openOn(t *testing.T, db string, params ...string) *Store {
 	t.Helper()
-	st, err := Open(bounded(t), Options{DSN: s.dsn(db)})
+	dsn := s.dsn(db)
+	for _, p := range params {
+		dsn += "&" + p
+	}
+	st, err := Open(bounded(t), Options{DSN: dsn})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -98,6 +98,14 @@ func stdioAuthEnv(t *testing.T) []string {
 	return without(authEnv(t), "BYWARD_ASSERTION_KEYS_DIR=")
 }
 
+// postgresDSNFile writes, to a new temporary file, a key=value DSN for a PostgreSQL store at
+// 127.0.0.1:port with verify-full TLS, then extra, and returns the file's path: an IP, so nothing
+// resolves a name.
+func postgresDSNFile(t *testing.T, port, extra string) string {
+	t.Helper()
+	return writeFile(t, filepath.Join(t.TempDir(), "dsn"), strings.TrimSpace("host=127.0.0.1 port="+port+" user=byward sslmode=verify-full "+extra), 0o600)
+}
+
 // without is a copy of env without the entries that start with prefix.
 func without(env []string, prefix string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, prefix) })
@@ -555,11 +563,7 @@ func TestStoreNewEpochExits2OnMisuseOrSQLiteAnd1WhenPostgreSQLIsUnreachable(t *t
 						kept = append(kept, kv)
 					}
 				}
-				dsn := filepath.Join(t.TempDir(), "dsn")
-				if err := os.WriteFile(dsn, []byte("host=127.0.0.1 port=1 user=byward sslmode=verify-full connect_timeout=2"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				env = append(kept, "BYWARD_STORE_POSTGRES_DSN_FILE="+dsn)
+				env = append(kept, "BYWARD_STORE_POSTGRES_DSN_FILE="+postgresDSNFile(t, "1", "connect_timeout=2"))
 			}
 			code, stdout, stderr := runWith(tc.args, env...)
 			if code != tc.code || stdout != "" || !outputMatches(stderr, tc.stderr) {

@@ -37,14 +37,16 @@ var wireStore = openStore
 // which.
 const collectEvery = 5 * time.Minute
 
-// runBackground keeps the revocation list fresh, removes expired store rows and, when watch is not
-// nil, watches for a restore, until ctx ends; it returns only when all have stopped, so Run closes
-// the store after the last write.
-func runBackground(ctx context.Context, st store.Collector, deny *denylist.List, log *slog.Logger, watch func(context.Context)) {
+// runBackground keeps the revocation list fresh, removes expired store rows and runs each job that
+// is not nil (the restore watch, the shared rate limits' sweep), until ctx ends; it returns only
+// when all have stopped, so Run closes the store after the last write.
+func runBackground(ctx context.Context, st store.Collector, deny *denylist.List, log *slog.Logger, jobs ...func(context.Context)) {
 	var wg sync.WaitGroup
 	wg.Go(func() { collect(ctx, st, log) })
-	if watch != nil {
-		wg.Go(func() { watch(ctx) })
+	for _, job := range jobs {
+		if job != nil {
+			wg.Go(func() { job(ctx) })
+		}
 	}
 	deny.Run(ctx, log)
 	wg.Wait()

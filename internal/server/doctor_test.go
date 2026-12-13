@@ -286,7 +286,7 @@ func TestDoctorWithAuthRunsTheChecksInTheReferenceOrder(t *testing.T) {
 			names = append(names, c.Name)
 		}
 	}
-	want := []string{"upstream", "trust store", "TLS key exchange", "upstream hop", "identity headers", "configuration", "protected resource metadata (path-inserted)"}
+	want := []string{"upstream", "trust store", "TLS key exchange", "upstream hop", "identity headers", "rate limits", "configuration", "protected resource metadata (path-inserted)"}
 	if len(names) < len(want) || !slices.Equal(names[:len(want)], want) {
 		t.Fatalf("checks %q; want them to start %q", names, want)
 	}
@@ -470,6 +470,27 @@ func TestDoctorReportsTheKeyExchangeFromGODEBUG(t *testing.T) {
 				if c := checkNamed(t, rep, "TLS key exchange"); c.Status != tc.want {
 					t.Errorf("GODEBUG=%q %s: %+v; want %s", tc.godebug, mode, c, tc.want)
 				}
+			}
+		})
+	}
+}
+
+// The rate limits line says where the budgets are counted: in this proxy's memory with SQLite;
+// shared through PostgreSQL, naming the configured wait before each replica counts alone (#902).
+func TestTheRateLimitsLineSaysWhereTheBudgetsAreCounted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		want string
+	}{
+		{"SQLite", config.Config{}, "counted in this proxy's memory (the SQLite store serves one replica)"},
+		{"PostgreSQL", config.Config{StorePostgresDSN: "host=db", RateLimitStoreTimeout: 750 * time.Millisecond},
+			"shared by every replica through the PostgreSQL store; when it does not answer within 750ms (BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT), each replica applies its own budget alone"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := rateLimitsResult(&tc.cfg)
+			if r.Name != "rate limits" || r.Status != doctor.Pass || !strings.Contains(r.Message, tc.want) {
+				t.Fatalf("%s %s: %q; want a pass saying %q", r.Name, r.Status, r.Message, tc.want)
 			}
 		})
 	}

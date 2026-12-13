@@ -46,6 +46,7 @@ var (
 	CheckTLSKeyExchange               = declare(ClassProxy, "TLS key exchange")
 	CheckUpstreamHop                  = declare(ClassProxy, "upstream hop")
 	CheckIdentityHeaders              = declare(ClassProxy, "identity headers")
+	CheckRateLimits                   = declare(ClassProxy, "rate limits")
 	CheckConfiguration                = declare(ClassProxy, "configuration")
 	CheckResourceMetadataPathInserted = declare(ClassProxy, "protected resource metadata (path-inserted)")
 	CheckResourceMetadataRoot         = declare(ClassProxy, "protected resource metadata (root)")

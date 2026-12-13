@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const dsnFile = "/run/secrets/postgres-dsn"
@@ -91,6 +92,41 @@ func TestDevelopmentModeListsThePlaintextPostgreSQLRelaxationOnlyForPostgreSQL(t
 			}
 			if got := slices.Contains(c.Relaxations, relaxed); got != tc.want {
 				t.Fatalf("relaxations %q; want %q listed: %v", c.Relaxations, relaxed, tc.want)
+			}
+		})
+	}
+}
+
+// The shared rate-limit count waits 200ms by default, takes 10ms to 2s, and is refused outside that
+// range and beside the SQLite store, which shares nothing (#902).
+func TestTheRateLimitStoreTimeoutTakesItsBoundsBesidePostgreSQLOnly(t *testing.T) {
+	dsn := "BYWARD_STORE_POSTGRES_DSN_FILE=" + dsnFile
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want time.Duration
+		err  string
+	}{
+		{"default", []string{dsn}, 200 * time.Millisecond, ""},
+		{"lower bound", []string{dsn, "BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=10ms"}, 10 * time.Millisecond, ""},
+		{"upper bound", []string{dsn, "BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=2s"}, 2 * time.Second, ""},
+		{"below the range", []string{dsn, "BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=9ms"}, 0, "a duration from 10ms to 2s"},
+		{"above the range", []string{dsn, "BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=2001ms"}, 0, "a duration from 10ms to 2s"},
+		{"zero", []string{dsn, "BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=0s"}, 0, "a duration from 10ms to 2s"},
+		{"beside SQLite", []string{"BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=500ms"}, 0, "BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT set without BYWARD_STORE_POSTGRES_DSN_FILE: only the PostgreSQL store reads them"},
+		{"beside SQLite at its default", []string{"BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=200ms"}, 0, "only the PostgreSQL store"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := loadDSN(t, nil, tc.env...)
+			switch {
+			case tc.err != "":
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want one containing %q", err, tc.err)
+				}
+			case err != nil:
+				t.Fatal(err)
+			case c.RateLimitStoreTimeout != tc.want:
+				t.Fatalf("timeout %v, want %v", c.RateLimitStoreTimeout, tc.want)
 			}
 		})
 	}

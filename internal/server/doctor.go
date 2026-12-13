@@ -121,8 +121,18 @@ func checkStore(cfg *config.Config) ([]Warning, error) {
 // replicaKeys is what the PostgreSQL store implies for every replica (ADR-0007 §5 and its #227
 // amendment): the keys are not in the store, so each replica needs the same ones.
 var replicaKeys = Warning{Setting: "BYWARD_STORE_POSTGRES_DSN_FILE",
-	Message: "the PostgreSQL store serves several replicas, and keys never live in the store: a token sealed or an assertion signed by one replica is refused by another without the same keys; the per-address rate limits apply per replica",
+	Message: "the PostgreSQL store serves several replicas, and keys never live in the store: a token sealed or an assertion signed by one replica is refused by another without the same keys",
 	Fix:     "give every replica the same BYWARD_KEYS_DIR and BYWARD_ASSERTION_KEYS_DIR contents (docs/how-to/postgres.md)"}
+
+// rateLimitsResult says where the per-address OAuth budgets are counted, from the settings alone:
+// doctor never opens the store.
+func rateLimitsResult(cfg *config.Config) doctor.Result {
+	if cfg.StorePostgresDSN == "" {
+		return doctor.CheckRateLimits.Result(doctor.Pass, "the per-address OAuth budgets are counted in this proxy's memory (the SQLite store serves one replica)", "")
+	}
+	return doctor.CheckRateLimits.Result(doctor.Pass, "the per-address OAuth budgets are shared by every replica through the PostgreSQL store; when it does not answer within "+
+		cfg.RateLimitStoreTimeout.String()+" (BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT), each replica applies its own budget alone (byward_rate_limit_degraded_total, audit event rate_limit_degraded)", "")
+}
 
 // DoctorOptions are the HTTP clients doctor uses; nil means the default for each. Tests point
 // them at fakes.
@@ -239,7 +249,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
 		return r, nil
 	}
-	r.Checks = slices.Concat(certificate, environment, configuration)
+	r.Checks = slices.Concat(certificate, environment, []doctor.Result{rateLimitsResult(cfg)}, configuration)
 	target := doctor.Target{Issuer: cfg.Issuer(), HostsSetting: config.Setting{Name: "allowed-hosts"}.Env()}
 	if cfg.DefaultResource != nil {
 		target.Resource = cfg.PublicURL

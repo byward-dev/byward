@@ -1,9 +1,12 @@
 // Package ratelimit limits requests to the broker's OAuth endpoints per client address (ADR-0018
 // §8): a token bucket per endpoint and address, with IPv6 addresses grouped by /64. MCP traffic is
-// never rate-limited (ADR-0001). Limits are in-process, so each replica has its own budget.
+// never rate-limited (ADR-0001). Each replica counts in memory at the full budget first; a shared
+// Counter (the PostgreSQL store's, #902) then holds the requests it let through to one budget
+// across replicas.
 package ratelimit
 
 import (
+	"context"
 	"math"
 	"net/netip"
 	"sync"
@@ -45,11 +48,22 @@ func Defaults() map[string]int {
 // sweepEvery bounds how often a full table is scanned for idle buckets.
 const sweepEvery = time.Second
 
-// Limiter holds one table of buckets per endpoint. A nil *Limiter allows everything.
+// Counter is a budget every replica shares (the PostgreSQL store's, #902). Take takes one token for
+// endpoint and key from a bucket that holds burst tokens and refills perMinute a minute, as the
+// in-memory buckets do, and reports whether it had one and how many tokens are left.
+type Counter interface {
+	Take(ctx context.Context, endpoint, key string, perMinute, burst float64) (ok bool, tokens float64, err error)
+}
+
+// Limiter holds one table of buckets per endpoint, and optionally a shared Counter. A nil *Limiter
+// allows everything.
 type Limiter struct {
-	tables  map[string]*table
-	now     func() time.Time
-	onLimit func(endpoint string)
+	tables     map[string]*table
+	now        func() time.Time
+	onLimit    func(endpoint string)
+	shared     Counter
+	timeout    time.Duration
+	onDegraded func(endpoint string, err error)
 }
 
 type table struct {
@@ -81,24 +95,61 @@ func New(budgets map[string]int, maxKeys int, now func() time.Time, onLimit func
 	return l
 }
 
+// Share makes l hold the requests its own buckets let through to c's budget as well. Each call to c
+// gets timeout, past which the replica's own decision stands (ADR-0007, amended for #902).
+// onDegraded, if set, is told each request for which c failed or took longer than timeout, unless
+// the request itself ended first. Call it before l is used.
+func (l *Limiter) Share(c Counter, timeout time.Duration, onDegraded func(endpoint string, err error)) {
+	l.shared, l.timeout, l.onDegraded = c, timeout, onDegraded
+}
+
 // Allow takes one request for endpoint from ip. When refused, retryAfter is how long until the
 // bucket has a token again. Endpoints without a budget are not limited.
-func (l *Limiter) Allow(endpoint, ip string) (ok bool, retryAfter time.Duration) {
+//
+// The replica's own bucket decides first, at the full budget; only a request it lets through goes
+// on to the shared Counter, and never one counted in the overflow bucket, which stays local. When
+// the Counter fails, the replica's own decision stands and err says why: ok and retryAfter are
+// still the decision to apply, never an opening (ADR-0007, amended for #902).
+func (l *Limiter) Allow(ctx context.Context, endpoint, ip string) (ok bool, retryAfter time.Duration, err error) {
 	if l == nil {
-		return true, 0
+		return true, 0, nil
 	}
 	t := l.tables[endpoint]
 	if t == nil {
-		return true, 0
+		return true, 0, nil
 	}
-	ok, retryAfter = t.take(Key(ip), l.now())
+	key := Key(ip)
+	ok, retryAfter, overflow := t.take(key, l.now())
+	if ok && !overflow && l.shared != nil {
+		if ok, retryAfter, err = l.takeShared(ctx, t, endpoint, key); err != nil {
+			return true, 0, err
+		}
+	}
 	if !ok && l.onLimit != nil {
 		l.onLimit(endpoint)
 	}
-	return ok, retryAfter
+	return ok, retryAfter, nil
 }
 
-func (t *table) take(key string, now time.Time) (bool, time.Duration) {
+// takeShared takes the request from the shared Counter within l.timeout.
+func (l *Limiter) takeShared(ctx context.Context, t *table, endpoint, key string) (bool, time.Duration, error) {
+	shared, cancel := context.WithTimeout(ctx, l.timeout)
+	defer cancel()
+	ok, tokens, err := l.shared.Take(shared, endpoint, key, t.perMinute, t.capacity)
+	if err != nil {
+		if l.onDegraded != nil && ctx.Err() == nil {
+			l.onDegraded(endpoint, err)
+		}
+		return false, 0, err
+	}
+	if ok {
+		return true, 0, nil
+	}
+	return false, t.wait(tokens), nil
+}
+
+// take takes one token for key at now; overflow reports that key shared the overflow bucket.
+func (t *table) take(key string, now time.Time) (ok bool, retryAfter time.Duration, overflow bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	b := t.buckets[key]
@@ -119,16 +170,21 @@ func (t *table) take(key string, now time.Time) (bool, time.Duration) {
 			if t.overflow == nil {
 				t.overflow = &bucket{tokens: t.capacity, last: now}
 			}
-			b = t.overflow
+			b, overflow = t.overflow, true
 		}
 	}
 	if t.refill(b, now) >= 1 {
 		b.tokens--
-		return true, 0
+		return true, 0, overflow
 	}
+	return false, t.wait(b.tokens), overflow
+}
+
+// wait is how long a bucket holding tokens (fewer than 1) takes to earn a whole one.
+func (t *table) wait(tokens float64) time.Duration {
 	// Rounded to the microsecond first, so float drift cannot push a whole-second wait just past it.
-	wait := math.Round((1-b.tokens)*60/t.perMinute*1e6) / 1e6
-	return false, time.Duration(math.Ceil(wait * 1e9))
+	w := math.Round((1-tokens)*60/t.perMinute*1e6) / 1e6
+	return time.Duration(math.Ceil(w * 1e9))
 }
 
 // refill adds the tokens earned since the bucket was last used, up to its capacity.

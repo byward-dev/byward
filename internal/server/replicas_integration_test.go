@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
@@ -55,6 +57,48 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		}
 		return cfg, db, a, b
 	}
+
+	t.Run("the replicas share one rate-limit budget per address", func(t *testing.T) {
+		// Each replica alone would let 2 through; between them they let 2 through, not 4 (#902).
+		db := srv.NewDatabase(t)
+		// The longest wait for the store, so a slow runner never leaves a replica counting alone.
+		cfg, _, err := config.Load(nil, append(pgEnv(t, db), "BYWARD_OAUTH_RATE_LIMITS=revoke=2", "BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT=2s"), os.ReadFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := startReplica(t, cfg), startReplica(t, cfg)
+		revoke := func(r *replica) (int, string) {
+			req := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/revoke", strings.NewReader("token=x"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			r.s.Public.Handler.ServeHTTP(w, req)
+			return w.Code, w.Header().Get("Retry-After")
+		}
+		for i, r := range []*replica{a, b} {
+			if code, _ := revoke(r); code == http.StatusTooManyRequests {
+				t.Fatalf("request %d refused; want the first two let through", i+1)
+			}
+		}
+		for _, r := range []*replica{a, b} {
+			if code, retry := revoke(r); code != http.StatusTooManyRequests || retry != "30" {
+				t.Fatalf("a third request: %d, Retry-After %q; want 429 from the shared budget, Retry-After 30", code, retry)
+			}
+		}
+		// The replicas' own sweep drops the bucket once it is full again; here it is made full at once.
+		// The connection is the postgres package's server.conn, a second copy.
+		conn, err := pgx.Connect(context.Background(), srv.DSN(db))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+		if _, err := conn.Exec(context.Background(), "UPDATE rate_limits SET full_at = now() - interval '1 second'"); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the replicas sweep the full bucket", func() bool {
+			var n int
+			return conn.QueryRow(context.Background(), "SELECT count(*) FROM rate_limits").Scan(&n) == nil && n == 0
+		})
+	})
 
 	t.Run("a grant revoked on one replica is refused on the other", func(t *testing.T) {
 		_, _, a, b := pair(t)

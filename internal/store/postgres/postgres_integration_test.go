@@ -76,6 +76,15 @@ func TestIntegrationPostgres(t *testing.T) {
 				{"NewEpochStartsAnEpochEachTimeThatRunningReplicasAdopt", newEpochStartsAnEpochEachTimeThatRunningReplicasAdopt},
 				{"DescribeNamesTheDatabaseAndItsTLSNeverThePassword", describeNamesTheDatabaseAndItsTLSNeverThePassword},
 				{"AReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant", aReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant},
+				{"TheSharedBucketAnswersTheSharedCases", theSharedBucketAnswersTheSharedCases},
+				{"ConcurrentTakesOnTwoReplicasLoseNoCount", concurrentTakesOnTwoReplicasLoseNoCount},
+				{"TheSweepDropsOnlyFullBuckets", theSweepDropsOnlyFullBuckets},
+				{"TakesRunAtReadCommittedWhateverTheDefault", takesRunAtReadCommittedWhateverTheDefault},
+				{"TheTableIsUnloggedAndKeepsNoAddress", theTableIsUnloggedAndKeepsNoAddress},
+				{"ATakesDeadlineCoversThePoolAndTheQuery", aTakesDeadlineCoversThePoolAndTheQuery},
+				{"TheSweepDeletesInBatchesAndSkipsWhileAnotherSweeps", theSweepDeletesInBatchesAndSkipsWhileAnotherSweeps},
+				{"EachEndpointHasItsOwnBucket", eachEndpointHasItsOwnBucket},
+				{"TheSweepTakesNoStoreWrite", theSweepTakesNoStoreWrite},
 			} {
 				t.Run(tc.name, func(t *testing.T) { tc.fn(t, srv) })
 			}
@@ -734,7 +743,8 @@ func loadFixture(t *testing.T, c *pgx.Conn, v int) {
 	}
 }
 
-// schemaOf lists the schema's columns, constraints, indexes and sequences, one line each, sorted.
+// schemaOf lists the schema's columns, constraints, indexes, sequences and each table's
+// persistence (p logged, u UNLOGGED), one line each, sorted.
 func schemaOf(t *testing.T, c *pgx.Conn) []string {
 	t.Helper()
 	rows, err := c.Query(ctx, `
@@ -745,6 +755,8 @@ func schemaOf(t *testing.T, c *pgx.Conn) []string {
 			FROM pg_constraint WHERE connamespace = current_schema()::regnamespace
 		UNION ALL SELECT 'index ' || indexname || ': ' || indexdef FROM pg_indexes WHERE schemaname = current_schema()
 		UNION ALL SELECT 'sequence ' || sequence_name FROM information_schema.sequences WHERE sequence_schema = current_schema()
+		UNION ALL SELECT 'table ' || relname || ' ' || relpersistence::text FROM pg_class
+			WHERE relkind = 'r' AND relnamespace = current_schema()::regnamespace
 		ORDER BY 1`)
 	must(t, err)
 	out, err := pgx.CollectRows(rows, pgx.RowTo[string])

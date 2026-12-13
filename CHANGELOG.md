@@ -55,6 +55,13 @@ What changed in each byward release, for the operators who run it. The format fo
   answer at another replica is refused as it is at the first. Before, each replica kept its own
   table of at most 10,000 answers. The store's schema moves to SQLite v10 and PostgreSQL v5, migrated
   at startup ([#928](https://github.com/byward-dev/byward/pull/928), [#903](https://github.com/byward-dev/byward/issues/903)).
+- **With PostgreSQL, the OAuth rate limits are one budget across replicas** ([#927](https://github.com/byward-dev/byward/pull/927), [#902](https://github.com/byward-dev/byward/issues/902)).
+  `BYWARD_OAUTH_RATE_LIMITS` now counts for all replicas together, not for each one. If you divided
+  the budgets by the number of replicas, set them back. When PostgreSQL does not answer within
+  `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT` (new, default 200 ms), each replica applies the budget
+  alone, counted in `byward_rate_limit_degraded_total` and audited as `rate_limit_degraded`. The
+  PostgreSQL schema moves to v6, after the consent answers' v5, migrated at startup. SQLite is unchanged
+  ([several replicas](docs/reference/rate-limits.md#several-replicas)).
 
 ## [0.7.0] - 2026-12-12
 

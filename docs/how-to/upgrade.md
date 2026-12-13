@@ -45,6 +45,16 @@ sign in again.
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
   variable at startup (`unknown setting BYWARD_…`).
 
+## v0.9: one rate-limit budget across PostgreSQL replicas
+
+Only for the **PostgreSQL store**. With PostgreSQL, `BYWARD_OAUTH_RATE_LIMITS` is now one budget across
+replicas: if you divided the budgets by the number of replicas, set them back. Each request
+waits for the shared count at most `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT` (default 200 ms); past that,
+each replica applies the budget alone ([several replicas](../reference/rate-limits.md#several-replicas)).
+
+The schema migrates to v6 on first start, after the consent answers' v5: it adds the `UNLOGGED` table `rate_limits`. Rolling
+back to an older byward needs the backup from step 2, as for every migration.
+
 ## v0.7: stdio isolation by default
 
 The stdio isolation below is only for a **stdio upstream** (`BYWARD_UPSTREAM_COMMAND`, or a command

@@ -28,6 +28,7 @@ type Metrics struct {
 	busy        *prometheus.CounterVec
 	auditEvents *prometheus.CounterVec
 	rateLimited *prometheus.CounterVec
+	degraded    *prometheus.CounterVec
 	cimdFetches *prometheus.CounterVec
 	dcr         *prometheus.CounterVec
 	consent     *prometheus.CounterVec
@@ -76,6 +77,9 @@ func New(resources ...string) *Metrics {
 		rateLimited: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_rate_limited_total",
 			Help: "OAuth endpoint requests refused with 429 because the client address was over its budget, by endpoint."},
 			[]string{"endpoint"}),
+		degraded: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_rate_limit_degraded_total",
+			Help: "OAuth endpoint requests decided by this replica's own budget because the budget the replicas share in the PostgreSQL store was slow or down, by endpoint."},
+			[]string{"endpoint"}),
 		cimdFetches: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_cimd_fetches_total",
 			Help: "Client ID Metadata Document fetches by outcome (ok, invalid, refused, unavailable, rate_limited, busy)."},
 			[]string{"outcome"}),
@@ -109,7 +113,7 @@ func New(resources ...string) *Metrics {
 		m.refusals.WithLabelValues("401")
 		m.refusals.WithLabelValues("403")
 	}
-	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.auditEvents, m.rateLimited, m.cimdFetches, m.dcr, m.consent, m.appTokens, m.downstream, m.idpAlerts, build,
+	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.consent, m.appTokens, m.downstream, m.idpAlerts, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -211,6 +215,15 @@ func (m *Metrics) RateLimited(endpoint string) {
 		return
 	}
 	m.rateLimited.WithLabelValues(endpoint).Inc()
+}
+
+// RateLimitDegraded counts a request an OAuth endpoint decided by this replica's own budget alone,
+// because the shared one did not answer in time (#902).
+func (m *Metrics) RateLimitDegraded(endpoint string) {
+	if m == nil {
+		return
+	}
+	m.degraded.WithLabelValues(endpoint).Inc()
 }
 
 // AuditEvent counts an audit event; it has audit.Observer's signature.
