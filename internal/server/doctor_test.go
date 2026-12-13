@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -264,6 +265,36 @@ func TestDoctorWithoutAuthListsTheRelaxationsSkipsTheIdPChecksAndWarnsAuthentica
 	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "TLS key exchange", "authentication"}) ||
 		last.Status != doctor.Warn || !strings.Contains(last.Message, "authentication is off") || rep.ExitCode() != 0 {
 		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store, TLS key exchange and a warning that authentication is off, exit 0", names, rep)
+	}
+}
+
+// With authentication, doctor runs the checks in the order docs/reference/commands.md lists them:
+// the upstream and environment checks, then the configuration (its relaxations first), then the
+// self-probe, then the IdP's. Without authentication the configuration comes first (the test above).
+func TestDoctorWithAuthRunsTheChecksInTheReferenceOrder(t *testing.T) {
+	r := runProxy(t, "BYWARD_IDENTITY_HEADERS=true")
+	public := func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+	}
+	rep, err := Doctor(context.Background(), r.cfg, DoctorOptions{IdP: r.fake.HTTPClient(), Resolve: public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string // each run of one check once
+	for _, c := range rep.Checks {
+		if len(names) == 0 || names[len(names)-1] != c.Name {
+			names = append(names, c.Name)
+		}
+	}
+	want := []string{"upstream", "trust store", "TLS key exchange", "upstream hop", "identity headers", "configuration", "protected resource metadata (path-inserted)"}
+	if len(names) < len(want) || !slices.Equal(names[:len(want)], want) {
+		t.Fatalf("checks %q; want them to start %q", names, want)
+	}
+	if c := rep.Checks[slices.IndexFunc(rep.Checks, func(c doctor.Result) bool { return c.Name == "configuration" })]; !strings.HasPrefix(c.Message, "relaxation: ") {
+		t.Errorf("first configuration check %+v; want a relaxation", c)
+	}
+	if i := slices.IndexFunc(rep.Checks, func(c doctor.Result) bool { return c.Class == doctor.ClassIdP }); i < 0 || slices.ContainsFunc(rep.Checks[i:], func(c doctor.Result) bool { return c.Class != doctor.ClassIdP }) {
+		t.Errorf("checks %q; want the IdP's last", names)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/byward-dev/byward/internal/config"
@@ -49,36 +50,35 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 			return OfflineReport{}, err
 		}
 	}
+	now := time.Now()
+	var parts *authParts // nil without authentication
 	if cfg.NoAuth {
 		if err := errors.Join(looseSecretFiles(cfg)...); err != nil {
 			return OfflineReport{}, err
 		}
-		pair, err := servableCert(cfg, time.Now())
-		if err != nil {
+	} else {
+		var err error
+		if parts, err = loadAuthParts(cfg, nil); err != nil {
 			return OfflineReport{}, err
 		}
-		tlsWarnings := servingCertWarnings(cfg, pair, time.Now())
-		cfgWarnings, _ := configWarnings(cfg, nil)
-		return OfflineReport{Warnings: append(append(append([]Warning{{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}}, tlsWarnings...), upstreamWarnings(cfg)...), cfgWarnings...)}, nil
-	}
-	parts, err := loadAuthParts(cfg, nil)
-	if err != nil {
-		return OfflineReport{}, err
-	}
-	if err := parts.idp.refusal(time.Now()); err != nil {
-		return OfflineReport{}, err
+		if err := parts.idp.refusal(now); err != nil {
+			return OfflineReport{}, err
+		}
 	}
 	cfgWarnings, err := configWarnings(cfg, parts)
 	if err != nil {
 		return OfflineReport{}, err
 	}
-	pair, err := servableCert(cfg, time.Now())
+	pair, err := servableCert(cfg, now)
 	if err != nil {
 		return OfflineReport{}, err
 	}
-	tlsWarnings := servingCertWarnings(cfg, pair, time.Now())
-	return OfflineReport{Warnings: append(append(append(cfgWarnings, parts.idp.startWarningsAt(time.Now())...), tlsWarnings...), upstreamWarnings(cfg)...),
-		ClientCredentialDesc: parts.idp.credentialDesc}, nil
+	common := append(servingCertWarnings(cfg, pair, now), upstreamWarnings(cfg)...)
+	if cfg.NoAuth {
+		authOff := Warning{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}
+		return OfflineReport{Warnings: append(append([]Warning{authOff}, common...), cfgWarnings...)}, nil
+	}
+	return OfflineReport{Warnings: append(append(cfgWarnings, parts.idp.startWarningsAt(now)...), common...), ClientCredentialDesc: parts.idp.credentialDesc}, nil
 }
 
 // upstreamWarnings are each resource's upstream warnings without the network: the plain-http hop and
@@ -181,6 +181,37 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 			return r, err
 		}
 	}
+	// As CheckOfflineReport, but the IdP's refusal and a serving certificate that cannot be served
+	// now (expired or not valid yet) are reported as checks (diagnose, servingCertChecks) instead of
+	// stopping doctor.
+	var parts *authParts // nil without authentication
+	if cfg.NoAuth {
+		if err := errors.Join(looseSecretFiles(cfg)...); err != nil {
+			return r, err
+		}
+	} else {
+		var err error
+		if parts, err = loadAuthParts(cfg, o.IdP); err != nil {
+			return r, err
+		}
+	}
+	cfgWarnings, err := configWarnings(cfg, parts)
+	if err != nil {
+		return r, err
+	}
+	pair, err := diskCert(cfg)
+	if err != nil {
+		return r, err
+	}
+	// The checks both modes run, built once; each mode below only places them.
+	certificate := servingCertChecks(cfg, pair, o.Now())
+	var configuration []doctor.Result
+	for _, x := range cfg.Relaxations { // as startup and check list them (security invariant 12)
+		configuration = append(configuration, doctor.CheckConfiguration.Result(doctor.Warn, "relaxation: "+x, relaxationFix))
+	}
+	for _, w := range cfgWarnings {
+		configuration = append(configuration, w.result(doctor.CheckConfiguration))
+	}
 	// eachResource is check's results for every resource, each named by its resource (ADR-0035 §9).
 	eachResource := func(check func(res *config.Resource) []doctor.Result) []doctor.Result {
 		var out []doctor.Result
@@ -192,59 +223,23 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		}
 		return out
 	}
-	upstreams := func(res *config.Resource) []doctor.Result {
+	environment := eachResource(func(res *config.Resource) []doctor.Result {
 		return append([]doctor.Result{upstreamResult(cfg, res, o.UpstreamProxy)}, stdioIsolationResults(cfg, res)...)
-	}
-	if cfg.NoAuth {
-		if err := errors.Join(looseSecretFiles(cfg)...); err != nil {
-			return r, err
-		}
-		pair, err := diskCert(cfg)
-		if err != nil {
-			return r, err
-		}
-		r.Checks = append(r.Checks, servingCertChecks(cfg, pair, o.Now())...)
-		cfgWarnings, _ := configWarnings(cfg, nil)
-		for _, x := range cfg.Relaxations { // as startup and check list them (security invariant 12)
-			r.Checks = append(r.Checks, doctor.CheckConfiguration.Result(doctor.Warn, "relaxation: "+x, relaxationFix))
-		}
-		for _, w := range cfgWarnings {
-			r.Checks = append(r.Checks, w.result(doctor.CheckConfiguration))
-		}
-		r.Checks = append(r.Checks, eachResource(upstreams)...)
-		r.Checks = append(r.Checks, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")))
-		r.Checks = append(r.Checks, eachResource(func(res *config.Resource) []doctor.Result { return upstreamHopResult(ctx, cfg, res, o.Resolve) })...)
-		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
-		return r, nil
-	}
-	parts, err := loadAuthParts(cfg, o.IdP)
-	if err != nil {
-		return r, err
-	}
-	cfgWarnings, err := configWarnings(cfg, parts)
-	if err != nil {
-		return r, err
-	}
-	pair, err := diskCert(cfg)
-	if err != nil {
-		return r, err
-	}
-	r.Checks = append(r.Checks, servingCertChecks(cfg, pair, o.Now())...)
-	r.Checks = append(r.Checks, eachResource(upstreams)...)
-	r.Checks = append(r.Checks, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")))
-	r.Checks = append(r.Checks, eachResource(func(res *config.Resource) []doctor.Result {
+	})
+	environment = append(environment, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")))
+	environment = append(environment, eachResource(func(res *config.Resource) []doctor.Result {
 		hop := upstreamHopResult(ctx, cfg, res, o.Resolve)
 		if res.Upstream.IdentityHeaders && res.Upstream.Command == nil {
 			hop = append(hop, identityHeadersResult(ctx, res.Upstream.URL.Hostname(), o.Resolve))
 		}
 		return hop
 	})...)
-	for _, x := range cfg.Relaxations { // as startup and check list them (security invariant 12)
-		r.Checks = append(r.Checks, doctor.CheckConfiguration.Result(doctor.Warn, "relaxation: "+x, relaxationFix))
+	if cfg.NoAuth {
+		r.Checks = slices.Concat(certificate, configuration, environment)
+		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
+		return r, nil
 	}
-	for _, w := range cfgWarnings {
-		r.Checks = append(r.Checks, w.result(doctor.CheckConfiguration))
-	}
+	r.Checks = slices.Concat(certificate, environment, configuration)
 	target := doctor.Target{Issuer: cfg.Issuer(), HostsSetting: config.Setting{Name: "allowed-hosts"}.Env()}
 	if cfg.DefaultResource != nil {
 		target.Resource = cfg.PublicURL
