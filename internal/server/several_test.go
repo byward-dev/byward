@@ -545,6 +545,46 @@ func TestTheUpstreamIDInSessionIDsNamesTheResourceAndKeepsTheFlatOne(t *testing.
 	}
 }
 
+// The upstream IDs that loaded settings give are the ones byward has sealed into MCP session IDs since
+// resources files came (#955 keeps them, invariants 13 and 21): the flat settings' HTTP and stdio
+// upstreams, and each resource of a resources file, by its name. A change here would refuse every
+// session a client holds across an upgrade.
+func TestLoadedSettingsKeepTheUpstreamIDsSealedInSessionIDs(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "resources.json")
+	entries := `{"resources":[{"name":"a","path":"/a","upstream-url":"https://mail.internal/mcp"},` +
+		`{"name":"c","path":"/c","upstream-command":["/usr/bin/mail-mcp","--flag"]}]}`
+	if err := os.WriteFile(file, []byte(entries), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noAuth := "BYWARD_INSECURE_NO_AUTH=true"
+	for _, c := range []struct {
+		name string
+		args []string
+		env  []string
+		want []string
+	}{
+		{"flat HTTP", nil, []string{noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp", "BYWARD_UPSTREAM_URL=https://mail.internal/mcp"},
+			[]string{"https://mail.internal/mcp"}},
+		{"flat stdio", []string{"--", "/usr/bin/mail-mcp", "--flag"}, []string{noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp"},
+			[]string{"stdio:mail-mcp"}},
+		{"resources file", nil, []string{noAuth, "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file},
+			[]string{"resource a: https://mail.internal/mcp", "resource c: stdio:mail-mcp"}},
+	} {
+		cfg, _, err := config.Load(c.args, c.env, os.ReadFile)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		var got []string
+		for i := range cfg.Resources {
+			got = append(got, upstreamID(&cfg.Resources[i]))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: upstream IDs = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // Revocation finds a token of any resource (each is sealed for its own): revoking A's or B's access
 // token ends its grant, so the token gets 401 at its resource and its refresh token invalid_grant.
 func TestRevokingAnAccessTokenOfAnyResourceEndsItsGrant(t *testing.T) {
