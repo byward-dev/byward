@@ -148,12 +148,12 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 	}
 	// PriorAnswer was a fast path; this records the answer, or returns the one another request (at
 	// any replica) recorded first, which decides.
-	recorded, first, err := b.cfg.Store.AnswerFlow(ctx, hash, allow, now, time.UnixMilli(f.Shown).Add(FlowLifetime))
+	answer, first, err := b.cfg.Store.AnswerFlow(ctx, hash, allow, now, time.UnixMilli(f.Shown).Add(FlowLifetime))
 	if err != nil {
 		storeDown(err)
 		return
 	}
-	if recorded != allow {
+	if answer != allow {
 		answeredAlready()
 		return
 	}

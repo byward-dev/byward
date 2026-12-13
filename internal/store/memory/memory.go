@@ -26,13 +26,13 @@ type Store struct {
 	revs     []store.Revocation
 	clients  map[string]store.Client
 	consents map[store.ConsentKey]store.Consent
-	logins   map[[sha256.Size]byte]time.Time // spent logins, by hash, until their expiry
-	asserts  map[[sha256.Size]byte]time.Time // spent client assertions, by hash, until their expiry
-	answers  map[[sha256.Size]byte]answer    // consent answers, by the flow's hash
+	logins   map[[sha256.Size]byte]time.Time  // spent logins, by hash, until their expiry
+	asserts  map[[sha256.Size]byte]time.Time  // spent client assertions, by hash, until their expiry
+	answers  map[[sha256.Size]byte]flowAnswer // consent answers, by the flow's hash
 }
 
-// answer is a recorded consent answer and its expiry.
-type answer struct {
+// flowAnswer is a recorded consent answer and its expiry.
+type flowAnswer struct {
 	allow   bool
 	expires time.Time
 }
@@ -60,7 +60,7 @@ func New() *Store {
 		consents: map[store.ConsentKey]store.Consent{},
 		logins:   map[[sha256.Size]byte]time.Time{},
 		asserts:  map[[sha256.Size]byte]time.Time{},
-		answers:  map[[sha256.Size]byte]answer{},
+		answers:  map[[sha256.Size]byte]flowAnswer{},
 	}
 }
 
@@ -113,7 +113,7 @@ func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now tim
 }
 
 // AnswerFlow implements store.ConsentAnswers.
-func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (recorded, first bool, err error) {
+func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error) {
 	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
 		return false, false, err
 	}
@@ -125,7 +125,7 @@ func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bo
 	if a, ok := s.answers[hash]; ok && now.Before(a.expires) {
 		return a.allow, false, nil
 	}
-	s.answers[hash] = answer{allow: allow, expires: expiresAt}
+	s.answers[hash] = flowAnswer{allow: allow, expires: expiresAt}
 	return allow, true, nil
 }
 

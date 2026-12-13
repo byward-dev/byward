@@ -271,12 +271,18 @@ func (e *env) start(t *testing.T, cfg Config) {
 	t.Cleanup(e.srv.Close)
 }
 
+// client is a client of the broker that does not follow redirects. Each call returns a new one, so
+// goroutines may each use their own.
+func (e *env) client() *http.Client {
+	c := e.srv.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
 // send runs r against the broker without following redirects.
 func (e *env) send(t *testing.T, r *http.Request) *http.Response {
 	t.Helper()
-	c := e.srv.Client()
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := c.Do(r)
+	res, err := e.client().Do(r)
 	if err != nil {
 		t.Fatal(err)
 	}

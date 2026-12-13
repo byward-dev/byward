@@ -738,7 +738,7 @@ func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now tim
 }
 
 // AnswerFlow implements store.ConsentAnswers.
-func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (recorded, first bool, err error) {
+func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error) {
 	if err := store.CheckSpend(now, expiresAt); err != nil {
 		return false, false, err
 	}
@@ -757,16 +757,16 @@ func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bo
 			return err
 		}
 		if n == 1 {
-			recorded, first = allow, true
+			answer, first = allow, true
 			return nil
 		}
 		first = false
-		return tx.QueryRowContext(ctx, "SELECT allow FROM consent_answers WHERE hash = ?", hash[:]).Scan(&recorded)
+		return tx.QueryRowContext(ctx, "SELECT allow FROM consent_answers WHERE hash = ?", hash[:]).Scan(&answer)
 	})
 	if err != nil {
 		return false, false, err
 	}
-	return recorded, first, nil
+	return answer, first, nil
 }
 
 // RememberConsent implements store.Consents.

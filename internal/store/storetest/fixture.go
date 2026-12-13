@@ -113,8 +113,8 @@ func CheckFixture(t *testing.T, s store.Store, v int, since FixtureSince) {
 		if allow, ok, err := s.PriorAnswer(ctx, flow, FixtureCreated); err != nil || !ok || !allow {
 			t.Fatalf("PriorAnswer of the fixture flow = %v, %v, %v; want true, true, nil", allow, ok, err)
 		}
-		if recorded, first, err := s.AnswerFlow(ctx, flow, false, FixtureCreated, FixtureExpires); err != nil || !recorded || first {
-			t.Fatalf("Deny of the fixture flow = %v, %v, %v; want the recorded Allow kept", recorded, first, err)
+		if answer, first, err := s.AnswerFlow(ctx, flow, false, FixtureCreated, FixtureExpires); err != nil || !answer || first {
+			t.Fatalf("Deny of the fixture flow = %v, %v, %v; want the recorded Allow kept", answer, first, err)
 		}
 	}
 }

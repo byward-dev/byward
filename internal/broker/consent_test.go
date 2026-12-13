@@ -30,6 +30,10 @@ func visibleText(body string) string {
 // consentEvents names the audit event of each answer.
 var consentEvents = map[string]string{"allow": "consent_granted", "deny": "consent_denied"}
 
+// consentProceeds is each recorded answer's response: Allow goes on to the IdP (303), Deny back to
+// the client with access_denied (302).
+var consentProceeds = map[string]int{"allow": http.StatusSeeOther, "deny": http.StatusFound}
+
 // consentAudit is the one consent record named event, for clientID (verified).
 func (e *env) consentAudit(t *testing.T, event, outcome string) {
 	t.Helper()
@@ -421,19 +425,26 @@ func TestAChangedAnswerIsRefused(t *testing.T) {
 		name, first, then string
 		status            int
 		delay             time.Duration
+		later             time.Duration // after the page was shown, when the changed answer comes
 	}{
-		{"deny then allow", "deny", "allow", http.StatusFound, ConsentDelay},
-		{"allow then deny", "allow", "deny", http.StatusSeeOther, ConsentDelay},
+		{"deny then allow", "deny", "allow", http.StatusFound, ConsentDelay, ConsentDelay},
+		{"allow then deny", "allow", "deny", http.StatusSeeOther, ConsentDelay, ConsentDelay},
 		// Refused outright, not shown again for the delay.
-		{"deny then allow at once", "deny", "allow", http.StatusFound, 0},
+		{"deny then allow at once", "deny", "allow", http.StatusFound, 0, 0},
+		// The answer holds for as long as the page can be answered: the flow opens until its
+		// last second.
+		{"deny then allow as the page expires", "deny", "allow", http.StatusFound, ConsentDelay, FlowLifetime - time.Second},
+		{"allow then deny as the page expires", "allow", "deny", http.StatusSeeOther, ConsentDelay, FlowLifetime - time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
 			p := e.showConsent(t, nil)
+			shown := e.now
 			e.now = e.now.Add(c.delay)
 			if res := e.answer(t, p, c.first, nil); res.StatusCode != c.status {
 				t.Fatalf("first answer: %d, want %d", res.StatusCode, c.status)
 			}
+			e.now = shown.Add(c.later)
 			res := e.answer(t, p, c.then, nil)
 			if title := pageTitle(t, res); res.StatusCode != http.StatusConflict || title != "You already answered this request." {
 				t.Fatalf("changed answer: %d %q", res.StatusCode, title)
@@ -460,8 +471,7 @@ func TestAnswersArrivingTogetherHaveOneWinner(t *testing.T) {
 			e := newEnv(t, func(cfg *Config) { cfg.ObserveIdP = func(string, string, time.Duration) {} })
 			p := e.showConsent(t, nil)
 			e.now = e.now.Add(ConsentDelay)
-			client := e.srv.Client()
-			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			client := e.client()
 			status := make([]int, len(c.actions))
 			var wg sync.WaitGroup
 			for i, action := range c.actions {
@@ -480,10 +490,11 @@ func TestAnswersArrivingTogetherHaveOneWinner(t *testing.T) {
 			if len(granted)+len(denied) != 1 {
 				t.Fatalf("%d consent_granted and %d consent_denied records, want one decision", len(granted), len(denied))
 			}
-			winner, proceeds := "allow", http.StatusSeeOther
+			winner := "allow"
 			if len(denied) == 1 {
-				winner, proceeds = "deny", http.StatusFound
+				winner = "deny"
 			}
+			proceeds := consentProceeds[winner]
 			for i, action := range c.actions {
 				if want := map[bool]int{true: proceeds, false: http.StatusConflict}[action == winner]; status[i] != want {
 					t.Errorf("answer %d (%s, %s won): %d, want %d", i, action, winner, status[i], want)
@@ -519,7 +530,7 @@ func TestAnAnswerAtOneReplicaHoldsAtAnother(t *testing.T) {
 			other := e.otherReplica(t)
 			p := e.showConsent(t, nil)
 			e.now = e.now.Add(ConsentDelay)
-			if res := e.answer(t, p, c.first, nil); res.StatusCode != map[string]int{"allow": http.StatusSeeOther, "deny": http.StatusFound}[c.first] {
+			if res := e.answer(t, p, c.first, nil); res.StatusCode != consentProceeds[c.first] {
 				t.Fatalf("%s at the first replica: %d", c.first, res.StatusCode)
 			}
 			if res := other.answer(t, p, c.then, nil); res.StatusCode != c.status {
@@ -542,8 +553,7 @@ func TestAnAnswerRecordedBetweenTheReadAndTheWriteAtAnotherReplicaWins(t *testin
 			other := e.otherReplica(t)
 			p := e.showConsent(t, nil)
 			e.now = e.now.Add(ConsentDelay)
-			client := other.srv.Client()
-			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			client := other.client()
 			var answered atomic.Bool
 			var firstStatus int
 			var firstErr error
@@ -563,7 +573,7 @@ func TestAnAnswerRecordedBetweenTheReadAndTheWriteAtAnotherReplicaWins(t *testin
 			if firstErr != nil {
 				t.Fatal(firstErr)
 			}
-			if want := map[string]int{"allow": http.StatusSeeOther, "deny": http.StatusFound}[c.first]; firstStatus != want {
+			if want := consentProceeds[c.first]; firstStatus != want {
 				t.Fatalf("the other replica's %s: %d, want %d", c.first, firstStatus, want)
 			}
 			e.oneAuditEvent(t, consentEvents[c.first], nil)
@@ -573,7 +583,7 @@ func TestAnAnswerRecordedBetweenTheReadAndTheWriteAtAnotherReplicaWins(t *testin
 }
 
 // A store outage records no answer: the page says the proxy failed, nothing is audited, and the
-// same answer once the store is back is the first.
+// other answer once the store is back is the first.
 func TestAStoreOutageAtConsentRecordsNoAnswer(t *testing.T) {
 	for _, method := range []string{"PriorAnswer", "AnswerFlow"} {
 		for _, action := range []string{"allow", "deny"} {
@@ -735,6 +745,23 @@ func TestConsentRejectsAnUnreadableAnswer(t *testing.T) {
 			e.oneAuditEvent(t, "authorization_refused", map[string]any{"outcome": "failure", "reason": "invalid_request"})
 		})
 	}
+}
+
+// Each flow's answer is its own: one user's Deny leaves another flow, another user's, to be
+// answered, at either replica.
+func TestAnAnswerDecidesOnlyItsOwnFlow(t *testing.T) {
+	e := newEnv(t)
+	other := e.otherReplica(t)
+	denied, allowed := e.showConsent(t, nil), e.showConsent(t, nil) // two browsers
+	e.now = e.now.Add(ConsentDelay)
+	if res := e.answer(t, denied, "deny", nil); res.StatusCode != consentProceeds["deny"] {
+		t.Fatalf("deny: %d", res.StatusCode)
+	}
+	if res := other.answer(t, allowed, "allow", nil); res.StatusCode != consentProceeds["allow"] {
+		t.Fatalf("allow of another flow after a deny: %d, want %d", res.StatusCode, consentProceeds["allow"])
+	}
+	e.oneAuditEvent(t, "consent_denied", nil)
+	e.oneAuditEvent(t, "consent_granted", nil)
 }
 
 func TestTwoConsentPagesInOneBrowserCanEachBeAllowedSeparately(t *testing.T) {

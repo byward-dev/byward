@@ -217,7 +217,7 @@ type ConsentAnswers interface {
 	// answer is already recorded, in one atomic step. It returns the recorded answer, which is allow
 	// when this call recorded it (first). A record past its expiry counts as absent. An expiresAt
 	// not after now is ErrInvalid.
-	AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (recorded, first bool, err error)
+	AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error)
 }
 
 // CheckSpend is the ErrInvalid rule of SpendLogin, SpendAssertion and AnswerFlow: an expiresAt not

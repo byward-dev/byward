@@ -18,10 +18,10 @@ func answerAllow(s store.Store, ctx context.Context, h [sha256.Size]byte, now, e
 }
 
 // answerIs checks one AnswerFlow call's results.
-func answerIs(t *testing.T, what string, recorded, first bool, err error, wantRecorded, wantFirst bool) {
+func answerIs(t *testing.T, what string, answer, first bool, err error, wantAnswer, wantFirst bool) {
 	t.Helper()
-	if err != nil || recorded != wantRecorded || first != wantFirst {
-		t.Fatalf("%s: AnswerFlow = %v, %v, %v; want %v, %v, nil", what, recorded, first, err, wantRecorded, wantFirst)
+	if err != nil || answer != wantAnswer || first != wantFirst {
+		t.Fatalf("%s: AnswerFlow = %v, %v, %v; want %v, %v, nil", what, answer, first, err, wantAnswer, wantFirst)
 	}
 }
 
@@ -33,41 +33,48 @@ func priorIs(t *testing.T, what string, allow, ok bool, err error, wantAllow, wa
 	}
 }
 
-// The first answer to a flow is recorded and holds until the flow expires: the same answer again
+// The first answer to a flow is answer and holds until the flow expires: the same answer again
 // is not first, a different one is overruled by it, and PriorAnswer reads it. Another flow is
 // independent, and an Allow is told from a Deny. Once the record has expired it counts as absent,
-// and a new answer is first again. An expiry not after now is ErrInvalid and records nothing.
+// and a new answer is first again. An expiry not after now is ErrInvalid and records nothing, as
+// for spentOnceUntilItsExpiry.
 func theFirstAnswerToAFlowHoldsUntilItsExpiry(t *testing.T, s store.Store) {
 	a, b, c := sha256.Sum256([]byte("flow-a")), sha256.Sum256([]byte("flow-b")), sha256.Sum256([]byte("flow-c"))
 	expires := t0.Add(10 * time.Minute)
 
 	allow, ok, err := s.PriorAnswer(ctx, a, t0)
 	priorIs(t, "before any answer", allow, ok, err, false, false)
-	recorded, first, err := s.AnswerFlow(ctx, a, true, t0, expires)
-	answerIs(t, "the first answer", recorded, first, err, true, true)
-	recorded, first, err = s.AnswerFlow(ctx, a, true, t0.Add(time.Minute), expires)
-	answerIs(t, "the same answer again", recorded, first, err, true, false)
-	recorded, first, err = s.AnswerFlow(ctx, a, false, t0.Add(time.Minute), expires)
-	answerIs(t, "a different answer", recorded, first, err, true, false)
+	answer, first, err := s.AnswerFlow(ctx, a, true, t0, expires)
+	answerIs(t, "the first answer", answer, first, err, true, true)
+	answer, first, err = s.AnswerFlow(ctx, a, true, t0.Add(time.Minute), expires)
+	answerIs(t, "the same answer again", answer, first, err, true, false)
+	answer, first, err = s.AnswerFlow(ctx, a, false, t0.Add(time.Minute), expires)
+	answerIs(t, "a different answer", answer, first, err, true, false)
 	allow, ok, err = s.PriorAnswer(ctx, a, expires.Add(-tick))
 	priorIs(t, "just before expiry", allow, ok, err, true, true)
 
-	recorded, first, err = s.AnswerFlow(ctx, b, false, t0, expires)
-	answerIs(t, "a Deny to another flow", recorded, first, err, false, true)
+	answer, first, err = s.AnswerFlow(ctx, b, false, t0, expires)
+	answerIs(t, "a Deny to another flow", answer, first, err, false, true)
+	answer, first, err = s.AnswerFlow(ctx, b, true, t0.Add(time.Minute), expires)
+	answerIs(t, "an Allow after the Deny", answer, first, err, false, false)
+	answer, first, err = s.AnswerFlow(ctx, b, false, t0.Add(time.Minute), expires)
+	answerIs(t, "the Deny again", answer, first, err, false, false)
 	allow, ok, err = s.PriorAnswer(ctx, b, t0)
 	priorIs(t, "the other flow", allow, ok, err, false, true)
 
 	allow, ok, err = s.PriorAnswer(ctx, a, expires)
 	priorIs(t, "at expiry", allow, ok, err, false, false)
-	recorded, first, err = s.AnswerFlow(ctx, a, false, expires, expires.Add(10*time.Minute))
-	answerIs(t, "an answer after expiry", recorded, first, err, false, true)
+	answer, first, err = s.AnswerFlow(ctx, a, false, expires, expires.Add(10*time.Minute))
+	answerIs(t, "an answer after expiry", answer, first, err, false, true)
+	allow, ok, err = s.PriorAnswer(ctx, a, expires)
+	priorIs(t, "the answer that replaced the expired one", allow, ok, err, false, true)
 
 	_, _, err = s.AnswerFlow(ctx, c, true, t0, t0)
 	wantErr(t, "an expiry not after now", err, store.ErrInvalid)
-	// The refused answer recorded nothing: an answer to c before t0, while a record expiring at t0
+	// The refused answer answer nothing: an answer to c before t0, while a record expiring at t0
 	// would still count, is the first.
-	recorded, first, err = s.AnswerFlow(ctx, c, false, t0.Add(-time.Minute), t0.Add(time.Minute))
-	answerIs(t, "after the refused answer", recorded, first, err, false, true)
+	answer, first, err = s.AnswerFlow(ctx, c, false, t0.Add(-time.Minute), t0.Add(time.Minute))
+	answerIs(t, "after the refused answer", answer, first, err, false, true)
 }
 
 // Whatever the interleaving, exactly one of many concurrent answers to a flow, Allows and Denies
@@ -75,7 +82,7 @@ func theFirstAnswerToAFlowHoldsUntilItsExpiry(t *testing.T, s store.Store) {
 func concurrentAnswersToAFlowHaveOneWinner(t *testing.T, s store.Store) {
 	h := sha256.Sum256([]byte("flow-a"))
 	const n = 32
-	type result struct{ recorded, first bool }
+	type result struct{ answer, first bool }
 	results := make([]result, n)
 	errs := make([]error, n)
 	start := make(chan struct{})
@@ -83,7 +90,7 @@ func concurrentAnswersToAFlowHaveOneWinner(t *testing.T, s store.Store) {
 	for i := range n {
 		wg.Go(func() {
 			<-start
-			results[i].recorded, results[i].first, errs[i] = s.AnswerFlow(ctx, h, i%2 == 0, t0, t0.Add(10*time.Minute))
+			results[i].answer, results[i].first, errs[i] = s.AnswerFlow(ctx, h, i%2 == 0, t0, t0.Add(10*time.Minute))
 		})
 	}
 	close(start)
@@ -105,8 +112,8 @@ func concurrentAnswersToAFlowHaveOneWinner(t *testing.T, s store.Store) {
 	}
 	want := winner%2 == 0
 	for i, r := range results {
-		if r.recorded != want {
-			t.Fatalf("answer %d reports %v, but the first answer was %v", i, r.recorded, want)
+		if r.answer != want {
+			t.Fatalf("answer %d reports %v, but the first answer was %v", i, r.answer, want)
 		}
 	}
 }
@@ -119,17 +126,17 @@ func aPriorAnswerReadNeverDisagreesWithTheRecordedAnswer(t *testing.T, s store.S
 	expires := t0.Add(10 * time.Minute)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	recorded := make([][]bool, flows)
+	answers := make([][]bool, flows)
 	read := make([][]struct{ allow, ok bool }, flows)
 	errs := make(chan error, flows*n*2)
 	for f := range flows {
 		h := sha256.Sum256(fmt.Appendf(nil, "flow-%d", f))
-		recorded[f], read[f] = make([]bool, n), make([]struct{ allow, ok bool }, n)
+		answers[f], read[f] = make([]bool, n), make([]struct{ allow, ok bool }, n)
 		for i := range n {
 			wg.Go(func() {
 				<-start
 				r, _, err := s.AnswerFlow(ctx, h, (f+i)%2 == 0, t0, expires)
-				recorded[f][i] = r
+				answers[f][i] = r
 				errs <- err
 			})
 			wg.Go(func() {
@@ -147,13 +154,13 @@ func aPriorAnswerReadNeverDisagreesWithTheRecordedAnswer(t *testing.T, s store.S
 		must(t, err)
 	}
 	for f := range flows {
-		want := recorded[f][0]
+		want := answers[f][0]
 		for i := range n {
-			if recorded[f][i] != want {
-				t.Fatalf("flow %d: answers report %v and %v", f, want, recorded[f][i])
+			if answers[f][i] != want {
+				t.Fatalf("flow %d: answers report %v and %v", f, want, answers[f][i])
 			}
 			if r := read[f][i]; r.ok && r.allow != want {
-				t.Fatalf("flow %d: a racing PriorAnswer read %v, but AnswerFlow recorded %v", f, r.allow, want)
+				t.Fatalf("flow %d: a racing PriorAnswer read %v, but AnswerFlow answer %v", f, r.allow, want)
 			}
 		}
 		allow, ok, err := s.PriorAnswer(ctx, sha256.Sum256(fmt.Appendf(nil, "flow-%d", f)), t0)

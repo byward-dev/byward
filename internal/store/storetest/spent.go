@@ -14,9 +14,9 @@ type Spent string
 // The records of spent hashes, and of consent answers, which are spent likewise: the first answer
 // to a flow holds until the flow expires.
 const (
-	SpentLogins          Spent = "spent_logins"
-	SpentAssertions      Spent = "spent_assertions"
-	ConsentAnswerRecords Spent = "consent_answers"
+	SpentLogins     Spent = "spent_logins"
+	SpentAssertions Spent = "spent_assertions"
+	ConsentAnswers  Spent = "consent_answers"
 )
 
 // CollectDropsExpiredSpent checks that Collect drops spent logins, spent client assertions and
@@ -30,7 +30,7 @@ func CollectDropsExpiredSpent(t *testing.T, open func(t *testing.T) (store.Store
 	}{
 		{SpentLogins, store.Store.SpendLogin},
 		{SpentAssertions, store.Store.SpendAssertion},
-		{ConsentAnswerRecords, answerAllow},
+		{ConsentAnswers, answerAllow},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			s, rows := open(t)

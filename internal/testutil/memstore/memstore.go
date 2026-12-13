@@ -245,7 +245,7 @@ func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now tim
 	return s.Store.PriorAnswer(ctx, hash, now)
 }
 
-func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (recorded, first bool, err error) {
+func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error) {
 	if err := s.err("AnswerFlow"); err != nil {
 		return false, false, err
 	}

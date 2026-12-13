@@ -101,8 +101,8 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 	}
 	must(t, s.SpendLogin(ctx, login, at, later))         // not spent under the ended context
 	must(t, s.SpendAssertion(ctx, assertion, at, later)) // nor this
-	if recorded, first, err := s.AnswerFlow(ctx, flow, true, at, later); err != nil || !recorded || !first {
-		t.Errorf("an answer after the calls = %v, %v, %v; want it the first (none recorded under the ended context)", recorded, first, err)
+	if answer, first, err := s.AnswerFlow(ctx, flow, true, at, later); err != nil || !answer || !first {
+		t.Errorf("an answer after the calls = %v, %v, %v; want it the first (none recorded under the ended context)", answer, first, err)
 	}
 	if got, err := s.Client(ctx, c.ID); err != nil || !clientsEqual(got, c) {
 		t.Errorf("client after the calls: %+v, %v; want it unchanged (not used)", got, err)

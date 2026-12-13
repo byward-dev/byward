@@ -16,7 +16,7 @@ func TestCollectDropsExpiredSpentRecords(t *testing.T) {
 				return len(s.logins)
 			case storetest.SpentAssertions:
 				return len(s.asserts)
-			case storetest.ConsentAnswerRecords:
+			case storetest.ConsentAnswers:
 				return len(s.answers)
 			}
 			t.Fatalf("no count for %s", kind)
