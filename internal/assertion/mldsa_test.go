@@ -217,7 +217,8 @@ func TestAnMLDSAKeyThatIsNotSeedOnlyIsRefusedWithTheWayToOne(t *testing.T) {
 		inErr, notIn string
 	}
 	cases := map[string]refusal{
-		"another form": {mldsaPKCS8(t, 18, []byte{0x05, 0x00}), "want an ECDSA P-256 private key (ES256) or a seed-only ML-DSA private key", "openssl"},
+		"another form":         {mldsaPKCS8(t, 18, []byte{0x05, 0x00}), "want an ECDSA P-256 private key (ES256) or a seed-only ML-DSA private key", "openssl"},
+		"an empty private key": {mldsaPKCS8(t, 18, nil), "want an ECDSA P-256 private key (ES256) or a seed-only ML-DSA private key", "openssl"},
 	}
 	for arc, set := range map[int]string{17: "ML-DSA-44", 18: "ML-DSA-65", 19: "ML-DSA-87"} {
 		cases[set+" in OpenSSL's default form"] = refusal{mldsaPKCS8(t, arc, both), "openssl pkey -in <this file> -provparam ml-dsa.output_formats=seed-only", "cannot be converted"}

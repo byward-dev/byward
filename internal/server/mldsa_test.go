@@ -10,6 +10,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -128,3 +129,25 @@ func TestAnMLDSA87SigningKeyWarnsOfItsHeaderSize(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Doctor checks every JWKS document the proxy serves and names the signing key's algorithm, with the
+// ML-DSA key signing and with the EC key signing beside it (#817).
+func TestDoctorChecksBothJWKSDocumentsAndNamesTheSigningAlgorithm(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ec, ml      string
+		want, other string
+	}{
+		"the ML-DSA key signs": {"k1", "k2", "/.well-known/jwks-ml-dsa.json, which serves the signing key k2 (ML-DSA-65); ", "/.well-known/jwks.json answers too"},
+		"the EC key signs":     {"k2", "k1", "/.well-known/jwks.json, which serves the signing key k2 (ES256); ", "/.well-known/jwks-ml-dsa.json answers too"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := assertionkey.EmptyDir(t)
+			assertionkey.Write(t, dir, tc.ec, false)
+			assertionkey.WriteMLDSA(t, dir, tc.ml, mldsa.MLDSA65())
+			got := runProxy(t, "BYWARD_ASSERTION_KEYS_DIR="+dir).doctor(t)["identity assertion keys (discovery)"]
+			if got.Status != doctor.Pass || !strings.Contains(got.Message, tc.want) || !strings.HasSuffix(got.Message, tc.other) {
+				t.Fatalf("identity assertion keys (discovery): %+v, want it to pass naming %q and %q", got, tc.want, tc.other)
+			}
+		})
+	}
+}
