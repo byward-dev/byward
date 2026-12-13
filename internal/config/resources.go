@@ -51,6 +51,8 @@ type Resource struct {
 type Upstream struct {
 	// Name is the upstream's own name in its resource; "" for a resource's one upstream, which every
 	// resource has. Resource is the name of the resource it serves: "" for the flat settings' resource.
+	// Loading sets it from Resource.Name; a Config built by hand for a named resource sets it too, or
+	// the upstream is taken for the flat settings' (upstreamID, metrics, audit).
 	Name, Resource string
 
 	URL *url.URL // nil for a stdio upstream
@@ -101,8 +103,9 @@ type Upstream struct {
 	secretFiles []SecretFile
 }
 
-// Label names the upstream in a refusal or a session's upstream ID: its resource and its own name,
-// such as "resource a, upstream weather"; "" for the flat settings' resource's one upstream.
+// Label names the upstream in a session's upstream ID: its resource and its own name, such as
+// "resource a, upstream weather"; "" for the flat settings' resource's one upstream. Sessions are
+// sealed with it, so a changed label refuses every session a client holds.
 func (u *Upstream) Label() string {
 	var parts []string
 	if u.Resource != "" {

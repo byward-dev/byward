@@ -117,7 +117,7 @@ func TestTheFlatSettingsMakeOneUnnamedResourceAtThePublicURLsPath(t *testing.T) 
 	}
 	r := c.Resources[0]
 	if r.Name != "" || r.Path != "/mcp" || r.Upstream.URL.String() != "http://upstream:9000/mcp" || r.Scope != "files" || r.Upstream.Credential != "k3y" ||
-		r.Upstream.AssertionHeader != "X-Id" || r.settings != nil || r.Upstream.secretFiles != nil || r.Upstream.values != nil || r.Upstream.Resource != "" {
+		r.Upstream.AssertionHeader != "X-Id" || r.settings != nil || r.Upstream.secretFiles != nil || r.Upstream.values != nil || r.Upstream.Resource != "" || r.Upstream.Name != "" {
 		t.Errorf("the flat settings' resource = %+v", r)
 	}
 	if got := c.SecretFiles(); len(got) != 2 {
@@ -359,14 +359,22 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 		r.settings, r.values, r.Upstream.secretFiles, r.Upstream.values = nil, nil, nil, nil
 		return r
 	}
-	for key := range resourceSettings() {
+	for key, s := range resourceSettings() {
 		t.Run(key, func(t *testing.T) {
 			row, ok := rows[key]
 			if !ok {
 				t.Fatalf("no row gives %s a value: add one", key)
 			}
-			if reflect.DeepEqual(resource(t, row.given, row.oidc), resource(t, row.without, row.oidc)) {
+			given, without := resource(t, row.given, row.oidc), resource(t, row.without, row.oidc)
+			if reflect.DeepEqual(given, without) {
 				t.Errorf("a resource giving %s is the same as one without it: its value is dropped", key)
+			}
+			// The value lands at the key's level (#955): on the upstream, or on the resource itself.
+			onUpstream := !reflect.DeepEqual(given.Upstream, without.Upstream)
+			given.Upstream, without.Upstream = Upstream{}, Upstream{}
+			onResource := !reflect.DeepEqual(given, without)
+			if want := s.level() == levelUpstream; onUpstream != want || onResource == want {
+				t.Errorf("%s is at the level %s, but its value changes the upstream: %t, the resource itself: %t", key, s.level(), onUpstream, onResource)
 			}
 		})
 	}

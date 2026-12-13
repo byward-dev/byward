@@ -524,7 +524,7 @@ func TestOneResourcesAdmissionDoesNotStallAnother(t *testing.T) {
 }
 
 // The upstream ID sealed in an MCP session ID names its upstream; with a resources file it names the
-// resource too (TestTwoResourcesOnOneUpstreamRefuseEachOthersSessions shows the refusal it gives).
+// resource too, and an upstream's own name when it has one (TestTwoResourcesOnOneUpstreamRefuseEachOthersSessions shows the refusal it gives).
 // The flat settings keep the ID they had before resources files, so sessions outlive an upgrade.
 func TestTheUpstreamIDInSessionIDsNamesTheResourceAndKeepsTheFlatOne(t *testing.T) {
 	mail, _ := url.Parse("https://mail.internal/mcp")
