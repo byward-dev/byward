@@ -91,6 +91,7 @@ Then, for every deployment:
 - [Client metadata documents (CIMD)](how-to/cimd.md), [dynamic registration (DCR)](how-to/dcr.md), and
   [static clients](reference/static-clients.md).
 - [Headless callers with Entra app-only tokens](how-to/app-tokens.md).
+- [Agents with an ID-JAG from your IdP](how-to/id-jag.md) (Enterprise-Managed Authorization).
 
 ### Reference
 
