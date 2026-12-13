@@ -35,6 +35,8 @@ type conn struct {
 	h    http.Handler
 	log  *slog.Logger
 	ids  atomic.Int64
+	// changed is told a caller's list of this upstream changed: the upstream said so (§5, §10).
+	changed func(caller string)
 
 	mu       sync.Mutex
 	modern   bool
@@ -46,10 +48,12 @@ type conn struct {
 // capabilities (§3); never shared across users.
 type legacySession struct {
 	id, version string
+	stop        context.CancelFunc // ends its GET stream
 }
 
-func newConn(u Upstream, log *slog.Logger) *conn {
-	return &conn{name: u.Name, h: u.Handler, log: log, sessions: map[string]*legacySession{}}
+func newConn(u Upstream, log *slog.Logger, changed func(upstream, caller string)) *conn {
+	return &conn{name: u.Name, h: u.Handler, log: log, sessions: map[string]*legacySession{},
+		changed: func(caller string) { changed(u.Name, caller) }}
 }
 
 type fanOutKey struct{}
@@ -58,18 +62,48 @@ type fanOutKey struct{}
 // field of its own (§15, #917 G4).
 func FanOut(ctx context.Context) bool { return ctx.Value(fanOutKey{}) != nil }
 
-// send sends one request to the upstream for req's caller, in the upstream's era, and returns its
-// result or its JSON-RPC error. name is the tool's own name for Mcp-Name, "" for none. An error is
-// the upstream being unavailable: it could not be reached, answered no response, or was over a bound.
+// send sends one request to the upstream for req's caller and returns its result or its JSON-RPC
+// error. An upstream's request to the client on the way is refused. An error is the upstream being
+// unavailable: it could not be reached, answered no response, or was over a bound.
 func (c *conn) send(ctx context.Context, req request, method string, params json.RawMessage, name string, fanOut bool) (result, rpcErr json.RawMessage, err error) {
+	out, err := c.call(ctx, req, method, params, name, fanOut, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out.msg.Result, out.msg.Error, nil
+}
+
+// outcome is a call's: its response, or, when the caller may be asked, the upstream's request to
+// the client with the call's stream held open (a parked call, §3).
+type outcome struct {
+	msg   message
+	asked *message
+	park  *parkedStream
+}
+
+// parkedStream is a call to a 2025-11-25 upstream held open while its request to the client waits
+// for the answer.
+type parkedStream struct {
+	c      *conn
+	req    request
+	sess   *legacySession
+	st     *stream
+	want   json.RawMessage // the call's own id
+	cancel context.CancelFunc
+	ctx    context.Context
+}
+
+// call is send, which may also park: with canAsk, an upstream's request to the client ends the read
+// and is returned with the stream held open; without it, the request is refused and the read goes on.
+func (c *conn) call(ctx context.Context, req request, method string, params json.RawMessage, name string, fanOut, canAsk bool) (outcome, error) {
 	if fanOut {
 		ctx = context.WithValue(ctx, fanOutKey{}, true)
 	}
 	modern, err := c.era(ctx, req)
 	if err != nil {
-		return nil, nil, err
+		return outcome{}, err
 	}
-	if modern {
+	if modern { // a 2026-07-28 upstream asks within its result (input_required): nothing to park
 		h := c.headers(modernVersion)
 		h.Set("Mcp-Method", method)
 		if name != "" {
@@ -83,29 +117,99 @@ func (c *conn) send(ctx context.Context, req request, method string, params json
 			}
 		}
 		msg, _, err := c.roundTrip(ctx, req, h, c.request(method, withMeta(params, req.meta)))
-		if err != nil {
-			return nil, nil, err
-		}
-		return msg.Result, msg.Error, nil
+		return outcome{msg: msg}, err
 	}
 	for attempt := 0; ; attempt++ {
 		s, err := c.legacySession(ctx, req)
 		if err != nil {
-			return nil, nil, err
+			return outcome{}, err
 		}
-		h := c.headers(s.version)
-		if s.id != "" {
-			h.Set("Mcp-Session-Id", s.id)
-		}
-		msg, status, err := c.roundTrip(ctx, req, h, c.request(method, params))
-		if status == http.StatusNotFound && s.id != "" && attempt == 0 { // the upstream ended it: open another, once
-			c.dropSession(req, s)
-			continue
-		}
+		body := c.request(method, params)
+		var want message
+		_ = json.Unmarshal(body, &want)
+		// A call outlives its client request only once parked; until then the client's end ends it.
+		base, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		stop := context.AfterFunc(ctx, cancel)
+		st, err := c.open(base, req, http.MethodPost, c.sessionHeaders(s), body)
 		if err != nil {
-			return nil, nil, err
+			stop()
+			cancel()
+			if st != nil && st.status == http.StatusNotFound && s.id != "" && attempt == 0 { // the upstream ended it: open another, once
+				c.dropSession(req, s)
+				continue
+			}
+			return outcome{}, err
 		}
-		return msg.Result, msg.Error, nil
+		p := &parkedStream{c: c, req: req, sess: s, st: st, want: want.ID, cancel: cancel, ctx: base}
+		out, err := p.read(canAsk)
+		if out.park == nil {
+			stop()
+			cancel()
+			st.close()
+		} else {
+			stop() // parked: the client's request has ended, the call has not
+		}
+		return out, err
+	}
+}
+
+// read reads the call's stream until its response, or an upstream request: parked with canAsk,
+// refused without.
+func (p *parkedStream) read(canAsk bool) (outcome, error) {
+	for {
+		msg, err := p.st.next(p.want, p.c.notified(p.req.caller))
+		if err != nil {
+			return outcome{}, err
+		}
+		if msg.Method == "" {
+			return outcome{msg: msg}, nil
+		}
+		if canAsk && msg.Method == "elicitation/create" { // §3 offers no roots or sampling, so elicitation alone is parked
+			return outcome{asked: &msg, park: p}, nil
+		}
+		refusal, _ := json.Marshal(map[string]any{"code": codeMethodNotFound, "message": "The client cannot be asked through the gateway"})
+		if err := p.answer(message{JSONRPC: "2.0", ID: msg.ID, Error: refusal}); err != nil {
+			return outcome{}, err
+		}
+	}
+}
+
+// resume answers the upstream's request with the client's answer and reads on.
+func (p *parkedStream) resume(answer json.RawMessage, id json.RawMessage) (outcome, error) {
+	if err := p.answer(message{JSONRPC: "2.0", ID: id, Result: answer}); err != nil {
+		p.end()
+		return outcome{}, err
+	}
+	out, err := p.read(true)
+	if out.park == nil {
+		p.end()
+	}
+	return out, err
+}
+
+// end gives up a parked call: its stream is closed and its sub-request cancelled.
+func (p *parkedStream) end() {
+	p.st.close()
+	p.cancel()
+}
+
+// answer sends a response to the upstream's request in the call's session.
+func (p *parkedStream) answer(m message) error {
+	b, _ := json.Marshal(m)
+	_, _, err := p.c.roundTrip(p.ctx, p.req, p.c.sessionHeaders(p.sess), b)
+	if errors.Is(err, errNoMessage) {
+		return nil
+	}
+	return err
+}
+
+// notified handles a notification on an upstream stream: a changed tool list invalidates the
+// caller's list and tells their sessions (§5, §10).
+func (c *conn) notified(caller string) func(message) {
+	return func(m message) {
+		if m.Method == "notifications/tools/list_changed" && c.changed != nil {
+			c.changed(caller)
+		}
 	}
 }
 
@@ -122,8 +226,8 @@ func (c *conn) era(ctx context.Context, req request) (bool, error) {
 	h := c.headers(modernVersion)
 	h.Set("Mcp-Method", "server/discover")
 	msg, status, err := c.roundTrip(probe, req, h, c.request("server/discover", withMeta(json.RawMessage(`{}`), req.meta)))
-	if err != nil && status == 0 {
-		return false, err // not reached: no verdict
+	if err != nil && (status == 0 || status >= http.StatusInternalServerError) {
+		return false, err // not reached, or failing: no verdict, or a down upstream would be taken for legacy
 	}
 	var res struct {
 		Versions []string `json:"supportedVersions"`
@@ -136,7 +240,7 @@ func (c *conn) era(ctx context.Context, req request) (bool, error) {
 }
 
 // legacySession is req's caller's session with a 2025-11-25 upstream, opened with initialize and the
-// client's own capabilities when there is none yet.
+// client's own capabilities when there is none yet. Once open, the core listens on its GET stream.
 func (c *conn) legacySession(ctx context.Context, req request) (*legacySession, error) {
 	key := req.caller + "\x00" + string(req.meta.Caps)
 	c.mu.Lock()
@@ -166,17 +270,34 @@ func (c *conn) legacySession(ctx context.Context, req request) (*legacySession, 
 		return nil, errors.New("it refused initialize")
 	}
 	s = &legacySession{id: hdr.Get("Mcp-Session-Id"), version: res.Version}
-	h := c.headers(s.version)
-	if s.id != "" {
-		h.Set("Mcp-Session-Id", s.id)
-	}
-	if _, _, err := c.roundTrip(ctx, req, h, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); err != nil && !errors.Is(err, errNoMessage) {
+	if _, _, err := c.roundTrip(ctx, req, c.sessionHeaders(s), []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); err != nil && !errors.Is(err, errNoMessage) {
 		return nil, err
 	}
+	// SPIKE (#907): the GET stream outlives the client request that opened the session, with its
+	// identity; it holds one of the upstream's stream slots, and nothing expires it yet (§3 finding).
+	listen, stop := context.WithCancel(context.WithValue(context.WithoutCancel(ctx), fanOutKey{}, true))
+	s.stop = stop
 	c.mu.Lock()
 	c.sessions[key] = s
 	c.mu.Unlock()
+	if s.id != "" {
+		go c.listen(listen, req, s)
+	}
 	return s, nil
+}
+
+// listen reads the session's GET stream, where a 2025-11-25 upstream sends what it says outside a
+// request: a changed tool list among it.
+func (c *conn) listen(ctx context.Context, req request, s *legacySession) {
+	h := c.sessionHeaders(s)
+	h.Del("Content-Type")
+	h.Set("Accept", "text/event-stream")
+	st, err := c.open(ctx, req, http.MethodGet, h, nil)
+	if err != nil {
+		return // no GET stream (405) or unreachable: nothing to hear
+	}
+	defer st.close()
+	_, _ = st.next(nil, c.notified(req.caller))
 }
 
 func (c *conn) dropSession(req request, s *legacySession) {
@@ -186,6 +307,9 @@ func (c *conn) dropSession(req request, s *legacySession) {
 		delete(c.sessions, key)
 	}
 	c.mu.Unlock()
+	if s.stop != nil {
+		s.stop()
+	}
 }
 
 // headers are a sub-request's: set from the core's values, never copied from the client's request
@@ -196,6 +320,15 @@ func (c *conn) headers(version string) http.Header {
 	h.Set("Accept", "application/json, text/event-stream")
 	if version != "" {
 		h.Set("Mcp-Protocol-Version", version)
+	}
+	return h
+}
+
+// sessionHeaders are headers for a request in s.
+func (c *conn) sessionHeaders(s *legacySession) http.Header {
+	h := c.headers(s.version)
+	if s.id != "" {
+		h.Set("Mcp-Session-Id", s.id)
 	}
 	return h
 }
@@ -229,27 +362,66 @@ func withMeta(params json.RawMessage, meta clientMeta) json.RawMessage {
 
 var errNoMessage = errors.New("it answered no message")
 
-// roundTrip sends body through the upstream's adapter and reads the response to it; status is the
-// HTTP status, 0 when none came.
+// roundTrip sends body and reads the response to it; status is the HTTP status, 0 when none came.
 func (c *conn) roundTrip(ctx context.Context, req request, h http.Header, body []byte) (message, int, error) {
-	msg, status, _, err := c.exchange(ctx, req, h, body)
-	return msg, status, err
+	msg, st, err := c.exchange(ctx, req, h, body)
+	if st == nil {
+		return msg, 0, err
+	}
+	return msg, st.status, err
 }
 
 func (c *conn) roundTripHeader(ctx context.Context, req request, h http.Header, body []byte) (message, http.Header, error) {
-	msg, _, hdr, err := c.exchange(ctx, req, h, body)
-	return msg, hdr, err
+	msg, st, err := c.exchange(ctx, req, h, body)
+	if st == nil {
+		return msg, nil, err
+	}
+	return msg, st.header, err
 }
 
-// exchange runs one sub-request through the adapter, as the client's request would: the adapter
-// sets the upstream's URL, strips, credential and assertion (invariants 1, 16, 22). The response is
-// read as it streams, so a stream's events are seen as they come.
-func (c *conn) exchange(ctx context.Context, req request, h http.Header, body []byte) (message, int, http.Header, error) {
-	ctx, cancel := context.WithCancel(subContext(ctx))
+// exchange is one request and its response, the stream closed once read. A request from the
+// upstream on the way is refused (it cannot be asked of anyone here).
+func (c *conn) exchange(ctx context.Context, req request, h http.Header, body []byte) (message, *stream, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	sub, err := http.NewRequestWithContext(ctx, http.MethodPost, req.r.URL.String(), bytes.NewReader(body))
+	st, err := c.open(ctx, req, http.MethodPost, h, body)
 	if err != nil {
-		return message{}, 0, nil, err
+		return message{}, st, err
+	}
+	defer st.close()
+	var want message
+	_ = json.Unmarshal(body, &want)
+	for {
+		msg, err := st.next(want.ID, c.notified(req.caller))
+		if err != nil || msg.Method == "" {
+			return msg, st, err
+		}
+	}
+}
+
+// stream is an open sub-response: its status and headers, and its body as it streams.
+type stream struct {
+	status int
+	header http.Header
+	sse    bool
+	br     *bufio.Reader
+	close  func()
+}
+
+// open runs one sub-request through the adapter, as the client's request would: the adapter sets
+// the upstream's URL, strips, credential and assertion (invariants 1, 16, 22). It returns once the
+// response's head is in; the stream is nil only when none came. A status other than 200 is an
+// error, with the stream (closed) for its status. ctx ends the sub-request.
+func (c *conn) open(ctx context.Context, req request, method string, h http.Header, body []byte) (*stream, error) {
+	ctx, cancel := context.WithCancel(subContext(ctx))
+	var rd io.Reader = http.NoBody
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	sub, err := http.NewRequestWithContext(ctx, method, req.r.URL.String(), rd)
+	if err != nil {
+		cancel()
+		return nil, err
 	}
 	sub.Header, sub.Host, sub.RemoteAddr, sub.Proto, sub.ProtoMajor, sub.ProtoMinor = h, req.r.Host, req.r.RemoteAddr, req.r.Proto, req.r.ProtoMajor, req.r.ProtoMinor
 	pr, pw := io.Pipe()
@@ -266,55 +438,64 @@ func (c *conn) exchange(ctx context.Context, req request, h http.Header, body []
 		}()
 		c.h.ServeHTTP(w, sub)
 	}()
-	defer func() { cancel(); _ = pr.Close(); <-done }()
+	var once sync.Once
+	closeFn := func() { once.Do(func() { cancel(); _ = pr.Close(); <-done }) }
 	var head subHead
 	select {
 	case head = <-w.head:
 	case <-ctx.Done():
-		return message{}, 0, nil, context.Cause(ctx)
+		closeFn()
+		return nil, context.Cause(ctx)
 	}
-	switch {
-	case head.status == http.StatusAccepted:
-		return message{}, head.status, head.header, errNoMessage
-	case head.status != http.StatusOK:
-		return message{}, head.status, head.header, fmt.Errorf("it answered HTTP %d", head.status)
-	}
-	var want message
-	_ = json.Unmarshal(body, &want)
-	limited := &boundedReader{r: pr, left: maxResponseBytes}
+	limit := int64(maxResponseBytes)
 	if FanOut(ctx) {
-		limited.left = 4 << 20 // SPIKE (#907): Config.MaxListBytes is not threaded here yet
+		limit = 4 << 20 // SPIKE (#907): Config.MaxListBytes is not threaded here yet
 	}
 	ct, _, _ := mime.ParseMediaType(head.header.Get("Content-Type"))
-	if ct == "text/event-stream" {
-		msg, err := readEvents(limited, want.ID)
-		return msg, head.status, head.header, err
+	st := &stream{status: head.status, header: head.header, sse: ct == "text/event-stream",
+		br: bufio.NewReader(&boundedReader{r: pr, left: limit}), close: closeFn}
+	switch head.status {
+	case http.StatusOK:
+		return st, nil
+	case http.StatusAccepted:
+		closeFn()
+		return st, errNoMessage
 	}
-	b, err := io.ReadAll(limited)
-	if err != nil {
-		return message{}, head.status, head.header, err
-	}
-	var msg message
-	if json.Unmarshal(b, &msg) != nil || (msg.Result == nil && msg.Error == nil) {
-		return message{}, head.status, head.header, errNoMessage
-	}
-	return msg, head.status, head.header, nil
+	closeFn()
+	return st, fmt.Errorf("it answered HTTP %d", head.status)
 }
 
-// readEvents reads an SSE stream until the response with id. SPIKE (#907): the upstream's requests
-// and notifications on it are dropped; phase 2 parks an elicitation here.
-func readEvents(r io.Reader, id json.RawMessage) (message, error) {
-	br := bufio.NewReader(r)
+// next reads the stream until the response with id want, or a request from the upstream; each
+// notification on the way goes to notify. A body that is not a stream is one message.
+func (s *stream) next(want json.RawMessage, notify func(message)) (message, error) {
+	if !s.sse {
+		b, err := io.ReadAll(s.br)
+		if err != nil {
+			return message{}, err
+		}
+		var msg message
+		if json.Unmarshal(b, &msg) != nil || (msg.Result == nil && msg.Error == nil) {
+			return message{}, errNoMessage
+		}
+		return msg, nil
+	}
 	var data []string
 	for {
-		line, err := br.ReadString('\n')
+		line, err := s.br.ReadString('\n')
 		line = strings.TrimRight(line, "\r\n")
 		if after, ok := strings.CutPrefix(line, "data:"); ok {
 			data = append(data, strings.TrimPrefix(after, " "))
 		} else if line == "" && len(data) > 0 {
 			var msg message
-			if json.Unmarshal([]byte(strings.Join(data, "\n")), &msg) == nil && msg.Method == "" && bytes.Equal(msg.ID, id) {
-				return msg, nil
+			if json.Unmarshal([]byte(strings.Join(data, "\n")), &msg) == nil {
+				switch {
+				case msg.Method != "" && msg.ID == nil:
+					notify(msg)
+				case msg.Method != "":
+					return msg, nil
+				case want != nil && bytes.Equal(msg.ID, want):
+					return msg, nil
+				}
 			}
 			data = nil
 		}

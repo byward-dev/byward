@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"net/http"
@@ -119,7 +120,7 @@ func TestAGatewayResourceMergesItsUpstreamsToolsAndRoutesEachCall(t *testing.T) 
 	for _, tl := range list.Tools {
 		names = append(names, tl.Name)
 	}
-	if want := []string{"weather_forecast", "files_whoami", "files_elicit"}; !slices.Equal(names, want) {
+	if want := []string{"weather_forecast", "files_whoami", "files_elicit", "files_changetools"}; !slices.Equal(names, want) {
 		t.Fatalf("tools/list: %v, want %v", names, want)
 	}
 	if got := text(t, s.rpc("tools/call", map[string]any{"name": "files_whoami", "arguments": map[string]int{"x": 1}}).Result); got != `fakestdio {"x":1}` {
@@ -272,5 +273,123 @@ func TestAListDeadlineOfTheCoreEndsASlowRelayUpstreamWithoutARelayError(t *testi
 	t.Logf("relay logs on the core's deadline:\n%s", logs.String())
 	if strings.Contains(logs.String(), `"level":"ERROR"`) {
 		t.Errorf("the relay logged an error for the core's own deadline")
+	}
+}
+
+// modernAt posts a 2026-07-28 request for method with params (a JSON object's members, without
+// braces) to the resource a with the token access, and returns the response's result.
+func (e *severalEnv) modernAt(access, method, name, params string) json.RawMessage {
+	e.t.Helper()
+	h := mcpHeader(access)
+	h.Set("Mcp-Method", method)
+	h.Set("Mcp-Protocol-Version", "2026-07-28")
+	if name != "" {
+		h.Set("Mcp-Name", name)
+	}
+	w := e.rpcWith(resourceA, h, `{"jsonrpc":"2.0","id":3,"method":"`+method+`","params":{`+params+
+		`"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}}}}`)
+	var msg struct{ Result json.RawMessage }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &msg) != nil || msg.Result == nil {
+		e.t.Fatalf("%s at the gateway: %d %s", method, w.Code, w.Body)
+	}
+	return msg.Result
+}
+
+// ADR-0036 §3, §17: a 2025-11-25 stdio upstream's in-call elicitation reaches a 2026-07-28 client as
+// input_required, the call parked; the client's retry with the answer resumes it, and the client
+// gets the upstream's result, which here is the answer the process was given.
+func TestAParkedElicitationOfALegacyStdioUpstreamReachesAModernClientAndBack(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: modernWeather})
+	access, _ := e.tokenFor(resourceA)
+	var asked struct {
+		ResultType    string
+		RequestState  string
+		InputRequests map[string]struct {
+			Method string
+			Params json.RawMessage
+		}
+	}
+	res := e.modernAt(access, "tools/call", "files_elicit", `"name":"files_elicit","arguments":{"message":"Proceed?","requestedSchema":{"type":"object"}},`)
+	if json.Unmarshal(res, &asked) != nil || asked.ResultType != "input_required" || asked.RequestState == "" ||
+		asked.InputRequests["input"].Method != "elicitation/create" || string(asked.InputRequests["input"].Params) != `{"message":"Proceed?","requestedSchema":{"type":"object"}}` {
+		t.Fatalf("the first call: %s, want input_required asking the process's elicitation", res)
+	}
+	res = e.modernAt(access, "tools/call", "files_elicit", `"name":"files_elicit","requestState":"`+asked.RequestState+
+		`","inputResponses":{"input":{"action":"accept","content":{"ok":true}}},`)
+	var done map[string]any
+	if json.Unmarshal(res, &done) != nil || done["resultType"] != "complete" || done["action"] != "accept" {
+		t.Errorf("the retry: %s, want complete with the process's result: the answer it was given", res)
+	}
+}
+
+// stream opens a GET stream of the gateway session s through the live server; lines gets each line.
+func (s gatewaySession) stream() (lines <-chan string) {
+	s.e.t.Helper()
+	r, _ := http.NewRequest(http.MethodGet, s.e.live+"/a", nil)
+	r.Host = "mcp.example.com"
+	r.Header = mcpHeader(s.access)
+	r.Header.Set("Accept", "text/event-stream")
+	r.Header.Set(mcpsession.Header, s.id)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		s.e.t.Fatalf("GET stream: %v %v", err, resp)
+	}
+	s.e.t.Cleanup(func() { _ = resp.Body.Close() })
+	ch := make(chan string, 16)
+	go func() {
+		defer close(ch)
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			ch <- sc.Text()
+		}
+	}()
+	return ch
+}
+
+// heard waits up to 5 s for a list_changed on lines.
+func heard(lines <-chan string) bool {
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				return false
+			}
+			if strings.Contains(l, "notifications/tools/list_changed") {
+				return true
+			}
+		case <-deadline:
+			return false
+		}
+	}
+}
+
+// ADR-0036 §10, §17: a 2025-11-25 stdio upstream that says its tools changed, outside any request,
+// reaches every gateway session of its user through each session's GET stream.
+func TestAStdioUpstreamsListChangedReachesEveryGatewaySessionOfItsUser(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: modernWeather})
+	one, two := e.openGateway(), e.openGateway()
+	streams := []<-chan string{one.stream(), two.stream()}
+	one.rpc("tools/list", struct{}{})
+	time.Sleep(200 * time.Millisecond) // the core's GET stream to the process's session opens after its initialize
+	if got := text(t, one.rpc("tools/call", map[string]any{"name": "files_changetools"}).Result); got != "changing" {
+		t.Fatalf("files_changetools: %q", got)
+	}
+	for i, s := range streams {
+		if !heard(s) {
+			t.Errorf("session %d heard no list_changed", i+1)
+		}
+	}
+}
+
+// #917 G6: a gateway session is sealed for its resource, so it is refused at another (invariant 21).
+func TestAGatewaySessionIsRefusedAtAnotherResource(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: modernWeather})
+	s := e.openGateway()
+	access, _ := e.tokenFor(resourceB)
+	h := mcpHeader(access)
+	h.Set(mcpsession.Header, s.id)
+	if w := e.rpcWith(resourceB, h, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); w.Code != http.StatusNotFound {
+		t.Errorf("the gateway's session at b: %d, want 404", w.Code)
 	}
 }

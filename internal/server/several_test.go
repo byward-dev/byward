@@ -47,6 +47,8 @@ type severalEnv struct {
 	internal http.Handler
 	logs     *logsink.Buffer
 	cfg      *config.Config
+	// live is the URL of a server serving public, for streams. SPIKE (#907).
+	live string
 }
 
 func severalServer(t *testing.T) *severalEnv {
@@ -208,7 +210,7 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	})
 	h := httptest.NewServer(srv.Public.Handler)
 	t.Cleanup(h.Close)
-	e := &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}
+	e := &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg, live: h.URL}
 	if srv.Internal != nil {
 		e.internal = srv.Internal.Handler
 	}

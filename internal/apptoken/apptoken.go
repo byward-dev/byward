@@ -112,7 +112,7 @@ func (v *Validator) Validate(ctx context.Context, raw string) (resource.Identity
 		return v.reject(resource.ErrInvalid, Revoked, &app)
 	}
 	v.cfg.Count(Accepted)
-	id := resource.Identity{Subject: app.Key(), ClientID: app.ClientID, PrincipalType: resource.PrincipalClient, Roles: app.Roles}
+	id := resource.Identity{Subject: app.Key(), ClientID: app.ClientID, PrincipalType: resource.PrincipalClient, Roles: app.Roles, ExpiresAt: app.Expiry}
 	if v.firstUse(app) {
 		id.Audit = &audit.Event{Name: audit.AppTokenAccepted, Outcome: audit.Success, UserKey: app.Key(), ClientID: app.ClientID, IdP: v.cfg.IdP}
 	}

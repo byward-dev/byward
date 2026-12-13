@@ -59,6 +59,7 @@ func (g *Gateway) catalogue(req request, fresh bool) *catalogue {
 				if g.c.Omitted != nil {
 					g.c.Omitted(req.r, c.name, l.reason)
 				}
+				g.retry(req, c)
 			}
 			g.lists.put(key, l)
 			lists[i] = l
@@ -173,6 +174,12 @@ func (c *listCache) get(k listKey) *upstreamList {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.m[k]
+}
+
+func (c *listCache) drop(k listKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.m, k)
 }
 
 func (c *listCache) put(k listKey, l *upstreamList) {

@@ -234,6 +234,9 @@ func downstreamTokenFix(r *config.Resource) string {
 // that fronts the same upstream (ADR-0035 §4). The flat settings' unnamed resource keeps the ID it
 // had, so its sessions outlive an upgrade.
 func upstreamID(r *config.Resource) string {
+	if len(r.Gateway) > 0 { // the gateway's own sessions, one ID for the resource (#917 G6). SPIKE (#907).
+		return "resource " + r.Name + ": gateway"
+	}
 	var id string
 	if r.Upstream.Command != nil {
 		id = "stdio:" + stdioName(r)

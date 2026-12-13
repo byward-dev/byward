@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/resource"
 )
@@ -19,7 +20,11 @@ import (
 type users struct{}
 
 func (users) Validate(_ context.Context, tok string) (resource.Identity, error) {
-	return resource.Identity{Subject: tok, PrincipalType: resource.PrincipalUser}, nil
+	id := resource.Identity{Subject: tok, PrincipalType: resource.PrincipalUser}
+	if tok == "short" { // a token with 90 s left
+		id.ExpiresAt = time.Now().Add(90 * time.Second)
+	}
+	return id, nil
 }
 
 // served is g behind Guard, so each request carries its user's identity.
@@ -224,5 +229,171 @@ func TestAMismatchedMirroredHeaderOrABatchIsRefused(t *testing.T) {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), c.want) {
 			t.Errorf("%s: %d %s, want 400 %s", c.name, w.Code, w.Body, c.want)
 		}
+	}
+}
+
+// ADR-0036 §12, #917 G8: a whole list's ttlMs is capped at the token's remaining life.
+func TestAListsTTLIsCappedAtTheTokensRemainingLife(t *testing.T) {
+	h := served(New(Config{Upstreams: []Upstream{{"a", &modernUpstream{tools: fixed("t")}}}}))
+	_, body := modernCall(t, h, "short", "tools/list", nil)
+	var m struct {
+		Result struct {
+			TTL *int64 `json:"ttlMs"`
+		}
+	}
+	if json.Unmarshal([]byte(body), &m) != nil || m.Result.TTL == nil || *m.Result.TTL <= 80_000 || *m.Result.TTL > 90_000 {
+		t.Errorf("tools/list for a token with 90 s left: %s, want ttlMs at most 90000", body)
+	}
+}
+
+// legacySession opens a 2025-11-25 session as user at the live gateway url and returns its ID.
+func legacyOpen(t *testing.T, url, user string) string {
+	t.Helper()
+	r, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`))
+	r.Header.Set("Authorization", "Bearer "+user)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("initialize: %v %v", err, resp)
+	}
+	_ = resp.Body.Close()
+	return resp.Header.Get("Mcp-Session-Id")
+}
+
+// listenAt opens session sid's GET stream as user; the channel gets a value for each list_changed.
+func listenAt(t *testing.T, url, user, sid string) <-chan struct{} {
+	t.Helper()
+	r, _ := http.NewRequest(http.MethodGet, url, nil)
+	r.Header.Set("Authorization", "Bearer "+user)
+	r.Header.Set("Mcp-Session-Id", sid)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET stream: %v %v", err, resp)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	ch := make(chan struct{}, 4)
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(buf)
+			if strings.Contains(string(buf[:n]), "notifications/tools/list_changed") {
+				ch <- struct{}{}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ch
+}
+
+func within(ch <-chan struct{}, d time.Duration) bool {
+	select {
+	case <-ch:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// ADR-0036 §5, §10: an upstream left out of a caller's list is asked again in the background, and
+// once it answers, every session of that caller hears list_changed, and no other caller's does.
+func TestAnUpstreamThatRecoversSendsListChangedToEverySessionOfItsCaller(t *testing.T) {
+	a := &modernUpstream{tools: fixed("t")}
+	a.down.Store(true)
+	srv := httptest.NewServer(served(New(Config{Upstreams: []Upstream{{"a", a}}, RetryAfter: 20 * time.Millisecond})))
+	t.Cleanup(srv.Close)
+	alice1, alice2, bob := legacyOpen(t, srv.URL, "alice"), legacyOpen(t, srv.URL, "alice"), legacyOpen(t, srv.URL, "bob")
+	heard := map[string]<-chan struct{}{"alice's first": listenAt(t, srv.URL, "alice", alice1), "alice's second": listenAt(t, srv.URL, "alice", alice2), "bob's": listenAt(t, srv.URL, "bob", bob)}
+	r, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r.Header.Set("Authorization", "Bearer alice")
+	r.Header.Set("Mcp-Session-Id", alice1)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	a.down.Store(false)
+	for _, who := range []string{"alice's first", "alice's second"} {
+		if !within(heard[who], 5*time.Second) {
+			t.Errorf("%s session heard no list_changed", who)
+		}
+	}
+	if within(heard["bob's"], 300*time.Millisecond) {
+		t.Error("bob's session heard alice's list_changed")
+	}
+}
+
+// legacyElicitor is a 2025-11-25 upstream whose tools/call of ask asks the client with
+// elicitation/create on the call's stream and answers the client's answer, which reaches it as a
+// POST of the response. ended is closed when a held call's request ends without an answer.
+type legacyElicitor struct {
+	answers chan json.RawMessage
+	ended   chan struct{}
+	once    sync.Once
+}
+
+func (u *legacyElicitor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost { // no GET stream
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var m message
+	_ = json.NewDecoder(r.Body).Decode(&m)
+	switch {
+	case m.Method == "server/discover":
+		writeError(w, http.StatusBadRequest, m.ID, codeInvalidParams, "Invalid params")
+	case m.Method == "initialize":
+		w.Header().Set("Mcp-Session-Id", "upstream-session")
+		writeResult(w, m.ID, json.RawMessage(`{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}`))
+	case m.Method == "" || strings.HasPrefix(m.Method, "notifications/"): // the client's answer, or a notification
+		if m.Method == "" {
+			u.answers <- m.Result
+		}
+		w.WriteHeader(http.StatusAccepted)
+	case m.Method == "tools/list":
+		writeResult(w, m.ID, json.RawMessage(`{"tools":[{"name":"ask","inputSchema":{"type":"object"}}]}`))
+	case m.Method == "tools/call":
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"jsonrpc":"2.0","id":"srv-1","method":"elicitation/create","params":{"message":"ok?"}}` + "\n\n"))
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case a := <-u.answers:
+			_, _ = w.Write([]byte(`data: {"jsonrpc":"2.0","id":` + string(m.ID) + `,"result":{"content":[],"structuredContent":` + string(a) + `}}` + "\n\n"))
+		case <-r.Context().Done():
+			u.once.Do(func() { close(u.ended) })
+		}
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// ADR-0036 §3: a parked call's requestState is the caller's own: another caller presenting it starts
+// a call of their own and never resumes it; once it has waited ParkFor, the parked call ends at the
+// upstream and its requestState is no longer known.
+func TestAParkedCallResumesOnlyForItsCallerAndEndsAfterParkFor(t *testing.T) {
+	u := &legacyElicitor{answers: make(chan json.RawMessage, 1), ended: make(chan struct{})}
+	h := served(New(Config{Upstreams: []Upstream{{"a", u}}, ParkFor: 300 * time.Millisecond}))
+	state := func(body string) string {
+		var m struct{ Result struct{ RequestState string } }
+		_ = json.Unmarshal([]byte(body), &m)
+		return m.Result.RequestState
+	}
+	_, body := modernCall(t, h, "alice", "tools/call", map[string]any{"name": "a_ask"})
+	alices := state(body)
+	if alices == "" {
+		t.Fatalf("alice's call: %s, want input_required", body)
+	}
+	_, body = modernCall(t, h, "bob", "tools/call", map[string]any{"name": "a_ask", "requestState": alices, "inputResponses": map[string]any{"input": map[string]string{"action": "accept"}}})
+	if bobs := state(body); bobs == "" || bobs == alices {
+		t.Errorf("bob presenting alice's requestState: %s, want a parked call of his own", body)
+	}
+	select {
+	case <-u.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no parked call ended after ParkFor")
+	}
+	_, body = modernCall(t, h, "alice", "tools/call", map[string]any{"name": "a_ask", "requestState": alices, "inputResponses": map[string]any{"input": map[string]string{"action": "accept"}}})
+	if s := state(body); s == "" || s == alices {
+		t.Errorf("alice's requestState after ParkFor: %s, want it unknown, so a new call", body)
 	}
 }

@@ -172,6 +172,10 @@ func TestAValidAccessTokenGivesTheUserAndTheSealedClaims(t *testing.T) {
 	}
 	got, err := v.Validate(context.Background(), mustSeal(t, s, Access, c))
 	want := resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims}
+	if !got.ExpiresAt.Equal(c.ExpiresAt) { // the token's expiry, for a gateway list's ttlMs (SPIKE #907)
+		t.Errorf("ExpiresAt %v, want the token's %v", got.ExpiresAt, c.ExpiresAt)
+	}
+	got.ExpiresAt = time.Time{}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Validate: %+v, %v; want %+v", got, err, want)
 	}

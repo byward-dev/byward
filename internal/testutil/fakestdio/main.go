@@ -302,7 +302,8 @@ type message struct {
 //	             written as given, as its progressToken (none when params.token is absent), then the
 //	             result "ok"
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
-//	tools/list   the tools whoami and elicit (the gateway spike, #907)
+//	tools/list   the tools whoami, elicit and changetools (the gateway spike, #907); a call to changetools answers,
+//	             then sends notifications/tools/list_changed after 50 ms (outside any request)
 //	tools/call   of the tool "whoami": a text result naming the fake and the arguments; of the tool "elicit": an elicitation/create request to the client with
 //	             params.arguments as its params; the result is the client's answer. Any other tool
 //	             is held like "hold", silently
@@ -488,6 +489,14 @@ func serveMCP() {
 				result(m.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": "fakestdio " + string(call.Arguments)}}})
 				break
 			}
+			if call.Name == "changetools" { // answers, then says its tools changed, outside the request (#907)
+				result(m.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": "changing"}}})
+				go func() {
+					time.Sleep(50 * time.Millisecond)
+					write(message{Method: "notifications/tools/list_changed"})
+				}()
+				break
+			}
 			if call.Name != "elicit" {
 				held = append(held, m.ID)
 				break
@@ -500,6 +509,7 @@ func serveMCP() {
 			result(m.ID, map[string]any{"tools": []map[string]any{
 				{"name": "whoami", "description": "Says who answered.", "inputSchema": map[string]any{"type": "object"}},
 				{"name": "elicit", "description": "Asks the user.", "inputSchema": map[string]any{"type": "object"}},
+				{"name": "changetools", "description": "Changes its tools.", "inputSchema": map[string]any{"type": "object"}},
 			}})
 		case "release":
 			for _, id := range held {
