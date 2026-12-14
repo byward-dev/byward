@@ -254,7 +254,7 @@ const maxUpstreamCredential = 4 << 10
 
 // upstreamCredential reads the operator's upstream credential (ADR-0016 §7): only for an HTTP
 // upstream (beside a stdio one, its StdioHint refuses it), a header value without control
-// characters, in a header that is not the assertion's. The credential's errors name it as the
+// characters other than a tab (RFC 9110 §5.5 allows HTAB inside a field value), in a header that is not the assertion's. The credential's errors name it as the
 // operator gave it (Value.nameAsGiven), never its value.
 func (c *Config) upstreamCredential(u *Upstream, v *Values) []error {
 	credentialName, credentialHeaderName := v.NameAsGiven("upstream-credential"), v.NameAsGiven("upstream-credential-header")
@@ -271,7 +271,7 @@ func (c *Config) upstreamCredential(u *Upstream, v *Values) []error {
 	var errs []error
 	emptyFile := v.emptySecret("upstream-credential")
 	// In the one format, named as the operator gave it: the length only, never the credential.
-	want := fmt.Sprintf("one header value of at most %d bytes on one line, without control characters or white space at either end", maxUpstreamCredential)
+	want := fmt.Sprintf("one header value of at most %d bytes on one line, without control characters other than a tab, or white space at either end", maxUpstreamCredential)
 	refused := func(cred, reason string) error { return refusedForm(val, whole, cred, want, reason) } // an inline value, accepted under --dev, is named by its variable
 	switch cred := parseText(val); {
 	case emptyFile != nil:
@@ -279,7 +279,7 @@ func (c *Config) upstreamCredential(u *Upstream, v *Values) []error {
 	case len(cred) > maxUpstreamCredential:
 		errs = append(errs, refused(cred, fmt.Sprintf("it is %d bytes long", len(cred))))
 	case strings.ContainsFunc(cred, func(r rune) bool { return r != '\t' && (r < 0x20 || r == 0x7f) }):
-		errs = append(errs, refused(cred, "it has a control character or a line break"))
+		errs = append(errs, refused(cred, "it has a control character other than a tab, or a line break"))
 	case cred != strings.TrimSpace(cred):
 		errs = append(errs, refused(cred, "it starts or ends with white space"))
 	default:

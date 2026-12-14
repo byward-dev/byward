@@ -10,7 +10,8 @@ on Entra and partners on Google or their own Okta, say, there are two ways to se
 - **Run one byward per IdP**, for user groups that never mix
   ([below](#one-byward-per-idp)).
 
-[What doesn't work behind a broker](#what-doesnt-work-behind-a-broker): On-Behalf-Of.
+[What doesn't work behind a broker](#what-doesnt-work-behind-a-broker): a downstream token from the
+source IdP, such as Microsoft Graph's. A downstream token from the broker itself works, by token exchange.
 
 ## Why one IdP per proxy
 
@@ -189,13 +190,11 @@ must trust both proxies' issuers, and a user key is unique only within one proxy
 
 ## What doesn't work behind a broker
 
-**On-Behalf-Of.** byward calls a downstream API as the user only with Entra: `BYWARD_OBO_SCOPES` needs
-`BYWARD_IDP=entra` ([downstream APIs](downstream-apis.md)). Behind any broker, the proxy refuses to
-start (verified in the run above):
-
-```text
-byward: configuration error: BYWARD_OBO_SCOPES: On-Behalf-Of is Entra's; it needs BYWARD_IDP=entra, got keycloak
-```
+**A downstream token from the source IdP.** Behind a Keycloak broker, byward gets a downstream token
+for the user by token exchange at Keycloak (ADR-0033,
+[downstream APIs §6](downstream-apis.md#6-keycloak-and-other-oidc-idps-token-exchange)):
+`BYWARD_OBO_AUDIENCE` names a Keycloak client, and the token is the broker's, for an API that trusts
+Keycloak, never the source IdP's. On-Behalf-Of, Entra's own flow, needs `BYWARD_IDP=entra`.
 
 So a Microsoft Graph token for the user, through byward, needs byward signing in with Entra itself.
 Keycloak can store the source IdP's tokens and hand them to an application
