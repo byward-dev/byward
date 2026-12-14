@@ -184,7 +184,8 @@ func TestTheSessionStateIsSealedAsRawJSONAndOpensAtAnotherReplica(t *testing.T) 
 
 // #967, invariants 13 and 21: a session ID that does not open here gets 404, audited with its reason,
 // and reaches no upstream: tampered, not byward's, expired, another caller's, another resource's,
-// another key's, and a direct resource's (its own purpose: it never opens as a gateway's).
+// another key's, a direct resource's (its own purpose: it never opens as a gateway's), one of another
+// protocol version, and one without an ID.
 func TestASessionThisResourceDoesNotHoldGets404AndReachesNoUpstream(t *testing.T) {
 	ring := legacyRing(t)
 	now := time.Now()
@@ -201,7 +202,10 @@ func TestASessionThisResourceDoesNotHoldGets404AndReachesNoUpstream(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, _ := token.NewBox(ring, token.PurposeMCPSession, clock)
+	direct, err := token.NewBox(ring, token.PurposeMCPSession, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
 	directSID, err := direct.Seal(plain, now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -312,6 +316,18 @@ func TestALegacyClientsNullMetaIsServed(t *testing.T) {
 		if w := legacyPost(g, "tid:oid", sid, body); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"result"`) {
 			t.Errorf("%s: %d %q, want a result", body, w.Code, w.Body)
 		}
+	}
+	_, bodies := a.requests()
+	var call struct {
+		Params struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"params"`
+	}
+	if len(bodies) == 0 || json.Unmarshal([]byte(bodies[len(bodies)-1]), &call) != nil {
+		t.Fatalf("the upstream got no tools/call: %q", bodies)
+	}
+	if got := string(call.Params.Meta["io.modelcontextprotocol/protocolVersion"]); got != `"2026-07-28"` || call.Params.Meta["io.modelcontextprotocol/clientInfo"] == nil {
+		t.Errorf("the upstream's _meta %s, want the gateway's protocol version 2026-07-28 and the session's client info", call.Params.Meta)
 	}
 }
 

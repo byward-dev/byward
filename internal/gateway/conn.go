@@ -154,7 +154,8 @@ func parseAnswer(msg []byte) (response, error) {
 	return response{Result: e.Result, Error: e.Error}, nil
 }
 
-// capture is a sub-request's ResponseWriter: its status, headers and body, at most limit bytes.
+// capture is a sub-request's ResponseWriter: its status, headers and body, at most limit bytes. It
+// also holds the core's answer to a 2025-11-25 client until legacyAnswer reshapes it, with no limit.
 type capture struct {
 	header http.Header
 	status int

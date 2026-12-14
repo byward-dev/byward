@@ -65,9 +65,12 @@ func TestALegacyClientUsesAGatewayResourceThroughTheServer(t *testing.T) {
 	// grant, as a direct resource's session does (TestASessionBindingLastsTheConfiguredGrantLifetime).
 	ring, lifetime := keyRing(t, e.cfg), e.cfg.RefreshTokenLifetime
 	opensAt := func(at time.Time) (map[string]json.RawMessage, error) {
-		box, _ := token.NewBox(ring, token.PurposeGatewaySession, func() time.Time { return at })
 		var state map[string]json.RawMessage
-		return state, box.OpenJSON(strings.TrimPrefix(sid, mcpsession.Prefix), &state)
+		plain, err := sessionIDOpensAt(t, ring, token.PurposeGatewaySession, sid, at)
+		if err == nil {
+			err = json.Unmarshal(plain, &state)
+		}
+		return state, err
 	}
 	if state, err := opensAt(time.Now().Add(lifetime - time.Hour)); err != nil || string(state["r"]) != `"g"` {
 		t.Fatalf("the session ID does not open as resource g's gateway state within %s: %v, %s", lifetime, err, state["r"])
