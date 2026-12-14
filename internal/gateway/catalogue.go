@@ -212,8 +212,8 @@ func (g *Gateway) list(req request, k *Kind, u Upstream) ([]item, error) {
 			return nil, failed(OmittedUnavailable, err)
 		}
 		if res.Error != nil {
-			if k != Tools && errorCode(res.Error) == mcpmessage.CodeMethodNotFound {
-				return items, nil // an upstream with no prompts or resources: an empty list, not a failure
+			if errorCode(res.Error) == mcpmessage.CodeMethodNotFound {
+				return items, nil // an upstream without this kind (each is an optional capability): an empty list, not a failure
 			}
 			return nil, failed(OmittedError, fmt.Errorf("it answered %s with an error", k.list))
 		}

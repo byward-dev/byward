@@ -246,6 +246,10 @@ func TestADeadUpstreamIsLeftOutAuditedAndCountedAndItsCallsAnsweredByTheProxy(t 
 			t.Errorf("/metrics has no %s:\n%s", want, grepLines(scraped, `resource="g"`))
 		}
 	}
+	readAnswer(t, e.modern(access, "prompts/list", "")) // a prompts list leaves b out too, and names its own list
+	if omitted := auditRecords(t, e.logs.String(), audit.UpstreamOmitted); len(omitted) != 2 || omitted[1]["mcp_method"] != "prompts/list" || omitted[1]["upstream"] != "b" {
+		t.Errorf("upstream_omitted records %v, want a second one, of prompts/list", omitted)
+	}
 	calls := func() (n int) {
 		for _, r := range e.ups[resourceB].Requests() {
 			if strings.Contains(string(r.Body), `"tools/call"`) {
@@ -585,10 +589,11 @@ func TestAHiddenResourcesShownURIHoldsNoCredential(t *testing.T) {
 func TestAGatewayResourcesOwnPromptsAndResourcesReachEachItsOwnUpstreamAndAreAudited(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
 	const secret = "https://svc:hunter4@h.example/r?sig=hunter2" // its user information and query are never shown
-	e.ups[resourceA].Handler = catalogUpstream(e.down[resourceA], []string{"x"}, []string{"x"}, []string{"file:///x", secret})
+	const plain = "file:///r?q=hunter5"                          // a query the logger would not redact by its shape
+	e.ups[resourceA].Handler = catalogUpstream(e.down[resourceA], []string{"x"}, []string{"x"}, []string{"file:///x", secret, plain})
 	set := jwks(t, e.public, "mcp.example.com")
 	access, _ := e.tokenFor(gatewayResource)
-	for method, want := range map[string]string{"prompts/list": "[a_x b_y]", "resources/list": "[a+file:///x a+" + secret + " b+file:///y]"} {
+	for method, want := range map[string]string{"prompts/list": "[a_x b_y]", "resources/list": "[a+file:///x a+" + secret + " a+" + plain + " b+file:///y]"} {
 		a := readAnswer(t, e.modern(access, method, ""))
 		var got []string
 		for _, p := range a.Result.Prompts {
@@ -601,9 +606,10 @@ func TestAGatewayResourcesOwnPromptsAndResourcesReachEachItsOwnUpstreamAndAreAud
 			t.Errorf("%s: %v, %q; want %s, private", method, got, a.Result.CacheScope, want)
 		}
 	}
-	for _, c := range []struct{ method, asked, own, up, upURL, field, shown, text string }{
-		{"prompts/get", "b_y", "y", "b", resourceB, "mcp_prompt", "y", `"text":"got y"`},
-		{"resources/read", "a+" + secret, secret, "a", resourceA, "mcp_resource", "https://h.example/r", `"text":"read ` + secret + `"`},
+	for _, c := range []struct{ method, asked, own, up, upURL, field, shown, shownName, text string }{
+		{"prompts/get", "b_y", "y", "b", resourceB, "mcp_prompt", "y", "b_y", `"text":"got y"`},
+		{"resources/read", "a+" + secret, secret, "a", resourceA, "mcp_resource", "https://h.example/r", "a+https://h.example/r", `"text":"read ` + secret + `"`},
+		{"resources/read", "a+" + plain, plain, "a", resourceA, "mcp_resource", "file:///r", "a+file:///r", `"text":"read ` + plain + `"`},
 	} {
 		w := e.modern(access, c.method, c.asked)
 		if w.Code != 200 || !strings.Contains(w.Body.String(), c.text) {
@@ -617,16 +623,16 @@ func TestAGatewayResourcesOwnPromptsAndResourcesReachEachItsOwnUpstreamAndAreAud
 		jti := verified(t, set, raw, e.ups[c.upURL].URL+"/mcp")["jti"]
 		var records []map[string]any
 		for _, r := range auditRecords(t, e.logs.String(), audit.MCPRequestHandled) {
-			if r["mcp_method"] == c.method {
+			if r["mcp_method"] == c.method && r["assertion_id"] == jti { // this call's own record
 				records = append(records, r)
 			}
 		}
-		if len(records) != 1 || records[0]["upstream"] != c.up || records[0][c.field] != c.shown ||
+		if len(records) != 1 || records[0]["mcp_name"] != c.shownName || records[0]["upstream"] != c.up || records[0][c.field] != c.shown ||
 			records[0]["assertion_id"] != jti || records[0]["mcp_tool"] != nil || records[0]["outcome"] != audit.Success {
 			t.Errorf("%s records %v; want one with upstream %s, %s %s and its assertion", c.method, records, c.up, c.field, c.shown)
 		}
 	}
-	for _, s := range []string{"hunter2", "hunter4"} {
+	for _, s := range []string{"hunter2", "hunter4", "hunter5"} {
 		if strings.Contains(e.logs.String(), s) {
 			t.Errorf("a resource URI's query or password (%s) reached the log", s)
 		}

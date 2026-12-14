@@ -17,15 +17,11 @@ const TimeoutMessage = "The upstream MCP server did not answer in time; try agai
 // isError (the spec's tool execution error, which reaches the model in every client); anything else
 // a JSON-RPC error -32603 carrying data.
 func JSONRPC(method string, id json.RawMessage, msg string, data any) []byte {
-	var v any
 	if method == "tools/call" {
-		v = map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
-			"content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}}
-	} else {
-		v = map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
-			"code": -32603, "message": msg, "data": data}}
+		return Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
+			"content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}})
 	}
-	return Encode(v)
+	return ErrorWithData(id, -32603, msg, data)
 }
 
 // Error is a JSON-RPC error response to id with code and msg, and no data: the proxy's answer to a

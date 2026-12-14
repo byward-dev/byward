@@ -38,19 +38,19 @@ type fakeUpstream struct {
 	pageSize int
 	sse      bool
 	down     bool
-	// notFound answers prompts/list and resources/list, and notFoundTools tools/list, with method
-	// not found (-32601), as a server without them does.
-	notFound, notFoundTools bool
-	mu                      sync.Mutex
-	got                     []*http.Request
-	bodies                  []string
+	// listError answers a list method with a JSON-RPC error of its code: -32601 as a server
+	// without that kind does.
+	listError map[string]int
+	mu        sync.Mutex
+	got       []*http.Request
+	bodies    []string
 }
 
 func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	f.got, f.bodies = append(f.got, r.Clone(context.Background())), append(f.bodies, string(body))
-	down, notFound, notFoundTools := f.down, f.notFound, f.notFoundTools
+	down := f.down
 	f.mu.Unlock()
 	if down {
 		http.Error(w, "unavailable", http.StatusBadGateway)
@@ -67,9 +67,9 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &m)
-	if notFound && (m.Method == "prompts/list" || m.Method == "resources/list") || notFoundTools && m.Method == "tools/list" {
+	if code, ok := f.listError[m.Method]; ok {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}`, m.ID)
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"refused"}}`, m.ID, code)
 		return
 	}
 	var result any
@@ -136,6 +136,7 @@ func (f *fakeUpstream) setDown(down bool) {
 type events struct {
 	mu                      sync.Mutex
 	omitted, routed, hidden []string
+	omittedFrom             []string // the list method each omission was of
 	fannedOut               int
 }
 
@@ -149,7 +150,10 @@ func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gate
 	t.Helper()
 	ev := &events{}
 	c := Config{ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100, Now: now,
-		Omitted:   func(_ *http.Request, _ *Kind, u, reason string) { ev.add(&ev.omitted, u+": "+reason) },
+		Omitted: func(_ *http.Request, k *Kind, u, reason string) {
+			ev.add(&ev.omitted, u+": "+reason)
+			ev.add(&ev.omittedFrom, k.List())
+		},
 		Routed:    func(_ *http.Request, _ *Kind, u, name string) { ev.add(&ev.routed, u+"/"+name) },
 		Hidden:    func(k *Kind, u, name string) { ev.add(&ev.hidden, k.Noun+" "+u+"/"+name) },
 		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() }}
@@ -843,17 +847,17 @@ func TestOneKindsNameNeverResolvesAnothers(t *testing.T) {
 // isError result (§5).
 func TestAPromptOrResourceOfALeftOutUpstreamIsUnavailable(t *testing.T) {
 	for _, tc := range []struct {
-		k    *Kind
-		name string
-	}{{Prompts, "b_p"}, {Resources, "b+file:///p"}} {
+		k          *Kind
+		name, list string
+	}{{Prompts, "b_p", "prompts/list"}, {Resources, "b+file:///p", "resources/list"}} {
 		t.Run(tc.k.Noun, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", prompts: []string{"p"}, uris: []string{"file:///p"}}
 			b := &fakeUpstream{name: "b", prompts: []string{"p"}, uris: []string{"file:///p"}}
 			g, ev := newGateway(t, time.Now, a, b)
 			post(g, tc.k.list, "", time.Time{})
 			b.setDown(true)
-			if _, out := post(g, tc.k.list, "", time.Time{}); len(listed(t, tc.k, out)) != 1 || len(ev.omitted) != 1 {
-				t.Errorf("partial list %v, omitted %v", listed(t, tc.k, out), ev.omitted)
+			if _, out := post(g, tc.k.list, "", time.Time{}); len(listed(t, tc.k, out)) != 1 || !slices.Equal(ev.omitted, []string{"b: unavailable"}) || !slices.Equal(ev.omittedFrom, []string{tc.list}) {
+				t.Errorf("partial list %v, omitted %v from %v; want b, from %s", listed(t, tc.k, out), ev.omitted, ev.omittedFrom, tc.list)
 			}
 			_, out := post(g, tc.k.call, `"`+tc.k.key()+`":"`+tc.name+`"`, time.Time{})
 			if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32603) || !strings.Contains(fmt.Sprint(e["message"]), "The upstream b is temporarily unavailable") {
@@ -878,27 +882,36 @@ func TestResourceTemplatesListIsEmptyAndReachesNoUpstream(t *testing.T) {
 	}
 }
 
-// An upstream with no prompts or resources answers their lists with method not found (-32601): its
-// list of that kind is empty, it is not left out, and the merged list stays whole (§5). For tools,
-// the same answer still leaves it out.
-func TestAnUpstreamWithoutPromptsOrResourcesIsNotLeftOut(t *testing.T) {
-	a := &fakeUpstream{name: "a", tools: []string{"t"}, notFound: true}
-	b := &fakeUpstream{name: "b", tools: []string{"t"}, prompts: []string{"p"}, uris: []string{"file:///r"}}
+// An upstream without a kind answers its list with method not found (-32601), each kind being an
+// optional capability: its list of that kind is empty, it is not left out, and the merged list stays
+// whole (§5). Any other error leaves it out.
+func TestAnUpstreamWithoutAKindIsNotLeftOutButOneThatFailsIs(t *testing.T) {
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	g, ev := newGateway(t, func() time.Time { return now }, a, b)
-	for k, want := range map[*Kind][]string{Prompts: {"b_p"}, Resources: {"b+file:///r"}} {
-		_, out := post(g, k.list, "", now.Add(time.Minute))
-		if res, _ := out["result"].(map[string]any); !slices.Equal(listed(t, k, out), want) || res["ttlMs"] != float64(60000) {
-			t.Errorf("%s: %v, ttlMs %v; want %v whole", k.list, listed(t, k, out), res["ttlMs"], want)
-		}
-	}
-	if len(ev.omitted) != 0 {
-		t.Errorf("omitted %v, want none", ev.omitted)
-	}
-	a.mu.Lock()
-	a.notFoundTools = true
-	a.mu.Unlock()
-	if _, out := post(g, Tools.list, "", now.Add(time.Minute)); !slices.Equal(listed(t, Tools, out), []string{"b_t"}) || !slices.Equal(ev.omitted, []string{"a: error"}) {
-		t.Errorf("tools/list answered -32601: %v, omitted %v; want a left out", listed(t, Tools, out), ev.omitted)
+	for _, tc := range []struct {
+		k    *Kind
+		code int
+		want []string // b's, listed whole; nil when a is left out
+	}{
+		{Tools, -32601, []string{"b_t"}},
+		{Prompts, -32601, []string{"b_p"}},
+		{Resources, -32601, []string{"b+file:///r"}},
+		{Tools, -32603, nil},
+		{Prompts, -32603, nil},
+		{Resources, -32603, nil},
+		{Prompts, -32602, nil},
+	} {
+		t.Run(fmt.Sprintf("%s %d", tc.k.Noun, tc.code), func(t *testing.T) {
+			a := &fakeUpstream{name: "a", tools: []string{"t"}, prompts: []string{"p"}, uris: []string{"file:///r"}, listError: map[string]int{tc.k.list: tc.code}}
+			b := &fakeUpstream{name: "b", tools: []string{"t"}, prompts: []string{"p"}, uris: []string{"file:///r"}}
+			g, ev := newGateway(t, func() time.Time { return now }, a, b)
+			_, out := post(g, tc.k.list, "", now.Add(time.Minute))
+			res, _ := out["result"].(map[string]any)
+			switch {
+			case tc.want != nil && (!slices.Equal(listed(t, tc.k, out), tc.want) || res["ttlMs"] != float64(60000) || len(ev.omitted) != 0):
+				t.Errorf("%v, ttlMs %v, omitted %v; want %v whole and none left out", listed(t, tc.k, out), res["ttlMs"], ev.omitted, tc.want)
+			case tc.want == nil && (len(listed(t, tc.k, out)) != 1 || res["ttlMs"] != float64(0) || !slices.Equal(ev.omitted, []string{"a: error"})):
+				t.Errorf("%v, ttlMs %v, omitted %v; want b's alone, partial, and a left out", listed(t, tc.k, out), res["ttlMs"], ev.omitted)
+			}
+		})
 	}
 }
