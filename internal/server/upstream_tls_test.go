@@ -46,14 +46,8 @@ func pemFile(t *testing.T, content []byte, mode os.FileMode) string {
 // throughProxy sends one MCP request through the proxy's public listener and returns the status.
 func throughProxy(t *testing.T, s *Servers) int {
 	t.Helper()
-	req, err := http.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Host = "127.0.0.1:8080"
-	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	s.Public.Handler.ServeHTTP(rec, req)
+	s.Public.Handler.ServeHTTP(rec, walkRequest("http://127.0.0.1:8080/mcp", nil))
 	return rec.Code
 }
 
@@ -185,7 +179,8 @@ func TestDoctorReportsTheUpstreamsClientCertificateAndCABundle(t *testing.T) {
 	soon := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 10)})
 	later := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
 	expired := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Hour)}})
-	notYet := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(48 * time.Hour), NotAfter: now.Add(90 * 24 * time.Hour)}})
+	// Within the serving certificate's leeway, which a presented one does not get.
+	notYet := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(3 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour)}})
 	ca := pemFile(t, append(slices.Clone(soon.RootPEM), later.RootPEM...), 0o644)
 	for _, tc := range []struct {
 		name   string

@@ -40,7 +40,7 @@ type Options struct {
 	// none.
 	Served func(*Pair)
 	// Client says the pair is a client certificate the proxy presents to an upstream (#189), not
-	// the one its listener serves: only the reload log lines say so.
+	// the one its listener serves: the reload log lines say so, and a NotBefore gets no Leeway.
 	Client bool
 }
 
@@ -54,6 +54,15 @@ func Load(f Files, o Options) (*Reloader, error) {
 	return &Reloader{files: f, o: o, current: p, seen: seen}, nil
 }
 
+// leeway is how far ahead a NotBefore may be: Leeway for the listener's certificate, none for a
+// client certificate, which the upstream checks against its own clock.
+func (o Options) leeway() time.Duration {
+	if o.Client {
+		return 0
+	}
+	return Leeway
+}
+
 // load is the pair in f if it may be served now.
 func (o Options) load(f Files) (*Pair, error) {
 	if o.CheckKey != nil {
@@ -65,7 +74,7 @@ func (o Options) load(f Files) (*Pair, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := p.Validity(o.Now()); err != nil {
+	if err := p.Validity(o.Now(), o.leeway()); err != nil {
 		return nil, err
 	}
 	return p, nil

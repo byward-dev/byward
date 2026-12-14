@@ -116,7 +116,7 @@ func upstreamClientCertExpiry(path string, now time.Time) doctor.Result {
 		return r
 	}
 	name, notAfter := p.FirstExpiry()
-	err = p.Validity(now)
+	err = p.Validity(now, 0) // the upstream checks NotBefore with no leeway, as the reloader does (Options.Client)
 	at, notYet := servingcert.ServableAt(err)
 	switch e := doctor.ExpiryAt(notAfter, now); {
 	case err != nil && notYet:

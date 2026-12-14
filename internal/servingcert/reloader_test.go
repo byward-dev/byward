@@ -406,9 +406,9 @@ func TestARenewedCertificateNotValidYetIsServedOnceItIs(t *testing.T) {
 		intermediate *time.Duration // NotBefore, from now; nil for none
 		servable     time.Duration  // from now
 	}{
-		{"within the leeway", leeway, nil, 0},
-		{"beyond the leeway", time.Hour, nil, time.Hour - leeway},
-		{"with an intermediate starting later", time.Hour, new(2 * time.Hour), 2*time.Hour - leeway},
+		{"within the leeway", Leeway, nil, 0},
+		{"beyond the leeway", time.Hour, nil, time.Hour - Leeway},
+		{"with an intermediate starting later", time.Hour, new(2 * time.Hour), 2*time.Hour - Leeway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := fakeclock.New(now)
@@ -436,6 +436,43 @@ func TestARenewedCertificateNotValidYetIsServedOnceItIs(t *testing.T) {
 				t.Errorf("logged %d reloads, want one:\n%s", n, logs)
 			}
 		})
+	}
+}
+
+// #189: a renewed client certificate is presented from its NotBefore on, not Leeway before it, as
+// a served one is: the upstream checks NotBefore against its own clock, so presenting it early
+// fails every handshake until then, while the previous certificate is still good.
+func TestARenewedClientCertificateIsPresentedFromItsNotBeforeNotEarlier(t *testing.T) {
+	c := fakeclock.New(now)
+	first := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
+	p := first.WriteOne(t, t.TempDir())
+	r, err := Load(Files{Cert: p, Key: p}, Options{Now: c.Now, Log: slog.New(slog.DiscardHandler), Client: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	presented := func() *x509.Certificate {
+		cert, err := r.GetClientCertificate(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return leaf
+	}
+	renewed := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(time.Minute), NotAfter: now.Add(90 * 24 * time.Hour)}})
+	if err := os.WriteFile(p, append(slices.Clone(renewed.Cert), renewed.Key...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, p)
+	c.Set(now.Add(time.Minute - time.Second))
+	if !presented().Equal(leafOf(t, first)) {
+		t.Fatal("presented a second before its NotBefore, within the serving leeway")
+	}
+	c.Set(now.Add(time.Minute))
+	if !presented().Equal(leafOf(t, renewed)) {
+		t.Fatal("not presented at its NotBefore")
 	}
 }
 
