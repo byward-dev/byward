@@ -40,11 +40,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
+      # Assigned first in both digest steps: inside echo's arguments the script's failure would not fail the step.
       - id: image
-        run: echo "digest=$(sh scripts/image-digest.sh "ghcr.io/byward-dev/byward:${GITHUB_REF_NAME}")" >> "$GITHUB_OUTPUT"
+        run: |
+          digest=$(sh scripts/image-digest.sh "ghcr.io/byward-dev/byward:${GITHUB_REF_NAME}")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # The FIPS 140-3 variant's image (ADR-0019, amendment of 2026-12-13).
       - id: image-fips
-        run: echo "digest=$(sh scripts/image-digest.sh "ghcr.io/byward-dev/byward:${GITHUB_REF_NAME}-fips")" >> "$GITHUB_OUTPUT"
+        run: |
+          digest=$(sh scripts/image-digest.sh "ghcr.io/byward-dev/byward:${GITHUB_REF_NAME}-fips")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # goreleaser's docker_signs signs the images dockers_v2 built; its docs do not say every
       # dockers_v2 entry is covered, so both images are verified here, as docs/reference/packaging.md does.
       - name: Both images are signed
