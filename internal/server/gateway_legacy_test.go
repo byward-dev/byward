@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,7 +16,10 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/token"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -58,6 +60,21 @@ func TestALegacyClientUsesAGatewayResourceThroughTheServer(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
 	access, _ := e.tokenFor(gatewayResource)
 	sid := legacySession(t, e.public, gatewayResource, access)
+	// ADR-0036 §17 P5-4: the ID is the gateway's state itself, sealed for gateway sessions with the
+	// server's key ring, never wrapped again in a direct resource's binding, and it lasts as long as a
+	// grant, as a direct resource's session does (TestASessionBindingLastsTheConfiguredGrantLifetime).
+	ring, lifetime := keyRing(t, e.cfg), e.cfg.RefreshTokenLifetime
+	opensAt := func(at time.Time) (map[string]json.RawMessage, error) {
+		box, _ := token.NewBox(ring, token.PurposeGatewaySession, func() time.Time { return at })
+		var state map[string]json.RawMessage
+		return state, box.OpenJSON(strings.TrimPrefix(sid, mcpsession.Prefix), &state)
+	}
+	if state, err := opensAt(time.Now().Add(lifetime - time.Hour)); err != nil || string(state["r"]) != `"g"` {
+		t.Fatalf("the session ID does not open as resource g's gateway state within %s: %v, %s", lifetime, err, state["r"])
+	}
+	if _, err := opensAt(time.Now().Add(lifetime + time.Hour)); err == nil {
+		t.Fatalf("the session ID outlives the %s grant lifetime", lifetime)
+	}
 	if got := readAnswer(t, legacyRPC(t, e.public, gatewayResource, access, sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
 		t.Fatalf("tools/list: %v, want a_x and b_y", got)
 	}
@@ -81,28 +98,39 @@ func TestALegacyClientUsesAGatewayResourceThroughTheServer(t *testing.T) {
 }
 
 // #967, ADR-0036 §17 (P5-6): without authentication a gateway resource's 2025-11-25 session is sealed
-// all the same, with a key the process makes at start: it serves its client, and a tampered ID gets 404.
+// all the same, with one key the process makes at start: it serves its client, and a tampered ID, or
+// another gateway resource's, gets 404.
 func TestALegacySessionIsSealedWithoutAuthentication(t *testing.T) {
 	var down atomic.Bool
 	up := httptest.NewServer(gatewayUpstream(&down, "x"))
 	t.Cleanup(up.Close)
-	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "upstreams": []any{map[string]any{"name": "a", "upstream-url": up.URL + "/mcp"}}}}})
-	file := filepath.Join(t.TempDir(), "resources.json")
-	if err := os.WriteFile(file, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	ups := []any{map[string]any{"name": "a", "upstream-url": up.URL + "/mcp"}}
+	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "upstreams": ups}, map[string]any{"name": "h", "path": "/h", "upstreams": ups}}})
+	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
 	cfg, _, err := config.Load(nil, []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file}, os.ReadFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := started(t, cfg, slog.New(slog.DiscardHandler))
+	logs := &logsink.Buffer{}
+	s := started(t, cfg, logging.New(logs, "json"))
 	const target = "http://127.0.0.1:8080/g"
 	sid := legacySession(t, s.Public.Handler, target, "")
 	if got := readAnswer(t, legacyRPC(t, s.Public.Handler, target, "", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Equal(got, []string{"a_x"}) {
 		t.Errorf("tools/list: %v, want a_x", got)
 	}
-	if w := legacyRPC(t, s.Public.Handler, target, "", strings.TrimPrefix(sid, mcpsession.Prefix), `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); w.Code != http.StatusNotFound {
-		t.Errorf("an unsealed-looking session: %d, want 404", w.Code)
+	tampered := []byte(sid)
+	tampered[len(tampered)-3] ^= 1
+	if w := legacyRPC(t, s.Public.Handler, target, "", string(tampered), `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); w.Code != http.StatusNotFound {
+		t.Errorf("a tampered session: %d, want 404", w.Code)
+	}
+	// One key for both resources, made at start: g's session opens at h, which refuses it as g's (invariant 21).
+	if w := legacyRPC(t, s.Public.Handler, "http://127.0.0.1:8080/h", "", sid, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`); w.Code != http.StatusNotFound {
+		t.Errorf("g's session at h: %d, want 404", w.Code)
+	}
+	records := auditRecords(t, logs.String(), audit.SessionRejected)
+	if len(records) != 2 || records[0]["reason"] != gateway.RejectedInvalid || records[0]["resource"] != "g" ||
+		records[1]["reason"] != gateway.RejectedOtherResource || records[1]["resource"] != "h" {
+		t.Errorf("session_rejected records %v, want g's tampered session and g's session at h, each with its reason", records)
 	}
 }
 

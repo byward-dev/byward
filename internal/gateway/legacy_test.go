@@ -43,6 +43,8 @@ func legacyGateway(t *testing.T, ring *token.KeyRing, now func() time.Time, ups 
 
 // legacyPost sends a 2025-11-25 client's body for subject, with session sid ("" for none) and its
 // protocol version header, as a client does after initialize.
+//
+// It wraps the gateway as postAs does (gateway_test.go), with a legacy client's headers.
 func legacyPost(g http.Handler, subject, sid, body string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
@@ -108,7 +110,7 @@ func TestALegacyClientInitializesListsAndCallsThroughModernUpstreams(t *testing.
 	if names := listed(t, Tools, list); !slices.Equal(names, []string{"a_x", "b_y"}) {
 		t.Errorf("tools/list: %v, want [a_x b_y]", names)
 	}
-	for _, k := range modernOnly {
+	for _, k := range []string{"resultType", "ttlMs", "cacheScope"} {
 		if _, ok := res[k]; ok {
 			t.Errorf("tools/list result has %s, a 2026-07-28 key", k)
 		}
@@ -147,7 +149,7 @@ func TestALegacyClientInitializesListsAndCallsThroughModernUpstreams(t *testing.
 	}
 }
 
-// equalJSON compares two decoded JSON values.
+// equalJSON compares two decoded JSON values; a second copy of fakeidp's (helpers_test.go).
 func equalJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
@@ -190,33 +192,57 @@ func TestASessionThisResourceDoesNotHoldGets404AndReachesNoUpstream(t *testing.T
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
 	g, rejected := legacyGateway(t, ring, clock, a)
 	sid := initialized(t, g, "tid:oid")
-	other, _ := legacyGateway(t, ring, clock, a)
+	other, otherRejected := legacyGateway(t, ring, clock, a)
 	other.c.Resource = "other"
-	otherKey, _ := legacyGateway(t, legacyRing(t), clock, a)
-	direct, _ := token.NewBox(ring, token.PurposeMCPSession, nil)
-	directSID, err := direct.SealJSON(map[string]string{"s": "upstream-session", "u": "tid:oid", "x": "gateway: resource g"}, now.Add(time.Hour))
+	otherKey, otherKeyRejected := legacyGateway(t, legacyRing(t), clock, a)
+	// The very state this session holds, sealed with the same ring for a direct resource's sessions:
+	// only the purpose differs.
+	plain, err := g.c.Sessions.Box.Open(strings.TrimPrefix(sid, mcpsession.Prefix))
 	if err != nil {
 		t.Fatal(err)
 	}
+	direct, _ := token.NewBox(ring, token.PurposeMCPSession, clock)
+	directSID, err := direct.Seal(plain, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This session's state, changed and sealed again with this gateway's own box.
+	reseal := func(edit func(map[string]json.RawMessage)) string {
+		var st map[string]json.RawMessage
+		if err := json.Unmarshal(plain, &st); err != nil {
+			t.Fatal(err)
+		}
+		edit(st)
+		sealed, err := g.c.Sessions.Box.SealJSON(st, now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mcpsession.Prefix + sealed
+	}
+	otherVersion := reseal(func(st map[string]json.RawMessage) { st["v"] = json.RawMessage(`"` + Version + `"`) })
+	noID := reseal(func(st map[string]json.RawMessage) { delete(st, "id") })
 	body := []byte(strings.TrimPrefix(sid, mcpsession.Prefix))
 	body[len(body)/2] ^= 1
 	for _, tc := range []struct {
 		name, subject, sid string
 		at                 time.Duration
 		g                  *Gateway
+		rejected           *[]string
 		reason             string
 	}{
-		{"tampered", "tid:oid", mcpsession.Prefix + string(body), 0, g, RejectedInvalid},
-		{"without byward's prefix", "tid:oid", strings.TrimPrefix(sid, mcpsession.Prefix), 0, g, RejectedInvalid},
-		{"expired", "tid:oid", sid, time.Hour + time.Second, g, RejectedInvalid},
-		{"another caller's", "tid:other", sid, 0, g, RejectedOtherCaller},
-		{"another resource's", "tid:oid", sid, 0, other, RejectedOtherResource},
-		{"sealed with another key", "tid:oid", sid, 0, otherKey, RejectedInvalid},
-		{"a direct resource's", "tid:oid", mcpsession.Prefix + directSID, 0, g, RejectedInvalid},
+		{"tampered", "tid:oid", mcpsession.Prefix + string(body), 0, g, rejected, RejectedInvalid},
+		{"without byward's prefix", "tid:oid", strings.TrimPrefix(sid, mcpsession.Prefix), 0, g, rejected, RejectedInvalid},
+		{"expired", "tid:oid", sid, time.Hour + time.Second, g, rejected, RejectedInvalid},
+		{"another caller's", "tid:other", sid, 0, g, rejected, RejectedOtherCaller},
+		{"another resource's", "tid:oid", sid, 0, other, otherRejected, RejectedOtherResource},
+		{"sealed with another key", "tid:oid", sid, 0, otherKey, otherKeyRejected, RejectedInvalid},
+		{"a direct resource's", "tid:oid", mcpsession.Prefix + directSID, 0, g, rejected, RejectedInvalid},
+		{"of another protocol version", "tid:oid", otherVersion, 0, g, rejected, RejectedInvalid},
+		{"without an ID", "tid:oid", noID, 0, g, rejected, RejectedInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now = time.Now().Add(tc.at)
-			*rejected = nil
+			*tc.rejected = nil
 			before, _ := a.requests()
 			w := legacyPost(tc.g, tc.subject, tc.sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 			if w.Code != http.StatusNotFound {
@@ -225,8 +251,8 @@ func TestASessionThisResourceDoesNotHoldGets404AndReachesNoUpstream(t *testing.T
 			if after, _ := a.requests(); len(after) != len(before) {
 				t.Errorf("the upstream got %d requests", len(after)-len(before))
 			}
-			if tc.g == g && !slices.Equal(*rejected, []string{tc.reason}) {
-				t.Errorf("rejected %v, want [%s]", *rejected, tc.reason)
+			if !slices.Equal(*tc.rejected, []string{tc.reason}) {
+				t.Errorf("rejected %v, want [%s]", *tc.rejected, tc.reason)
 			}
 		})
 	}
@@ -271,6 +297,21 @@ func TestWhatALegacyClientCannotSendIsRefused(t *testing.T) {
 				t.Errorf("a session was opened")
 			}
 		})
+	}
+}
+
+// #967: a 2025-11-25 client's _meta of null is no _meta: the request is served with the gateway's own.
+func TestALegacyClientsNullMetaIsServed(t *testing.T) {
+	a := &fakeUpstream{name: "a", tools: []string{"x"}}
+	g, _ := legacyGateway(t, legacyRing(t), time.Now, a)
+	sid := initialized(t, g, "tid:oid")
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":null}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a_x","arguments":{},"_meta":null}}`,
+	} {
+		if w := legacyPost(g, "tid:oid", sid, body); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"result"`) {
+			t.Errorf("%s: %d %q, want a result", body, w.Code, w.Body)
+		}
 	}
 }
 

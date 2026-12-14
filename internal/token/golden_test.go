@@ -27,11 +27,12 @@ const goldenBoxKey = derivedKeyRing
 // v0.9 (#985), expiring in 2100. Boxes outlive releases: every grant's IdP tokens, remembered
 // consents, sign-ins in flight and MCP session IDs are stored in them, so each must keep opening.
 var goldenBoxes = map[Purpose]string{
-	PurposeLogin:       "AgJrMQAAAAD0hlcAUXlcAVXY1tRqlodCkSa2-s3acHKyb2x4rF1lwnVDqkXXHC4VWejq0WO0lH94tNeRJnChKA",
-	PurposeIdPTokens:   "AgJrMQAAAAD0hlcAHoNa8g3hRvUxTKDF40xbKqaJ4QLQBeteexSn9cL5XxM5GXt3AIqLR2k1Qu42fl0Sm0giGut_Aopb",
-	PurposeConsent:     "AgJrMQAAAAD0hlcAlyawhK7z5SWy6fOn0FyLrn379pu3IRdCPhDSm7rCx-uc13wF_sMqlI7ot7cFIVeUwx2Sa2u1",
-	PurposeConsentHint: "AgJrMQAAAAD0hlcAuy72vn-gt4dmtFYc4L3jukMqn5axKLCADxu98-HpM6fdG8iU0W6VCP06MvV3VafAubIRGHokUnVRpNk",
-	PurposeMCPSession:  "AgJrMQAAAAD0hlcAKW4ZoWenDjufJ05qxdVhk4jNOkhOwH-sSE1_0m4USjXKRQmBfDd2Dq7QbTuz43kzUbBh-x8ECjVvEg",
+	PurposeLogin:          "AgJrMQAAAAD0hlcAUXlcAVXY1tRqlodCkSa2-s3acHKyb2x4rF1lwnVDqkXXHC4VWejq0WO0lH94tNeRJnChKA",
+	PurposeIdPTokens:      "AgJrMQAAAAD0hlcAHoNa8g3hRvUxTKDF40xbKqaJ4QLQBeteexSn9cL5XxM5GXt3AIqLR2k1Qu42fl0Sm0giGut_Aopb",
+	PurposeConsent:        "AgJrMQAAAAD0hlcAlyawhK7z5SWy6fOn0FyLrn379pu3IRdCPhDSm7rCx-uc13wF_sMqlI7ot7cFIVeUwx2Sa2u1",
+	PurposeConsentHint:    "AgJrMQAAAAD0hlcAuy72vn-gt4dmtFYc4L3jukMqn5axKLCADxu98-HpM6fdG8iU0W6VCP06MvV3VafAubIRGHokUnVRpNk",
+	PurposeMCPSession:     "AgJrMQAAAAD0hlcAKW4ZoWenDjufJ05qxdVhk4jNOkhOwH-sSE1_0m4USjXKRQmBfDd2Dq7QbTuz43kzUbBh-x8ECjVvEg",
+	PurposeGatewaySession: "AgJrMQAAAAD0hlcAcpENn7dzCpRp588LFMHyiSYSVbhBB_g_ONTFAYvSvO7Q2YGWKTCWJXfjDx5pIg8LlsCMHudYCPKyb35IRPg", // sealed outside Go, with Python's cryptography, as v0.9 lays out a box (#967)
 }
 
 // Artifacts sealed by v0.8, or by step 1 of #938 (#987), with the ring key itself. They do not

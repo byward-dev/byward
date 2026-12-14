@@ -1,10 +1,10 @@
 package gateway
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -113,9 +113,9 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 		writeJSON(w, http.StatusOK, answer.Error(env.ID, mcpmessage.CodeMethodNotFound, "Method not found"))
 		return
 	}
-	lw := &legacyWriter{header: http.Header{}}
-	g.dispatch(lw, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version})
-	lw.answer(w, env.ID)
+	held := &capture{header: http.Header{}, limit: math.MaxInt64}
+	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version})
+	legacyAnswer(w, held, env.Method, env.ID)
 }
 
 // initialize opens a 2025-11-25 session for r's caller, from the client's initialize msg, and answers
@@ -151,15 +151,15 @@ func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.Raw
 var initializeResult = json.RawMessage(`{"protocolVersion":"` + LegacyVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"byward","version":"gateway"}}`)
 
 // openSession opens id for r: sealed by this resource's box, not expired, for this resource and r's
-// caller. reason says why it is refused, "" when it is not.
+// caller. reason says why it is refused, "" when it is not. Direct mode's own binding is
+// mcpsession's Config.open: another sealed shape, bound to a user and an upstream.
 func (g *Gateway) openSession(r *http.Request, id string) (sessionState, string) {
 	var st sessionState
 	body, ok := strings.CutPrefix(id, mcpsession.Prefix)
 	if !ok {
 		return st, RejectedInvalid
 	}
-	plain, err := g.c.Sessions.Box.Open(body)
-	if err != nil || json.Unmarshal(plain, &st) != nil || st.ID == "" || st.Version != LegacyVersion {
+	if g.c.Sessions.Box.OpenJSON(body, &st) != nil || st.ID == "" || st.Version != LegacyVersion {
 		return sessionState{}, RejectedInvalid
 	}
 	switch {
@@ -197,8 +197,10 @@ func modernParams(params map[string]json.RawMessage, st sessionState) map[string
 	for k, v := range params {
 		out[k] = v
 	}
-	meta := map[string]json.RawMessage{}
-	_ = json.Unmarshal(params["_meta"], &meta) // not an object: none of the client's keys
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(params["_meta"], &meta) != nil || meta == nil { // not an object, null included: none of the client's keys
+		meta = map[string]json.RawMessage{}
+	}
 	for k := range meta {
 		if strings.HasPrefix(strings.ToLower(k), metaPrefix) {
 			delete(meta, k)
@@ -213,33 +215,13 @@ func modernParams(params map[string]json.RawMessage, st sessionState) map[string
 	return out
 }
 
-// legacyWriter holds the core's answer to a 2025-11-25 client's request until it is reshaped.
-type legacyWriter struct {
-	header http.Header
-	status int
-	body   bytes.Buffer
-}
-
-func (w *legacyWriter) Header() http.Header { return w.header }
-
-func (w *legacyWriter) WriteHeader(status int) {
-	if w.status == 0 {
-		w.status = status
-	}
-}
-
-func (w *legacyWriter) Write(b []byte) (int, error) {
-	w.WriteHeader(http.StatusOK)
-	return w.body.Write(b)
-}
-
 // modernOnly are a 2026-07-28 result's keys a 2025-11-25 client has no use for.
 var modernOnly = []string{"resultType", "ttlMs", "cacheScope"}
 
-// answer writes the core's answer to w in 2025-11-25 terms: a result loses modernOnly's keys, and a
-// result that asks the client for input, which a 2025-11-25 client cannot give through the gateway
-// yet, becomes a tool result with isError.
-func (w *legacyWriter) answer(out http.ResponseWriter, id json.RawMessage) {
+// legacyAnswer writes the core's answer to method, held in w, in 2025-11-25 terms: a result loses
+// modernOnly's keys, and a result that asks the client for input, which a 2025-11-25 client cannot
+// give through the gateway yet, becomes an error result.
+func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.RawMessage) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
@@ -256,7 +238,7 @@ func (w *legacyWriter) answer(out http.ResponseWriter, id json.RawMessage) {
 	var kind string
 	_ = json.Unmarshal(res["resultType"], &kind)
 	if kind != "" && kind != "complete" {
-		writeJSON(out, http.StatusOK, answer.JSONRPC("tools/call", id, "The tool asked for input this client cannot give through the gateway; use a client that speaks MCP "+Version+".", nil))
+		writeJSON(out, http.StatusOK, answer.JSONRPC(method, id, "The tool asked for input this client cannot give through the gateway; use a client that speaks MCP "+Version+".", nil))
 		return
 	}
 	for _, k := range modernOnly {

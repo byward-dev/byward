@@ -167,7 +167,7 @@ func sealedArtifacts(t *testing.T) []sealedArtifact {
 		return raw
 	}
 	var as []sealedArtifact
-	for _, p := range []Purpose{"login", "idp-tokens", "consent", "consent-hint", "mcp-session"} {
+	for _, p := range []Purpose{"login", "idp-tokens", "consent", "consent-hint", "mcp-session", "gateway-session"} {
 		b, err := NewBox(ring, p, func() time.Time { return now })
 		if err != nil {
 			t.Fatal(err)

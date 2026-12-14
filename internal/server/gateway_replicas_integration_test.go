@@ -32,10 +32,7 @@ func TestIntegrationALegacyGatewaySessionMovesBetweenReplicas(t *testing.T) {
 	// The gateway resource at /mcp (§16), so the seeded grant's resource is its URL.
 	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{
 		map[string]any{"name": "a", "upstream-url": upA.URL + "/mcp"}, map[string]any{"name": "b", "upstream-url": upB.URL + "/mcp"}}}}})
-	file := filepath.Join(t.TempDir(), "resources.json")
-	if err := os.WriteFile(file, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
 	var env []string
 	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
 		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {

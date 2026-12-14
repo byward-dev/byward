@@ -48,6 +48,16 @@ What changed in each byward release, for the operators who run it. The format fo
   upstream URL, and `byward doctor` reports the certificate's expiry and the bundle's subjects. See
   [mTLS to the upstream](docs/how-to/upstream-mtls.md) ([#995](https://github.com/byward-dev/byward/pull/995), [#189](https://github.com/byward-dev/byward/issues/189)).
 
+- **Gateway mode (preview):** a resource in `BYWARD_RESOURCES_FILE` can name several HTTP upstreams and
+  serve their tools as one MCP server ([ADR-0036](docs/adr/0036-resource-modes.md)).
+  - Its `tools/list` merges the upstreams' tools under prefixed names, and each `tools/call` goes to its
+    own upstream with that upstream's own credential, for MCP 2026-07-28 upstreams
+    ([#1000](https://github.com/byward-dev/byward/pull/1000), [#963](https://github.com/byward-dev/byward/issues/963)).
+  - MCP 2025-11-25 clients are served too, through an `Mcp-Session-Id` that seals the session's state
+    for the caller and the resource, so any replica serves it. Without authentication the key is made
+    at start and held in memory: such a session works only at the replica that issued it, and not
+    after a restart ([#1008](https://github.com/byward-dev/byward/pull/1008), [#967](https://github.com/byward-dev/byward/issues/967)).
+
 ### Changed
 
 - **Each sealing purpose has a key of its own, and the upgrade signs every user out once:** each key
