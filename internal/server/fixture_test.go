@@ -25,6 +25,7 @@ import (
 	"github.com/byward-dev/byward/internal/idp/entra"
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/ssrfguard"
@@ -154,6 +155,17 @@ func keyRing(t testing.TB, cfg *config.Config) *token.KeyRing {
 		t.Fatal(err)
 	}
 	return ring
+}
+
+// sessionIDOpensAt opens the MCP session ID id (with or without its prefix) with ring, for purpose,
+// as at would: what a server sealed for a session, or why it does not open then.
+func sessionIDOpensAt(t testing.TB, ring *token.KeyRing, purpose token.Purpose, id string, at time.Time) ([]byte, error) {
+	t.Helper()
+	b, err := token.NewBox(ring, purpose, func() time.Time { return at })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.Open(strings.TrimPrefix(id, mcpsession.Prefix))
 }
 
 // proxySealer seals access tokens as the server under cfg does.

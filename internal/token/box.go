@@ -36,7 +36,7 @@ const boxVersion = 2
 // for an expiry that has already passed.
 var ErrBoxExpired = errors.New("token: box expired")
 
-// NewBox binds ring to purpose, one of the Box purposes (PurposeLogin … PurposeMCPSession).
+// NewBox binds ring to purpose, one of the Box purposes (boxPurposes).
 func NewBox(ring *KeyRing, purpose Purpose, now func() time.Time) (*Box, error) {
 	if ring == nil {
 		return nil, errors.New("token: a box needs a key ring")
@@ -115,6 +115,6 @@ func (b *Box) ad(kid string, exp int64) []byte {
 	a = binary.BigEndian.AppendUint16(a, uint16(len(kid))) //nolint:gosec // G115: at most 64
 	a = append(a, kid...)
 	a = binary.BigEndian.AppendUint64(a, uint64(exp))            //nolint:gosec // G115: positive
-	a = binary.BigEndian.AppendUint16(a, uint16(len(b.purpose))) //nolint:gosec // G115: a constant of at most 12 bytes
+	a = binary.BigEndian.AppendUint16(a, uint16(len(b.purpose))) //nolint:gosec // G115: a short constant (boxPurposes)
 	return append(a, b.purpose...)
 }

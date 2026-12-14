@@ -25,8 +25,11 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
-- **Gateway mode (preview):** a resource with `upstreams` serves several MCP servers behind one
-  endpoint ([ADR-0036](docs/adr/0036-resource-modes.md)).
+- **Gateway mode (preview):** a resource in `BYWARD_RESOURCES_FILE` can name several HTTP upstreams and
+  serve them as one MCP server behind one endpoint ([ADR-0036](docs/adr/0036-resource-modes.md)).
+  - Its `tools/list` merges the upstreams' tools under prefixed names, and each `tools/call` goes to its
+    own upstream with that upstream's own credential, for MCP 2026-07-28 upstreams
+    ([#1000](https://github.com/byward-dev/byward/pull/1000), [#963](https://github.com/byward-dev/byward/issues/963)).
   - Prompts and resources are merged as well as tools: a prompt as `<upstream>_<name>`, a resource as
     `<upstream>+<uri>`, and each `prompts/get` and `resources/read` reaches only its own upstream. A
     prompt name outside the tool-name rule, or a resource URI that is not absolute, is hidden, with a
@@ -37,6 +40,10 @@ What changed in each byward release, for the operators who run it. The format fo
     asked for it for a minute, or the caller it lists for is expired or revoked. Once it answers,
     calls reach it without waiting for the next list. A list keeps its own 10 s timeout, apart from a
     call's ([#1012](https://github.com/byward-dev/byward/pull/1012), [#965](https://github.com/byward-dev/byward/issues/965)).
+  - MCP 2025-11-25 clients are served too, through an `Mcp-Session-Id` that seals the session's state
+    for the caller and the resource, so any replica serves it. Without authentication the key is made
+    at start and held in memory: such a session works only at the replica that issued it, and not
+    after a restart ([#1008](https://github.com/byward-dev/byward/pull/1008), [#967](https://github.com/byward-dev/byward/issues/967)).
 - **`byward doctor` names the upstream of a gateway resource's per-upstream rows:** an `upstream`
   field in `--json`, and `(resource g, upstream a)` in the text, so two upstreams of one resource
   are told apart on every check about them. A direct resource's rows are unchanged. See

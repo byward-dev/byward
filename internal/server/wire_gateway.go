@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/token"
 )
 
 // A gateway resource's bounds (ADR-0036 §5, #917 G7). Lists have their own short timeout, apart
@@ -28,20 +29,50 @@ const (
 	gatewayMaxCallBytes = 16 << 20
 )
 
+// noAuthSessionLifetime bounds a gateway resource's 2025-11-25 session without authentication, which
+// has no refresh-token-lifetime to take it from. Its key is the process's own (noAuthSessions), so a
+// restart ends every session sooner anyway.
+const noAuthSessionLifetime = 24 * time.Hour
+
+// noAuthSessions seals gateway resources' 2025-11-25 sessions without authentication, which has no
+// key directory: with a key ring made at start (token.NewEphemeralKeyRing), so the session state is
+// still sealed (ADR-0036 §17, P5-6), but opens on this replica only, and not after a restart, where the
+// client gets 404 and initializes again.
+func noAuthSessions(o Observability) (gateway.Sessions, error) {
+	ring, err := token.NewEphemeralKeyRing()
+	if err != nil {
+		return gateway.Sessions{}, err
+	}
+	box, err := token.NewBox(ring, token.PurposeGatewaySession, nil)
+	if err != nil {
+		return gateway.Sessions{}, err
+	}
+	return gateway.Sessions{Box: box, Lifetime: noAuthSessionLifetime, Rejected: sessionRejected(o.Audit)}, nil
+}
+
+// sessionRejected audits a gateway session ID refused, as mcpsession audits a direct resource's
+// (invariant 13): the client sees 404 only.
+func sessionRejected(a *audit.Log) func(*http.Request, string) {
+	return func(r *http.Request, reason string) {
+		user, _ := signedInUser(r)
+		a.Record(r, audit.Event{Name: audit.SessionRejected, Outcome: audit.Failure, Reason: reason, UserKey: user})
+	}
+}
+
 // gatewayHandler is gateway resource r's handler over handlers, its upstreams' in r.Gateway's order,
 // each behind its own admission (ADR-0036 §15 as amended): it audits and counts each upstream left
 // out of a list, warns of and audits each hidden tool, prompt and resource, and gives the request's
 // audit record what the gateway read from the body and where it sent the request. Its background
 // retries of left-out upstreams end with ctx, the server's lifetime, or once revoked says their
 // caller was revoked (nil without authentication), and never write a request's audit record
-// (retryContext).
-func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, log *slog.Logger, o Observability) http.Handler {
+// (retryContext). sessions seals its 2025-11-25 clients'.
+func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, sessions gateway.Sessions, log *slog.Logger, o Observability) http.Handler {
 	ups := make([]gateway.Upstream, len(r.Gateway))
 	for j := range r.Gateway {
 		u := &r.Gateway[j]
 		ups[j] = gateway.Upstream{Name: u.Name, Handler: admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: r.Name, Name: u.Name}, handlers[j])}
 	}
-	return gateway.New(gateway.Config{Upstreams: ups, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
+	return gateway.New(gateway.Config{Upstreams: ups, Resource: r.Name, Sessions: sessions, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
 		Lifetime: ctx, Detach: retryContext, Revoked: revoked,
 		Omitted: func(req *http.Request, k *gateway.Kind, upstream, reason string) {

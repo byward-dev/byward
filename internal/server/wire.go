@@ -13,6 +13,7 @@ import (
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/denylist"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/mcpsession"
@@ -45,8 +46,11 @@ type auth struct {
 // validator, with its own sealer, its MCP session binder, and what its upstream presents.
 type unit struct {
 	validator resource.Validator
-	// sessions binds legacy-era MCP sessions to the user (ADR-0004 §2, invariant 13).
+	// sessions binds legacy-era MCP sessions to the user (ADR-0004 §2, invariant 13); nil for a gateway
+	// resource, which seals its own (gatewaySessions).
 	sessions func(http.Handler) http.Handler
+	// gatewaySessions seals a gateway resource's 2025-11-25 client sessions (ADR-0036 §10).
+	gatewaySessions gateway.Sessions
 	// upstreams are what each of the resource's upstreams presents, in Resource.Upstreams' order.
 	upstreams []upstreamUnit
 	// revoked reports whether an identity's token is revoked by now, by the deny list's own check
@@ -185,15 +189,19 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, a.app),
-		sessions: func(next http.Handler) http.Handler {
+	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, a.app)}
+	if r.IsGateway() { // its session state is its own, sealed as raw JSON, not inside a binding (§17, P5-4)
+		u.gatewaySessions = gateway.Sessions{Box: w.parts.gatewayBox, Lifetime: w.broker.GrantLifetime(), Rejected: sessionRejected(w.o.Audit)}
+	} else {
+		u.sessions = func(next http.Handler) http.Handler {
 			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: resourceUpstreamID(r), User: signedInUser,
 				Lifetime: w.broker.GrantLifetime(), Audit: w.o.Audit, Log: w.log}, next)
-		},
-		revoked: func(id resource.Identity) bool {
-			denied, err := a.deny.Denied(id.GrantID, id.Subject, id.IssuedAt) // as token.Validator checks it
-			return denied || err != nil                                       // a stale deny list: no longer sure, so stop
-		}}
+		}
+	}
+	u.revoked = func(id resource.Identity) bool {
+		denied, err := a.deny.Denied(id.GrantID, id.Subject, id.IssuedAt) // as token.Validator checks it
+		return denied || err != nil                                       // a stale deny list: no longer sure, so stop
+	}
 	ups := r.Upstreams()
 	u.upstreams = make([]upstreamUnit, len(ups))
 	for j, up := range ups {

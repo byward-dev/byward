@@ -64,10 +64,7 @@ func TestALegacySessionIsBoundToTheUserWhoStartedIt(t *testing.T) {
 	// The wiring: sealed with the mcp-session purpose, for alice and this upstream, for the grant
 	// lifetime.
 	ring := keyRing(t, cfg)
-	opensAt := func(at time.Time) ([]byte, error) {
-		b, _ := token.NewBox(ring, token.PurposeMCPSession, func() time.Time { return at })
-		return b.Open(strings.TrimPrefix(id, mcpsession.Prefix))
-	}
+	opensAt := func(at time.Time) ([]byte, error) { return sessionIDOpensAt(t, ring, token.PurposeMCPSession, id, at) }
 	plain, err := opensAt(time.Now().Add(broker.DefaultGrantLifetime - time.Hour))
 	var bound struct{ S, U, X string }
 	if err != nil || json.Unmarshal(plain, &bound) != nil || bound.U != "tid:alice" || bound.X != cfg.Resources[0].Upstream.URL.String() {

@@ -38,8 +38,7 @@ func TestASessionBindingLastsTheConfiguredGrantLifetime(t *testing.T) {
 	id := strings.TrimPrefix(res.Header.Get(mcpsession.Header), mcpsession.Prefix)
 	ring := keyRing(t, cfg)
 	opensAt := func(at time.Time) error {
-		b, _ := token.NewBox(ring, token.PurposeMCPSession, func() time.Time { return at })
-		_, err := b.Open(id)
+		_, err := sessionIDOpensAt(t, ring, token.PurposeMCPSession, id, at)
 		return err
 	}
 	if err := opensAt(time.Now().Add(167 * time.Hour)); err != nil {
