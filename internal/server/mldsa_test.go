@@ -34,6 +34,26 @@ func discoveredKeys(t *testing.T, a asserting) []discovered {
 	return docs
 }
 
+// onlyKeysOf reports whether the JWKS body holds at least one key, and every key's kty is kty. It
+// reads each key's kty, not the body as text: a random base64url coordinate can spell "AKP" (#1028).
+func onlyKeysOf(t *testing.T, body, kty string) bool {
+	t.Helper()
+	var set struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal([]byte(body), &set); err != nil {
+		t.Fatalf("JWKS %s: %v", body, err)
+	}
+	for _, k := range set.Keys {
+		if k.Kty != kty {
+			return false
+		}
+	}
+	return len(set.Keys) > 0
+}
+
 // Discovery's jwks_uri names the JWKS that holds the signing key: the EC one while an EC key signs,
 // the ML-DSA one while an ML-DSA key signs, and a rotation flips it either way (#817). Beside it,
 // id_token_signing_alg_values_supported lists that document's algorithms, which go-oidc reads. The default
@@ -66,11 +86,11 @@ func TestDiscoveryNamesTheJWKSHoldingTheSigningKeyAndARotationFlipsIt(t *testing
 				h          http.Handler
 			}{{"public", "mcp.example.com", a.public}, {"internal", "127.0.0.1", a.internal}} {
 				code, def := getBody(t, l.h, l.host, jwksPath)
-				if code != http.StatusOK || strings.Contains(def, "AKP") || !strings.Contains(def, `"kty":"EC"`) {
+				if code != http.StatusOK || !onlyKeysOf(t, def, "EC") {
 					t.Errorf("%s %s: %d %s, want EC keys only", l.name, jwksPath, code, def)
 				}
 				code, ml := getBody(t, l.h, l.host, jwksMLDSAPath)
-				if served := code == http.StatusOK; served != step.mlDoc || (served && (strings.Contains(ml, `"EC"`) || !strings.Contains(ml, `"kty":"AKP"`))) {
+				if served := code == http.StatusOK; served != step.mlDoc || (served && !onlyKeysOf(t, ml, "AKP")) {
 					t.Errorf("%s %s: %d %s, want served %v, AKP keys only", l.name, jwksMLDSAPath, code, ml, step.mlDoc)
 				}
 			}
