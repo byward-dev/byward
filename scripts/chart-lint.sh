@@ -37,13 +37,22 @@ has sqlite "kind: PersistentVolumeClaim"
 has sqlite "{name: BYWARD_STORE_COUNTER_FILE, value: /var/lib/byward/store-writes}"
 has sqlite '{name: BYWARD_ENTRA_CLIENT_SECRET_FILE, value: "/run/secrets/byward/idp/client-secret"}'
 has sqlite "helm.sh/resource-policy: keep" # an uninstall keeps the store
+# Each port name stands for its listener's number: the Service and the policy go by name.
+has sqlite "{name: listener, containerPort: 8080}"
+has sqlite "{name: internal, containerPort: 9090}"
+has sqlite '{name: BYWARD_LISTEN, value: "0.0.0.0:8080"}'
+has sqlite '{name: BYWARD_INTERNAL_LISTEN, value: ":9090"}'
 lacks sqlite "BYWARD_STORE_POSTGRES_DSN_FILE"
-# The hardening docs/how-to/helm.md promises, each line as the pod spec must hold it.
-for line in "automountServiceAccountToken: false" "enableServiceLinks: false" "runAsNonRoot: true" \
-  "runAsUser: 65532" "seccompProfile: {type: RuntimeDefault}" "allowPrivilegeEscalation: false" \
-  "readOnlyRootFilesystem: true" "capabilities: {drop: [ALL]}"; do
-  n=$(awk -v want="$line" '{ sub(/^ +/, ""); sub(/ +#.*$/, "") } $0 == want { n++ } END { print n + 0 }' "$tmp/sqlite.yaml")
-  [ "$n" = 1 ] || fail "sqlite: the pod spec holds '$line' as a line of its own $n times, want 1"
+# The hardening docs/how-to/helm.md promises, each line at its own depth: 6 spaces is the pod spec,
+# 8 its securityContext, 12 the container's securityContext. A field moved to another level would be
+# dropped by the API server, so the depth is part of the check.
+for line in "6:automountServiceAccountToken: false" "6:enableServiceLinks: false" "8:runAsNonRoot: true" \
+  "8:runAsUser: 65532" "8:seccompProfile: {type: RuntimeDefault}" "12:allowPrivilegeEscalation: false" \
+  "12:readOnlyRootFilesystem: true" "12:capabilities: {drop: [ALL]}"; do
+  n=$(awk -v depth="${line%%:*}" -v want="${line#*:}" '
+    { sub(/ +#.*$/, ""); match($0, /^ */) } RLENGTH == depth && substr($0, depth + 1) == want { n++ }
+    END { print n + 0 }' "$tmp/sqlite.yaml")
+  [ "$n" = 1 ] || fail "sqlite: the pod spec holds '${line#*:}' at depth ${line%%:*} $n times, want 1"
 done
 
 # section NAME TEMPLATE KEY ARGS...: the lines of one rendered template from "  KEY:" to its end,
@@ -53,8 +62,9 @@ section() {
   template=$2
   key=$3
   shift 3
-  helm template byward charts/byward -f "$tmp/base.yaml" --show-only "templates/$template" "$@" \
-    | sed -n "/^  $key:/,\$p" | grep -v -e '^ *#' -e '^ *$' > "$tmp/$name.section"
+  render "$name" --show-only "templates/$template" "$@"
+  sed -n "/^  $key:/,\$p" "$tmp/$name.yaml" | grep -v -e '^ *#' -e '^ *$' > "$tmp/$name.section" \
+    || fail "$name: templates/$template has no $key"
 }
 # The Service serves byward's listener only, never the internal one.
 section service service.yaml ports
@@ -167,6 +177,14 @@ helm template byward "$pkg" -f "$tmp/base.yaml" >"$tmp/package.yaml"
 grep -qF "image: \"ghcr.io/byward-dev/byward@$digest\"" "$tmp/package.yaml" || fail "the package does not pin the image by its digest"
 grep -qF 'helm.sh/chart: byward-1.2.3-rc.1' "$tmp/package.yaml" || fail "the package's chart version is not the release's"
 grep -qF 'app.kubernetes.io/version: "1.2.3-rc.1"' "$tmp/package.yaml" || fail "the package's appVersion is not the release's"
+# The one digest check (scripts/digest-check.sh): one sha256:<64 lowercase hex>, nothing around it.
+sh scripts/digest-check.sh "$digest" || fail "digest-check refused $digest"
+for bad in "SHA256:$(printf '%064d' 7)" "sha256:$(printf '%063d' 7)" "sha256:$(printf '%065d' 7)" \
+  "sha256:$(printf '%063dA' 7)" "x$digest" "$digest x" "$digest
+$digest" ""; do
+  if sh scripts/digest-check.sh "$bad" 2>/dev/null; then fail "digest-check accepted '$bad'"; fi
+done
+if sh scripts/digest-check.sh "$digest" "$digest" 2>/dev/null; then fail "digest-check accepted two arguments"; fi
 if sh scripts/chart-package.sh v1.2.3 "$digest" "$tmp/pkg" >/dev/null 2>&1; then fail "chart-package accepted a version with a leading v"; fi
 if sh scripts/chart-package.sh 1.2.3 sha256:abc "$tmp/pkg" >/dev/null 2>&1; then fail "chart-package accepted a malformed digest"; fi
 

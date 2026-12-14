@@ -89,7 +89,10 @@ jobs:
         name: Package the chart
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: echo "path=$(mise exec -- sh scripts/chart-package.sh "${GITHUB_REF_NAME#v}" "$IMAGE_DIGEST" dist/chart)" >> "$GITHUB_OUTPUT"
+        # Assigned first: inside echo's arguments the script's failure would not fail the step.
+        run: |
+          path=$(mise exec -- sh scripts/chart-package.sh "${GITHUB_REF_NAME#v}" "$IMAGE_DIGEST" dist/chart)
+          echo "path=$path" >> "$GITHUB_OUTPUT"
       - id: chart
         name: Push the chart
         env:

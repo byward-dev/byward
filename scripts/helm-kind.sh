@@ -177,13 +177,20 @@ env: {BYWARD_GATE_ALLOW_EMPTY: "true"}
 EOF
 
 # doctor RELEASE: runs byward doctor in one of the release's pods, where the proxy runs, with its
-# environment; it must pass every check (exit 0).
+# environment; it must pass every check (exit 0). A Service helm has just created refuses connections
+# until kube-proxy has programmed it (about a second after --wait returns), and doctor reaches the
+# proxy through it: so up to 10 tries, 2 s apart. A real failure fails every try.
 doctor() {
   out="$tmp/doctor-$1.json"
-  if ! kubectl -n "$ns" exec "deploy/$1" -c byward -- byward doctor --json > "$out"; then
-    cat "$out" >&2
-    fail "byward doctor failed in release $1"
-  fi
+  try=1
+  until kubectl -n "$ns" exec "deploy/$1" -c byward -- byward doctor --json > "$out"; do
+    if [ "$try" -ge 10 ]; then
+      cat "$out" >&2
+      fail "byward doctor failed in release $1, $try times"
+    fi
+    try=$((try + 1))
+    sleep 2
+  done
   jq -r '.checks[] | "\(.status)  \(.class)  \(.name): \(.message)"' "$out"
   # A pass must come from checks that ran: the proxy's metadata and the IdP's credential.
   for check in "proxy:protected resource metadata (path-inserted)" "idp:client credential"; do
