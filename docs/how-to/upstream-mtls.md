@@ -4,7 +4,7 @@ Some HTTP upstreams accept only a client that presents a certificate. byward can
 trust such an upstream through your own CA bundle instead of the system roots ([#189](https://github.com/byward-dev/byward/issues/189)).
 In a service mesh that encrypts and authenticates the hop for you, you need neither.
 
-> Needs byward v0.10.0 or later.
+> Needs byward v0.9.0 or later.
 
 ## Settings
 
