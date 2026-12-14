@@ -27,11 +27,14 @@ import (
 )
 
 // fakeUpstream is a 2026-07-28 upstream: tools/list answers its tools, a page at a time when
-// pageSize is set, and tools/call answers the tool's name and its arguments. It records each
-// request's headers and body.
+// pageSize is set, and tools/call answers the tool's name and its arguments; prompts/list and
+// resources/list answer its prompts and resource URIs, and prompts/get and resources/read answer
+// the name or URI asked for. It records each request's headers and body.
 type fakeUpstream struct {
 	name     string
 	tools    []string
+	prompts  []string
+	uris     []string
 	pageSize int
 	sse      bool
 	down     bool
@@ -55,29 +58,47 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Method string          `json:"method"`
 		Params struct {
 			Name      string          `json:"name"`
+			URI       string          `json:"uri"`
 			Arguments json.RawMessage `json:"arguments"`
 			Cursor    string          `json:"cursor"`
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &m)
 	var result any
-	switch m.Method {
-	case "tools/list":
+	page := func(field, key string, names []string, def func(string) map[string]any) any {
 		start := 0
 		_, _ = fmt.Sscan(m.Params.Cursor, &start)
-		end := len(f.tools)
+		end := len(names)
 		if f.pageSize > 0 {
 			end = min(start+f.pageSize, end)
 		}
 		var defs []map[string]any
-		for _, t := range f.tools[start:end] {
-			defs = append(defs, map[string]any{"name": t, "description": f.name + "'s " + t, "inputSchema": map[string]any{"type": "object"}})
+		for _, n := range names[start:end] {
+			d := def(n)
+			d[key] = n
+			defs = append(defs, d)
 		}
-		res := map[string]any{"resultType": "complete", "tools": defs, "ttlMs": 60000, "cacheScope": "public"}
-		if end < len(f.tools) {
+		res := map[string]any{"resultType": "complete", field: defs, "ttlMs": 60000, "cacheScope": "public"}
+		if end < len(names) {
 			res["nextCursor"] = fmt.Sprint(end)
 		}
-		result = res
+		return res
+	}
+	switch m.Method {
+	case "tools/list":
+		result = page("tools", "name", f.tools, func(t string) map[string]any {
+			return map[string]any{"description": f.name + "'s " + t, "inputSchema": map[string]any{"type": "object"}}
+		})
+	case "prompts/list":
+		result = page("prompts", "name", f.prompts, func(p string) map[string]any { return map[string]any{"description": f.name + "'s " + p} })
+	case "resources/list":
+		result = page("resources", "uri", f.uris, func(u string) map[string]any {
+			return map[string]any{"name": f.name + "'s resource", "mimeType": "text/plain"}
+		})
+	case "prompts/get":
+		result = map[string]any{"resultType": "complete", "messages": []map[string]any{{"role": "user", "content": map[string]string{"type": "text", "text": f.name + ":" + m.Params.Name}}}}
+	case "resources/read":
+		result = map[string]any{"resultType": "complete", "contents": []map[string]string{{"uri": m.Params.URI, "text": f.name + ":" + m.Params.URI}}}
 	case "tools/call":
 		result = map[string]any{"resultType": "complete", "content": []map[string]string{{"type": "text", "text": f.name + ":" + m.Params.Name + ":" + string(m.Params.Arguments)}}}
 	}
@@ -122,7 +143,7 @@ func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gate
 	c := Config{ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100, Now: now,
 		Omitted:   func(_ *http.Request, u, reason string) { ev.add(&ev.omitted, u+": "+reason) },
 		Routed:    func(_ *http.Request, u, tool string) { ev.add(&ev.routed, u+"/"+tool) },
-		Hidden:    func(u, tool string) { ev.add(&ev.hidden, u+"/"+tool) },
+		Hidden:    func(k *Kind, u, name string) { ev.add(&ev.hidden, k.Noun+" "+u+"/"+name) },
 		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() }}
 	for _, u := range ups {
 		c.Upstreams = append(c.Upstreams, Upstream{Name: u.name, Handler: u})
@@ -149,10 +170,13 @@ func postAs(g http.Handler, principal, subject, method, params string, exp time.
 	r.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	r.Header.Set("Mcp-Method", method)
 	r.Header.Set("Authorization", "Bearer client-token")
-	var p struct{ Name string }
+	var p struct{ Name, URI string }
 	_ = json.Unmarshal([]byte("{"+params+"}"), &p)
-	if method == "tools/call" {
-		r.Header.Set("Mcp-Name", p.Name)
+	switch field, _ := mcpheader.MirroredName(method); field {
+	case "name":
+		r.Header.Set("Mcp-Name", mcpheader.HeaderValue(p.Name))
+	case "uri":
+		r.Header.Set("Mcp-Name", mcpheader.HeaderValue(p.URI))
 	}
 	for _, e := range edit {
 		e(r)
@@ -320,7 +344,7 @@ func TestWhatTheGatewayCannotServeIsRefusedBeforeAnyUpstream(t *testing.T) {
 		{"no Mcp-Name", call, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call"}, 400, -32020},
 		{"MCP-Protocol-Version not the body's", call, map[string]string{"Mcp-Protocol-Version": "2025-11-25", "Mcp-Method": "tools/call", "Mcp-Name": "a_x"}, 400, -32020},
 		{"a 2025-11-25 initialize", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`, nil, 400, -32022},
-		{"a method not served", `{"jsonrpc":"2.0","id":1,"method":"prompts/list","params":{` + meta + `}}`, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "prompts/list"}, 200, -32601},
+		{"a method not served", `{"jsonrpc":"2.0","id":1,"method":"completion/complete","params":{` + meta + `}}`, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "completion/complete"}, 200, -32601},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, out := send(tc.body, tc.h)
@@ -367,19 +391,22 @@ func TestAHiddenToolIsNeitherListedNorCalled(t *testing.T) {
 // is unknown to another caller whose own list of it failed, and so has no last good list: another
 // user, or an app with the same subject.
 func TestOneCallersListNeverResolvesAnothersCall(t *testing.T) {
-	for _, other := range []struct{ principal, subject string }{{"user", "tid:bob"}, {"client", "tid:alice"}} {
-		t.Run(other.principal+" "+other.subject, func(t *testing.T) {
-			a := &fakeUpstream{name: "a", tools: []string{"mine"}}
-			g, _ := newGateway(t, time.Now, a)
-			if _, out := postAs(g, "user", "tid:alice", "tools/list", "", time.Time{}); !slices.Equal(toolNames(t, out), []string{"a_mine"}) {
-				t.Fatalf("alice's tools %v", toolNames(t, out))
-			}
-			a.setDown(true)
-			_, out := postAs(g, other.principal, other.subject, "tools/call", `"name":"a_mine"`, time.Time{})
-			if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32602) {
-				t.Errorf("a call to alice's a_mine: %v, want -32602", out)
-			}
-		})
+	for _, k := range kinds {
+		for _, other := range []struct{ principal, subject string }{{"user", "tid:bob"}, {"client", "tid:alice"}} {
+			t.Run(k.Noun+" "+other.principal+" "+other.subject, func(t *testing.T) {
+				a := &fakeUpstream{name: "a", tools: []string{"mine"}, prompts: []string{"mine"}, uris: []string{"file:///mine"}}
+				g, _ := newGateway(t, time.Now, a)
+				mine := map[*Kind]string{Tools: "a_mine", Prompts: "a_mine", Resources: "a+file:///mine"}[k]
+				if _, out := postAs(g, "user", "tid:alice", k.list, "", time.Time{}); !slices.Equal(listed(t, k, out), []string{mine}) {
+					t.Fatalf("alice's %ss %v", k.Noun, listed(t, k, out))
+				}
+				a.setDown(true)
+				_, out := postAs(g, other.principal, other.subject, k.call, `"`+k.key+`":"`+mine+`"`, time.Time{})
+				if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32602) {
+					t.Errorf("a %s of alice's %s: %v, want -32602", k.call, mine, out)
+				}
+			})
+		}
 	}
 }
 
@@ -459,7 +486,8 @@ func TestDiscoverAndPingAnswerWithoutAnUpstream(t *testing.T) {
 	g, _ := newGateway(t, time.Now, a)
 	_, out := post(g, "server/discover", "", time.Time{})
 	res, _ := out["result"].(map[string]any)
-	if v, _ := res["supportedVersions"].([]any); len(v) != 1 || v[0] != Version || res["capabilities"] == nil {
+	caps, _ := res["capabilities"].(map[string]any)
+	if v, _ := res["supportedVersions"].([]any); len(v) != 1 || v[0] != Version || caps["tools"] == nil || caps["prompts"] == nil || caps["resources"] == nil {
 		t.Errorf("discover: %v", out)
 	}
 	if _, out := post(g, "ping", "", time.Time{}); out["result"] == nil {
@@ -681,5 +709,182 @@ func TestACallsAnswerIsTheUpstreamsUnderItsBound(t *testing.T) {
 	}
 	if _, out := post(g, "tools/list", `"cursor":"1"`, time.Time{}); out["error"].(map[string]any)["code"] != float64(-32602) {
 		t.Errorf("a cursor: %v, want -32602", out)
+	}
+}
+
+// kinds are the three kinds a gateway resource lists and routes.
+var kinds = []*Kind{Tools, Prompts, Resources}
+
+// listed is the names, or a resource list's URIs, of a list of k.
+func listed(t *testing.T, k *Kind, out map[string]any) []string {
+	t.Helper()
+	res, _ := out["result"].(map[string]any)
+	items, _ := res[k.field].([]any)
+	var names []string
+	for _, it := range items {
+		names = append(names, it.(map[string]any)[k.key].(string))
+	}
+	return names
+}
+
+// Prompts are merged as <upstream>_<name> and resources as <upstream>+<uri> (§6), and a prompts/get
+// or resources/read reaches only its own upstream, under the upstream's own name or URI, with the
+// headers the core sets.
+func TestPromptsAndResourcesAreMergedUnderPrefixedNamesAndEachReachesOnlyItsOwnUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		k          *Kind
+		want       []string
+		call, own  string
+		answerPath func(map[string]any) any
+	}{
+		{Prompts, []string{"a_p", "a_q", "b_p"}, "b_p", "p", func(res map[string]any) any {
+			return res["messages"].([]any)[0].(map[string]any)["content"].(map[string]any)["text"]
+		}},
+		{Resources, []string{"a+file:///p", "a+file:///q", "b+file:///p"}, "b+file:///p", "file:///p", func(res map[string]any) any {
+			return res["contents"].([]any)[0].(map[string]any)["text"]
+		}},
+	} {
+		t.Run(tc.k.Noun, func(t *testing.T) {
+			now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+			a := &fakeUpstream{name: "a", prompts: []string{"p", "q"}, uris: []string{"file:///p", "file:///q"}, pageSize: 1}
+			b := &fakeUpstream{name: "b", prompts: []string{"p"}, uris: []string{"file:///p"}, sse: true}
+			g, ev := newGateway(t, func() time.Time { return now }, a, b)
+			status, out := post(g, tc.k.list, "", now.Add(90*time.Second))
+			res, _ := out["result"].(map[string]any)
+			if status != 200 || !slices.Equal(listed(t, tc.k, out), tc.want) {
+				t.Fatalf("status %d, %v: %v", status, listed(t, tc.k, out), out)
+			}
+			if res["cacheScope"] != "private" || res["ttlMs"] != float64(90000) {
+				t.Errorf("cache hints %v %v", res["cacheScope"], res["ttlMs"])
+			}
+			def := res[tc.k.field].([]any)[2].(map[string]any)
+			if desc, _ := def["description"].(string); desc != "b's p" && def["name"] != "b's resource" {
+				t.Errorf("the definition is not the upstream's: %v", def)
+			}
+			status, out = post(g, tc.k.call, `"`+tc.k.key+`":"`+tc.call+`"`, time.Time{})
+			res, _ = out["result"].(map[string]any)
+			if status != 200 || res == nil || tc.answerPath(res) != "b:"+tc.own {
+				t.Fatalf("%s %s: status %d, %v", tc.k.call, tc.call, status, out)
+			}
+			if !slices.Equal(ev.routed, []string{"b/" + tc.own}) {
+				t.Errorf("routed %v", ev.routed)
+			}
+			if _, bodies := a.requests(); slices.ContainsFunc(bodies, func(s string) bool { return strings.Contains(s, tc.k.call) }) {
+				t.Errorf("a got the %s meant for b", tc.k.call)
+			}
+			bReqs, bBodies := b.requests()
+			if !strings.Contains(bBodies[len(bBodies)-1], `"`+tc.k.key+`":"`+tc.own+`"`) {
+				t.Errorf("the upstream got another name: %s", bBodies[len(bBodies)-1])
+			}
+			for h, want := range map[string]string{"Mcp-Method": tc.k.call, "Mcp-Name": tc.own, "Authorization": ""} {
+				if got := bReqs[len(bReqs)-1].Header.Get(h); got != want {
+					t.Errorf("the %s's %s = %q, want %q", tc.k.call, h, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A prompt whose prefixed name breaks the tool name rule, or a resource whose own URI is not an
+// absolute URI, is hidden, warned of once, and never listed or reached: asking for it is unknown, as
+// for a name that never existed (§6, invariant 26). An unknown resource gets the spec's "Resource
+// not found" with its uri.
+func TestAHiddenPromptOrResourceIsNeitherListedNorReached(t *testing.T) {
+	long := strings.Repeat("p", 127) // "a_" + 127 is 129 characters
+	for _, tc := range []struct {
+		k             *Kind
+		items, shown  []string
+		hidden, asked []string
+		message       func(name string) string
+		dataURI       bool
+	}{
+		{Prompts, []string{"ok", "has space", long}, []string{"a_ok"}, []string{"prompt a/has space", "prompt a/" + long},
+			[]string{"a_has space", "a_" + long, "a_nothing"}, func(n string) string { return "Unknown prompt: " + n }, false},
+		{Resources, []string{"file:///ok", "relative/path", "%zz:bad"}, []string{"a+file:///ok"}, []string{"resource a/relative/path", "resource a/%zz:bad"},
+			[]string{"a+relative/path", "a+%zz:bad", "a+file:///nothing", "file:///ok"}, func(string) string { return "Resource not found" }, true},
+	} {
+		t.Run(tc.k.Noun, func(t *testing.T) {
+			a := &fakeUpstream{name: "a", prompts: tc.items, uris: tc.items}
+			g, ev := newGateway(t, time.Now, a)
+			post(g, tc.k.list, "", time.Time{})
+			_, out := post(g, tc.k.list, "", time.Time{})
+			if !slices.Equal(listed(t, tc.k, out), tc.shown) || !slices.Equal(ev.hidden, tc.hidden) {
+				t.Errorf("listed %v, hidden %v", listed(t, tc.k, out), ev.hidden)
+			}
+			for _, name := range tc.asked {
+				_, out := post(g, tc.k.call, `"`+tc.k.key+`":"`+name+`"`, time.Time{})
+				e, _ := out["error"].(map[string]any)
+				data, _ := e["data"].(map[string]any)
+				if e == nil || e["code"] != float64(-32602) || e["message"] != tc.message(name) || (tc.dataURI && data["uri"] != name) || (!tc.dataURI && data != nil) {
+					t.Errorf("%s %q: %v", tc.k.call, name, out)
+				}
+			}
+			if _, bodies := a.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, tc.k.call) }) || len(ev.routed) != 0 {
+				t.Errorf("a hidden or unknown %s reached the upstream: %v", tc.k.Noun, ev.routed)
+			}
+		})
+	}
+}
+
+// Each kind is its own catalogue: a tool's name never resolves a prompt, nor a prompt's a tool, and
+// a list of one kind refreshes no other (§20).
+func TestOneKindsNameNeverResolvesAnothers(t *testing.T) {
+	a := &fakeUpstream{name: "a", tools: []string{"t"}, prompts: []string{"p"}, uris: []string{"file:///r"}}
+	g, _ := newGateway(t, time.Now, a)
+	for _, k := range kinds {
+		post(g, k.list, "", time.Time{})
+	}
+	for _, tc := range []struct {
+		k    *Kind
+		name string
+	}{{Prompts, "a_t"}, {Tools, "a_p"}, {Resources, "a_t"}, {Tools, "a+file:///r"}, {Prompts, "a+file:///r"}} {
+		_, out := post(g, tc.k.call, `"`+tc.k.key+`":"`+tc.name+`"`, time.Time{})
+		if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32602) {
+			t.Errorf("%s %s: %v, want -32602", tc.k.call, tc.name, out)
+		}
+	}
+	_, bodies := a.requests()
+	if len(bodies) != 3 {
+		t.Errorf("the upstream got %d requests, want its 3 lists: %v", len(bodies), bodies)
+	}
+}
+
+// A prompt or resource of a left-out upstream resolves from its last good list, and the caller is
+// told the upstream is unavailable: a JSON-RPC internal error, as a prompt or resource has no
+// isError result (§5).
+func TestAPromptOrResourceOfALeftOutUpstreamIsUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		k    *Kind
+		name string
+	}{{Prompts, "b_p"}, {Resources, "b+file:///p"}} {
+		t.Run(tc.k.Noun, func(t *testing.T) {
+			a := &fakeUpstream{name: "a", prompts: []string{"p"}, uris: []string{"file:///p"}}
+			b := &fakeUpstream{name: "b", prompts: []string{"p"}, uris: []string{"file:///p"}}
+			g, ev := newGateway(t, time.Now, a, b)
+			post(g, tc.k.list, "", time.Time{})
+			b.setDown(true)
+			if _, out := post(g, tc.k.list, "", time.Time{}); len(listed(t, tc.k, out)) != 1 || len(ev.omitted) != 1 {
+				t.Errorf("partial list %v, omitted %v", listed(t, tc.k, out), ev.omitted)
+			}
+			_, out := post(g, tc.k.call, `"`+tc.k.key+`":"`+tc.name+`"`, time.Time{})
+			if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32603) || !strings.Contains(fmt.Sprint(e["message"]), "The upstream b is temporarily unavailable") {
+				t.Errorf("%s %s: %v", tc.k.call, tc.name, out)
+			}
+		})
+	}
+}
+
+// resources/templates/list answers an empty list: a template is not a URI, so no exact lookup
+// could route a read made from it (§6).
+func TestResourceTemplatesListIsEmptyAndReachesNoUpstream(t *testing.T) {
+	a := &fakeUpstream{name: "a", uris: []string{"file:///p"}}
+	g, _ := newGateway(t, time.Now, a)
+	_, out := post(g, "resources/templates/list", "", time.Time{})
+	res, _ := out["result"].(map[string]any)
+	if tpl, ok := res["resourceTemplates"].([]any); !ok || len(tpl) != 0 || res["cacheScope"] != "private" {
+		t.Errorf("templates: %v", out)
+	}
+	if reqs, _ := a.requests(); len(reqs) != 0 {
+		t.Errorf("the upstream got %d requests", len(reqs))
 	}
 }

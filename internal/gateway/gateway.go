@@ -1,8 +1,8 @@
 // Package gateway is gateway mode (ADR-0036): one protected resource in front of several upstreams.
-// It reads the MCP messages: it serves the client itself, fans tools/list out to every upstream and
-// merges the lists under prefixed names (§6), and routes each tools/call to its one upstream. Every
-// list and call reads the caller's visible catalogue, and a name missing from it is the only path to
-// "unknown" (§20).
+// It reads the MCP messages: it serves the client itself, fans each list of tools, prompts and
+// resources out to every upstream and merges the lists under prefixed names (§6), and routes each
+// tools/call, prompts/get and resources/read to its one upstream. Every list and call reads the
+// caller's visible catalogue, and a name missing from it is the only path to "unknown" (§20).
 //
 // This slice serves the stateless pair only (§10): a 2026-07-28 client and 2026-07-28 upstreams.
 // Each sub-request goes through its upstream's own handler, the relay a direct resource has, which
@@ -52,13 +52,14 @@ type Config struct {
 	MaxListItems               int
 	// Omitted is told each upstream left out of a list, and why (§5: audited and counted).
 	Omitted func(r *http.Request, upstream, reason string)
-	// Hidden is told, once per upstream and tool, of a tool hidden for its prefixed name (§6).
-	Hidden func(upstream, tool string)
+	// Hidden is told, once per kind, upstream and name, of a tool or prompt hidden for its prefixed
+	// name, or a resource for its URI (§6).
+	Hidden func(k *Kind, upstream, name string)
 	// Read is told a request's method and name as its body gives them, before any check, for the
 	// audit, which takes these two from the body and nothing else of it (§15 as amended). Routed is
-	// told the upstream and the tool's own name a call goes to, Unknown of a call to a name the
-	// caller's catalogue lacks (§15: a call to a hidden tool is audited as refused), and FannedOut of
-	// a request sent to every upstream (§15's audit fields).
+	// told the upstream and the tool's or prompt's own name, or the resource's own URI, a call goes
+	// to; Unknown of a call to a name the caller's catalogue lacks (§15: a call to a hidden tool is
+	// audited as refused), and FannedOut of a request sent to every upstream (§15's audit fields).
 	Read      func(r *http.Request, method, name string)
 	Routed    func(r *http.Request, upstream, tool string)
 	Unknown   func(r *http.Request)
@@ -76,7 +77,7 @@ type Local struct{ Holds, Across string }
 var ReplicaLocal = map[string]Local{
 	"Gateway.lists": {"each caller's last list of each upstream, to resolve calls (§20)",
 		"a cache: another replica fetches its own, and a call to a name an upstream no longer has is refused by that upstream"},
-	"Gateway.hidden": {"the tools already warned about for their names (§6)", "a warning once per replica"},
+	"Gateway.hidden": {"the tools, prompts and resources already warned about for their names (§6)", "a warning once per replica"},
 }
 
 // Gateway is the handler of a gateway resource.
@@ -166,18 +167,28 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, req.id, discoverResult)
 	case "ping":
 		writeResult(w, req.id, json.RawMessage(`{"resultType":"complete"}`))
-	case "tools/list":
-		g.toolsList(w, req)
-	case "tools/call":
-		g.toolsCall(w, req)
+	case Tools.list:
+		g.serveList(w, req, Tools)
+	case Prompts.list:
+		g.serveList(w, req, Prompts)
+	case Resources.list:
+		g.serveList(w, req, Resources)
+	case Tools.call:
+		g.route(w, req, Tools)
+	case Prompts.call:
+		g.route(w, req, Prompts)
+	case Resources.call:
+		g.route(w, req, Resources)
+	case "resources/templates/list": // a template is not a URI, so no exact lookup could route it (§6)
+		writeResult(w, req.id, json.RawMessage(`{"resultType":"complete","resourceTemplates":[],"cacheScope":"private","ttlMs":0}`))
 	default:
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeMethodNotFound, "Method not found"))
 	}
 }
 
-// discoverResult is the gateway's own (2026-07-28 server/discover). It advertises no listChanged:
-// subscriptions/listen is not served in this slice.
-var discoverResult = json.RawMessage(`{"resultType":"complete","ttlMs":0,"cacheScope":"private","supportedVersions":["` + Version + `"],"capabilities":{"tools":{}}}`)
+// discoverResult is the gateway's own (2026-07-28 server/discover). It advertises no listChanged,
+// nor resource subscriptions: subscriptions/listen is not served in this slice.
+var discoverResult = json.RawMessage(`{"resultType":"complete","ttlMs":0,"cacheScope":"private","supportedVersions":["` + Version + `"],"capabilities":{"tools":{},"prompts":{},"resources":{}}}`)
 
 // bodyName is the name or URI the body of a method gives (mcpheader.MirroredName); "" for any other
 // method, or when it is not a string.
@@ -217,60 +228,75 @@ func callerOf(r *http.Request) string {
 	return id.PrincipalType + "\x00" + id.Subject
 }
 
-func (g *Gateway) toolsList(w http.ResponseWriter, req request) {
+// serveList answers a list of k: the caller's visible catalogue of k, as one page.
+func (g *Gateway) serveList(w http.ResponseWriter, req request, k *Kind) {
 	if c, ok := req.params["cursor"]; ok && string(c) != "null" { // the merged list is one page
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: unknown cursor"))
 		return
 	}
-	cat := g.catalogue(req, true)
-	tools := make([]json.RawMessage, 0, len(cat.listed))
+	cat := g.catalogue(req, k, true)
+	defs := make([]json.RawMessage, 0, len(cat.listed))
 	for _, e := range cat.listed {
-		tools = append(tools, e.def)
+		defs = append(defs, e.def)
 	}
 	// §12: private, and never cached past a partial list nor the caller's token.
 	ttl := int64(0)
 	if id, ok := resource.IdentityFrom(req.r.Context()); ok && !cat.partial && !id.ExpiresAt.IsZero() {
 		ttl = max(0, id.ExpiresAt.Sub(g.c.Now()).Milliseconds())
 	}
-	writeResult(w, req.id, answer.Encode(map[string]any{"resultType": "complete", "tools": tools, "cacheScope": "private", "ttlMs": ttl}))
+	writeResult(w, req.id, answer.Encode(map[string]any{"resultType": "complete", k.field: defs, "cacheScope": "private", "ttlMs": ttl}))
 }
 
-func (g *Gateway) toolsCall(w http.ResponseWriter, req request) {
+// route sends a call of k (tools/call, prompts/get or resources/read) to the one upstream its
+// prefixed name or URI resolves to in the caller's catalogue.
+func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 	var name string
-	if json.Unmarshal(req.params["name"], &name) != nil || name == "" {
-		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: a tool name is required"))
+	if json.Unmarshal(req.params[k.key], &name) != nil || name == "" {
+		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: a "+k.Noun+" "+k.key+" is required"))
 		return
 	}
-	e, ok := g.catalogue(req, false).lookup(name)
+	e, ok := g.catalogue(req, k, false).lookup(name)
 	if !ok { // the only "unknown" path: a hidden name answers as a missing one (§11, §20)
 		if g.c.Unknown != nil {
 			g.c.Unknown(req.r)
 		}
-		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Unknown tool: "+name))
+		writeJSON(w, http.StatusOK, unknown(req.id, k, name))
 		return
 	}
 	if g.c.Routed != nil {
 		g.c.Routed(req.r, e.upstream, e.original)
 	}
 	if !e.live { // availability after the hit (§5 as amended)
-		writeJSON(w, http.StatusOK, unavailable(req.id, e.upstream))
+		writeJSON(w, http.StatusOK, unavailable(req.id, k, e.upstream))
 		return
 	}
 	params := maps.Clone(req.params)
-	params["name"], _ = json.Marshal(e.original)
-	res, err := g.upstream(e.upstream).send(req, "tools/call", params, e.original, g.c.MaxCallBytes)
+	params[k.key], _ = json.Marshal(e.original)
+	res, err := g.upstream(e.upstream).send(req, k.call, params, e.original, g.c.MaxCallBytes)
 	if err != nil {
 		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", e.upstream, "error", err)
-		writeJSON(w, http.StatusOK, unavailable(req.id, e.upstream))
+		writeJSON(w, http.StatusOK, unavailable(req.id, k, e.upstream))
 		return
 	}
 	writeJSON(w, http.StatusOK, res.withID(req.id))
 }
 
-// unavailable is the proxy answer to a call whose upstream is left out or fails (§5, ADR-0025): a
-// tool result with isError, which reaches the model in every client.
-func unavailable(id json.RawMessage, upstream string) []byte {
-	return answer.JSONRPC("tools/call", id, "The upstream "+upstream+" is temporarily unavailable; try again later.", nil)
+// unknown is the answer to a call of k whose name or URI the caller's catalogue lacks: -32602, with
+// the 2026-07-28 spec's message for an unknown resource ("Resource not found", data its uri), and
+// for a tool or prompt the tools page's "Unknown tool: <name>" form (ADR-0036 §11).
+func unknown(id json.RawMessage, k *Kind, name string) []byte {
+	if k == Resources {
+		return answer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": mcpmessage.CodeInvalidParams,
+			"message": "Resource not found", "data": map[string]string{"uri": name}}})
+	}
+	return answer.Error(id, mcpmessage.CodeInvalidParams, "Unknown "+k.Noun+": "+name)
+}
+
+// unavailable is the proxy answer to a call of k whose upstream is left out or fails (§5,
+// ADR-0025): for a tool, a result with isError, which reaches the model in every client; for a
+// prompt or resource, a JSON-RPC internal error naming the upstream.
+func unavailable(id json.RawMessage, k *Kind, upstream string) []byte {
+	return answer.JSONRPC(k.call, id, "The upstream "+upstream+" is temporarily unavailable; try again later.", nil)
 }
 
 // upstream is the named upstream's side of the core; the catalogue never names another.
