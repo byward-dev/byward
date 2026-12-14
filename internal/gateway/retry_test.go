@@ -168,21 +168,57 @@ func TestAnotherCallersListIsFetchedAnewOnceTheUpstreamAnswers(t *testing.T) {
 }
 
 // An upstream that answers any caller's list, after its retries stopped, makes another caller's list
-// that left it out be fetched anew at that caller's next call, as a retry's answer does.
+// of that kind that left it out be fetched anew at that caller's next call, as a retry's answer does.
 func TestAnyAnswerMakesAnotherCallersFailedListBeFetchedAnew(t *testing.T) {
+	for _, c := range []struct{ list, call, name string }{
+		{"tools/list", "tools/call", "b_y"},
+		{"prompts/list", "prompts/get", "b_p"},
+	} {
+		t.Run(c.list, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}, prompts: []string{"p"}}, status: http.StatusBadGateway, method: c.list, fails: 1 << 30}
+				g, _, end := retryGateway(t, b)
+				defer end()
+				postAs(g, "user", "first", c.list, "", time.Time{})
+				time.Sleep(500 * time.Millisecond)
+				postAs(g, "user", "second", c.list, "", time.Now().Add(2*time.Second)) // the newest: the retries end with its token
+				time.Sleep(3 * time.Second)
+				synctest.Wait()
+				b.failNext(0)
+				postAs(g, "user", "third", c.list, "", time.Time{}) // answered, with no retry loop
+				if _, out := postAs(g, "user", "first", c.call, `"name":"`+c.name+`"`, time.Time{}); out["result"] == nil {
+					t.Errorf("the first caller's %s of %s once b answered another: %v, want b's answer", c.call, c.name, out)
+				}
+			})
+		})
+	}
+}
+
+// A prompts retry that answers is kept as that caller's prompts list, not its tools list, makes
+// another caller's failed prompts list be fetched anew, and ends only the prompts retry: prompts that
+// fail again are retried again.
+func TestAnAnsweredPromptsRetryIsKeptAsPrompts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1 << 30}
+		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}, prompts: []string{"p"}}, status: http.StatusBadGateway, method: "prompts/list", fails: 2}
 		g, _, end := retryGateway(t, b)
 		defer end()
-		postAs(g, "user", "first", "tools/list", "", time.Time{})
-		time.Sleep(500 * time.Millisecond)
-		postAs(g, "user", "second", "tools/list", "", time.Now().Add(2*time.Second)) // the newest: the retries end with its token
-		time.Sleep(3 * time.Second)
+		postAs(g, "user", "first", "prompts/list", "", time.Time{})
+		postAs(g, "user", "second", "prompts/list", "", time.Time{})
+		time.Sleep(time.Second) // the retry, for the newest caller, answers
 		synctest.Wait()
-		b.failNext(0)
-		postAs(g, "user", "third", "tools/list", "", time.Time{}) // answered, with no retry loop
-		if res := callResult(g, "first", "b_y", time.Time{}); res == nil || callText(res) != "b:y:" {
-			t.Errorf("the first caller's call to b_y once b answered another: %v, want b's answer", res)
+		if res := callResult(g, "second", "b_y", time.Time{}); res == nil || callText(res) != "b:y:" {
+			t.Errorf("the retried caller's call to b_y: %v, want b's answer: its tools list holds tools", res)
+		}
+		if _, out := postAs(g, "user", "first", "prompts/get", `"name":"b_p"`, time.Time{}); out["result"] == nil {
+			t.Errorf("the other caller's prompts/get of b_p: %v, want b's answer from its prompts list fetched anew", out)
+		}
+		b.failNext(1)
+		postAs(g, "user", "third", "prompts/list", "", time.Time{})
+		time.Sleep(time.Second)
+		synctest.Wait()
+		want := []time.Duration{0, 0, time.Second, time.Second, time.Second, 2 * time.Second}
+		if got := b.listedAt(); !slices.Equal(got, want) {
+			t.Errorf("b's prompts were listed at %v, want %v: two fan-outs, the retry, the other caller's list anew, a third fan-out and its own retry", got, want)
 		}
 	})
 }
