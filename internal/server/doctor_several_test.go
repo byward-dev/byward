@@ -95,6 +95,11 @@ func doctorChecksEachResource(t *testing.T, e *severalEnv, checks []string) {
 	if r := got[key{"Host header", ""}]; r.Status != doctor.Pass {
 		t.Errorf("Host header: %+v", r)
 	}
+	for _, name := range []string{"trust store", "TLS key exchange", "FIPS 140-3 mode"} { // the process's, so once and untagged
+		if r := checkNamed(t, rep, name); r.Resource != "" {
+			t.Errorf("%s: tagged resource %q, want the process's one untagged result", name, r.Resource)
+		}
+	}
 }
 
 // doctor's hand check of the Entra app roles names every role a gate needs, the proxy's and each
