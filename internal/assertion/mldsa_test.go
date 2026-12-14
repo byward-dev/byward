@@ -79,7 +79,7 @@ func TestTheDefaultJWKSNeverHoldsAnAKPKeyWithAnyMixOfKeyFiles(t *testing.T) {
 			var def struct {
 				Keys []map[string]any `json:"keys"`
 			}
-			if err := json.Unmarshal(body, &def); err != nil || len(def.Keys) != len(ec) {
+			if err := json.Unmarshal(body, &def); err != nil || def.Keys == nil || len(def.Keys) != len(ec) { // null is no array (RFC 7517 §5)
 				t.Fatalf("the default JWKS has %d keys, want the %d EC ones: %s", len(def.Keys), len(ec), body)
 			}
 			for _, j := range def.Keys {
