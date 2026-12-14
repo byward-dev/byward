@@ -89,8 +89,8 @@ func upstreamRoots(u *config.Upstream) ([]*x509.Certificate, error) {
 }
 
 // upstreamTLSChecks are doctor's checks of an upstream's TLS files (#189), read as the next
-// connection would read them: the client certificate's expiry and the CA bundle's certificates. A
-// gateway resource's upstream is named in each message, since the result names only the resource.
+// connection would read them: the client certificate's expiry and the CA bundle's certificates.
+// eachUpstream names the resource and the upstream on each result.
 func upstreamTLSChecks(u *config.Upstream, now time.Time) []doctor.Result {
 	var out []doctor.Result
 	if f := u.TLSClientCertFile; f != "" {
@@ -98,11 +98,6 @@ func upstreamTLSChecks(u *config.Upstream, now time.Time) []doctor.Result {
 	}
 	if u.TLSCAFile != "" {
 		out = append(out, upstreamCABundle(u))
-	}
-	if u.Name != "" {
-		for i := range out {
-			out[i].Message = "upstream " + u.Name + ": " + out[i].Message
-		}
 	}
 	return out
 }

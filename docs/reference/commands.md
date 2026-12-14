@@ -105,7 +105,7 @@ fail  idp    entra app and credential: Entra rejected the client secret (AADSTS7
 | `proxy` | authentication | only with `BYWARD_INSECURE_NO_AUTH`: always a warning, since there is no discovery and no IdP to check |
 | `idp` | discovery | with an `oidc` IdP or preset: the discovery document at `BYWARD_OIDC_ISSUER` names that issuer exactly |
 | `idp` | client credential | Since v0.3.0: with an `oidc` IdP or preset: a token request with a made-up authorization code is answered `invalid_grant` with a 4xx status, so the IdP accepted the client ID and the secret or key and refused only the code. `invalid_client`, `unauthorized_client`, or `access_denied` with 401 (Auth0) fail, with a fix naming the credential's setting; for a secret, the fix adds that the IdP app must allow `client_secret_post` (byward sends the secret in the request body), and the message notes a discovery document whose `token_endpoint_auth_methods_supported` leaves it out (#929); any other answer is a warning. The IdP's `error_description` is never shown (an IdP may echo the request into it). Needs no user. Keycloak, Okta, Auth0 and Google were measured to check the client before the code; for plain `oidc` a pass says that order is assumed. The message names the credential (a client secret, or the `private_key_jwt` algorithm and key ID); a refused key's fix also names its algorithm; at a preset that refuses that algorithm (Okta: PS256), the fix leads with the refusal and what to set instead, then the usual checks. Unless the probe passed or its fix already leads with the refusal, a key algorithm the preset refuses is added to its result, after the probe's own fix, with a fix naming `BYWARD_OIDC_CLIENT_KEY_ALG`; a skipped probe then becomes a warning |
-| `idp` | ID-JAG issuer | Since v0.8.0: with `BYWARD_ID_JAG` on: the discovery document of the issuer whose ID-JAGs are redeemed names it exactly, and its key set has a signing key. That issuer is `BYWARD_OIDC_ISSUER`, or with `okta` the org authorization server, its origin; a passing message says which and does not print it. Discovery, keys or a key set that fail are a failure, whose message adds the fetch's error. A resource whose upstream gets the user's IdP token (`BYWARD_OBO_AUDIENCE`) refuses ID-JAGs, and gets its own warning ([ADR-0036](../adr/0036-resource-modes.md) §7) |
+| `idp` | ID-JAG issuer | Since v0.8.0: with `BYWARD_ID_JAG` on: the discovery document of the issuer whose ID-JAGs are redeemed names it exactly, and its key set has a signing key. That issuer is `BYWARD_OIDC_ISSUER`, or with `okta` the org authorization server, its origin; a passing message says which and does not print it. Discovery, keys or a key set that fail are a failure, whose message adds the fetch's error. A resource whose upstream gets the user's IdP token (`BYWARD_OBO_AUDIENCE`) refuses ID-JAGs, and gets its own warning ([ADR-0036](../adr/0036-resource-modes.md) §7); in a gateway resource, one for each such upstream, naming it |
 | `idp` | entra tenant | the tenant's v2 discovery document exists and names its v2 issuer |
 | `idp` | entra signing keys | the tenant's key set has a signing key |
 | `idp` | entra app and credential | a client-credentials request for `api://<client-id>/.default` succeeds: Entra accepted the tenant, the client ID and the secret. Needs no app permission. |
@@ -127,10 +127,13 @@ With `BYWARD_INSECURE_NO_AUTH` there is no discovery and no IdP: doctor runs the
 `upstream`, `trust store`, `TLS key exchange`, `FIPS 140-3 mode` and `upstream hop`, then reports `authentication` as a warning.
 
 With a resources file (`BYWARD_RESOURCES_FILE`, [ADR-0035](../adr/0035-several-protected-resources.md)), doctor
-checks each resource and fails if any of them fails. `upstream`, `stdio isolation`, `upstream hop` and
-`identity headers` run for each resource's upstream, and `protected resource metadata (path-inserted)` and
-`unauthenticated MCP request` at each resource's URL. Each such result names its resource: `(resource a)`
-after the check's name in the text, `resource` in the JSON. `protected resource metadata (root)` then passes
+checks each resource and fails if any of them fails. `upstream`, `upstream TLS client certificate`,
+`upstream TLS CA bundle`, `stdio isolation`, `upstream hop` and `identity headers` run for each resource's
+upstream, and `protected resource metadata (path-inserted)` and `unauthenticated MCP request` at each
+resource's URL. Each such result names its resource: `(resource a)` after the check's name in the text,
+`resource` in the JSON. In a gateway resource, which has one or more named upstreams
+([ADR-0036](../adr/0036-resource-modes.md)), a result about one of them also names it, as the `ID-JAG issuer` warning does:
+`(resource g, upstream mail)` in the text, `upstream` in the JSON. `protected resource metadata (root)` then passes
 when the root answers 404, since no one resource owns it; a document there fails, as something in front of
 the proxy serves it. `check --offline` checks each resource's upstream the same way.
 
@@ -174,6 +177,7 @@ One JSON document on standard output, the checks in the order they ran. Fields a
 | `class` | string | `proxy`, `idp` |
 | `name` | string | a check name from the table above |
 | `resource` | string, omitted when empty | with a resources file, the resource's `name` the result is about |
+| `upstream` | string, omitted when empty | in a gateway resource, the `name` of the upstream the result is about; a direct resource's upstream has no name |
 | `status` | string | `pass`, `warn`, `skip`, `fail` |
 | `message` | string | what doctor found |
 | `fix` | string, omitted when empty | what to change, or how to check by hand |

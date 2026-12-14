@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,9 @@ type Result struct {
 	// Resource names the protected resource a per-resource check is about (ADR-0035 §9); "" for a
 	// check of the whole proxy, and for the flat settings' one resource.
 	Resource string `json:"resource,omitempty"`
+	// Upstream names the upstream of a gateway resource a per-upstream check is about (ADR-0036,
+	// #1006); "" for any other check, and for a direct resource's one upstream, which has no name.
+	Upstream string `json:"upstream,omitempty"`
 }
 
 // For is r as a check of the protected resource named name ("" for the flat settings' one).
@@ -84,8 +88,16 @@ func (r Report) ExitCode() int {
 func (r Report) WriteText(w io.Writer) {
 	for _, c := range r.Checks {
 		name := c.Name
+		// The same wording as config.Upstream.Label, kept apart: Label is sealed into session IDs.
+		var of []string
 		if c.Resource != "" {
-			name += " (resource " + c.Resource + ")"
+			of = append(of, "resource "+c.Resource)
+		}
+		if c.Upstream != "" {
+			of = append(of, "upstream "+c.Upstream)
+		}
+		if len(of) > 0 {
+			name += " (" + strings.Join(of, ", ") + ")"
 		}
 		_, _ = fmt.Fprintf(w, "%-4s  %-5s  %s: %s\n", c.Status, c.Class, name, c.Message)
 		if c.Fix != "" {

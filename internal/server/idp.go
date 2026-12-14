@@ -350,7 +350,8 @@ func diagnoseExchangeDiscovery(ctx context.Context, cfg *config.Config, p *oidc.
 
 // diagnoseIDJAG is doctor's check of ID-JAG redemption, with BYWARD_ID_JAG on (ADR-0034): the ID-JAG
 // issuer and its keys, and a warning for each resource whose upstream needs the user's IdP token,
-// which refuses ID-JAGs (ADR-0036 §7).
+// which refuses ID-JAGs (ADR-0036 §7): one per such upstream, named as eachUpstream names its rows,
+// since each names its own upstream's setting (#1006).
 func diagnoseIDJAG(ctx context.Context, cfg *config.Config, p *oidc.Provider) []doctor.Result {
 	if !cfg.IDJAG {
 		return nil
@@ -358,9 +359,11 @@ func diagnoseIDJAG(ctx context.Context, cfg *config.Config, p *oidc.Provider) []
 	out := []doctor.Result{p.DiagnoseIDJAG(ctx)}
 	for res, u := range cfg.Upstreams() {
 		if u.DownstreamTokens() {
-			out = append(out, doctor.CheckIDJAGIssuer.Result(doctor.Warn,
+			r := doctor.CheckIDJAGIssuer.Result(doctor.Warn,
 				"this resource refuses ID-JAGs: its upstream needs the user's IdP token (On-Behalf-Of or token exchange), which an ID-JAG does not carry",
-				"its callers sign in instead; an agent that redeems ID-JAGs needs a resource without "+cfg.ValuesOfUpstream(u).Named("obo-audience")+" (ADR-0036 §7)").For(res.Name))
+				"its callers sign in instead; an agent that redeems ID-JAGs needs a resource without "+cfg.ValuesOfUpstream(u).Named("obo-audience")+" (ADR-0036 §7)").For(res.Name)
+			r.Upstream = u.Name
+			out = append(out, r)
 		}
 	}
 	return out

@@ -37,6 +37,10 @@ What changed in each byward release, for the operators who run it. The format fo
     asked for it for a minute, or the caller it lists for is expired or revoked. Once it answers,
     calls reach it without waiting for the next list. A list keeps its own 10 s timeout, apart from a
     call's ([#1012](https://github.com/byward-dev/byward/pull/1012), [#965](https://github.com/byward-dev/byward/issues/965)).
+- **`byward doctor` names the upstream of a gateway resource's per-upstream rows:** an `upstream`
+  field in `--json`, and `(resource g, upstream a)` in the text, so two upstreams of one resource
+  are told apart on every check about them. A direct resource's rows are unchanged. See
+  [commands](docs/reference/commands.md#byward-doctor) ([#1014](https://github.com/byward-dev/byward/pull/1014), [#1006](https://github.com/byward-dev/byward/issues/1006)).
 - **mTLS to an HTTP upstream:** `BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE` (`upstream-tls-client-cert-file`
   per upstream) is a PEM file with the client certificate byward presents to an upstream that requires
   one, read again when it changes, with no restart. `BYWARD_UPSTREAM_TLS_CA_FILE` (`upstream-tls-ca-file`)
