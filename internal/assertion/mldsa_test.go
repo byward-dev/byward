@@ -75,9 +75,7 @@ func TestTheDefaultJWKSNeverHoldsAnAKPKeyWithAnyMixOfKeyFiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(body), "AKP") || !strings.HasPrefix(string(body), `{"keys":[`) {
-				t.Fatalf("the default JWKS is %s, want EC keys only", body)
-			}
+			// Each key's kty is read below, never the body as text: a random EC coordinate can spell AKP (#1028).
 			var def struct {
 				Keys []map[string]any `json:"keys"`
 			}
