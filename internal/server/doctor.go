@@ -241,12 +241,15 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	for _, w := range cfgWarnings {
 		configuration = append(configuration, w.result(doctor.CheckConfiguration))
 	}
-	// eachUpstream is check's results for every upstream, each named by its resource (ADR-0035 §9).
+	// eachUpstream is check's results for every upstream, each named by its resource (ADR-0035 §9)
+	// and, in a gateway resource, by its upstream (ADR-0036, #1006).
 	eachUpstream := func(check func(u *config.Upstream) []doctor.Result) []doctor.Result {
 		var out []doctor.Result
 		for res, u := range cfg.Upstreams() {
 			for _, c := range check(u) {
-				out = append(out, c.For(res.Name))
+				c = c.For(res.Name)
+				c.Upstream = u.Name
+				out = append(out, c)
 			}
 		}
 		return out

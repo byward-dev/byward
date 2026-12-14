@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -53,8 +54,8 @@ func throughProxy(t *testing.T, s *Servers) int {
 	return rec.Code
 }
 
-// #189, ADR-0036: doctor names a gateway resource's upstream in its TLS rows, which name only the
-// resource: an expired certificate on one and a sound one on the other are told apart.
+// #189, ADR-0036: doctor's TLS rows of a gateway resource name their upstream (#1006): an expired
+// certificate on one and a sound one on the other are told apart.
 func TestDoctorNamesTheGatewayUpstreamOfEachTLSRow(t *testing.T) {
 	now := time.Now()
 	expired := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Hour)}})
@@ -72,16 +73,91 @@ func TestDoctorNamesTheGatewayUpstreamOfEachTLSRow(t *testing.T) {
 	var got []string
 	for _, c := range rep.Checks {
 		if strings.HasPrefix(c.Name, "upstream TLS ") {
-			got = append(got, fmt.Sprintf("%s %s %s: %.26s", c.Resource, c.Status, c.Name, c.Message))
+			got = append(got, fmt.Sprintf("%s %s %s %s: %.14s", c.Resource, c.Upstream, c.Status, c.Name, c.Message))
 		}
 	}
 	want := []string{
-		"g fail upstream TLS client certificate: upstream a: the upstream's",
-		"g pass upstream TLS client certificate: upstream b: the upstream's",
-		"g pass upstream TLS CA bundle: upstream b: the upstream i",
+		"g a fail upstream TLS client certificate: the upstream's",
+		"g b pass upstream TLS client certificate: the upstream's",
+		"g b pass upstream TLS CA bundle: the upstream i",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("doctor's TLS rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// #1006: every per-upstream check of a gateway resource names its upstream, in JSON and in text, and
+// a direct resource's names none. It walks the report rather than a list of checks: in a gateway
+// whose two upstreams are set up alike, a check that reports per upstream has one row for each, so
+// any new per-upstream row is held to the rule without a test of its own.
+func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
+	now := time.Now()
+	cert := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
+	tlsUpstream := func(name string) map[string]any {
+		return map[string]any{"name": name, "upstream-url": "https://127.0.0.1:1/mcp", "identity-headers": true,
+			"upstream-tls-client-cert-file": cert.WriteOne(t, t.TempDir()), "upstream-tls-ca-file": pemFile(t, cert.RootPEM, 0o644)}
+	}
+	plainUpstream := func(name string) map[string]any { // plain HTTP, for the upstream hop row
+		return map[string]any{"name": name, "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true}
+	}
+	raw, _ := json.Marshal(map[string]any{"resources": []any{
+		map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": []any{tlsUpstream("a"), tlsUpstream("b")}},
+		map[string]any{"name": "h", "path": "/h", "scope": "tools", "upstreams": []any{plainUpstream("a"), plainUpstream("b")}},
+		map[string]any{"name": "d", "path": "/d", "scope": "tools", "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true},
+	}})
+	cfg := loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
+	// A public address, so the plain HTTP upstreams' hop row reports (upstreamHopResult).
+	public := func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
+	}
+	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: fakeEntra(t), Proxy: &http.Client{Transport: refuse{}}, Resolve: public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text, js strings.Builder
+	rep.WriteText(&text)
+	if err := rep.WriteJSON(&js); err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Checks []struct{ Name, Resource, Upstream string } `json:"checks"`
+	}
+	if err := json.Unmarshal([]byte(js.String()), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	type key struct{ resource, name string }
+	upstreams := map[key][]string{}
+	for _, c := range decoded.Checks {
+		k := key{c.Resource, c.Name}
+		upstreams[k] = append(upstreams[k], c.Upstream)
+	}
+	perUpstream := map[string]bool{}
+	for k, ups := range upstreams {
+		switch {
+		case k.resource == "d" || k.resource == "":
+			if slices.ContainsFunc(ups, func(u string) bool { return u != "" }) {
+				t.Errorf("%s of resource %q names an upstream: %q", k.name, k.resource, ups)
+			}
+		case len(ups) > 1:
+			perUpstream[k.name] = true
+			if slices.Sort(ups); !slices.Equal(ups, []string{"a", "b"}) {
+				t.Errorf("%s of resource %s: rows name upstreams %q, want a and b", k.name, k.resource, ups)
+			}
+			for _, u := range ups {
+				if line := k.name + " (resource " + k.resource + ", upstream " + u + "): "; !strings.Contains(text.String(), line) {
+					t.Errorf("no text line %q", line)
+				}
+			}
+		case ups[0] != "":
+			t.Errorf("%s of resource %s: one row, naming upstream %q", k.name, k.resource, ups[0])
+		}
+	}
+	// The walk reached every per-upstream check a gateway has today; stdio isolation is not one, as
+	// a gateway's upstreams are HTTP only (ADR-0036 §14).
+	for _, name := range []string{"upstream", "upstream TLS client certificate", "upstream TLS CA bundle", "upstream hop", "identity headers"} {
+		if !perUpstream[name] {
+			t.Errorf("the walk never reached %q per upstream:\n%s", name, text.String())
+		}
 	}
 }
 

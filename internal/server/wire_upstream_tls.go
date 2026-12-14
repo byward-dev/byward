@@ -99,11 +99,6 @@ func upstreamTLSChecks(u *config.Upstream, now time.Time) []doctor.Result {
 	if u.TLSCAFile != "" {
 		out = append(out, upstreamCABundle(u))
 	}
-	if u.Name != "" {
-		for i := range out {
-			out[i].Message = "upstream " + u.Name + ": " + out[i].Message
-		}
-	}
 	return out
 }
 
