@@ -625,7 +625,7 @@ summarised where it decides something.
       `call_tool_read` must never reach a tool that is not read.
     - Annotations stay untrusted (§4): a lying upstream can change only how a client prompts, never what
       a caller may use, and the operator's `tiers` overrides it.
-    - Confidence 88 %; real client runs (the v0.10 sitting) are what raises it.
+    - Confidence 88 %; real client runs (the v0.9 sitting) are what raises it.
     - _Rejected:_ three variants (read, write, destructive), for the reason above; annotations as a
       permission input (§4).
 
