@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +50,40 @@ func throughProxy(t *testing.T, s *Servers) int {
 	rec := httptest.NewRecorder()
 	s.Public.Handler.ServeHTTP(rec, walkRequest("http://127.0.0.1:8080/mcp", nil))
 	return rec.Code
+}
+
+// #189, ADR-0036: a gateway resource's upstream takes the TLS keys as its own, and only its relay
+// presents the certificate: upstream a, which requires one, gets it; upstream b, which only asks for
+// one and is trusted through its own CA file, gets none.
+func TestEachGatewayUpstreamPresentsOnlyItsOwnClientCertificate(t *testing.T) {
+	client := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(time.Now(), 30)})
+	a := startMTLSUpstream(t, client.Roots)
+	servingB := testcert.Issue(t, testcert.Options{Hosts: []string{"127.0.0.1"}, Leaf: testcert.Valid(time.Now(), 30)})
+	b := fakeupstream.NewTLS(&tls.Config{Certificates: []tls.Certificate{servingB.Pair(t)}, ClientAuth: tls.RequestClientCert})
+	t.Cleanup(b.Close)
+	ups := []map[string]any{
+		{"name": "a", "upstream-url": a.up.URL + "/mcp", "upstream-tls-client-cert-file": client.WriteOne(t, t.TempDir()), "upstream-tls-ca-file": a.caFile},
+		{"name": "b", "upstream-url": b.URL + "/mcp", "upstream-tls-ca-file": pemFile(t, servingB.RootPEM, 0o644)},
+	}
+	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": ups}}})
+	cfg := loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
+	for _, u := range cfg.Resources[0].Upstreams() { // as New builds a gateway resource's relays
+		up, err := newUpstream(cfg, u, nil, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+		if err != nil {
+			t.Fatalf("upstream %s: %v", u.Name, err)
+		}
+		w := httptest.NewRecorder()
+		up.handler.ServeHTTP(w, walkRequest("/g", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("upstream %s: status %d, want 200", u.Name, w.Code)
+		}
+	}
+	if got, ok := a.up.Last(); !ok || got.ClientCert != "CN=Test Leaf" {
+		t.Errorf("upstream a saw client certificate %q, want CN=Test Leaf", got.ClientCert)
+	}
+	if got, ok := b.Last(); !ok || got.ClientCert != "" {
+		t.Errorf("upstream b saw client certificate %q, want none: a's is not b's", got.ClientCert)
+	}
 }
 
 // #189: the proxy presents the client certificate to an upstream that requires one, trusting the

@@ -13,8 +13,9 @@ In a service mesh that encrypts and authenticates the hop for you, you need neit
 | `BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE` | `upstream-tls-client-cert-file` | One PEM file: the client certificate, any intermediates, and its unencrypted private key. |
 | `BYWARD_UPSTREAM_TLS_CA_FILE` | `upstream-tls-ca-file` | Absolute path to a PEM bundle of the CA certificates the upstream's certificate chains to. |
 
-- Both are per upstream: in a [resources file](several-resources.md), each upstream has
-  its own, and no other upstream presents that certificate or trusts that bundle.
+- Both are per upstream: in a [resources file](several-resources.md), each resource's upstream,
+  and each entry in a gateway resource's `upstreams`, has its own, and no other upstream presents
+  that certificate or trusts that bundle.
 - Both need an `https` upstream URL. With an `http` one they are refused at startup: no TLS is
   spoken, so the certificate would never be presented.
 - The certificate file is a secret's file. It is checked like every other one: mode `0600`, owned by
