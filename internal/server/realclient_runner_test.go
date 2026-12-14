@@ -18,8 +18,9 @@ import (
 // The client runner of the integration lane: no build tag, so its behaviour is checked in `test`
 // without Docker (TestRunSigningIn…), and the container tests only add the real clients.
 
-// Per-client budgets. Three clients in sequence stay inside the lane's `go test -timeout 11m`, so
-// a slow registry fails the client it slowed, with that client's output.
+// Budgets per install and per run, so a slow registry or a hung client fails the client or row it
+// slowed, with its output. Normal runs take seconds; the lane's `go test -timeout 11m` bounds them
+// all together, and would fire first only if several hung in one run.
 const (
 	installBudget = 90 * time.Second
 	runBudget     = 90 * time.Second

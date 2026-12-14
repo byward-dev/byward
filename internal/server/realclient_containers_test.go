@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -50,45 +51,94 @@ type containerClient struct {
 	dir     string   // under testdata/realclients
 	image   string   //
 	install []string // in the client's directory, with network
-	run     func(mcpURL, clientID string, port int, text string) []string
-	env     []string
+	// run is the command signing in as the static client with the ID given; credentials is the
+	// client's credentials file in the container, "" for a public client.
+	run func(mcpURL, clientID, credentials string, port int, text string) []string
+	env []string
+	// sends is the client auth method the client sends at /token for a static client registered
+	// with each method; a method it lacks is in skips, with the reason.
+	sends map[string]string
+	skips map[string]string
+	// refreshes is true when the client refreshes its access token once before the tool call.
+	refreshes bool
+	// gaps are rows byward fails today, each skipped with its issue until fixed.
+	gaps map[string]string
 }
 
 var containerClients = map[string]containerClient{
-	// @modelcontextprotocol/sdk 1.32.2 (package-lock.json).
+	// @modelcontextprotocol/sdk 1.32.2 (package-lock.json). With a secret it picks
+	// client_secret_basic, then client_secret_post, from byward's metadata, whatever the client
+	// registered (selectClientAuthMethod); private_key_jwt through its createPrivateKeyJwtAuth.
 	"TypeScriptSDK": {dir: "ts", image: nodeImageRef, install: npmCI,
-		run: func(u, id string, port int, text string) []string {
-			return []string{"node", "client.mjs", u, id, strconv.Itoa(port), text}
+		run: func(u, id, credentials string, port int, text string) []string {
+			return append([]string{"node", "client.mjs", u, id, strconv.Itoa(port), text}, nonEmpty(credentials)...)
+		},
+		sends: map[string]string{"none": "none", "client_secret_basic": "client_secret_basic", "client_secret_post": "client_secret_basic",
+			"private_key_jwt": "private_key_jwt"},
+		refreshes: true,
+		// Its private_key_jwt row sets aud to byward's token endpoint, which byward requires. The
+		// helper's default is the issuer, which RFC 10070 §4 makes the only value allowed.
+		// Its Basic credentials are not form-encoded (RFC 6749 §2.3.1), which byward decodes; the rows'
+		// secrets are base32, so these gaps need secrets of their own once fixed.
+		gaps: map[string]string{
+			"private_key_jwt_default_aud":        "TypeScript SDK 1.32.2's default client assertion aud is the issuer; refused until #997",
+			"client_secret_basic_reserved_chars": tsUnencodedBasic, "client_secret_post_reserved_chars": tsUnencodedBasic,
 		}},
-	// mcp 2.3.0 (requirements.txt, hashes, wheels only).
+	// mcp 2.3.0 (requirements.txt, hashes, wheels only). It sends the method its client record
+	// names (OAuthContext.prepare_token_auth).
 	"PythonSDK": {dir: "python", image: pythonImage,
 		install: []string{"pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--require-hashes", "--no-deps",
 			"--only-binary", ":all:", "--target", "/w/site", "-r", "requirements.txt"},
-		run: func(u, id string, port int, text string) []string {
-			return []string{"python", "client.py", u, id, strconv.Itoa(port), text}
+		run: func(u, id, credentials string, port int, text string) []string {
+			return append([]string{"python", "client.py", u, id, strconv.Itoa(port), text}, nonEmpty(credentials)...)
 		},
-		env: []string{"PYTHONPATH=/w/site"}},
+		env:   []string{"PYTHONPATH=/w/site"},
+		sends: map[string]string{"none": "none", "client_secret_basic": "client_secret_basic", "client_secret_post": "client_secret_post"},
+		skips: map[string]string{"private_key_jwt": "Python SDK mcp 2.3.0 signs a private_key_jwt assertion only for the client_credentials grant " +
+			"(PrivateKeyJWTOAuthProvider), which byward does not serve"},
+		refreshes: true},
 	// @modelcontextprotocol/inspector 2.12.0 (package-lock.json), its CLI's own OAuth sign-in. Its
 	// OAuth runs on the v2 SDK (@modelcontextprotocol/client 2.3.1), a second client code path.
 	"InspectorCLI": {dir: "inspector", image: nodeImageRef, install: npmCI,
-		run: func(u, id string, port int, text string) []string {
+		run: func(u, id, _ string, port int, text string) []string {
 			return []string{"node", "node_modules/@modelcontextprotocol/inspector/clients/launcher/build/index.js", "--cli", u,
 				"--method", "tools/call", "--tool-name", echoTool, "--tool-arg", "text=" + text,
 				"--client-id", id, "--callback-url", fmt.Sprintf("http://127.0.0.1:%d/oauth/callback", port), "--format", "json"}
 		},
 		// Headless sign-in: no TTY, so the CLI needs this to start interactive OAuth at all.
-		env: []string{"MCP_AUTO_OPEN_ENABLED=true", "MCP_STORAGE_DIR=/tmp/inspector"}},
+		env:   []string{"MCP_AUTO_OPEN_ENABLED=true", "MCP_STORAGE_DIR=/tmp/inspector"},
+		sends: map[string]string{"none": "none"},
+		skips: map[string]string{
+			"client_secret_basic": inspectorOneRun, "client_secret_post": inspectorOneRun,
+			"private_key_jwt": "inspector 2.12.0's CLI takes no client key"}},
+}
+
+// tsUnencodedBasic is why the TypeScript SDK's secret rows use secrets without + or %.
+const tsUnencodedBasic = "TypeScript SDK 1.32.2 sends HTTP Basic unencoded, so it picks Basic for either secret client and a secret with + or % is refused until #1001"
+
+// inspectorOneRun is why the inspector CLI has no secret rows: one CLI run signs in and calls the
+// tool, with no way to make it refresh, so a row could not check the refresh's method.
+const inspectorOneRun = "one inspector 2.12.0 CLI run cannot be made to refresh; the TypeScript SDK rows cover the method choice"
+
+// nonEmpty is s alone, or nothing when s is empty.
+func nonEmpty(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{s}
 }
 
 // ADR-0024 §3: each real open-source client signs in through byward (static registration, PKCE,
-// the consent page and the fake IdP), calls the upstream's tool, and no token reaches the upstream.
-// Docker and the network are needed, so the tests run only with BYWARD_REAL_CLIENTS=1 (the
-// integration-go CI job sets it).
+// the consent page and the fake IdP), refreshes its access token where it can be made to, calls
+// the upstream's tool, and no token reaches the upstream. A row per token endpoint method a
+// static client registers: the client chooses its method from byward's metadata and its own client
+// record, as in production, and the row checks the method it sent at /token (#990). Docker and the
+// network are needed, so the tests run only with BYWARD_REAL_CLIENTS=1 (the integration-go CI job
+// sets it).
 func TestIntegrationRealClientsSignInAndCallATool(t *testing.T) {
 	requireRealClients(t)
 	for name, c := range containerClients {
 		t.Run(name, func(t *testing.T) {
-			env := newRealClientEnv(t)
 			image := c.image
 			if image == nodeImageRef {
 				image = nodeImage(t)
@@ -102,16 +152,58 @@ func TestIntegrationRealClientsSignInAndCallATool(t *testing.T) {
 			if out, err := docker(installCtx, t, work, image, "bridge", nil, c.install).CombinedOutput(); err != nil {
 				t.Fatalf("installing %s from its lockfile: %v%s\n%s", name, err, budgetNote(installCtx, installBudget), out)
 			}
-			runCtx, cancelRun := context.WithTimeout(context.Background(), runBudget)
-			defer cancelRun()
-			cmd := docker(runCtx, t, work, image, "host", c.env, c.run(env.MCPURL, realClientID, freePort(t), realClientText))
-			stdout, output := runSigningIn(t, runCtx, cancelRun, env.browse, env.public+"/authorize?", cmd)
-			if !strings.Contains(stdout, realClientText) {
-				t.Fatalf("%s stdout lacks the tool's answer %q; output:\n%s", name, realClientText, output)
+			for _, method := range tokenAuthMethods {
+				t.Run(method, func(t *testing.T) {
+					sends, ok := c.sends[method]
+					if !ok {
+						why, named := c.skips[method]
+						if !named {
+							t.Fatalf("%s has neither a method it sends nor a skip reason for %s", name, method)
+						}
+						t.Skip(why)
+					}
+					containerClientSignsIn(t, c, image, work, staticClientFor(t, method), sends)
+				})
 			}
-			env.requireOneToolCallWithOnlyTheAssertion(t)
+			for row, why := range c.gaps {
+				t.Run(row, func(t *testing.T) { t.Skip(why) })
+			}
 		})
 	}
+}
+
+// containerClientSignsIn runs c, installed in work, signing in as client and calling the tool.
+func containerClientSignsIn(t *testing.T, c containerClient, image, work string, client staticClient, sends string) {
+	t.Helper()
+	env := newRealClientEnvAs(t, client)
+	credentials := ""
+	if client.Method != "none" {
+		credentials = "/w/credentials.json"
+		file := map[string]any{"method": client.Method, "secret": client.Secret}
+		if client.Key != nil {
+			file = map[string]any{"jwk": client.jwk(true), "audience": env.public + "/token"}
+		}
+		b, err := json.Marshal(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "credentials.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runCtx, cancelRun := context.WithTimeout(context.Background(), runBudget)
+	defer cancelRun()
+	cmd := docker(runCtx, t, work, image, "host", c.env, c.run(env.MCPURL, client.ID, credentials, freePort(t), realClientText))
+	stdout, output := runSigningIn(t, runCtx, cancelRun, env.browse, env.public+"/authorize?", cmd)
+	if !strings.Contains(stdout, realClientText) {
+		t.Fatalf("stdout lacks the tool's answer %q; output:\n%s", realClientText, output)
+	}
+	env.requireOneToolCallWithOnlyTheAssertion(t)
+	want := signInAndRefresh(sends)
+	if !c.refreshes {
+		want = want[:1]
+	}
+	env.requireTokenRequests(t, want...)
 }
 
 func requireRealClients(t *testing.T) {
