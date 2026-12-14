@@ -3,9 +3,9 @@ package token
 import "slices"
 
 // Purpose names what a key ring seals: a Box's kind of content, or one of the Sealer's token types.
-// A Box binds its purpose into every box it seals (the Sealer binds its Type instead, until #938
-// maps each Type to its Purpose), and #938 derives one key per purpose, so the set is closed: a
-// misspelt purpose would seal with a new key, and every artifact of that kind would stop opening.
+// Each ring key derives one key per purpose (derive), so the set is closed: a misspelt purpose would
+// seal with a key of its own, and every artifact of that kind would stop opening. A Box also binds
+// its purpose as associated data; the Sealer binds its Type, which maps to its purpose (Type.purpose).
 type Purpose string
 
 // The sealing purposes. The first five are Boxes; the last two are the Sealer's token types.
@@ -19,8 +19,11 @@ const (
 	PurposeCode        Purpose = "code"         // the Sealer's authorization Codes
 )
 
+// purposes are every sealing purpose: a ring key derives a key for each at load.
+var purposes = append(slices.Clone(boxPurposes), PurposeAccessToken, PurposeCode)
+
 // boxPurposes are the purposes a Box may seal for. The Sealer's two are not among them, so a Box
-// never shares a purpose, and from #938 a key, with the proxy's tokens.
+// never shares a purpose, nor a key, with the proxy's tokens.
 var boxPurposes = []Purpose{PurposeLogin, PurposeIdPTokens, PurposeConsent, PurposeConsentHint, PurposeMCPSession}
 
 func isBoxPurpose(p Purpose) bool { return slices.Contains(boxPurposes, p) }

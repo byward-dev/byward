@@ -15,6 +15,18 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Changed
+
+- **Each sealing purpose derives a key of its own, the first of three steps:** each key in
+  `BYWARD_KEYS_DIR` now derives one AES-256 key per purpose: access tokens, codes, IdP tokens, login
+  cookies, consent flows, the consent hint cookie and MCP session IDs. The derivation is NIST SP
+  800-108's KDF in feedback mode with HMAC-SHA256, which Go's `hkdf.Expand` computes inside its FIPS
+  140 module. This release opens what a derived key sealed but still seals with the key itself, so a
+  replica of the previous release, or a rollback, opens everything it seals. The next minor release
+  seals with the derived keys; the one after stops opening with the key itself. Nothing to set, no new
+  keys, and nobody is signed out ([upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-three-releases-in-turn),
+  [#987](https://github.com/byward-dev/byward/pull/987), [#938](https://github.com/byward-dev/byward/issues/938)).
+
 ## [0.8.0] - 2026-12-13
 
 ### Added

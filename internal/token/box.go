@@ -14,9 +14,8 @@ import (
 // expiry are associated data, so a box sealed for one purpose never opens for another, and an
 // expired box does not open at all.
 //
-// ADR-0006 §8 asks for separate keys per purpose; v0.1 uses one key ring with the purpose bound
-// as associated data, which separates the domains cryptographically. Separate key directories are
-// a follow-up.
+// Each purpose has its own key, derived from the ring key (ADR-0006 §8, keyring.go). This release
+// opens with it but still seals with the ring key itself (#938).
 type Box struct {
 	ring    *KeyRing
 	purpose Purpose
@@ -60,7 +59,7 @@ func (b *Box) Seal(plain []byte, expiresAt time.Time) (string, error) {
 	k := b.ring.signing
 	header := append([]byte{boxVersion, byte(len(k.id))}, k.id...) //nolint:gosec // G115: key IDs are at most 64 bytes
 	header = binary.BigEndian.AppendUint64(header, uint64(exp))    //nolint:gosec // G115: checked positive above
-	sealed := k.aead.Seal(header, nil, plain, b.ad(k.id, exp))     //nolint:gosec // G407: random nonce from the AEAD
+	sealed := k.seal(b.purpose, header, plain, b.ad(k.id, exp))
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
@@ -82,7 +81,7 @@ func (b *Box) Open(s string) ([]byte, error) {
 	if err != nil {
 		return nil, errOpen
 	}
-	plain, err := k.aead.Open(nil, nil, raw[2+n+8:], b.ad(kid, exp))
+	plain, err := k.open(b.purpose, raw[2+n+8:], b.ad(kid, exp))
 	if err != nil {
 		return nil, errOpen
 	}

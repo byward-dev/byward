@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -33,11 +34,19 @@ func TestAWarningNamesItsSettingInItsFixAndOneWithoutASettingShowsNoFix(t *testi
 	}
 }
 
-// Each box the proxy wires seals for the purpose its name says: what an earlier build sealed for
-// that purpose, and from #938 with that purpose's key, still opens after an upgrade. Within one
-// build a swap would go unseen, since a box opens what it sealed.
+// Each box the proxy wires, and each it hands the broker, seals for the purpose its name says: what
+// an earlier build sealed for that purpose, and from #938 with that purpose's key, still opens after
+// an upgrade. Within one build a swap (consent for the consent hint, say) would go unseen, since a
+// box opens what it sealed.
 func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
-	parts, err := loadAuthParts(loadConfig(t, "https://mcp.example.com/mcp"), nil)
+	cfg := loadConfig(t, "https://mcp.example.com/mcp")
+	broker := captureBroker(t, nil)
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, a) })
+	parts, err := loadAuthParts(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +55,15 @@ func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
 		box     *token.Box
 		purpose token.Purpose
 	}{
-		{"login", parts.loginBox, token.PurposeLogin},
-		{"IdP tokens", parts.idpBox, token.PurposeIdPTokens},
-		{"consent", parts.consentBox, token.PurposeConsent},
-		{"consent hint", parts.hintBox, token.PurposeConsentHint},
-		{"MCP session", parts.sessionBox, token.PurposeMCPSession},
+		{"parts/login", parts.loginBox, token.PurposeLogin},
+		{"parts/IdP tokens", parts.idpBox, token.PurposeIdPTokens},
+		{"parts/consent", parts.consentBox, token.PurposeConsent},
+		{"parts/consent hint", parts.hintBox, token.PurposeConsentHint},
+		{"parts/MCP session", parts.sessionBox, token.PurposeMCPSession},
+		{"broker/LoginBox", broker.LoginBox, token.PurposeLogin},
+		{"broker/IdPTokenBox", broker.IdPTokenBox, token.PurposeIdPTokens},
+		{"broker/ConsentBox", broker.ConsentBox, token.PurposeConsent},
+		{"broker/ConsentHintBox", broker.ConsentHintBox, token.PurposeConsentHint},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sealed, err := tc.box.Seal([]byte(tc.name), time.Now().Add(time.Minute))

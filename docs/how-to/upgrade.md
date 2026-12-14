@@ -45,6 +45,26 @@ sign in again.
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
   variable at startup (`unknown setting BYWARD_…`).
 
+## Sealing keys derived per purpose: three releases in turn
+
+Each sealing key derives one key per purpose (#938) over three minor releases, so that replicas one
+release apart, and a rollback of one release, open each other's tokens and cookies. The CHANGELOG
+entry "Each sealing purpose derives a key of its own" marks the first.
+
+| Release | Seals with | Opens with |
+|---|---|---|
+| The first | the key itself | the derived key, or the key itself |
+| The next minor | the derived key | the derived key, or the key itself |
+| The one after | the derived key | the derived key only |
+
+- Nothing to set, no new keys, and nobody signs out when you upgrade through them in turn.
+- **With several replicas, don't skip the first.** A replica of an earlier release can't open what the
+  second seals, so during a rolling upgrade straight to it, sign-ins in flight and tokens fail on the
+  replicas not yet upgraded.
+- **Don't skip from before the first to the third.** The third opens nothing the key itself sealed:
+  every user signs in again, and each grant's stored IdP tokens and MCP session IDs are lost.
+- **Roll back one release at most** across these steps, for the same reasons.
+
 ## v0.8.0: schema migration, and one rate-limit budget across PostgreSQL replicas
 
 No breaking changes. SQLite goes from schema v9 to v10, and PostgreSQL from v4 to v6, on first start:

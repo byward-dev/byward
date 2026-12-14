@@ -1,14 +1,12 @@
 package token
 
 import (
-	"bytes"
-	"encoding/base64"
 	"strings"
 	"testing"
 )
 
-// The purposes are a closed set whose values are bound into every sealed artifact and, from #938,
-// derive their keys, so each value is pinned. A Box takes only the five Box purposes: the Sealer's
+// The purposes are a closed set whose values are bound into every sealed artifact and derive
+// their keys, so each value is pinned. A Box takes only the five Box purposes: the Sealer's
 // two, a misspelling and the empty purpose are refused.
 func TestNewBoxTakesOnlyTheBoxPurposes(t *testing.T) {
 	ring := boxRing(t, "k1")
@@ -42,23 +40,5 @@ func TestNewBoxTakesOnlyTheBoxPurposes(t *testing.T) {
 	}
 	if _, err := NewBox(nil, PurposeLogin, nil); err == nil {
 		t.Fatal("NewBox took a nil key ring")
-	}
-}
-
-// The ring keeps each key file's bytes beside its AEAD, for #938 to derive per-purpose keys from.
-func TestTheRingKeepsEachKeysBytes(t *testing.T) {
-	files := map[string]string{
-		"k1": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-		"k2": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
-	}
-	ring := mustRing(t, keyDir(t, files))
-	for id, b64 := range files {
-		want, _ := base64.StdEncoding.DecodeString(b64)
-		if got := ring.byID[id].material; !bytes.Equal(got, want) {
-			t.Errorf("key %s keeps %x, want the file's bytes %x", id, got, want)
-		}
-	}
-	if !bytes.Equal(ring.signing.material, ring.byID["k2"].material) {
-		t.Error("the signing key does not keep its bytes")
 	}
 }

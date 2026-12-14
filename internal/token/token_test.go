@@ -216,7 +216,7 @@ func TestSealedButInvalidClaimsAreRejected(t *testing.T) {
 	s := newSealer(t)
 	k := s.ring.signing
 	seal := func(plain string) string {
-		b := k.aead.Seal(append([]byte{formatVersion, byte(len(k.id))}, k.id...), nil, []byte(plain), s.ad(Access, k.id)) //nolint:gosec // G407: random-nonce AEAD; nil is required
+		b := k.seal(PurposeAccessToken, append([]byte{formatVersion, byte(len(k.id))}, k.id...), []byte(plain), s.ad(Access, k.id)) //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
 		return AccessPrefix + base64.RawURLEncoding.EncodeToString(b)
 	}
 	valid := `{"gid":"g","sub":"u","iat":100,"exp":200,"cid":"c"}`
@@ -344,8 +344,8 @@ func TestAccessTokensRoundTripTheAssertedClaims(t *testing.T) {
 func TestAVersion1AccessTokenIsRefused(t *testing.T) {
 	s := newSealer(t)
 	k := s.ring.signing
-	v1 := []byte{1, byte(len(k.id))}                                                                                    //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
-	v1 = k.aead.Seal(append(v1, k.id...), nil, []byte(`{"gid":"g","sub":"u","iat":100,"exp":200}`), s.ad(Access, k.id)) //nolint:gosec // G407: random-nonce AEAD; nil is required
+	v1 := []byte{1, byte(len(k.id))}                                                                                   //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
+	v1 = k.raw.Seal(append(v1, k.id...), nil, []byte(`{"gid":"g","sub":"u","iat":100,"exp":200}`), s.ad(Access, k.id)) //nolint:gosec // G407: random-nonce AEAD; nil is required
 	if _, err := s.Open(Access, AccessPrefix+base64.RawURLEncoding.EncodeToString(v1)); !errors.Is(err, errVersion) {
 		t.Fatalf("a version 1 token: %v, want errVersion", err)
 	}
