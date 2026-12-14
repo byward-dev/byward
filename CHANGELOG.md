@@ -82,6 +82,13 @@ What changed in each byward release, for the operators who run it. The format fo
   event with the reason `hosted_domain`, as with two domains. Before, the Google adapter refused first:
   a 502, an ERROR line and no `access_denied` event. Google still gets the domain as the `hd` hint
   ([#1022](https://github.com/byward-dev/byward/issues/1022)).
+- **Entra refusing a user is no longer reported as the user declining:** an `access_denied` that
+  Entra explains, such as AADSTS50105 (assignment required), 53003 (Conditional Access) or 50020
+  (another tenant's user), gets its page from the
+  [quickstart's table](docs/how-to/quickstart-entra.md#errors-at-sign-in). The log names the fix, the
+  AADSTS code, and Entra's trace and correlation IDs, and the `login` audit event's reason names the
+  code. Before, the MCP client was told "the user declined to sign in", and the log had no hint. A
+  user who cancels still declines ([#1021](https://github.com/byward-dev/byward/issues/1021)).
 - A static client whose secret contains `+` or `%` can authenticate with HTTP Basic from the MCP
   TypeScript SDK, which sends the secret without the form-encoding RFC 6749 §2.3.1 asks for. byward
   compares the Basic secret form-decoded and, failing that, as sent, both in constant time

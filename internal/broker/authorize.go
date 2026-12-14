@@ -457,9 +457,10 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var ie *idp.Error
-		// The user's refusal, not an access_denied that refuses the proxy's own credential (Auth0's
-		// wrong secret, which alerts the operator: #315).
-		if errors.As(err, &ie) && ie.OAuth == "access_denied" && ie.Alert == "" {
+		// The user's refusal: not an access_denied that refuses the proxy's own credential (Auth0's
+		// wrong secret, which alerts the operator: #315), nor one the IdP explains with a fix for the
+		// operator (Entra's assignment required or Conditional Access, #1021), which gets its page.
+		if errors.As(err, &ie) && ie.OAuth == "access_denied" && ie.Alert == "" && ie.OperatorHint == "" {
 			b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: "the user declined to sign in", ClientID: l.ClientID, IdP: b.cfg.IdPName})
 			b.redirectError(w, r, l.RedirectURI, l.State, "access_denied", "the user declined to sign in")
 			return
@@ -606,6 +607,9 @@ func (b *Broker) noteIdPFailure(r *http.Request, clientID string, err error) str
 			msg = ie.UserMessage
 		}
 		reason = "the IdP sign-in failed (" + ie.Class.String() + ")"
+		if ie.Code != 0 { // the IdP's own code (Entra's AADSTS number), so the audit stream tells refusals apart (#1021)
+			reason = "the IdP sign-in failed (" + ie.Class.String() + ", IdP error " + strconv.Itoa(ie.Code) + ")"
+		}
 	}
 	b.cfg.Log.ErrorContext(ctx, "IdP sign-in failed", append([]any{"error", err}, idpAttrs(err)...)...)
 	b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: reason, ClientID: clientID, IdP: b.cfg.IdPName})

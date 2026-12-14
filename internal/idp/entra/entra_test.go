@@ -349,8 +349,29 @@ func TestCallbackErrorRedirectIsMapped(t *testing.T) {
 	e := newEnv(t, Config{}, fakeidp.FailAuthorize(&fakeidp.UserNotAssigned))
 	_, _, err := callback(t, e)
 	var ie *idp.Error
-	if !errors.As(err, &ie) || ie.Code != 50105 || ie.OperatorHint == "" || strings.Contains(ie.UserMessage, "AADSTS") {
+	if !errors.As(err, &ie) || ie.Code != 50105 || ie.OperatorHint == "" || strings.Contains(ie.UserMessage, "AADSTS") ||
+		!idp.IsGUID(ie.TraceID) || !idp.IsGUID(ie.CorrelationID) {
 		t.Fatalf("err = %#v", err)
+	}
+}
+
+// A front-channel error has its trace and correlation IDs only inside error_description, on lines of
+// their own. Only a GUID there is read, since the query can be forged and the rest of the
+// description may name the user (#1021).
+func TestTheFrontChannelTraceAndCorrelationIDsAreReadOnlyAsGUIDs(t *testing.T) {
+	const trace, corr = "0b4d6b3e-8f7c-4a3e-9a5e-2c1d0e9f8a7b", "5f6e7d8c-9b0a-4c1d-8e2f-3a4b5c6d7e8f"
+	for name, tc := range map[string]struct{ description, trace, corr string }{
+		"as Entra writes it":  {"AADSTS50105: not assigned.\r\nTrace ID: " + trace + "\r\nCorrelation ID: " + corr + "\r\nTimestamp: 2026-12-14 10:00:00Z", trace, corr},
+		"with \\n alone":      {"AADSTS50105: x\nTrace ID: " + trace + "\nCorrelation ID: " + corr, trace, corr},
+		"not GUIDs":           {"Trace ID: alex@contoso.example\r\nCorrelation ID: " + corr + "x", "", ""},
+		"not on its own line": {"user alex Trace ID: " + trace + " Correlation ID: " + corr, "", ""},
+		"absent":              {"AADSTS50105: not assigned.", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if gotTrace, gotCorr := frontChannelIDs(tc.description); gotTrace != tc.trace || gotCorr != tc.corr {
+				t.Fatalf("frontChannelIDs = %q, %q; want %q, %q", gotTrace, gotCorr, tc.trace, tc.corr)
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@ package entra
 import (
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/byward-dev/byward/internal/idp"
 )
@@ -48,6 +49,23 @@ func codeOf(codes []int, description string) int {
 		}
 	}
 	return 0
+}
+
+// frontChannelIDs reads the trace and correlation IDs from an error_description Entra sent through
+// the browser, where they have no field of their own: its "Trace ID: " and "Correlation ID: " lines.
+// Only a value that is a GUID is kept, since the query can be forged, and nothing else of the
+// description is read, since it may name the user (ADR-0021 §7, #1021).
+func frontChannelIDs(description string) (trace, corr string) {
+	for line := range strings.Lines(description) {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "Trace ID: "); ok && idp.IsGUID(v) {
+			trace = v
+		}
+		if v, ok := strings.CutPrefix(line, "Correlation ID: "); ok && idp.IsGUID(v) {
+			corr = v
+		}
+	}
+	return trace, corr
 }
 
 // classify maps an Entra error to the broker's action (ADR-0012 §6).

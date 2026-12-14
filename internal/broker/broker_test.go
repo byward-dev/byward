@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -736,7 +737,7 @@ func TestCallbackRejectsALoginItCannotTrust(t *testing.T) {
 
 func TestUserDeclinedAtTheIdPGoesBackToTheClient(t *testing.T) {
 	e := newEnv(t)
-	f := fakeidp.UserNotAssigned // error=access_denied
+	f := fakeidp.UserDeclinedConsent // error=access_denied, an AADSTS code with no page of its own
 	e.fake.Set(fakeidp.FailAuthorize(&f))
 	c, cb := e.startLogin(t, nil)
 	res := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})
@@ -745,6 +746,7 @@ func TestUserDeclinedAtTheIdPGoesBackToTheClient(t *testing.T) {
 	if res.StatusCode != 302 || !strings.HasPrefix(loc.String(), clientCB+"?") || q.Get("error") != "access_denied" || q.Get("iss") != issuer || q.Get("state") != "client-state" {
 		t.Fatalf("got %d %s", res.StatusCode, loc)
 	}
+	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID})
 }
 
 func TestIdPTokenExchangeFailureShowsAPageWithAReference(t *testing.T) {
@@ -1169,6 +1171,44 @@ func TestUserDeclinedIsAuditedAsAFailedLogin(t *testing.T) {
 	q := url.Values{"state": {cb.Query().Get("state")}, "error": {"access_denied"}, "error_description": {"declined"}}
 	e.do(t, "GET", "/callback/entra?"+q.Encode(), nil, []*http.Cookie{c})
 	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID})
+}
+
+// An access_denied that carries an IdP error with an operator hint is the IdP refusing the user, not
+// the user declining: Entra's assignment required (50105), Conditional Access (53003) and another
+// tenant's user (50020) get their own page, never a redirect to the client, and the log line names
+// the fix with the IdP's code, trace ID and correlation ID; the audit reason names the code (#1021).
+// A user who cancels still declines (TestUserDeclinedAtTheIdPGoesBackToTheClient).
+func TestEntrasAccessDeniedWithAPageIsTheIdPsRefusalNotTheUserDeclining(t *testing.T) {
+	for _, tc := range []struct {
+		failure fakeidp.Failure
+		page    string // on the error page
+	}{
+		{fakeidp.UserNotAssigned, "You have not been given access to this service."},
+		{fakeidp.BlockedByConditionalAccess, "access policy blocked this sign-in."},
+		{fakeidp.UserFromOtherTenant, "Your account is not from the organisation this service belongs to."},
+	} {
+		t.Run(fmt.Sprintf("AADSTS%d", tc.failure.Code), func(t *testing.T) {
+			e := newEnv(t)
+			f := tc.failure
+			e.fake.Set(fakeidp.FailAuthorize(&f))
+			c, cb := e.startLogin(t, nil)
+			res := e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c})
+			body, _ := io.ReadAll(res.Body)
+			login := e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "client_id": clientID})
+			if res.StatusCode == http.StatusFound || !strings.Contains(string(body), tc.page) {
+				t.Fatalf("callback: %d to %q, body %s; want the page saying %q", res.StatusCode, res.Header.Get("Location"), body, tc.page)
+			}
+			code := strconv.Itoa(tc.failure.Code)
+			if reason, _ := login["reason"].(string); !strings.Contains(reason, code) || strings.Contains(reason, "declined") {
+				t.Errorf("audit reason %q, want it to name %s and not a decline", reason, code)
+			}
+			for _, want := range []string{`"reason":"AADSTS` + code + `: `, `"idp_error_code":` + code, `"trace_id":"`, `"correlation_id":"`} {
+				if !strings.Contains(e.logs.String(), want) {
+					t.Errorf("the log lacks %s: %s", want, e.logs.String())
+				}
+			}
+		})
+	}
 }
 
 // stubLimiter records the addresses it is asked about, refuses the endpoints it names, and returns
