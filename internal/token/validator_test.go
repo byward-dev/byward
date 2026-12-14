@@ -177,7 +177,10 @@ func TestAValidAccessTokenGivesTheUserAndTheSealedClaims(t *testing.T) {
 	if !got.ExpiresAt.Equal(c.ExpiresAt) { // the opened time is in the local zone, so not DeepEqual
 		t.Errorf("ExpiresAt %v; want the token's expiry %v", got.ExpiresAt.UTC(), c.ExpiresAt.UTC())
 	}
-	got.ExpiresAt = time.Time{}
+	if !got.IssuedAt.Equal(c.IssuedAt) { // what the deny list judges it by, again for a gateway's retry
+		t.Errorf("IssuedAt %v; want the token's issue %v", got.IssuedAt.UTC(), c.IssuedAt.UTC())
+	}
+	got.ExpiresAt, got.IssuedAt = time.Time{}, time.Time{}
 	want := resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Validate: %+v; want %+v", got, want)

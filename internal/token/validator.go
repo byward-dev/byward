@@ -72,5 +72,5 @@ func (v *Validator) Validate(_ context.Context, tok string) (resource.Identity, 
 	if v.clientDeny != nil && v.clientDeny.DeniesClient(c.ClientID) {
 		return resource.Identity{}, resource.ErrInvalid
 	}
-	return resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims, ExpiresAt: c.ExpiresAt}, nil
+	return resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims, ExpiresAt: c.ExpiresAt, IssuedAt: c.IssuedAt}, nil
 }

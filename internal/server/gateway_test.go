@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
@@ -250,16 +252,8 @@ func TestADeadUpstreamIsLeftOutAuditedAndCountedAndItsCallsAnsweredByTheProxy(t 
 	if omitted := auditRecords(t, e.logs.String(), audit.UpstreamOmitted); len(omitted) != 2 || omitted[1]["mcp_method"] != "prompts/list" || omitted[1]["upstream"] != "b" {
 		t.Errorf("upstream_omitted records %v, want a second one, of prompts/list", omitted)
 	}
-	calls := func() (n int) {
-		for _, r := range e.ups[resourceB].Requests() {
-			if strings.Contains(string(r.Body), `"tools/call"`) {
-				n++
-			}
-		}
-		return n
-	}
 	call := readAnswer(t, e.modern(access, "tools/call", "b_y"))
-	if calls() != 0 {
+	if len(methodRequests(e.ups[resourceB], "tools/call")) != 0 {
 		t.Error("a call to a left-out upstream's tool was sent to it; availability is checked after the lookup (§5)")
 	}
 	if !call.Result.IsError || len(call.Result.Content) != 1 || !strings.Contains(call.Result.Content[0].Text, "The upstream b is temporarily unavailable") {
@@ -690,4 +684,114 @@ func TestAHiddenPromptOrResourceIsWarnedOfAndAuditedOnce(t *testing.T) {
 			t.Errorf("a hidden resource's query or password (%s) reached the log", s)
 		}
 	}
+}
+
+// A left-out upstream is listed again in the background through its own relay, with its own
+// identity assertion, and once it answers, its tools are called again without a new tools/list
+// (ADR-0036 §5).
+func TestALeftOutUpstreamIsRetriedThroughItsRelayAndItsCallsReachItAgain(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	access, _ := e.tokenFor(gatewayResource)
+	var failed atomic.Bool // b fails its first request only, the fan-out's list, however soon the retry comes
+	answering := gatewayUpstream(&atomic.Bool{}, gatewayTools["b"])
+	e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+		if failed.CompareAndSwap(false, true) {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		answering(w, r)
+	}
+	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x"}) {
+		t.Fatalf("with b down: tools %v, want a_x alone", got)
+	}
+	eventually(t, "a call to b_y to reach b once it answers a retry", func() bool {
+		call := readAnswer(t, e.modern(access, "tools/call", "b_y"))
+		return !call.Result.IsError && len(call.Result.Content) == 1 && call.Result.Content[0].Text == "called y"
+	})
+	lists := methodRequests(e.ups[resourceB], "tools/list")
+	if len(lists) != 2 {
+		t.Fatalf("b was listed %d times, want 2: the fan-out and the retry, whose list the calls used", len(lists))
+	}
+	assertion := lists[1].Header.Get("X-Byward-Identity")
+	if raw, ok := strings.CutPrefix(assertion, "Bearer "); !ok || verified(t, jwks(t, e.public, "mcp.example.com"), raw, e.ups[resourceB].URL+"/mcp")["sub"] == nil {
+		t.Errorf("the retry's identity assertion %q, want one for b's own URL", assertion)
+	}
+}
+
+// A background retry stops acting for a caller whose grant was revoked after it found the upstream
+// out: it lists the upstream no more, with no new identity assertion minted for the caller.
+func TestARetryStopsForACallerWhoseGrantWasRevoked(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	access, _ := e.tokenFor(gatewayResource)
+	e.down[resourceB].Store(true)
+	readAnswer(t, e.modern(access, "tools/list", "")) // b left out: a retry in a second
+	if status, body := e.post("/revoke", url.Values{"token": {access}}); status != http.StatusOK {
+		t.Fatalf("revoke: %d %v", status, body)
+	}
+	time.Sleep(200 * time.Millisecond)                            // a retry that passed its check just before the revoke lands
+	before := len(methodRequests(e.ups[resourceB], "tools/list")) // the fan-out, and any retry made before the revoke
+	e.down[resourceB].Store(false)
+	time.Sleep(2500 * time.Millisecond) // past the next retry's time
+	if n := len(methodRequests(e.ups[resourceB], "tools/list")); n != before {
+		t.Errorf("b was listed %d times after the revoke, want none: no retry for the revoked caller", n-before)
+	}
+}
+
+// A background retry never marks the audit record of the request that found its upstream out:
+// an assertion minted for the retry would otherwise set its jti there, maybe while that request's
+// own call is still under way.
+func TestARetryNeverMarksTheRequestsAuditRecord(t *testing.T) {
+	facts := &handled{}
+	ctx := context.WithValue(context.Background(), handledKey{}, facts)
+	recordMinted(retryContext(ctx), "the retry's")
+	if facts.jti != "" {
+		t.Errorf("the request's record has jti %q from a retry", facts.jti)
+	}
+	recordMinted(ctx, "its own")
+	if facts.jti != "its own" {
+		t.Errorf("the request's record has jti %q, want its own", facts.jti)
+	}
+}
+
+// A call still under way when its upstream's background retry, made for the same caller, mints an
+// assertion keeps its own assertion in its audit record (retryContext, wired in gatewayHandler).
+func TestACallUnderWayKeepsItsOwnAssertionWhileARetryMintsAnother(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	set := jwks(t, e.public, "mcp.example.com")
+	access, _ := e.tokenFor(gatewayResource)
+	e.down[resourceB].Store(true)
+	release, answering := make(chan struct{}), gatewayUpstream(&atomic.Bool{}, gatewayTools["a"])
+	e.ups[resourceA].Handler = func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Mcp-Method") == "tools/call" {
+			<-release
+		}
+		answering(w, r)
+	}
+	done := make(chan rpcAnswer)
+	go func() { done <- readAnswer(t, e.modern(access, "tools/call", "a_x")) }() // its fan-out finds b out
+	eventually(t, "the call to reach a", func() bool { return len(e.ups[resourceA].Requests()) >= 2 })
+	e.down[resourceB].Store(false)
+	eventually(t, "b to be listed again in the background", func() bool { return len(e.ups[resourceB].Requests()) >= 2 })
+	close(release)
+	if call := <-done; len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called x" {
+		t.Fatalf("call %+v", call)
+	}
+	last, _ := e.ups[resourceA].Last()
+	raw, _ := strings.CutPrefix(last.Header.Get("X-Byward-Identity"), "Bearer ")
+	jti := verified(t, set, raw, e.ups[resourceA].URL+"/mcp")["jti"]
+	records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if len(records) != 1 || records[0]["assertion_id"] != jti {
+		t.Errorf("records %v, want the call's with its own assertion_id %v", records, jti)
+	}
+}
+
+// methodRequests are the requests up received for MCP method, in order.
+func methodRequests(up *fakeupstream.Server, method string) []fakeupstream.Request {
+	var got []fakeupstream.Request
+	for _, r := range up.Requests() {
+		if strings.Contains(string(r.Body), `"`+method+`"`) {
+			got = append(got, r)
+		}
+	}
+	return got
 }

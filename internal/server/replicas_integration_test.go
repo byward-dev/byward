@@ -353,18 +353,6 @@ func mcpPing(s *Servers, access string) int {
 	return w.Code
 }
 
-// eventually polls cond until it holds, or fails after three restore checks and deny-list syncs.
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(3 * restoreCheckEvery)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out: %s", what)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
 // restoreLineNames reports whether the restore warning in logs (`"reason":"store_restore"`) has want
 // in it: the startup line names the database too, so the whole log would not tell.
 func restoreLineNames(logs, want string) bool {

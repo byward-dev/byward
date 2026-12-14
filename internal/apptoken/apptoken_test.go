@@ -66,8 +66,8 @@ func newFixture(t *testing.T, ver verifier, deny denyList) *fixture {
 	return f
 }
 
-// An admitted app is a client principal keyed tid:oid, with its application ID, roles and token
-// expiry.
+// An admitted app is a client principal keyed tid:oid, with its application ID, roles, and its
+// token's expiry and issue (which the deny list judges it by).
 func TestAnAdmittedAppIsAClientPrincipal(t *testing.T) {
 	f := newFixture(t, verifier{app: goodApp()}, denyList{})
 	id, err := f.v.Validate(context.Background(), "jwt")
@@ -75,7 +75,7 @@ func TestAnAdmittedAppIsAClientPrincipal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if id.Subject != tenant+":"+sp || id.ClientID != caller || id.PrincipalType != resource.PrincipalClient || len(id.Roles) != 1 || id.Roles[0] != "MCP.Invoke" ||
-		id.Groups != nil || id.Email != "" || id.Name != "" || !id.ExpiresAt.Equal(t0.Add(time.Hour)) {
+		id.Groups != nil || id.Email != "" || id.Name != "" || !id.ExpiresAt.Equal(t0.Add(time.Hour)) || !id.IssuedAt.Equal(t0) {
 		t.Fatalf("identity = %+v", id)
 	}
 	if fmt.Sprint(f.outcomes) != "[accepted]" {

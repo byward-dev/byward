@@ -36,6 +36,10 @@ type Identity struct {
 	// Zero in the identity rebuilt for a stdio upstream process's ask on its token socket, which
 	// carries no expiry; no list is answered from that one. Never sent to the upstream.
 	ExpiresAt time.Time
+	// IssuedAt is the iat of that token, which the deny list judges it by: a gateway's background
+	// retry asks again whether byward still acts for the identity (#965). Zero in the identity
+	// rebuilt for a stdio upstream process's ask. Never sent to the upstream.
+	IssuedAt time.Time
 	// Audit, when set, is a record Guard writes on admitting the request: an app-only token's
 	// first use (ADR-0022 §7). It holds no credential.
 	Audit *audit.Event

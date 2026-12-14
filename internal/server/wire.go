@@ -49,6 +49,10 @@ type unit struct {
 	sessions func(http.Handler) http.Handler
 	// upstreams are what each of the resource's upstreams presents, in Resource.Upstreams' order.
 	upstreams []upstreamUnit
+	// revoked reports whether an identity's token is revoked by now, by the deny list's own check
+	// on the token's issue time, as the validator makes it: a gateway's retry then stops acting
+	// for it (ADR-0036 §5).
+	revoked func(id resource.Identity) bool
 }
 
 // upstreamUnit is what one upstream presents to it, on top of its resource's unit.
@@ -185,6 +189,10 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 		sessions: func(next http.Handler) http.Handler {
 			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: resourceUpstreamID(r), User: signedInUser,
 				Lifetime: w.broker.GrantLifetime(), Audit: w.o.Audit, Log: w.log}, next)
+		},
+		revoked: func(id resource.Identity) bool {
+			denied, err := a.deny.Denied(id.GrantID, id.Subject, id.IssuedAt) // as token.Validator checks it
+			return denied || err != nil                                       // a stale deny list: no longer sure, so stop
 		}}
 	ups := r.Upstreams()
 	u.upstreams = make([]upstreamUnit, len(ups))

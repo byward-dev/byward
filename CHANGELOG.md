@@ -32,6 +32,11 @@ What changed in each byward release, for the operators who run it. The format fo
     prompt name outside the tool-name rule, or a resource URI that is not absolute, is hidden, with a
     WARN and a `prompt_hidden` or `resource_hidden` audit record
     ([#1009](https://github.com/byward-dev/byward/pull/1009), [#964](https://github.com/byward-dev/byward/issues/964)).
+  - An upstream left out of a list, because it failed, timed out or was busy, is listed again in the
+    background: after 1 s, then twice as long each time, up to 30 s, until it answers, nobody has
+    asked for it for a minute, or the caller it lists for is expired or revoked. Once it answers,
+    calls reach it without waiting for the next list. A list keeps its own 10 s timeout, apart from a
+    call's ([#1012](https://github.com/byward-dev/byward/pull/1012), [#965](https://github.com/byward-dev/byward/issues/965)).
 - **mTLS to an HTTP upstream:** `BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE` (`upstream-tls-client-cert-file`
   per upstream) is a PEM file with the client certificate byward presents to an upstream that requires
   one, read again when it changes, with no restart. `BYWARD_UPSTREAM_TLS_CA_FILE` (`upstream-tls-ca-file`)
