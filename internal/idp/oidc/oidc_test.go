@@ -484,7 +484,7 @@ func TestNonSubSubjectClaimWarnsAndKeysOnThatClaim(t *testing.T) {
 }
 
 func TestGooglePresetQuirks(t *testing.T) {
-	e := newEnv(t, Config{Preset: "google", HostedDomain: "contoso.example"},
+	e := newEnv(t, Config{Preset: "google", HostedDomainHint: "contoso.example"},
 		fakeidp.WithEmailVerifiedAsString(true),
 		fakeidp.WithUser(fakeidp.User{Email: "test.user@contoso.example", EmailVerified: true, HostedDomain: "contoso.example"}))
 	raw, _ := e.p.AuthCodeURL(context.Background(), login)
@@ -497,9 +497,11 @@ func TestGooglePresetQuirks(t *testing.T) {
 		t.Fatalf("identity %+v, err %v", id, err)
 	}
 
+	// The hd hint is not a check: the adapter passes another domain's hd on, and the access gate
+	// refuses it (#1022; internal/server's TestGoogleRefusesAUserOutsideTheHostedDomainsAtTheGate).
 	e.fake.Set(fakeidp.WithUser(fakeidp.User{HostedDomain: "other.example"}))
-	if _, _, err := e.p.Callback(context.Background(), signIn(t, e, login), login); err == nil {
-		t.Fatal("other hosted domain accepted")
+	if id, _, err := e.p.Callback(context.Background(), signIn(t, e, login), login); err != nil || id.Claims["hd"] != "other.example" {
+		t.Fatalf("another hosted domain: identity %+v, err %v; want its hd passed on to the gate", id, err)
 	}
 }
 
