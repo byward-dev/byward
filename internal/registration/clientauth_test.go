@@ -169,19 +169,19 @@ func TestAuthenticate(t *testing.T) {
 		"basic id not encoded": {id: "basic", form: url.Values{}.Clone, header: rawBasic("bas%ic", goodSecret), reason: "client ID is not form-encoded"},
 		// A Basic secret is compared form-decoded and, failing that, as sent: the MCP TypeScript SDK
 		// sends it unencoded (#1001). A client_secret in the body is decoded by the form parser alone.
-		"basic +/= form-encoded":                      {id: "plus", form: url.Values{}.Clone, header: fakeidp.BasicHeader("plus", plusSecret)},
-		"basic +/= as sent":                           {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", plusSecret)},
-		"basic +/= wrong, form-encoded":               {id: "plus", form: url.Values{}.Clone, header: fakeidp.BasicHeader("plus", plusSecret+"x"), reason: "secret does not match"},
-		"basic +/= wrong, as sent":                    {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", plusSecret+"x"), reason: "secret does not match"},
-		"basic space sent where + is":                 {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", strings.ReplaceAll(plusSecret, "+", " ")), reason: "secret does not match"},
-		"post-registered, %2B form-encoded by Basic":  {id: "escape", form: url.Values{}.Clone, header: fakeidp.BasicHeader("escape", escapeSecret)},
-		"post-registered, %2B as sent by Basic":       {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", escapeSecret)},
-		"post-registered, + sent for %2B by Basic":    {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", strings.ReplaceAll(escapeSecret, "%2B", "+")), reason: "secret does not match"},
-		"post-registered, %2B wrong by Basic":         {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", escapeSecret+"%"), reason: "secret does not match"},
-		"post-registered, %2B in the body":            {id: "escape", form: func() url.Values { return url.Values{"client_id": {"escape"}, "client_secret": {escapeSecret}} }},
-		"post-registered, %2B unencoded in the body":  {id: "escape", form: func() url.Values { return formBody(t, "client_id=escape&client_secret="+escapeSecret) }, reason: "secret does not match"},
-		"basic-registered, +/= unencoded in the body": {id: "plus", form: func() url.Values { return formBody(t, "client_id=plus&client_secret="+plusSecret) }, reason: "secret does not match"},
-		"basic raw plus":                              {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", strings.ReplaceAll(goodSecret, "%/:", "")), reason: "secret does not match"},
+		"basic +/= form-encoded":                                  {id: "plus", form: url.Values{}.Clone, header: fakeidp.BasicHeader("plus", plusSecret)},
+		"basic +/= as sent":                                       {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", plusSecret)},
+		"basic +/= wrong, form-encoded":                           {id: "plus", form: url.Values{}.Clone, header: fakeidp.BasicHeader("plus", plusSecret+"x"), reason: "secret does not match"},
+		"basic +/= wrong, as sent":                                {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", plusSecret+"x"), reason: "secret does not match"},
+		"basic space sent where + is":                             {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", strings.ReplaceAll(plusSecret, "+", " ")), reason: "secret does not match"},
+		"post-registered, %2B form-encoded by Basic":              {id: "escape", form: url.Values{}.Clone, header: fakeidp.BasicHeader("escape", escapeSecret)},
+		"post-registered, %2B as sent by Basic":                   {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", escapeSecret)},
+		"post-registered, + sent for %2B by Basic":                {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", strings.ReplaceAll(escapeSecret, "%2B", "+")), reason: "secret does not match"},
+		"post-registered, wrong and not a valid escape, by Basic": {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", escapeSecret+"%"), reason: "secret does not match"},
+		"post-registered, %2B form-encoded in the body":           {id: "escape", form: func() url.Values { return url.Values{"client_id": {"escape"}, "client_secret": {escapeSecret}} }},
+		"post-registered, %2B unencoded in the body":              {id: "escape", form: func() url.Values { return formBody(t, "client_id=escape&client_secret="+escapeSecret) }, reason: "secret does not match"},
+		"basic-registered, +/= unencoded in the body":             {id: "plus", form: func() url.Values { return formBody(t, "client_id=plus&client_secret="+plusSecret) }, reason: "secret does not match"},
+		"basic wrong secret with a raw +":                         {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", strings.ReplaceAll(goodSecret, "%/:", "")), reason: "secret does not match"},
 		"jwt iat in the future": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"iat": now.Add(time.Minute).Unix()})
 		}, reason: "iat is in the future"},
@@ -211,7 +211,7 @@ func TestAuthenticate(t *testing.T) {
 			if !errors.Is(err, ErrInvalidClient) || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("err = %v, want invalid_client with %q", err, tc.reason)
 			}
-			if strings.Contains(err.Error(), goodSecret) {
+			if strings.Contains(err.Error(), goodSecret) || strings.Contains(err.Error(), plusSecret) || strings.Contains(err.Error(), escapeSecret) {
 				t.Fatal("error contains the secret")
 			}
 		})
