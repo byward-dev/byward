@@ -64,8 +64,7 @@ func TestEveryKeyGivenAtTheOtherLevelOfAGatewayResourceIsRefused(t *testing.T) {
 		}
 		key := s.ResourceKey()
 		t.Run(key, func(t *testing.T) {
-			res := `"upstream-url": "http://x"`
-			var file string
+			var file, res string
 			if s.level() == levelResource {
 				file = fmt.Sprintf(`{"resources": [{"name": "g", "path": "/g", "upstreams": [{"name": "a", "upstream-url": "http://a/mcp", %q: "x"}]}]}`, key)
 				res = "is the resource's key, not an upstream's"

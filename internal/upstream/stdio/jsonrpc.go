@@ -149,5 +149,5 @@ func writeKeyRune(b *strings.Builder, r rune) {
 func writeRPCError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadRequest)
-	_, _ = w.Write(answer.Error(id, code, message))
+	_, _ = w.Write(answer.Error(id, code, message)) //nolint:gosec // G705: a JSON-RPC body served as application/json, never HTML
 }

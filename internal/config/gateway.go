@@ -68,7 +68,7 @@ func (c *Config) gatewayResource(v *Values, fileName, path, label, name, mount s
 	errs = append(c.resourceOwnSettings(r, rv), c.refusedWithoutAuth(rv, nil)...)
 	seen := map[string]bool{}
 	for j, up := range ups {
-		u, uErrs := c.gatewayUpstream(rv, settings, fileName, path, label, j, len(ups), up, readFile)
+		u, uErrs := c.gatewayUpstream(rv, settings, path, label, j, len(ups), up, readFile)
 		errs = append(errs, uErrs...)
 		if u == nil {
 			continue
@@ -153,7 +153,7 @@ func upstreamEntries(label string, raw json.RawMessage) ([]json.RawMessage, []er
 // gatewayUpstream reads upstream j of n, raw, of the gateway resource at label, over the resource's
 // Values rv: its name, and its own keys over rv, read by the same parsers and checks as a direct
 // resource's upstream. In this slice it is HTTP: a stdio upstream in a gateway resource is not built.
-func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, fileName, path, label string, j, n int, raw json.RawMessage, readFile readFileFunc) (*Upstream, []error) {
+func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, label string, j, n int, raw json.RawMessage, readFile readFileFunc) (*Upstream, []error) {
 	at := fmt.Sprintf("%s: upstream %d of %d", label, j+1, n)
 	order, entry, reason := jsonObject(raw)
 	if reason != "" {

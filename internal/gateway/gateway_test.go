@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpheader"
@@ -601,11 +602,6 @@ func TestAListItsClientGaveUpOnLeavesNoUpstreamDown(t *testing.T) {
 	}
 }
 
-// failingBody is a request body whose read fails, as one does when its connection is cut.
-type failingBody struct{}
-
-func (failingBody) Read([]byte) (int, error) { return 0, errors.New("connection cut") }
-
 // A body read that fails as the proxy shuts down is answered 503 on a closing connection, so the
 // client retries; as its client went away, 499, no failure; on a live request, 400 (#527).
 func TestABodyReadCutByShutdownOrItsClientIsNoFailure(t *testing.T) {
@@ -629,7 +625,7 @@ func TestABodyReadCutByShutdownOrItsClientIsNoFailure(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
-			r := httptest.NewRequest(http.MethodPost, "/mcp", failingBody{})
+			r := httptest.NewRequest(http.MethodPost, "/mcp", iotest.ErrReader(errors.New("connection cut")))
 			r = r.WithContext(c.end(r.Context()))
 			w := httptest.NewRecorder()
 			g.ServeHTTP(w, r)

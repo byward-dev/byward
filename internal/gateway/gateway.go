@@ -290,5 +290,5 @@ func writeResult(w http.ResponseWriter, id, result json.RawMessage) {
 func writeJSON(w http.ResponseWriter, status int, b []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write(b)
+	_, _ = w.Write(b) //nolint:gosec // G705: a JSON-RPC body served as application/json, never HTML
 }

@@ -87,10 +87,9 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 // http.ErrAbortHandler, an answer broken off on purpose, unlogged.
 func (c conn) serve(w http.ResponseWriter, sub *http.Request) (err error) {
 	defer func() {
-		p := recover()
-		switch {
-		case p == nil:
-		case p == http.ErrAbortHandler: //nolint:errorlint // sentinel compared as net/http does
+		switch p := recover(); p {
+		case nil:
+		case http.ErrAbortHandler:
 			err = errors.New("its answer broke off")
 		default:
 			c.log.ErrorContext(sub.Context(), "panic", "upstream", c.u.Name, "panic", fmt.Sprint(p))
