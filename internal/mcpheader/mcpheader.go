@@ -1,14 +1,20 @@
 // Package mcpheader reads and writes the MCP transport's request headers that mirror the body
 // (2026-07-28 streamable-http, ADR-0004 §3) in their Base64 sentinel form, which carries a value that
-// is not plain ASCII. The stdio bridge checks them against the body with it, the audit stream shows
-// Mcp-Name decoded with it, and HeaderValue writes it when byward sends such a header. It also names
-// the transport's request headers, which the header rules check against.
+// is not plain ASCII. The stdio bridge and a gateway resource check them against the body with it
+// (CheckMirrored), the audit stream shows Mcp-Name decoded with it, and HeaderValue writes it when
+// byward sends such a header. It also names the transport's request headers, which the header rules
+// check against, and the body field Mcp-Name mirrors for each method.
 package mcpheader
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
+
+	"github.com/byward-dev/byward/internal/mcpmessage"
 )
 
 // MCPRequestHeaders are the request headers MCP's Streamable HTTP transport defines (2025-11-25 and
@@ -20,6 +26,73 @@ var MCPRequestHeaders = []string{"Mcp-Session-Id", "Mcp-Protocol-Version", "Mcp-
 // MCPParamPrefix starts the Mcp-Param-{name} headers a 2026-07-28 client mirrors tool parameters
 // into, in canonical form.
 const MCPParamPrefix = "Mcp-Param-"
+
+// MirroredName is the field of a request's params that Mcp-Name mirrors for method (2026-07-28
+// streamable-http): "name" for tools/call and prompts/get, "uri" for resources/read. ok is false
+// for any other method, which sends no Mcp-Name. The stdio bridge checks the header against that
+// field, and the audit stream shows the header only for these methods.
+func MirroredName(method string) (field string, ok bool) {
+	switch method {
+	case "tools/call", "prompts/get":
+		return "name", true
+	case "resources/read":
+		return "uri", true
+	}
+	return "", false
+}
+
+// The request headers that mirror the body (2026-07-28 streamable-http).
+const (
+	ProtocolVersion = "MCP-Protocol-Version"
+	Method          = "Mcp-Method"
+	Name            = "Mcp-Name"
+)
+
+// CheckMirrored applies the transport's header rules to a request (2026-07-28 streamable-http): MCP-Protocol-Version and
+// Mcp-Method, and Mcp-Name where the method mirrors one, must be present and equal the body's
+// values (case-sensitive, after decoding a Base64 sentinel). Notification POSTs have no header
+// requirements in this revision. A server that reads the body never trusts the headers instead
+// (SEP-2243): the stdio bridge, and a gateway resource (ADR-0036 §4), refuse a mismatch with -32020.
+func CheckMirrored(h http.Header, method, version string, msg []byte) error {
+	type mirrored struct {
+		name, value string
+		base64      bool // may arrive in the Base64 sentinel form
+	}
+	want := []mirrored{{ProtocolVersion, version, false}, {Method, method, false}}
+	if field, ok := MirroredName(method); ok {
+		at, err := mcpmessage.Locate(msg, mcpmessage.Path{"params", field})
+		if err != nil {
+			return err
+		}
+		if at[0] != nil { // absent: the body is the upstream's to refuse
+			var v string
+			if json.Unmarshal(at[0].Value(msg), &v) != nil {
+				return fmt.Errorf("%s mirrors a value that is not a string", Name)
+			}
+			want = append(want, mirrored{Name, v, true})
+		}
+	}
+	for _, w := range want {
+		vals := h.Values(w.name)
+		if len(vals) != 1 {
+			return fmt.Errorf("header %s missing or repeated", w.name)
+		}
+		got := vals[0]
+		if !PlainCharacters(got) {
+			return fmt.Errorf("header %s has characters a header value may not", w.name)
+		}
+		if w.base64 { // Mcp-Name, and Mcp-Param-* should they come, only
+			var err error
+			if got, err = Decode(got); err != nil {
+				return fmt.Errorf("header %s: %w", w.name, err)
+			}
+		}
+		if got != w.value {
+			return fmt.Errorf("header %s does not match the body", w.name)
+		}
+	}
+	return nil
+}
 
 // ErrMalformed is a value that starts the Base64 sentinel form but is not one.
 var ErrMalformed = errors.New("malformed Base64 sentinel")
@@ -62,7 +135,7 @@ func HeaderValue(v string) string {
 }
 
 // PlainCharacters reports whether v holds only what a header value may: visible ASCII, space and tab
-// (2026-07-28 streamable-http, "Value Encoding"). Anything else comes Base64-encoded. The stdio bridge
+// (2026-07-28 streamable-http, "Value Encoding"). Anything else comes Base64-encoded. CheckMirrored
 // refuses a received mirrored header that fails it; HeaderValue also encodes a value with a space or
 // tab at either end, which a receiver's HTTP reader may trim.
 func PlainCharacters(v string) bool {

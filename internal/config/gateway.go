@@ -1,0 +1,237 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/byward-dev/byward/internal/logging"
+)
+
+// Limits of a gateway resource (ADR-0036; security invariant 14).
+const (
+	// MaxGatewayUpstreams bounds a gateway resource's upstreams. WarnGatewayUpstreams is where the
+	// startup warning begins: about 16 legacy upstream sessions sealed into one client session ID
+	// approach the 8 KB header budget common in front of byward (ADR-0036 §10, §17's P5-4).
+	MaxGatewayUpstreams  = 32
+	WarnGatewayUpstreams = 16
+	// maxUpstreamName is the draft group-name rule's length (ADR-0036 §23).
+	maxUpstreamName = 64
+)
+
+// gatewayOwnKeys are a gateway resource's keys that are not settings, beside name and path: its
+// upstreams and its tools view (ADR-0036 §§1, 18).
+var gatewayOwnKeys = map[string]bool{"upstreams": true, "tools-view": true}
+
+// gatewayResource reads a resource in gateway mode (ADR-0036 §1): entry, at label, holds the resource's
+// own keys (levelResource) and upstreams, an array of 1 to MaxGatewayUpstreams upstreams, each an
+// object with a name and its own keys (levelUpstream). A key given at the other level is refused, so
+// a resource's setting is never read as an upstream's, nor the reverse (#955's levels). errs are the
+// name's and path's refusals so far.
+func (c *Config) gatewayResource(v *Values, path, label, name, mount string, order []string, entry map[string]json.RawMessage, readFile readFileFunc, errs []error) (*Resource, []error) {
+	settings := resourceSettings()
+	for _, k := range order {
+		s, isSetting := settingOrEnvKey(settings, k)
+		switch {
+		case resourceOwnKeys[k] || gatewayOwnKeys[k]:
+		case isSetting && s.level() == levelResource:
+		case isSetting:
+			errs = append(errs, errorf("%s: %s is an upstream's key: in a gateway resource each upstream gives its own, in upstreams (ADR-0036 §1)", label, k))
+		case slices.ContainsFunc(registry, func(s Setting) bool { return s.Name == k && s.Group == GroupGate }): // as resource() refuses it
+			errs = append(errs, errorf("%s: %s is the proxy's own setting, not a resource's: a resource narrows the gate only with its rule lists (ADR-0035 §6), and one that gives none adds no rules; set %s instead", label, k, v.NameAsGiven(k)))
+		default:
+			errs = append(errs, unknownKey(label, k, gatewayKnown(settings, levelResource), settings))
+		}
+	}
+	errs = append(errs, toolsView(label, entry)...)
+	ups, upErrs := upstreamEntries(label, entry["upstreams"])
+	errs = append(errs, upErrs...)
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	rv := &Values{order: v.order, byKey: map[string]Value{}, resource: name, environ: v.environ} // as resource() builds a direct resource's
+	for key, val := range v.byKey {
+		if val.Setting.resourceKey() { // a gate rule list too: the resource's are its own, never the proxy's
+			val = Value{Setting: val.Setting, Given: NewOpaque(val.Setting.Default), Source: SourceDefault, From: label + ": " + val.Setting.ResourceKey()}
+		}
+		rv.byKey[key] = val
+	}
+	if errs = readKeys(rv, label, path, order, entry, settings, readFile); len(errs) > 0 {
+		return &Resource{Name: name, Path: mount}, errs
+	}
+	if errs = parseSecretKinds(rv); len(errs) > 0 {
+		return &Resource{Name: name, Path: mount}, errs
+	}
+	r := &Resource{Name: name, Path: mount, values: rv, settings: rv.resourceKeys(levelResource.is)}
+	errs = append(c.resourceOwnSettings(r, rv), c.refusedWithoutAuth(rv, nil)...)
+	seen := map[string]bool{}
+	for j, up := range ups {
+		u, uErrs := c.gatewayUpstream(rv, settings, path, label, j, len(ups), up, readFile)
+		errs = append(errs, uErrs...)
+		if u == nil {
+			continue
+		}
+		if seen[u.Name] {
+			errs = append(errs, errorf("%s: upstream %s: name: want a name no other upstream of the resource has; got %s again", label, u.Name, u.Name))
+		}
+		seen[u.Name] = true
+		r.settings = append(r.settings, u.values.resourceKeys(levelUpstream.is)...) // --print-config and the startup lines show each upstream's own
+		r.Gateway = append(r.Gateway, *u)
+	}
+	return r, errs
+}
+
+// gatewayKnown are the keys a gateway resource's object at lvl takes, for an unknown key's hint: per
+// level, as resource() builds its known keys for a direct resource.
+func gatewayKnown(settings map[string]Setting, lvl level) map[string]bool {
+	known := map[string]bool{"name": true}
+	if lvl == levelResource {
+		for k := range resourceOwnKeys {
+			known[k] = true
+		}
+		for k := range gatewayOwnKeys {
+			known[k] = true
+		}
+	}
+	for k, s := range settings {
+		if s.level() == lvl {
+			known[k] = true
+		}
+	}
+	for k, s := range resourceEnvSettings() {
+		if s.level() == lvl {
+			known[k] = true
+		}
+	}
+	return known
+}
+
+// settingOrEnvKey is the setting key k of a resources file object gives: a setting's own key, or the
+// key naming the environment variable that holds a secret one (ADR-0036 §2), which is the setting's
+// at the same level.
+func settingOrEnvKey(settings map[string]Setting, k string) (Setting, bool) {
+	if s, ok := settings[k]; ok {
+		return s, true
+	}
+	s, ok := resourceEnvSettings()[k]
+	return s, ok
+}
+
+// toolsView checks a gateway resource's tools-view (ADR-0036 §18): merged, the default, is the one
+// view built.
+func toolsView(label string, entry map[string]json.RawMessage) []error {
+	raw, ok := entry["tools-view"]
+	if !ok {
+		return nil
+	}
+	var view string
+	switch _ = json.Unmarshal(raw, &view); view {
+	case "merged":
+		return nil
+	case "search":
+		return []error{errorf("%s: tools-view: the search view is not built yet (ADR-0036 §18); use merged, the default", label)}
+	}
+	return []error{errorf("%s: tools-view: want merged or search; got %s", label, jsonKind(raw))}
+}
+
+// upstreamEntries reads a gateway resource's upstreams, raw: an array of 1 to MaxGatewayUpstreams
+// JSON objects.
+func upstreamEntries(label string, raw json.RawMessage) ([]json.RawMessage, []error) {
+	var ups []json.RawMessage
+	switch {
+	case json.Unmarshal(raw, &ups) != nil || ups == nil:
+		return nil, []error{errorf("%s: upstreams: want an array of upstreams; got %s", label, jsonKind(raw))}
+	case len(ups) == 0:
+		return nil, []error{errorf("%s: upstreams: want at least one upstream; got an empty array", label)}
+	case len(ups) > MaxGatewayUpstreams:
+		return nil, []error{errorf("%s: upstreams: want at most %d upstreams; got %d", label, MaxGatewayUpstreams, len(ups))}
+	}
+	return ups, nil
+}
+
+// gatewayUpstream reads upstream j of n, raw, of the gateway resource at label, over the resource's
+// Values rv: its name, and its own keys over rv, read by the same parsers and checks as a direct
+// resource's upstream. In this slice it is HTTP: a stdio upstream in a gateway resource is not built.
+func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, label string, j, n int, raw json.RawMessage, readFile readFileFunc) (*Upstream, []error) {
+	at := fmt.Sprintf("%s: upstream %d of %d", label, j+1, n)
+	order, entry, reason := jsonObject(raw)
+	if reason != "" {
+		return nil, []error{errorf("%s: want a JSON object; got %s", at, reason)}
+	}
+	var errs []error
+	name, err := upstreamName(at, entry)
+	if err != nil {
+		errs = append(errs, err)
+	} else {
+		at = label + ": upstream " + name
+	}
+	for _, k := range order {
+		s, isSetting := settingOrEnvKey(settings, k)
+		switch {
+		case k == "name":
+		case isSetting && s.level() == levelUpstream:
+		case isSetting || resourceOwnKeys[k] || gatewayOwnKeys[k]:
+			errs = append(errs, errorf("%s: %s is the resource's key, not an upstream's: give it once, on the resource (ADR-0036 §1)", at, k))
+		default:
+			errs = append(errs, unknownKey(at, k, gatewayKnown(settings, levelUpstream), settings))
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	uv := &Values{order: rv.order, byKey: maps.Clone(rv.byKey), resource: rv.resource, environ: rv.environ}
+	for _, val := range uv.byKey {
+		if val.Setting.resourceKey() && val.Setting.level() == levelUpstream {
+			uv.byKey[val.Setting.Name] = Value{Setting: val.Setting, Given: val.Given, Source: val.Source, From: at + ": " + val.Setting.ResourceKey()}
+		}
+	}
+	if errs = readKeys(uv, at, path, order, entry, settings, readFile); len(errs) > 0 {
+		return nil, errs
+	}
+	if errs = parseSecretKinds(uv); len(errs) > 0 {
+		return nil, errs
+	}
+	u := &Upstream{Name: name, Resource: rv.resource, values: uv, secretFiles: uv.SecretFiles()}
+	errs = c.upstreamSettings(u, uv)
+	if u.Command != nil {
+		errs = append(errs, errorf("%s: %s: a stdio upstream in a gateway resource is not built yet (ADR-0036 §14); give an HTTP upstream's %s, or serve it from a resource of its own",
+			at, lookup(commandSetting).ResourceKey(), lookup("upstream-url").ResourceKey()))
+	}
+	return u, append(errs, c.refusedWithoutAuth(uv, func(s Setting) bool { return s.level() == levelUpstream })...)
+}
+
+// upstreamName reads a gateway upstream's name: 1 to 64 characters of lowercase letters, digits and
+// single hyphens, none leading or trailing (ADR-0036 §23, the draft group-name rule). It holds
+// neither _ nor +, the prefixes' separators (§6), and names the upstream in refusals, logs, the
+// audit and metrics.
+func upstreamName(label string, entry map[string]json.RawMessage) (string, error) {
+	const want = "a name of 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last, such as weather"
+	raw, ok := entry["name"]
+	if !ok {
+		return "", errorf("%s: name: want %s; got none", label, want)
+	}
+	var name string
+	if json.Unmarshal(raw, &name) != nil {
+		return "", errorf("%s: name: want %s; got %s", label, want, jsonKind(raw))
+	}
+	reason := ""
+	switch {
+	case name == "":
+	case len(name) > maxUpstreamName:
+		reason = fmt.Sprintf("it is %d characters long", len(name))
+	case strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-") != "":
+		reason = "it has a character other than a to z, 0 to 9 and -"
+	case strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-"):
+		reason = "it starts or ends with -"
+	case strings.Contains(name, "--"):
+		reason = "it has two hyphens in a row"
+	case logging.ShownSecretKind(name) != "":
+		reason = "it looks like " + logging.ShownSecretKind(name)
+	}
+	if name == "" || reason != "" {
+		return "", refusedFormAs(label+": name", Setting{shape: asGivenShape}, whole, name, want, reason)
+	}
+	return name, nil
+}

@@ -335,7 +335,7 @@ decides something):
      (clumsier than comments for the same result).
 
 10. **Replicas: gateway mode runs on several replicas** (amends ADR-0007 §4).
-    - _Rewritten 2026-12-13 (#907, phase 5, at acceptance), by the maintainer's decision for v0.10:_ the
+    - _Rewritten 2026-12-13 (#907, phase 5, at acceptance), by the maintainer's decision for v0.9:_ the
       first text ran gateway mode on one replica in v1 and lifted the era pairs later, with replica
       affinity for a parked elicitation. The prototype's phase 5 built every lift. Findings are cited
       by ID from the research notes `907-prototype/phase-4.md`, `phase-5.md` and

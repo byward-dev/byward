@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 )
 
@@ -476,7 +478,7 @@ func TestAProbeAnswerOrProcessEndAlreadyThereDecidesOverTheOtherCases(t *testing
 }
 
 func TestAmbiguousModernRequestsAreRefusedBeforeAnyProcessStarts(t *testing.T) {
-	// Which messages are ambiguous is locate's business (rewrite_test.go); this checks the wiring.
+	// Which messages are ambiguous is mcpmessage.Locate's business (locate_test.go); this checks the wiring.
 	b := newModernBridge(t, nil)
 	for name, body := range map[string]string{
 		"id repeated":                                  `{"jsonrpc":"2.0","id":1,"id":2,"method":"echo","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`,
@@ -491,7 +493,7 @@ func TestAmbiguousModernRequestsAreRefusedBeforeAnyProcessStarts(t *testing.T) {
 			res := b.post(t, "alice", "", body)
 			raw, _ := io.ReadAll(res.Body)
 			// The ambiguity refusal, not the fallback: that would send the client to initialize.
-			if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != codeInvalidRequest || !strings.Contains(string(raw), "ambiguous") {
+			if res.StatusCode != http.StatusBadRequest || rpcErrorCode(t, raw) != mcpmessage.CodeInvalidRequest || !strings.Contains(string(raw), "ambiguous") {
 				t.Fatalf("status %d, body %s; want 400 -32600 naming the ambiguity", res.StatusCode, raw)
 			}
 		})
@@ -881,15 +883,15 @@ func TestCheckHeadersRequiresTheHeadersToMirrorTheBody(t *testing.T) {
 		for _, kv := range tc.header {
 			h.Add(kv[0], kv[1])
 		}
-		var env envelope
+		var env mcpmessage.Envelope
 		if err := json.Unmarshal([]byte(tc.body), &env); err != nil {
 			t.Fatalf("%s: the body does not parse: %v", name, err)
 		}
 		meta, err := readMeta([]byte(tc.body))
 		if err != nil {
-			t.Fatalf("%s: readMeta: %v; only checkHeaders may decide a case", name, err)
+			t.Fatalf("%s: readMeta: %v; only CheckMirrored may decide a case", name, err)
 		}
-		if err := checkHeaders(h, env.Method, meta.version, []byte(tc.body)); (err == nil) != tc.ok {
+		if err := mcpheader.CheckMirrored(h, env.Method, meta.version, []byte(tc.body)); (err == nil) != tc.ok {
 			t.Errorf("%s: %v, want accepted %v", name, err, tc.ok)
 		}
 	}

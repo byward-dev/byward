@@ -214,40 +214,55 @@ byward does not read (ADR-0036 §9). A file that does not parse is refused by li
 ]}
 ```
 
-| Key | Setting | Default |
-|---|---|---|
-| `name` | — | required: 1 to 32 characters a to z, 0 to 9 and -, unique |
-| `path` | — | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics, /livez, /readyz |
-| `upstream-url` | [`--upstream-url`](#upstream-http) | — |
-| `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | 5m |
-| `upstream-credential-file` | [`--upstream-credential`](#upstream-http) | — |
-| `upstream-credential-env` | [`--upstream-credential`](#upstream-http) | — |
-| `upstream-credential-header` | [`--upstream-credential-header`](#upstream-http) | Authorization |
-| `upstream-strip-headers` | [`--upstream-strip-headers`](#upstream-http) | — |
-| `upstream-command` | [`--upstream-command`](#upstream-stdio) | — |
-| `upstream-env-file` | [`--upstream-env`](#upstream-stdio) | — |
-| `stdio-max-processes-per-resource` | [`--stdio-max-processes-per-resource`](#upstream-stdio) | — |
-| `stdio-stream-idle-timeout` | [`--stdio-stream-idle-timeout`](#upstream-stdio) | 10m |
-| `stdio-request-timeout` | [`--stdio-request-timeout`](#upstream-stdio) | 5m |
-| `stdio-isolation` | [`--stdio-isolation`](#upstream-stdio) | auto |
-| `stdio-isolation-paths` | [`--stdio-isolation-paths`](#upstream-stdio) | — |
-| `scope` | [`--scope`](#endpoint) | mcp |
-| `resource-name` | [`--resource-name`](#endpoint) | — |
-| `resource-documentation` | [`--resource-documentation`](#endpoint) | — |
-| `assertion-header` | [`--assertion-header`](#identity-to-the-upstream) | Authorization |
-| `identity-headers` | [`--identity-headers`](#identity-to-the-upstream) | false |
-| `obo-scopes` | [`--obo-scopes`](#downstream-tokens-on-behalf-of) | — |
-| `obo-audience` | [`--obo-audience`](#downstream-tokens-on-behalf-of) | — |
-| `obo-header` | [`--obo-header`](#downstream-tokens-on-behalf-of) | X-Byward-Downstream-Token |
-| `obo-header-value` | [`--obo-header-value`](#downstream-tokens-on-behalf-of) | bearer |
-| `assertion-claims` | [`--assertion-claims`](#identity-to-the-upstream) | roles |
-| `assertion-unverified-email` | [`--assertion-unverified-email`](#identity-to-the-upstream) | false |
-| `gate-tenants` | [`--gate-tenants`](#access-gate) | — |
-| `gate-roles` | [`--gate-roles`](#access-gate) | — |
-| `gate-groups` | [`--gate-groups`](#access-gate) | — |
-| `gate-email-domains` | [`--gate-email-domains`](#access-gate) | — |
-| `gate-hosted-domains` | [`--gate-hosted-domains`](#access-gate) | — |
-| `scope-description` | [`--scope-description`](#consent-page) | — |
+A resource with `upstreams` is in gateway mode (ADR-0036): it keeps the keys marked *resource* below, and each
+upstream, of 1 to 32, has its own `name` and the keys marked *upstream*; a key at the other level is refused.
+Only HTTP upstreams are served in a gateway resource so far, and `tools-view` takes only `merged`, the default.
+
+```json
+{"resources": [
+  {"name": "tools", "path": "/mcp", "upstreams": [
+    {"name": "weather", "upstream-url": "http://weather:9000/mcp"},
+    {"name": "files", "upstream-url": "http://files:9000/mcp", "assertion-claims": ["email"]}
+  ]}
+]}
+```
+
+| Key | Setting | Level | Default |
+|---|---|---|---|
+| `name` | — | both | required: a resource's 1 to 32 characters a to z, 0 to 9 and -, unique; an upstream's 1 to 64, single hyphens, none first or last, unique in its resource |
+| `path` | — | resource | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics, /livez, /readyz |
+| `upstreams` | — | resource | a gateway resource's upstreams |
+| `tools-view` | — | resource | `merged`, in a gateway resource |
+| `upstream-url` | [`--upstream-url`](#upstream-http) | upstream | — |
+| `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | upstream | 5m |
+| `upstream-credential-file` | [`--upstream-credential`](#upstream-http) | upstream | — |
+| `upstream-credential-env` | [`--upstream-credential`](#upstream-http) | upstream | — |
+| `upstream-credential-header` | [`--upstream-credential-header`](#upstream-http) | upstream | Authorization |
+| `upstream-strip-headers` | [`--upstream-strip-headers`](#upstream-http) | upstream | — |
+| `upstream-command` | [`--upstream-command`](#upstream-stdio) | upstream | — |
+| `upstream-env-file` | [`--upstream-env`](#upstream-stdio) | upstream | — |
+| `stdio-max-processes-per-resource` | [`--stdio-max-processes-per-resource`](#upstream-stdio) | upstream | — |
+| `stdio-stream-idle-timeout` | [`--stdio-stream-idle-timeout`](#upstream-stdio) | upstream | 10m |
+| `stdio-request-timeout` | [`--stdio-request-timeout`](#upstream-stdio) | upstream | 5m |
+| `stdio-isolation` | [`--stdio-isolation`](#upstream-stdio) | upstream | auto |
+| `stdio-isolation-paths` | [`--stdio-isolation-paths`](#upstream-stdio) | upstream | — |
+| `scope` | [`--scope`](#endpoint) | resource | mcp |
+| `resource-name` | [`--resource-name`](#endpoint) | resource | — |
+| `resource-documentation` | [`--resource-documentation`](#endpoint) | resource | — |
+| `assertion-header` | [`--assertion-header`](#identity-to-the-upstream) | upstream | Authorization |
+| `identity-headers` | [`--identity-headers`](#identity-to-the-upstream) | upstream | false |
+| `obo-scopes` | [`--obo-scopes`](#downstream-tokens-on-behalf-of) | upstream | — |
+| `obo-audience` | [`--obo-audience`](#downstream-tokens-on-behalf-of) | upstream | — |
+| `obo-header` | [`--obo-header`](#downstream-tokens-on-behalf-of) | upstream | X-Byward-Downstream-Token |
+| `obo-header-value` | [`--obo-header-value`](#downstream-tokens-on-behalf-of) | upstream | bearer |
+| `assertion-claims` | [`--assertion-claims`](#identity-to-the-upstream) | upstream | roles |
+| `assertion-unverified-email` | [`--assertion-unverified-email`](#identity-to-the-upstream) | upstream | false |
+| `gate-tenants` | [`--gate-tenants`](#access-gate) | resource | — |
+| `gate-roles` | [`--gate-roles`](#access-gate) | resource | — |
+| `gate-groups` | [`--gate-groups`](#access-gate) | resource | — |
+| `gate-email-domains` | [`--gate-email-domains`](#access-gate) | resource | — |
+| `gate-hosted-domains` | [`--gate-hosted-domains`](#access-gate) | resource | — |
+| `scope-description` | [`--scope-description`](#consent-page) | resource | — |
 
 ## Actions, commands and exit codes
 

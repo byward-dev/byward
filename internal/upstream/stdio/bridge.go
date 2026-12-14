@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -24,7 +25,7 @@ const sessionHeader = "Mcp-Session-Id"
 
 // headerProtocolVersion is the MCP-Protocol-Version header, which both eras read: on every legacy
 // request after initialize it carries the negotiated version; on every modern request it mirrors
-// the body's _meta protocolVersion (checkHeaders).
+// the body's _meta protocolVersion (mcpheader.CheckMirrored).
 const headerProtocolVersion = "MCP-Protocol-Version"
 
 const (
@@ -136,7 +137,7 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 	}
 	msg, env, rpcErr := parseMessage(body)
 	if rpcErr != nil {
-		writeRPCError(w, nil, rpcErr.code, rpcErr.msg)
+		writeRPCError(w, nil, rpcErr.Code, rpcErr.Message)
 		return
 	}
 	var s *session
@@ -146,12 +147,12 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 			b.modernPost(w, r, id, msg, env, meta)
 			return
 		} else if err != nil && looksModern(msg) {
-			writeRPCError(w, nil, codeInvalidRequest, "Invalid Request: "+err.Error())
+			writeRPCError(w, nil, mcpmessage.CodeInvalidRequest, "Invalid Request: "+err.Error())
 			return
 		}
 	}
 	if key == "" {
-		if env.Method != "initialize" || env.kind() != kindRequest {
+		if env.Method != "initialize" || env.Kind() != mcpmessage.KindRequest {
 			legacyFallback(w, r)
 			return
 		}
@@ -162,10 +163,10 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 		return
 	}
 	defer release()
-	switch env.kind() {
-	case kindRequest:
+	switch env.Kind() {
+	case mcpmessage.KindRequest:
 		s.request(w, r, msg, env.ID, env.Method, key == "")
-	case kindNotification, kindResponse:
+	case mcpmessage.KindNotification, mcpmessage.KindResponse:
 		if err := s.p.Send(r.Context(), msg); err != nil {
 			s.sendFailed(w, r, err)
 			return
@@ -293,7 +294,7 @@ func (b *Bridge) session(w http.ResponseWriter, r *http.Request, id Identity, ke
 	}
 	if problem := s.versionProblem(r.Header); problem != "" {
 		release()
-		writeRPCError(w, nil, codeInvalidRequest, problem)
+		writeRPCError(w, nil, mcpmessage.CodeInvalidRequest, problem)
 		return nil, nil
 	}
 	return s, release
@@ -302,7 +303,7 @@ func (b *Bridge) session(w http.ResponseWriter, r *http.Request, id Identity, ke
 // versionProblem is why a legacy-era request's MCP-Protocol-Version is refused, or "" if it is not.
 // The upstream never sees headers, so the transport's rule is ours (2025-11-25 transports, Protocol
 // Version Header): an unsupported version is refused, and no header, or an empty one, passes. A
-// repeated header is refused whatever its values, as the modern path's checkHeaders refuses it: an
+// repeated header is refused whatever its values, as the modern path's mcpheader.CheckMirrored refuses it: an
 // intermediary could read another copy than this check does.
 func (s *session) versionProblem(h http.Header) string {
 	switch vals := h.Values(headerProtocolVersion); {
@@ -417,7 +418,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		case s.isEnded():
 			http.Error(w, "session not found", http.StatusNotFound)
 		default:
-			writeRPCError(w, id, codeInvalidRequest, "a request with this id is already in flight")
+			writeRPCError(w, id, mcpmessage.CodeInvalidRequest, "a request with this id is already in flight")
 		}
 		return
 	}
@@ -477,7 +478,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		case m := <-st.final:
 			answered := true
 			if initialize { // only here: parsing a large result just to relay it costs for nothing
-				if env, err := parseEnvelope(m); err != nil || env.Error != nil {
+				if env, err := mcpmessage.ParseEnvelope(m); err != nil || env.Error != nil {
 					answered, reason = false, "initialize_error"
 					if out == nil {
 						w.Header().Set("Content-Type", "application/json")
@@ -526,7 +527,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 				return
 			}
 			begin()
-			_ = out.write(rpcError(id, codeInternalError, "upstream process exited"))
+			_ = out.write(answer.Error(id, mcpmessage.CodeInternalError, "upstream process exited"))
 			return
 		case <-r.Context().Done():
 			// A disconnect is not a cancellation (2025-11-25 transports); the request stays with the
@@ -722,13 +723,13 @@ func (s *session) end() {
 // the oldest in-flight request, else the GET stream. The tokens are the client's own, and a session
 // is one user's, so a token the upstream invents reaches no other user.
 func (s *session) route(msg []byte) {
-	env, err := parseEnvelope(msg)
-	if err != nil || env.kind() == kindInvalid {
+	env, err := mcpmessage.ParseEnvelope(msg)
+	if err != nil || env.Kind() == mcpmessage.KindInvalid {
 		s.log.Warn("upstream wrote a line that is not a JSON-RPC message", "reason", "invalid_upstream_message")
 		return
 	}
 	s.mu.Lock()
-	if env.kind() == kindResponse {
+	if env.Kind() == mcpmessage.KindResponse {
 		st := s.byID[idKey(env.ID)]
 		if st != nil {
 			s.removePostLocked(st)
@@ -742,14 +743,14 @@ func (s *session) route(msg []byte) {
 		return
 	}
 	var st *stream
-	if env.kind() == kindNotification && env.Method == "notifications/progress" {
+	if env.Kind() == mcpmessage.KindNotification && env.Method == "notifications/progress" {
 		st = s.byToken[progressKey(msg, pathProgress)] // nil for "": unknown or no token
 	}
 	switch {
 	case st != nil:
 	case len(s.posts) > 0:
 		st = s.posts[0]
-	case s.getStream != nil && (len(s.queue) == 0 || env.kind() == kindRequest): // queued notifications go first
+	case s.getStream != nil && (len(s.queue) == 0 || env.Kind() == mcpmessage.KindRequest): // queued notifications go first
 		st = s.getStream
 	}
 	if st != nil {
@@ -763,7 +764,7 @@ func (s *session) route(msg []byte) {
 		s.undeliverable(msg, "stream_full")
 		return
 	}
-	if env.kind() == kindNotification {
+	if env.Kind() == mcpmessage.KindNotification {
 		if s.getStream != nil {
 			defer s.refill(s.getStream)
 		}
@@ -782,26 +783,26 @@ func (s *session) route(msg []byte) {
 // undeliverable handles an upstream message no stream could take. A notification is dropped; a
 // request is answered at once with an error, so the upstream never waits on it.
 func (s *session) undeliverable(msg []byte, reason string) {
-	env, err := parseEnvelope(msg)
+	env, err := mcpmessage.ParseEnvelope(msg)
 	if err != nil {
 		return
 	}
-	if env.kind() != kindRequest {
+	if env.Kind() != mcpmessage.KindRequest {
 		s.log.Warn("upstream notification dropped", "reason", reason, "method", env.Method)
 		return
 	}
 	s.log.Warn("upstream request answered with an error: no client stream", "reason", reason, "method", env.Method)
-	s.p.sendDetached(rpcError(env.ID, codeInternalError, "client not connected"))
+	s.p.sendDetached(answer.Error(env.ID, mcpmessage.CodeInternalError, "client not connected"))
 }
 
 // progressKey is the progress token at path in msg, as the key a request is found by: idKey, so a
 // token the upstream re-encodes still matches (MCP progress tokens are strings or integers, as ids
 // are). It is "" when the token is absent, ambiguous or neither a string nor an integer: such
 // progress keeps the oldest request's stream.
-func progressKey(msg []byte, path jsonPath) string {
-	at, err := locate(msg, path)
-	if err != nil || at[0] == nil || scalarID(at[0].value(msg)) != nil {
+func progressKey(msg []byte, path mcpmessage.Path) string {
+	at, err := mcpmessage.Locate(msg, path)
+	if err != nil || at[0] == nil || mcpmessage.ScalarID(at[0].Value(msg)) != nil {
 		return ""
 	}
-	return idKey(at[0].value(msg))
+	return idKey(at[0].Value(msg))
 }

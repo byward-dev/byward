@@ -12,6 +12,7 @@ import (
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/idp/entra"
+	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
@@ -42,12 +43,18 @@ type downstreamTokens struct {
 	// reports none.
 	consentRequired func(error) bool
 	idp             string
-	// name is the protected resource's (ADR-0035 §3), "" for the flat settings' one: the audit
-	// record, the metric and the error line of a refusal name it.
-	name string
-	log  *slog.Logger
-	o    Observability
-	now  func() time.Time
+	// name is the protected resource's (ADR-0035 §3), "" for the flat settings' one, and upstream the
+	// upstream's in a gateway resource (ADR-0036 §15), "" in a direct one: the audit record, the
+	// metric and the error line of a refusal name them.
+	name, upstream string
+	log            *slog.Logger
+	o              Observability
+	now            func() time.Time
+}
+
+// metric names the upstream the tokens are for in the metrics' labels.
+func (d *downstreamTokens) metric() metrics.Upstream {
+	return metrics.Upstream{Resource: d.name, Name: d.upstream}
 }
 
 // newDownstreamTokens serves the tokens exchange gets for req, naming the downstream API api in
@@ -128,9 +135,9 @@ func (d *downstreamTokens) serve(w http.ResponseWriter, r *http.Request, id reso
 		return
 	}
 	if cached {
-		d.o.Metrics.Downstream(d.name, downstream.Cached)
+		d.o.Metrics.Downstream(d.metric(), downstream.Cached)
 	} else {
-		d.o.Metrics.Downstream(d.name, downstream.Issued)
+		d.o.Metrics.Downstream(d.metric(), downstream.Issued)
 	}
 	next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, downstreamKey{}, tok.AccessToken)))
 }
@@ -176,9 +183,9 @@ func (d *downstreamTokens) refuse(w http.ResponseWriter, r *http.Request, id res
 // request r, nil for a stdio process's own ask) and the error log, with the admin-consent URL when
 // consent is missing.
 func (d *downstreamTokens) record(ctx context.Context, r *http.Request, id resource.Identity, outcome string, err error) {
-	d.o.Metrics.Downstream(d.name, outcome)
+	d.o.Metrics.Downstream(d.metric(), outcome)
 	d.o.Audit.Record(r, audit.Event{Name: audit.DownstreamTokenRefused, Outcome: audit.Failure, Reason: outcome,
-		ClientID: id.ClientID, UserKey: id.Subject, GrantID: id.GrantID, IdP: d.idp, Resource: d.name})
+		ClientID: id.ClientID, UserKey: id.Subject, GrantID: id.GrantID, IdP: d.idp, Resource: d.name, Upstream: d.upstream})
 	reason := outcome
 	var ie *idp.Error
 	isIdP := errors.As(err, &ie)
@@ -188,6 +195,9 @@ func (d *downstreamTokens) record(ctx context.Context, r *http.Request, id resou
 	attrs := []any{"reason", reason, "error", err}
 	if d.name != "" { // the unnamed resource of the flat settings adds none
 		attrs = append(attrs, "resource", d.name)
+	}
+	if d.upstream != "" {
+		attrs = append(attrs, "upstream", d.upstream)
 	}
 	if isIdP {
 		attrs = append(attrs, ie.LogAttrs()...)
@@ -214,14 +224,14 @@ func (d *downstreamTokens) record(ctx context.Context, r *http.Request, id resou
 func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) tokensocket.DownstreamToken {
 	id := resource.Identity{Subject: p.Subject, PrincipalType: p.PrincipalType, GrantID: p.Grant, ClientID: p.Client}
 	if id.PrincipalType == resource.PrincipalClient || id.Subject == "" || id.GrantID == "" {
-		d.o.Metrics.Downstream(d.name, downstream.NoUser)
+		d.o.Metrics.Downstream(d.metric(), downstream.NoUser)
 		return tokensocket.DownstreamToken{Error: downstream.NoUser}
 	}
 	idpToken, expires, err := d.idpToken(ctx, id.GrantID)
 	if errors.Is(err, store.ErrNotFound) {
 		// Signed out or revoked since its last request (revocation deletes the grant): routine, not
 		// a refusal to alert on; the user's next request, under a new grant, brings a new token.
-		d.o.Metrics.Downstream(d.name, downstream.SignInExpired)
+		d.o.Metrics.Downstream(d.metric(), downstream.SignInExpired)
 		return tokensocket.DownstreamToken{Error: downstream.SignInExpired}
 	}
 	if err != nil {
@@ -229,7 +239,7 @@ func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) tok
 		return tokensocket.DownstreamToken{Error: downstream.Failed}
 	}
 	if !expires.IsZero() && !d.now().Before(expires) {
-		d.o.Metrics.Downstream(d.name, downstream.SignInExpired)
+		d.o.Metrics.Downstream(d.metric(), downstream.SignInExpired)
 		return tokensocket.DownstreamToken{Error: downstream.SignInExpired}
 	}
 	tok, cached, err := d.cache.Token(ctx, downstream.User{Key: id.Subject, IdPToken: idpToken, IdPTokenExpiresAt: expires})
@@ -239,9 +249,9 @@ func (d *downstreamTokens) forProcess(ctx context.Context, p stdio.Identity) tok
 		return tokensocket.DownstreamToken{Error: outcome}
 	}
 	if cached {
-		d.o.Metrics.Downstream(d.name, downstream.Cached)
+		d.o.Metrics.Downstream(d.metric(), downstream.Cached)
 	} else {
-		d.o.Metrics.Downstream(d.name, downstream.Issued)
+		d.o.Metrics.Downstream(d.metric(), downstream.Issued)
 	}
 	return tokensocket.DownstreamToken{Token: tok}
 }

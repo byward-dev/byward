@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +48,8 @@ type severalEnv struct {
 	internal http.Handler
 	logs     *logsink.Buffer
 	cfg      *config.Config
+	// down turns a gateway upstream off, by resourceA or resourceB (severalOptions.gateway).
+	down map[string]*atomic.Bool
 }
 
 func severalServer(t *testing.T) *severalEnv {
@@ -71,6 +74,10 @@ type severalOptions struct {
 	stdio bool
 	// env are more of the proxy's own settings.
 	env []string
+	// gateway puts a's and b's upstreams, as upstreams a and b, behind the one gateway resource at
+	// gatewayResource (ADR-0036), each a 2026-07-28 MCP server with one tool (gatewayUpstream); ups
+	// stay keyed by resourceA and resourceB, and down turns each off.
+	gateway bool
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
@@ -116,7 +123,8 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 		// push over the socket path limit (#307).
 		t.Setenv("TMPDIR", faketokensocket.Dir(t))
 	}
-	var entries []map[string]any
+	var entries, gatewayUps []map[string]any
+	down := map[string]*atomic.Bool{}
 	for _, r := range []struct {
 		url, name, path, scope, credential, display, wording string
 		claims                                               []string
@@ -144,6 +152,10 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
 			}
+			if o.gateway {
+				down[r.url] = &atomic.Bool{}
+				up.Handler = gatewayUpstream(down[r.url], gatewayTools[r.name])
+			}
 			t.Cleanup(up.Close)
 		}
 		ups[r.url] = up
@@ -163,7 +175,17 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 			e["assertion-claims"] = r.claims
 		}
 		maps.Copy(e, o.keys[r.name])
+		if o.gateway { // the resource's keys go on the gateway resource, once
+			for _, k := range []string{"path", "scope", "resource-name", "scope-description"} {
+				delete(e, k)
+			}
+			gatewayUps = append(gatewayUps, e)
+			continue
+		}
 		entries = append(entries, e)
+	}
+	if o.gateway {
+		entries = []map[string]any{{"name": "g", "path": "/g", "scope": "tools", "upstreams": gatewayUps}}
 	}
 	file := filepath.Join(dir, "resources.json")
 	raw, _ := json.Marshal(map[string]any{"resources": entries})
@@ -186,7 +208,7 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	})
 	h := httptest.NewServer(srv.Public.Handler)
 	t.Cleanup(h.Close)
-	e := &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg}
+	e := &severalEnv{t: t, fake: fake, srv: srv, b: newTestBrowser(t, h.URL, severalPublic), ups: ups, public: srv.Public.Handler, logs: logs, cfg: cfg, down: down}
 	if srv.Internal != nil {
 		e.internal = srv.Internal.Handler
 	}

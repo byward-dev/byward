@@ -31,8 +31,13 @@ type Resource struct {
 	// the consent page (ADR-0010 §4); ResourceName and ResourceDocumentation are its metadata's.
 	Scope, ScopeDescription, ResourceName, ResourceDocumentation string
 
-	// Upstream is the MCP server the resource fronts, and what each request to it carries.
+	// Upstream is the MCP server the resource fronts, and what each request to it carries: a resource
+	// in direct mode's one upstream; zero in gateway mode.
 	Upstream Upstream
+
+	// Gateway are the upstreams of a resource in gateway mode (ADR-0036 §1), in the file's order, each
+	// with a name; empty in direct mode.
+	Gateway []Upstream
 
 	// Gate is the resource's own gate rule lists (ADR-0035 §6), which a user must pass as well as the
 	// proxy's gate; empty for the flat settings' resource, and for one that adds no rules.
@@ -122,18 +127,35 @@ func (u *Upstream) Label() string {
 // (scopes) or an oidc IdP's token exchange (an audience).
 func (u *Upstream) DownstreamTokens() bool { return len(u.OBOScopes) > 0 || u.OBOAudience != "" }
 
-// Upstreams yields each upstream with the resource it serves, in the resources' order: one for each
-// resource (ADR-0035 §11).
+// Upstreams yields each upstream with the resource it serves, in the resources' order: a direct
+// resource's one (ADR-0035 §11), then each of a gateway resource's in its order (ADR-0036 §1).
 func (c *Config) Upstreams() iter.Seq2[*Resource, *Upstream] {
 	return func(yield func(*Resource, *Upstream) bool) {
 		for i := range c.Resources {
 			r := &c.Resources[i]
-			if !yield(r, &r.Upstream) {
-				return
+			for _, u := range r.Upstreams() {
+				if !yield(r, u) {
+					return
+				}
 			}
 		}
 	}
 }
+
+// Upstreams are r's upstreams: a direct resource's one, or a gateway resource's in their order.
+func (r *Resource) Upstreams() []*Upstream {
+	if !r.IsGateway() {
+		return []*Upstream{&r.Upstream}
+	}
+	us := make([]*Upstream, len(r.Gateway))
+	for j := range r.Gateway {
+		us[j] = &r.Gateway[j]
+	}
+	return us
+}
+
+// IsGateway reports whether r is in gateway mode (ADR-0036 §1): it has upstreams of its own names.
+func (r *Resource) IsGateway() bool { return len(r.Gateway) > 0 }
 
 // ValuesOf are the Values r's settings were read from, which name them as the operator gave them:
 // the resource's keys over the proxy's own settings, or c's for the flat settings' resource.
@@ -208,6 +230,21 @@ func (s Setting) ResourceKey() string {
 // resourceKey reports whether a resource of the resources file gives s as its key: a per-resource
 // setting, or a gate rule list that narrows the proxy's (ADR-0035 §6).
 func (s Setting) resourceKey() bool { return s.PerResource || s.NarrowedPerResource }
+
+// resourceKeys are v's effective values of resource keys whose level at accepts: the keys
+// --print-config and the startup lines show for a resource.
+func (v *Values) resourceKeys(at func(level) bool) []Value {
+	var shown []Value
+	for _, val := range v.Effective() {
+		if val.Setting.resourceKey() && at(val.Setting.level()) {
+			shown = append(shown, val)
+		}
+	}
+	return shown
+}
+
+// is reports whether other is l, for resourceKeys.
+func (l level) is(other level) bool { return l == other }
 
 // resourceSettings are the settings a resource gives as its keys, by their key: the per-resource
 // ones and the gate rule lists that narrow the proxy's (ADR-0035 §6).
@@ -417,6 +454,9 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	if err != nil {
 		errs = append(errs, err)
 	}
+	if _, ok := entry["upstreams"]; ok {
+		return c.gatewayResource(v, path, label, name, mount, order, entry, readFile, errs)
+	}
 	settings, envSettings := resourceSettings(), resourceEnvSettings()
 	known := map[string]bool{}
 	for k := range settings {
@@ -447,6 +487,25 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 		}
 		rv.byKey[key] = val
 	}
+	errs = readKeys(rv, label, path, order, entry, settings, readFile)
+	if len(errs) > 0 {
+		return &Resource{Name: name, Path: mount}, errs
+	}
+	// A resource's checks read the proxy's IdP and other settings of its own from c, as the flat
+	// checks do, and fill only r; two of them also read proxy-level settings into c, alike for every
+	// resource: the stdio caps (upstream) and the exchange client (tokenExchange).
+	// Every secret a resource's keys give is its upstream's (checkClassified), so the upstream lists the files.
+	r := &Resource{Name: name, Path: mount, values: rv, settings: rv.resourceKeys(func(level) bool { return true }),
+		Upstream: Upstream{Resource: name, values: rv, secretFiles: rv.SecretFiles()}}
+	return r, c.resourceSettings(r, rv)
+}
+
+// readKeys reads the keys of entry, in order, that settings name into v, each at label: a setting's
+// JSON form, and a secret from the file it names, relative to the resources file at path, read once
+// the mode is known, so a refused one is never opened (#631). Other keys are left to the caller.
+func readKeys(rv *Values, label, path string, order []string, entry map[string]json.RawMessage, settings map[string]Setting, readFile readFileFunc) []error {
+	envSettings := resourceEnvSettings() // the caller has refused one at another level
+	var errs []error
 	var secrets, envKeys []string
 	for _, k := range order {
 		if s, ok := envSettings[k]; ok {
@@ -458,7 +517,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 			continue
 		}
 		s, ok := settings[k]
-		if !ok { // name or path
+		if !ok { // a key of the object itself, such as name or path
 			continue
 		}
 		from := label + ": " + k
@@ -501,20 +560,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 			errs = append(errs, err)
 		}
 	}
-	if len(errs) > 0 {
-		return &Resource{Name: name, Path: mount}, errs
-	}
-	// A resource's checks read the proxy's IdP and other settings of its own from c, as the flat
-	// checks do, and fill only r; two of them also read proxy-level settings into c, alike for every
-	// resource: the stdio caps (upstream) and the exchange client (tokenExchange).
-	// Every secret a resource's keys give is its upstream's (checkClassified), so the upstream lists the files.
-	r := &Resource{Name: name, Path: mount, values: rv, Upstream: Upstream{Resource: name, values: rv, secretFiles: rv.SecretFiles()}}
-	for _, val := range rv.Effective() {
-		if val.Setting.resourceKey() {
-			r.settings = append(r.settings, val)
-		}
-	}
-	return r, c.resourceSettings(r, rv)
+	return errs
 }
 
 // resourceSettings reads a resource's settings from its Values, by the same parsers and checks as
@@ -525,6 +571,14 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 	if len(errs) > 0 {
 		return errs
 	}
+	errs = append(c.resourceOwnSettings(r, v), c.upstreamSettings(&r.Upstream, v)...)
+	return append(errs, c.refusedWithoutAuth(v, nil)...)
+}
+
+// resourceOwnSettings reads the settings of r itself from v: its metadata, scope, consent wording and
+// gate (levelResource).
+func (c *Config) resourceOwnSettings(r *Resource, v *Values) []error {
+	var errs []error
 	var err error
 	r.ResourceName = parseText(v.value("resource-name"))
 	if r.Scope, err = parseScope(v.value("scope")); err != nil {
@@ -533,26 +587,44 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 	if r.ResourceDocumentation, err = parseResourceDocumentation(v.value("resource-documentation")); err != nil {
 		errs = append(errs, err)
 	}
-	errs = append(errs, c.upstream(&r.Upstream, v, false)...)
-	if c.NoAuth {
-		// A second copy of checkNoAuth's loop, for a resource's own keys.
-		for _, val := range v.Effective() {
-			if val.Setting.resourceKey() && val.Setting.Auth == ForAuth && val.Source != SourceDefault && !v.refusedOffMode(val.Setting.Name) {
-				errs = append(errs, errorf("%s cannot be combined with %s: remove one of them", v.NameAsGiven("insecure-no-auth"), val.nameAsGiven()))
-			}
-		}
-	} else {
+	if !c.NoAuth {
 		if r.ScopeDescription, err = parseScopeDescription(v.value("scope-description")); err != nil {
 			errs = append(errs, err)
 		}
-		errs = append(errs, c.assertion(&r.Upstream, v)...)
 		errs = append(errs, c.gateLists(v, &r.Gate)...)
 	}
-	errs = append(errs, c.upstreamCredential(&r.Upstream, v)...)
+	return errs
+}
+
+// upstreamSettings reads the settings of upstream u from v: its mode, credential, identity
+// assertion and downstream tokens (levelUpstream).
+func (c *Config) upstreamSettings(u *Upstream, v *Values) []error {
+	errs := c.upstream(u, v, false)
 	if !c.NoAuth {
-		errs = append(errs, c.onBehalfOf(&r.Upstream, v)...)
+		errs = append(errs, c.assertion(u, v)...)
 	}
-	return append(errs, c.headerClashes(&r.Upstream, v)...)
+	errs = append(errs, c.upstreamCredential(u, v)...)
+	if !c.NoAuth {
+		errs = append(errs, c.onBehalfOf(u, v)...)
+	}
+	return append(errs, c.headerClashes(u, v)...)
+}
+
+// refusedWithoutAuth refuses, without authentication, each key of v that configures it, of those
+// only keeps (every key when only is nil): a second copy of checkNoAuth's loop, for a resource's or
+// an upstream's own keys.
+func (c *Config) refusedWithoutAuth(v *Values, only func(Setting) bool) []error {
+	if !c.NoAuth {
+		return nil
+	}
+	var errs []error
+	for _, val := range v.Effective() {
+		s := val.Setting
+		if s.resourceKey() && (only == nil || only(s)) && s.Auth == ForAuth && val.Source != SourceDefault && !v.refusedOffMode(s.Name) {
+			errs = append(errs, errorf("%s cannot be combined with %s: remove one of them", v.NameAsGiven("insecure-no-auth"), val.nameAsGiven()))
+		}
+	}
+	return errs
 }
 
 // resourceName reads a resource's name: [a-z0-9-], 1 to maxResourceName characters (ADR-0035 §3).

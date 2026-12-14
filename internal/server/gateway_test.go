@@ -1,0 +1,519 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/broker"
+	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
+)
+
+// gatewayResource is severalOptions.gateway's one resource, with upstreams a and b.
+const gatewayResource = severalPublic + "/g"
+
+// gatewayTools are the tool of each upstream of severalOptions.gateway, by upstream name.
+var gatewayTools = map[string]string{"a": "x", "b": "y"}
+
+// gatewayUpstream answers as a 2026-07-28 MCP server with tools: tools/list lists them, and
+// tools/call answers with the name it was called by. While down is set it answers 502.
+func gatewayUpstream(down *atomic.Bool, tools ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Name string `json:"name"`
+			} `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		result := map[string]any{"resultType": "complete"}
+		switch req.Method {
+		case "tools/list":
+			result["ttlMs"], result["cacheScope"] = 0, "private"
+			var defs []any
+			for _, tool := range tools {
+				defs = append(defs, map[string]any{"name": tool, "inputSchema": map[string]any{"type": "object"}})
+			}
+			result["tools"] = defs
+		case "tools/call":
+			result["content"] = []any{map[string]any{"type": "text", "text": "called " + req.Params.Name}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}
+}
+
+// modern sends method to the gateway resource as a 2026-07-28 client does, with the bearer token, the
+// mirrored headers and the protocol version in _meta; name is a tools/call's tool, else "".
+func (e *severalEnv) modern(bearer, method, name string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	params := map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": gateway.Version}}
+	h := mcpHeader(bearer)
+	h.Set("MCP-Protocol-Version", gateway.Version)
+	h.Set("Mcp-Method", method)
+	if name != "" {
+		params["name"], params["arguments"] = name, map[string]any{}
+		h.Set("Mcp-Name", name)
+	}
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": method, "params": params})
+	return e.rpcWith(gatewayResource, h, string(body))
+}
+
+// rpcAnswer is a JSON-RPC answer as the tests read it.
+type rpcAnswer struct {
+	ID     json.RawMessage `json:"id"`
+	Result struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+		TTL        *int64 `json:"ttlMs"`
+		CacheScope string `json:"cacheScope"`
+		IsError    bool   `json:"isError"`
+		Content    []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"result"`
+	Error *struct {
+		Code int `json:"code"`
+	} `json:"error"`
+}
+
+func readAnswer(t *testing.T, w *httptest.ResponseRecorder) rpcAnswer {
+	t.Helper()
+	var a rpcAnswer
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &a) != nil {
+		t.Fatalf("answer %d %s", w.Code, w.Body)
+	}
+	return a
+}
+
+func (a rpcAnswer) toolNames() []string {
+	var names []string
+	for _, tl := range a.Result.Tools {
+		names = append(names, tl.Name)
+	}
+	return names
+}
+
+// A gateway resource lists every upstream's tools under its prefix, and routes each call to its own
+// upstream only, by the tool's own name (ADR-0036 §6, §11). Each upstream gets its own credential and
+// an identity assertion with its own URL as aud and only the claims it opted into, never the
+// other's (invariants 16, 22), and never the client's token (invariant 1).
+func TestAGatewayResourceMergesItsUpstreamsToolsAndRoutesEachCallToItsOwn(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	set := jwks(t, e.public, "mcp.example.com")
+	access, _ := e.tokenFor(gatewayResource)
+	list := readAnswer(t, e.modern(access, "tools/list", ""))
+	if got := list.toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
+		t.Fatalf("tools %v, want a_x and b_y", got)
+	}
+	if list.Result.CacheScope != "private" || list.Result.TTL == nil || *list.Result.TTL <= 0 {
+		t.Errorf("a whole list: cacheScope %q, ttlMs %v; want private and the token's time left", list.Result.CacheScope, list.Result.TTL)
+	}
+	for _, c := range []struct {
+		prefixed, own, other, tool, credential string
+		name                                   bool // the assertion carries the name claim: a's claims, not b's
+	}{
+		{"a_x", resourceA, resourceB, "x", "key-for-a", true},
+		{"b_y", resourceB, resourceA, "y", "key-for-b", false},
+	} {
+		before := len(e.ups[c.other].Requests())
+		call := readAnswer(t, e.modern(access, "tools/call", c.prefixed))
+		if string(call.ID) != "7" || len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called "+c.tool {
+			t.Errorf("%s: answer %+v, want its upstream's, to the client's id", c.prefixed, call)
+		}
+		if len(e.ups[c.other].Requests()) != before {
+			t.Errorf("a call to %s reached the other upstream", c.prefixed)
+		}
+		last, _ := e.ups[c.own].Last()
+		if last.Header.Get("X-Api-Key") != c.credential || last.Header.Get("Authorization") != "" {
+			t.Errorf("%s's upstream got the credential %q and Authorization %q; want its own, and none", c.prefixed, last.Header.Get("X-Api-Key"), last.Header.Get("Authorization"))
+		}
+		if last.Header.Get("Mcp-Method") != "tools/call" || last.Header.Get("Mcp-Name") != c.tool || !strings.Contains(string(last.Body), `"name":"`+c.tool+`"`) {
+			t.Errorf("%s's upstream got Mcp-Method %q, Mcp-Name %q and %s; want the call by its own name", c.prefixed, last.Header.Get("Mcp-Method"), last.Header.Get("Mcp-Name"), last.Body)
+		}
+		raw, _ := strings.CutPrefix(last.Header.Get("X-Byward-Identity"), "Bearer ")
+		claims := verified(t, set, raw, e.ups[c.own].URL+"/mcp")
+		if _, has := claims["name"]; has != c.name {
+			t.Errorf("%s's identity assertion carries the name claim: %v, want %v", c.prefixed, has, c.name)
+		}
+	}
+	records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	var calls, lists int
+	for _, r := range records {
+		switch r["mcp_method"] {
+		case "tools/list":
+			lists++
+			if _, has := r["assertion_id"]; has || r["upstream"] != nil {
+				t.Errorf("a list's record has an assertion_id or an upstream: %v", r)
+			}
+		case "tools/call":
+			calls++
+			if r["upstream"] != strings.TrimSuffix(r["mcp_name"].(string), "_"+r["mcp_tool"].(string)) || r["assertion_id"] == nil || r["outcome"] != audit.Success {
+				t.Errorf("a call's record: %v; want its upstream, tool and assertion", r)
+			}
+		}
+	}
+	if lists != 1 || calls != 2 {
+		t.Errorf("%d list and %d call records, want 1 and 2", lists, calls)
+	}
+}
+
+// A dead upstream is left out of the list, which then says it is partial (ttlMs 0, private); the
+// omission is audited and counted for the resource and the upstream. A call to its tool, known from
+// its last good list, gets a tool result with isError (ADR-0036 §5); an unknown name gets -32602 and
+// is audited as a failure.
+func TestADeadUpstreamIsLeftOutAuditedAndCountedAndItsCallsAnsweredByTheProxy(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
+	access, _ := e.tokenFor(gatewayResource)
+	readAnswer(t, e.modern(access, "tools/list", "")) // b's last good list
+	e.down[resourceB].Store(true)
+	list := readAnswer(t, e.modern(access, "tools/list", ""))
+	if got := list.toolNames(); !slices.Equal(got, []string{"a_x"}) || list.Result.TTL == nil || *list.Result.TTL != 0 || list.Result.CacheScope != "private" {
+		t.Fatalf("with b down: tools %v, ttlMs %v, cacheScope %q; want a_x alone, 0 and private", got, list.Result.TTL, list.Result.CacheScope)
+	}
+	omitted := auditRecords(t, e.logs.String(), audit.UpstreamOmitted)
+	if len(omitted) != 1 || omitted[0]["resource"] != "g" || omitted[0]["upstream"] != "b" || omitted[0]["reason"] != "unavailable" || omitted[0]["outcome"] != audit.Failure {
+		t.Errorf("upstream_omitted records %v, want one for g's b, unavailable", omitted)
+	}
+	scraped := internalMetrics(t, e.internal)
+	for _, want := range []string{
+		`byward_gateway_upstream_omitted_total{reason="unavailable",resource="g",upstream="b"} 1`,
+		`byward_upstream_in_flight{kind="request",resource="g",upstream="a"} 0`, // each upstream has its own admission (§15 as amended)
+		`byward_upstream_in_flight{kind="request",resource="g",upstream="b"} 0`,
+	} {
+		if !strings.Contains(scraped, want) {
+			t.Errorf("/metrics has no %s:\n%s", want, grepLines(scraped, `resource="g"`))
+		}
+	}
+	calls := func() (n int) {
+		for _, r := range e.ups[resourceB].Requests() {
+			if strings.Contains(string(r.Body), `"tools/call"`) {
+				n++
+			}
+		}
+		return n
+	}
+	call := readAnswer(t, e.modern(access, "tools/call", "b_y"))
+	if calls() != 0 {
+		t.Error("a call to a left-out upstream's tool was sent to it; availability is checked after the lookup (§5)")
+	}
+	if !call.Result.IsError || len(call.Result.Content) != 1 || !strings.Contains(call.Result.Content[0].Text, "The upstream b is temporarily unavailable") {
+		t.Errorf("a call to b_y with b down: %+v, want the proxy's isError answer", call)
+	}
+	unknown := readAnswer(t, e.modern(access, "tools/call", "c_z"))
+	if unknown.Error == nil || unknown.Error.Code != -32602 {
+		t.Errorf("an unknown name: %+v, want -32602", unknown)
+	}
+	var refused []map[string]any
+	for _, r := range auditRecords(t, e.logs.String(), audit.MCPRequestHandled) {
+		if r["mcp_name"] == "c_z" {
+			refused = append(refused, r)
+		}
+	}
+	if len(refused) != 1 || refused[0]["outcome"] != audit.Failure || refused[0]["reason"] != "unknown_tool" {
+		t.Errorf("the unknown name's records %v, want one failure, unknown_tool", refused)
+	}
+}
+
+// The gateway reads what it audits from the body: a request whose Mcp-Name does not match the body
+// is refused with -32020 before any upstream sees it, and its record names the body's tool, not the
+// header's (ADR-0036 §4, §15).
+func TestAMismatchedHeaderIsRefusedAndAuditedByTheBody(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	access, _ := e.tokenFor(gatewayResource)
+	h := mcpHeader(access)
+	h.Set("MCP-Protocol-Version", gateway.Version)
+	h.Set("Mcp-Method", "tools/call")
+	h.Set("Mcp-Name", "b_y")
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a_x","_meta":{"io.modelcontextprotocol/protocolVersion":"` + gateway.Version + `"}}}`
+	w := e.rpcWith(gatewayResource, h, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "-32020") {
+		t.Fatalf("a mismatched Mcp-Name: %d %s, want 400 -32020", w.Code, w.Body)
+	}
+	if n := len(e.ups[resourceA].Requests()) + len(e.ups[resourceB].Requests()); n != 0 {
+		t.Errorf("%d requests reached an upstream", n)
+	}
+	records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if len(records) != 1 || records[0]["mcp_name"] != "a_x" || records[0]["outcome"] != audit.Failure {
+		t.Errorf("records %v, want one failure naming the body's a_x", records)
+	}
+}
+
+// Sub-requests that end together each go through their own upstream's relay, and the client's
+// requests stay apart: run with -race (ADR-0036 §17).
+func TestConcurrentGatewayRequestsEndTogether(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	access, _ := e.tokenFor(gatewayResource)
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			if i%2 == 0 {
+				if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); len(got) != 2 {
+					t.Errorf("tools %v", got)
+				}
+				return
+			}
+			if a := readAnswer(t, e.modern(access, "tools/call", "a_x")); len(a.Result.Content) != 1 {
+				t.Errorf("call %+v", a)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// A gateway resource's session IDs name the resource, never an upstream (#917 G6), and a direct
+// resource's are as they were.
+func TestAGatewayResourcesSessionsNameTheResource(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	if got := resourceUpstreamID(&e.cfg.Resources[0]); got != "gateway: resource g" {
+		t.Errorf("upstream ID %q", got)
+	}
+}
+
+// A gateway resource with more than config.WarnGatewayUpstreams upstreams warns at startup, naming
+// the resource's upstreams; one at the limit does not (#963).
+func TestAGatewayResourceOverSixteenUpstreamsWarns(t *testing.T) {
+	for _, n := range []int{config.WarnGatewayUpstreams, config.WarnGatewayUpstreams + 1} {
+		ups := make([]map[string]any, n)
+		for i := range ups {
+			ups[i] = map[string]any{"name": fmt.Sprintf("u%d", i), "upstream-url": fmt.Sprintf("http://u%d.example/mcp", i)}
+		}
+		file := filepath.Join(t.TempDir(), "resources.json")
+		raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": ups}}})
+		if err := os.WriteFile(file, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := loadResourcesFile(t, authEnv(t), file)
+		var got []Warning
+		for _, w := range gatewayWarnings(cfg) {
+			if strings.HasSuffix(w.Setting, ": resource g: upstreams") && strings.Contains(w.Message, fmt.Sprintf("has %d upstreams", n)) {
+				got = append(got, w)
+			}
+		}
+		if want := n > config.WarnGatewayUpstreams; (len(got) == 1) != want || len(gatewayWarnings(cfg)) != len(got) {
+			t.Errorf("%d upstreams: warnings %v, want one: %v", n, gatewayWarnings(cfg), want)
+		}
+	}
+}
+
+// A tool hidden for its name is warned of and audited once, its name cut to 256 bytes in both at a
+// character's start, so an upstream cannot fill the log with it (ADR-0036 §6, §15).
+func TestAHiddenToolIsWarnedOfAndAuditedOnceCut(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	long := strings.Repeat("日", 100) // 300 bytes of 3-byte characters, outside [A-Za-z0-9_.-]
+	e.ups[resourceA].Handler = gatewayUpstream(e.down[resourceA], "x", "has space", long)
+	access, _ := e.tokenFor(gatewayResource)
+	for range 2 {
+		if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
+			t.Fatalf("tools %v", got)
+		}
+	}
+	const cut = 256                 // ADR-0036 §6
+	want := strings.Repeat("日", 85) // the most whole characters in 256 bytes
+	warned, audited := map[string]bool{}, map[string]bool{}
+	for _, r := range logsink.Records[map[string]any](t, e.logs.String()) {
+		tool, _ := r["mcp_tool"].(string)
+		msg, _ := r["msg"].(string)
+		switch {
+		case strings.HasPrefix(msg, "a tool is hidden"):
+			warned[tool] = true
+		case r["event"] == audit.ToolHidden:
+			audited[tool] = true
+			if r["resource"] != "g" || r["upstream"] != "a" || r["outcome"] != audit.Success {
+				t.Errorf("tool_hidden record %v", r)
+			}
+		default:
+			continue
+		}
+		if len(tool) > cut || !utf8.ValidString(tool) {
+			t.Errorf("%q: %d bytes, want at most %d of whole characters", msg, len(tool), cut)
+		}
+	}
+	for name, got := range map[string]map[string]bool{"warnings": warned, "tool_hidden records": audited} {
+		if len(got) != 2 || !got["has space"] || !got[want] {
+			t.Errorf("%s of %v, want one for each hidden tool, the long one cut", name, got)
+		}
+	}
+	if n := strings.Count(e.logs.String(), `"msg":"a tool is hidden`); n != 2 {
+		t.Errorf("%d warnings, want one per hidden tool", n)
+	}
+	if n := len(auditRecords(t, e.logs.String(), audit.ToolHidden)); n != 2 {
+		t.Errorf("%d tool_hidden records over two lists, want one per hidden tool", n)
+	}
+}
+
+// With any one upstream of a gateway resource on a downstream API, the first or another, the
+// resource's access tokens are capped at the IdP token's expiry, which that upstream's downstream
+// tokens ride on.
+func TestAGatewayResourceWithAnyUpstreamOnADownstreamAPICapsItsAccessTokens(t *testing.T) {
+	const idpLife = 20 * time.Minute
+	for _, only := range []string{"a", "b"} {
+		t.Run(only, func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true, exchange: true, idp: []fakeidp.Option{fakeidp.WithTokenLifetime(idpLife)},
+				keys: map[string]map[string]any{only: {"obo-audience": "api-a", "obo-scopes": []string{"api-a"}}}})
+			code, _ := e.signIn(url.Values{"resource": {gatewayResource}})
+			if life := e.redeemed(code, "")["expires_in"].(float64); life > (idpLife - broker.IdPTokenMargin).Seconds() {
+				t.Errorf("the access token lasts %vs: it outlives the IdP token %s's downstream tokens ride on", life, only)
+			}
+		})
+	}
+}
+
+// A call with no list before it fans out to refresh the lists, then goes to its one upstream: its
+// record keeps the assertion that upstream got, never a list's (ADR-0036 §15).
+func TestAFirstCallIsAuditedWithItsOwnAssertion(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	set := jwks(t, e.public, "mcp.example.com")
+	access, _ := e.tokenFor(gatewayResource)
+	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); len(call.Result.Content) != 1 {
+		t.Fatalf("call %+v", call)
+	}
+	last, _ := e.ups[resourceA].Last()
+	raw, _ := strings.CutPrefix(last.Header.Get("X-Byward-Identity"), "Bearer ")
+	jti := verified(t, set, raw, e.ups[resourceA].URL+"/mcp")["jti"]
+	records := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if len(records) != 1 || records[0]["assertion_id"] != jti || records[0]["upstream"] != "a" || records[0]["mcp_tool"] != "x" {
+		t.Errorf("records %v, want the call's with assertion_id %v", records, jti)
+	}
+}
+
+// Each upstream of a gateway resource gets only its own downstream token, for its own API, in its
+// own header (invariant 22, per upstream).
+func TestEachGatewayUpstreamGetsOnlyItsOwnDownstreamToken(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, exchange: true, keys: map[string]map[string]any{
+		"a": {"obo-audience": "api-a", "obo-scopes": []string{"api-a"}},
+		"b": {"obo-audience": "api-b", "obo-scopes": []string{"api-b"}, "obo-header": "X-Files-Token"},
+	}})
+	code, _ := e.signIn(url.Values{"resource": {gatewayResource}})
+	access := e.redeemed(code, "")["access_token"].(string)
+	for _, c := range []struct{ prefixed, own, other, header, otherHeader, aud string }{
+		{"a_x", resourceA, resourceB, "X-Byward-Downstream-Token", "X-Files-Token", "api-a"},
+		{"b_y", resourceB, resourceA, "X-Files-Token", "X-Byward-Downstream-Token", "api-b"},
+	} {
+		if call := readAnswer(t, e.modern(access, "tools/call", c.prefixed)); len(call.Result.Content) != 1 {
+			t.Fatalf("%s: %+v", c.prefixed, call)
+		}
+		last, _ := e.ups[c.own].Last()
+		v := last.Header.Values(c.header)
+		if len(v) != 1 || !strings.HasPrefix(v[0], "Bearer ") {
+			t.Fatalf("%s's upstream got %s %q, want one Bearer token", c.prefixed, c.header, v)
+		}
+		if aud := jwtClaims(t, strings.TrimPrefix(v[0], "Bearer "))["aud"]; aud != c.aud {
+			t.Errorf("%s's upstream got a downstream token for %v, want its own API %s", c.prefixed, aud, c.aud)
+		}
+		if v := last.Header.Values(c.otherHeader); len(v) != 0 {
+			t.Errorf("%s's upstream got the other upstream's header %s", c.prefixed, c.otherHeader)
+		}
+	}
+}
+
+// Each upstream of a gateway resource has its own admission (ADR-0036 §15): calls held by one
+// stuck upstream take none of another's slots, and its own next call gets the proxy's answer.
+func TestOneGatewayUpstreamsAdmissionDoesNotStallAnother(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	release, held := make(chan struct{}), make(chan struct{}, MaxInFlight)
+	a := gatewayUpstream(e.down[resourceA], "x")
+	e.ups[resourceA].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"tools/call"`) {
+			held <- struct{}{}
+			<-release
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		a(w, r)
+	})
+	access, _ := e.tokenFor(gatewayResource)
+	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
+		t.Fatalf("tools %v", got)
+	}
+	var wg sync.WaitGroup
+	for range MaxInFlight {
+		wg.Go(func() { e.modern(access, "tools/call", "a_x") })
+	}
+	t.Cleanup(func() { close(release); wg.Wait() })
+	for range MaxInFlight {
+		<-held
+	}
+	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); !call.Result.IsError {
+		t.Errorf("a's next call with its slots taken: %+v, want the proxy's isError answer", call)
+	}
+	if call := readAnswer(t, e.modern(access, "tools/call", "b_y")); call.Result.IsError || len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called y" {
+		t.Errorf("b's call beside a full a: %+v, want b's answer", call)
+	}
+}
+
+// A gateway resource's access tokens seal every claim any of its upstreams opts into, so each
+// upstream's minter can pick its own (#956): one opted in by either upstream alone, the first or
+// another.
+func TestAGatewayResourceSealsEveryClaimAnyUpstreamOptsInto(t *testing.T) {
+	for _, c := range []struct {
+		claims     []string
+		unverified bool
+		want       resource.Asserted
+	}{
+		{[]string{"roles"}, false, resource.Asserted{Roles: true}},
+		{[]string{"groups"}, false, resource.Asserted{Groups: true}},
+		{[]string{"email"}, false, resource.Asserted{Email: true}},
+		{[]string{"email"}, true, resource.Asserted{Email: true, UnverifiedEmail: true}},
+		{[]string{"name"}, false, resource.Asserted{Name: true}},
+	} {
+		for _, only := range []int{0, 1} {
+			ups := []config.Upstream{{Name: "a"}, {Name: "b"}}
+			ups[only].AssertionClaims, ups[only].AssertionUnverifiedEmail = c.claims, c.unverified
+			cfg := &config.Config{PublicURL: mustURL(t, "https://mcp.example.com/mcp"), Resources: []config.Resource{{Name: "g", Path: "/g", Gateway: ups}}}
+			if got := brokerResources(cfg, &authParts{})[0].Assert; got != c.want { // what the broker seals
+				t.Errorf("%s opting into %v (unverified %v): sealed %+v, want %+v", ups[only].Name, c.claims, c.unverified, got, c.want)
+			}
+		}
+	}
+	if got := len(config.AssertionClaimNames); got != 4 {
+		t.Errorf("%d assertion claims, want a row above for each new one", got)
+	}
+}
+
+// A hidden tool's shown name is cut to at most 256 bytes, back to a character's start, so it is
+// still valid UTF-8 whatever the width of the character the 256th byte falls in.
+func TestAHiddenToolsShownNameIsCutAtACharactersStart(t *testing.T) {
+	for _, c := range []struct {
+		name, tool string
+		kept       int
+	}{
+		{"exactly 256 ASCII bytes", strings.Repeat("x", 256), 256},
+		{"ASCII past 256", strings.Repeat("x", 300), 256},
+		{"2-byte characters", strings.Repeat("é", 300), 256},
+		{"3-byte, a byte back", strings.Repeat("日", 100), 255},
+		{"3-byte, two bytes back", "ab" + strings.Repeat("日", 100), 254},
+		{"4-byte, three bytes back", "a" + strings.Repeat("😀", 70), 253},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := shownTool(c.tool)
+			if len(got) != c.kept || got != c.tool[:c.kept] || !utf8.ValidString(got) {
+				t.Errorf("%d bytes kept (valid UTF-8: %v), want the first %d", len(got), utf8.ValidString(got), c.kept)
+			}
+		})
+	}
+}

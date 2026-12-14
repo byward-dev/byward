@@ -163,6 +163,18 @@ func assertedClaims(u *config.Upstream) resource.Asserted {
 	return a
 }
 
+// resourceAsserted is the union of the claims r's upstreams opted into, which the broker seals into
+// r's access tokens; each upstream's minter asserts only its own (ADR-0036 §15, invariant 22).
+func resourceAsserted(r *config.Resource) resource.Asserted {
+	var all resource.Asserted
+	for _, u := range r.Upstreams() {
+		a := assertedClaims(u)
+		all.Roles, all.Groups, all.Email, all.Name = all.Roles || a.Roles, all.Groups || a.Groups, all.Email || a.Email, all.Name || a.Name
+		all.UnverifiedEmail = all.UnverifiedEmail || a.UnverifiedEmail
+	}
+	return all
+}
+
 // emailWarnings say, at every start, which emails the identity assertion leaves out or carries
 // unverified (ADR-0016, 2026-11-07 amendment).
 func emailWarnings(cfg *config.Config, u *config.Upstream, entra bool) []Warning {

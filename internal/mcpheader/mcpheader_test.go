@@ -96,3 +96,11 @@ func FuzzHeaderValueIsAValidFieldValueDecodeGivesBack(f *testing.F) {
 		}
 	})
 }
+
+func TestMcpNameMirrorsTheToolOrPromptNameOrTheResourceURIOnly(t *testing.T) {
+	for method, want := range map[string]string{"tools/call": "name", "prompts/get": "name", "resources/read": "uri", "tools/list": "", "resources/subscribe": "", "": ""} {
+		if field, ok := MirroredName(method); field != want || ok != (want != "") {
+			t.Errorf("MirroredName(%q) = %q, %v; want %q", method, field, ok, want)
+		}
+	}
+}

@@ -452,8 +452,9 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	// Gate is a resources file's only: the flat settings' gate is the proxy's (Config.Gate*), which
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
 	// An upstream's Name and Resource are the resources file's, and its values and secretFiles a
-	// resource's of the file: the flat settings' Config.Values has those.
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true}
+	// resource's of the file: the flat settings' Config.Values has those. Gateway mode is the
+	// resources file's only (ADR-0036 §1).
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {
@@ -627,8 +628,31 @@ func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
 	for i := range most {
 		most[i] = fmt.Sprintf(`{"name": "r%d", "path": "/r%d", "upstream-url": "http://u/mcp"}`, i, i)
 	}
-	for name, file := range map[string]string{"two resources, one stdio, with secret files": twoResources, "maxResources resources": `{"resources": [` + strings.Join(most, ", ") + `]}`} {
-		if _, err := loadResources(t, file, twoResourcesFiles); err != nil {
+	// A gateway resource's upstream names (ADR-0036 §23), as the schema and config read them.
+	gatewayOf := func(name string) string {
+		return fileOf(map[string]any{"name": "g", "path": "/g", "upstreams": []any{map[string]any{"name": name, "upstream-url": "http://u/mcp"}}})
+	}
+	for _, v := range []string{"a", "a-b", "a1-2b", strings.Repeat("a", maxUpstreamName)} {
+		if _, err := loadResources(t, gatewayOf(v), nil); err != nil {
+			t.Fatalf("config refuses the upstream name %q: fix the test", v)
+		}
+		if err := validates(gatewayOf(v)); err != nil {
+			t.Errorf("the schema refuses the upstream name %q, which config accepts: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "A", "a_b", "-a", "a-", "a--b", strings.Repeat("a", maxUpstreamName+1)} {
+		if _, err := loadResources(t, gatewayOf(v), nil); err == nil {
+			t.Fatalf("config accepts the upstream name %q: fix the test", v)
+		}
+		if validates(gatewayOf(v)) == nil {
+			t.Errorf("the schema accepts the upstream name %q, which config refuses", v)
+		}
+	}
+	files := maps.Clone(twoResourcesFiles)
+	files["/etc/byward/weather.key"] = "k3y\n"
+	for name, file := range map[string]string{"two resources, one stdio, with secret files": twoResources, "maxResources resources": `{"resources": [` + strings.Join(most, ", ") + `]}`,
+		"a gateway resource beside a direct one": gatewayFile} {
+		if _, err := loadResources(t, file, files); err != nil {
 			t.Fatalf("%s: config refuses it: fix the test: %v", name, err)
 		}
 		if err := validates(file); err != nil {

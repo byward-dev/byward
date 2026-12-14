@@ -59,8 +59,12 @@ var samples = []Event{
 		MCPMethod: "tools/call", MCPName: "search", AssertionID: "AAECAwQFBgcICQoLDA0ODw", Status: 200, DurationMS: 42},
 	{Name: MCPRequestHandled, Outcome: Failure, ClientID: "client-1", UserKey: "tid:oid", PrincipalType: "user", GrantID: "grant-1", IdP: "entra",
 		MCPMethod: "resources/read", MCPName: "file:///srv/report.csv", Status: 502, DurationMS: 7},
+	{Name: MCPRequestHandled, Outcome: Success, ClientID: "client-1", UserKey: "tid:oid", PrincipalType: "user", GrantID: "grant-1", IdP: "entra", Resource: "tools",
+		MCPMethod: "tools/call", MCPName: "weather_forecast", Upstream: "weather", MCPTool: "forecast", AssertionID: "AAECAwQFBgcICQoLDA0ODw", Status: 200, DurationMS: 42},
 	{Name: MCPRequestHandled, Outcome: Success, ClientID: "app-1", UserKey: "tid:app-oid", PrincipalType: "client", IdP: "entra",
 		AssertionID: "AAECAwQFBgcICQoLDA0ODw", Status: 200, DurationMS: 1200, ErrorType: "client_closed"},
+	{Name: UpstreamOmitted, Outcome: Failure, Reason: "timeout", Resource: "tools", Upstream: "weather"},
+	{Name: ToolHidden, Outcome: Success, Resource: "tools", Upstream: "weather", MCPTool: "forecast with spaces"},
 	{Name: AppTokenAccepted, Outcome: Success, ClientID: "app-client-1", UserKey: "tid:app-oid", IdP: "entra"},
 	{Name: AppTokenRejected, Outcome: Failure, Reason: "denied_role", ClientID: "app-client-1", UserKey: "tid:app-oid", IdP: "entra"},
 }

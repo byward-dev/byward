@@ -151,6 +151,37 @@ func TestAResourcesSecretComesFromTheVariableItsEnvKeyNames(t *testing.T) {
 	}
 }
 
+// In a gateway resource the -env key is an upstream's, as its file key is (ADR-0036 §1, §2): each
+// upstream reads its own secret from the variable it names, listed by the upstream's key; on the
+// resource it is refused as an upstream's key, and a loaded Config keeps no copy of the environment.
+func TestAGatewayUpstreamsSecretComesFromTheVariableItsEnvKeyNames(t *testing.T) {
+	f := resourcesOf(`{"name": "g", "path": "/g", "upstreams": [{"name": "a", "upstream-url": "http://a:9000/mcp", "upstream-credential-header": "X-Api-Key", "upstream-credential-env": "A_TOKEN"}, {"name": "b", "upstream-url": "http://b:9000/mcp"}]}`)
+	c, err := loadResources(t, f, nil, "A_TOKEN=a-k3y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := c.Resources[0].Gateway[0].Credential, c.Resources[0].Gateway[1].Credential; a != "a-k3y" || b != "" {
+		t.Errorf("credentials %q and %q, want a's variable's value for a alone", a, b)
+	}
+	const key = "BYWARD_RESOURCES_FILE: resource g: upstream a: upstream-credential-env"
+	want := []EnvSecret{{Variable: "A_TOKEN", From: key, FileForm: "BYWARD_RESOURCES_FILE: resource g: upstream a: upstream-credential-file"}}
+	if got := c.SecretsFromEnvironment(); !slices.Equal(got, want) {
+		t.Errorf("SecretsFromEnvironment = %+v, want %+v", got, want)
+	}
+	for _, u := range c.Upstreams() {
+		if u.values != nil && u.values.environ != nil {
+			t.Errorf("upstream %s keeps a copy of the environment", u.Name)
+		}
+	}
+	if c.Resources[0].values.environ != nil {
+		t.Error("the gateway resource keeps a copy of the environment")
+	}
+	onResource := resourcesOf(`{"name": "g", "path": "/g", "upstream-credential-env": "A_TOKEN", "upstreams": [{"name": "a", "upstream-url": "http://a:9000/mcp"}]}`)
+	if _, err := loadResources(t, onResource, nil, "A_TOKEN=a-k3y"); !isConfigError(err) || !strings.Contains(err.Error(), "upstream-credential-env is an upstream's key") {
+		t.Errorf("on the resource: %v, want it refused as an upstream's key", err)
+	}
+}
+
 // A resource's -env key is refused, naming the resource and the key, never the variable's name nor
 // its value: a secret pasted where the name belongs would be shown. Exactly one source per secret.
 func TestAResourcesEnvKeyIsRefusedWithoutShowingTheName(t *testing.T) {

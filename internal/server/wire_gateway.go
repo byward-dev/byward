@@ -1,0 +1,88 @@
+package server
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+	"unicode/utf8"
+
+	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/metrics"
+)
+
+// A gateway resource's bounds (ADR-0036 §5, #917 G7). Lists have their own short timeout, apart
+// from a call's, which is the relay's; a list is kept a minute to resolve calls (§20).
+const (
+	gatewayListTimeout  = 10 * time.Second
+	gatewayListCacheFor = time.Minute
+	gatewayMaxListBytes = 4 << 20
+	gatewayMaxListItems = 1000
+	gatewayMaxCallBytes = 16 << 20
+)
+
+// gatewayHandler is gateway resource r's handler over handlers, its upstreams' in r.Gateway's order,
+// each behind its own admission (ADR-0036 §15 as amended): it audits and counts each upstream left
+// out of a list, warns of and audits each hidden tool, and gives the request's audit record what the
+// gateway read from the body and where it sent the request.
+func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logger, o Observability) http.Handler {
+	ups := make([]gateway.Upstream, len(r.Gateway))
+	for j := range r.Gateway {
+		u := &r.Gateway[j]
+		ups[j] = gateway.Upstream{Name: u.Name, Handler: admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: r.Name, Name: u.Name}, handlers[j])}
+	}
+	return gateway.New(gateway.Config{Upstreams: ups, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
+		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
+		Omitted: func(req *http.Request, upstream, reason string) {
+			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream})
+			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
+		},
+		Hidden: func(upstream, tool string) {
+			log.Warn("a tool is hidden: its prefixed name is not a valid tool name (over 128 characters, or outside A-Z a-z 0-9 _ . -)",
+				"resource", r.Name, "upstream", upstream, "mcp_tool", shownTool(tool))
+			o.Audit.Record(nil, audit.Event{Name: audit.ToolHidden, Outcome: audit.Success, Resource: r.Name, Upstream: upstream, MCPTool: shownTool(tool)})
+		},
+		Read: func(req *http.Request, method, name string) {
+			withHandled(req.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
+		},
+		Routed: func(req *http.Request, upstream, tool string) { // after any fan-out to refresh the lists: the call's own jti is next
+			withHandled(req.Context(), func(h *handled) { h.upstream, h.tool, h.jti, h.fanOut = upstream, tool, "", false })
+		},
+		Unknown:   func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.unknown = true }) },
+		FannedOut: func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.fanOut = true }) },
+	})
+}
+
+// maxShownTool bounds a hidden tool's name in the log and the audit: the upstream chose it, and the
+// list bound alone lets it run to megabytes.
+const maxShownTool = 256
+
+// shownTool is tool, cut to at most maxShownTool bytes at a character's start, so the cut name is
+// still valid UTF-8.
+func shownTool(tool string) string {
+	if len(tool) <= maxShownTool {
+		return tool
+	}
+	end := maxShownTool
+	for end > 0 && !utf8.RuneStart(tool[end]) {
+		end--
+	}
+	return tool[:end]
+}
+
+// gatewayWarnings warn of each gateway resource with more than config.WarnGatewayUpstreams upstreams:
+// every list fans out to all of them, and waits for the slowest (ADR-0036 §5).
+func gatewayWarnings(cfg *config.Config) []Warning {
+	var w []Warning
+	for i := range cfg.Resources {
+		r := &cfg.Resources[i]
+		if n := len(r.Gateway); n > config.WarnGatewayUpstreams {
+			w = append(w, Warning{Message: fmt.Sprintf("gateway resource %s has %d upstreams: every tools list asks all of them and waits for the slowest", r.Name, n),
+				Setting: cfg.Values.NameAsGiven("resources-file") + ": resource " + r.Name + ": upstreams",
+				Fix:     fmt.Sprintf("keep a gateway resource to %d upstreams or fewer; split the rest into another resource", config.WarnGatewayUpstreams)})
+		}
+	}
+	return w
+}
