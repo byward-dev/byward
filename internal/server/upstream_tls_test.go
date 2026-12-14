@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +51,38 @@ func throughProxy(t *testing.T, s *Servers) int {
 	rec := httptest.NewRecorder()
 	s.Public.Handler.ServeHTTP(rec, walkRequest("http://127.0.0.1:8080/mcp", nil))
 	return rec.Code
+}
+
+// #189, ADR-0036: doctor names a gateway resource's upstream in its TLS rows, which name only the
+// resource: an expired certificate on one and a sound one on the other are told apart.
+func TestDoctorNamesTheGatewayUpstreamOfEachTLSRow(t *testing.T) {
+	now := time.Now()
+	expired := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Hour)}})
+	later := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
+	ups := []map[string]any{
+		{"name": "a", "upstream-url": "https://127.0.0.1:1/mcp", "upstream-tls-client-cert-file": expired.WriteOne(t, t.TempDir())},
+		{"name": "b", "upstream-url": "https://127.0.0.1:2/mcp", "upstream-tls-client-cert-file": later.WriteOne(t, t.TempDir()), "upstream-tls-ca-file": pemFile(t, later.RootPEM, 0o644)},
+	}
+	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": ups}}})
+	cfg := loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
+	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: fakeEntra(t), Proxy: &http.Client{Transport: refuse{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range rep.Checks {
+		if strings.HasPrefix(c.Name, "upstream TLS ") {
+			got = append(got, fmt.Sprintf("%s %s %s: %.26s", c.Resource, c.Status, c.Name, c.Message))
+		}
+	}
+	want := []string{
+		"g fail upstream TLS client certificate: upstream a: the upstream's",
+		"g pass upstream TLS client certificate: upstream b: the upstream's",
+		"g pass upstream TLS CA bundle: upstream b: the upstream i",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("doctor's TLS rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 }
 
 // #189, ADR-0036: a gateway resource's upstream takes the TLS keys as its own, and only its relay
