@@ -240,7 +240,7 @@ func TestTokenExchangeRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 		// Auth0's measured answers (#747), with its exchange client.
 		{"Auth0: the exchange client's secret is wrong", func(e *oboEnv) {
 			e.fake.ChangeClient("exchange-client", func(c *fakeidp.Client) { c.Secrets = []string{"rotated"} })
-		}, "failed", "could not get access", "failed: the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID", "credential_rejected", "auth0"},
+		}, "failed", "could not get access", "failed: the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, and that BYWARD_OBO_CLIENT_SECRET_FILE holds its current secret", "credential_rejected", "auth0"},
 		{"Auth0: the exchange client's On-Behalf-Of switch is off", func(e *oboEnv) {
 			e.fake.ChangeClient("exchange-client", func(c *fakeidp.Client) { c.TokenExchange = false })
 		}, "failed", "could not get access",

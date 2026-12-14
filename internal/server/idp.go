@@ -152,7 +152,8 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 	}
 	p, err := oidc.New(oidc.Config{Preset: preset, Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientAuth: auth, KeyAlgSetting: keyAlgSetting, RedirectURL: redirect,
 		Scopes: cfg.OIDCScopes, Audience: cfg.OIDCAudience, SubjectClaim: cfg.OIDCSubjectClaim, RolesClaim: cfg.OIDCRolesClaim, GroupsClaim: cfg.OIDCGroupsClaim, HostedDomain: hd,
-		AllowLoopbackHTTP: loopbackHTTP, HTTPClient: idpHTTP, ExchangeClientID: cfg.OBOClientID, ExchangeClientAuth: exchangeAuth})
+		AllowLoopbackHTTP: loopbackHTTP, HTTPClient: idpHTTP, ExchangeClientID: cfg.OBOClientID, ExchangeClientAuth: exchangeAuth,
+		ExchangeSecretSetting: cfg.Values.NameAsGiven("obo-client-secret")})
 	if err != nil {
 		return nil, fmt.Errorf("oidc settings (BYWARD_OIDC_*): %w", err)
 	}

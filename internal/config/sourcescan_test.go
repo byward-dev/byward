@@ -10,6 +10,26 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
+// eachDecl calls visit with each function body of f and each spec of its package-level vars and
+// consts, and their owner: the function's name, or the spec's first name. The package's source scans
+// that report a finding by its declaration share it.
+func eachDecl(f *ast.File, visit func(owner string, n ast.Node)) {
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				visit(d.Name.Name, d.Body)
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				if vs, ok := spec.(*ast.ValueSpec); ok {
+					visit(vs.Names[0].Name, vs)
+				}
+			}
+		}
+	}
+}
+
 // skippedDirs hold no source of the proxy (gosource.SkippedDirs).
 var skippedDirs = gosource.SkippedDirs
 
