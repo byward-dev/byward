@@ -43,17 +43,39 @@ has sqlite "{name: internal, containerPort: 9090}"
 has sqlite '{name: BYWARD_LISTEN, value: "0.0.0.0:8080"}'
 has sqlite '{name: BYWARD_INTERNAL_LISTEN, value: ":9090"}'
 lacks sqlite "BYWARD_STORE_POSTGRES_DSN_FILE"
-# The hardening docs/how-to/helm.md promises, each line at its own depth: 6 spaces is the pod spec,
-# 8 its securityContext, 12 the container's securityContext. A field moved to another level would be
-# dropped by the API server, so the depth is part of the check.
-for line in "6:automountServiceAccountToken: false" "6:enableServiceLinks: false" "8:runAsNonRoot: true" \
-  "8:runAsUser: 65532" "8:seccompProfile: {type: RuntimeDefault}" "12:allowPrivilegeEscalation: false" \
-  "12:readOnlyRootFilesystem: true" "12:capabilities: {drop: [ALL]}"; do
-  n=$(awk -v depth="${line%%:*}" -v want="${line#*:}" '
-    { sub(/ +#.*$/, ""); match($0, /^ */) } RLENGTH == depth && substr($0, depth + 1) == want { n++ }
+# The hardening docs/how-to/helm.md promises. A field under another parent would be dropped by the API
+# server, so each is pinned under its parent: the pod spec's two lines at its depth (6 spaces), and the
+# pod's and the container's securityContext whole, as exact blocks.
+for line in "automountServiceAccountToken: false" "enableServiceLinks: false"; do
+  n=$(awk -v want="$line" '{ sub(/ +#.*$/, ""); match($0, /^ */) } RLENGTH == 6 && substr($0, 7) == want { n++ }
     END { print n + 0 }' "$tmp/sqlite.yaml")
-  [ "$n" = 1 ] || fail "sqlite: the pod spec holds '${line#*:}' at depth ${line%%:*} $n times, want 1"
+  [ "$n" = 1 ] || fail "sqlite: the pod spec holds '$line' $n times, want 1"
 done
+# block HEADER: the lines under the rendered line HEADER (exact, indentation included) that are indented
+# deeper than it, comments dropped; once per HEADER in sqlite.yaml.
+block() {
+  awk -v header="$1" '
+    { sub(/ +#.*$/, "") }
+    inside { match($0, /^ */); if (RLENGTH <= depth) inside = 0; else print }
+    $0 == header { seen++; inside = 1; match($0, /^ */); depth = RLENGTH }
+    END { if (seen != 1) exit 1 }' "$tmp/sqlite.yaml"
+}
+block "      securityContext:" > "$tmp/pod-security.got" || fail "sqlite: the pod spec has no securityContext, or several"
+cat > "$tmp/pod-security.want" <<'WANT'
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+WANT
+diff "$tmp/pod-security.want" "$tmp/pod-security.got" >&2 || fail "sqlite: the pod's securityContext is not the chart's (above: want, then got)"
+block "          securityContext:" > "$tmp/container-security.got" || fail "sqlite: the container has no securityContext, or several"
+cat > "$tmp/container-security.want" <<'WANT'
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+WANT
+diff "$tmp/container-security.want" "$tmp/container-security.got" >&2 || fail "sqlite: the container's securityContext is not the chart's (above: want, then got)"
 
 # section NAME TEMPLATE KEY ARGS...: the lines of one rendered template from "  KEY:" to its end,
 # comments and blank lines dropped, for an exact comparison: a port added in any spelling changes it.
@@ -179,8 +201,10 @@ grep -qF 'helm.sh/chart: byward-1.2.3-rc.1' "$tmp/package.yaml" || fail "the pac
 grep -qF 'app.kubernetes.io/version: "1.2.3-rc.1"' "$tmp/package.yaml" || fail "the package's appVersion is not the release's"
 # The one digest check (scripts/digest-check.sh): one sha256:<64 lowercase hex>, nothing around it.
 sh scripts/digest-check.sh "$digest" || fail "digest-check refused $digest"
+hex=sha256:$(printf '0123456789abcdef%.0s' 1 2 3 4)
+sh scripts/digest-check.sh "$hex" || fail "digest-check refused $hex"
 for bad in "SHA256:$(printf '%064d' 7)" "sha256:$(printf '%063d' 7)" "sha256:$(printf '%065d' 7)" \
-  "sha256:$(printf '%063dA' 7)" "x$digest" "$digest x" "$digest
+  "sha256:$(printf '%063dA' 7)" "sha256:$(printf '%063dg' 7)" "x$digest" "$digest x" "$digest
 $digest" ""; do
   if sh scripts/digest-check.sh "$bad" 2>/dev/null; then fail "digest-check accepted '$bad'"; fi
 done
