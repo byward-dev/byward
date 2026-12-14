@@ -316,26 +316,18 @@ func TestRevokeUserCutsAnAppOffAtOnce(t *testing.T) {
 	// tokens clearly before and after it.
 	p.fake.Set(fakeidp.WithClock(func() time.Time { return time.Now().Add(-2 * time.Second) }))
 	before := p.token(t, p.withRole)
-	replica := func() *auth {
-		a, err := buildAuth(context.Background(), p.cfg, discard, Observability{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { stop(t, a) })
-		return a
-	}
-	if _, err := flatUnit(t, replica()).validator.Validate(context.Background(), before); err != nil {
+	if _, err := flatUnit(t, freshReplica(t, p.cfg)).validator.Validate(context.Background(), before); err != nil {
 		t.Fatalf("before revoke-user: %v", err)
 	}
 	key := fixtureTenant + ":" + p.withRole.ServicePrincipalID
 	if user, _, err := RevokeUser(context.Background(), p.cfg, discard, key); err != nil || user != key {
 		t.Fatalf("RevokeUser = %q, %v", user, err)
 	}
-	if _, err := flatUnit(t, replica()).validator.Validate(context.Background(), before); !errors.Is(err, resource.ErrInvalid) {
+	if _, err := flatUnit(t, freshReplica(t, p.cfg)).validator.Validate(context.Background(), before); !errors.Is(err, resource.ErrInvalid) {
 		t.Fatalf("after revoke-user: %v, want invalid", err)
 	}
 	p.fake.Set(fakeidp.WithClock(func() time.Time { return time.Now().Add(2 * time.Second) }))
-	if _, err := flatUnit(t, replica()).validator.Validate(context.Background(), p.token(t, p.withRole)); err != nil {
+	if _, err := flatUnit(t, freshReplica(t, p.cfg)).validator.Validate(context.Background(), p.token(t, p.withRole)); err != nil {
 		t.Fatalf("a token issued after the cut-off: %v", err)
 	}
 }

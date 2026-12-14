@@ -13,6 +13,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/denylist"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/store"
@@ -52,15 +53,21 @@ func revokeEnv(t *testing.T) (cfg *config.Config, tokens map[string]string) {
 	return cfg, tokens
 }
 
-// valid reports whether a fresh replica (the next deny-list sync) accepts the access token.
-func valid(t *testing.T, cfg *config.Config, tok string) bool {
+// freshReplica is a fresh replica of cfg's proxy, stopped when t ends: what the next deny-list sync sees.
+func freshReplica(t *testing.T, cfg *config.Config) *auth {
 	t.Helper()
-	replica, err := buildAuth(context.Background(), cfg, discard, Observability{})
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop(t, replica)
-	_, err = flatUnit(t, replica).validator.Validate(context.Background(), tok)
+	t.Cleanup(func() { stop(t, a) })
+	return a
+}
+
+// valid reports whether a fresh replica (the next deny-list sync) accepts the access token.
+func valid(t *testing.T, cfg *config.Config, tok string) bool {
+	t.Helper()
+	_, err := flatUnit(t, freshReplica(t, cfg)).validator.Validate(context.Background(), tok)
 	if err != nil && !errors.Is(err, resource.ErrInvalid) {
 		t.Fatalf("validate: %v", err)
 	}
@@ -348,4 +355,68 @@ func TestRevokeUserRevokesAKeyUnderAnySubjectClaimAndAuditsACredentialShapedOneR
 			}
 		})
 	}
+}
+
+// A gateway's background retry acts for a caller only while the deny list would still let its
+// token through, judged on the token's own issue time as the validator judges it: a revoke-user
+// cut-off a replica learns of only after the caller's request still stops the retries (#965).
+func TestARetryStopsActingForAUserRevokedAfterTheirTokenWasIssued(t *testing.T) {
+	cfg, tok := revokeEnv(t)
+	before := flatUnit(t, freshReplica(t, cfg))
+	identity := func(name string) resource.Identity {
+		id, err := before.validator.Validate(context.Background(), tok[name])
+		if err != nil {
+			t.Fatalf("%s's token: %v", name, err)
+		}
+		return id
+	}
+	alice, bob := identity("alice"), identity("bob")
+	if before.revoked(alice) || before.revoked(bob) {
+		t.Fatal("a caller is revoked before any revocation")
+	}
+	if _, _, err := RevokeUser(context.Background(), cfg, discard, aliceKey); err != nil {
+		t.Fatal(err)
+	}
+	after := flatUnit(t, freshReplica(t, cfg))
+	if !after.revoked(alice) || valid(t, cfg, tok["alice"]) {
+		t.Error("after revoke-user, a retry would still act for alice, or the validator still accepts her token")
+	}
+	if after.revoked(bob) {
+		t.Error("revoking alice stopped bob's retries")
+	}
+	// The cut-off is in whole seconds and takes in its own second: a token dated clearly after it.
+	again, err := after.validator.Validate(context.Background(), sealAccessFor(t, cfg, "alice-again", aliceKey, time.Now().Add(2*time.Second)))
+	if err != nil {
+		t.Fatalf("alice's token issued after revoke-user: %v", err)
+	}
+	if after.revoked(again) {
+		t.Error("revoke-user stopped the retries of a token alice was issued after it")
+	}
+}
+
+// A retry stops acting for its caller once the deny list is too stale to say whether the caller was
+// revoked, as the validator then refuses every token.
+func TestARetryStopsActingForACallerOnceTheDenyListIsStale(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := loadConfig(t, "https://mcp.example.com/mcp")
+		a, err := buildAuth(context.Background(), cfg, discard, Observability{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := flatUnit(t, a)
+		id, err := u.validator.Validate(context.Background(), sealAccess(t, cfg, "g"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.revoked(id) {
+			t.Fatal("revoked right after the deny list's sync")
+		}
+		time.Sleep(3 * denylist.MaxStaleness) // no background sync: fake time inside the bubble
+		if !u.revoked(id) {
+			t.Errorf("a retry would still act for its caller %v after the deny list's last sync", 3*denylist.MaxStaleness)
+		}
+		if err := a.closeStore(); err != nil { // the store's goroutines must end inside the bubble
+			t.Fatal(err)
+		}
+	})
 }

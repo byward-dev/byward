@@ -271,8 +271,9 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 		m := mount{resource: r, validator: resource.NoTokens{}}
 		rus := r.Upstreams()
 		presents := make([]upstreamUnit, len(rus))
+		var revoked func(resource.Identity) bool
 		if u != nil {
-			m.validator, m.sessions, presents = u.validator, u.sessions, u.upstreams
+			m.validator, m.sessions, presents, revoked = u.validator, u.sessions, u.upstreams, u.revoked
 		}
 		handlers := make([]http.Handler, len(rus))
 		for j, ru := range rus {
@@ -287,7 +288,7 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 		}
 		m.up = handlers[0]
 		if r.IsGateway() {
-			m.up = gatewayHandler(r, handlers, log, o)
+			m.up = gatewayHandler(ctx, r, handlers, revoked, log, o)
 		}
 		mounts = append(mounts, m)
 	}

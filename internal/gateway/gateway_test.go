@@ -149,7 +149,12 @@ func (e *events) add(to *[]string, s string) {
 func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gateway, *events) {
 	t.Helper()
 	ev := &events{}
+	// No background retry within a test's own time unless it asks for one (retry_test.go), and none
+	// past the test.
+	lifetime, end := context.WithCancel(context.Background())
+	t.Cleanup(end)
 	c := Config{ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100, Now: now,
+		RetryFirst: time.Hour, Lifetime: lifetime,
 		Omitted: func(_ *http.Request, k *Kind, u, reason string) {
 			ev.add(&ev.omitted, u+": "+reason)
 			ev.add(&ev.omittedFrom, k.List())

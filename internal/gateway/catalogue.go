@@ -81,18 +81,19 @@ func (k *Kind) shown(original, prefixed string) bool {
 }
 
 // catalogue builds req's caller's visible catalogue of k: each upstream's list, fetched anew when
-// fresh is set or the cached one is old, merged under prefixed names. An upstream that cannot list
-// is left out, and its last good list still resolves calls.
+// fresh is set, the cached one is old, or it failed before its upstream answered again (retries),
+// merged under prefixed names. An upstream that cannot list is left out, its last good list still
+// resolves calls, and it is retried in the background.
 func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 	lists := make([]*upstreamList, len(g.c.Upstreams))
 	fetched := false
 	var wg sync.WaitGroup
 	for i, u := range g.c.Upstreams {
-		key := listKey{caller: req.caller, upstream: u.Name, kind: k}
+		key := listKey{req.caller, u.Name, k}
 		cached := g.lists.get(key)
 		// A failed list is cached too, with its last good tools: else every call, to any upstream,
 		// would wait for a down one's list again (§5: one dead server breaks no one else's).
-		if !fresh && cached != nil && g.c.Now().Sub(cached.at) < g.c.CacheFor {
+		if !fresh && cached != nil && g.c.Now().Sub(cached.at) < g.c.CacheFor && !g.stale(k, u.Name, cached) {
 			lists[i] = cached
 			continue
 		}
@@ -115,6 +116,11 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 			}
 			if err == nil || req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
 				g.lists.put(key, l)
+				if err == nil {
+					g.answered(k, u.Name, l.at)
+				} else {
+					g.leftOut(req, k, u, l.at)
+				}
 			}
 			lists[i] = l
 		})
@@ -260,6 +266,7 @@ func unmarshalIfSet(raw json.RawMessage, v any) bool {
 
 // listKey keys an upstream's list of a kind by the caller and the upstream (§20); the resource is
 // the gateway's own. A list is never shared between callers: cacheScope "public" is a later slice.
+// Every key is written positionally, so none leaves its kind out (TestEveryListKeyNamesItsKind).
 type listKey struct {
 	caller, upstream string
 	kind             *Kind

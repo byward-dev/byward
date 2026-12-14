@@ -1,0 +1,154 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/byward-dev/byward/internal/resource"
+)
+
+// retries are the background retries of left-out upstreams' lists (ADR-0036 §5: byward retries in
+// the background with backoff). An upstream has at most one retry loop per kind of list at a time,
+// which lists it for the caller that last found it out, so a down upstream is asked once per backoff
+// step however many callers find it out. When it answers, that caller's list is cached as answered, and every other
+// caller's failed list is fetched anew at its next use instead of waiting out CacheFor; so is a list
+// that failed only because the upstream was busy (admission full, §15), which a down one's backoff
+// starts from.
+type retries struct {
+	mu        sync.Mutex
+	pending   map[retryKey]*retrying
+	recovered map[retryKey]time.Time // when the upstream last answered a list of the kind
+}
+
+// retryKey is one upstream's list of one kind: a list that fails for one kind says nothing of another.
+type retryKey struct {
+	upstream string
+	kind     *Kind
+}
+
+// retrying is one upstream's retry loop: the caller it lists for, and when a caller last found the
+// upstream out.
+type retrying struct {
+	req   request
+	asked time.Time
+}
+
+func newRetries() *retries {
+	return &retries{pending: map[retryKey]*retrying{}, recovered: map[retryKey]time.Time{}}
+}
+
+// leftOut records that req's caller found u out of a list of k, at now, and starts that list's retry
+// loop unless it runs.
+func (g *Gateway) leftOut(req request, k *Kind, u Upstream, now time.Time) {
+	key := retryKey{u.Name, k}
+	g.retries.mu.Lock()
+	defer g.retries.mu.Unlock()
+	if p, ok := g.retries.pending[key]; ok {
+		p.req, p.asked = req, now // the newest caller, whose identity is the freshest
+		return
+	}
+	p := &retrying{req: req, asked: now}
+	g.retries.pending[key] = p
+	go g.retry(k, u, p)
+}
+
+// answered records that u answered a list of k at now: that list's retry loop, if any, ends, and the
+// lists of k left out before now are stale.
+func (g *Gateway) answered(k *Kind, u string, now time.Time) {
+	key := retryKey{u, k}
+	g.retries.mu.Lock()
+	defer g.retries.mu.Unlock()
+	delete(g.retries.pending, key)
+	g.retries.recovered[key] = now
+}
+
+// stale reports whether l, a list of k from u, failed before u last answered one, so it is fetched
+// anew.
+func (g *Gateway) stale(k *Kind, u string, l *upstreamList) bool {
+	g.retries.mu.Lock()
+	defer g.retries.mu.Unlock()
+	return !l.ok && l.at.Before(g.retries.recovered[retryKey{u, k}])
+}
+
+// retry is u's retry loop for lists of k: it lists u after RetryFirst, then after twice as long each time, up to
+// RetryMax, until u answers, the gateway's lifetime ends, no caller has found u out for CacheFor,
+// or the caller it lists for has a token that has expired or was revoked. p is the loop's own entry:
+// once u answers and a caller then finds it out again, a new loop owns u, and this one ends. It
+// never audits or counts an omission: no client was served the list.
+func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
+	key := retryKey{u.Name, k}
+	wait := g.c.RetryFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-g.c.Lifetime.Done():
+			t.Stop()
+			g.drop(key, p)
+			return
+		case <-t.C:
+		}
+		req, ok := g.retryFor(key, p)
+		if !ok {
+			return
+		}
+		items, err := g.listDetached(req, k, u)
+		now := g.c.Now()
+		if err == nil {
+			g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
+			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
+			g.answered(k, u.Name, now)
+			return
+		}
+		reason := OmittedUnavailable // as catalogue maps it; this is the 2nd copy
+		if le, ok := errors.AsType[*listError](err); ok {
+			reason = le.reason
+		}
+		g.c.Log.Info("a background retry of a left-out upstream's list failed", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
+		wait = min(2*wait, g.c.RetryMax)
+	}
+}
+
+// retryFor is the request the next retry of loop p lists for, or false when p ends: its upstream
+// answered meanwhile, no caller has found it out for CacheFor, or that caller's token has expired
+// or is revoked by now, so byward no longer acts for it.
+func (g *Gateway) retryFor(key retryKey, p *retrying) (request, bool) {
+	g.retries.mu.Lock()
+	defer g.retries.mu.Unlock()
+	if g.retries.pending[key] != p { // the upstream answered meanwhile, and maybe another loop owns the key now
+		return request{}, false
+	}
+	now := g.c.Now()
+	id, authed := resource.IdentityFrom(p.req.r.Context())
+	expired := authed && !id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt)
+	if now.Sub(p.asked) >= g.c.CacheFor || expired || authed && g.c.Revoked != nil && g.c.Revoked(id) {
+		delete(g.retries.pending, key)
+		return request{}, false
+	}
+	return p.req, true
+}
+
+// drop removes retry loop p, ending at the lifetime's end, unless another loop owns its key by now.
+func (g *Gateway) drop(key retryKey, p *retrying) {
+	g.retries.mu.Lock()
+	if g.retries.pending[key] == p {
+		delete(g.retries.pending, key)
+	}
+	g.retries.mu.Unlock()
+}
+
+// listDetached is list for req's caller after req has ended: its context keeps the caller's
+// identity but not req's cancellation, ends with the gateway's lifetime, and drops what Detach
+// says belongs to req alone, such as its audit record.
+func (g *Gateway) listDetached(req request, k *Kind, u Upstream) ([]item, error) {
+	base := context.WithoutCancel(req.r.Context())
+	if g.c.Detach != nil {
+		base = g.c.Detach(base)
+	}
+	ctx, cancel := context.WithCancel(base)
+	defer cancel()
+	defer context.AfterFunc(g.c.Lifetime, cancel)()
+	req.r = req.r.WithContext(ctx)
+	return g.list(req, k, u)
+}

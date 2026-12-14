@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
+	"github.com/byward-dev/byward/internal/resource"
 )
 
 // A gateway resource's bounds (ADR-0036 §5, #917 G7). Lists have their own short timeout, apart
@@ -28,9 +30,12 @@ const (
 
 // gatewayHandler is gateway resource r's handler over handlers, its upstreams' in r.Gateway's order,
 // each behind its own admission (ADR-0036 §15 as amended): it audits and counts each upstream left
-// out of a list, warns of and audits each hidden tool, prompt and resource, and gives the request's audit record what the
-// gateway read from the body and where it sent the request.
-func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logger, o Observability) http.Handler {
+// out of a list, warns of and audits each hidden tool, prompt and resource, and gives the request's
+// audit record what the gateway read from the body and where it sent the request. Its background
+// retries of left-out upstreams end with ctx, the server's lifetime, or once revoked says their
+// caller was revoked (nil without authentication), and never write a request's audit record
+// (retryContext).
+func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, log *slog.Logger, o Observability) http.Handler {
 	ups := make([]gateway.Upstream, len(r.Gateway))
 	for j := range r.Gateway {
 		u := &r.Gateway[j]
@@ -38,6 +43,7 @@ func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logge
 	}
 	return gateway.New(gateway.Config{Upstreams: ups, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
+		Lifetime: ctx, Detach: retryContext, Revoked: revoked,
 		Omitted: func(req *http.Request, k *gateway.Kind, upstream, reason string) {
 			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream, MCPMethod: k.List()})
 			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
@@ -68,6 +74,13 @@ func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logge
 		},
 		FannedOut: func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.fanOut = true }) },
 	})
+}
+
+// retryContext is ctx, a request's, for a gateway's background retry made after it: without the
+// request's audit record, which an identity assertion minted for the retry would otherwise mark with
+// its jti, maybe while the request's own call is still under way.
+func retryContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, handledKey{}, nil)
 }
 
 // maxShownTool bounds a hidden tool's name in the log and the audit: the upstream chose it, and the

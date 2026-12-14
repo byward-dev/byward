@@ -194,7 +194,7 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 	}
 	cfg := loadResourcesFile(t, append(env, o.env...), file)
 	logs := &logsink.Buffer{}
-	srv, err := New(context.Background(), cfg, logging.New(logs, "json"))
+	srv, err := New(t.Context(), cfg, logging.New(logs, "json")) // a gateway's background retries end with the test
 	if err != nil {
 		t.Fatal(err)
 	}

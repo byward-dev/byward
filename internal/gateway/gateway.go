@@ -11,6 +11,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -46,6 +47,17 @@ type Config struct {
 	// ListTimeout bounds one upstream's tools/list, all its pages (§5: lists have their own short
 	// timeout). CacheFor is how long an upstream's list is kept to resolve calls (§20).
 	ListTimeout, CacheFor time.Duration
+	// RetryFirst is how long after an upstream is left out its list is first retried in the
+	// background, RetryMax the longest wait between retries, which double up to it (§5). Lifetime
+	// ends the retries; Detach drops from a retry's context what belongs to the request that found
+	// the upstream out, such as its audit record, and keeps the caller's identity.
+	RetryFirst, RetryMax time.Duration
+	Lifetime             context.Context
+	Detach               func(context.Context) context.Context
+	// Revoked reports whether id's token is revoked by now, as its validator's deny-list check would
+	// judge it on its next use: its grant revoked, or its subject, or every subject, cut off at or
+	// after its issue. A retry listing for id then ends. Nil: never.
+	Revoked func(id resource.Identity) bool
 	// MaxListBytes and MaxListItems bound what is read of one upstream's list, MaxCallBytes of one
 	// call's answer (#917 G7).
 	MaxListBytes, MaxCallBytes int64
@@ -79,13 +91,16 @@ var ReplicaLocal = map[string]Local{
 	"Gateway.lists": {"each caller's last list of each upstream, to resolve calls (§20)",
 		"a cache: another replica fetches its own, and a call to a name an upstream no longer has is refused by that upstream"},
 	"Gateway.hidden": {"the tools, prompts and resources already warned about for their names (§6)", "a warning once per replica"},
+	"Gateway.retries": {"the background retries of left-out upstreams' lists, and when each last answered (§5)",
+		"each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
 }
 
 // Gateway is the handler of a gateway resource.
 type Gateway struct {
-	c      Config
-	lists  *listCache
-	hidden *onceSet
+	c       Config
+	lists   *listCache
+	hidden  *onceSet
+	retries *retries
 }
 
 // New is the handler of a gateway resource configured by c.
@@ -96,7 +111,16 @@ func New(c Config) *Gateway {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}}
+	if c.RetryFirst <= 0 {
+		c.RetryFirst = time.Second // admission's Retry-After for a busy upstream (§15)
+	}
+	if c.RetryMax < c.RetryFirst {
+		c.RetryMax = max(30*time.Second, c.RetryFirst)
+	}
+	if c.Lifetime == nil {
+		c.Lifetime = context.Background()
+	}
+	return &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries()}
 }
 
 // request is one client request as the core reads it.
