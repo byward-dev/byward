@@ -14,6 +14,9 @@ Update this page in the same pull request that changes the pipeline (`.gorelease
   (`.goreleaser.yaml`). Cosign keyless signature by digest, buildx provenance and SBOM.
 - goreleaser archives: linux amd64/arm64 (supported), darwin amd64/arm64 (development only), with
   checksums, syft SBOM, cosign bundles and build provenance.
+- Helm chart `oci://ghcr.io/byward-dev/charts/byward`, version `X.Y.Z` (a pre-release tag publishes a
+  pre-release chart), its image pinned to the standard image's digest (`scripts/chart-package.sh`).
+  Cosign keyless signature by digest and a provenance attestation, as the image.
 - GitHub release notes, written from the version's [CHANGELOG](../../CHANGELOG.md) section and
   linking it.
 
@@ -36,7 +39,7 @@ Security fixes go into the latest minor only (SECURITY.md).
    scheduled lanes (real Entra, fuzz, reproducible-build rebuild) have no open failures.
 2. **Build and smoke-test locally without publishing:** `mise run release:smoke` (on Linux). It
    builds the snapshot and checks the archives, SBOMs and checksums, the image contract, and that
-   the image serves.
+   the image serves, and packages the Helm chart around the snapshot's image.
 3. **Manual client checklist** (ADR-0024, lane "manual"): the full sign-in and a tool call through the
    proxy with Claude Code, Claude.ai, VS Code, Cursor and ChatGPT, plus OBO if it is enabled. Record
    the client versions in the release notes.
@@ -76,8 +79,11 @@ Security fixes go into the latest minor only (SECURITY.md).
    ```
 
 7. **Verify what was published** with the commands in
-   [docs/reference/packaging.md](../reference/packaging.md) (`cosign verify` for the image and
-   the checksums, `gh attestation verify` for the image and an archive). Check the draft has the
+   [docs/reference/packaging.md](../reference/packaging.md) (`cosign verify` for the image, the chart
+   and the checksums, `gh attestation verify` for the image, the chart and an archive).
+   **The first release with the chart only:** its GHCR package starts private. In the organization's
+   packages, open `charts/byward`, set its visibility to public and link it to this repository, then
+   check that `helm show chart oci://ghcr.io/byward-dev/charts/byward --version X.Y.Z` works signed out. Check the draft has the
    provenance asset `byward_X.Y.Z.intoto.jsonl` and that the `--bundle` form passes with it.
 8. **Publish the draft release** with the notes from step 4. For a security release, publish the
    advisory at the same time (SECURITY.md).

@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "byward.fullname" . }}
+  labels:
+    {{- include "byward.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "byward.selectorLabels" . | nindent 4 }}
+  ports:
+    # byward's listener only, never the internal one. appProtocol tells a service mesh whether it
+    # speaks TLS itself.
+    - {name: listener, port: {{ .Values.service.port }}, targetPort: listener, appProtocol: {{ ternary "https" "http" (not (empty .Values.tls.secretName)) }}}

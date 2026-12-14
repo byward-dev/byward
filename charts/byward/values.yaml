@@ -1,0 +1,141 @@
+# byward's Helm chart. How to install it: docs/how-to/helm.md. Every byward setting:
+# docs/reference/settings.md. values.schema.json refuses what byward would refuse, and more: a secret
+# given inline, several replicas on SQLite, a stdio upstream.
+
+image:
+  repository: ghcr.io/byward-dev/byward
+  # The release sets the digest of the image it published, so the chart runs exactly that image.
+  # With a digest, the tag is ignored. Without one, the tag defaults to v<appVersion>.
+  digest: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# One replica on SQLite (a PersistentVolumeClaim, strategy Recreate), or several on PostgreSQL
+# (store.postgres). The schema refuses more than one replica without PostgreSQL.
+replicas: 1
+
+# BYWARD_PUBLIC_URL: the https URL users enter, including the MCP path. With resourcesFile, the
+# origin only.
+publicURL: ""
+# BYWARD_UPSTREAM_URL: the HTTP MCP server. Leave it empty with resourcesFile. The chart runs HTTP
+# upstreams only: a stdio upstream needs kernel features a pod may not have (docs/how-to/deploy.md).
+upstreamURL: ""
+
+idp:
+  # BYWARD_IDP: entra, oidc, or an oidc preset: google, okta, auth0, keycloak.
+  provider: entra
+  entra:
+    tenant: ""      # BYWARD_ENTRA_TENANT
+    clientID: ""    # BYWARD_ENTRA_CLIENT_ID
+  oidc:
+    issuer: ""      # BYWARD_OIDC_ISSUER
+    clientID: ""    # BYWARD_OIDC_CLIENT_ID
+  # The IdP credential, as one key of a Secret: a client secret (BYWARD_<IDP>_CLIENT_SECRET_FILE),
+  # an Entra client certificate (BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE) or an OIDC client key
+  # (BYWARD_OIDC_CLIENT_KEY_FILE). Give exactly one; the Secret is yours, the chart only mounts it.
+  clientSecret: {secretName: "", key: client-secret}
+  clientCertificate: {secretName: "", key: client-certificate.pem}
+  clientKey: {secretName: "", key: client-key.pem}
+
+# The sealing keys (BYWARD_KEYS_DIR) and the assertion keys (BYWARD_ASSERTION_KEYS_DIR), each a
+# Secret whose keys are the key files (docs/how-to/sealing-keys.md). Every replica mounts the same.
+keys:
+  sealingSecretName: ""
+  assertionSecretName: ""
+
+store:
+  # Several replicas: the PostgreSQL connection string, as one key of a Secret
+  # (BYWARD_STORE_POSTGRES_DSN_FILE). With sslmode=verify-full (docs/how-to/postgres.md).
+  postgres:
+    dsnSecretName: ""
+    dsnKey: dsn
+  # One replica: SQLite in the data directory on a PersistentVolumeClaim. existingClaim uses yours.
+  sqlite:
+    size: 1Gi
+    storageClassName: ""
+    existingClaim: ""
+
+# TLS at byward itself (BYWARD_TLS_CERT_FILE, BYWARD_TLS_KEY_FILE): a kubernetes.io/tls Secret, such
+# as the one cert-manager writes. Leave empty when TLS ends at the ingress (docs/how-to/tls.md).
+tls:
+  secretName: ""
+
+# BYWARD_RESOURCES_FILE: several protected resources, from a key of a ConfigMap
+# (docs/how-to/several-resources.md). Mount the secret files it names with secretFiles.
+resourcesFile:
+  configMapName: ""
+  key: resources.json
+
+# A private CA byward trusts for outbound TLS (the IdP, the upstream, PostgreSQL): a ConfigMap whose
+# keys are PEM certificates. It is mounted beside the image's public roots (SSL_CERT_DIR,
+# docs/how-to/private-ca.md).
+caBundle:
+  configMapName: ""
+
+# BYWARD_TRUSTED_PROXIES: the addresses or CIDRs your ingress connects from.
+trustedProxies: ""
+
+# Other secret files, each one key of a Secret mounted read-only at
+# /run/secrets/byward/files/<name>/<key>. With setting, the chart points that *_FILE setting at it:
+#   - {name: upstream-credential, secretName: my-upstream, key: token, setting: BYWARD_UPSTREAM_CREDENTIAL_FILE}
+# (and, since that credential goes in Authorization, env.BYWARD_ASSERTION_HEADER: X-Byward-Identity).
+# Without setting, name the path yourself, as a resources file does.
+secretFiles: []
+
+# Every other setting, by its environment variable (docs/reference/settings.md), and OTEL_*,
+# GODEBUG and the like. Values are strings. A secret never goes here: the schema refuses a secret's
+# own variable (BYWARD_ENTRA_CLIENT_SECRET and the like), a stdio setting, and the settings the chart
+# sets from the values above.
+env: {}
+
+service:
+  type: ClusterIP
+  # The port the Service serves byward's listener on. The internal listener (/livez, /readyz,
+  # /metrics) is never part of the Service.
+  port: 8080
+  annotations: {}
+
+# The container's ports: BYWARD_LISTEN is 0.0.0.0:<listener>, BYWARD_INTERNAL_LISTEN :<internal>.
+ports:
+  listener: 8080
+  internal: 9090
+
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {memory: 512Mi}
+
+livenessProbe:
+  httpGet: {path: /livez, port: internal}
+  periodSeconds: 10
+readinessProbe:
+  httpGet: {path: /readyz, port: internal}
+  periodSeconds: 5
+  timeoutSeconds: 3 # a readiness check may take up to 2 s
+
+# The kubelet's sleep handler holds the pod in the endpoints while routing stops; byward then gets
+# 30 s to stop (docs/how-to/deploy.md, section 10).
+preStopSleepSeconds: 5
+terminationGracePeriodSeconds: 35
+
+networkPolicy:
+  enabled: true
+  # Who may reach byward's listener: NetworkPolicy peers, such as your ingress controller's namespace.
+  # Empty: every source.
+  listenerFrom: []
+  # Who may reach the internal listener (/livez, /readyz, /metrics and the assertion keys' JWKS): your
+  # Prometheus, say, and an upstream that fetches the JWKS there. Empty: no pod (the kubelet's probes
+  # come from the node, which most network plugins let through).
+  internalFrom: []
+
+# A ServiceAccount of yours, such as one for Entra workload identity
+# (BYWARD_ENTRA_FEDERATED_TOKEN_FILE, docs/how-to/entra-federated-credential.md). Empty: the namespace's default.
+# The pod never mounts its API token.
+serviceAccountName: ""
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

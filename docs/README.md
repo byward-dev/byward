@@ -40,6 +40,7 @@ Then, for every deployment:
   the binary, and the first checks.
 - [Deploy byward](how-to/deploy.md): one replica or several, TLS, the internal listener.
   On Azure Container Apps: [deploy on Azure Container Apps](how-to/azure-container-apps.md).
+  On Kubernetes with Helm: [install byward with Helm](how-to/helm.md).
 - [Size a replica](how-to/size-replicas.md): the CPU and memory one replica spends, measured, and
   the command that measures it.
 - [Upgrade byward](how-to/upgrade.md): the steps for every upgrade, and for each release with

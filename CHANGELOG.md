@@ -25,6 +25,10 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
+- **A Helm chart** ([#946](https://github.com/byward-dev/byward/issues/946)): `oci://ghcr.io/byward-dev/charts/byward`,
+  published, signed and attested with each release, its image pinned by digest. One replica on SQLite or
+  several on PostgreSQL, secrets only from Secrets mounted as files; HTTP upstreams only. See
+  [install byward with Helm](docs/how-to/helm.md).
 - **Gateway mode (preview):** a resource in `BYWARD_RESOURCES_FILE` can name several HTTP upstreams and
   serve them as one MCP server behind one endpoint ([ADR-0036](docs/adr/0036-resource-modes.md)).
   - Its `tools/list` merges the upstreams' tools under prefixed names, and each `tools/call` goes to its

@@ -1,0 +1,206 @@
+{{- $postgres := .Values.store.postgres.dsnSecretName -}}
+{{- $cred := include "byward.idpCredential" . | splitList "|" -}}
+{{- with .Values.idp -}}
+{{- $given := 0 -}}
+{{- range (list .clientSecret .clientCertificate .clientKey) }}{{ if .secretName }}{{ $given = add1 $given }}{{ end }}{{ end -}}
+{{- if gt $given 1 -}}
+{{- fail "idp: give one of clientSecret, clientCertificate and clientKey, not several" -}}
+{{- end -}}
+{{- if and .clientCertificate.secretName (ne .provider "entra") -}}
+{{- fail "idp.clientCertificate is Entra's; an OIDC IdP takes idp.clientKey" -}}
+{{- end -}}
+{{- if and .clientKey.secretName (eq .provider "entra") -}}
+{{- fail "idp.clientKey is an OIDC IdP's; Entra takes idp.clientCertificate" -}}
+{{- end -}}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "byward.fullname" . }}
+  labels:
+    {{- include "byward.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  {{- if not $postgres }}
+  # SQLite: an upgrade stops the old pod before the new one opens the same volume.
+  strategy: {type: Recreate}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "byward.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "byward.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        {{- if not $postgres }}
+        fsGroup: 65532 # makes the data volume writable by byward's user
+        {{- end }}
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: byward
+          image: {{ include "byward.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - {name: BYWARD_PUBLIC_URL, value: {{ .Values.publicURL | quote }}}
+            {{- with .Values.upstreamURL }}
+            - {name: BYWARD_UPSTREAM_URL, value: {{ . | quote }}}
+            {{- end }}
+            - {name: BYWARD_LISTEN, value: {{ printf "0.0.0.0:%v" .Values.ports.listener | quote }}}
+            - {name: BYWARD_INTERNAL_LISTEN, value: {{ printf ":%v" .Values.ports.internal | quote }}}
+            - {name: BYWARD_IDP, value: {{ .Values.idp.provider | quote }}}
+            {{- if eq .Values.idp.provider "entra" }}
+            - {name: BYWARD_ENTRA_TENANT, value: {{ .Values.idp.entra.tenant | quote }}}
+            - {name: BYWARD_ENTRA_CLIENT_ID, value: {{ .Values.idp.entra.clientID | quote }}}
+            {{- else }}
+            {{- with .Values.idp.oidc.issuer }}
+            - {name: BYWARD_OIDC_ISSUER, value: {{ . | quote }}}
+            {{- end }}
+            - {name: BYWARD_OIDC_CLIENT_ID, value: {{ .Values.idp.oidc.clientID | quote }}}
+            {{- end }}
+            {{- if eq (len $cred) 3 }}
+            - {name: {{ index $cred 2 }}, value: {{ printf "/run/secrets/byward/idp/%s" (index $cred 1) | quote }}}
+            {{- end }}
+            - {name: BYWARD_KEYS_DIR, value: /run/secrets/byward/keys}
+            - {name: BYWARD_ASSERTION_KEYS_DIR, value: /run/secrets/byward/assertion-keys}
+            {{- if $postgres }}
+            - {name: BYWARD_STORE_POSTGRES_DSN_FILE, value: {{ printf "/run/secrets/byward/postgres/%s" .Values.store.postgres.dsnKey | quote }}}
+            {{- else }}
+            # The keys come from read-only Secret volumes, so the restore counter moves onto the data
+            # volume, outside state/ (docs/how-to/deploy.md, section 2).
+            - {name: BYWARD_STORE_COUNTER_FILE, value: /var/lib/byward/store-writes}
+            {{- end }}
+            {{- if .Values.tls.secretName }}
+            - {name: BYWARD_TLS_CERT_FILE, value: /run/secrets/byward/tls/tls.crt}
+            - {name: BYWARD_TLS_KEY_FILE, value: /run/secrets/byward/tls/tls.key}
+            {{- end }}
+            {{- if .Values.resourcesFile.configMapName }}
+            - {name: BYWARD_RESOURCES_FILE, value: {{ printf "/etc/byward/resources/%s" .Values.resourcesFile.key | quote }}}
+            {{- end }}
+            {{- if .Values.caBundle.configMapName }}
+            # The private CA beside the image's public roots (docs/how-to/private-ca.md).
+            - {name: SSL_CERT_DIR, value: "/etc/byward/ca:/etc/ssl/certs"}
+            {{- end }}
+            {{- with .Values.trustedProxies }}
+            - {name: BYWARD_TRUSTED_PROXIES, value: {{ . | quote }}}
+            {{- end }}
+            {{- range .Values.secretFiles }}
+            {{- if .setting }}
+            - {name: {{ .setting }}, value: {{ printf "/run/secrets/byward/files/%s/%s" .name .key | quote }}}
+            {{- end }}
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - {name: {{ $name }}, value: {{ $value | toString | quote }}}
+            {{- end }}
+          ports:
+            - {name: listener, containerPort: {{ .Values.ports.listener }}}
+            - {name: internal, containerPort: {{ .Values.ports.internal }}}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.preStopSleepSeconds }}
+          lifecycle:
+            preStop:
+              # The image has no sleep binary: the kubelet's own handler.
+              sleep: {seconds: {{ .Values.preStopSleepSeconds }}}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            {{- if not $postgres }}
+            - {name: data, mountPath: /var/lib/byward}
+            {{- end }}
+            - {name: sealing-keys, mountPath: /run/secrets/byward/keys, readOnly: true}
+            - {name: assertion-keys, mountPath: /run/secrets/byward/assertion-keys, readOnly: true}
+            {{- if eq (len $cred) 3 }}
+            - {name: idp, mountPath: /run/secrets/byward/idp, readOnly: true}
+            {{- end }}
+            {{- if $postgres }}
+            - {name: postgres, mountPath: /run/secrets/byward/postgres, readOnly: true}
+            {{- end }}
+            {{- if .Values.tls.secretName }}
+            - {name: tls, mountPath: /run/secrets/byward/tls, readOnly: true}
+            {{- end }}
+            {{- if .Values.resourcesFile.configMapName }}
+            - {name: resources, mountPath: /etc/byward/resources, readOnly: true}
+            {{- end }}
+            {{- if .Values.caBundle.configMapName }}
+            - {name: ca, mountPath: /etc/byward/ca, readOnly: true}
+            {{- end }}
+            {{- range .Values.secretFiles }}
+            - {name: {{ printf "file-%s" .name }}, mountPath: {{ printf "/run/secrets/byward/files/%s" .name }}, readOnly: true}
+            {{- end }}
+      volumes:
+        {{- if not $postgres }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.store.sqlite.existingClaim | default (printf "%s-data" (include "byward.fullname" .)) }}
+        {{- end }}
+        - {name: sealing-keys, secret: {secretName: {{ .Values.keys.sealingSecretName | quote }}}}
+        - {name: assertion-keys, secret: {secretName: {{ .Values.keys.assertionSecretName | quote }}}}
+        {{- if eq (len $cred) 3 }}
+        - {name: idp, secret: {secretName: {{ index $cred 0 | quote }}, items: [{key: {{ index $cred 1 | quote }}, path: {{ index $cred 1 | quote }}}]}}
+        {{- end }}
+        {{- if $postgres }}
+        - {name: postgres, secret: {secretName: {{ $postgres | quote }}, items: [{key: {{ .Values.store.postgres.dsnKey | quote }}, path: {{ .Values.store.postgres.dsnKey | quote }}}]}}
+        {{- end }}
+        {{- with .Values.tls.secretName }}
+        - {name: tls, secret: {secretName: {{ . | quote }}}}
+        {{- end }}
+        {{- if .Values.resourcesFile.configMapName }}
+        - {name: resources, configMap: {name: {{ .Values.resourcesFile.configMapName | quote }}}}
+        {{- end }}
+        {{- with .Values.caBundle.configMapName }}
+        - {name: ca, configMap: {name: {{ . | quote }}}}
+        {{- end }}
+        {{- range .Values.secretFiles }}
+        - {name: {{ printf "file-%s" .name }}, secret: {secretName: {{ .secretName | quote }}, items: [{key: {{ .key | quote }}, path: {{ .key | quote }}}]}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -28,7 +28,7 @@ jobs:
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           cache: false # never restore a cache into a release build
-          install_args: go goreleaser syft cosign jq go:github.com/google/go-licenses/v2
+          install_args: go goreleaser syft cosign jq helm go:github.com/google/go-licenses/v2
       # Multi-platform manifests with attestations need the docker-container driver.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -80,4 +80,42 @@ jobs:
         with:
           subject-name: ghcr.io/byward-dev/byward
           subject-digest: ${{ steps.image-fips.outputs.digest }}
+          push-to-registry: true
+      # The Helm chart (#946): packaged with the standard image's digest, pushed beside the image as
+      # an OCI chart, then signed and attested as the image is. A new GHCR package starts private: a
+      # maintainer makes ghcr.io/byward-dev/charts/byward public once, after its first push
+      # (docs/maintainers/release.md).
+      - id: chart-package
+        name: Package the chart
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        # Assigned first: inside echo's arguments the script's failure would not fail the step.
+        run: |
+          path=$(mise exec -- sh scripts/chart-package.sh "${GITHUB_REF_NAME#v}" "$IMAGE_DIGEST" dist/chart)
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+      - id: chart
+        name: Push the chart
+        env:
+          CHART_PACKAGE: ${{ steps.chart-package.outputs.path }}
+          GH_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | mise exec -- helm registry login ghcr.io --username "$GH_ACTOR" --password-stdin
+          mise exec -- helm push "$CHART_PACKAGE" oci://ghcr.io/byward-dev/charts > dist/chart/push.log 2>&1 || { cat dist/chart/push.log; exit 1; }
+          cat dist/chart/push.log
+          digest=$(sed -n 's/^Digest: //p' dist/chart/push.log)
+          sh scripts/digest-check.sh "$digest" || { echo "no single chart digest in helm push's output" >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign the chart
+        env:
+          CHART: ghcr.io/byward-dev/charts/byward@${{ steps.chart.outputs.digest }}
+        run: |
+          mise exec -- cosign sign --yes "$CHART"
+          mise exec -- cosign verify "$CHART" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github.com/byward-dev/byward/\.github/workflows/release\.yml@refs/tags/v' >/dev/null
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/byward-dev/charts/byward
+          subject-digest: ${{ steps.chart.outputs.digest }}
           push-to-registry: true

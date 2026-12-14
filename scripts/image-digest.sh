@@ -8,6 +8,6 @@ digest=$(jq -r --arg ref "$ref" '[.[] | select(.type == "Docker Image" and .name
 [ -n "$digest" ] || { echo "image-digest: no digest for $ref in dist/artifacts.json" >&2; exit 1; }
 [ "$(printf '%s\n' "$digest" | wc -l | tr -d ' ')" = 1 ] \
   || { echo "image-digest: $ref has more than one digest: $digest" >&2; exit 1; }
-printf '%s' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' \
+sh scripts/digest-check.sh "$digest" \
   || { echo "image-digest: malformed digest for $ref: $digest" >&2; exit 1; }
 printf '%s\n' "$digest"
