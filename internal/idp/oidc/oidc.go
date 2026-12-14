@@ -431,7 +431,7 @@ func (p *Provider) identity(ctx context.Context, raw, nonce string) (idp.Identit
 }
 
 // identityOf maps a verified token's claims to the user (ID tokens, and ID-JAGs, ADR-0034 §5):
-// the subject claim, the hosted domain, and the roles and groups claims. issuer is the identity's
+// the subject claim, and the roles and groups claims; the hd claim is kept for the gate (#1022). issuer is the identity's
 // Issuer, and kind names the token in errors.
 func (p *Provider) identityOf(claims map[string]any, issuer, kind string) (idp.Identity, error) {
 	subject := idp.StringClaim(claims, p.cfg.SubjectClaim)

@@ -34,6 +34,8 @@ rate-limit them (`oidc/jwks.go`).
    claim (`email`, `preferred_username`, `upn`) logs a startup warning.
    _Amended 2026-11-14 (#286):_ the roles and groups claims are configurable too (below).
    _Amended by ADR-0030:_ the decision in full.
+   _Amended 2026-12-14 (#1022):_ the adapter no longer checks `hd`; Google gets it as a hint, and
+   the access gate's hosted domains decide (ADR-0015).
 3. **`internal/idp/entra` builds on the generic adapter** (ADR-0012); its subject key is fixed.
 4. **Client credentials are an injected service** shared by all adapters: client secret from
    `*_FILE`; `private_key_jwt` with a key file; a client assertion read from a file on every call

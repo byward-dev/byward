@@ -117,8 +117,8 @@ func TestGoogleRefusesAUserOutsideTheHostedDomainsAtTheGate(t *testing.T) {
 				back := newTestBrowser(t, h.URL, public).callback(fake, nil)
 				denied := auditRecords(t, logs.String(), audit.AccessDenied)
 				if hd == "contoso.example" {
-					if back.StatusCode != http.StatusFound || len(denied) != 0 {
-						t.Fatalf("a listed domain: %d and %d access_denied events, want a redirect with the code", back.StatusCode, len(denied))
+					if back.StatusCode != http.StatusFound || !strings.Contains(back.Header.Get("Location"), "code=") || len(denied) != 0 {
+						t.Fatalf("a listed domain: %d to %q and %d access_denied events, want a redirect with the code", back.StatusCode, back.Header.Get("Location"), len(denied))
 					}
 					return
 				}
