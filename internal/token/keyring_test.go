@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/secretfile"
 )
@@ -255,5 +256,35 @@ func TestTheChecksRefusalComesBeforeTheFileIsRead(t *testing.T) {
 	_, err := LoadKeyRing(dir, func(path string) error { return fmt.Errorf("secret file %s: refused by the check", path) })
 	if err == nil || !strings.Contains(err.Error(), "refused by the check") || strings.Contains(err.Error(), "base64") {
 		t.Fatalf("err = %v, want the check's refusal, not the content error", err)
+	}
+}
+
+func TestAnEphemeralRingOpensOnlyWhatItSealed(t *testing.T) {
+	now := func() time.Time { return time.Unix(1_800_000_000, 0) }
+	box := func(t *testing.T) *Box {
+		t.Helper()
+		r, err := NewEphemeralKeyRing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.KeyIDs(); !slices.Equal(got, []string{EphemeralKeyID}) {
+			t.Fatalf("key IDs = %v, want one ephemeral key", got)
+		}
+		b, err := NewBox(r, PurposeGatewaySession, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	mine, other := box(t), box(t)
+	sealed, err := mine.Seal([]byte(`{"v":1}`), now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := mine.Open(sealed); err != nil || string(got) != `{"v":1}` {
+		t.Fatalf("own ring: Open = %q, %v", got, err)
+	}
+	if _, err := other.Open(sealed); err == nil {
+		t.Fatal("a second ephemeral ring opened the first ring's seal; the key must be random per ring")
 	}
 }

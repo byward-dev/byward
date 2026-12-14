@@ -4,7 +4,8 @@
 // tools/call, prompts/get and resources/read to its one upstream. Every list and call reads the
 // caller's visible catalogue, and a name missing from it is the only path to "unknown" (§20).
 //
-// This slice serves the stateless pair only (§10): a 2026-07-28 client and 2026-07-28 upstreams.
+// It serves 2026-07-28 upstreams, to 2026-07-28 clients, statelessly, and to 2025-11-25 clients
+// through the client adapter (legacy.go), whose sessions are sealed in their Mcp-Session-Id (§10).
 // Each sub-request goes through its upstream's own handler, the relay a direct resource has, which
 // sets the upstream's URL, credential, header strips and identity assertion (invariants 1, 16, 22);
 // the core sets the MCP headers itself and never copies the client's (#917 G1).
@@ -44,6 +45,10 @@ type Upstream struct {
 // Config is a gateway resource's.
 type Config struct {
 	Upstreams []Upstream
+	// Resource is the gateway resource's name, which its 2025-11-25 sessions are bound to (invariant 21).
+	Resource string
+	// Sessions seals its 2025-11-25 client sessions; without a Box, only 2026-07-28 clients are served.
+	Sessions Sessions
 	// ListTimeout bounds one upstream's tools/list, all its pages (§5: lists have their own short
 	// timeout). CacheFor is how long an upstream's list is kept to resolve calls (§20).
 	ListTimeout, CacheFor time.Duration
@@ -134,7 +139,7 @@ type request struct {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost { // no 2025-11-25 GET stream, no sessions to DELETE (§10's stateless pair)
+	if r.Method != http.MethodPost { // no 2025-11-25 GET stream yet, and a sealed session cannot be DELETEd (legacy.go)
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -154,6 +159,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	msg, env, fault := mcpmessage.Parse(body) // a batch is refused here (§4)
 	if fault != nil {
 		writeJSON(w, http.StatusBadRequest, answer.Error(nil, fault.Code, fault.Message))
+		return
+	}
+	if g.legacyClient(r, env.Method) { // a 2025-11-25 client: its session, then the core (§3)
+		g.legacy(w, r, env, msg)
 		return
 	}
 	switch env.Kind() {
@@ -185,8 +194,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeHeaderMismatch, "Header mismatch: "+err.Error()))
 		return
 	}
-	req := request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version}
-	switch env.Method {
+	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version})
+}
+
+// dispatch serves req, a request in the core's 2026-07-28 terms, whichever era's client sent it: a
+// 2025-11-25 client's reaches it through the client adapter (legacy.go), which reshapes the answer.
+func (g *Gateway) dispatch(w http.ResponseWriter, req request) {
+	switch req.method {
 	case "server/discover":
 		writeResult(w, req.id, discoverResult)
 	case "ping":

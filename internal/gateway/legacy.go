@@ -1,0 +1,274 @@
+package gateway
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/upstream/answer"
+)
+
+// LegacyVersion is the protocol version of the 2025-11-25 client adapter (ADR-0036 §3). Such a client
+// opens a session with initialize; the session's resumable part is sealed in its Mcp-Session-Id, so
+// any replica serves it (§10: a legacy client with modern upstreams).
+const LegacyVersion = "2025-11-25"
+
+// Sessions seals and opens the 2025-11-25 client sessions of a gateway resource.
+type Sessions struct {
+	// Box seals the session state, with authentication or without (§17, P5-6), under a purpose of its
+	// own (token.PurposeGatewaySession), so a direct resource's session ID never opens as one.
+	Box *token.Box
+	// Lifetime bounds a session: past it, its ID gets 404 and the client initializes again.
+	Lifetime time.Duration
+	// Rejected is told of each session ID refused, and why: the audit's session_rejected (invariant 13).
+	Rejected func(r *http.Request, reason string)
+}
+
+// Why a session ID is refused, on the audit stream; the client only ever sees 404.
+const (
+	RejectedInvalid       = "invalid or expired session ID"
+	RejectedOtherCaller   = "session of another caller"
+	RejectedOtherResource = "session of another resource"
+)
+
+// maxSessionState bounds the session state before it is sealed, so a client's info and capabilities
+// cannot push the Mcp-Session-Id past what proxies in front of byward take (§10's 8 KB header budget).
+const maxSessionState = 2 << 10
+
+// sessionState is a 2025-11-25 client session's resumable part (§10), sealed as raw JSON (§17, P5-4):
+// the resource and caller it is bound to (invariants 13, 21), the protocol version, and what the
+// client's initialize gave. ID tells two sessions of one caller apart.
+type sessionState struct {
+	ID       string          `json:"id"`
+	Resource string          `json:"r"`
+	Caller   string          `json:"k"`
+	Version  string          `json:"v"`
+	Info     json.RawMessage `json:"i,omitempty"`
+	Caps     json.RawMessage `json:"c,omitempty"`
+}
+
+// legacyClient reports whether r comes from a 2025-11-25 client: one that opens a session, or presents
+// one. A 2026-07-28 client does neither.
+func (g *Gateway) legacyClient(r *http.Request, method string) bool {
+	return g.c.Sessions.Box != nil && (method == "initialize" || len(r.Header.Values(mcpsession.Header)) > 0)
+}
+
+// legacy serves a 2025-11-25 client's message msg: initialize opens a session; any other message needs
+// one, opened from its Mcp-Session-Id, and goes to the core in 2026-07-28 terms. GET and DELETE are
+// answered 405 before this (ServeHTTP): there is no stream to open yet, and a sealed session cannot be
+// ended early, both of which 2025-11-25 allows.
+func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.Envelope, msg []byte) {
+	ids := r.Header.Values(mcpsession.Header)
+	if env.Method == "initialize" {
+		switch {
+		case len(ids) > 0:
+			http.Error(w, "initialize opens a session: send it without "+mcpsession.Header, http.StatusBadRequest)
+		case env.Kind() != mcpmessage.KindRequest:
+			writeJSON(w, http.StatusBadRequest, answer.Error(nil, mcpmessage.CodeInvalidRequest, "Invalid Request: initialize is a request"))
+		default:
+			g.initialize(w, r, env.ID, msg)
+		}
+		return
+	}
+	if len(ids) > 1 {
+		http.Error(w, "send one "+mcpsession.Header, http.StatusBadRequest)
+		return
+	}
+	st, reason := g.openSession(r, ids[0])
+	if reason != "" {
+		if g.c.Sessions.Rejected != nil {
+			g.c.Sessions.Rejected(r, reason)
+		}
+		http.Error(w, "session not found", http.StatusNotFound) // 2025-11-25: the client initializes again
+		return
+	}
+	if v := r.Header.Get(mcpheader.ProtocolVersion); v != "" && v != st.Version {
+		http.Error(w, "unsupported "+mcpheader.ProtocolVersion+": this session speaks "+st.Version, http.StatusBadRequest)
+		return
+	}
+	switch env.Kind() {
+	case mcpmessage.KindNotification: // notifications/initialized, a cancellation: nothing is held open for them
+		w.WriteHeader(http.StatusAccepted)
+		return
+	case mcpmessage.KindResponse:
+		writeJSON(w, http.StatusBadRequest, answer.Error(nil, mcpmessage.CodeInvalidRequest, "Invalid Request: this server sent no request to answer"))
+		return
+	}
+	var p struct {
+		Params map[string]json.RawMessage `json:"params"`
+	}
+	_ = json.Unmarshal(msg, &p) // Parse has read it
+	if g.c.Read != nil {
+		g.c.Read(r, env.Method, bodyName(env.Method, p.Params))
+	}
+	if env.Method == "server/discover" { // a 2026-07-28 method; this client's initialize discovered
+		writeJSON(w, http.StatusOK, answer.Error(env.ID, mcpmessage.CodeMethodNotFound, "Method not found"))
+		return
+	}
+	lw := &legacyWriter{header: http.Header{}}
+	g.dispatch(lw, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version})
+	lw.answer(w, env.ID)
+}
+
+// initialize opens a 2025-11-25 session for r's caller, from the client's initialize msg, and answers
+// with its sealed ID. The gateway's capabilities name tools only: list_changed is not served yet.
+func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.RawMessage, msg []byte) {
+	var p struct {
+		Params struct {
+			Info json.RawMessage `json:"clientInfo"`
+			Caps json.RawMessage `json:"capabilities"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(msg, &p) != nil {
+		writeJSON(w, http.StatusOK, answer.Error(id, mcpmessage.CodeInvalidParams, "Invalid params"))
+		return
+	}
+	st := sessionState{ID: randomID(), Resource: g.c.Resource, Caller: callerOf(r), Version: LegacyVersion, Info: p.Params.Info, Caps: p.Params.Caps}
+	plain, err := json.Marshal(st)
+	if err != nil || len(plain) > maxSessionState {
+		writeJSON(w, http.StatusOK, answer.Error(id, mcpmessage.CodeInvalidParams, "Invalid params: the client's info and capabilities are too large"))
+		return
+	}
+	sealed, err := g.c.Sessions.Box.Seal(plain, g.c.Now().Add(g.c.Sessions.Lifetime))
+	if err != nil {
+		g.c.Log.ErrorContext(r.Context(), "sealing the gateway session failed", "error", err)
+		writeJSON(w, http.StatusOK, answer.Error(id, mcpmessage.CodeInternalError, "Internal error"))
+		return
+	}
+	w.Header().Set(mcpsession.Header, mcpsession.Prefix+sealed)
+	writeResult(w, id, initializeResult)
+}
+
+// initializeResult is the gateway's answer to a 2025-11-25 initialize.
+var initializeResult = json.RawMessage(`{"protocolVersion":"` + LegacyVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"byward","version":"gateway"}}`)
+
+// openSession opens id for r: sealed by this resource's box, not expired, for this resource and r's
+// caller. reason says why it is refused, "" when it is not.
+func (g *Gateway) openSession(r *http.Request, id string) (sessionState, string) {
+	var st sessionState
+	body, ok := strings.CutPrefix(id, mcpsession.Prefix)
+	if !ok {
+		return st, RejectedInvalid
+	}
+	plain, err := g.c.Sessions.Box.Open(body)
+	if err != nil || json.Unmarshal(plain, &st) != nil || st.ID == "" || st.Version != LegacyVersion {
+		return sessionState{}, RejectedInvalid
+	}
+	switch {
+	case st.Resource != g.c.Resource:
+		return sessionState{}, RejectedOtherResource
+	case st.Caller != callerOf(r):
+		return sessionState{}, RejectedOtherCaller
+	}
+	return st, ""
+}
+
+// coreRequest is r as the core reads it: without the 2026-07-28 headers the core takes from a modern
+// client (Mcp-Method, Mcp-Name, Mcp-Param-*), which a 2025-11-25 client does not send and the core
+// would pass on unchecked, since this client's body is not checked against them.
+func coreRequest(r *http.Request) *http.Request {
+	r = r.Clone(r.Context())
+	for k := range r.Header {
+		if k == mcpheader.Method || k == mcpheader.Name || strings.HasPrefix(k, mcpheader.MCPParamPrefix) {
+			r.Header.Del(k)
+		}
+	}
+	return r
+}
+
+// metaPrefix starts the keys of the protocol's own _meta, in any case.
+const metaPrefix = "io.modelcontextprotocol/"
+
+// modernParams are a 2025-11-25 request's params in 2026-07-28 terms: its _meta keeps the client's own
+// keys (a progress token) and gains the protocol version and client info its session holds. Any key
+// the client put under the protocol's own prefix is dropped, in any case, so it never stands beside
+// the gateway's. The upstream is told of no client capabilities: nothing carries its requests back
+// to a 2025-11-25 client yet.
+func modernParams(params map[string]json.RawMessage, st sessionState) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(params)+1)
+	for k, v := range params {
+		out[k] = v
+	}
+	meta := map[string]json.RawMessage{}
+	_ = json.Unmarshal(params["_meta"], &meta) // not an object: none of the client's keys
+	for k := range meta {
+		if strings.HasPrefix(strings.ToLower(k), metaPrefix) {
+			delete(meta, k)
+		}
+	}
+	meta[metaPrefix+"protocolVersion"] = json.RawMessage(`"` + Version + `"`)
+	meta[metaPrefix+"clientCapabilities"] = json.RawMessage(`{}`)
+	if len(st.Info) > 0 {
+		meta[metaPrefix+"clientInfo"] = st.Info
+	}
+	out["_meta"], _ = json.Marshal(meta)
+	return out
+}
+
+// legacyWriter holds the core's answer to a 2025-11-25 client's request until it is reshaped.
+type legacyWriter struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (w *legacyWriter) Header() http.Header { return w.header }
+
+func (w *legacyWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+
+func (w *legacyWriter) Write(b []byte) (int, error) {
+	w.WriteHeader(http.StatusOK)
+	return w.body.Write(b)
+}
+
+// modernOnly are a 2026-07-28 result's keys a 2025-11-25 client has no use for.
+var modernOnly = []string{"resultType", "ttlMs", "cacheScope"}
+
+// answer writes the core's answer to w in 2025-11-25 terms: a result loses modernOnly's keys, and a
+// result that asks the client for input, which a 2025-11-25 client cannot give through the gateway
+// yet, becomes a tool result with isError.
+func (w *legacyWriter) answer(out http.ResponseWriter, id json.RawMessage) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(w.body.Bytes(), &m) != nil || m["result"] == nil {
+		writeJSON(out, w.status, w.body.Bytes()) // an error, or an HTTP error the core wrote: as it is
+		return
+	}
+	var res map[string]json.RawMessage
+	if json.Unmarshal(m["result"], &res) != nil {
+		writeJSON(out, w.status, w.body.Bytes())
+		return
+	}
+	var kind string
+	_ = json.Unmarshal(res["resultType"], &kind)
+	if kind != "" && kind != "complete" {
+		writeJSON(out, http.StatusOK, answer.JSONRPC("tools/call", id, "The tool asked for input this client cannot give through the gateway; use a client that speaks MCP "+Version+".", nil))
+		return
+	}
+	for _, k := range modernOnly {
+		delete(res, k)
+	}
+	m["result"], _ = json.Marshal(res)
+	writeJSON(out, w.status, answer.Encode(m))
+}
+
+// randomID is 16 random bytes, base64url.
+func randomID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}

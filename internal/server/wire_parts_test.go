@@ -60,6 +60,7 @@ func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
 		{"parts/consent", parts.consentBox, token.PurposeConsent},
 		{"parts/consent hint", parts.hintBox, token.PurposeConsentHint},
 		{"parts/MCP session", parts.sessionBox, token.PurposeMCPSession},
+		{"parts/gateway session", parts.gatewayBox, token.PurposeGatewaySession},
 		{"broker/LoginBox", broker.LoginBox, token.PurposeLogin},
 		{"broker/IdPTokenBox", broker.IdPTokenBox, token.PurposeIdPTokens},
 		{"broker/ConsentBox", broker.ConsentBox, token.PurposeConsent},

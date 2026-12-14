@@ -30,6 +30,7 @@ type authParts struct {
 	sealers                               map[string]*token.Sealer
 	loginBox, idpBox, consentBox, hintBox *token.Box
 	sessionBox                            *token.Box
+	gatewayBox                            *token.Box // a gateway resource's 2025-11-25 client sessions (ADR-0036 §10)
 	static                                *registration.StaticRegistry
 	// jti is the private_key_jwt replay cache, shared by static, CIMD and DCR clients. It keeps its
 	// IDs in the store, which buildAuth binds once it is open.
@@ -152,7 +153,7 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 	for _, b := range []struct {
 		box     **token.Box
 		purpose token.Purpose
-	}{{&p.loginBox, token.PurposeLogin}, {&p.idpBox, token.PurposeIdPTokens}, {&p.consentBox, token.PurposeConsent}, {&p.hintBox, token.PurposeConsentHint}, {&p.sessionBox, token.PurposeMCPSession}} {
+	}{{&p.loginBox, token.PurposeLogin}, {&p.idpBox, token.PurposeIdPTokens}, {&p.consentBox, token.PurposeConsent}, {&p.hintBox, token.PurposeConsentHint}, {&p.sessionBox, token.PurposeMCPSession}, {&p.gatewayBox, token.PurposeGatewaySession}} {
 		if *b.box, err = token.NewBox(ring, b.purpose, nil); err != nil {
 			return nil, err
 		}

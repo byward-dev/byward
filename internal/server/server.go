@@ -13,6 +13,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
@@ -266,7 +267,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, stdios upstream, err error) {
 	pool := stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
 	var ups []*upstream
-	for i, u := range units { // one per resource
+	var noAuth *gateway.Sessions // made at the first gateway resource without authentication, shared by all
+	for i, u := range units {    // one per resource
 		r := &cfg.Resources[i]
 		m := mount{resource: r, validator: resource.NoTokens{}}
 		rus := r.Upstreams()
@@ -288,7 +290,20 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 		}
 		m.up = handlers[0]
 		if r.IsGateway() {
-			m.up = gatewayHandler(ctx, r, handlers, revoked, log, o)
+			var sessions gateway.Sessions
+			switch {
+			case u != nil:
+				sessions = u.gatewaySessions
+			case noAuth != nil:
+				sessions = *noAuth
+			default:
+				s, err := noAuthSessions(o)
+				if err != nil {
+					return nil, upstream{}, err
+				}
+				noAuth, sessions = &s, s
+			}
+			m.up = gatewayHandler(ctx, r, handlers, revoked, sessions, log, o)
 		}
 		mounts = append(mounts, m)
 	}

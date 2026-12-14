@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -177,19 +178,49 @@ func readKey(path, id string) (*key, error) {
 		return nil, fmt.Errorf("token: key file %q: %w", id, err)
 	}
 	defer clear(material)
+	k, err := newKey(id, material)
+	if err != nil {
+		return nil, fmt.Errorf("token: key file %q: %w", id, err)
+	}
+	return k, nil
+}
+
+// newKey is the key id over material: one AEAD per purpose, each under its derived key. The ring
+// key itself seals and opens nothing (#985).
+func newKey(id string, material []byte) (*key, error) {
 	k := &key{id: id, derived: make(map[Purpose]cipher.AEAD, len(purposes))}
 	for _, p := range purposes {
 		dk, err := derive(material, p)
 		if err != nil {
-			return nil, fmt.Errorf("token: key file %q: %w", id, err)
+			return nil, err
 		}
 		k.derived[p], err = newAEAD(dk)
 		clear(dk)
 		if err != nil {
-			return nil, fmt.Errorf("token: key file %q: %w", id, err)
+			return nil, err
 		}
 	}
 	return k, nil
+}
+
+// EphemeralKeyID is the ID of NewEphemeralKeyRing's one key.
+const EphemeralKeyID = "ephemeral"
+
+// NewEphemeralKeyRing is a ring of one random key, made now and never written anywhere: what it
+// seals opens in this process only, and nowhere after a restart. It is for what must be sealed when
+// the proxy has no key directory, without authentication: a gateway resource's MCP session state
+// (ADR-0036 §17, P5-6).
+func NewEphemeralKeyRing() (*KeyRing, error) {
+	material := make([]byte, KeySize)
+	defer clear(material)
+	if _, err := rand.Read(material); err != nil {
+		return nil, err
+	}
+	k, err := newKey(EphemeralKeyID, material)
+	if err != nil {
+		return nil, err
+	}
+	return &KeyRing{signing: k, byID: map[string]*key{EphemeralKeyID: k}}, nil
 }
 
 // SigningKeyID is the ID of the key that seals new tokens.

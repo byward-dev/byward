@@ -54,13 +54,14 @@ func TestTheKDFMatchesNISTsFeedbackModeVectors(t *testing.T) {
 const derivedKeyRing = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
 
 var derivedKeys = map[Purpose]string{
-	PurposeLogin:       "0debf9051c48baa889fda664b971263c3e5c5522dff4b326552426cf1c564d4f",
-	PurposeIdPTokens:   "d7265c153ffc2588ef5922293e6a5dc76c934c03f759ab48c5ad8d965f1f8b4a",
-	PurposeConsent:     "58e40244b0c4c466abf7909ce23500ed32d9c4c8aea1920f72a2bca8d1b4819b",
-	PurposeConsentHint: "2a2001e85ee25c1c46654fefc39572031813eee7ad1a183fb9aac191668556d4",
-	PurposeMCPSession:  "a06d2ca1eac5e0adbc699957003997a090e32708a236cf402ffcc8b4112e300f",
-	PurposeAccessToken: "70fd197fd5fc7dafc15b1094e0e53f0497439b8c4edbd9784e055d9967c75dbb",
-	PurposeCode:        "501bab7b6593a7cfd297cbd3d07bf93bb2d5f93bb072cc9ddd29c3ce16026a9c",
+	PurposeLogin:          "0debf9051c48baa889fda664b971263c3e5c5522dff4b326552426cf1c564d4f",
+	PurposeIdPTokens:      "d7265c153ffc2588ef5922293e6a5dc76c934c03f759ab48c5ad8d965f1f8b4a",
+	PurposeConsent:        "58e40244b0c4c466abf7909ce23500ed32d9c4c8aea1920f72a2bca8d1b4819b",
+	PurposeConsentHint:    "2a2001e85ee25c1c46654fefc39572031813eee7ad1a183fb9aac191668556d4",
+	PurposeMCPSession:     "a06d2ca1eac5e0adbc699957003997a090e32708a236cf402ffcc8b4112e300f",
+	PurposeGatewaySession: "4444187082d58048bfb5c2f7027b8b8861b9cd8289361a8dc3f81d66e8419839",
+	PurposeAccessToken:    "70fd197fd5fc7dafc15b1094e0e53f0497439b8c4edbd9784e055d9967c75dbb",
+	PurposeCode:           "501bab7b6593a7cfd297cbd3d07bf93bb2d5f93bb072cc9ddd29c3ce16026a9c",
 }
 
 func aeadFor(t *testing.T, k []byte) cipher.AEAD {
