@@ -287,7 +287,8 @@ secrets:
 
 ## Example: Kubernetes
 
-A sketch of one replica on SQLite, with TLS ending at the ingress. Create the Secrets from the files
+The Helm chart installs this for you, one replica on SQLite or several on PostgreSQL
+([install byward with Helm](helm.md), since v0.9.0). A sketch of one replica on SQLite, with TLS ending at the ingress. Create the Secrets from the files
 of the first run:
 
 ```sh

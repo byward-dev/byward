@@ -1,0 +1,236 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "byward chart values",
+  "description": "Refuses what byward refuses at startup that the chart can see (several replicas on SQLite), a secret given inline, and a stdio upstream. internal/config/helmchart_test.go keeps the lists below in step with the settings registry and the deployment template.",
+  "type": "object",
+  "required": ["publicURL", "idp", "keys"],
+  "definitions": {
+    "inlineSecret": {
+      "description": "A secret's own variable: the chart takes every secret as a file, from a Secret (secretFiles).",
+      "enum": [
+        "BYWARD_ENTRA_CLIENT_CERTIFICATE",
+        "BYWARD_ENTRA_CLIENT_SECRET",
+        "BYWARD_OBO_CLIENT_KEY",
+        "BYWARD_OBO_CLIENT_SECRET",
+        "BYWARD_OIDC_CLIENT_KEY",
+        "BYWARD_OIDC_CLIENT_SECRET",
+        "BYWARD_STORE_POSTGRES_DSN",
+        "BYWARD_UPSTREAM_CREDENTIAL",
+        "BYWARD_UPSTREAM_ENV",
+        "BYWARD_UPSTREAM_TLS_CLIENT_CERT"
+      ]
+    },
+    "stdioSetting": {
+      "description": "A stdio upstream's setting: the chart runs HTTP upstreams only (docs/how-to/helm.md).",
+      "enum": [
+        "BYWARD_STDIO_ISOLATION",
+        "BYWARD_STDIO_ISOLATION_PATHS",
+        "BYWARD_STDIO_MAX_PROCESSES",
+        "BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE",
+        "BYWARD_STDIO_MAX_PROCESSES_PER_USER",
+        "BYWARD_STDIO_REQUEST_TIMEOUT",
+        "BYWARD_STDIO_STREAM_IDLE_TIMEOUT",
+        "BYWARD_UPSTREAM_COMMAND",
+        "BYWARD_UPSTREAM_ENV",
+        "BYWARD_UPSTREAM_ENV_FILE"
+      ]
+    },
+    "chartSetting": {
+      "description": "A variable the chart sets from its own values.",
+      "enum": [
+        "BYWARD_ASSERTION_KEYS_DIR",
+        "BYWARD_DATA_DIR",
+        "BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE",
+        "BYWARD_ENTRA_CLIENT_ID",
+        "BYWARD_ENTRA_CLIENT_SECRET_FILE",
+        "BYWARD_ENTRA_TENANT",
+        "BYWARD_IDP",
+        "BYWARD_INTERNAL_LISTEN",
+        "BYWARD_KEYS_DIR",
+        "BYWARD_LISTEN",
+        "BYWARD_OIDC_CLIENT_ID",
+        "BYWARD_OIDC_CLIENT_KEY_FILE",
+        "BYWARD_OIDC_CLIENT_SECRET_FILE",
+        "BYWARD_OIDC_ISSUER",
+        "BYWARD_PUBLIC_URL",
+        "BYWARD_RESOURCES_FILE",
+        "BYWARD_STORE_COUNTER_FILE",
+        "BYWARD_STORE_POSTGRES_DSN_FILE",
+        "BYWARD_TLS_CERT_FILE",
+        "BYWARD_TLS_KEY_FILE",
+        "BYWARD_TRUSTED_PROXIES",
+        "BYWARD_UPSTREAM_URL",
+        "SSL_CERT_DIR"
+      ]
+    },
+    "secretKey": {
+      "type": "object",
+      "properties": {
+        "secretName": {"type": "string"},
+        "key": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 58}
+  },
+  "properties": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"},
+        "tag": {"type": "string"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      },
+      "additionalProperties": false
+    },
+    "imagePullSecrets": {"type": "array"},
+    "replicas": {"type": "integer", "minimum": 1},
+    "publicURL": {"type": "string", "pattern": "^https://"},
+    "upstreamURL": {"type": "string"},
+    "idp": {
+      "type": "object",
+      "required": ["provider"],
+      "properties": {
+        "provider": {"enum": ["entra", "oidc", "google", "okta", "auth0", "keycloak"]},
+        "entra": {
+          "type": "object",
+          "properties": {"tenant": {"type": "string"}, "clientID": {"type": "string"}},
+          "additionalProperties": false
+        },
+        "oidc": {
+          "type": "object",
+          "properties": {"issuer": {"type": "string"}, "clientID": {"type": "string"}},
+          "additionalProperties": false
+        },
+        "clientSecret": {"$ref": "#/definitions/secretKey"},
+        "clientCertificate": {"$ref": "#/definitions/secretKey"},
+        "clientKey": {"$ref": "#/definitions/secretKey"}
+      },
+      "additionalProperties": false
+    },
+    "keys": {
+      "type": "object",
+      "required": ["sealingSecretName", "assertionSecretName"],
+      "properties": {
+        "sealingSecretName": {"type": "string", "minLength": 1},
+        "assertionSecretName": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "store": {
+      "type": "object",
+      "properties": {
+        "postgres": {
+          "type": "object",
+          "properties": {"dsnSecretName": {"type": "string"}, "dsnKey": {"type": "string", "minLength": 1}},
+          "additionalProperties": false
+        },
+        "sqlite": {
+          "type": "object",
+          "properties": {
+            "size": {"type": "string"},
+            "storageClassName": {"type": "string"},
+            "existingClaim": {"type": "string"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "tls": {
+      "type": "object",
+      "properties": {"secretName": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "resourcesFile": {
+      "type": "object",
+      "properties": {"configMapName": {"type": "string"}, "key": {"type": "string", "minLength": 1}},
+      "additionalProperties": false
+    },
+    "caBundle": {
+      "type": "object",
+      "properties": {"configMapName": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "trustedProxies": {"type": "string"},
+    "secretFiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "secretName", "key"],
+        "properties": {
+          "name": {"$ref": "#/definitions/name"},
+          "secretName": {"type": "string", "minLength": 1},
+          "key": {"type": "string", "minLength": 1},
+          "setting": {
+            "type": "string",
+            "pattern": "^BYWARD_[A-Z0-9_]+_FILE$",
+            "not": {"anyOf": [{"$ref": "#/definitions/stdioSetting"}, {"$ref": "#/definitions/chartSetting"}]}
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "env": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+        "not": {
+          "anyOf": [
+            {"$ref": "#/definitions/inlineSecret"},
+            {"$ref": "#/definitions/stdioSetting"},
+            {"$ref": "#/definitions/chartSetting"}
+          ]
+        }
+      },
+      "additionalProperties": {"type": ["string", "number", "boolean"]}
+    },
+    "service": {"type": "object"},
+    "ports": {
+      "type": "object",
+      "properties": {
+        "http": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "internal": {"type": "integer", "minimum": 1, "maximum": 65535}
+      },
+      "additionalProperties": false
+    },
+    "resources": {"type": "object"},
+    "livenessProbe": {"type": "object"},
+    "readinessProbe": {"type": "object"},
+    "preStopSleepSeconds": {"type": "integer", "minimum": 0},
+    "terminationGracePeriodSeconds": {"type": "integer", "minimum": 0},
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "httpFrom": {"type": "array"},
+        "internalFrom": {"type": "array"}
+      },
+      "additionalProperties": false
+    },
+    "serviceAccountName": {"type": "string"},
+    "podAnnotations": {"type": "object"},
+    "podLabels": {"type": "object"},
+    "nodeSelector": {"type": "object"},
+    "tolerations": {"type": "array"},
+    "affinity": {"type": "object"},
+    "topologySpreadConstraints": {"type": "array"}
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "description": "SQLite serves one replica: more need PostgreSQL (docs/how-to/postgres.md).",
+      "if": {"properties": {"replicas": {"minimum": 2}}, "required": ["replicas"]},
+      "then": {
+        "required": ["store"],
+        "properties": {
+          "store": {
+            "required": ["postgres"],
+            "properties": {"postgres": {"required": ["dsnSecretName"], "properties": {"dsnSecretName": {"minLength": 1}}}}
+          }
+        }
+      }
+    }
+  ]
+}

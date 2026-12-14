@@ -1,0 +1,12 @@
+apiVersion: v2
+name: byward
+description: Auth-only proxy that puts an MCP server behind OAuth 2.1 / OIDC
+type: application
+# The release sets both to the byward version it publishes (scripts/chart-package.sh); the chart in
+# the repository is never published as it stands.
+version: 0.0.0-dev
+appVersion: 0.0.0-dev
+home: https://byward.dev
+sources:
+  - https://github.com/byward-dev/byward
+keywords: [mcp, oauth, oidc, entra, proxy]

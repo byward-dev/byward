@@ -15,6 +15,11 @@ jq = "1.8.2"
 actionlint = "1.7.12"
 zizmor = "1.31.1"
 shellcheck = "0.11.0"
+# The Helm chart (charts/byward, #946): `lint:chart` (part of `check`) and `test:helm`, which installs
+# it on a throwaway kind cluster (needs Docker). kubectl stays within one minor of kind's node image.
+helm = "4.3.2"
+kind = "0.33.0"
+kubectl = "1.37.3"
 # Benchmark comparison (`bench`, scripts/bench.sh; not part of `check`). golang.org/x/perf has no
 # tagged releases, so this is the pseudo-version of a commit.
 "go:golang.org/x/perf/cmd/benchstat" = "0.0.0-20261117185222-4febdb082b2c"
@@ -90,6 +95,14 @@ run = "sh scripts/security-insights-lint.sh"
 description = "Docs lint: no wording that goes stale, every image tag and line saying latest naming the latest release, read from the git tags (scripts/docs-lint.sh), no test name in the security posture's invariants that does not exist (scripts/posture-tests-check.sh), and its dependency table matching go.mod's direct requirements (scripts/dependency-table-check.sh)"
 run = ["sh scripts/docs-lint.sh", "sh scripts/posture-tests-check.sh", "sh scripts/dependency-table-check.sh"]
 
+[tasks."lint:chart"]
+description = "The Helm chart without a cluster: helm lint, the documented installs render, every refusal refuses, and a release package pins the image by digest (scripts/chart-lint.sh)"
+run = "sh scripts/chart-lint.sh"
+
+[tasks."test:helm"]
+description = "Install the Helm chart on a throwaway kind cluster, one replica on SQLite and two on PostgreSQL, and run byward doctor in each (needs Docker; scripts/helm-kind.sh)"
+run = "sh scripts/helm-kind.sh"
+
 [tasks."test:scripts"]
 description = "Table tests for the release and CI shell scripts (no network, no Docker)"
 run = ["sh scripts/docs-lint_test.sh", "sh scripts/posture-tests-check_test.sh", "sh scripts/dependency-table-check_test.sh", "sh scripts/ci-docs-only_test.sh", "sh scripts/go-version-check_test.sh", "sh scripts/test-pins-check_test.sh", "sh scripts/conformance/compare_test.sh", "sh scripts/real-entra/run_test.sh", "sh scripts/fuzz/run_test.sh", "sh scripts/bench_test.sh"]
@@ -151,8 +164,8 @@ run = "go test -race -count=1 -v -timeout 10m -tags=integration -run '^TestInteg
 extends = "go-test"
 
 [tasks."test:integration"]
-description = "Integration tests, including the release smoke test, MCP conformance and the PostgreSQL store (needs Docker)"
-depends = ["release:smoke", "test:conformance", "test:ui", "test:assertion", "test:postgres"]
+description = "Integration tests, including the release smoke test, MCP conformance, the PostgreSQL store and the Helm chart on kind (needs Docker)"
+depends = ["release:smoke", "test:conformance", "test:ui", "test:assertion", "test:postgres", "test:helm"]
 # After the dependencies, not beside them: test:conformance builds the pinned CLI in
 # build/conformance/src and leaves it there for the Go lane's authorization suite.
 run = "mise run test:integration:go"
@@ -161,7 +174,7 @@ run = "mise run test:integration:go"
 description = "Everything CI runs without Docker, except the integration-tagged Go tests (`test:integration:go`)"
 # CI runs these tasks as parallel jobs that the required `check` job waits on (.github/workflows/ci.yml):
 # a task added here goes into one of those jobs too.
-depends = ["fmt:check", "vet", "lint", "lint:workflows", "lint:docs", "lint:security-insights", "vuln", "licenses:check", "test", "test:fips", "test:scripts"]
+depends = ["fmt:check", "vet", "lint", "lint:workflows", "lint:docs", "lint:security-insights", "lint:chart", "vuln", "licenses:check", "test", "test:fips", "test:scripts"]
 
 [tasks."licenses:check"]
 description = "Fail on a dependency licence outside the allowlist (linux and darwin build constraints)"
