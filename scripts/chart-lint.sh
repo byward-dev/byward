@@ -36,11 +36,54 @@ has sqlite "strategy: {type: Recreate}"
 has sqlite "kind: PersistentVolumeClaim"
 has sqlite "{name: BYWARD_STORE_COUNTER_FILE, value: /var/lib/byward/store-writes}"
 has sqlite '{name: BYWARD_ENTRA_CLIENT_SECRET_FILE, value: "/run/secrets/byward/idp/client-secret"}'
-has sqlite "readOnlyRootFilesystem: true"
-has sqlite "kind: NetworkPolicy"
-lacks sqlite "targetPort: internal"      # the Service never serves the internal listener
-lacks sqlite "- ports: [{port: internal}]" # nor does the default NetworkPolicy open it
+has sqlite "helm.sh/resource-policy: keep" # an uninstall keeps the store
 lacks sqlite "BYWARD_STORE_POSTGRES_DSN_FILE"
+# The hardening docs/how-to/helm.md promises, each line as the pod spec must hold it.
+for line in "automountServiceAccountToken: false" "enableServiceLinks: false" "runAsNonRoot: true" \
+  "runAsUser: 65532" "seccompProfile: {type: RuntimeDefault}" "allowPrivilegeEscalation: false" \
+  "readOnlyRootFilesystem: true" "capabilities: {drop: [ALL]}"; do
+  n=$(awk -v want="$line" '{ sub(/^ +/, ""); sub(/ +#.*$/, "") } $0 == want { n++ } END { print n + 0 }' "$tmp/sqlite.yaml")
+  [ "$n" = 1 ] || fail "sqlite: the pod spec holds '$line' as a line of its own $n times, want 1"
+done
+
+# section NAME TEMPLATE KEY ARGS...: the lines of one rendered template from "  KEY:" to its end,
+# comments and blank lines dropped, for an exact comparison: a port added in any spelling changes it.
+section() {
+  name=$1
+  template=$2
+  key=$3
+  shift 3
+  helm template byward charts/byward -f "$tmp/base.yaml" --show-only "templates/$template" "$@" \
+    | sed -n "/^  $key:/,\$p" | grep -v -e '^ *#' -e '^ *$' > "$tmp/$name.section"
+}
+# The Service serves byward's listener only, never the internal one.
+section service service.yaml ports
+printf '  ports:\n    - {name: listener, port: 8080, targetPort: listener, appProtocol: http}\n' | diff - "$tmp/service.section" >&2 \
+  || fail "the Service's ports are not byward's listener alone (above: want, then got)"
+section service-tls service.yaml ports --set tls.secretName=byward-tls
+grep -qF 'appProtocol: https}' "$tmp/service-tls.section" || fail "with tls.secretName the Service's appProtocol is not https"
+# The default NetworkPolicy admits byward's listener only; listenerFrom narrows it, internalFrom opens
+# the internal listener to the peers it names and no one else.
+section policy networkpolicy.yaml ingress
+printf '  ingress:\n    - ports: [{port: listener}]\n' | diff - "$tmp/policy.section" >&2 \
+  || fail "the default NetworkPolicy admits more than byward's listener (above: want, then got)"
+section policy-peers networkpolicy.yaml ingress --set 'networkPolicy.listenerFrom[0].podSelector.matchLabels.app=ingress' \
+  --set 'networkPolicy.internalFrom[0].podSelector.matchLabels.app=prometheus'
+cat > "$tmp/policy-peers.want" <<'WANT'
+  ingress:
+    - ports: [{port: listener}]
+      from:
+        - podSelector:
+            matchLabels:
+              app: ingress
+    - ports: [{port: internal}]
+      from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+WANT
+diff "$tmp/policy-peers.want" "$tmp/policy-peers.section" >&2 \
+  || fail "the NetworkPolicy does not admit exactly the peers listenerFrom and internalFrom name (above: want, then got)"
 
 render postgres --set replicas=3 --set store.postgres.dsnSecretName=byward-postgres \
   --set idp.provider=oidc --set idp.oidc.issuer=https://idp.example.com --set idp.oidc.clientID=c \
@@ -62,8 +105,29 @@ has extras "{name: BYWARD_TLS_KEY_FILE, value: /run/secrets/byward/tls/tls.key}"
 has extras '{name: BYWARD_RESOURCES_FILE, value: "/etc/byward/resources/resources.json"}'
 has extras '{name: SSL_CERT_DIR, value: "/etc/byward/ca:/etc/ssl/certs"}'
 has extras '{name: BYWARD_OBO_CLIENT_SECRET_FILE, value: "/run/secrets/byward/files/graph/token"}'
-has extras "- ports: [{port: internal}]"
 lacks extras "BYWARD_UPSTREAM_URL"
+# Each file's mount and volume put it where its setting points.
+has extras "{name: tls, mountPath: /run/secrets/byward/tls, readOnly: true}"
+has extras "{name: resources, mountPath: /etc/byward/resources, readOnly: true}"
+has extras '{name: resources, configMap: {name: "byward-resources"}}'
+has extras "{name: ca, mountPath: /etc/byward/ca, readOnly: true}"
+has extras "{name: file-graph, mountPath: /run/secrets/byward/files/graph, readOnly: true}"
+has extras '{name: file-graph, secret: {secretName: "graph", items: [{key: "token", path: "token"}]}}'
+has sqlite "{name: idp, mountPath: /run/secrets/byward/idp, readOnly: true}"
+has sqlite '{name: idp, secret: {secretName: "byward-idp", items: [{key: "client-secret", path: "client-secret"}]}}'
+has sqlite "{name: data, mountPath: /var/lib/byward}"
+has sqlite "{name: sealing-keys, mountPath: /run/secrets/byward/keys, readOnly: true}"
+has sqlite "{name: assertion-keys, mountPath: /run/secrets/byward/assertion-keys, readOnly: true}"
+has postgres "{name: postgres, mountPath: /run/secrets/byward/postgres, readOnly: true}"
+
+# Each IdP credential: the setting, and the file it names.
+render entracert --set idp.clientSecret.secretName= --set idp.clientCertificate.secretName=byward-idp-cert
+has entracert '{name: BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE, value: "/run/secrets/byward/idp/client-certificate.pem"}'
+has entracert '{name: idp, secret: {secretName: "byward-idp-cert", items: [{key: "client-certificate.pem", path: "client-certificate.pem"}]}}'
+render oidcsecret --set idp.provider=keycloak --set idp.oidc.issuer=https://idp.example.com/realms/r --set idp.oidc.clientID=c
+has oidcsecret '{name: BYWARD_OIDC_CLIENT_SECRET_FILE, value: "/run/secrets/byward/idp/client-secret"}'
+has oidcsecret '{name: BYWARD_OIDC_ISSUER, value: "https://idp.example.com/realms/r"}'
+lacks oidcsecret "BYWARD_ENTRA_"
 
 # refuses REASON TEXT ARGS...: helm template must fail, and its error must hold TEXT.
 refuses() {
@@ -86,6 +150,14 @@ refuses "an http public URL" "/publicURL" --set publicURL=http://mcp.example.com
 refuses "no sealing keys" "/keys/sealingSecretName" --set keys.sealingSecretName=
 refuses "two IdP credentials" "give one of clientSecret, clientCertificate and clientKey" --set idp.clientCertificate.secretName=x
 refuses "an OIDC key with Entra" "idp.clientKey is an OIDC IdP's" --set idp.clientSecret.secretName= --set idp.clientKey.secretName=x
+refuses "an Entra certificate with OIDC" "idp.clientCertificate is Entra's" --set idp.provider=oidc --set idp.oidc.issuer=https://idp.example.com \
+  --set idp.clientSecret.secretName= --set idp.clientCertificate.secretName=x
+# secretFiles may not set a variable the chart sets, nor a secret's own variable (the path would be
+# read as the secret).
+refuses "a secret file over a variable the chart sets" "/secretFiles/0/setting" --set 'secretFiles[0].name=k' \
+  --set 'secretFiles[0].secretName=k' --set 'secretFiles[0].key=k' --set 'secretFiles[0].setting=BYWARD_TLS_KEY_FILE'
+refuses "a secret file's path as the secret" "/secretFiles/0/setting" --set 'secretFiles[0].name=c' \
+  --set 'secretFiles[0].secretName=c' --set 'secretFiles[0].key=c' --set 'secretFiles[0].setting=BYWARD_UPSTREAM_CREDENTIAL'
 refuses "an unknown value" "additional properties 'replicaCount'" --set replicaCount=2
 
 # The release's package: its version, and the image by the digest given.

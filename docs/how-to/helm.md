@@ -78,7 +78,8 @@ helm install byward oci://ghcr.io/byward-dev/charts/byward --version 0.9.0 \
 ```
 
 The chart creates a 1 Gi PersistentVolumeClaim for the data directory (`store.sqlite`), and an
-uninstall keeps it: it holds the store. It runs one replica with the `Recreate` strategy, so an
+uninstall keeps it: it holds the store. Before you install again on it, wait for the old pod to
+be gone (`kubectl -n mcp get pods`), so that two processes never open the store at once. It runs one replica with the `Recreate` strategy, so an
 upgrade stops the old pod before the new one opens the volume. The keys come from read-only Secret
 volumes, so the restore counter moves onto the data volume, outside `state/`
 (`BYWARD_STORE_COUNTER_FILE`): back up `state/` by copying it
@@ -112,7 +113,8 @@ connection string then needs no `sslrootcert`. After restoring the database, run
 
 ## 4. Ingress, TLS and the network policy
 
-- **Ingress.** Point your ingress at the `byward` Service, port `service.port` (8080). Set
+- **Ingress.** Point your ingress at the `byward` Service, port `service.port` (8080). Its
+  `appProtocol` is `https` when byward serves TLS (`tls.secretName`), `http` otherwise. Set
   `trustedProxies` to the addresses it connects from ([trust the reverse proxy's addresses](deploy.md#5-trust-the-reverse-proxys-addresses)).
 - **TLS at byward.** For TLS from the ingress to byward, or to serve clients directly, set
   `tls.secretName` to a `kubernetes.io/tls` Secret, such as the one cert-manager writes
@@ -120,11 +122,12 @@ connection string then needs no `sslrootcert`. After restoring the database, run
 - **A private CA.** For an IdP, upstream or database behind a private CA, put its PEM certificates in
   a ConfigMap and set `caBundle.configMapName`. The chart adds it beside the image's public roots
   (`SSL_CERT_DIR`, [trust a private CA](private-ca.md)).
-- **The internal listener** (`/livez`, `/readyz`, `/metrics`) is on port 9090, never part of the
-  Service. The NetworkPolicy lets no pod reach it unless you list your Prometheus in
-  `networkPolicy.internalFrom`; the kubelet's probes come from the node.
+- **The internal listener** (`/livez`, `/readyz`, `/metrics` and the assertion keys' JWKS) is on
+  port 9090, never part of the Service. The NetworkPolicy lets no pod reach it unless you list it in
+  `networkPolicy.internalFrom`: your Prometheus, and an upstream that fetches the JWKS there rather
+  than at the public URL. The kubelet's probes come from the node.
 - **The network policy** admits every source to byward's listener; list your ingress controller in
-  `networkPolicy.httpFrom` to narrow it. It leaves outbound traffic open: byward reaches the IdP,
+  `networkPolicy.listenerFrom` to narrow it. It leaves outbound traffic open: byward reaches the IdP,
   the upstream and the database wherever they are.
 
 ## 5. Other settings and secrets
@@ -144,6 +147,10 @@ points at it:
 ```yaml
 secretFiles:
   - {name: upstream-credential, secretName: byward-upstream, key: token, setting: BYWARD_UPSTREAM_CREDENTIAL_FILE}
+env:
+  # The credential goes in Authorization, so the identity assertion needs a header of its own
+  # (docs/how-to/upstream-credential.md).
+  BYWARD_ASSERTION_HEADER: X-Byward-Identity
 ```
 
 Several protected resources ([serve several MCP servers](several-resources.md)): put the resources
@@ -166,19 +173,9 @@ doctor to pass in each (`mise run test:helm`).
 
 ## 7. Verify the chart
 
-Each release signs the chart and attests its provenance, as it does the image
-([verifying a release](../reference/packaging.md#verifying-a-release)). Replace `X.Y.Z` with the
-version:
-
-```sh
-cosign verify ghcr.io/byward-dev/charts/byward:X.Y.Z \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github.com/byward-dev/byward/\.github/workflows/release\.yml@refs/tags/v'
-gh attestation verify oci://ghcr.io/byward-dev/charts/byward:X.Y.Z --repo byward-dev/byward
-```
-
-The chart pins the image by digest, so a verified chart installs only the image that release
-published and signed.
+Each release signs the chart and attests its provenance, as it does the image. The commands are in
+[verifying a release](../reference/packaging.md#verifying-a-release). The chart pins the image by
+digest, so a verified chart installs only the image that release published and signed.
 
 ## Upgrade
 

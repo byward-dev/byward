@@ -67,7 +67,7 @@ spec:
             {{- with .Values.upstreamURL }}
             - {name: BYWARD_UPSTREAM_URL, value: {{ . | quote }}}
             {{- end }}
-            - {name: BYWARD_LISTEN, value: {{ printf "0.0.0.0:%v" .Values.ports.http | quote }}}
+            - {name: BYWARD_LISTEN, value: {{ printf "0.0.0.0:%v" .Values.ports.listener | quote }}}
             - {name: BYWARD_INTERNAL_LISTEN, value: {{ printf ":%v" .Values.ports.internal | quote }}}
             - {name: BYWARD_IDP, value: {{ .Values.idp.provider | quote }}}
             {{- if eq .Values.idp.provider "entra" }}
@@ -114,7 +114,7 @@ spec:
             - {name: {{ $name }}, value: {{ $value | toString | quote }}}
             {{- end }}
           ports:
-            - {name: http, containerPort: {{ .Values.ports.http }}}
+            - {name: listener, containerPort: {{ .Values.ports.listener }}}
             - {name: internal, containerPort: {{ .Values.ports.internal }}}
           {{- with .Values.livenessProbe }}
           livenessProbe:

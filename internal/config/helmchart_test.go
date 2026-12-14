@@ -2,10 +2,10 @@ package config
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -16,6 +16,7 @@ import (
 const (
 	chartSchemaPath     = "../../charts/byward/values.schema.json"
 	chartDeploymentPath = "../../charts/byward/templates/deployment.yaml"
+	chartHelpersPath    = "../../charts/byward/templates/_helpers.tpl"
 )
 
 // chartSchemaEnum reads one of the chart schema's definitions, an enum of variable names.
@@ -59,14 +60,13 @@ func TestTheHelmChartRefusesEverySecretGivenInline(t *testing.T) {
 	}
 }
 
+// stdioVariables are the variables of every stdio upstream setting: its own, and a secret's file.
+func stdioVariables() []string {
+	return slices.Collect(maps.Keys(knownVariables(SettingsIn(GroupStdioUpstream))))
+}
+
 func TestTheHelmChartRefusesEveryStdioSetting(t *testing.T) {
-	var want []string
-	for _, s := range SettingsIn(GroupStdioUpstream) {
-		want = append(want, s.Env())
-		if s.Secret() {
-			want = append(want, s.FileEnv())
-		}
-	}
+	want := stdioVariables()
 	if len(want) == 0 {
 		t.Fatal("the registry has no stdio settings: the walk checks nothing")
 	}
@@ -86,8 +86,19 @@ func TestTheHelmChartRefusesInEnvTheVariablesItSets(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\{name: ([A-Z][A-Z0-9_]*),`).FindAllStringSubmatch(string(raw), -1) {
 		set = append(set, m[1])
 	}
-	// The IdP credential's variable is built from the IdP's prefix (byward.idpCredential).
-	set = append(set, "BYWARD_ENTRA_CLIENT_SECRET_FILE", "BYWARD_OIDC_CLIENT_SECRET_FILE", "BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE", "BYWARD_OIDC_CLIENT_KEY_FILE")
+	// The IdP credential's variable comes from byward.idpCredential: a literal name, or the client
+	// secret's, built from the IdP's prefix (byward.idpPrefix: BYWARD_ENTRA or BYWARD_OIDC).
+	helpers, err := os.ReadFile(chartHelpersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`\|(BYWARD_[A-Z0-9_]+_FILE)"`).FindAllStringSubmatch(string(helpers), -1) {
+		set = append(set, m[1])
+	}
+	if !regexp.MustCompile(`\|%s_CLIENT_SECRET_FILE"`).Match(helpers) {
+		t.Fatalf("%s no longer builds the client secret's variable from the IdP's prefix", chartHelpersPath)
+	}
+	set = append(set, "BYWARD_ENTRA_CLIENT_SECRET_FILE", "BYWARD_OIDC_CLIENT_SECRET_FILE")
 	// The data directory is the data volume's mount path; moving it would leave the store off the volume.
 	set = append(set, "BYWARD_DATA_DIR")
 	if len(set) < 15 {
@@ -99,18 +110,14 @@ func TestTheHelmChartRefusesInEnvTheVariablesItSets(t *testing.T) {
 		t.Errorf("the chart schema's chartSetting is\n%v\nwant the variables the deployment template sets:\n%v", sortedSet(got), sortedSet(set))
 	}
 
-	known := map[string]bool{"SSL_CERT_DIR": true}
-	for _, s := range registry {
-		known[s.Env()] = true
-		if s.Secret() {
-			known[s.FileEnv()] = true
-		}
-	}
+	known := knownVariables(registry)
+	known["SSL_CERT_DIR"] = true
+	stdio := stdioVariables()
 	for _, name := range got {
 		if !known[name] {
 			t.Errorf("chartSetting names %s, which byward does not read", name)
 		}
-		if strings.HasPrefix(name, "BYWARD_STDIO_") {
+		if slices.Contains(stdio, name) {
 			t.Errorf("chartSetting names the stdio setting %s", name)
 		}
 	}

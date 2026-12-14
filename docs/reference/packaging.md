@@ -59,6 +59,12 @@ cosign verify ghcr.io/byward-dev/byward:vX.Y.Z \
 # Image provenance
 gh attestation verify oci://ghcr.io/byward-dev/byward:vX.Y.Z --repo byward-dev/byward
 
+# Helm chart (since v0.9.0; its version has no v): signature, then provenance
+cosign verify ghcr.io/byward-dev/charts/byward:X.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/byward-dev/byward/\.github/workflows/release\.yml@refs/tags/v'
+gh attestation verify oci://ghcr.io/byward-dev/charts/byward:X.Y.Z --repo byward-dev/byward
+
 # Archives: checksum signature, then the checksums, then provenance
 cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \

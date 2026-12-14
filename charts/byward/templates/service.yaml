@@ -13,5 +13,6 @@ spec:
   selector:
     {{- include "byward.selectorLabels" . | nindent 4 }}
   ports:
-    # Never the internal listener: /metrics and the probes stay off the Service.
-    - {name: http, port: {{ .Values.service.port }}, targetPort: http}
+    # byward's listener only, never the internal one. appProtocol tells a service mesh whether it
+    # speaks TLS itself.
+    - {name: listener, port: {{ .Values.service.port }}, targetPort: listener, appProtocol: {{ ternary "https" "http" (not (empty .Values.tls.secretName)) }}}

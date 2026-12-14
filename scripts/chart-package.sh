@@ -14,8 +14,8 @@ out=${3:-}
 # A SemVer version without a leading v, as Helm requires and as goreleaser's .Version gives it.
 printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' \
   || fail "version '$version' is not x.y.z or x.y.z-pre (no leading v)"
-printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || fail "digest '$digest' is not sha256:<64 hex>"
 [ -f charts/byward/Chart.yaml ] || fail "charts/byward not found; run from the repository root"
+sh scripts/digest-check.sh "$digest" || fail "digest '$digest' is not sha256:<64 hex>"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

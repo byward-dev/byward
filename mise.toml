@@ -201,6 +201,7 @@ depends = ["licenses"]
 run = "goreleaser release --clean"
 
 [tasks."release:smoke"]
-description = "Build a snapshot, then check dist/ (archives, SBOMs, checksums), the image contract incl. the FROM node example, and that the image serves (Linux)"
+description = "Build a snapshot, then check dist/ (archives, SBOMs, checksums), the image contract incl. the FROM node example, that the image serves (Linux), and package the Helm chart"
 depends = ["release:snapshot"]
-run = ["sh scripts/dist-check.sh", "sh scripts/image-smoke.sh"]
+# The chart is packaged as release.yml packages it, around the snapshot's image, without a push (#946).
+run = ["sh scripts/dist-check.sh", "sh scripts/image-smoke.sh", "sh scripts/chart-package.sh \"$(jq -r .version dist/metadata.json)\" \"$(sh scripts/image-digest.sh ghcr.io/byward-dev/byward:snapshot-amd64)\" dist/chart"]

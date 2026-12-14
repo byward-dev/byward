@@ -190,7 +190,7 @@
     "ports": {
       "type": "object",
       "properties": {
-        "http": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "listener": {"type": "integer", "minimum": 1, "maximum": 65535},
         "internal": {"type": "integer", "minimum": 1, "maximum": 65535}
       },
       "additionalProperties": false
@@ -204,7 +204,7 @@
       "type": "object",
       "properties": {
         "enabled": {"type": "boolean"},
-        "httpFrom": {"type": "array"},
+        "listenerFrom": {"type": "array"},
         "internalFrom": {"type": "array"}
       },
       "additionalProperties": false

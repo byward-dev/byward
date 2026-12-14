@@ -36,7 +36,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- if eq .Values.idp.provider "entra" -}}BYWARD_ENTRA{{- else -}}BYWARD_OIDC{{- end -}}
 {{- end -}}
 
-{{/* The IdP credential's volume, setting and file, as "secretName|key|setting"; empty when none is set. */}}
+{{/* The IdP credential, as "secretName|key|setting": the Secret, its key and the *_FILE setting; empty when none is set. */}}
 {{- define "byward.idpCredential" -}}
 {{- $p := include "byward.idpPrefix" . -}}
 {{- with .Values.idp -}}

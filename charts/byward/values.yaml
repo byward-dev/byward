@@ -79,6 +79,7 @@ trustedProxies: ""
 # Other secret files, each one key of a Secret mounted read-only at
 # /run/secrets/byward/files/<name>/<key>. With setting, the chart points that *_FILE setting at it:
 #   - {name: upstream-credential, secretName: my-upstream, key: token, setting: BYWARD_UPSTREAM_CREDENTIAL_FILE}
+# (and, since that credential goes in Authorization, env.BYWARD_ASSERTION_HEADER: X-Byward-Identity).
 # Without setting, name the path yourself, as a resources file does.
 secretFiles: []
 
@@ -95,9 +96,9 @@ service:
   port: 8080
   annotations: {}
 
-# The container's ports: BYWARD_LISTEN is 0.0.0.0:<http>, BYWARD_INTERNAL_LISTEN :<internal>.
+# The container's ports: BYWARD_LISTEN is 0.0.0.0:<listener>, BYWARD_INTERNAL_LISTEN :<internal>.
 ports:
-  http: 8080
+  listener: 8080
   internal: 9090
 
 resources:
@@ -121,8 +122,9 @@ networkPolicy:
   enabled: true
   # Who may reach byward's listener: NetworkPolicy peers, such as your ingress controller's namespace.
   # Empty: every source.
-  httpFrom: []
-  # Who may reach the internal listener: your Prometheus, say. Empty: no pod (the kubelet's probes
+  listenerFrom: []
+  # Who may reach the internal listener (/livez, /readyz, /metrics and the assertion keys' JWKS): your
+  # Prometheus, say, and an upstream that fetches the JWKS there. Empty: no pod (the kubelet's probes
   # come from the node, which most network plugins let through).
   internalFrom: []
 

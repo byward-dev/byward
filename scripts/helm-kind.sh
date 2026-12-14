@@ -95,6 +95,8 @@ kubectl -n "$ns" create secret generic dex-config --from-file=config.yaml="$tmp/
 pg_password=$(openssl rand -hex 24)
 printf 'postgres://byward:%s@postgres.%s.svc:5432/byward?sslmode=verify-full' "$pg_password" "$ns" > "$tmp/dsn"
 kubectl -n "$ns" create secret generic byward-postgres --from-file=dsn="$tmp/dsn" >/dev/null
+# The upstream credential, as docs/how-to/helm.md gives it (secretFiles, with its own assertion header).
+kubectl -n "$ns" create secret generic byward-upstream --from-literal=token="$(openssl rand -hex 24)" >/dev/null
 kubectl -n "$ns" create secret generic postgres-password --from-literal=password="$pg_password" >/dev/null
 
 kubectl -n "$ns" apply -f - >/dev/null <<EOF
@@ -191,8 +193,13 @@ doctor() {
   done
 }
 
-# 1. One replica on SQLite.
-helm install byward charts/byward -n "$ns" -f "$tmp/values.yaml" \
+# 1. One replica on SQLite, with the upstream credential as helm.md gives it.
+cat > "$tmp/credential.yaml" <<'EOF'
+secretFiles:
+  - {name: upstream-credential, secretName: byward-upstream, key: token, setting: BYWARD_UPSTREAM_CREDENTIAL_FILE}
+env: {BYWARD_GATE_ALLOW_EMPTY: "true", BYWARD_ASSERTION_HEADER: X-Byward-Identity}
+EOF
+helm install byward charts/byward -n "$ns" -f "$tmp/values.yaml" -f "$tmp/credential.yaml" \
   --set publicURL="https://byward.$ns.svc/mcp" --wait --timeout 180s >/dev/null \
   || fail "helm install of one replica on SQLite did not become ready"
 doctor byward
