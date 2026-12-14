@@ -9,9 +9,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
-	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
 
 // /token and /revoke accept a client assertion whose aud is the token endpoint (RFC 7523) or the
@@ -24,11 +22,7 @@ func TestClientAssertionAudIsTheTokenEndpointOrTheIssuerAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clients := `{"clients":[{"client_id":"jwt","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + string(jwks) + `}]}`
-	reg, err := registration.LoadStatic("/c.json", func(string) ([]byte, error) { return []byte(clients), nil }, registration.NewStoreJTICache(memstore.New()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	reg := staticRegistry(t, `{"clients":[{"client_id":"jwt","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":`+string(jwks)+`}]}`, nil)
 	e := newEnv(t, func(c *Config) { c.Clients = reg })
 	var md map[string]any
 	res := e.do(t, "GET", "/.well-known/oauth-authorization-server", nil, nil)
@@ -56,15 +50,7 @@ func TestClientAssertionAudIsTheTokenEndpointOrTheIssuerAlone(t *testing.T) {
 		{"the issuer with a trailing slash, one-element array", []any{advertisedIssuer + "/"}, false},
 		{"the token endpoint with a trailing slash", advertisedToken + "/", false},
 	} {
-		// authorized is the status once the client is authenticated (refresh.go and revoke.go
-		// authenticate first): the token in form is unknown.
-		for endpoint, ep := range map[string]struct {
-			form       url.Values
-			authorized int
-		}{
-			"token":  {url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"unknown"}}, http.StatusBadRequest},
-			"revoke": {url.Values{"token": {"unknown"}}, http.StatusOK},
-		} {
+		for endpoint, ep := range clientAuthEndpoints {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
 				s, err := cert.SignJWT("PS256", map[string]any{"kid": "k0"}, map[string]any{"iss": "jwt", "sub": "jwt", "aud": tc.aud,
 					"jti": fakeidp.NewGUID(), "iat": e.now.Unix(), "exp": e.now.Add(2 * time.Minute).Unix()})

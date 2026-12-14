@@ -9,9 +9,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
-	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
 
 // /token and /revoke take a private_key_jwt client's key only from its registered JWKS: an assertion
@@ -24,11 +22,7 @@ func TestClientAssertionAtTokenAndRevokeIgnoresKeysTheAssertionOffers(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	clients := `{"clients":[{"client_id":"jwt","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + string(jwks) + `}]}`
-	reg, err := registration.LoadStatic("/c.json", func(string) ([]byte, error) { return []byte(clients), nil }, registration.NewStoreJTICache(memstore.New()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	reg := staticRegistry(t, `{"clients":[{"client_id":"jwt","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":`+string(jwks)+`}]}`, nil)
 	e := newEnv(t, func(c *Config) { c.Clients = reg })
 	// As registration's authEnv.assertion (clientauth_test.go) signs one.
 	assertion := func(t *testing.T) string {
@@ -40,13 +34,7 @@ func TestClientAssertionAtTokenAndRevokeIgnoresKeysTheAssertionOffers(t *testing
 		}
 		return s
 	}
-	for endpoint, tc := range map[string]struct {
-		form       url.Values
-		authorized int // the status once the client is authenticated (refresh.go and revoke.go authenticate first): the token in form is unknown
-	}{
-		"token":  {form: url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"unknown"}}, authorized: http.StatusBadRequest},
-		"revoke": {form: url.Values{"token": {"unknown"}}, authorized: http.StatusOK},
-	} {
+	for endpoint, tc := range clientAuthEndpoints {
 		t.Run(endpoint, func(t *testing.T) {
 			post := func(t *testing.T, assertion string) int {
 				t.Helper()

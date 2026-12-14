@@ -68,8 +68,8 @@ type Client interface {
 	Authenticate(ctx context.Context, form url.Values, header http.Header, aud Audience, now time.Time) error
 }
 
-// Audience is what a private_key_jwt client assertion may name as its aud: the token endpoint
-// (RFC 7523 §3), or the issuer as the sole value (RFC 10070 §4).
+// Audience is what a private_key_jwt client assertion may name as its aud: the token endpoint,
+// anywhere in aud (RFC 7523 §3), or the issuer as the sole value (RFC 10070 §4).
 type Audience struct {
 	Issuer        string
 	TokenEndpoint string
