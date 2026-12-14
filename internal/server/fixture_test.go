@@ -147,6 +147,17 @@ func loadNoAuthConfig(t testing.TB, upstreamURL string, extra ...string) *config
 	return cfg
 }
 
+// loadNoAuthResources is the settings without authentication for the public URL
+// http://127.0.0.1:8080 and the resources file file.
+func loadNoAuthResources(t testing.TB, file string) *config.Config {
+	t.Helper()
+	cfg, _, err := config.Load(nil, []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file}, os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
 // keyRing is the sealing-key ring the server under cfg loads.
 func keyRing(t testing.TB, cfg *config.Config) *token.KeyRing {
 	t.Helper()

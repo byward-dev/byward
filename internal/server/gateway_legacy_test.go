@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpsession"
@@ -110,10 +108,7 @@ func TestALegacySessionIsSealedWithoutAuthentication(t *testing.T) {
 	ups := []any{map[string]any{"name": "a", "upstream-url": up.URL + "/mcp"}}
 	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "upstreams": ups}, map[string]any{"name": "h", "path": "/h", "upstreams": ups}}})
 	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
-	cfg, _, err := config.Load(nil, []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file}, os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadNoAuthResources(t, file)
 	logs := &logsink.Buffer{}
 	s := started(t, cfg, logging.New(logs, "json"))
 	const target = "http://127.0.0.1:8080/g"
@@ -213,10 +208,7 @@ func TestAGatewayResourceWithoutAuthenticationEndsItsLegacyUpstreamSessionAtShut
 	t.Cleanup(up.Close)
 	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "upstreams": []any{map[string]any{"name": "b", "upstream-url": up.URL + "/mcp"}}}}})
 	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
-	cfg, _, err := config.Load(nil, []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file}, os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadNoAuthResources(t, file)
 	s := started(t, cfg, logging.New(&logsink.Buffer{}, "json"))
 	const target = "http://127.0.0.1:8080/g"
 	sid := legacySession(t, s.Public.Handler, target, "")
