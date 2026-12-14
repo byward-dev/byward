@@ -25,6 +25,13 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
+- **Gateway mode (preview):** a resource with `upstreams` serves several MCP servers behind one
+  endpoint ([ADR-0036](docs/adr/0036-resource-modes.md)).
+  - Prompts and resources are merged as well as tools: a prompt as `<upstream>_<name>`, a resource as
+    `<upstream>+<uri>`, and each `prompts/get` and `resources/read` reaches only its own upstream. A
+    prompt name outside the tool-name rule, or a resource URI that is not absolute, is hidden, with a
+    WARN and a `prompt_hidden` or `resource_hidden` audit record
+    ([#1009](https://github.com/byward-dev/byward/pull/1009), [#964](https://github.com/byward-dev/byward/issues/964)).
 - **mTLS to an HTTP upstream:** `BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE` (`upstream-tls-client-cert-file`
   per upstream) is a PEM file with the client certificate byward presents to an upstream that requires
   one, read again when it changes, with no restart. `BYWARD_UPSTREAM_TLS_CA_FILE` (`upstream-tls-ca-file`)

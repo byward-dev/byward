@@ -17,25 +17,30 @@ const TimeoutMessage = "The upstream MCP server did not answer in time; try agai
 // isError (the spec's tool execution error, which reaches the model in every client); anything else
 // a JSON-RPC error -32603 carrying data.
 func JSONRPC(method string, id json.RawMessage, msg string, data any) []byte {
-	var v any
 	if method == "tools/call" {
-		v = map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
-			"content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}}
-	} else {
-		v = map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
-			"code": -32603, "message": msg, "data": data}}
+		return Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
+			"content": []map[string]string{{"type": "text", "text": msg}}, "isError": true}})
 	}
-	return Encode(v)
+	return ErrorWithData(id, -32603, msg, data)
 }
 
 // Error is a JSON-RPC error response to id with code and msg, and no data: the proxy's answer to a
 // message it refuses before any upstream sees it. A nil id answers null, as JSON-RPC 2.0 §5 asks
 // when the request's id could not be read.
 func Error(id json.RawMessage, code int, msg string) []byte {
+	return ErrorWithData(id, code, msg, nil)
+}
+
+// ErrorWithData is Error with data in the error object; a nil data is left out.
+func ErrorWithData(id json.RawMessage, code int, msg string, data any) []byte {
 	if id == nil {
 		id = json.RawMessage("null")
 	}
-	return Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
+	e := map[string]any{"code": code, "message": msg}
+	if data != nil {
+		e["data"] = data
+	}
+	return Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": e})
 }
 
 // Encode writes v as one line of JSON. No HTML escaping: the id must come back byte for byte, and

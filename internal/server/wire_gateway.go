@@ -1,15 +1,18 @@
 package server
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
 )
 
@@ -25,7 +28,7 @@ const (
 
 // gatewayHandler is gateway resource r's handler over handlers, its upstreams' in r.Gateway's order,
 // each behind its own admission (ADR-0036 §15 as amended): it audits and counts each upstream left
-// out of a list, warns of and audits each hidden tool, and gives the request's audit record what the
+// out of a list, warns of and audits each hidden tool, prompt and resource, and gives the request's audit record what the
 // gateway read from the body and where it sent the request.
 func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logger, o Observability) http.Handler {
 	ups := make([]gateway.Upstream, len(r.Gateway))
@@ -35,22 +38,34 @@ func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logge
 	}
 	return gateway.New(gateway.Config{Upstreams: ups, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
-		Omitted: func(req *http.Request, upstream, reason string) {
-			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream})
+		Omitted: func(req *http.Request, k *gateway.Kind, upstream, reason string) {
+			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream, MCPMethod: k.List()})
 			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
 		},
-		Hidden: func(upstream, tool string) {
-			log.Warn("a tool is hidden: its prefixed name is not a valid tool name (over 128 characters, or outside A-Z a-z 0-9 _ . -)",
-				"resource", r.Name, "upstream", upstream, "mcp_tool", shownTool(tool))
-			o.Audit.Record(nil, audit.Event{Name: audit.ToolHidden, Outcome: audit.Success, Resource: r.Name, Upstream: upstream, MCPTool: shownTool(tool)})
+		Hidden: func(k *gateway.Kind, upstream, name string) {
+			e := audit.Event{Outcome: audit.Success, Resource: r.Name, Upstream: upstream}
+			why, field := "its prefixed name is not a valid "+k.Noun+" name (over 128 characters, or outside A-Z a-z 0-9 _ . -)", ""
+			switch k {
+			case gateway.Tools:
+				e.Name, e.MCPTool, field = audit.ToolHidden, shownTool(name), "mcp_tool"
+			case gateway.Prompts:
+				e.Name, e.MCPPrompt, field = audit.PromptHidden, shownTool(name), "mcp_prompt"
+			case gateway.Resources:
+				e.Name, e.MCPResource, field = audit.ResourceHidden, shownURI(name), "mcp_resource"
+				why = "its URI is not an absolute URI"
+			}
+			log.Warn("a "+k.Noun+" is hidden: "+why, "resource", r.Name, "upstream", upstream, field, cmp.Or(e.MCPTool, e.MCPPrompt, e.MCPResource))
+			o.Audit.Record(nil, e)
 		},
 		Read: func(req *http.Request, method, name string) {
 			withHandled(req.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
 		},
-		Routed: func(req *http.Request, upstream, tool string) { // after any fan-out to refresh the lists: the call's own jti is next
-			withHandled(req.Context(), func(h *handled) { h.upstream, h.tool, h.jti, h.fanOut = upstream, tool, "", false })
+		Routed: func(req *http.Request, k *gateway.Kind, upstream, name string) { // after any fan-out to refresh the lists: the call's own jti is next
+			withHandled(req.Context(), func(h *handled) { h.kind, h.upstream, h.routed, h.jti, h.fanOut = k, upstream, name, "", false })
 		},
-		Unknown:   func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.unknown = true }) },
+		Unknown: func(req *http.Request, k *gateway.Kind) {
+			withHandled(req.Context(), func(h *handled) { h.kind, h.unknown = k, true })
+		},
 		FannedOut: func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.fanOut = true }) },
 	})
 }
@@ -70,6 +85,21 @@ func shownTool(tool string) string {
 		end--
 	}
 	return tool[:end]
+}
+
+// shownURI is a hidden resource's URI as the log and the audit show it. It is not an absolute
+// URI, so not as audit.ShownMCPName shows one: it is cut before any query, fragment or path
+// parameters, which can hold a credential, then as shownTool cuts it. One with an @ anywhere is not
+// shown at all: an unparsed URI's user information cannot be told from its path or query, and a
+// password may hold any of the characters a cut would stop at.
+func shownURI(uri string) string {
+	if strings.Contains(uri, "@") {
+		return logging.Hidden
+	}
+	if i := strings.IndexAny(uri, "?#;"); i >= 0 {
+		uri = uri[:i]
+	}
+	return shownTool(uri)
 }
 
 // gatewayWarnings warn of each gateway resource with more than config.WarnGatewayUpstreams upstreams:

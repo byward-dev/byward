@@ -9,6 +9,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
@@ -17,14 +18,16 @@ import (
 // handled is what the layers after auditRequests learn of a request, for its mcp_request_handled
 // record: the jti of the identity assertion withAssertion minted, empty when none was (a stdio
 // upstream, or no authentication); and in a gateway resource (ADR-0036 §15) the method and name the
-// body gives, the upstream and tool a call was routed to, whether the name was unknown, and whether
+// body gives, the upstream a call was routed to and the tool's or prompt's own name or the
+// resource's own URI there, whether the name was unknown, and whether
 // the request fanned out to every upstream, which mints one assertion per upstream and so records
 // none. Its lock lets the goroutines serving one request record theirs (#907 G4); of several jtis
 // the last one recorded is kept.
 type handled struct {
-	mu                                sync.Mutex
-	jti, method, name, upstream, tool string
-	read, unknown, fanOut             bool
+	mu                                  sync.Mutex
+	jti, method, name, upstream, routed string
+	kind                                *gateway.Kind
+	read, unknown, fanOut               bool
 }
 
 type handledKey struct{}
@@ -50,12 +53,20 @@ func (h *handled) fill(e *audit.Event) {
 	if h.read { // a gateway resource: the method and name from the body, never the headers
 		e.MCPMethod, e.MCPName = h.method, audit.ShownMCPName(h.method, h.name)
 	}
-	e.Upstream, e.MCPTool = h.upstream, h.tool
+	e.Upstream = h.upstream
+	switch h.kind {
+	case gateway.Tools:
+		e.MCPTool = h.routed
+	case gateway.Prompts:
+		e.MCPPrompt = h.routed
+	case gateway.Resources:
+		e.MCPResource = audit.ShownMCPName(h.method, h.routed)
+	}
 	if !h.fanOut {
 		e.AssertionID = h.jti
 	}
 	if h.unknown {
-		e.Outcome, e.Reason = audit.Failure, "unknown_tool"
+		e.Outcome, e.Reason = audit.Failure, "unknown_"+h.kind.Noun
 	}
 }
 

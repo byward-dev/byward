@@ -63,8 +63,9 @@ var allowed = map[string]bool{
 	// An MCP request Guard admitted (mcp_request_handled, #773): who sent it, the Mcp-Name header
 	// decoded (client-supplied text, so redacted and escaped as every value is), and the identity
 	// assertion's jti, an identifier, never the assertion. In a gateway resource, mcp_tool is the
-	// tool's name without its upstream's prefix (ADR-0036 §15), client-supplied text as mcp_name is.
-	"principal_type": true, "mcp_name": true, "mcp_tool": true, "assertion_id": true,
+	// tool's name without its upstream's prefix (ADR-0036 §15), client-supplied text as mcp_name is;
+	// mcp_prompt a prompt's, and mcp_resource a resource's URI, shown as mcp_name shows one.
+	"principal_type": true, "mcp_name": true, "mcp_tool": true, "mcp_prompt": true, "mcp_resource": true, "assertion_id": true,
 	// IdP errors (ADR-0021 §7): the IdP's error code and its own trace and correlation IDs.
 	"idp_error_code": true, "trace_id": true, "correlation_id": true,
 	// IdP alerts (#204): the IdP call and the bounded reason it needs the operator.
