@@ -361,6 +361,9 @@ func TestAHiddenToolIsWarnedOfAndAuditedOnceCut(t *testing.T) {
 	if n := strings.Count(e.logs.String(), `"msg":"a tool is hidden`); n != 2 {
 		t.Errorf("%d warnings, want one per hidden tool", n)
 	}
+	if n := len(auditRecords(t, e.logs.String(), audit.ToolHidden)); n != 2 {
+		t.Errorf("%d tool_hidden records over two lists, want one per hidden tool", n)
+	}
 }
 
 // With any one upstream of a gateway resource on a downstream API, the first or another, the
@@ -464,7 +467,8 @@ func TestOneGatewayUpstreamsAdmissionDoesNotStallAnother(t *testing.T) {
 }
 
 // A gateway resource's access tokens seal every claim any of its upstreams opts into, so each
-// upstream's minter can pick its own (#956): one opted in by its second upstream alone included.
+// upstream's minter can pick its own (#956): one opted in by either upstream alone, the first or
+// another.
 func TestAGatewayResourceSealsEveryClaimAnyUpstreamOptsInto(t *testing.T) {
 	for _, c := range []struct {
 		claims     []string
@@ -477,12 +481,39 @@ func TestAGatewayResourceSealsEveryClaimAnyUpstreamOptsInto(t *testing.T) {
 		{[]string{"email"}, true, resource.Asserted{Email: true, UnverifiedEmail: true}},
 		{[]string{"name"}, false, resource.Asserted{Name: true}},
 	} {
-		r := &config.Resource{Name: "g", Gateway: []config.Upstream{{Name: "a"}, {Name: "b", AssertionClaims: c.claims, AssertionUnverifiedEmail: c.unverified}}}
-		if got := resourceAsserted(r); got != c.want {
-			t.Errorf("b opting into %v (unverified %v): sealed %+v, want %+v", c.claims, c.unverified, got, c.want)
+		for _, only := range []int{0, 1} {
+			ups := []config.Upstream{{Name: "a"}, {Name: "b"}}
+			ups[only].AssertionClaims, ups[only].AssertionUnverifiedEmail = c.claims, c.unverified
+			cfg := &config.Config{PublicURL: mustURL(t, "https://mcp.example.com/mcp"), Resources: []config.Resource{{Name: "g", Path: "/g", Gateway: ups}}}
+			if got := brokerResources(cfg, &authParts{})[0].Assert; got != c.want { // what the broker seals
+				t.Errorf("%s opting into %v (unverified %v): sealed %+v, want %+v", ups[only].Name, c.claims, c.unverified, got, c.want)
+			}
 		}
 	}
 	if got := len(config.AssertionClaimNames); got != 4 {
 		t.Errorf("%d assertion claims, want a row above for each new one", got)
+	}
+}
+
+// A hidden tool's shown name is cut to at most 256 bytes, back to a character's start, so it is
+// still valid UTF-8 whatever the width of the character the 256th byte falls in.
+func TestAHiddenToolsShownNameIsCutAtACharactersStart(t *testing.T) {
+	for _, c := range []struct {
+		name, tool string
+		kept       int
+	}{
+		{"exactly 256 ASCII bytes", strings.Repeat("x", 256), 256},
+		{"ASCII past 256", strings.Repeat("x", 300), 256},
+		{"2-byte characters", strings.Repeat("é", 300), 256},
+		{"3-byte, a byte back", strings.Repeat("日", 100), 255},
+		{"3-byte, two bytes back", "ab" + strings.Repeat("日", 100), 254},
+		{"4-byte, three bytes back", "a" + strings.Repeat("😀", 70), 253},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := shownTool(c.tool)
+			if len(got) != c.kept || got != c.tool[:c.kept] || !utf8.ValidString(got) {
+				t.Errorf("%d bytes kept (valid UTF-8: %v), want the first %d", len(got), utf8.ValidString(got), c.kept)
+			}
+		})
 	}
 }

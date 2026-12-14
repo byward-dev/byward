@@ -455,7 +455,7 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 		errs = append(errs, err)
 	}
 	if _, ok := entry["upstreams"]; ok {
-		return c.gatewayResource(v, fileName, path, label, name, mount, order, entry, readFile, errs)
+		return c.gatewayResource(v, path, label, name, mount, order, entry, readFile, errs)
 	}
 	settings, envSettings := resourceSettings(), resourceEnvSettings()
 	known := map[string]bool{}

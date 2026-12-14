@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -317,6 +318,7 @@ func TestWhatTheGatewayCannotServeIsRefusedBeforeAnyUpstream(t *testing.T) {
 		{"Mcp-Name not the body's", call, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "a_y"}, 400, -32020},
 		{"Mcp-Method not the body's", call, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list", "Mcp-Name": "a_x"}, 400, -32020},
 		{"no Mcp-Name", call, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call"}, 400, -32020},
+		{"MCP-Protocol-Version not the body's", call, map[string]string{"Mcp-Protocol-Version": "2025-11-25", "Mcp-Method": "tools/call", "Mcp-Name": "a_x"}, 400, -32020},
 		{"a 2025-11-25 initialize", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`, nil, 400, -32022},
 		{"a method not served", `{"jsonrpc":"2.0","id":1,"method":"prompts/list","params":{` + meta + `}}`, map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "prompts/list"}, 200, -32601},
 	} {
@@ -536,18 +538,34 @@ func TestEachFailedListLeavesItsUpstreamOutWithItsReason(t *testing.T) {
 // a goroutine of its own, which no server recoverer covers (invariant 15). It is left out of the
 // list, and a call to it gets the proxy answer.
 func TestAnUpstreamWhoseHandlerPanicsIsLeftOutNotFatal(t *testing.T) {
-	a := &fakeUpstream{name: "a", tools: []string{"x"}}
-	b := &fakeUpstream{name: "b", tools: []string{"y"}}
-	g, ev := newGateway(t, time.Now, a, b)
-	post(g, "tools/list", "", time.Time{}) // b's last good list
-	g.c.Upstreams[1].Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("bug") })
-	_, out := post(g, "tools/list", "", time.Time{})
-	if !slices.Equal(toolNames(t, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: unavailable"}) {
-		t.Errorf("tools %v, omitted %v; want a_x alone, and b unavailable", toolNames(t, out), ev.omitted)
-	}
-	_, call := post(g, "tools/call", `"name":"b_y"`, time.Time{})
-	if res, _ := call["result"].(map[string]any); res == nil || res["isError"] != true {
-		t.Errorf("a call to b_y: %v, want the proxy's isError answer", call)
+	for _, c := range []struct {
+		name   string
+		panic  any
+		logged bool
+	}{
+		{"a bug", "bug", true},
+		{"an answer broken off on purpose", http.ErrAbortHandler, false}, // as the server's recoverer
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := &fakeUpstream{name: "a", tools: []string{"x"}}
+			b := &fakeUpstream{name: "b", tools: []string{"y"}}
+			g, ev := newGateway(t, time.Now, a, b)
+			var logs bytes.Buffer
+			g.c.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+			post(g, "tools/list", "", time.Time{}) // b's last good list
+			g.c.Upstreams[1].Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(c.panic) })
+			_, out := post(g, "tools/list", "", time.Time{})
+			if !slices.Equal(toolNames(t, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: unavailable"}) {
+				t.Errorf("tools %v, omitted %v; want a_x alone, and b unavailable", toolNames(t, out), ev.omitted)
+			}
+			if logged := strings.Contains(logs.String(), `"msg":"panic"`); logged != c.logged {
+				t.Errorf("a panic line logged: %v, want %v:\n%s", logged, c.logged, logs.String())
+			}
+			_, call := post(g, "tools/call", `"name":"b_y"`, time.Time{})
+			if res, _ := call["result"].(map[string]any); res == nil || res["isError"] != true {
+				t.Errorf("a call to b_y: %v, want the proxy's isError answer", call)
+			}
+		})
 	}
 }
 
@@ -589,6 +607,7 @@ func TestAListItsClientGaveUpOnLeavesNoUpstreamDown(t *testing.T) {
 		b.ServeHTTP(w, r)
 	})
 	g, _ := newGateway(t, time.Now, a)
+	g.c.ListTimeout = time.Minute // only the client's cancel ends b's list, however late it runs
 	g.c.Upstreams = append(g.c.Upstreams, Upstream{Name: "b", Handler: slow})
 	post(g, "tools/list", "", time.Time{})
 	stall.Store(true)

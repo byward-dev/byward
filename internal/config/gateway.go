@@ -30,7 +30,7 @@ var gatewayOwnKeys = map[string]bool{"upstreams": true, "tools-view": true}
 // object with a name and its own keys (levelUpstream). A key given at the other level is refused, so
 // a resource's setting is never read as an upstream's, nor the reverse (#955's levels). errs are the
 // name's and path's refusals so far.
-func (c *Config) gatewayResource(v *Values, fileName, path, label, name, mount string, order []string, entry map[string]json.RawMessage, readFile readFileFunc, errs []error) (*Resource, []error) {
+func (c *Config) gatewayResource(v *Values, path, label, name, mount string, order []string, entry map[string]json.RawMessage, readFile readFileFunc, errs []error) (*Resource, []error) {
 	settings := resourceSettings()
 	for _, k := range order {
 		s, isSetting := settingOrEnvKey(settings, k)
