@@ -435,6 +435,11 @@ func parseStatic(f staticFile, dir string, readFile, readSecret func(string) ([]
 	return reg, nil
 }
 
+// basicUnsafeIDChars are the characters a static client ID may not hold: form-decoding changes them
+// ("+" becomes a space, "%" starts an escape), so an ID sent in HTTP Basic unencoded would read as
+// another ID (#1005). Every other character reads the same encoded or not.
+const basicUnsafeIDChars = "+%"
+
 func validClientID(id string) bool {
 	if id == "" || len(id) > MaxClientIDLen {
 		return false
@@ -450,6 +455,9 @@ func validClientID(id string) bool {
 func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([]byte, error), jti JTICache) (*staticClient, error) {
 	if !validClientID(e.ClientID) {
 		return nil, fmt.Errorf("client_id: required, printable ASCII without spaces, at most %d characters", MaxClientIDLen)
+	}
+	if i := strings.IndexAny(e.ClientID, basicUnsafeIDChars); i >= 0 {
+		return nil, fmt.Errorf("client_id: holds %q: some clients, the MCP TypeScript SDK among them, send HTTP Basic without the form-encoding RFC 6749 §2.3.1 asks for, and byward would read another client ID; leave out + and %%", e.ClientID[i:i+1])
 	}
 	if e.ClientSecret != nil {
 		return nil, errors.New("client_secret: inline secrets are not allowed; use client_secret_file")

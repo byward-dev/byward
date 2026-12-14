@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/go-jose/go-jose/v4"
 
@@ -227,6 +228,46 @@ func TestLoadStaticRejects(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), goodSecret) {
 				t.Fatal("error contains the secret")
+			}
+		})
+	}
+}
+
+// A static client ID may not hold + or %: some clients send HTTP Basic unencoded, and byward
+// form-decodes it, so such an ID would read as another (#1005). Every other printable ASCII
+// punctuation character reads the same either way, so an ID holding all of them loads.
+func TestAStaticClientIDHoldsNoCharacterFormDecodingChanges(t *testing.T) {
+	var punct strings.Builder
+	for c := byte('!'); c <= '~'; c++ {
+		if !strings.ContainsRune("+%", rune(c)) && !unicode.IsLetter(rune(c)) && !unicode.IsDigit(rune(c)) {
+			punct.WriteByte(c)
+		}
+	}
+	for name, tc := range map[string]struct{ id, char string }{
+		"a +":                     {id: "svc+a", char: `"+"`},
+		"a %":                     {id: "a%zz", char: `"%"`},
+		"a valid escape":          {id: "%41x", char: `"%"`},
+		"a % at the end":          {id: "a%", char: `"%"`},
+		"every other punctuation": {id: "a" + punct.String()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, err := json.Marshal(tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg, err := load(t, files{"/etc/mcp/clients.json": `{"clients":[{"client_id":` + string(id) + `,"token_endpoint_auth_method":"none","redirect_uris":["https://a.example/cb"]}]}`})
+			if tc.char == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := reg.Client(context.Background(), tc.id); err != nil {
+					t.Fatalf("client %q: %v", tc.id, err)
+				}
+				return
+			}
+			want := "static clients: " + tc.id + ": client_id: holds " + tc.char
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "send HTTP Basic without the form-encoding") {
+				t.Fatalf("err = %v, want %q and why", err, want)
 			}
 		})
 	}

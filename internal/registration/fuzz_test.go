@@ -79,7 +79,7 @@ func FuzzLoadStatic(f *testing.F) {
 		}
 		sr := reg
 		for id, c := range sr.clients {
-			if !validClientID(id) || len(c.redirects) == 0 || len(c.redirects) > MaxRedirectURIs {
+			if !validClientID(id) || strings.ContainsAny(id, basicUnsafeIDChars) || len(c.redirects) == 0 || len(c.redirects) > MaxRedirectURIs {
 				t.Fatalf("invalid client accepted: %q", id)
 			}
 			// none or private_key_jwt alone, or a secret by either method (ADR-0008 §5, amended for #804).
