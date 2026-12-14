@@ -210,6 +210,43 @@ func TestDoctorReportsTheUpstreamsClientCertificateAndCABundle(t *testing.T) {
 	}
 }
 
+// #189: the upstream client certificate's check, at a fixed time, says what to do in each case: when
+// a certificate not valid yet will be presented (its NotBefore, with no leeway), and to replace a
+// file the proxy cannot present. The second copy of TestTheTLSExpiryCheckWarnsFrom30DaysAndFailsAPairItCannotServe.
+func TestTheUpstreamClientCertificateCheckSaysWhenAndWhatToDo(t *testing.T) {
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	good := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-day), NotAfter: now.Add(90 * day)}})
+	other := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-day), NotAfter: now.Add(90 * day)}})
+	issued := func(v testcert.Validity) []byte {
+		b := testcert.Issue(t, testcert.Options{Client: true, Leaf: v})
+		return append(slices.Clone(b.Cert), b.Key...)
+	}
+	for _, tc := range []struct {
+		name   string
+		file   []byte
+		status doctor.Status
+		says   string
+	}{
+		{"valid", append(slices.Clone(good.Cert), good.Key...), doctor.Pass, "valid until 2027-02-11"},
+		{"expiring", issued(testcert.Validity{NotBefore: now.Add(-day), NotAfter: now.Add(10 * day)}), doctor.Warn,
+			"expires on 2026-11-23, in 10 days renew it before then; the proxy presents the renewed file from the next connection on"},
+		{"not valid yet", issued(testcert.Validity{NotBefore: now.Add(time.Hour), NotAfter: now.Add(90 * day)}), doctor.Fail,
+			"a running proxy presents it from 2026-11-13T13:00:00Z on, and a restart before then fails"},
+		{"expired", issued(testcert.Validity{NotBefore: now.Add(-2 * day), NotAfter: now.Add(-time.Hour)}), doctor.Fail,
+			"cannot be presented: the certificate (CN=Test Leaf) expired on 2026-11-13T11:00:00Z replace the file with a valid certificate, its chain and its key"},
+		{"a key that does not match", append(slices.Clone(good.Cert), other.Key...), doctor.Fail,
+			"cannot be presented: the certificate and key files: tls: private key does not match public key replace the file with a valid certificate, its chain and its key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := upstreamClientCertExpiry(pemFile(t, tc.file, 0o600), now)
+			if r.Status != tc.status || !strings.Contains(r.Message+" "+r.Fix, tc.says) {
+				t.Fatalf("%s %q %q, want %s with %q", r.Status, r.Message, r.Fix, tc.status, tc.says)
+			}
+		})
+	}
+}
+
 // #189: Go speaks TLS to an https proxy with the upstream's own TLS settings, so doctor warns that the
 // proxy must chain to the upstream's CA bundle and is offered its client certificate. An http proxy,
 // or none, takes neither.
@@ -223,15 +260,19 @@ func TestDoctorWarnsThatAnHTTPSProxyGetsTheUpstreamsTLSSettings(t *testing.T) {
 		settings []string
 		status   doctor.Status
 		want     string
+		fix      string
 	}{
 		{"an https proxy and a CA bundle", "https://egress.example:3128", []string{caSetting}, doctor.Warn,
-			"that proxy is reached over https and verified only through BYWARD_UPSTREAM_TLS_CA_FILE, as the upstream is"},
+			"that proxy is reached over https and verified only through BYWARD_UPSTREAM_TLS_CA_FILE, as the upstream is",
+			"add the proxy's CA certificate to that bundle, give the proxy an http:// URL, or list the upstream's host in NO_PROXY"},
 		{"an https proxy, a CA bundle and a certificate", "https://egress.example:3128", []string{caSetting, certSetting}, doctor.Warn,
-			"verified only through BYWARD_UPSTREAM_TLS_CA_FILE, as the upstream is, and is offered the certificate in BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE"},
+			"verified only through BYWARD_UPSTREAM_TLS_CA_FILE, as the upstream is, and is offered the certificate in BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE",
+			"add the proxy's CA certificate to that bundle"},
 		{"an https proxy and a certificate", "https://egress.example:3128", []string{certSetting}, doctor.Warn,
-			"that proxy is reached over https and is offered the certificate in BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE if it asks for one"},
-		{"an http proxy", "http://egress.example:3128", []string{caSetting, certSetting}, doctor.Pass, "go through the HTTP proxy http://egress.example:3128 "},
-		{"an https proxy and no TLS settings", "https://egress.example:3128", nil, doctor.Pass, "go through the HTTP proxy https://egress.example:3128 "},
+			"that proxy is reached over https and is offered the certificate in BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE if it asks for one",
+			"give the proxy an http:// URL, or list the upstream's host in NO_PROXY, if the proxy should not see that certificate"},
+		{"an http proxy", "http://egress.example:3128", []string{caSetting, certSetting}, doctor.Pass, "go through the HTTP proxy http://egress.example:3128 ", ""},
+		{"an https proxy and no TLS settings", "https://egress.example:3128", nil, doctor.Pass, "go through the HTTP proxy https://egress.example:3128 ", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			via, err := url.Parse(tc.proxy)
@@ -243,8 +284,8 @@ func TestDoctorWarnsThatAnHTTPSProxyGetsTheUpstreamsTLSSettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if up := checkNamed(t, rep, "upstream"); up.Status != tc.status || !strings.Contains(up.Message, tc.want) {
-				t.Fatalf("upstream %s %q, want %s containing %q", up.Status, up.Message, tc.status, tc.want)
+			if up := checkNamed(t, rep, "upstream"); up.Status != tc.status || !strings.Contains(up.Message, tc.want) || !strings.HasPrefix(up.Fix, tc.fix) || tc.fix == "" && up.Fix != "" {
+				t.Fatalf("upstream %s %q %q, want %s containing %q, fix %q", up.Status, up.Message, up.Fix, tc.status, tc.want, tc.fix)
 			}
 		})
 	}
