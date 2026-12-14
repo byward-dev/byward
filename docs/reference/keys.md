@@ -9,7 +9,8 @@ keys protect are in the [token model](../security-posture.md#token-model).
 
 - **The operator makes every long-term key; byward makes none** (ADR-0007 §5, ADR-0016 §10). byward
   only reads them.
-- **Every secret is a file.** An inline secret refuses to start outside `--dev`. A secret file with
+- **Every key is a file.** A key or another PEM secret given inline refuses to start outside
+  `--dev`; only a scalar secret may come from its own variable (ADR-0036 §2). A secret file with
   any permission for its group or others is refused unless it is on a read-only mount, and a
   world-writable key file always (`internal/secretfile`, [secure defaults](../security-posture.md#secure-defaults)).
   Deliver them from a secrets manager ([hardening](../how-to/harden-a-deployment.md#sealing-keys-and-secret-files)).

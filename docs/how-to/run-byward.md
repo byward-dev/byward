@@ -109,7 +109,8 @@ BYWARD_OIDC_CLIENT_SECRET_FILE=/run/secrets/idp-client-secret
 BYWARD_GATE_GROUPS=byward-users
 ```
 
-Secrets are read only from files. A secret file with any permission for its group or others is
+Secrets are read from files; a scalar secret may also come from its own variable, as the [deploy
+guide](deploy.md#8-give-secrets-as-files) says. A secret file with any permission for its group or others is
 refused at startup (outside `--dev`), unless it is on a read-only mount: `chmod 600` it and make the
 proxy's user its owner, or mount it read-only. Everything else has a default: [settings
 reference](../reference/settings.md).

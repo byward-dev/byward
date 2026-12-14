@@ -84,6 +84,15 @@ func main() {
 	os.Exit(code)
 }
 
+// forgetSecretVariables unsets each environment variable a secret was read from, once the
+// configuration is loaded (ADR-0036 §2): Load read it once, from environ, and nothing reads it again.
+// No child process inherits byward's environment in any case (TestNoChildProcessInheritsTheEnvironment).
+func forgetSecretVariables(cfg *config.Config) {
+	for _, s := range cfg.SecretsFromEnvironment() {
+		_ = os.Unsetenv(s.Variable) // fails only for a name with = or NUL, which Load never reads
+	}
+}
+
 // ending is set once a second stop signal is ending the process.
 var ending atomic.Bool
 
@@ -102,6 +111,9 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 		}
 	}
 	cfg, act, err := config.Load(args, environ, os.ReadFile)
+	if err == nil && cfg != nil {
+		forgetSecretVariables(cfg)
+	}
 	switch {
 	case config.IsHelp(err):
 		_, _ = io.WriteString(stdout, config.Usage()+commandsUsage())
@@ -125,6 +137,9 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 	}
 	for _, r := range cfg.Relaxations {
 		log.Warn("development mode relaxation", "relaxation", r)
+	}
+	for _, s := range cfg.SecretsFromEnvironment() { // named, never its value, in any mode: the file form is preferred (ADR-0036 §2)
+		log.Warn("secret read from the environment", "setting", s.From, "variable", s.Variable)
 	}
 	if cfg.NoAuth {
 		log.Warn("to require sign-in, remove BYWARD_INSECURE_NO_AUTH and configure an IdP; see docs/reference/settings.md", "relaxation", "next step")

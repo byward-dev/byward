@@ -175,7 +175,9 @@ Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) §1�
         wherever the connection string, a `PG*` variable or the defaults under `HOME` name them
         ([PostgreSQL how-to](postgres.md#2-give-the-proxy-the-connection-string)).
 
-      An inline secret refuses to start unless `--dev` is set. So does a secret file with any
+      Prefer files to the environment: a scalar secret given by its variable logs `secret read
+      from the environment` at every start; alert on it if your platform can mount files (ADR-0036
+      §2). A PEM key given inline refuses to start unless `--dev` is set. So does a secret file with any
       permission for its group or others (make it mode `0600` or `0400`, owned by the proxy's
       user), unless it is on a read-only mount such as a Kubernetes secret volume (default mode
       `0644`).

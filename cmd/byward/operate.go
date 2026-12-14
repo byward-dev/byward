@@ -48,6 +48,9 @@ func checkOffline(ctx context.Context, args, environ []string, stdout, stderr io
 	for _, r := range cfg.Relaxations {
 		_, _ = fmt.Fprintf(stdout, "warn  relaxation: %s\n", r)
 	}
+	for _, s := range cfg.SecretsFromEnvironment() {
+		_, _ = fmt.Fprintf(stdout, "warn  secret read from the environment: %s; the file form %s is preferred\n", s, s.FileForm)
+	}
 	for _, w := range report.Warnings {
 		_, _ = fmt.Fprintf(stdout, "warn  %s\n", w)
 	}
@@ -70,6 +73,7 @@ func exportJWKS(_ context.Context, args, environ []string, stdout, stderr io.Wri
 	if err != nil {
 		return reportConfigError(stderr, err)
 	}
+	forgetSecretVariables(cfg)
 	set, err := server.ExportJWKS(cfg, mldsa)
 	if err != nil {
 		return reportConfigError(stderr, err)

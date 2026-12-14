@@ -85,7 +85,7 @@ func (c *Config) tokenExchange(u *Upstream, v *Values) []error {
 	c.OBOClientID, c.OBOClientSecret = parseText(v.value("obo-client-id")), parseText(v.value("obo-client-secret"))
 	c.OBOClientKey, c.OBOClientKeyID = parseText(v.value("obo-client-key")), parseText(v.value("obo-client-key-id"))
 	for _, name := range []string{"obo-client-secret", "obo-client-key"} {
-		if err := v.emptySecretFile(name); err != nil {
+		if err := v.emptySecret(name); err != nil {
 			errs = append(errs, err)
 		}
 	}

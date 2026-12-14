@@ -91,6 +91,7 @@ func operatorLoad(args, environ []string, stderr io.Writer) (*config.Config, boo
 		reportConfigError(stderr, err)
 		return nil, false
 	}
+	forgetSecretVariables(cfg)
 	return cfg, true
 }
 

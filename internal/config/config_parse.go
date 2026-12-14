@@ -13,10 +13,16 @@ import (
 	"github.com/byward-dev/byward/internal/ratelimit"
 )
 
-// checkInlineSecrets rejects secrets given directly in env; development mode accepts them and
-// reports the relaxation instead.
+// checkInlineSecrets rejects a file-only secret given directly in env; development mode accepts it
+// and reports the relaxation instead. A FromEnv secret's own variable is accepted in any mode (ADR-0036
+// §2): SecretsFromEnvironment names it, for the startup log, check and doctor.
 func checkInlineSecrets(v *Values, dev bool) (relaxation string, err error) {
-	secrets := v.inlineSecrets()
+	var secrets []Setting
+	for _, s := range v.inlineSecrets() {
+		if !s.FromEnv {
+			secrets = append(secrets, s)
+		}
+	}
 	envs := make([]string, len(secrets))
 	for i, s := range secrets {
 		envs[i] = s.Env()

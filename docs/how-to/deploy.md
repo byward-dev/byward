@@ -110,12 +110,23 @@ gets "Permission denied": use `byward --print-config` with the same settings, or
 
 ## 8. Give secrets as files
 
-Secrets are read only from files: the IdP client secret, certificate or key, the upstream
+Give secrets as files: the IdP client secret, certificate or key, the upstream
 credential, the stdio upstream's environment file and the PostgreSQL connection string
-each have a `*_FILE` setting. An inline secret refuses to start unless `--dev` is set; one given
-beside its `*_FILE` or `--*-file` refuses even with `--dev`: byward would not know which you mean.
+each have a `*_FILE` setting. With Docker Compose use `secrets:`, with systemd `LoadCredential=`,
+and on Kubernetes a Secret volume.
+
+Where a platform offers secrets only as environment variables, a scalar secret may come from its own
+variable instead: `BYWARD_ENTRA_CLIENT_SECRET`, `BYWARD_OIDC_CLIENT_SECRET`,
+`BYWARD_OBO_CLIENT_SECRET`, `BYWARD_STORE_POSTGRES_DSN` and `BYWARD_UPSTREAM_CREDENTIAL` (a
+Kubernetes `secretKeyRef`). In the resources file, `upstream-credential-env` names the variable that
+holds a resource's credential. byward logs a `secret read from the environment` warning naming the
+variable, never its value, unsets the variable once read, and starts no process that inherits its
+environment; `doctor` suggests the file form (ADR-0036 §2). A PEM key and the stdio upstream's
+environment file are files only: given inline they refuse to start unless `--dev` is set. A secret
+given both ways refuses even with `--dev`: byward would not know which you mean.
 A variable set to nothing (`BYWARD_ENTRA_CLIENT_SECRET=`) is as if unset, so an env template that
-lists both is fine.
+lists both is fine. The value is read as a secret file is: a trailing line end is dropped, and a
+value of only line ends or whitespace refuses to start.
 
 A secret file, the TLS key and each sealing or assertion key must have no permission for its group
 or others: mode `0600` or `0400`, owned by uid 65532. A file on a read-only mount passes this check
@@ -127,7 +138,7 @@ may be world-writable,
 and neither may its directory unless it is on a read-only mount
 ([sealing keys](sealing-keys.md#the-key-directory)).
 
-`--dev` (`BYWARD_DEV`) turns the permission check off and accepts inline secrets; it does not relax
+`--dev` (`BYWARD_DEV`) turns the permission check off and accepts the file-only secrets inline; it does not relax
 the world-writable rule for keys. Never run production with it, nor with `BYWARD_INSECURE_NO_AUTH`:
 each logs a `development mode relaxation` warning at every start.
 
@@ -139,7 +150,7 @@ This is the whole list. Each relaxation applies only with `--dev`, for trying by
 | With `--dev` | Without it | Startup log (`development mode relaxation`) |
 |---|---|---|
 | Secret files' permissions are not checked (a world-writable key file, or key directory not on a read-only mount, is still refused) | A secret file with any permission for its group or others is refused, unless on a read-only mount | `secret file permissions are not checked` |
-| Secrets may be given inline, as `BYWARD_<NAME>` instead of (never beside) `BYWARD_<NAME>_FILE` or `--<name>-file` | An inline secret is refused | `inline secrets accepted: <the settings>` |
+| A PEM key or the stdio upstream's environment may be given inline, as `BYWARD_<NAME>` instead of (never beside) `BYWARD_<NAME>_FILE` or `--<name>-file` | Refused; the scalar secrets come from their own variables in any mode ([§ 8](#8-give-secrets-as-files)) | `inline secrets accepted: <the settings>` |
 | An http public URL on a loopback host (`http://localhost:8080/mcp`) | The public URL must be https | `http public URL on loopback`; `BYWARD_INSECURE_NO_AUTH` allows it too |
 | An http OIDC issuer on a loopback host, and http endpoints in its discovery document on loopback | The issuer and every endpoint must be https | `http IdP issuer on loopback (<issuer>): …` (v0.2.0 does not log it) |
 | A PostgreSQL connection without `sslmode=verify-full` | `verify-full` is required | `the PostgreSQL store accepts a connection without verify-full TLS` |

@@ -79,7 +79,8 @@ var hidingSettings = []string{"upstream-credential", "upstream-env", "entra-clie
 // cell's output repeats it (TestTheSettingsOfEachShapeAreExactlyThese, internal/config, pins which
 // settings those are); the test only checks that its shape does show it, so a setting whose shape
 // hides a value cannot be left off the list. A secret setting's value is written to the file it is
-// read from. A value config refuses at load is run the same way: config refuses it in the one format
+// read from, and a secret the environment may hold is run a second time from its own variable
+// (ADR-0036 §2). A value config refuses at load is run the same way: config refuses it in the one format
 // "BYWARD_X: want …; got …" (ADR-0031 §1), every command refuses it naming the setting, and no
 // output shows a canary. Startup runs
 // with its context done and a listen address it cannot bind (TEST-NET-1), so it serves nothing;
@@ -118,11 +119,25 @@ func TestNoCommandShowsAHiddenOrARefusedValue(t *testing.T) {
 	}
 	settings := allSettings(t, contexts["entra"])
 	tried, refusedTried := map[string]int{}, map[string]int{}
+	type cell struct {
+		form    struct{ name, value string }
+		fromEnv bool // a FromEnv secret given by its own variable, not its file
+	}
 	for _, s := range settings {
+		var cells []cell
 		for _, form := range append(slices.Clone(secretForms), hostForm) {
+			cells = append(cells, cell{form, false})
+			if s.FromEnv {
+				cells = append(cells, cell{form, true})
+			}
+		}
+		for _, cl := range cells {
+			form := cl.form
 			// The setting's own value comes last, so it wins over the context's and the log format's.
 			env := append(slices.Clone(contexts[leakContext(s)]), "BYWARD_LOG_FORMAT=@format@")
-			if s.Secret() {
+			if cl.fromEnv { // exactly one source: the context's file for it goes
+				env = append(without(env, s.FileEnv()+"="), s.Env()+"="+form.value)
+			} else if s.Secret() {
 				file := filepath.Join(t.TempDir(), "value")
 				if err := os.WriteFile(file, []byte(form.value), 0o600); err != nil {
 					t.Fatal(err)

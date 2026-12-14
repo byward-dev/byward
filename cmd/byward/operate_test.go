@@ -520,7 +520,7 @@ func TestJWKSRefusesNoKeysAnExtraArgumentNoAuthenticationOrAStdioUpstream(t *tes
 	// (#429), and one with no key directory, which a jwks that read it would name.
 	withKey, noKeyDir := t.TempDir(), t.TempDir()
 	assertionkey.Write(t, withKey+"/assertion-keys", "k1", false)
-	stdio := append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", `BYWARD_UPSTREAM_COMMAND=["/bin/cat"]`)
+	stdio := stdioServeEnv(t)
 	noAuth := []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp"}
 	const noAuthRefusal = "byward: configuration error: with BYWARD_INSECURE_NO_AUTH no identity assertion is sent, so there are no assertion keys to export\n"
 	const stdioRefusal = "byward: configuration error: with a stdio upstream (BYWARD_UPSTREAM_COMMAND) no identity assertion is sent, so there are no assertion keys to export; only an HTTP upstream gets one\n"

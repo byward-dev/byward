@@ -31,13 +31,15 @@ func TestASecretGivenInlineBesideItsFileIsRefused(t *testing.T) {
 		}
 		secrets++
 		for _, f := range secretFileForms(s, "/run/secrets/x") {
-			t.Run(s.Env()+"=value beside "+f.from, func(t *testing.T) {
-				_, err := resolve(registry, f.args, append(f.env, s.Env()+"="+canaryText), baseFiles, nil)
-				want := s.Env() + " and " + f.from + " are both set; give one of them"
-				if !isConfigError(err) || err.Error() != want || holdsCanary(err.Error()) {
-					t.Fatalf("err = %v, want %q", err, want)
-				}
-			})
+			for _, dev := range []string{"BYWARD_DEV=false", "BYWARD_DEV=true"} { // a FromEnv secret's variable too (ADR-0036 §2)
+				t.Run(s.Env()+"=value beside "+f.from+", "+dev, func(t *testing.T) {
+					_, err := resolve(registry, f.args, append(slices.Clone(f.env), dev, s.Env()+"="+canaryText), baseFiles, nil)
+					want := s.Env() + " and " + f.from + " are both set; give one of them"
+					if !isConfigError(err) || err.Error() != want || holdsCanary(err.Error()) {
+						t.Fatalf("err = %v, want %q", err, want)
+					}
+				})
+			}
 		}
 	}
 	if secrets == 0 {

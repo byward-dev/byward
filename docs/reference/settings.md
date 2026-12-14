@@ -3,7 +3,8 @@
 Generated from the settings registry (`internal/config`); do not edit by hand.
 Run `BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/` after changing a setting.
 
-Precedence: flag > environment > default. Secrets are read only from files. A variable set to
+Precedence: flag > environment > default. A secret is read from its file, or, where its row says so, from
+its own variable; exactly one of the two (ADR-0036 §2). Files are the documented default. A variable set to
 nothing is the same as unset, unless its setting says what empty means. A setting marked *(path)*
 holds a path, as does every secret's file: a file that cannot be used is named by its setting and
 the cause, never by its path.
@@ -52,7 +53,7 @@ the cause, never by its path.
 |---|---|---|---|
 | `--entra-tenant` | `BYWARD_ENTRA_TENANT` | — | Entra tenant ID (a GUID) of the IdP app |
 | `--entra-client-id` | `BYWARD_ENTRA_CLIENT_ID` | — | application (client) ID of the IdP app registration, a GUID in lower case |
-| `--entra-client-secret-file` | `BYWARD_ENTRA_CLIENT_SECRET_FILE` | — | client secret of the IdP app |
+| `--entra-client-secret-file` | `BYWARD_ENTRA_CLIENT_SECRET_FILE` or `BYWARD_ENTRA_CLIENT_SECRET` | — | client secret of the IdP app |
 | `--entra-client-certificate-file` | `BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE` | — | instead of a client secret: a PEM file with the IdP app's certificate and its unencrypted RSA private key (2048 bits or more); the certificate must be uploaded to the app registration; recommended for production (ADR-0012 §5, docs/how-to/entra-certificate.md) |
 | `--entra-federated-token-file` | `BYWARD_ENTRA_FEDERATED_TOKEN_FILE` | — | instead of a client secret: an absolute path to a file holding a federated token (a JWT from another identity provider, such as GitHub Actions or AKS workload identity) that byward sends Entra as its client assertion, re-reading the file for every token request; the app registration needs a matching federated identity credential (ADR-0012 §5, docs/how-to/entra-federated-credential.md) *(path)* |
 | `--entra-client-secret-expires-at` | `BYWARD_ENTRA_CLIENT_SECRET_EXPIRES_AT` | — | when the client secret expires, as a date (2027-11-06) or an RFC 3339 time; the proxy warns at startup and doctor warns from 30 days before (ADR-0012 §10) |
@@ -63,7 +64,7 @@ the cause, never by its path.
 |---|---|---|---|
 | `--oidc-issuer` | `BYWARD_OIDC_ISSUER` | — | with an oidc IdP: the issuer URL, exactly as its discovery document states it (https); google defaults to https://accounts.google.com |
 | `--oidc-client-id` | `BYWARD_OIDC_CLIENT_ID` | — | with an oidc IdP: the client ID of the proxy's app at the IdP |
-| `--oidc-client-secret-file` | `BYWARD_OIDC_CLIENT_SECRET_FILE` | — | with an oidc IdP: the client secret, sent in the token request's body (client_secret_post), so the IdP app must allow that method; give this or BYWARD_OIDC_CLIENT_KEY_FILE |
+| `--oidc-client-secret-file` | `BYWARD_OIDC_CLIENT_SECRET_FILE` or `BYWARD_OIDC_CLIENT_SECRET` | — | with an oidc IdP: the client secret, sent in the token request's body (client_secret_post), so the IdP app must allow that method; give this or BYWARD_OIDC_CLIENT_KEY_FILE |
 | `--oidc-client-key-file` | `BYWARD_OIDC_CLIENT_KEY_FILE` | — | with an oidc IdP: a PEM private key (RSA of 2048 bits or more, or EC P-256) for private_key_jwt instead of a secret |
 | `--oidc-client-key-alg` | `BYWARD_OIDC_CLIENT_KEY_ALG` | — | with an oidc IdP and BYWARD_OIDC_CLIENT_KEY_FILE: the client assertion's signing algorithm, PS256 or RS256 for an RSA key, ES256 for an EC P-256 key; default PS256 for RSA, ES256 for EC. Okta refuses PS256: use RS256 there (docs/how-to/oidc.md) |
 | `--oidc-client-key-id` | `BYWARD_OIDC_CLIENT_KEY_ID` | — | with an oidc IdP: the key ID (kid) the IdP registered for BYWARD_OIDC_CLIENT_KEY_FILE |
@@ -111,7 +112,7 @@ the cause, never by its path.
 |---|---|---|---|
 | `--upstream-url` | `BYWARD_UPSTREAM_URL` | — | URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only; or set a stdio upstream with upstream-command |
 | `--upstream-header-timeout` | `BYWARD_UPSTREAM_HEADER_TIMEOUT` | 5m | how long the HTTP upstream may take to send its response headers; a request that waits longer gets a JSON-RPC timeout error, and a streamed response is not limited once its headers arrive; 1s to 1h (ADR-0018 §7) |
-| `--upstream-credential-file` | `BYWARD_UPSTREAM_CREDENTIAL_FILE` | — | HTTP upstream: a header value the proxy sends with every upstream request, such as an API key the upstream needs from the proxy itself; never the user's or the client's token; read at start, never logged (ADR-0016 §7, docs/how-to/upstream-credential.md) |
+| `--upstream-credential-file` | `BYWARD_UPSTREAM_CREDENTIAL_FILE` or `BYWARD_UPSTREAM_CREDENTIAL` | — | HTTP upstream: a header value the proxy sends with every upstream request, such as an API key the upstream needs from the proxy itself; never the user's or the client's token; read at start, never logged (ADR-0016 §7, docs/how-to/upstream-credential.md) |
 | `--upstream-credential-header` | `BYWARD_UPSTREAM_CREDENTIAL_HEADER` | Authorization | the header that carries upstream-credential; inbound copies are always removed; it never shares a header with the identity assertion, so with Authorization here set assertion-header to another header (ADR-0016 §7) |
 | `--upstream-strip-headers` | `BYWARD_UPSTREAM_STRIP_HEADERS` | — | HTTP upstream: comma-separated request headers removed before every upstream request, besides the built-in ones, compared in any case with _ read as -: the headers an upstream takes its settings or credentials from, such as x-argocd-base-url; exact names only, so list a family such as X-Atlassian-*-Url name by name; MCP's own headers are refused (docs/how-to/harden-a-deployment.md) |
 
@@ -146,7 +147,7 @@ the cause, never by its path.
 | `--obo-scopes` | `BYWARD_OBO_SCOPES` | — | On-Behalf-Of: space-separated scopes of one downstream API; with entra, its scope URIs, e.g. https://graph.microsoft.com/User.Read, and setting them turns On-Behalf-Of on; with an oidc IdP, plain scope names for the token exchange BYWARD_OBO_AUDIENCE turns on (Keycloak: the client scope that adds the audience). The HTTP upstream then gets a downstream token in BYWARD_OBO_HEADER on every request, a stdio upstream on its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) (ADR-0017, ADR-0033, docs/how-to/downstream-apis.md) |
 | `--obo-audience` | `BYWARD_OBO_AUDIENCE` | — | with an oidc IdP: the downstream API as the IdP names it (a Keycloak client ID, an Auth0 API identifier); setting it turns on the RFC 8693 token exchange by byward's sign-in client, or by BYWARD_OBO_CLIENT_ID, for a downstream token delivered as with On-Behalf-Of; refused with entra, google and okta (ADR-0033, docs/how-to/downstream-apis.md) |
 | `--obo-client-id` | `BYWARD_OBO_CLIENT_ID` | — | with BYWARD_OBO_AUDIENCE: the client ID of the exchange client, when the token exchange is not made by the sign-in client; Auth0 requires it, a Custom API client; give BYWARD_OBO_CLIENT_SECRET_FILE or BYWARD_OBO_CLIENT_KEY_FILE with it; refused with entra (ADR-0033, docs/how-to/auth0.md) |
-| `--obo-client-secret-file` | `BYWARD_OBO_CLIENT_SECRET_FILE` | — | with BYWARD_OBO_CLIENT_ID: the exchange client's secret, sent in the token request's body (client_secret_post); give this or BYWARD_OBO_CLIENT_KEY_FILE; refused with entra |
+| `--obo-client-secret-file` | `BYWARD_OBO_CLIENT_SECRET_FILE` or `BYWARD_OBO_CLIENT_SECRET` | — | with BYWARD_OBO_CLIENT_ID: the exchange client's secret, sent in the token request's body (client_secret_post); give this or BYWARD_OBO_CLIENT_KEY_FILE; refused with entra |
 | `--obo-client-key-file` | `BYWARD_OBO_CLIENT_KEY_FILE` | — | with BYWARD_OBO_CLIENT_ID, instead of BYWARD_OBO_CLIENT_SECRET_FILE: a PEM private key (RSA of 2048 bits or more, or EC P-256) for the exchange client's private_key_jwt; refused with entra |
 | `--obo-client-key-alg` | `BYWARD_OBO_CLIENT_KEY_ALG` | — | with BYWARD_OBO_CLIENT_KEY_FILE: the exchange client's assertion signing algorithm, PS256 or RS256 for an RSA key, ES256 for an EC P-256 key; default PS256 for RSA, ES256 for EC |
 | `--obo-client-key-id` | `BYWARD_OBO_CLIENT_KEY_ID` | — | with BYWARD_OBO_CLIENT_KEY_FILE: the key ID (kid) the IdP registered for it on the exchange client |
@@ -160,7 +161,7 @@ the cause, never by its path.
 | `--data-dir` | `BYWARD_DATA_DIR` | /var/lib/byward | data directory, an absolute path; the keys, clients and store settings default to paths in it (ADR-0007 §6, docs/how-to/state.md) *(path)* |
 | `--keys-dir` | `BYWARD_KEYS_DIR` | — | directory of sealing keys, an absolute path; each file is one key, its name the key ID; default: keys in the data directory (docs/how-to/sealing-keys.md) *(path)* |
 | `--store-dir` | `BYWARD_STORE_DIR` | — | state directory of the SQLite store, an absolute path, created with mode 0700; the directory to back up; default: state in the data directory (ADR-0007, docs/how-to/state.md) *(path)* |
-| `--store-postgres-dsn-file` | `BYWARD_STORE_POSTGRES_DSN_FILE` | — | the PostgreSQL store, for more than one replica of an HTTP upstream: a file holding the connection string (a URL or key=value pairs, pool settings such as pool_max_conns included); setting it selects PostgreSQL 15 or later instead of SQLite; sslmode=verify-full is required outside --dev; never logged (ADR-0007, docs/how-to/postgres.md) |
+| `--store-postgres-dsn-file` | `BYWARD_STORE_POSTGRES_DSN_FILE` or `BYWARD_STORE_POSTGRES_DSN` | — | the PostgreSQL store, for more than one replica of an HTTP upstream: a file holding the connection string (a URL or key=value pairs, pool settings such as pool_max_conns included); setting it selects PostgreSQL 15 or later instead of SQLite; sslmode=verify-full is required outside --dev; never logged (ADR-0007, docs/how-to/postgres.md) |
 | `--oauth-rate-limit-store-timeout` | `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT` | 200ms | with BYWARD_STORE_POSTGRES_DSN_FILE: how long a request waits for the shared rate-limit count, the wait for a pooled connection included, before this replica applies its own budget alone; 10ms to 2s; refused with the SQLite store (docs/reference/rate-limits.md#several-replicas) |
 | `--store-counter-file` | `BYWARD_STORE_COUNTER_FILE` | — | restore-detection counter file, an absolute path outside the state directory and its backups; default: store-writes next to the keys directory (ADR-0007 §9) *(path)* |
 
@@ -199,8 +200,9 @@ Served for HTTP and stdio resources, On-Behalf-Of, the token exchange and gate r
 `--resources-file` names a JSON file of several protected resources, each its own MCP endpoint and upstream. Beside it,
 `--public-url` is the origin only, and every setting in the table below comes from the file, never a flag or variable.
 A resource's key it leaves out takes the setting's default, never another resource's value. Lists are JSON arrays,
-`""` and `null` are refused, and a secret comes only from its `-file` key, a path relative to the file's directory or
-absolute. Errors name the file, the resource and the key, such as `--resources-file: resource graph: upstream-url`.
+`""` and `null` are refused, and a secret comes from its `-file` key, a path relative to the file's directory or
+absolute, or, where the table lists one, its `-env` key, the name of an environment variable holding it; exactly one
+of the two, and never the secret itself (ADR-0036 §2). Errors name the file, the resource and the key, such as `--resources-file: resource graph: upstream-url`.
 Its JSON Schema, generated from the registry, is [resources-file.schema.json](resources-file.schema.json).
 The file may hold `//` and `/* */` comments, trailing commas and a top-level `"$schema"` string for an editor, which
 byward does not read (ADR-0036 §9). A file that does not parse is refused by line and column, never with its text.
@@ -219,6 +221,7 @@ byward does not read (ADR-0036 §9). A file that does not parse is refused by li
 | `upstream-url` | [`--upstream-url`](#upstream-http) | — |
 | `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | 5m |
 | `upstream-credential-file` | [`--upstream-credential`](#upstream-http) | — |
+| `upstream-credential-env` | [`--upstream-credential`](#upstream-http) | — |
 | `upstream-credential-header` | [`--upstream-credential-header`](#upstream-http) | Authorization |
 | `upstream-strip-headers` | [`--upstream-strip-headers`](#upstream-http) | — |
 | `upstream-command` | [`--upstream-command`](#upstream-stdio) | — |

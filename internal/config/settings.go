@@ -44,7 +44,7 @@ var registry = []Setting{
 	{Name: "resources-file", shape: pathShape, Group: GroupEndpoint, Auth: NotForAuth, BothUpstreams: true, Help: "several protected resources, each its own MCP endpoint and upstream: a JSON file of resources, an absolute path; with it, public-url is the origin only and every per-resource setting comes from the file, never a flag or variable (ADR-0035, docs/reference/settings.md#resources-file)"},
 	{Name: "upstream-url", PerResource: true, shape: urlShape, Group: GroupHTTPUpstream, Auth: NotForAuth, Help: "URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only; or set a stdio upstream with upstream-command"},
 	{Name: "upstream-header-timeout", PerResource: true, shape: asGivenShape, Group: GroupHTTPUpstream, Auth: NotForAuth, Default: "5m", Help: "how long the HTTP upstream may take to send its response headers; a request that waits longer gets a JSON-RPC timeout error, and a streamed response is not limited once its headers arrive; 1s to 1h (ADR-0018 §7)"},
-	{Name: "upstream-credential", PerResource: true, shape: secretShape, Group: GroupHTTPUpstream, Auth: NotForAuth, StdioHint: "%[1]s is for an HTTP upstream; give a stdio upstream its credential with BYWARD_UPSTREAM_ENV_FILE",
+	{Name: "upstream-credential", FromEnv: true, PerResource: true, shape: secretShape, Group: GroupHTTPUpstream, Auth: NotForAuth, StdioHint: "%[1]s is for an HTTP upstream; give a stdio upstream its credential with BYWARD_UPSTREAM_ENV_FILE",
 		Help: "HTTP upstream: a header value the proxy sends with every upstream request, such as an API key the upstream needs from the proxy itself; never the user's or the client's token; read at start, never logged (ADR-0016 §7, docs/how-to/upstream-credential.md)"},
 	{Name: "upstream-credential-header", PerResource: true, shape: asGivenShape, Group: GroupHTTPUpstream, Auth: NotForAuth, Default: "Authorization", Help: "the header that carries upstream-credential; inbound copies are always removed; it never shares a header with the identity assertion, so with Authorization here set assertion-header to another header (ADR-0016 §7)"},
 	{Name: "upstream-strip-headers", PerResource: true, shape: listShape, Group: GroupHTTPUpstream, Auth: NotForAuth, Help: "HTTP upstream: comma-separated request headers removed before every upstream request, besides the built-in ones, compared in any case with _ read as -: the headers an upstream takes its settings or credentials from, such as x-argocd-base-url; exact names only, so list a family such as X-Atlassian-*-Url name by name; MCP's own headers are refused (docs/how-to/harden-a-deployment.md)"},
@@ -73,13 +73,13 @@ var registry = []Setting{
 	{Name: "idp", shape: asGivenShape, Group: GroupIdP, Auth: ForAuth, BothUpstreams: true, Default: "entra", Help: "the IdP users sign in with: entra, or oidc for any OpenID Connect IdP, or one of its presets " + strings.Join(OIDCPresets, ", ") + " (ADR-0011, docs/how-to/oidc.md); the callback path is /callback/<idp>"},
 	{Name: "entra-tenant", shape: asGivenShape, Group: GroupEntra, Auth: ForAuth, BothUpstreams: true, Help: "Entra tenant ID (a GUID) of the IdP app"},
 	{Name: "entra-client-id", shape: asGivenShape, Group: GroupEntra, Auth: ForAuth, BothUpstreams: true, Help: "application (client) ID of the IdP app registration, a GUID in lower case"},
-	{Name: "entra-client-secret", shape: secretShape, Group: GroupEntra, Auth: ForAuth, BothUpstreams: true, Help: "client secret of the IdP app"},
+	{Name: "entra-client-secret", FromEnv: true, shape: secretShape, Group: GroupEntra, Auth: ForAuth, BothUpstreams: true, Help: "client secret of the IdP app"},
 	{Name: "entra-client-certificate", shape: secretShape, Group: GroupEntra, Auth: ForAuth, BothUpstreams: true, Help: "instead of a client secret: a PEM file with the IdP app's certificate and its unencrypted RSA private key (2048 bits or more); the certificate must be uploaded to the app registration; recommended for production (ADR-0012 §5, docs/how-to/entra-certificate.md)"},
 	{Name: "entra-federated-token-file", shape: pathShape, Group: GroupEntra, Auth: ForAuth, BothUpstreams: true, Help: "instead of a client secret: an absolute path to a file holding a federated token (a JWT from another identity provider, such as GitHub Actions or AKS workload identity) that byward sends Entra as its client assertion, re-reading the file for every token request; the app registration needs a matching federated identity credential (ADR-0012 §5, docs/how-to/entra-federated-credential.md)"},
 	{Name: "entra-client-secret-expires-at", shape: asGivenShape, Group: GroupEntra, Auth: ForAuth, BothUpstreams: true, Help: "when the client secret expires, as a date (2027-11-06) or an RFC 3339 time; the proxy warns at startup and doctor warns from 30 days before (ADR-0012 §10)"},
 	{Name: "oidc-issuer", shape: urlShape, Group: GroupOIDC, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP: the issuer URL, exactly as its discovery document states it (https); " + defaultIssuersHelp()},
 	{Name: "oidc-client-id", shape: asGivenShape, Group: GroupOIDC, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP: the client ID of the proxy's app at the IdP"},
-	{Name: "oidc-client-secret", shape: secretShape, Group: GroupOIDC, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP: the client secret, sent in the token request's body (client_secret_post), so the IdP app must allow that method; give this or BYWARD_OIDC_CLIENT_KEY_FILE"},
+	{Name: "oidc-client-secret", FromEnv: true, shape: secretShape, Group: GroupOIDC, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP: the client secret, sent in the token request's body (client_secret_post), so the IdP app must allow that method; give this or BYWARD_OIDC_CLIENT_KEY_FILE"},
 	{Name: "oidc-client-key", shape: secretShape, Group: GroupOIDC, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP: a PEM private key (RSA of 2048 bits or more, or EC P-256) for private_key_jwt instead of a secret"},
 	{Name: "oidc-client-key-alg", shape: asGivenShape, Group: GroupOIDC, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP and BYWARD_OIDC_CLIENT_KEY_FILE: the client assertion's signing algorithm, PS256 or RS256 for an RSA key, ES256 for an EC P-256 key; default PS256 for RSA, ES256 for EC. Okta refuses PS256: use RS256 there (docs/how-to/oidc.md)"},
 	{Name: "oidc-client-key-id", shape: asGivenShape, Group: GroupOIDC, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP: the key ID (kid) the IdP registered for BYWARD_OIDC_CLIENT_KEY_FILE"},
@@ -98,7 +98,7 @@ var registry = []Setting{
 	{Name: "obo-scopes", PerResource: true, shape: asGivenShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "On-Behalf-Of: space-separated scopes of one downstream API; with entra, its scope URIs, e.g. https://graph.microsoft.com/User.Read, and setting them turns On-Behalf-Of on; with an oidc IdP, plain scope names for the token exchange BYWARD_OBO_AUDIENCE turns on (Keycloak: the client scope that adds the audience). The HTTP upstream then gets a downstream token in BYWARD_OBO_HEADER on every request, a stdio upstream on its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) (ADR-0017, ADR-0033, docs/how-to/downstream-apis.md)"},
 	{Name: "obo-audience", PerResource: true, shape: asGivenShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "with an oidc IdP: the downstream API as the IdP names it (a Keycloak client ID, an Auth0 API identifier); setting it turns on the RFC 8693 token exchange by byward's sign-in client, or by BYWARD_OBO_CLIENT_ID, for a downstream token delivered as with On-Behalf-Of; refused with entra, google and okta (ADR-0033, docs/how-to/downstream-apis.md)"},
 	{Name: "obo-client-id", shape: asGivenShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "with BYWARD_OBO_AUDIENCE: the client ID of the exchange client, when the token exchange is not made by the sign-in client; Auth0 requires it, a Custom API client; give BYWARD_OBO_CLIENT_SECRET_FILE or BYWARD_OBO_CLIENT_KEY_FILE with it; refused with entra (ADR-0033, docs/how-to/auth0.md)"},
-	{Name: "obo-client-secret", shape: secretShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "with BYWARD_OBO_CLIENT_ID: the exchange client's secret, sent in the token request's body (client_secret_post); give this or BYWARD_OBO_CLIENT_KEY_FILE; refused with entra"},
+	{Name: "obo-client-secret", FromEnv: true, shape: secretShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "with BYWARD_OBO_CLIENT_ID: the exchange client's secret, sent in the token request's body (client_secret_post); give this or BYWARD_OBO_CLIENT_KEY_FILE; refused with entra"},
 	{Name: "obo-client-key", shape: secretShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "with BYWARD_OBO_CLIENT_ID, instead of BYWARD_OBO_CLIENT_SECRET_FILE: a PEM private key (RSA of 2048 bits or more, or EC P-256) for the exchange client's private_key_jwt; refused with entra"},
 	{Name: "obo-client-key-alg", shape: asGivenShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "with BYWARD_OBO_CLIENT_KEY_FILE: the exchange client's assertion signing algorithm, PS256 or RS256 for an RSA key, ES256 for an EC P-256 key; default PS256 for RSA, ES256 for EC"},
 	{Name: "obo-client-key-id", shape: asGivenShape, Group: GroupDownstreamTokens, Auth: ForAuth, BothUpstreams: true, Help: "with BYWARD_OBO_CLIENT_KEY_FILE: the key ID (kid) the IdP registered for it on the exchange client"},
@@ -127,7 +127,7 @@ var registry = []Setting{
 	{Name: "operator-name", shape: asGivenShape, Group: GroupConsent, Auth: ForAuth, BothUpstreams: true, Help: "who runs this proxy, shown on the consent page, e.g. Contoso IT"},
 	{Name: "scope-description", PerResource: true, shape: asGivenShape, Group: GroupConsent, Auth: ForAuth, BothUpstreams: true, Help: "what the scope lets an app do, in plain words for the consent page, e.g. Read and query your team's dashboards"},
 	{Name: "store-dir", shape: pathShape, Group: GroupKeysAndStore, Auth: ForAuth, BothUpstreams: true, Help: "state directory of the SQLite store, an absolute path, created with mode 0700; the directory to back up; default: state in the data directory (ADR-0007, docs/how-to/state.md)"},
-	{Name: "store-postgres-dsn", shape: secretShape, Group: GroupKeysAndStore, Auth: ForAuth, StdioHint: "%[1]s: the PostgreSQL store is for several replicas, and a stdio upstream's processes live on one (ADR-0007 §4); use the SQLite store",
+	{Name: "store-postgres-dsn", FromEnv: true, shape: secretShape, Group: GroupKeysAndStore, Auth: ForAuth, StdioHint: "%[1]s: the PostgreSQL store is for several replicas, and a stdio upstream's processes live on one (ADR-0007 §4); use the SQLite store",
 		Help: "the PostgreSQL store, for more than one replica of an HTTP upstream: a file holding the connection string (a URL or key=value pairs, pool settings such as pool_max_conns included); setting it selects PostgreSQL 15 or later instead of SQLite; sslmode=verify-full is required outside --dev; never logged (ADR-0007, docs/how-to/postgres.md)"},
 	{Name: "oauth-rate-limit-store-timeout", shape: asGivenShape, Group: GroupKeysAndStore, Auth: ForAuth, BothUpstreams: true, EnabledBy: "store-postgres-dsn", Default: "200ms",
 		Help: "with BYWARD_STORE_POSTGRES_DSN_FILE: how long a request waits for the shared rate-limit count, the wait for a pooled connection included, before this replica applies its own budget alone; 10ms to 2s; refused with the SQLite store (docs/reference/rate-limits.md#several-replicas)"},
@@ -154,6 +154,18 @@ func init() {
 	checkClassified(registry)
 	checkEnablers(registry)
 	checkPerResource(registry)
+	checkFromEnv(registry)
+}
+
+// checkFromEnv panics on a FromEnv setting of reg that is not a secret: a path, a key directory or
+// any other setting never takes the environment as a secret's source (ADR-0036 §2). Which secrets
+// stay file-only (PEM keys, upstream-env) a registry walk pins (TestOnlyScalarSecretsComeFromTheEnvironment).
+func checkFromEnv(reg []Setting) {
+	for _, s := range reg {
+		if s.FromEnv && !s.Secret() {
+			panic("config: setting " + s.Name + " is FromEnv, which only a secret may be (ADR-0036 §2)")
+		}
+	}
 }
 
 // checkShapes panics on a setting of reg that has no shape.
@@ -275,6 +287,9 @@ func Usage() string {
 		if s.Secret() {
 			flagName = "--" + s.FileFlag()
 		}
+		if s.FromEnv {
+			env += " or " + s.Env()
+		}
 		fmt.Fprintf(&b, "  %s / %s", flagName, env)
 		if s.Default != "" {
 			fmt.Fprintf(&b, " (default %s)", s.Default)
@@ -291,7 +306,7 @@ func reference() string {
 	var b strings.Builder
 	b.WriteString("# Settings reference\n\nGenerated from the settings registry (`internal/config`); do not edit by hand.\n")
 	b.WriteString("Run `BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/` after changing a setting.\n\n")
-	b.WriteString("Precedence: flag > environment > default. Secrets are read only from files. A variable set to\nnothing is the same as unset, unless its setting says what empty means. A setting marked *(path)*\nholds a path, as does every secret's file: a file that cannot be used is named by its setting and\nthe cause, never by its path.\n\n")
+	b.WriteString("Precedence: flag > environment > default. A secret is read from its file, or, where its row says so, from\nits own variable; exactly one of the two (ADR-0036 §2). Files are the documented default. A variable set to\nnothing is the same as unset, unless its setting says what empty means. A setting marked *(path)*\nholds a path, as does every secret's file: a file that cannot be used is named by its setting and\nthe cause, never by its path.\n\n")
 	for _, g := range groups {
 		fmt.Fprintf(&b, "- [%s](#%s)\n", g, anchor(string(g)))
 	}
@@ -314,7 +329,11 @@ func reference() string {
 			if s.HoldsPath() {
 				help += " *(path)*"
 			}
-			fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", flagName, env, def, help)
+			envCell := "`" + env + "`"
+			if s.FromEnv {
+				envCell += " or `" + s.Env() + "`"
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", flagName, envCell, def, help)
 		}
 	}
 	b.WriteString(resourcesReference())

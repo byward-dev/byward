@@ -340,6 +340,14 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 		c.Resources = []Resource{*flat}
 		c.DefaultResource = &c.Resources[0]
 	}
+	// The environment was read once, for the secrets a resource's EnvKey names; a loaded Config keeps no
+	// copy of it (ADR-0036 §2).
+	v.environ = nil
+	for i := range c.Resources {
+		if rv := c.Resources[i].values; rv != nil {
+			rv.environ = nil
+		}
+	}
 	if len(errs) > 0 {
 		return nil, joinErrors(errs)
 	}

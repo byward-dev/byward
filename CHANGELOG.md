@@ -37,6 +37,13 @@ What changed in each byward release, for the operators who run it. The format fo
 - **Comments in config files:** the resources file and the static clients file take `//` and `/* */`
   comments and trailing commas, and the resources file a top-level `"$schema"` for an editor. A file
   that does not parse is refused by line and column, never with its text (ADR-0036 §9, [#907](https://github.com/byward-dev/byward/issues/907)).
+- **Secrets from environment variables** ([#972](https://github.com/byward-dev/byward/issues/972), ADR-0036 §2).
+  A scalar secret may come from its own variable instead of its file: `BYWARD_ENTRA_CLIENT_SECRET`,
+  `BYWARD_OIDC_CLIENT_SECRET`, `BYWARD_OBO_CLIENT_SECRET`, `BYWARD_STORE_POSTGRES_DSN` and
+  `BYWARD_UPSTREAM_CREDENTIAL`, without `--dev`. In the resources file, `upstream-credential-env`
+  names the variable that holds a resource's credential. Exactly one source per secret. byward
+  warns `secret read from the environment` at startup naming the variable, never the value, unsets
+  it once read, and `doctor` suggests the file form. PEM keys and `upstream-env` stay files only.
 - **A static client lists its grant types:** the static clients file's optional `grant_types` takes
   `authorization_code`, `refresh_token` and the jwt-bearer grant an ID-JAG is redeemed with. Left
   out, a client has the code and refresh grants as before. `redirect_uris` are needed only with

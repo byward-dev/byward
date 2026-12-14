@@ -20,6 +20,10 @@ func resourcesSchema() string {
 	for key, s := range resourceSettings() {
 		props[key] = keySchema(s)
 	}
+	for key, s := range resourceEnvSettings() {
+		props[key] = map[string]any{"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+			"description": "instead of " + s.ResourceKey() + ": the name of an environment variable holding " + s.Name + ", not a BYWARD_ one; never the secret itself (ADR-0036 §2): " + s.Help}
+	}
 	resource := map[string]any{"type": "object", "required": []string{"name", "path"}, "additionalProperties": false, "properties": props}
 	schema := map[string]any{
 		"$schema":              "https://json-schema.org/draft/2020-12/schema",
@@ -68,8 +72,9 @@ func resourcesReference() string {
 	b.WriteString("`--resources-file` names a JSON file of several protected resources, each its own MCP endpoint and upstream. Beside it,\n")
 	b.WriteString("`--public-url` is the origin only, and every setting in the table below comes from the file, never a flag or variable.\n")
 	b.WriteString("A resource's key it leaves out takes the setting's default, never another resource's value. Lists are JSON arrays,\n")
-	b.WriteString("`\"\"` and `null` are refused, and a secret comes only from its `-file` key, a path relative to the file's directory or\n")
-	b.WriteString("absolute. Errors name the file, the resource and the key, such as `--resources-file: resource graph: upstream-url`.\n")
+	b.WriteString("`\"\"` and `null` are refused, and a secret comes from its `-file` key, a path relative to the file's directory or\n")
+	b.WriteString("absolute, or, where the table lists one, its `-env` key, the name of an environment variable holding it; exactly one\n")
+	b.WriteString("of the two, and never the secret itself (ADR-0036 §2). Errors name the file, the resource and the key, such as `--resources-file: resource graph: upstream-url`.\n")
 	b.WriteString("Its JSON Schema, generated from the registry, is [resources-file.schema.json](resources-file.schema.json).\n")
 	b.WriteString("The file may hold `//` and `/* */` comments, trailing commas and a top-level `\"$schema\"` string for an editor, which\n")
 	b.WriteString("byward does not read (ADR-0036 §9). A file that does not parse is refused by line and column, never with its text.\n\n")
@@ -86,6 +91,9 @@ func resourcesReference() string {
 			def = "—"
 		}
 		fmt.Fprintf(&b, "| `%s` | [`%s`](#%s) | %s |\n", s.ResourceKey(), "--"+s.Name, anchor(string(s.Group)), def)
+		if s.FromEnv && s.PerResource {
+			fmt.Fprintf(&b, "| `%s` | [`%s`](#%s) | — |\n", s.EnvKey(), "--"+s.Name, anchor(string(s.Group)))
+		}
 	}
 	return b.String()
 }

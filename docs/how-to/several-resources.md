@@ -52,7 +52,9 @@ it. This file serves `tickets` at `https://mcp.example.com/mcp` and `finance` at
   `upstream-command` an array of strings. `""` and `null` are refused.
 - **Secrets come from files:** `upstream-credential-file`, and `upstream-env-file` for a stdio
   server. A relative path is read from the resources file's own directory; here
-  `finance-credential` sits beside the file. An inline secret is refused.
+  `finance-credential` sits beside the file. Where the platform gives secrets only as variables,
+  `"upstream-credential-env": "FINANCE_TOKEN"` names the variable instead; never both, and never the
+  secret itself in the file.
 - **The credential and the identity assertion never share a header.** `finance` sends its upstream
   credential in `Authorization`, the default, so its assertion goes to `X-Byward-Identity`; startup
   refuses the file otherwise ([identity assertion](identity-assertion.md)).
