@@ -37,7 +37,8 @@ func sdkUpstream(t *testing.T, name, tool string) http.Handler {
 
 // A real 2026-07-28 client, go-sdk's, discovers the gateway, lists the merged tools, prompts and
 // resources and calls, gets and reads each, in front of two go-sdk servers: the wire shapes the
-// gateway writes and reads are the SDK's.
+// gateway writes and reads are the SDK's. Each is spoken to as 2026-07-28, in no session (ADR-0036
+// §3).
 func TestTheGoSDKClientListsAndReachesEveryKindThroughTheGateway(t *testing.T) {
 	g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkUpstream(t, "a", "x")}, {Name: "b", Handler: sdkUpstream(t, "b", "y")}},
 		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
@@ -115,6 +116,15 @@ func TestTheGoSDKClientListsAndReachesEveryKindThroughTheGateway(t *testing.T) {
 	if _, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "a+file:///nothing"}); err == nil || !strings.Contains(err.Error(), "Resource not found") {
 		t.Errorf("reading an unknown resource: %v, want Resource not found", err)
 	}
+	for _, name := range []string{"a", "b"} { // spoken to as 2026-07-28: go-sdk's server would take a 2025-11-25 session too
+		st := g.states[name]
+		st.mu.Lock()
+		v, n := st.verdict, len(st.sessions)
+		st.mu.Unlock()
+		if v != eraModern || n != 0 {
+			t.Errorf("%s: verdict %v with %d sessions, want 2026-07-28 and none", name, v, n)
+		}
+	}
 }
 
 // sdkLegacyUpstream is a go-sdk MCP server pinned to 2025-11-25, with sessions, with the one tool
@@ -142,101 +152,79 @@ func sdkLegacyUpstream(t *testing.T, name, tool string, mu *sync.Mutex, methods 
 	})
 }
 
-// A real 2026-07-28 client, go-sdk's, discovers the gateway, lists the merged tools and calls each,
-// several times at once, then lists, gets and reads the prompts and resources, in front of a go-sdk 2026-07-28 server and a second go-sdk server: one of
-// 2026-07-28 too, or one pinned to 2025-11-25 with sessions (ADR-0036 §3), whose session gets a
-// DELETE at Close. The wire shapes the gateway writes and reads are the SDK's.
-func TestTheGoSDKClientListsAndCallsThroughTheGateway(t *testing.T) {
+// A real 2026-07-28 client, go-sdk's, lists the merged tools and calls each, several times at once,
+// then lists, gets and reads the prompts and resources, in front of a go-sdk 2026-07-28 server and
+// one pinned to 2025-11-25 with sessions (ADR-0036 §3), whose session gets a DELETE at Close. Every
+// kind of a 2026-07-28 pair is TestTheGoSDKClientListsAndReachesEveryKindThroughTheGateway's.
+func TestTheGoSDKClientReachesA2025UpstreamThroughTheGateway(t *testing.T) {
 	var mu sync.Mutex
 	var methods []string
-	for _, c := range []struct {
-		name   string
-		b      http.Handler
-		want   map[string]string
-		legacy bool
-	}{
-		{"a 2026-07-28 upstream", sdkUpstream(t, "b", "y"), map[string]string{"a_x": "a:x", "b_y": "b:y"}, false},
-		{"a 2025-11-25 upstream", sdkLegacyUpstream(t, "b", "y", &mu, &methods), map[string]string{"a_x": "a:x", "b_y": "b:y:" + LegacyVersion}, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkUpstream(t, "a", "x")}, {Name: "b", Handler: c.b}},
-				ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
-			guarded := resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
-				fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, g)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				r.Header.Set("Authorization", "Bearer client-token") // fixedIdentity admits any token
-				guarded.ServeHTTP(w, r)
-			}))
-			t.Cleanup(srv.Close)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
-			if err != nil {
-				t.Fatalf("connecting: %v", err)
-			}
-			t.Cleanup(func() { _ = cs.Close() })
-			list, err := cs.ListTools(ctx, nil)
-			if err != nil {
-				t.Fatalf("tools/list: %v", err)
-			}
-			var names []string
-			for _, tl := range list.Tools {
-				names = append(names, tl.Name)
-			}
-			if !slices.Equal(names, []string{"a_x", "b_y"}) {
-				t.Fatalf("tools %v, want a_x and b_y", names)
-			}
-			var wg sync.WaitGroup
-			for name, want := range c.want {
-				for range 4 { // one session, several requests in flight: each its own request ID
-					wg.Go(func() {
-						res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
-						if err != nil || res.IsError || len(res.Content) != 1 {
-							t.Errorf("calling %s: %v %+v", name, err, res)
-							return
-						}
-						if text, _ := res.Content[0].(*mcp.TextContent); text == nil || text.Text != want {
-							t.Errorf("%s answered %+v, want %q", name, res.Content[0], want)
-						}
-					})
+	g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkUpstream(t, "a", "x")}, {Name: "b", Handler: sdkLegacyUpstream(t, "b", "y", &mu, &methods)}},
+		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
+	guarded := resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
+		fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, g)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer client-token") // fixedIdentity admits any token
+		guarded.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	list, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("tools/list: %v", err)
+	}
+	var names []string
+	for _, tl := range list.Tools {
+		names = append(names, tl.Name)
+	}
+	if !slices.Equal(names, []string{"a_x", "b_y"}) {
+		t.Fatalf("tools %v, want a_x and b_y", names)
+	}
+	var wg sync.WaitGroup
+	for name, want := range map[string]string{"a_x": "a:x", "b_y": "b:y:" + LegacyVersion} {
+		for range 4 { // one session, several requests in flight: each its own request ID
+			wg.Go(func() {
+				res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+				if err != nil || res.IsError || len(res.Content) != 1 {
+					t.Errorf("calling %s: %v %+v", name, err, res)
+					return
 				}
-			}
-			wg.Wait()
-			prompts, err := cs.ListPrompts(ctx, nil)
-			if err != nil || len(prompts.Prompts) != 2 || prompts.Prompts[1].Name != "b_y" {
-				t.Fatalf("prompts/list: %v %+v, want a_x and b_y", err, prompts)
-			}
-			if p, err := cs.GetPrompt(ctx, &mcp.GetPromptParams{Name: "b_y"}); err != nil || len(p.Messages) != 1 {
-				t.Errorf("prompts/get b_y: %v %+v", err, p)
-			} else if text, _ := p.Messages[0].Content.(*mcp.TextContent); text == nil || text.Text != "b:y" {
-				t.Errorf("b_y answered %+v, want b:y", p.Messages[0].Content)
-			}
-			resources, err := cs.ListResources(ctx, nil)
-			if err != nil || len(resources.Resources) != 2 || resources.Resources[1].URI != "b+file:///y" {
-				t.Fatalf("resources/list: %v %+v, want a+file:///x and b+file:///y", err, resources)
-			}
-			if r, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "b+file:///y"}); err != nil || len(r.Contents) != 1 || r.Contents[0].Text != "b:file:///y" {
-				t.Errorf("resources/read b+file:///y: %v %+v, want b:file:///y", err, r)
-			}
-			if !c.legacy { // spoken to as 2026-07-28: go-sdk's server would take a 2025-11-25 session too
-				st := g.states["b"]
-				st.mu.Lock()
-				v, n := st.verdict, len(st.sessions)
-				st.mu.Unlock()
-				if v != eraModern || n != 0 {
-					t.Errorf("verdict %v with %d sessions, want 2026-07-28 and none", v, n)
+				if text, _ := res.Content[0].(*mcp.TextContent); text == nil || text.Text != want {
+					t.Errorf("%s answered %+v, want %q", name, res.Content[0], want)
 				}
-				return
-			}
-			if err := g.Close(ctx); err != nil {
-				t.Fatalf("Close: %v", err)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if !slices.Contains(methods, http.MethodDelete) {
-				t.Errorf("the 2025-11-25 server got %v, no DELETE", methods)
-			}
-		})
+			})
+		}
+	}
+	wg.Wait()
+	prompts, err := cs.ListPrompts(ctx, nil)
+	if err != nil || len(prompts.Prompts) != 2 || prompts.Prompts[1].Name != "b_y" {
+		t.Fatalf("prompts/list: %v %+v, want a_x and b_y", err, prompts)
+	}
+	if p, err := cs.GetPrompt(ctx, &mcp.GetPromptParams{Name: "b_y"}); err != nil || len(p.Messages) != 1 {
+		t.Errorf("prompts/get b_y: %v %+v", err, p)
+	} else if text, _ := p.Messages[0].Content.(*mcp.TextContent); text == nil || text.Text != "b:y" {
+		t.Errorf("b_y answered %+v, want b:y", p.Messages[0].Content)
+	}
+	resources, err := cs.ListResources(ctx, nil)
+	if err != nil || len(resources.Resources) != 2 || resources.Resources[1].URI != "b+file:///y" {
+		t.Fatalf("resources/list: %v %+v, want a+file:///x and b+file:///y", err, resources)
+	}
+	if r, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "b+file:///y"}); err != nil || len(r.Contents) != 1 || r.Contents[0].Text != "b:file:///y" {
+		t.Errorf("resources/read b+file:///y: %v %+v, want b:file:///y", err, r)
+	}
+	if err := g.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(methods, http.MethodDelete) {
+		t.Errorf("the 2025-11-25 server got %v, no DELETE", methods)
 	}
 }
 

@@ -799,18 +799,12 @@ func methodRequests(up *fakeupstream.Server, method string) []fakeupstream.Reque
 	return got
 }
 
-// A 2025-11-25 upstream behind a gateway resource, through the real relay: its request during a
-// call reaches the gateway as it streams and gets -32602, and at shutdown its session gets a DELETE
-// that carries the upstream's own credential and an identity assertion, as its calls did, and never
-// the client's token (ADR-0036 §3, invariants 1, 16). The call's audit record keeps the call's own
-// assertion, not that of byward's answer to the upstream's request (§15).
-func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *testing.T) {
-	e := severalServerWith(t, severalOptions{gateway: true})
-	set := jwks(t, e.public, "mcp.example.com")
+// legacyHTTPUpstream answers as a 2025-11-25 MCP server with session session-b and the one tool y,
+// as gateway.legacyUpstream in the gateway's own tests (a second copy: that one is in another
+// package). Its tools/call first sends an elicitation/create, then answers with byward's answer to it.
+func legacyHTTPUpstream() http.HandlerFunc {
 	answered := make(chan string, 1)
-	// A 2025-11-25 upstream with a session, as gateway.legacyUpstream in the gateway's own tests (a
-	// second copy: that one is in another package).
-	e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		var m struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -849,6 +843,17 @@ func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *
 			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 		}
 	}
+}
+
+// A 2025-11-25 upstream behind a gateway resource, through the real relay: its request during a
+// call reaches the gateway as it streams and gets -32602, and at shutdown its session gets a DELETE
+// that carries the upstream's own credential and an identity assertion, as its calls did, and never
+// the client's token (ADR-0036 §3, invariants 1, 16). The call's audit record keeps the call's own
+// assertion, not that of byward's answer to the upstream's request (§15).
+func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	set := jwks(t, e.public, "mcp.example.com")
+	e.ups[resourceB].Handler = legacyHTTPUpstream()
 	access, _ := e.tokenFor(gatewayResource)
 	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
 		t.Fatalf("tools %v, want a_x and b_y", got)
