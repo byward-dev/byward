@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -47,15 +49,24 @@ type Kind struct {
 	list  string // the method that lists them
 	call  string // the method that reaches one of them
 	field string // the list result's array
-	key   string // the field that names one: its name, or a resource's URI
 	sep   string // between the upstream's name and the item's own (§6)
+}
+
+// List is the method that lists k, as the audit names it.
+func (k *Kind) List() string { return k.list }
+
+// key is the field that names one item of k, in its list and in a call: its name, or a resource's
+// URI, as the call's Mcp-Name mirrors it.
+func (k *Kind) key() string {
+	field, _ := mcpheader.MirroredName(k.call)
+	return field
 }
 
 // The three kinds. Every list in gateway mode is one of them.
 var (
-	Tools     = &Kind{Noun: "tool", list: "tools/list", call: "tools/call", field: "tools", key: "name", sep: "_"}
-	Prompts   = &Kind{Noun: "prompt", list: "prompts/list", call: "prompts/get", field: "prompts", key: "name", sep: "_"}
-	Resources = &Kind{Noun: "resource", list: "resources/list", call: "resources/read", field: "resources", key: "uri", sep: "+"}
+	Tools     = &Kind{Noun: "tool", list: "tools/list", call: "tools/call", field: "tools", sep: "_"}
+	Prompts   = &Kind{Noun: "prompt", list: "prompts/list", call: "prompts/get", field: "prompts", sep: "_"}
+	Resources = &Kind{Noun: "resource", list: "resources/list", call: "resources/read", field: "resources", sep: "+"}
 )
 
 // shown reports whether an item of k named original by its upstream is shown as prefixed: a tool's
@@ -99,7 +110,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 				}
 				g.c.Log.WarnContext(req.r.Context(), "an upstream is left out of a list", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
 				if g.c.Omitted != nil {
-					g.c.Omitted(req.r, u.Name, reason)
+					g.c.Omitted(req.r, k, u.Name, reason)
 				}
 			}
 			if err == nil || req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
@@ -124,7 +135,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 				}
 				continue
 			}
-			e := &entry{name: prefixed, upstream: up, original: t.name, def: t.renamed(k.key, prefixed), live: l.ok}
+			e := &entry{name: prefixed, upstream: up, original: t.name, def: t.renamed(k.key(), prefixed), live: l.ok}
 			if _, dup := cat.byName[prefixed]; dup { // an upstream that lists a name twice: the first stays
 				continue
 			}
@@ -201,6 +212,9 @@ func (g *Gateway) list(req request, k *Kind, u Upstream) ([]item, error) {
 			return nil, failed(OmittedUnavailable, err)
 		}
 		if res.Error != nil {
+			if k != Tools && errorCode(res.Error) == mcpmessage.CodeMethodNotFound {
+				return items, nil // an upstream with no prompts or resources: an empty list, not a failure
+			}
 			return nil, failed(OmittedError, fmt.Errorf("it answered %s with an error", k.list))
 		}
 		var page struct {
@@ -213,7 +227,7 @@ func (g *Gateway) list(req request, k *Kind, u Upstream) ([]item, error) {
 		}
 		for _, d := range defs {
 			var name string
-			if json.Unmarshal(d[k.key], &name) != nil || name == "" {
+			if json.Unmarshal(d[k.key()], &name) != nil || name == "" {
 				continue
 			}
 			items = append(items, item{name: name, def: d})
@@ -227,6 +241,15 @@ func (g *Gateway) list(req request, k *Kind, u Upstream) ([]item, error) {
 		params["cursor"], _ = json.Marshal(page.NextCursor)
 	}
 	return nil, failed(OmittedOverBound, fmt.Errorf("its %s is over %d pages", k.list, maxListPages))
+}
+
+// errorCode is a JSON-RPC error object's code, 0 when it has none.
+func errorCode(e json.RawMessage) int {
+	var v struct {
+		Code int `json:"code"`
+	}
+	_ = json.Unmarshal(e, &v)
+	return v.Code
 }
 
 // unmarshalIfSet reads raw into v, and reports whether it could; a field that is absent (nil) is

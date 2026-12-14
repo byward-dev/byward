@@ -12,6 +12,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
 )
 
@@ -37,8 +38,8 @@ func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logge
 	}
 	return gateway.New(gateway.Config{Upstreams: ups, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
-		Omitted: func(req *http.Request, upstream, reason string) {
-			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream})
+		Omitted: func(req *http.Request, k *gateway.Kind, upstream, reason string) {
+			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream, MCPMethod: k.List()})
 			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
 		},
 		Hidden: func(k *gateway.Kind, upstream, name string) {
@@ -59,10 +60,12 @@ func gatewayHandler(r *config.Resource, handlers []http.Handler, log *slog.Logge
 		Read: func(req *http.Request, method, name string) {
 			withHandled(req.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
 		},
-		Routed: func(req *http.Request, upstream, name string) { // after any fan-out to refresh the lists: the call's own jti is next
-			withHandled(req.Context(), func(h *handled) { h.upstream, h.routed, h.jti, h.fanOut = upstream, name, "", false })
+		Routed: func(req *http.Request, k *gateway.Kind, upstream, name string) { // after any fan-out to refresh the lists: the call's own jti is next
+			withHandled(req.Context(), func(h *handled) { h.kind, h.upstream, h.routed, h.jti, h.fanOut = k, upstream, name, "", false })
 		},
-		Unknown:   func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.unknown = true }) },
+		Unknown: func(req *http.Request, k *gateway.Kind) {
+			withHandled(req.Context(), func(h *handled) { h.kind, h.unknown = k, true })
+		},
 		FannedOut: func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.fanOut = true }) },
 	})
 }
@@ -84,11 +87,16 @@ func shownTool(tool string) string {
 	return tool[:end]
 }
 
-// shownURI is a hidden resource's URI as the log and the audit show it: not an absolute URI, so
-// not as audit.ShownMCPName shows one, but cut before any query, fragment, path parameters or user
-// information, which can hold a credential, then as shownTool cuts it.
+// shownURI is a hidden resource's URI as the log and the audit show it. It is not an absolute
+// URI, so not as audit.ShownMCPName shows one: it is cut before any query, fragment or path
+// parameters, which can hold a credential, then as shownTool cuts it. One with an @ anywhere is not
+// shown at all: an unparsed URI's user information cannot be told from its path or query, and a
+// password may hold any of the characters a cut would stop at.
 func shownURI(uri string) string {
-	if i := strings.IndexAny(uri, "?#;@"); i >= 0 {
+	if strings.Contains(uri, "@") {
+		return logging.Hidden
+	}
+	if i := strings.IndexAny(uri, "?#;"); i >= 0 {
 		uri = uri[:i]
 	}
 	return shownTool(uri)

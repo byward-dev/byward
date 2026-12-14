@@ -38,16 +38,19 @@ type fakeUpstream struct {
 	pageSize int
 	sse      bool
 	down     bool
-	mu       sync.Mutex
-	got      []*http.Request
-	bodies   []string
+	// notFound answers prompts/list and resources/list, and notFoundTools tools/list, with method
+	// not found (-32601), as a server without them does.
+	notFound, notFoundTools bool
+	mu                      sync.Mutex
+	got                     []*http.Request
+	bodies                  []string
 }
 
 func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	f.got, f.bodies = append(f.got, r.Clone(context.Background())), append(f.bodies, string(body))
-	down := f.down
+	down, notFound, notFoundTools := f.down, f.notFound, f.notFoundTools
 	f.mu.Unlock()
 	if down {
 		http.Error(w, "unavailable", http.StatusBadGateway)
@@ -64,6 +67,11 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &m)
+	if notFound && (m.Method == "prompts/list" || m.Method == "resources/list") || notFoundTools && m.Method == "tools/list" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}`, m.ID)
+		return
+	}
 	var result any
 	page := func(field, key string, names []string, def func(string) map[string]any) any {
 		start := 0
@@ -141,8 +149,8 @@ func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gate
 	t.Helper()
 	ev := &events{}
 	c := Config{ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100, Now: now,
-		Omitted:   func(_ *http.Request, u, reason string) { ev.add(&ev.omitted, u+": "+reason) },
-		Routed:    func(_ *http.Request, u, tool string) { ev.add(&ev.routed, u+"/"+tool) },
+		Omitted:   func(_ *http.Request, _ *Kind, u, reason string) { ev.add(&ev.omitted, u+": "+reason) },
+		Routed:    func(_ *http.Request, _ *Kind, u, name string) { ev.add(&ev.routed, u+"/"+name) },
 		Hidden:    func(k *Kind, u, name string) { ev.add(&ev.hidden, k.Noun+" "+u+"/"+name) },
 		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() }}
 	for _, u := range ups {
@@ -190,17 +198,6 @@ func postAs(g http.Handler, principal, subject, method, params string, exp time.
 	return w.Code, out
 }
 
-func toolNames(t *testing.T, out map[string]any) []string {
-	t.Helper()
-	res, _ := out["result"].(map[string]any)
-	tools, _ := res["tools"].([]any)
-	var names []string
-	for _, tl := range tools {
-		names = append(names, tl.(map[string]any)["name"].(string))
-	}
-	return names
-}
-
 func TestToolsListMergesEveryUpstreamsToolsUnderPrefixedNames(t *testing.T) {
 	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	a := &fakeUpstream{name: "a", tools: []string{"x", "y", "z"}, pageSize: 2}
@@ -208,8 +205,8 @@ func TestToolsListMergesEveryUpstreamsToolsUnderPrefixedNames(t *testing.T) {
 	g, ev := newGateway(t, func() time.Time { return now }, a, b)
 	status, out := post(g, "tools/list", "", now.Add(90*time.Second))
 	res, _ := out["result"].(map[string]any)
-	if status != 200 || !slices.Equal(toolNames(t, out), []string{"a_x", "a_y", "a_z", "b_x"}) {
-		t.Fatalf("status %d, tools %v: %v", status, toolNames(t, out), out)
+	if status != 200 || !slices.Equal(listed(t, Tools, out), []string{"a_x", "a_y", "a_z", "b_x"}) {
+		t.Fatalf("status %d, tools %v: %v", status, listed(t, Tools, out), out)
 	}
 	// §12: private whatever the upstream said, and cached no longer than the caller's token lives.
 	if res["cacheScope"] != "private" || res["ttlMs"] != float64(90000) || res["resultType"] != "complete" {
@@ -294,8 +291,8 @@ func TestADeadUpstreamIsLeftOutOfTheListAndItsCallsGetAProxyAnswer(t *testing.T)
 	b.setDown(true)
 	_, out := post(g, "tools/list", "", now.Add(time.Hour))
 	res, _ := out["result"].(map[string]any)
-	if !slices.Equal(toolNames(t, out), []string{"a_x"}) || res["ttlMs"] != float64(0) || res["cacheScope"] != "private" {
-		t.Errorf("partial list %v, ttlMs %v", toolNames(t, out), res["ttlMs"])
+	if !slices.Equal(listed(t, Tools, out), []string{"a_x"}) || res["ttlMs"] != float64(0) || res["cacheScope"] != "private" {
+		t.Errorf("partial list %v, ttlMs %v", listed(t, Tools, out), res["ttlMs"])
 	}
 	if len(ev.omitted) != 1 || ev.omitted[0] != "b: unavailable" {
 		t.Errorf("omitted %v", ev.omitted)
@@ -365,28 +362,6 @@ func TestWhatTheGatewayCannotServeIsRefusedBeforeAnyUpstream(t *testing.T) {
 	}
 }
 
-// A tool whose prefixed name breaks the spec's rule is hidden, warned of once, and never listed or
-// called: a call to its name is unknown, as for a name that never existed (§6, invariant 26).
-func TestAHiddenToolIsNeitherListedNorCalled(t *testing.T) {
-	long := strings.Repeat("t", 127) // "a_" + 127 is 129 characters
-	a := &fakeUpstream{name: "a", tools: []string{"ok", "has space", long}}
-	g, ev := newGateway(t, time.Now, a)
-	post(g, "tools/list", "", time.Time{})
-	_, out := post(g, "tools/list", "", time.Time{})
-	if !slices.Equal(toolNames(t, out), []string{"a_ok"}) || len(ev.hidden) != 2 {
-		t.Errorf("tools %v, hidden %v", toolNames(t, out), ev.hidden)
-	}
-	for _, name := range []string{"a_has space", "a_" + long} {
-		_, call := post(g, "tools/call", `"name":"`+name+`"`, time.Time{}, func(r *http.Request) { r.Header.Set("Mcp-Name", mcpheader.HeaderValue(name)) })
-		if e, _ := call["error"].(map[string]any); e == nil || e["code"] != float64(-32602) {
-			t.Errorf("a call to the hidden %q: %v, want -32602", name, call)
-		}
-	}
-	if _, bodies := a.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, "tools/call") }) {
-		t.Error("a call to a hidden tool reached the upstream")
-	}
-}
-
 // One caller's list never serves another (§20, invariant 26): a tool an upstream listed for one user
 // is unknown to another caller whose own list of it failed, and so has no last good list: another
 // user, or an app with the same subject.
@@ -401,7 +376,7 @@ func TestOneCallersListNeverResolvesAnothersCall(t *testing.T) {
 					t.Fatalf("alice's %ss %v", k.Noun, listed(t, k, out))
 				}
 				a.setDown(true)
-				_, out := postAs(g, other.principal, other.subject, k.call, `"`+k.key+`":"`+mine+`"`, time.Time{})
+				_, out := postAs(g, other.principal, other.subject, k.call, `"`+k.key()+`":"`+mine+`"`, time.Time{})
 				if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32602) {
 					t.Errorf("a %s of alice's %s: %v, want -32602", k.call, mine, out)
 				}
@@ -437,8 +412,8 @@ func TestAnUpstreamOverItsBoundsIsLeftOut(t *testing.T) {
 	g.c.MaxListBytes = 150
 	_, out := post(g, "tools/list", "", time.Time{})
 	slices.Sort(ev.omitted)
-	if len(toolNames(t, out)) != 0 || !slices.Equal(ev.omitted, []string{"a: over_bound", "b: over_bound"}) {
-		t.Errorf("tools %v, omitted %v", toolNames(t, out), ev.omitted)
+	if len(listed(t, Tools, out)) != 0 || !slices.Equal(ev.omitted, []string{"a: over_bound", "b: over_bound"}) {
+		t.Errorf("tools %v, omitted %v", listed(t, Tools, out), ev.omitted)
 	}
 }
 
@@ -555,8 +530,8 @@ func TestEachFailedListLeavesItsUpstreamOutWithItsReason(t *testing.T) {
 				g.c.ListTimeout = 50 * time.Millisecond
 			}
 			_, out := post(g, "tools/list", "", time.Time{})
-			if !slices.Equal(toolNames(t, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: " + c.reason}) {
-				t.Errorf("tools %v, omitted %v; want a_x alone, and b: %s", toolNames(t, out), ev.omitted, c.reason)
+			if !slices.Equal(listed(t, Tools, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: " + c.reason}) {
+				t.Errorf("tools %v, omitted %v; want a_x alone, and b: %s", listed(t, Tools, out), ev.omitted, c.reason)
 			}
 		})
 	}
@@ -583,8 +558,8 @@ func TestAnUpstreamWhoseHandlerPanicsIsLeftOutNotFatal(t *testing.T) {
 			post(g, "tools/list", "", time.Time{}) // b's last good list
 			g.c.Upstreams[1].Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(c.panic) })
 			_, out := post(g, "tools/list", "", time.Time{})
-			if !slices.Equal(toolNames(t, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: unavailable"}) {
-				t.Errorf("tools %v, omitted %v; want a_x alone, and b unavailable", toolNames(t, out), ev.omitted)
+			if !slices.Equal(listed(t, Tools, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: unavailable"}) {
+				t.Errorf("tools %v, omitted %v; want a_x alone, and b unavailable", listed(t, Tools, out), ev.omitted)
 			}
 			if logged := strings.Contains(logs.String(), `"msg":"panic"`); logged != c.logged {
 				t.Errorf("a panic line logged: %v, want %v:\n%s", logged, c.logged, logs.String())
@@ -722,7 +697,7 @@ func listed(t *testing.T, k *Kind, out map[string]any) []string {
 	items, _ := res[k.field].([]any)
 	var names []string
 	for _, it := range items {
-		names = append(names, it.(map[string]any)[k.key].(string))
+		names = append(names, it.(map[string]any)[k.key()].(string))
 	}
 	return names
 }
@@ -761,7 +736,7 @@ func TestPromptsAndResourcesAreMergedUnderPrefixedNamesAndEachReachesOnlyItsOwnU
 			if desc, _ := def["description"].(string); desc != "b's p" && def["name"] != "b's resource" {
 				t.Errorf("the definition is not the upstream's: %v", def)
 			}
-			status, out = post(g, tc.k.call, `"`+tc.k.key+`":"`+tc.call+`"`, time.Time{})
+			status, out = post(g, tc.k.call, `"`+tc.k.key()+`":"`+tc.call+`"`, time.Time{})
 			res, _ = out["result"].(map[string]any)
 			if status != 200 || res == nil || tc.answerPath(res) != "b:"+tc.own {
 				t.Fatalf("%s %s: status %d, %v", tc.k.call, tc.call, status, out)
@@ -773,7 +748,7 @@ func TestPromptsAndResourcesAreMergedUnderPrefixedNamesAndEachReachesOnlyItsOwnU
 				t.Errorf("a got the %s meant for b", tc.k.call)
 			}
 			bReqs, bBodies := b.requests()
-			if !strings.Contains(bBodies[len(bBodies)-1], `"`+tc.k.key+`":"`+tc.own+`"`) {
+			if !strings.Contains(bBodies[len(bBodies)-1], `"`+tc.k.key()+`":"`+tc.own+`"`) {
 				t.Errorf("the upstream got another name: %s", bBodies[len(bBodies)-1])
 			}
 			for h, want := range map[string]string{"Mcp-Method": tc.k.call, "Mcp-Name": tc.own, "Authorization": ""} {
@@ -785,11 +760,11 @@ func TestPromptsAndResourcesAreMergedUnderPrefixedNamesAndEachReachesOnlyItsOwnU
 	}
 }
 
-// A prompt whose prefixed name breaks the tool name rule, or a resource whose own URI is not an
-// absolute URI, is hidden, warned of once, and never listed or reached: asking for it is unknown, as
-// for a name that never existed (§6, invariant 26). An unknown resource gets the spec's "Resource
-// not found" with its uri.
-func TestAHiddenPromptOrResourceIsNeitherListedNorReached(t *testing.T) {
+// A tool or prompt whose prefixed name breaks the tool name rule, or a resource whose own URI is
+// not an absolute URI, is hidden, reported once, and never listed or reached: asking for it is
+// unknown, as for a name that never existed (§6, invariant 26). An unknown resource gets the spec's
+// "Resource not found" with its uri.
+func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 	long := strings.Repeat("p", 127) // "a_" + 127 is 129 characters
 	for _, tc := range []struct {
 		k             *Kind
@@ -798,13 +773,15 @@ func TestAHiddenPromptOrResourceIsNeitherListedNorReached(t *testing.T) {
 		message       func(name string) string
 		dataURI       bool
 	}{
+		{Tools, []string{"ok", "has space", long}, []string{"a_ok"}, []string{"tool a/has space", "tool a/" + long},
+			[]string{"a_has space", "a_" + long, "a_nothing"}, func(n string) string { return "Unknown tool: " + n }, false},
 		{Prompts, []string{"ok", "has space", long}, []string{"a_ok"}, []string{"prompt a/has space", "prompt a/" + long},
 			[]string{"a_has space", "a_" + long, "a_nothing"}, func(n string) string { return "Unknown prompt: " + n }, false},
 		{Resources, []string{"file:///ok", "relative/path", "%zz:bad"}, []string{"a+file:///ok"}, []string{"resource a/relative/path", "resource a/%zz:bad"},
 			[]string{"a+relative/path", "a+%zz:bad", "a+file:///nothing", "file:///ok"}, func(string) string { return "Resource not found" }, true},
 	} {
 		t.Run(tc.k.Noun, func(t *testing.T) {
-			a := &fakeUpstream{name: "a", prompts: tc.items, uris: tc.items}
+			a := &fakeUpstream{name: "a", tools: tc.items, prompts: tc.items, uris: tc.items}
 			g, ev := newGateway(t, time.Now, a)
 			post(g, tc.k.list, "", time.Time{})
 			_, out := post(g, tc.k.list, "", time.Time{})
@@ -812,7 +789,7 @@ func TestAHiddenPromptOrResourceIsNeitherListedNorReached(t *testing.T) {
 				t.Errorf("listed %v, hidden %v", listed(t, tc.k, out), ev.hidden)
 			}
 			for _, name := range tc.asked {
-				_, out := post(g, tc.k.call, `"`+tc.k.key+`":"`+name+`"`, time.Time{})
+				_, out := post(g, tc.k.call, `"`+tc.k.key()+`":"`+name+`"`, time.Time{})
 				e, _ := out["error"].(map[string]any)
 				data, _ := e["data"].(map[string]any)
 				if e == nil || e["code"] != float64(-32602) || e["message"] != tc.message(name) || (tc.dataURI && data["uri"] != name) || (!tc.dataURI && data != nil) {
@@ -826,11 +803,12 @@ func TestAHiddenPromptOrResourceIsNeitherListedNorReached(t *testing.T) {
 	}
 }
 
-// Each kind is its own catalogue: a tool's name never resolves a prompt, nor a prompt's a tool, and
-// a list of one kind refreshes no other (§20).
+// Each kind is its own catalogue: a tool's name never resolves a prompt, nor a prompt's a tool, a
+// list of one kind replaces no other's, and a tool and a prompt hidden under one name are each
+// reported (§20).
 func TestOneKindsNameNeverResolvesAnothers(t *testing.T) {
-	a := &fakeUpstream{name: "a", tools: []string{"t"}, prompts: []string{"p"}, uris: []string{"file:///r"}}
-	g, _ := newGateway(t, time.Now, a)
+	a := &fakeUpstream{name: "a", tools: []string{"t", "has space"}, prompts: []string{"p", "has space"}, uris: []string{"file:///r"}}
+	g, ev := newGateway(t, time.Now, a)
 	for _, k := range kinds {
 		post(g, k.list, "", time.Time{})
 	}
@@ -838,14 +816,25 @@ func TestOneKindsNameNeverResolvesAnothers(t *testing.T) {
 		k    *Kind
 		name string
 	}{{Prompts, "a_t"}, {Tools, "a_p"}, {Resources, "a_t"}, {Tools, "a+file:///r"}, {Prompts, "a+file:///r"}} {
-		_, out := post(g, tc.k.call, `"`+tc.k.key+`":"`+tc.name+`"`, time.Time{})
+		_, out := post(g, tc.k.call, `"`+tc.k.key()+`":"`+tc.name+`"`, time.Time{})
 		if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32602) {
 			t.Errorf("%s %s: %v, want -32602", tc.k.call, tc.name, out)
 		}
 	}
+	for _, tc := range []struct {
+		k    *Kind
+		name string
+	}{{Tools, "a_t"}, {Prompts, "a_p"}, {Resources, "a+file:///r"}} { // each kind's own name still resolves after every list
+		if _, out := post(g, tc.k.call, `"`+tc.k.key()+`":"`+tc.name+`"`, time.Time{}); out["result"] == nil {
+			t.Errorf("%s %s: %v, want its own upstream's answer", tc.k.call, tc.name, out)
+		}
+	}
+	if !slices.Equal(ev.hidden, []string{"tool a/has space", "prompt a/has space"}) {
+		t.Errorf("hidden %v, want the tool and the prompt each", ev.hidden)
+	}
 	_, bodies := a.requests()
-	if len(bodies) != 3 {
-		t.Errorf("the upstream got %d requests, want its 3 lists: %v", len(bodies), bodies)
+	if len(bodies) != 6 {
+		t.Errorf("the upstream got %d requests, want its 3 lists and 3 calls: %v", len(bodies), bodies)
 	}
 }
 
@@ -866,7 +855,7 @@ func TestAPromptOrResourceOfALeftOutUpstreamIsUnavailable(t *testing.T) {
 			if _, out := post(g, tc.k.list, "", time.Time{}); len(listed(t, tc.k, out)) != 1 || len(ev.omitted) != 1 {
 				t.Errorf("partial list %v, omitted %v", listed(t, tc.k, out), ev.omitted)
 			}
-			_, out := post(g, tc.k.call, `"`+tc.k.key+`":"`+tc.name+`"`, time.Time{})
+			_, out := post(g, tc.k.call, `"`+tc.k.key()+`":"`+tc.name+`"`, time.Time{})
 			if e, _ := out["error"].(map[string]any); e == nil || e["code"] != float64(-32603) || !strings.Contains(fmt.Sprint(e["message"]), "The upstream b is temporarily unavailable") {
 				t.Errorf("%s %s: %v", tc.k.call, tc.name, out)
 			}
@@ -886,5 +875,30 @@ func TestResourceTemplatesListIsEmptyAndReachesNoUpstream(t *testing.T) {
 	}
 	if reqs, _ := a.requests(); len(reqs) != 0 {
 		t.Errorf("the upstream got %d requests", len(reqs))
+	}
+}
+
+// An upstream with no prompts or resources answers their lists with method not found (-32601): its
+// list of that kind is empty, it is not left out, and the merged list stays whole (§5). For tools,
+// the same answer still leaves it out.
+func TestAnUpstreamWithoutPromptsOrResourcesIsNotLeftOut(t *testing.T) {
+	a := &fakeUpstream{name: "a", tools: []string{"t"}, notFound: true}
+	b := &fakeUpstream{name: "b", tools: []string{"t"}, prompts: []string{"p"}, uris: []string{"file:///r"}}
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	g, ev := newGateway(t, func() time.Time { return now }, a, b)
+	for k, want := range map[*Kind][]string{Prompts: {"b_p"}, Resources: {"b+file:///r"}} {
+		_, out := post(g, k.list, "", now.Add(time.Minute))
+		if res, _ := out["result"].(map[string]any); !slices.Equal(listed(t, k, out), want) || res["ttlMs"] != float64(60000) {
+			t.Errorf("%s: %v, ttlMs %v; want %v whole", k.list, listed(t, k, out), res["ttlMs"], want)
+		}
+	}
+	if len(ev.omitted) != 0 {
+		t.Errorf("omitted %v, want none", ev.omitted)
+	}
+	a.mu.Lock()
+	a.notFoundTools = true
+	a.mu.Unlock()
+	if _, out := post(g, Tools.list, "", now.Add(time.Minute)); !slices.Equal(listed(t, Tools, out), []string{"b_t"}) || !slices.Equal(ev.omitted, []string{"a: error"}) {
+		t.Errorf("tools/list answered -32601: %v, omitted %v; want a left out", listed(t, Tools, out), ev.omitted)
 	}
 }

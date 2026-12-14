@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -121,6 +120,12 @@ type rpcAnswer struct {
 		Tools []struct {
 			Name string `json:"name"`
 		} `json:"tools"`
+		Prompts []struct {
+			Name string `json:"name"`
+		} `json:"prompts"`
+		Resources []struct {
+			URI string `json:"uri"`
+		} `json:"resources"`
 		TTL        *int64 `json:"ttlMs"`
 		CacheScope string `json:"cacheScope"`
 		IsError    bool   `json:"isError"`
@@ -228,7 +233,7 @@ func TestADeadUpstreamIsLeftOutAuditedAndCountedAndItsCallsAnsweredByTheProxy(t 
 		t.Fatalf("with b down: tools %v, ttlMs %v, cacheScope %q; want a_x alone, 0 and private", got, list.Result.TTL, list.Result.CacheScope)
 	}
 	omitted := auditRecords(t, e.logs.String(), audit.UpstreamOmitted)
-	if len(omitted) != 1 || omitted[0]["resource"] != "g" || omitted[0]["upstream"] != "b" || omitted[0]["reason"] != "unavailable" || omitted[0]["outcome"] != audit.Failure {
+	if len(omitted) != 1 || omitted[0]["resource"] != "g" || omitted[0]["upstream"] != "b" || omitted[0]["reason"] != "unavailable" || omitted[0]["mcp_method"] != "tools/list" || omitted[0]["outcome"] != audit.Failure {
 		t.Errorf("upstream_omitted records %v, want one for g's b, unavailable", omitted)
 	}
 	scraped := internalMetrics(t, e.internal)
@@ -550,38 +555,55 @@ func TestAHiddenToolsShownNameIsCutAtACharactersStart(t *testing.T) {
 	}
 }
 
-// rawAnswer is w's JSON-RPC answer as a map.
-func rawAnswer(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
-	t.Helper()
-	var a map[string]any
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &a) != nil {
-		t.Fatalf("answer %d %s", w.Code, w.Body)
+// A hidden resource's URI is shown cut before its query, fragment or path parameters, and not at
+// all when it holds an @ anywhere, since an unparsed URI's user information, password included,
+// cannot be told apart from the rest; then cut as a hidden tool's name is.
+func TestAHiddenResourcesShownURIHoldsNoCredential(t *testing.T) {
+	for _, c := range []struct{ uri, want string }{
+		{"relative/p", "relative/p"},
+		{"relative/p?key=s", "relative/p"},
+		{"relative/p#s", "relative/p"},
+		{"relative/p;jsessionid=s", "relative/p"},
+		{"//alice:s@host/x", "the value (not shown: it may hold a password)"},
+		{"//s@host", "the value (not shown: it may hold a password)"},
+		{"https://bob:s@[::1/x", "the value (not shown: it may hold a password)"},
+		{"https://carol:s@host:port/x", "the value (not shown: it may hold a password)"},
+		{"//u:p?s@host", "the value (not shown: it may hold a password)"},
+		{"rel/p?mail=a@b&key=s", "the value (not shown: it may hold a password)"},
+		{strings.Repeat("p", 300), strings.Repeat("p", 256)},
+	} {
+		if got := shownURI(c.uri); got != c.want {
+			t.Errorf("shownURI(%q) = %q, want %q", c.uri, got, c.want)
+		}
 	}
-	return a
 }
 
 // A gateway resource lists its upstreams' prompts as <upstream>_<name> and resources as
 // <upstream>+<uri>; a prompts/get or resources/read reaches only its own upstream, by its own name
 // or URI, with that upstream's own assertion, and is audited with the upstream and that name or URI;
 // an unknown one is -32602 and audited as a failure (ADR-0036 §6, §15).
-func TestAGatewayResourcesPromptsAndResourcesReachEachItsOwnUpstreamAndAreAudited(t *testing.T) {
+func TestAGatewayResourcesOwnPromptsAndResourcesReachEachItsOwnUpstreamAndAreAudited(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
+	const secret = "https://svc:hunter4@h.example/r?sig=hunter2" // its user information and query are never shown
+	e.ups[resourceA].Handler = catalogUpstream(e.down[resourceA], []string{"x"}, []string{"x"}, []string{"file:///x", secret})
 	set := jwks(t, e.public, "mcp.example.com")
 	access, _ := e.tokenFor(gatewayResource)
-	for method, want := range map[string]string{"prompts/list": "[a_x b_y]", "resources/list": "[a+file:///x b+file:///y]"} {
-		res, _ := rawAnswer(t, e.modern(access, method, ""))["result"].(map[string]any)
+	for method, want := range map[string]string{"prompts/list": "[a_x b_y]", "resources/list": "[a+file:///x a+" + secret + " b+file:///y]"} {
+		a := readAnswer(t, e.modern(access, method, ""))
 		var got []string
-		for _, it := range res[strings.TrimSuffix(method, "/list")].([]any) {
-			d := it.(map[string]any)
-			got = append(got, fmt.Sprint(cmp.Or(d["uri"], d["name"])))
+		for _, p := range a.Result.Prompts {
+			got = append(got, p.Name)
 		}
-		if fmt.Sprint(got) != want || res["cacheScope"] != "private" {
-			t.Errorf("%s: %v, %v; want %s, private", method, got, res["cacheScope"], want)
+		for _, r := range a.Result.Resources {
+			got = append(got, r.URI)
+		}
+		if fmt.Sprint(got) != want || a.Result.CacheScope != "private" {
+			t.Errorf("%s: %v, %q; want %s, private", method, got, a.Result.CacheScope, want)
 		}
 	}
-	for _, c := range []struct{ method, asked, own, up, upURL, field, text string }{
-		{"prompts/get", "b_y", "y", "b", resourceB, "mcp_prompt", `"text":"got y"`},
-		{"resources/read", "a+file:///x", "file:///x", "a", resourceA, "mcp_resource", `"text":"read file:///x"`},
+	for _, c := range []struct{ method, asked, own, up, upURL, field, shown, text string }{
+		{"prompts/get", "b_y", "y", "b", resourceB, "mcp_prompt", "y", `"text":"got y"`},
+		{"resources/read", "a+" + secret, secret, "a", resourceA, "mcp_resource", "https://h.example/r", `"text":"read ` + secret + `"`},
 	} {
 		w := e.modern(access, c.method, c.asked)
 		if w.Code != 200 || !strings.Contains(w.Body.String(), c.text) {
@@ -599,14 +621,19 @@ func TestAGatewayResourcesPromptsAndResourcesReachEachItsOwnUpstreamAndAreAudite
 				records = append(records, r)
 			}
 		}
-		if len(records) != 1 || records[0]["mcp_name"] != c.asked || records[0]["upstream"] != c.up || records[0][c.field] != c.own ||
+		if len(records) != 1 || records[0]["upstream"] != c.up || records[0][c.field] != c.shown ||
 			records[0]["assertion_id"] != jti || records[0]["mcp_tool"] != nil || records[0]["outcome"] != audit.Success {
-			t.Errorf("%s records %v; want one with upstream %s, %s %s and its assertion", c.method, records, c.up, c.field, c.own)
+			t.Errorf("%s records %v; want one with upstream %s, %s %s and its assertion", c.method, records, c.up, c.field, c.shown)
+		}
+	}
+	for _, s := range []string{"hunter2", "hunter4"} {
+		if strings.Contains(e.logs.String(), s) {
+			t.Errorf("a resource URI's query or password (%s) reached the log", s)
 		}
 	}
 	for _, c := range []struct{ method, asked, reason string }{{"prompts/get", "c_z", "unknown_prompt"}, {"resources/read", "a+file:///nothing", "unknown_resource"}} {
-		if e, _ := rawAnswer(t, e.modern(access, c.method, c.asked))["error"].(map[string]any); e == nil || e["code"] != float64(-32602) {
-			t.Errorf("%s %s: %v, want -32602", c.method, c.asked, e)
+		if a := readAnswer(t, e.modern(access, c.method, c.asked)); a.Error == nil || a.Error.Code != -32602 {
+			t.Errorf("%s %s: %+v, want -32602", c.method, c.asked, a.Error)
 		}
 		var refused []map[string]any
 		for _, r := range auditRecords(t, e.logs.String(), audit.MCPRequestHandled) {
@@ -621,11 +648,11 @@ func TestAGatewayResourcesPromptsAndResourcesReachEachItsOwnUpstreamAndAreAudite
 }
 
 // A prompt hidden for its name, or a resource for its URI, is warned of and audited once, as a
-// hidden tool is (ADR-0036 §6). A hidden resource's URI is shown without its query, which can hold
-// a credential.
+// hidden tool is (ADR-0036 §6). A hidden resource's URI is shown without its query, and not at all
+// when it holds an @: either can hold a credential.
 func TestAHiddenPromptOrResourceIsWarnedOfAndAuditedOnce(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
-	e.ups[resourceA].Handler = catalogUpstream(e.down[resourceA], []string{"x"}, []string{"x", "has space"}, []string{"file:///x", "relative/p?key=hunter2"})
+	e.ups[resourceA].Handler = catalogUpstream(e.down[resourceA], []string{"x"}, []string{"x", "has space"}, []string{"file:///x", "relative/p?key=hunter2", "//alice:hunter3@host/x"})
 	access, _ := e.tokenFor(gatewayResource)
 	for range 2 {
 		for _, method := range []string{"prompts/list", "resources/list"} {
@@ -637,16 +664,24 @@ func TestAHiddenPromptOrResourceIsWarnedOfAndAuditedOnce(t *testing.T) {
 	for _, c := range []struct{ event, field, shown, msg string }{
 		{audit.PromptHidden, "mcp_prompt", "has space", `"msg":"a prompt is hidden`},
 		{audit.ResourceHidden, "mcp_resource", "relative/p", `"msg":"a resource is hidden`},
+		{audit.ResourceHidden, "mcp_resource", "the value (not shown: it may hold a password)", `"msg":"a resource is hidden`},
 	} {
-		records := auditRecords(t, e.logs.String(), c.event)
-		if len(records) != 1 || records[0][c.field] != c.shown || records[0]["resource"] != "g" || records[0]["upstream"] != "a" || records[0]["outcome"] != audit.Success {
-			t.Errorf("%s records %v, want one with %s %q", c.event, records, c.field, c.shown)
+		var records []map[string]any
+		for _, r := range auditRecords(t, e.logs.String(), c.event) {
+			if r[c.field] == c.shown {
+				records = append(records, r)
+			}
 		}
-		if n := strings.Count(e.logs.String(), c.msg); n != 1 {
-			t.Errorf("%d warnings %s, want one", n, c.msg)
+		if len(records) != 1 || records[0]["resource"] != "g" || records[0]["upstream"] != "a" || records[0]["outcome"] != audit.Success {
+			t.Errorf("%s records with %s %q: %v, want one", c.event, c.field, c.shown, records)
+		}
+		if n := strings.Count(e.logs.String(), c.msg); n != map[string]int{audit.PromptHidden: 1, audit.ResourceHidden: 2}[c.event] {
+			t.Errorf("%d warnings %s, want one per hidden item", n, c.msg)
 		}
 	}
-	if strings.Contains(e.logs.String(), "hunter2") {
-		t.Error("a hidden resource's query reached the log")
+	for _, s := range []string{"hunter2", "hunter3"} {
+		if strings.Contains(e.logs.String(), s) {
+			t.Errorf("a hidden resource's query or password (%s) reached the log", s)
+		}
 	}
 }

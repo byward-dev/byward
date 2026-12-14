@@ -9,6 +9,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
@@ -25,6 +26,7 @@ import (
 type handled struct {
 	mu                                  sync.Mutex
 	jti, method, name, upstream, routed string
+	kind                                *gateway.Kind
 	read, unknown, fanOut               bool
 }
 
@@ -52,24 +54,21 @@ func (h *handled) fill(e *audit.Event) {
 		e.MCPMethod, e.MCPName = h.method, audit.ShownMCPName(h.method, h.name)
 	}
 	e.Upstream = h.upstream
-	switch h.method {
-	case "tools/call":
+	switch h.kind {
+	case gateway.Tools:
 		e.MCPTool = h.routed
-	case "prompts/get":
+	case gateway.Prompts:
 		e.MCPPrompt = h.routed
-	case "resources/read":
+	case gateway.Resources:
 		e.MCPResource = audit.ShownMCPName(h.method, h.routed)
 	}
 	if !h.fanOut {
 		e.AssertionID = h.jti
 	}
 	if h.unknown {
-		e.Outcome, e.Reason = audit.Failure, unknownReason[h.method]
+		e.Outcome, e.Reason = audit.Failure, "unknown_"+h.kind.Noun
 	}
 }
-
-// unknownReason is the reason of a call whose name the caller's catalogue lacks, by its method.
-var unknownReason = map[string]string{"tools/call": "unknown_tool", "prompts/get": "unknown_prompt", "resources/read": "unknown_resource"}
 
 // auditedMethods is which MCP requests cfg's BYWARD_AUDIT_MCP_METHODS records, by their Mcp-Method
 // header, or nil when it records none. With all, a request without the header (a legacy client's,

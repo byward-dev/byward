@@ -50,19 +50,20 @@ type Config struct {
 	// call's answer (#917 G7).
 	MaxListBytes, MaxCallBytes int64
 	MaxListItems               int
-	// Omitted is told each upstream left out of a list, and why (§5: audited and counted).
-	Omitted func(r *http.Request, upstream, reason string)
+	// Omitted is told each upstream left out of a list of k, and why (§5: audited and counted).
+	Omitted func(r *http.Request, k *Kind, upstream, reason string)
 	// Hidden is told, once per kind, upstream and name, of a tool or prompt hidden for its prefixed
 	// name, or a resource for its URI (§6).
 	Hidden func(k *Kind, upstream, name string)
 	// Read is told a request's method and name as its body gives them, before any check, for the
 	// audit, which takes these two from the body and nothing else of it (§15 as amended). Routed is
-	// told the upstream and the tool's or prompt's own name, or the resource's own URI, a call goes
-	// to; Unknown of a call to a name the caller's catalogue lacks (§15: a call to a hidden tool is
-	// audited as refused), and FannedOut of a request sent to every upstream (§15's audit fields).
+	// told the kind, the upstream and the tool's or prompt's own name, or the resource's own URI, a
+	// call goes to; Unknown of a call of a kind to a name the caller's catalogue lacks (§15: a call to
+	// a hidden tool is audited as refused), and FannedOut of a request sent to every upstream (§15's
+	// audit fields).
 	Read      func(r *http.Request, method, name string)
-	Routed    func(r *http.Request, upstream, tool string)
-	Unknown   func(r *http.Request)
+	Routed    func(r *http.Request, k *Kind, upstream, name string)
+	Unknown   func(r *http.Request, k *Kind)
 	FannedOut func(r *http.Request)
 	Log       *slog.Logger
 	Now       func() time.Time
@@ -153,8 +154,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if version != Version {
 		data := map[string]any{"supported": []string{Version}, "requested": version}
-		writeJSON(w, http.StatusBadRequest, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": env.ID, "error": map[string]any{"code": codeUnsupportedVersion,
-			"message": "Unsupported protocol version: this gateway resource serves " + Version + " only", "data": data}}))
+		writeJSON(w, http.StatusBadRequest, answer.ErrorWithData(env.ID, codeUnsupportedVersion, "Unsupported protocol version: this gateway resource serves "+Version+" only", data))
 		return
 	}
 	if err := mcpheader.CheckMirrored(r.Header, env.Method, version, msg); err != nil { // mirrored headers are not trusted input (§4)
@@ -251,27 +251,27 @@ func (g *Gateway) serveList(w http.ResponseWriter, req request, k *Kind) {
 // prefixed name or URI resolves to in the caller's catalogue.
 func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 	var name string
-	if json.Unmarshal(req.params[k.key], &name) != nil || name == "" {
-		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: a "+k.Noun+" "+k.key+" is required"))
+	if json.Unmarshal(req.params[k.key()], &name) != nil || name == "" {
+		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: a "+k.Noun+" "+k.key()+" is required"))
 		return
 	}
 	e, ok := g.catalogue(req, k, false).lookup(name)
 	if !ok { // the only "unknown" path: a hidden name answers as a missing one (§11, §20)
 		if g.c.Unknown != nil {
-			g.c.Unknown(req.r)
+			g.c.Unknown(req.r, k)
 		}
 		writeJSON(w, http.StatusOK, unknown(req.id, k, name))
 		return
 	}
 	if g.c.Routed != nil {
-		g.c.Routed(req.r, e.upstream, e.original)
+		g.c.Routed(req.r, k, e.upstream, e.original)
 	}
 	if !e.live { // availability after the hit (§5 as amended)
 		writeJSON(w, http.StatusOK, unavailable(req.id, k, e.upstream))
 		return
 	}
 	params := maps.Clone(req.params)
-	params[k.key], _ = json.Marshal(e.original)
+	params[k.key()], _ = json.Marshal(e.original)
 	res, err := g.upstream(e.upstream).send(req, k.call, params, e.original, g.c.MaxCallBytes)
 	if err != nil {
 		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", e.upstream, "error", err)
@@ -286,8 +286,7 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 // for a tool or prompt the tools page's "Unknown tool: <name>" form (ADR-0036 §11).
 func unknown(id json.RawMessage, k *Kind, name string) []byte {
 	if k == Resources {
-		return answer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": mcpmessage.CodeInvalidParams,
-			"message": "Resource not found", "data": map[string]string{"uri": name}}})
+		return answer.ErrorWithData(id, mcpmessage.CodeInvalidParams, "Resource not found", map[string]string{"uri": name})
 	}
 	return answer.Error(id, mcpmessage.CodeInvalidParams, "Unknown "+k.Noun+": "+name)
 }

@@ -90,7 +90,7 @@ func New(upstreams ...Upstream) *Metrics {
 		refusals: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_upstream_refusals_total",
 			Help: "Upstream refusals: requests the HTTP upstream answered with 401 or 403 (ADR-0025), by status."}, upstreamLabels("status")),
 		omitted: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_gateway_upstream_omitted_total",
-			Help: "Upstreams a gateway resource left out of a caller's tools list (ADR-0036 §5), by reason (timeout, unavailable, error, invalid, over_bound)."}, upstreamLabels("reason")),
+			Help: "Upstreams a gateway resource left out of a caller's tools, prompts or resources list (ADR-0036 §5), by reason (timeout, unavailable, error, invalid, over_bound)."}, upstreamLabels("reason")),
 		auditEvents: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_audit_events_total",
 			Help: "Audit events by event name and outcome, including rate-limited ones that were not logged."},
 			[]string{"event", "outcome"}),
