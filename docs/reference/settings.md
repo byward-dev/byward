@@ -218,7 +218,7 @@ byward does not read (ADR-0036 §9). A file that does not parse is refused by li
 
 A resource with `upstreams` is in gateway mode (ADR-0036): it keeps the keys marked *resource* below, and each
 upstream, of 1 to 32, has its own `name` and the keys marked *upstream*; a key at the other level is refused.
-Only HTTP upstreams are served in a gateway resource so far, and `tools-view` takes only `merged`, the default.
+Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2026-07-28 or 2025-11-25, and `tools-view` takes only `merged`, the default.
 
 ```json
 {"resources": [

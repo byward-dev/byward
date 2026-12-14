@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -38,7 +39,8 @@ func (r response) withID(id json.RawMessage) []byte {
 	return answer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": r.Result})
 }
 
-// subID is the id of every sub-request: each is a request of its own, answered on its own response.
+// subID is the id of every Version sub-request: each is a request of its own, answered on its own
+// response. A legacy session numbers its requests instead (legacySession.nextID).
 const subID = `1`
 
 var errNoAnswer = errors.New("it gave no answer to the request")
@@ -50,10 +52,33 @@ var errNoAnswer = errors.New("it gave no answer to the request")
 // upstream by this path, its token included (invariant 1). An error is the upstream being
 // unavailable: unreachable, answering no JSON-RPC response, or over a bound.
 func (c conn) send(req request, method string, params map[string]json.RawMessage, name string, limit int64) (response, error) {
+	if legacy, err := c.u.st.isLegacy(c, req); err != nil {
+		return response{}, err
+	} else if legacy { // a 2025-11-25 upstream, in a session of the caller's own (ADR-0036 §3)
+		return c.u.st.send(c, req, method, params, limit)
+	}
+	sub, err := c.request(req, method, params, name)
+	if err != nil {
+		return response{}, err
+	}
+	w, err := c.captured(sub, limit)
+	if err != nil {
+		return response{}, err
+	}
+	if w.status != http.StatusOK {
+		return response{}, fmt.Errorf("it answered HTTP %d", w.status)
+	}
+	return readAnswer(w.header.Get("Content-Type"), &w.body, subID, nil)
+}
+
+// request is method with params as a Version sub-request for req's caller. name, for a routed call,
+// is the tool's own name: it is the request's Mcp-Name, and the client's Mcp-Param-* headers go with
+// it; a fan-out (name "") sends neither (#917 G1).
+func (c conn) request(req request, method string, params map[string]json.RawMessage, name string) (*http.Request, error) {
 	body := answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(subID), "method": method, "params": params})
 	sub, err := http.NewRequestWithContext(subContext(req.r.Context()), http.MethodPost, req.r.URL.String(), bytes.NewReader(body))
 	if err != nil {
-		return response{}, err
+		return nil, err
 	}
 	sub.Host, sub.RemoteAddr = req.r.Host, req.r.RemoteAddr
 	sub.Header.Set("Content-Type", "application/json")
@@ -68,17 +93,20 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 			}
 		}
 	}
+	return sub, nil
+}
+
+// captured runs sub through c's handler and keeps its whole answer, at most limit bytes of it: an
+// answer over limit is errOverLimit.
+func (c conn) captured(sub *http.Request, limit int64) (*capture, error) {
 	w := &capture{header: http.Header{}, limit: limit}
 	if err := c.serve(w, sub); err != nil {
-		return response{}, err
+		return nil, err
 	}
-	switch {
-	case w.over:
-		return response{}, fmt.Errorf("%w: its answer is over %d bytes", errOverLimit, limit)
-	case w.status != http.StatusOK:
-		return response{}, fmt.Errorf("it answered HTTP %d", w.status)
+	if w.over {
+		return nil, fmt.Errorf("%w: its answer is over %d bytes", errOverLimit, limit)
 	}
-	return readAnswer(w.header.Get("Content-Type"), w.body.Bytes())
+	return w, nil
 }
 
 // serve runs c's handler for sub into w. A panic in it is the upstream being unavailable, never
@@ -108,47 +136,61 @@ func subContext(ctx context.Context) context.Context {
 	return logging.Detached(context.WithValue(ctx, http.ServerContextKey, nil))
 }
 
-// readAnswer reads the JSON-RPC response to subID from body: one JSON message, or an event stream
+// readAnswer reads the JSON-RPC response to id from r: one JSON message, or an event stream
 // whose events before it (progress, logs) are passed over. A request from the upstream on the way
-// cannot be answered here, so the answer never comes.
-func readAnswer(contentType string, body []byte) (response, error) {
+// goes to asked, which answers it; with asked nil it is passed over, and the answer never comes.
+// Lines are read as they arrive, so asked answers while the upstream waits; r bounds what is read.
+func readAnswer(contentType string, r io.Reader, id string, asked func(msg []byte)) (response, error) {
 	ct, _, _ := mime.ParseMediaType(contentType)
 	if ct != "text/event-stream" {
-		return parseAnswer(body)
+		body, err := io.ReadAll(r)
+		if err != nil {
+			return response{}, err
+		}
+		return parseAnswer(body, id)
 	}
-	sc := bufio.NewScanner(bytes.NewReader(body))
-	sc.Buffer(nil, len(body)+1)
+	br := bufio.NewReader(r)
 	var data []string
 	flush := func() (response, bool) {
 		defer func() { data = data[:0] }()
 		if len(data) == 0 {
 			return response{}, false
 		}
-		r, err := parseAnswer([]byte(strings.Join(data, "\n")))
-		return r, err == nil
-	}
-	for sc.Scan() {
-		line := sc.Text()
-		if line == "" {
-			if r, ok := flush(); ok {
-				return r, nil
-			}
-			continue
+		msg := []byte(strings.Join(data, "\n"))
+		if res, err := parseAnswer(msg, id); err == nil {
+			return res, true
 		}
-		if v, ok := strings.CutPrefix(line, "data:"); ok {
+		if e, err := mcpmessage.ParseEnvelope(msg); asked != nil && err == nil && e.Kind() == mcpmessage.KindRequest {
+			asked(msg)
+		}
+		return response{}, false
+	}
+	for {
+		line, err := br.ReadString('\n')
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if line == "" && err == nil {
+			if res, ok := flush(); ok {
+				return res, nil
+			}
+		} else if v, ok := strings.CutPrefix(line, "data:"); ok {
 			data = append(data, strings.TrimPrefix(v, " "))
 		}
+		if err != nil {
+			if res, ok := flush(); ok {
+				return res, nil
+			}
+			if errors.Is(err, io.EOF) {
+				return response{}, errNoAnswer
+			}
+			return response{}, err
+		}
 	}
-	if r, ok := flush(); ok {
-		return r, nil
-	}
-	return response{}, errNoAnswer
 }
 
-// parseAnswer reads one message, the response to subID: a result or an error.
-func parseAnswer(msg []byte) (response, error) {
+// parseAnswer reads one message, the response to id: a result or an error.
+func parseAnswer(msg []byte, id string) (response, error) {
 	e, err := mcpmessage.ParseEnvelope(msg)
-	if err != nil || e.Kind() != mcpmessage.KindResponse || string(e.ID) != subID || (e.Result == nil) == (e.Error == nil) {
+	if err != nil || e.Kind() != mcpmessage.KindResponse || string(e.ID) != id || (e.Result == nil) == (e.Error == nil) {
 		return response{}, errNoAnswer
 	}
 	return response{Result: e.Result, Error: e.Error}, nil

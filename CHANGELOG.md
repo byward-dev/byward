@@ -44,6 +44,14 @@ What changed in each byward release, for the operators who run it. The format fo
     for the caller and the resource, so any replica serves it. Without authentication the key is made
     at start and held in memory: such a session works only at the replica that issued it, and not
     after a restart ([#1008](https://github.com/byward-dev/byward/pull/1008), [#967](https://github.com/byward-dev/byward/issues/967)).
+  - A gateway resource now serves a 2026-07-28 client the tools, prompts and resources of an HTTP
+    upstream that speaks only MCP 2025-11-25, beside its 2026-07-28 upstreams. byward asks each
+    upstream `server/discover` to tell the two apart, keeps the answer for 10 minutes, and holds one
+    2025-11-25 session per caller and upstream, which it ends with a `DELETE` when it goes unused
+    for 10 minutes and at shutdown. It offers such an upstream no roots, sampling or elicitation,
+    and answers an `elicitation/create` it sends anyway with `-32602` and a `ping` with its empty
+    result. A call the client gives up on is cancelled at the upstream with
+    `notifications/cancelled` ([#968](https://github.com/byward-dev/byward/issues/968)).
 - **`byward doctor` names the upstream of a gateway resource's per-upstream rows:** an `upstream`
   field in `--json`, and `(resource g, upstream a)` in the text, so two upstreams of one resource
   are told apart on every check about them. A direct resource's rows are unchanged. See

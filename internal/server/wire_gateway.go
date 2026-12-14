@@ -66,7 +66,7 @@ func sessionRejected(a *audit.Log) func(*http.Request, string) {
 // retries of left-out upstreams end with ctx, the server's lifetime, or once revoked says their
 // caller was revoked (nil without authentication), and never write a request's audit record
 // (retryContext). sessions seals its 2025-11-25 clients'.
-func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, sessions gateway.Sessions, log *slog.Logger, o Observability) http.Handler {
+func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, sessions gateway.Sessions, log *slog.Logger, o Observability) *gateway.Gateway {
 	ups := make([]gateway.Upstream, len(r.Gateway))
 	for j := range r.Gateway {
 		u := &r.Gateway[j]

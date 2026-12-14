@@ -81,7 +81,7 @@ func retryGateway(t *testing.T, b *recovering) (g *Gateway, ev *events, end cont
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
 	g, ev = newGateway(t, time.Now, a)
 	lifetime, end := context.WithCancel(context.Background())
-	g.c.Upstreams = append(g.c.Upstreams, Upstream{Name: "b", Handler: b})
+	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: b})
 	g.c.RetryFirst, g.c.RetryMax, g.c.Lifetime = time.Second, 4*time.Second, lifetime
 	b.start = time.Now()
 	return g, ev, end
@@ -425,7 +425,7 @@ func TestACallOutlastsTheListTimeout(t *testing.T) {
 			b.ServeHTTP(w, r)
 		})
 		g, _ := newGateway(t, time.Now)
-		g.c.Upstreams = []Upstream{{Name: "b", Handler: slow}}
+		setUpstreams(g, Upstream{Name: "b", Handler: slow})
 		g.c.ListTimeout = time.Second
 		if res := callResult(g, "tid:oid", "b_y", time.Time{}); res == nil || callText(res) != "b:y:" {
 			t.Errorf("a call slower than the list timeout: %v, want b's answer", res)

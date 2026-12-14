@@ -46,8 +46,9 @@ func gatewayUpstream(down *atomic.Bool, tools ...string) http.HandlerFunc {
 	return catalogUpstream(down, tools, tools, uris)
 }
 
-// catalogUpstream answers as a 2026-07-28 MCP server with tools, prompts and resources: each list
-// lists them, and tools/call, prompts/get and resources/read answer with the name or URI asked for.
+// catalogUpstream answers as a 2026-07-28 MCP server with tools, prompts and resources: server/discover
+// answers 2026-07-28, each list lists them, and tools/call, prompts/get and resources/read answer
+// with the name or URI asked for.
 // While down is set it answers 502.
 func catalogUpstream(down *atomic.Bool, tools, prompts, uris []string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +67,8 @@ func catalogUpstream(down *atomic.Bool, tools, prompts, uris []string) http.Hand
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		result := map[string]any{"resultType": "complete"}
 		switch req.Method {
+		case "server/discover": // the gateway's era probe (ADR-0036 §3)
+			result["supportedVersions"] = []string{gateway.Version}
 		case "tools/list":
 			result["ttlMs"], result["cacheScope"] = 0, "private"
 			var defs []any
@@ -692,10 +695,10 @@ func TestAHiddenPromptOrResourceIsWarnedOfAndAuditedOnce(t *testing.T) {
 func TestALeftOutUpstreamIsRetriedThroughItsRelayAndItsCallsReachItAgain(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
 	access, _ := e.tokenFor(gatewayResource)
-	var failed atomic.Bool // b fails its first request only, the fan-out's list, however soon the retry comes
+	var failed atomic.Bool // b fails its first list only, the fan-out's, however soon the retry comes; its era probe answers
 	answering := gatewayUpstream(&atomic.Bool{}, gatewayTools["b"])
 	e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
-		if failed.CompareAndSwap(false, true) {
+		if r.Header.Get("Mcp-Method") == "tools/list" && failed.CompareAndSwap(false, true) {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
@@ -794,4 +797,101 @@ func methodRequests(up *fakeupstream.Server, method string) []fakeupstream.Reque
 		}
 	}
 	return got
+}
+
+// A 2025-11-25 upstream behind a gateway resource, through the real relay: its request during a
+// call reaches the gateway as it streams and gets -32602, and at shutdown its session gets a DELETE
+// that carries the upstream's own credential and an identity assertion, as its calls did, and never
+// the client's token (ADR-0036 §3, invariants 1, 16). The call's audit record keeps the call's own
+// assertion, not that of byward's answer to the upstream's request (§15).
+func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	set := jwks(t, e.public, "mcp.example.com")
+	answered := make(chan string, 1)
+	// A 2025-11-25 upstream with a session, as gateway.legacyUpstream in the gateway's own tests (a
+	// second copy: that one is in another package).
+	e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &m)
+		result := func(v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": v})
+		}
+		switch {
+		case r.Method == http.MethodDelete:
+		case m.Method == "server/discover":
+			http.Error(w, "Bad Request: Missing session ID", http.StatusBadRequest)
+		case m.Method == "initialize":
+			w.Header().Set("Mcp-Session-Id", "session-b")
+			result(map[string]any{"protocolVersion": gateway.LegacyVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "b", "version": "1"}})
+		case m.Method == "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case m.Method == "": // the gateway's answer to the elicitation below
+			answered <- string(body)
+			w.WriteHeader(http.StatusAccepted)
+		case m.Method == "tools/list":
+			result(map[string]any{"tools": []any{map[string]any{"name": "y", "inputSchema": map[string]any{"type": "object"}}}})
+		case m.Method == "tools/call":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"elicitation/create\",\"params\":{}}\n\n")
+			w.(http.Flusher).Flush()
+			var got string
+			select {
+			case got = <-answered:
+			case <-time.After(5 * time.Second):
+				got = "no answer"
+			}
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"content": []any{map[string]any{"type": "text", "text": got}}}})
+			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
+		}
+	}
+	access, _ := e.tokenFor(gatewayResource)
+	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
+		t.Fatalf("tools %v, want a_x and b_y", got)
+	}
+	call := readAnswer(t, e.modern(access, "tools/call", "b_y"))
+	if len(call.Result.Content) != 1 || !strings.Contains(call.Result.Content[0].Text, `"code":-32602`) || !strings.Contains(call.Result.Content[0].Text, `"id":9`) {
+		t.Fatalf("b_y answered %+v; want it to end after the upstream got -32602 for its elicitation", call)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e.srv.closeUpstream(ctx); err != nil {
+		t.Fatalf("closeUpstream: %v", err)
+	}
+	var callReq, del *fakeupstream.Request
+	for _, r := range e.ups[resourceB].Requests() {
+		switch {
+		case r.Method == http.MethodDelete:
+			del = &r
+		case strings.Contains(string(r.Body), `"tools/call"`):
+			callReq = &r
+		}
+	}
+	if del == nil || callReq == nil {
+		t.Fatalf("no DELETE, or no call, among b's requests")
+	}
+	raw, _ := strings.CutPrefix(callReq.Header.Get("X-Byward-Identity"), "Bearer ")
+	jti := verified(t, set, raw, e.ups[resourceB].URL+"/mcp")["jti"]
+	var record map[string]any
+	for _, r := range auditRecords(t, e.logs.String(), audit.MCPRequestHandled) {
+		if r["mcp_tool"] == "y" {
+			record = r
+		}
+	}
+	if record == nil || record["assertion_id"] != jti {
+		t.Errorf("the call's record %v, want assertion_id %v, the call's own", record, jti)
+	}
+	if key := del.Header.Get("X-Api-Key"); key == "" || key != callReq.Header.Get("X-Api-Key") {
+		t.Errorf("the DELETE's credential is %q, want b's own, as its call had", key)
+	}
+	if del.Header.Get("X-Byward-Identity") == "" {
+		t.Errorf("the DELETE carries no identity assertion")
+	}
+	if del.Header.Get("Mcp-Session-Id") != "session-b" || del.Header.Get("Authorization") != "" {
+		t.Errorf("the DELETE: session %q, Authorization %q; want session-b and no client token", del.Header.Get("Mcp-Session-Id"), del.Header.Get("Authorization"))
+	}
 }

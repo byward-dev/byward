@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/envproxy"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/tokensocket"
@@ -382,7 +383,9 @@ func withAssertion(m *assertion.Minter, log *slog.Logger, next http.Handler) htt
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		recordMinted(r.Context(), jti)
+		if !gateway.Own(r.Context()) { // the gateway's own message is not the request the record is of
+			recordMinted(r.Context(), jti)
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), assertionKey{}, tok)))
 	})
 }
