@@ -15,6 +15,18 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Changed
+
+- **Each sealing purpose derives a key of its own, the first of three steps:** each key in
+  `BYWARD_KEYS_DIR` now derives one AES-256 key per purpose: access tokens, codes, IdP tokens, login
+  cookies, consent flows, the consent hint cookie and MCP session IDs. The derivation is NIST SP
+  800-108's KDF in feedback mode with HMAC-SHA256, which Go's `hkdf.Expand` computes inside its FIPS
+  140 module. This release opens what a derived key sealed but still seals with the key itself, so a
+  replica of the previous release, or a rollback, opens everything it seals. The next minor release
+  seals with the derived keys; the one after stops opening with the key itself. Nothing to set, no new
+  keys, and nobody is signed out ([upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-three-releases-in-turn),
+  [#987](https://github.com/byward-dev/byward/pull/987), [#938](https://github.com/byward-dev/byward/issues/938)).
+
 ## [0.8.0] - 2026-12-13
 
 ### Added
@@ -66,15 +78,6 @@ What changed in each byward release, for the operators who run it. The format fo
   they already did a user's. Before, they always carried them. With `roles` in the setting, the
   default, nothing changes. Each upstream's minter now keeps only the claims its own setting opts
   in to, which gateway mode needs ([#962](https://github.com/byward-dev/byward/pull/962), [#956](https://github.com/byward-dev/byward/issues/956)).
-- **Each sealing purpose derives a key of its own, the first of three steps:** each key in
-  `BYWARD_KEYS_DIR` now derives one AES-256 key per purpose: access tokens, codes, IdP tokens, login
-  cookies, consent flows, the consent hint cookie and MCP session IDs. The derivation is NIST SP
-  800-108's KDF in feedback mode with HMAC-SHA256, which Go's `hkdf.Expand` computes inside its FIPS
-  140 module. This release opens what a derived key sealed but still seals with the key itself, so a
-  replica of the previous release, or a rollback, opens everything it seals. The next minor release
-  seals with the derived keys; the one after stops opening with the key itself. Nothing to set, no new
-  keys, and nobody is signed out ([upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-three-releases-in-turn),
-  [#987](https://github.com/byward-dev/byward/pull/987), [#938](https://github.com/byward-dev/byward/issues/938)).
 - **The metadata lists the secret methods when a static client uses one:** when the static clients
   file has a client with `client_secret_basic` or `client_secret_post`, the token and revocation
   endpoints' `*_auth_methods_supported` add both after `none` and `private_key_jwt`. The MCP
