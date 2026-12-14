@@ -177,7 +177,11 @@ Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) §1�
 
       Prefer files to the environment: a scalar secret given by its variable logs `secret read
       from the environment` at every start; alert on it if your platform can mount files (ADR-0036
-      §2). A PEM key given inline refuses to start unless `--dev` is set. So does a secret file with any
+      §2). byward unsets the variable once read, but that removes it only from byward's own
+      environment. The value stays in the container's configuration (`docker inspect` shows it),
+      in the orchestrator's API (a Kubernetes pod spec holds a literal `value:` itself; a
+      `secretKeyRef` holds only the Secret's name and key) and, on Linux, in `/proc/<pid>/environ`
+      for byward's own user and root. A PEM key given inline refuses to start unless `--dev` is set. So does a secret file with any
       permission for its group or others (make it mode `0600` or `0400`, owned by the proxy's
       user), unless it is on a read-only mount such as a Kubernetes secret volume (default mode
       `0644`).

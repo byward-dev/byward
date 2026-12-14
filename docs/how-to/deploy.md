@@ -121,7 +121,11 @@ variable instead: `BYWARD_ENTRA_CLIENT_SECRET`, `BYWARD_OIDC_CLIENT_SECRET`,
 Kubernetes `secretKeyRef`). In the resources file, `upstream-credential-env` names the variable that
 holds a resource's credential. byward logs a `secret read from the environment` warning naming the
 variable, never its value, unsets the variable once read, and starts no process that inherits its
-environment; `doctor` suggests the file form (ADR-0036 §2). A PEM key and the stdio upstream's
+environment; `doctor` suggests the file form (ADR-0036 §2). Unsetting removes the variable only from
+byward's own environment: the value stays in the container's configuration (`docker inspect`), in
+the orchestrator's API (a Kubernetes pod spec holds a literal `value:` itself; a `secretKeyRef`
+holds only the Secret's name and key) and, on Linux, in `/proc/<pid>/environ` for byward's own user
+and root. That is why the file form is preferred. A PEM key and the stdio upstream's
 environment file are files only: given inline they refuse to start unless `--dev` is set. A secret
 given both ways refuses even with `--dev`: byward would not know which you mean.
 A variable set to nothing (`BYWARD_ENTRA_CLIENT_SECRET=`) is as if unset, so an env template that
