@@ -17,10 +17,11 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Breaking
 
-- **A static client ID may not hold `+` or `%`** ([#1007](https://github.com/byward-dev/byward/pull/1007), [#1005](https://github.com/byward-dev/byward/issues/1005)).
+- **The client ID of a static client with a secret may not hold `+`, `%` or `:`** ([#1007](https://github.com/byward-dev/byward/pull/1007), [#1005](https://github.com/byward-dev/byward/issues/1005)).
   Some clients, the MCP TypeScript SDK among them, send HTTP Basic without form-encoding it, so byward
-  read such an ID as another one. A static clients file with one stops startup, and `byward check`
-  reports it. See [upgrading](docs/how-to/upgrade.md#static-client-ids-without--or-).
+  would read such an ID as another one. A static clients file with one stops startup, and `byward check`
+  reports it; a client without a secret is not affected. See
+  [upgrading](docs/how-to/upgrade.md#static-client-ids-without---or--for-a-client-with-a-secret).
 
 ### Added
 

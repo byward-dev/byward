@@ -65,11 +65,12 @@ entry "Each sealing purpose derives a key of its own" marks the first.
   every user signs in again, and each grant's stored IdP tokens and MCP session IDs are lost.
 - **Roll back one release at most** across these steps, for the same reasons.
 
-## Static client IDs without `+` or `%`
+## Static client IDs without `+`, `%` or `:` for a client with a secret
 
-A static client whose `client_id` holds `+` or `%` stops startup, and `byward check --offline`
-reports it (#1005). Some clients send HTTP Basic without form-encoding it, so such an ID read as
-another one. Rename the client in the static clients file and in the client's own configuration
+A static client with a secret (`client_secret_basic` or `client_secret_post`) whose `client_id`
+holds `+`, `%` or `:` stops startup, and `byward check --offline` reports it (#1005). Some clients
+send HTTP Basic without form-encoding it, so such an ID would read as another one. A client without
+a secret is not affected. Rename the client in the static clients file and in the client's own configuration
 together; its users sign in again, because tokens name the old ID.
 
 ## v0.8.0: schema migration, and one rate-limit budget across PostgreSQL replicas
