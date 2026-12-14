@@ -64,17 +64,39 @@ The order of the next releases, with no dates promised:
   ([#902](https://github.com/byward-dev/byward/issues/902), [#903](https://github.com/byward-dev/byward/issues/903)),
   with a test that runs two replicas ([#905](https://github.com/byward-dev/byward/issues/905)), and
   sizing figures ([#906](https://github.com/byward-dev/byward/issues/906)).
-- **v0.9:** gateway mode ([ADR-0036](docs/adr/0036-resource-modes.md)), accepted after its prototype
-  ([#907](https://github.com/byward-dev/byward/issues/907)), on several replicas from the start: a call
-  parked for an answer resumes at any replica through the store, with no session affinity
-  ([#963](https://github.com/byward-dev/byward/issues/963) and the slices after it). Then the real client runs and the guide to connecting each client
+- **v0.9:** the first part of gateway mode ([ADR-0036](docs/adr/0036-resource-modes.md)), accepted
+  after its prototype ([#907](https://github.com/byward-dev/byward/issues/907)): slices 1 to 5. One
+  resource serves the tools, prompts and resources of several HTTP upstreams under prefixed names,
+  leaves out an upstream that cannot answer and retries it, and serves 2025-11-25 clients through a
+  sealed session, on several replicas with no session affinity
+  ([#963](https://github.com/byward-dev/byward/issues/963) to
+  [#967](https://github.com/byward-dev/byward/issues/967)). Also, ahead of the earlier plan:
+  - a FIPS 140-3 build ([#190](https://github.com/byward-dev/byward/issues/190));
+  - mTLS to an HTTP upstream ([#189](https://github.com/byward-dev/byward/issues/189));
+  - the first of three steps to a sealing key per purpose
+    ([#938](https://github.com/byward-dev/byward/issues/938)): each key is derived, and opens, but
+    does not seal yet.
+
+  Then the real client runs and the guide to connecting each client
   ([#869](https://github.com/byward-dev/byward/issues/869)); and Harden-Runner in CI
   ([#265](https://github.com/byward-dev/byward/issues/265)).
-- **v0.10:** token hardening (a sealing key per purpose, [#938](https://github.com/byward-dev/byward/issues/938);
-  DPoP when clients send it, [#940](https://github.com/byward-dev/byward/issues/940)), and packaging for
-  larger deployments: a Helm chart ([#946](https://github.com/byward-dev/byward/issues/946)), a FIPS 140-3
-  build ([#190](https://github.com/byward-dev/byward/issues/190)) and mTLS to an HTTP upstream
-  ([#189](https://github.com/byward-dev/byward/issues/189)).
+- **v0.10:** the rest of gateway mode
+  ([#968](https://github.com/byward-dev/byward/issues/968) to
+  [#980](https://github.com/byward-dev/byward/issues/980)), including:
+  - 2025-11-25 and stdio upstreams;
+  - `list_changed`;
+  - tool permissions;
+  - app-only callers;
+  - a call parked for an answer that resumes at any replica through the store.
+
+  Also token hardening:
+  - sealing with the per-purpose keys ([#985](https://github.com/byward-dev/byward/issues/985)), which
+    needs v0.9 released first;
+  - DPoP when clients send it ([#940](https://github.com/byward-dev/byward/issues/940)).
+
+  And a Helm chart ([#946](https://github.com/byward-dev/byward/issues/946)). The last step of the
+  per-purpose keys, no longer opening with the ring key itself
+  ([#986](https://github.com/byward-dev/byward/issues/986)), comes one release after #985.
 
 ### Next authorization standards
 
