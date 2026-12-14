@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 	"github.com/byward-dev/byward/internal/testutil/testcert"
 )
@@ -99,6 +103,60 @@ func TestARefusedFileIsNamedAsGiven(t *testing.T) {
 			if err := tc.refuse(cfg); err == nil || !strings.HasPrefix(err.Error(), tc.want) || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("err = %v, want it to start with %q and say %q", err, tc.want, tc.says)
 			}
+		})
+	}
+}
+
+// namedStore is a PostgreSQL store as storeName and restoreWatch see it: one that names its database
+// and checks for restores by script.
+type namedStore struct {
+	openedStore
+	*scriptedChecks
+}
+
+func (namedStore) Describe() string { return "db.example" }
+
+// The PostgreSQL store is named by its DSN's setting as the operator gave it, file variable, flag or
+// variable (ADR-0036 §2), in check's replica keys reminder, an operator command's success line and a
+// restore found while running (#658).
+func TestThePostgreSQLStoreIsNamedByItsDSNSettingAsGiven(t *testing.T) {
+	pgtest.ClearEnv(t) // the DSN is parsed, which reads PG* variables, the service file and ~/.pgpass
+	const dsn = "host=db.example user=byward dbname=byward sslmode=verify-full"
+	file := fileOf(t, dsn+"\n", 0o600)
+	for _, tc := range []struct {
+		name      string
+		args, env []string
+		want      string
+	}{
+		{"by its file variable", nil, []string{"BYWARD_STORE_POSTGRES_DSN_FILE=" + file}, "BYWARD_STORE_POSTGRES_DSN_FILE"},
+		{"by its flag", []string{"--store-postgres-dsn-file=" + file}, nil, "--store-postgres-dsn-file"},
+		{"by its variable", nil, []string{"BYWARD_STORE_POSTGRES_DSN=" + dsn}, "BYWARD_STORE_POSTGRES_DSN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _, err := config.Load(tc.args, append(servedEnv(t, "BYWARD_STORE_DIR"), tc.env...), os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ws, err := checkStore(cfg); err != nil || len(ws) != 1 || ws[0].Setting != tc.want || ws[0].Message != replicaKeys.Message {
+				t.Errorf("checkStore = %+v, %v; want the replica keys reminder naming %s", ws, err, tc.want)
+			}
+			st := namedStore{scriptedChecks: &scriptedChecks{script: []check{{restored: true, epoch: 2}}}}
+			if got, want := storeName(cfg, st), tc.want+" (db.example)"; got != want {
+				t.Errorf("storeName = %q, want %q", got, want)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				var logs logsink.Buffer
+				log := slog.New(slog.NewJSONHandler(&logs, nil))
+				ctx, stop := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() { defer close(done); restoreWatch(cfg, st, log, audit.New(log, nil, time.Now))(ctx) }()
+				time.Sleep(restoreCheckEvery + time.Second)
+				stop()
+				<-done
+				if out := logs.String(); !strings.Contains(out, `"reason":"store_restore"`) || !strings.Contains(out, `"setting":"`+tc.want+`"`) {
+					t.Errorf("want the restore logged naming %s\n%s", tc.want, out)
+				}
+			})
 		})
 	}
 }

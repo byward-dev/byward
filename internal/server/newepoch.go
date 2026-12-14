@@ -42,6 +42,6 @@ func NewEpoch(ctx context.Context, cfg *config.Config, log *slog.Logger) (epoch 
 	if err != nil {
 		return 0, "", fmt.Errorf("starting a new epoch: %w", err)
 	}
-	logRestore(log, audit.New(log, nil, time.Now), epoch, "BYWARD_STORE_POSTGRES_DSN_FILE", st.Describe(), reasonNewEpoch)
+	logRestore(log, audit.New(log, nil, time.Now), epoch, cfg.Values.NameAsGiven("store-postgres-dsn"), st.Describe(), reasonNewEpoch)
 	return epoch, storeName(cfg, st), nil
 }

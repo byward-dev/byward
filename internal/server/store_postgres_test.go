@@ -103,7 +103,7 @@ func TestCheckOfflineChecksThePostgreSQLDSNWithoutConnecting(t *testing.T) {
 			}
 			found := false
 			for _, w := range warnings {
-				found = found || w == replicaKeys
+				found = found || w.Setting == "BYWARD_STORE_POSTGRES_DSN_FILE" && w.Message == replicaKeys.Message && w.Fix == replicaKeys.Fix
 			}
 			if !found {
 				t.Fatalf("warnings %+v, want the replica keys reminder", warnings)

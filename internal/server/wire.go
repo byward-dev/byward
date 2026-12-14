@@ -148,7 +148,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	log.Info("broker ready", "reason", "keys "+fmt.Sprint(len(ring.KeyIDs()))+", signing with "+ring.SigningKeyID()+"")
 	w.broker = b
 	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context) {
-		runBackground(ctx, st, deny, log, restoreWatch(st, log, o.Audit), rateLimitSweep(st, log))
+		runBackground(ctx, st, deny, log, restoreWatch(cfg, st, log, o.Audit), rateLimitSweep(st, log))
 	}, closeStore: st.Close,
 		w: w, deny: deny, app: app}
 	a.jwks = jwksDocs(parts.assertionKeys)

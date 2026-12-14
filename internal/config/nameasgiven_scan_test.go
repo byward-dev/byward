@@ -287,3 +287,64 @@ func TestTheNamingAllowlistAllowsOnlyAListedFunctionsSettingCalls(t *testing.T) 
 		})
 	}
 }
+
+// Outside this package, no string literal names a secret the environment may hold (ADR-0036 §2) by
+// its variable or its file variable, since either may be the one given: code names it as given, with
+// Values.NameAsGiven (#658). Package-level declarations are scanned too, as an operator hint is often
+// a constant. The one literal listed is advice for a setting not given at all, so it names the form
+// to prefer.
+func TestOutsideConfigASecretTheEnvironmentMayHoldIsNamedAsGiven(t *testing.T) {
+	names := map[string]bool{}
+	for _, s := range registry {
+		if s.FromEnv {
+			names[s.Env()], names[s.FileEnv()] = true, true
+		}
+	}
+	var found []string
+	eachProductionGoFile(t, func(rel string, _ *token.FileSet, f *ast.File) {
+		if strings.HasPrefix(rel, "internal/config/") {
+			return // TestNoRefusalNamesASettingByItsVariableWhateverTheSource
+		}
+		for _, d := range f.Decls {
+			where := rel + " " + declName(d)
+			ast.Inspect(d, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, v := range variableRef.FindAllString(s, -1) {
+					if names[v] {
+						found = append(found, where+": "+v)
+					}
+				}
+				return true
+			})
+		}
+	})
+	want := []string{
+		"internal/server/newepoch.go ErrNewEpochNeedsPostgres: BYWARD_STORE_POSTGRES_DSN_FILE", // new-epoch without a PostgreSQL store: the setting to give
+	}
+	if !slices.Equal(found, want) {
+		t.Fatalf("string literals naming a secret the environment may hold = %q, want only %q", found, want)
+	}
+}
+
+// declName names a top-level declaration for a scan's report: a function by its name, a var or const
+// by its first name.
+func declName(d ast.Decl) string {
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		return d.Name.Name
+	case *ast.GenDecl:
+		for _, s := range d.Specs {
+			if v, ok := s.(*ast.ValueSpec); ok && len(v.Names) > 0 {
+				return v.Names[0].Name
+			}
+		}
+	}
+	return ""
+}

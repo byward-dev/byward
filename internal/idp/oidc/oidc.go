@@ -44,6 +44,9 @@ type Config struct {
 	// (ADR-0033 §4, measured #747). Empty means the sign-in client.
 	ExchangeClientID   string
 	ExchangeClientAuth idp.ClientAuth
+	// ExchangeSecretSetting is the setting holding the exchange client's secret as the operator gave
+	// it (its file, its variable or its flag), named in the fix when the IdP refuses the secret.
+	ExchangeSecretSetting string
 	// SubjectClaim is the user key claim; default `sub`.
 	SubjectClaim string
 	// RolesClaim and GroupsClaim are the claims Identity.Roles and Identity.Groups are read from;

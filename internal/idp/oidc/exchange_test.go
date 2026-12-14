@@ -51,6 +51,7 @@ func exchangeEnv(t *testing.T, preset string, ca idp.ClientAuth, cert *fakeidp.C
 			ExchangeAudiences: map[string]bool{"downstream-api": true}, ExchangeScopes: map[string]string{"downstream-api": "downstream-api"}}
 		e.fake.Set(fakeidp.WithClient(e.exchange))
 		cfg.Audience, cfg.ExchangeClientID, cfg.ExchangeClientAuth = bywardAPI, e.exchange.ID, idp.ClientSecret("exchange-secret")
+		cfg.ExchangeSecretSetting = "BYWARD_OBO_CLIENT_SECRET" // as given by its variable (ADR-0036 §2)
 	}
 	p, err := New(cfg)
 	if err != nil {
@@ -373,7 +374,7 @@ func TestTokenExchangeNamesTheRefusedCredential(t *testing.T) {
 		}, "invalid_client", "private_key_jwt client assertion", "token exchange", false},
 		{"the exchange client's secret, as invalid_client", "auth0", func(e *env) {
 			e.fake.Set(fakeidp.FailToken(fakeidp.GrantTokenExchange, &fakeidp.Failure{Status: http.StatusUnauthorized, Error: "invalid_client"}))
-		}, "invalid_client", "the IdP refused the exchange client's credential", "private_key_jwt", false},
+		}, "invalid_client", "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, and that BYWARD_OBO_CLIENT_SECRET holds its current secret", "private_key_jwt", false},
 		// Auth0 answers an assertion whose key it does not know 401 invalid_client (measured, #775).
 		{"the exchange client's key, not registered", "auth0", func(e *env) {
 			other := fakeidp.NewCertificate(t)

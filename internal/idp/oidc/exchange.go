@@ -54,7 +54,7 @@ func (p *Provider) TokenExchange(ctx context.Context, _, idpToken string, req do
 			if ie.Alert == idp.AlertCredentialRejected {
 				ie.Class = idp.Fatal              // the outcome is failed, with the credential alert; never unavailable
 				if p.cfg.ExchangeClientID != "" { // over tokenAs's hint, which names the sign-in client's settings
-					ie.OperatorHint = exchangeClientRejected
+					ie.OperatorHint = exchangeClientRejected + p.cfg.ExchangeSecretSetting + " holds its current secret"
 					if info, ok := auth.(idp.AssertionInfo); ok {
 						ie.OperatorHint = exchangeKeyRejected
 						if ie.OAuth == "invalid_client" { // as tokenAs gives the assertion hint (#288)
@@ -89,9 +89,10 @@ func RefusesAudience(err error) bool {
 	return ie.OAuth == "access_denied" && ie.Status == 403 || ie.OAuth == "invalid_target" || ie.OAuth == "invalid_scope"
 }
 
-// exchangeClientRejected is the fix when the IdP refuses the exchange client's credential: the
-// alert's own hint does not say which of byward's two clients it was.
-const exchangeClientRejected = "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, and that BYWARD_OBO_CLIENT_SECRET_FILE holds its current secret" //nolint:gosec // G101: an operator hint, not a credential
+// exchangeClientRejected leads the fix when the IdP refuses the exchange client's secret, which
+// TokenExchange ends with the secret's setting as given: the alert's own hint does not say which of
+// byward's two clients it was.
+const exchangeClientRejected = "the IdP refused the exchange client's credential: check BYWARD_OBO_CLIENT_ID, and that "
 
 // exchangeKeyRejected is exchangeClientRejected for an exchange client with a key, refused other than
 // as invalid_client (whose fix is rejectedAssertionHint's): a grant it may not use, or a credential

@@ -113,7 +113,7 @@ func collect(ctx context.Context, st store.Collector, log *slog.Logger) {
 	}
 }
 
-// openStore opens the configured store: PostgreSQL when BYWARD_STORE_POSTGRES_DSN_FILE is set, else
+// openStore opens the configured store: PostgreSQL when its DSN is given (store-postgres-dsn), else
 // SQLite, which reports what it found (ADR-0007 §9): a database behind its counter file was restored
 // from an older copy, so the store started a new epoch and refresh tokens from before the restore no
 // longer work; users sign in again.
@@ -168,7 +168,7 @@ func openPostgres(ctx context.Context, cfg *config.Config, log *slog.Logger, mus
 		}
 		return nil, fmt.Errorf("%s: %w (see docs/how-to/postgres.md)", cfg.Values.NameAsGiven("store-postgres-dsn"), err)
 	}
-	log.Info("store open", "setting", "BYWARD_STORE_POSTGRES_DSN_FILE", "value", st.Describe()) // the database, never the DSN
+	log.Info("store open", "setting", cfg.Values.NameAsGiven("store-postgres-dsn"), "value", st.Describe()) // the database, never the DSN
 	return st, nil
 }
 
@@ -191,14 +191,15 @@ func operatorFix(err error) string {
 // database, never the DSN. It picks the store as openStoreFor does.
 func storeName(cfg *config.Config, st openedStore) string {
 	if d, ok := st.(interface{ Describe() string }); ok && cfg.StorePostgresDSN != "" {
-		return "BYWARD_STORE_POSTGRES_DSN_FILE (" + d.Describe() + ")"
+		return cfg.Values.NameAsGiven("store-postgres-dsn") + " (" + d.Describe() + ")"
 	}
 	return "BYWARD_STORE_DIR"
 }
 
 // restoreWatch is watchRestore for a store that checks for restores while running and names its
-// database, or nil. Only the PostgreSQL store does, so its setting names the store in the log.
-func restoreWatch(st openedStore, log *slog.Logger, rec *audit.Log) func(context.Context) {
+// database, or nil. Only the PostgreSQL store does, so its setting, as given, names the store in the
+// log.
+func restoreWatch(cfg *config.Config, st openedStore, log *slog.Logger, rec *audit.Log) func(context.Context) {
 	rc, ok := st.(interface {
 		restoreChecker
 		Describe() string
@@ -207,6 +208,6 @@ func restoreWatch(st openedStore, log *slog.Logger, rec *audit.Log) func(context
 		return nil
 	}
 	return func(ctx context.Context) {
-		watchRestore(ctx, rc, log, rec, "BYWARD_STORE_POSTGRES_DSN_FILE", rc.Describe())
+		watchRestore(ctx, rc, log, rec, cfg.Values.NameAsGiven("store-postgres-dsn"), rc.Describe())
 	}
 }

@@ -114,12 +114,15 @@ func checkStore(cfg *config.Config) ([]Warning, error) {
 	if err := postgres.CheckDSN(cfg.StorePostgresDSN, cfg.Dev); err != nil {
 		return nil, fmt.Errorf("%s: %w (see docs/how-to/postgres.md)", cfg.Values.NameAsGiven("store-postgres-dsn"), err)
 	}
-	return []Warning{replicaKeys}, nil
+	w := replicaKeys
+	w.Setting = cfg.Values.NameAsGiven("store-postgres-dsn")
+	return []Warning{w}, nil
 }
 
 // replicaKeys is what the PostgreSQL store implies for every replica (ADR-0007 §5 and its #227
-// amendment): the keys are not in the store, so each replica needs the same ones.
-var replicaKeys = Warning{Setting: "BYWARD_STORE_POSTGRES_DSN_FILE",
+// amendment): the keys are not in the store, so each replica needs the same ones. checkStore names
+// the DSN's setting as given.
+var replicaKeys = Warning{
 	Message: "the PostgreSQL store serves several replicas, and keys never live in the store: a token sealed or an assertion signed by one replica is refused by another without the same keys",
 	Fix:     "give every replica the same BYWARD_KEYS_DIR and BYWARD_ASSERTION_KEYS_DIR contents (docs/how-to/postgres.md)"}
 
