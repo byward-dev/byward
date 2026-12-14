@@ -234,7 +234,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	environment := eachUpstream(func(u *config.Upstream) []doctor.Result {
 		return append([]doctor.Result{upstreamResult(cfg, u, o.UpstreamProxy)}, stdioIsolationResults(cfg, u)...)
 	})
-	environment = append(environment, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")))
+	environment = append(environment, doctor.TrustStore(doctor.SystemTrustSettings(), os.ReadFile, doctor.CertDirEntries), doctor.KeyExchange(os.Getenv("GODEBUG")), doctor.FIPS(doctor.SystemFIPSMode()))
 	environment = append(environment, eachUpstream(func(u *config.Upstream) []doctor.Result {
 		hop := upstreamHopResult(ctx, cfg, u, o.Resolve)
 		if u.IdentityHeaders && u.Command == nil {

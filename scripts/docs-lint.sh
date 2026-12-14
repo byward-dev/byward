@@ -11,7 +11,8 @@
 #   "latest", or a /tree/vX.Y.Z/docs link,   the latest release is the current one
 #   with another vX.Y.Z on the line           (the release docs link: README's "docs for a release")
 # Image tag, everywhere but docs/archive/: every ghcr.io/byward-dev/byward:<tag> names the current
-# release; vX.Y.Z (a placeholder) and snapshot-* (a local build) are allowed.
+# release; vX.Y.Z (a placeholder) and snapshot-* (a local build) are allowed. Each may end in -fips,
+# the FIPS 140-3 variant's image (ADR-0019, amendment of 2026-12-13).
 #
 # The current release comes from git, so no release needs an edit here: take the newest final tag
 # (vX.Y.Z, no -suffix: a prerelease never counts) that HEAD contains, then the newest final tag of
@@ -61,7 +62,9 @@ found=$(find "$root" \( -name .git -o -name .claude -o -name build -o -name dist
         rest = $0
         while (match(rest, /ghcr\.io\/byward-dev\/byward:[A-Za-z0-9][A-Za-z0-9._-]*/)) {
           t = substr(rest, RSTART + 26, RLENGTH - 26)
-          if (t != want && t != "vX.Y.Z" && t !~ /^snapshot-/) print file ":" NR ": image tag " t ": bump it to " want ", the latest release"
+          r = t
+          sub(/-fips$/, "", r)
+          if (r != want && r != "vX.Y.Z" && r !~ /^snapshot-/) print file ":" NR ": image tag " t ": bump it to " want ", the latest release"
           rest = substr(rest, RSTART + RLENGTH)
         }
       }' "$f"

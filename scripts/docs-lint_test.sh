@@ -65,6 +65,11 @@ check "the summary names the latest release" 1 docs/a.md "ghcr.io/byward-dev/byw
 check "the second tag on a line" 1 docs/how-to/a.md "ghcr.io/byward-dev/byward:v1.2.3 and ghcr.io/byward-dev/byward:v0.9.0" 'image tag v0.9.0'
 check "the placeholder" 0 docs/reference/a.md "Tags: ghcr.io/byward-dev/byward:vX.Y.Z"
 check "a local snapshot" 0 docs/reference/a.md "Loaded as ghcr.io/byward-dev/byward:snapshot-amd64"
+check "the FIPS variant's placeholder" 0 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:vX.Y.Z-fips"
+check "the FIPS variant of the docs' tag" 0 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:v1.2.3-fips"
+check "the FIPS variant of another tag" 1 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:v1.2.2-fips" 'image tag v1.2.2-fips: bump it to v1.2.3'
+check "-fips only at the end" 1 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:v1.2.3-fips-x" 'image tag v1.2.3-fips-x'
+check "-fips only once" 1 docs/how-to/a.md "docker run ghcr.io/byward-dev/byward:v1.2.3-fips-fips" 'image tag v1.2.3-fips-fips'
 check "a version placeholder in angle brackets" 0 docs/how-to/a.md "COPY --from=ghcr.io/byward-dev/byward:<version> /usr/local/bin/byward"
 check "an ADR's image tag" 1 docs/adr/0019-x.md "FROM ghcr.io/byward-dev/byward:v0.1.0" 'image tag v0.1.0'
 check "an archived image tag" 0 docs/archive/old.md "FROM ghcr.io/byward-dev/byward:v0.1.0"

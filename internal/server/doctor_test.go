@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -262,9 +263,9 @@ func TestDoctorWithoutAuthListsTheRelaxationsSkipsTheIdPChecksAndWarnsAuthentica
 		}
 	}
 	last := rep.Checks[len(rep.Checks)-1]
-	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "TLS key exchange", "authentication"}) ||
+	if !slices.Equal(names, []string{"configuration", "configuration", "upstream", "trust store", "TLS key exchange", "FIPS 140-3 mode", "authentication"}) ||
 		last.Status != doctor.Warn || !strings.Contains(last.Message, "authentication is off") || rep.ExitCode() != 0 {
-		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store, TLS key exchange and a warning that authentication is off, exit 0", names, rep)
+		t.Fatalf("checks %v, report %+v; want the two relaxations, then upstream, trust store, TLS key exchange, FIPS 140-3 mode and a warning that authentication is off, exit 0", names, rep)
 	}
 }
 
@@ -286,7 +287,7 @@ func TestDoctorWithAuthRunsTheChecksInTheReferenceOrder(t *testing.T) {
 			names = append(names, c.Name)
 		}
 	}
-	want := []string{"upstream", "trust store", "TLS key exchange", "upstream hop", "identity headers", "rate limits", "configuration", "protected resource metadata (path-inserted)"}
+	want := []string{"upstream", "trust store", "TLS key exchange", "FIPS 140-3 mode", "upstream hop", "identity headers", "rate limits", "configuration", "protected resource metadata (path-inserted)"}
 	if len(names) < len(want) || !slices.Equal(names[:len(want)], want) {
 		t.Fatalf("checks %q; want them to start %q", names, want)
 	}
@@ -472,6 +473,23 @@ func TestDoctorReportsTheKeyExchangeFromGODEBUG(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Doctor reports FIPS 140-3 mode, with and without authentication, as this process runs it
+// (doctor.FIPS's own test walks every mode, #190). mise run test:fips runs this in FIPS 140-3 mode.
+func TestDoctorReportsFIPSModeAsTheProcessRunsIt(t *testing.T) {
+	// The two ways the suite runs: mise run test (the standard build) and mise run test:fips (built
+	// with GOFIPS140=v1.26.0, GODEBUG=fips140=on). doctor.SystemFIPSMode's own test reads the build.
+	want := doctor.Result{Class: doctor.ClassProxy, Name: "FIPS 140-3 mode", Status: doctor.Pass,
+		Message: "off: this is the standard build; the FIPS 140-3 variant is the -fips image and archives"}
+	if info, ok := debug.ReadBuildInfo(); ok && slices.ContainsFunc(info.Settings, func(s debug.BuildSetting) bool { return s.Key == "GOFIPS140" }) {
+		want.Message = "on, with the Go Cryptographic Module v1.26.0 (CMVP certificate #5581)"
+	}
+	for mode, rep := range map[string]doctor.Report{"with authentication": runProxy(t).report(t), "without authentication": noAuthReport(t)} {
+		if c := checkNamed(t, rep, "FIPS 140-3 mode"); c != want {
+			t.Errorf("%s: %+v; want %+v", mode, c, want)
+		}
 	}
 }
 

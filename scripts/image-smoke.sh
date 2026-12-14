@@ -1,7 +1,8 @@
 #!/bin/sh
 # Smoke test for the snapshot images built by `mise run release:snapshot` (ADR-0019, ADR-0024): one
-# per release architecture. The host's own runs natively; the other runs under emulation (QEMU in
-# CI through setup-qemu-action, built into Docker Desktop), so a broken image of either fails here.
+# per release architecture, for the standard build and the FIPS 140-3 variant. The host's own runs
+# natively; the other runs under emulation (QEMU in CI through setup-qemu-action, built into Docker
+# Desktop), so a broken image of either fails here.
 set -eu
 
 host_arch=$(docker version --format '{{.Server.Arch}}')
@@ -12,11 +13,17 @@ tmp=$(mktemp -d)
 ctr=
 trap 'if [ -n "$ctr" ]; then docker rm -f "$ctr" >/dev/null 2>&1 || true; fi; docker image rm -f "$node_image" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 
-# smoke checks the snapshot image of one architecture (amd64 or arm64).
+# The module the FIPS variant pins (.goreleaser.yaml, build byward-fips; scripts/dist-check.sh).
+fips_module=v1.26.0
+
+# smoke checks one snapshot image: its variant ("" for the standard build, or "fips-") and its
+# architecture (amd64 or arm64).
 smoke() {
-  arch=$1
-  # Tag contract with .goreleaser.yaml: snapshots are tagged "snapshot", dockers_v2 adds "-<arch>".
-  image="ghcr.io/byward-dev/byward:snapshot-$arch"
+  variant=$1
+  arch=$2
+  # Tag contract with .goreleaser.yaml: snapshots are tagged "snapshot" or "snapshot-fips", and
+  # dockers_v2 adds "-<arch>".
+  image="ghcr.io/byward-dev/byward:snapshot-$variant$arch"
 
   # release.yml reads the image digest the same way.
   sh scripts/image-digest.sh "$image" >/dev/null || fail "no well-formed digest for $image in dist/artifacts.json"
@@ -56,6 +63,14 @@ smoke() {
   case "$arch:$machine" in
     amd64:3e00 | arm64:b700) ;;
     *) fail "$image: /usr/local/bin/byward is built for ELF machine $machine, not $arch" ;;
+  esac
+  # The Go Cryptographic Module the binary was built with: the pinned one in the FIPS variant, none
+  # in the standard build. go version -m prints it with the snapshot's hash suffix.
+  info=$(go version -m "$tmp/byward") || fail "$image: go version -m cannot read /usr/local/bin/byward"
+  setting=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*build[[:space:]]*GOFIPS140=//p')
+  case $variant:$setting in
+    : | "fips-:$fips_module" | "fips-:$fips_module"-*) ;;
+    *) fail "$image: /usr/local/bin/byward is built with GOFIPS140='$setting'" ;;
   esac
   # The serving check below trusts its fake IdP through SSL_CERT_DIR, which Go reads beside this
   # bundle; a real IdP needs the bundle itself.
@@ -97,17 +112,23 @@ smoke() {
 # fails rather than being skipped.
 names=$(jq -r '.[] | select(.type == "Docker Image") | .name' dist/artifacts.json) \
   || fail "cannot read the images in dist/artifacts.json"
-arches=
+images=
 for name in $names; do
-  arch=${name#ghcr.io/byward-dev/byward:snapshot-}
-  [ "$arch" != "$name" ] && [ -n "$arch" ] || fail "dist/artifacts.json lists $name, not a ghcr.io/byward-dev/byward:snapshot-<arch> image"
-  arches="$arches
-$arch"
+  rest=${name#ghcr.io/byward-dev/byward:snapshot-}
+  [ "$rest" != "$name" ] && [ -n "$rest" ] || fail "dist/artifacts.json lists $name, not a ghcr.io/byward-dev/byward:snapshot-[fips-]<arch> image"
+  arch=${rest#fips-}
+  [ -n "$arch" ] || fail "dist/artifacts.json lists $name, with no architecture"
+  images="$images
+${rest%"$arch"}:$arch"
 done
-arches=$(printf '%s\n' "$arches" | sed '/^$/d' | sort -u)
-[ -n "$arches" ] || fail "dist/artifacts.json lists no snapshot images"
-for arch in $arches; do
-  smoke "$arch"
+images=$(printf '%s\n' "$images" | sed '/^$/d' | sort -u)
+[ -n "$images" ] || fail "dist/artifacts.json lists no snapshot images"
+# Both variants, each for the same architectures: a variant missing from the release fails here.
+std=$(printf '%s\n' "$images" | sed -n 's/^://p' | tr '\n' ' ')
+fips=$(printf '%s\n' "$images" | sed -n 's/^fips-://p' | tr '\n' ' ')
+[ -n "$std" ] && [ "$std" = "$fips" ] || fail "the FIPS variant's snapshot images are for '$fips', the standard build's for '$std'; want the same architectures"
+for image in $images; do
+  smoke "${image%%:*}" "${image#*:}"
 done
 
 # The FROM node example builds on the host's own image: building it on the other would run its

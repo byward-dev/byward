@@ -168,6 +168,30 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
           BYWARD_FORBIDDEN_IDENTIFIERS: ${{ secrets.BYWARD_FORBIDDEN_IDENTIFIERS }}
 
+  # The unit tests again, built with the FIPS 140-3 variant's module and run in FIPS 140-3 mode
+  # (`test:fips`; ADR-0019, #190). Docs-only changes skip it: the docs-reading tests run in `test`.
+  test-fips:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: go
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('mise.toml', 'go.sum') }}
+          restore-keys: go-${{ github.job }}-${{ runner.os }}-
+      - run: mise run test:fips
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+
   scripts-docs-workflows:
     runs-on: ubuntu-latest
     steps:
@@ -196,7 +220,7 @@ jobs:
   # passes only when `changes` succeeded and said docs-only.
   check:
     if: ${{ always() }}
-    needs: [changes, fmt-vet, lint, vuln-licenses, test, scripts-docs-workflows]
+    needs: [changes, fmt-vet, lint, vuln-licenses, test, test-fips, scripts-docs-workflows]
     runs-on: ubuntu-latest
     steps:
       - name: Every part of the check passed
