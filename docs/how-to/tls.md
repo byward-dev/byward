@@ -131,7 +131,7 @@ encrypts the traffic within the environment with certificates the platform manag
 az containerapp env update --name <env> --resource-group <rg> --enable-peer-to-peer-encryption
 ```
 
-It is off by default.
+It is off by default. The whole setup, with the upstream app: [deploy on Azure Container Apps](azure-container-apps.md).
 
 ## Not supported
 
