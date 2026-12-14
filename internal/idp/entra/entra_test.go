@@ -347,11 +347,17 @@ func TestTokenErrorsMapToADR0012Classes(t *testing.T) {
 
 func TestCallbackErrorRedirectIsMapped(t *testing.T) {
 	e := newEnv(t, Config{}, fakeidp.FailAuthorize(&fakeidp.UserNotAssigned))
-	_, _, err := callback(t, e)
+	q := signIn(t, e, login)
+	_, _, err := e.p.Callback(context.Background(), q, login)
 	var ie *idp.Error
 	if !errors.As(err, &ie) || ie.Code != 50105 || ie.OperatorHint == "" || strings.Contains(ie.UserMessage, "AADSTS") ||
 		!idp.IsGUID(ie.TraceID) || !idp.IsGUID(ie.CorrelationID) {
 		t.Fatalf("err = %#v", err)
+	}
+	// Each ID is the one on its own line, so the operator looks up the right one (#1021).
+	desc := q.Get("error_description")
+	if !strings.Contains(desc, "Trace ID: "+ie.TraceID+"\r\n") || !strings.Contains(desc, "Correlation ID: "+ie.CorrelationID+"\r\n") {
+		t.Fatalf("trace ID %q and correlation ID %q, want the ones in %q", ie.TraceID, ie.CorrelationID, desc)
 	}
 }
 
