@@ -1,6 +1,6 @@
 # ADR-0008: Client registration — static, CIMD and DCR, strictly validated
 
-- Status: Accepted; amended 2026-11-14 (#338) and 2026-12-13 (#804, §1, §5); amended by ADR-0032 (§4, §8–9)
+- Status: Accepted; amended 2026-11-14 (#338), 2026-12-13 (#804, §1, §5) and 2026-12-14 (#997, §6); amended by ADR-0032 (§4, §8–9)
 - Date: 2026-11-05
 - Issue: #7 (F6)
 
@@ -69,6 +69,15 @@ domain; nobody offers operator-trusted hosts.
 6. **`/token` re-checks** client ID, exact redirect URI, S256 verifier and client
    authentication; `private_key_jwt` assertions need `aud` = our token endpoint, a short `exp`,
    and a `jti` replay cache in the store.
+   _Amended 2026-12-14 (#997):_ `aud` may also be our issuer as its sole value, a string or an array
+   of one. RFC 10070 (November 2026) §4 updates RFC 7523: a client assertion's `aud` "MUST use the
+   issuer identifier [RFC8414] of the authorization server as its sole value", and the MCP TypeScript
+   SDK (1.32.2) sends it so by default. Both audiences compare as exact strings (RFC 10070 §4,
+   "Simple String Comparison"): a trailing slash or another case is another audience. The token
+   endpoint anywhere in `aud` is still accepted, so an array of the issuer and the token endpoint
+   is; the issuer beside any other value is not. RFC 10070 also forbids the token endpoint, but
+   refusing it would stop every client written to RFC 7523. That is a breaking change for a release
+   cut, once the client SDKs send the issuer (RFC 10070 §6: update clients before servers enforce).
 7. **PKCE S256 required**; `plain` or a missing challenge is rejected. No override.
 8. **Client trust level** for consent: verified (CIMD host on the operator's trusted list), domain
    (other CIMD hosts), not verified (DCR). A redirect host different from the CIMD host triggers a

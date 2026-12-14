@@ -82,8 +82,8 @@ way, and a hex secret reads the same either way.
 
 **Keys** for `private_key_jwt` must be public keys only (a private key is a startup error), at least
 one must be usable for signing, and RSA keys need at least 2048 bits. The client signs its assertion
-with the matching private key; the proxy checks `aud` (the token endpoint), a short `exp` and a
-single-use `jti` (ADR-0008 §6).
+with the matching private key; the proxy checks `aud` (the token endpoint, or the issuer as its sole
+value, as RFC 10070 asks), a short `exp` and a single-use `jti` (ADR-0008 §6).
 
 ## Redirect URI policy (ADR-0009)
 

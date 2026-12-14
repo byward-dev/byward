@@ -328,19 +328,19 @@ func (n noRefresh) AllowsGrantType(g string) bool {
 
 type badAssertion struct{ registration.Client }
 
-func (badAssertion) Authenticate(context.Context, url.Values, http.Header, string, time.Time) error {
+func (badAssertion) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
 	return fmt.Errorf("%w: bad signature", registration.ErrInvalidClient)
 }
 
 type replayCheckDown struct{ registration.Client }
 
-func (replayCheckDown) Authenticate(context.Context, url.Values, http.Header, string, time.Time) error {
+func (replayCheckDown) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
 	return fmt.Errorf("%w: store down", registration.ErrReplayCheckUnavailable)
 }
 
 type keysBad struct{ registration.Client }
 
-func (keysBad) Authenticate(context.Context, url.Values, http.Header, string, time.Time) error {
+func (keysBad) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
 	return fmt.Errorf("%w: jwks_uri answered 404", registration.ErrKeysRefused)
 }
 
@@ -348,14 +348,14 @@ func (keysBad) Authenticate(context.Context, url.Values, http.Header, string, ti
 // ended does: idp.KeySet returns the context's error, which keysTransient takes for transient.
 type keysWait struct{ registration.Client }
 
-func (keysWait) Authenticate(ctx context.Context, _ url.Values, _ http.Header, _ string, _ time.Time) error {
+func (keysWait) Authenticate(ctx context.Context, _ url.Values, _ http.Header, _ registration.Audience, _ time.Time) error {
 	<-ctx.Done()
 	return fmt.Errorf("%w: client assertion keys: %v", registration.ErrUnavailable, ctx.Err())
 }
 
 type keysDown struct{ registration.Client }
 
-func (keysDown) Authenticate(context.Context, url.Values, http.Header, string, time.Time) error {
+func (keysDown) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
 	return fmt.Errorf("%w: client assertion keys: jwks_uri answered 503", registration.ErrUnavailable)
 }
 
