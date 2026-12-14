@@ -899,6 +899,8 @@ func TestAnUpstreamWithoutAKindIsNotLeftOutButOneThatFailsIs(t *testing.T) {
 		{Prompts, -32603, nil},
 		{Resources, -32603, nil},
 		{Prompts, -32602, nil},
+		{Resources, -32600, nil},
+		{Tools, -32000, nil},
 	} {
 		t.Run(fmt.Sprintf("%s %d", tc.k.Noun, tc.code), func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: []string{"t"}, prompts: []string{"p"}, uris: []string{"file:///r"}, listError: map[string]int{tc.k.list: tc.code}}
