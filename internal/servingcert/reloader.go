@@ -39,6 +39,9 @@ type Options struct {
 	// Served is told of each pair served after a change, to warn about it as startup does; nil for
 	// none.
 	Served func(*Pair)
+	// Client says the pair is a client certificate the proxy presents to an upstream (#189), not
+	// the one its listener serves: the reload log lines say so, and a NotBefore gets no Leeway.
+	Client bool
 }
 
 // Load reads and checks f at o.Now(): an error is a pair the proxy must not start with.
@@ -49,6 +52,15 @@ func Load(f Files, o Options) (*Reloader, error) {
 		return nil, err
 	}
 	return &Reloader{files: f, o: o, current: p, seen: seen}, nil
+}
+
+// leeway is how far ahead a NotBefore may be: Leeway for the listener's certificate, none for a
+// client certificate, which the upstream checks against its own clock.
+func (o Options) leeway() time.Duration {
+	if o.Client {
+		return 0
+	}
+	return Leeway
 }
 
 // load is the pair in f if it may be served now.
@@ -62,7 +74,7 @@ func (o Options) load(f Files) (*Pair, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := p.Validity(o.Now()); err != nil {
+	if err := p.Validity(o.Now(), o.leeway()); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -76,15 +88,28 @@ func (r *Reloader) Current() *Pair {
 }
 
 // GetCertificate is tls.Config.GetCertificate: the current pair, reloaded first if the files
-// changed. The files are stat'ed under the lock, so a handshake never compares a state older than
-// the one another handshake has just loaded.
+// changed.
 func (r *Reloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return r.get(), nil
+}
+
+// GetClientCertificate is tls.Config.GetClientCertificate, for a pair the proxy presents to an
+// upstream that asks for a client certificate (#189): the current pair, reloaded first if the files
+// changed. It presents the pair whatever the upstream says it accepts; an upstream that refuses it
+// fails the handshake.
+func (r *Reloader) GetClientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	return r.get(), nil
+}
+
+// get is the current pair, reloaded first if the files changed. The files are stat'ed under the
+// lock, so a handshake never compares a state older than the one another handshake has just loaded.
+func (r *Reloader) get() *tls.Certificate {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s := stat(r.files); s != r.seen || (!r.retryAt.IsZero() && !r.o.Now().Before(r.retryAt)) {
 		r.reload(s)
 	}
-	return r.current.cert, nil
+	return r.current.cert
 }
 
 // reload tries the files, which were in state s before they were read; r.mu is held.
@@ -97,8 +122,11 @@ func (r *Reloader) reload(s state) {
 			r.retryAt = at
 		}
 		if changed {
-			r.o.Log.Warn("the TLS certificate files changed but cannot be served; serving the previous certificate",
-				"error", err.Error())
+			msg := "the TLS certificate files changed but cannot be served; serving the previous certificate"
+			if r.o.Client {
+				msg = "the upstream's TLS client certificate file changed but cannot be used; presenting the previous certificate"
+			}
+			r.o.Log.Warn(msg, "error", err.Error())
 		}
 		return
 	}
@@ -108,7 +136,11 @@ func (r *Reloader) reload(s state) {
 		return
 	}
 	_, notAfter := p.FirstExpiry()
-	r.o.Log.Info("serving a new TLS certificate", "subject", p.chain[0].Subject.String(),
+	msg := "serving a new TLS certificate"
+	if r.o.Client {
+		msg = "presenting a new TLS client certificate to the upstream"
+	}
+	r.o.Log.Info(msg, "subject", p.chain[0].Subject.String(),
 		"not_after", notAfter.UTC().Format(time.RFC3339))
 	if r.o.Served != nil {
 		r.o.Served(p)

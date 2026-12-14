@@ -15,6 +15,15 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **mTLS to an HTTP upstream:** `BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE` (`upstream-tls-client-cert-file`
+  per upstream) is a PEM file with the client certificate byward presents to an upstream that requires
+  one, read again when it changes, with no restart. `BYWARD_UPSTREAM_TLS_CA_FILE` (`upstream-tls-ca-file`)
+  is a CA bundle that upstream is trusted through instead of the system roots. Both need an `https`
+  upstream URL, and `byward doctor` reports the certificate's expiry and the bundle's subjects. See
+  [mTLS to the upstream](docs/how-to/upstream-mtls.md) ([#995](https://github.com/byward-dev/byward/pull/995), [#189](https://github.com/byward-dev/byward/issues/189)).
+
 ### Changed
 
 - **Each sealing purpose derives a key of its own, the first of three steps:** each key in

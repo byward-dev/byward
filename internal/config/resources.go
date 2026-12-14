@@ -69,6 +69,10 @@ type Upstream struct {
 	Credential, CredentialHeader string
 	// StripHeaders are the operator's extra request headers the relay removes, canonical.
 	StripHeaders []string
+	// TLSClientCertFile is the file of the client certificate, its chain and its key the relay
+	// presents to an https upstream; TLSCAFile is the CA bundle it trusts that upstream with instead
+	// of the system roots (#189). "" for none.
+	TLSClientCertFile, TLSCAFile string
 	// A stdio upstream (ADR-0003): its argv and the operator env of its processes (a secret setting's
 	// values: the proxy puts none in an error or a log, though the upstream's own stderr is logged as
 	// written).

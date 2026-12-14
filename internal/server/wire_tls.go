@@ -62,7 +62,7 @@ func servableCert(cfg *config.Config, now time.Time) (*servingcert.Pair, error) 
 	if p == nil || err != nil {
 		return nil, err
 	}
-	if err := p.Validity(now); err != nil {
+	if err := p.Validity(now, servingcert.Leeway); err != nil {
 		return nil, tlsError(cfg, err)
 	}
 	return p, nil
@@ -95,7 +95,7 @@ func servingCertWarnings(cfg *config.Config, p *servingcert.Pair, now time.Time)
 func servingCertExpiry(p *servingcert.Pair, now time.Time) doctor.Result {
 	r := doctor.CheckTLSCertificateExpiry.NewResult()
 	name, notAfter := p.FirstExpiry()
-	err := p.Validity(now)
+	err := p.Validity(now, servingcert.Leeway)
 	at, notYet := servingcert.ServableAt(err)
 	switch e := doctor.ExpiryAt(notAfter, now); {
 	case err != nil && notYet:

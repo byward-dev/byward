@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/byward-dev/byward/internal/assertion"
 	"github.com/byward-dev/byward/internal/audit"
@@ -44,13 +45,20 @@ type upstream struct {
 // pool is the process caps every stdio upstream shares.
 func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens) (*upstream, error) {
 	if u.Command == nil {
-		countRefusals := relay.WithRefusalObserver(func(status int) {
+		opts := []relay.Option{relay.WithRefusalObserver(func(status int) {
 			o.Metrics.UpstreamRefused(metrics.Upstream{Resource: u.Resource, Name: u.Name}, status)
-		})
-		if minter != nil {
-			return &upstream{handler: assertingUpstream(u, log, minter, down, countRefusals)}, nil
+		})}
+		tc, err := upstreamTLS(cfg, u, log, time.Now)
+		if err != nil {
+			return nil, err
 		}
-		return &upstream{handler: httpUpstream(u, log, countRefusals)}, nil
+		if tc != nil {
+			opts = append(opts, relay.WithTLS(tc))
+		}
+		if minter != nil {
+			return &upstream{handler: assertingUpstream(u, log, minter, down, opts...)}, nil
+		}
+		return &upstream{handler: httpUpstream(u, log, opts...)}, nil
 	}
 	name := stdioName(u)
 	sc := stdioConfig(u, pool, name, log, o)
@@ -129,10 +137,11 @@ func stdioSettingNames(cfg *config.Config, u *config.Upstream) string {
 
 // checkUpstream is what check --offline and doctor ask of the upstream without reaching it: a stdio
 // command that can be found and, with On-Behalf-Of, a temporary directory short enough for the
-// token socket, with the same checks startup makes. An HTTP upstream has nothing to check offline.
+// token socket, with the same checks startup makes. Of an HTTP upstream, its TLS files must read as
+// startup reads them (readUpstreamTLS, #189).
 func checkUpstream(cfg *config.Config, u *config.Upstream) error {
 	if u.Command == nil {
-		return nil
+		return readUpstreamTLS(cfg, u)
 	}
 	host := hostIsolation()
 	iso, _, err := planIsolation(cfg, u, host)
@@ -187,6 +196,9 @@ func upstreamResult(cfg *config.Config, u *config.Upstream, proxy func(*http.Req
 		case via != nil:
 			res.Message += "; requests to it go through the HTTP proxy " + (&url.URL{Scheme: via.Scheme, Host: via.Host}).String() +
 				" from the environment (list the upstream's host in NO_PROXY to reach it directly)"
+			if via.Scheme == "https" {
+				httpsProxyTLS(cfg, u, &res)
+			}
 		}
 		if !cfg.NoAuth {
 			res.Message += "; requests carry the identity assertion in " + u.AssertionHeader + ", with aud " + shown
@@ -204,6 +216,27 @@ func upstreamResult(cfg *config.Config, u *config.Upstream, proxy func(*http.Req
 		res.Message += "; each process can ask its token socket (BYWARD_DOWNSTREAM_TOKEN_SOCKET) for " + downstreamTokenDesc(u) + " (" + downstreamTokenFix(u) + ")"
 	}
 	return res
+}
+
+// httpsProxyTLS warns when an upstream's TLS settings also apply to the https proxy in front of it:
+// Go's transport speaks TLS to an https proxy with the same configuration as to the upstream
+// (net/http's addTLS), so the proxy must chain to the upstream's CA bundle, and is offered its client
+// certificate if it asks for one (#189).
+func httpsProxyTLS(cfg *config.Config, u *config.Upstream, res *doctor.Result) {
+	v := cfg.ValuesOfUpstream(u)
+	switch {
+	case u.TLSCAFile != "":
+		res.Status = doctor.Warn
+		res.Message += "; that proxy is reached over https and verified only through " + v.NameAsGiven("upstream-tls-ca-file") + ", as the upstream is"
+		res.Fix = "add the proxy's CA certificate to that bundle, give the proxy an http:// URL, or list the upstream's host in NO_PROXY"
+		if u.TLSClientCertFile != "" {
+			res.Message += ", and is offered the certificate in " + v.NameAsGiven("upstream-tls-client-cert")
+		}
+	case u.TLSClientCertFile != "":
+		res.Status = doctor.Warn
+		res.Message += "; that proxy is reached over https and is offered the certificate in " + v.NameAsGiven("upstream-tls-client-cert") + " if it asks for one"
+		res.Fix = "give the proxy an http:// URL, or list the upstream's host in NO_PROXY, if the proxy should not see that certificate"
+	}
 }
 
 // downstreamTokenSetting is the setting that turns cfg's downstream tokens on: obo-scopes for

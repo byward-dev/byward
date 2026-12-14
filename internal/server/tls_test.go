@@ -557,13 +557,14 @@ func TestDoctorReportsTheServedCertificateFirst(t *testing.T) {
 // #183: the proxy does not start, check --offline fails, and doctor stops with a configuration
 // error, on TLS files it cannot read; an expired certificate stops startup and check, and is a
 // failure in doctor's report. The error names the settings. --dev relaxes only the key's
-// permission check.
+// permission check. #189: a certificate starting within servingcert.Leeway starts, as it is served.
 func TestTLSFilesThatCannotBeServedFailStartupCheckAndDoctorAndDevRelaxesOnlyTheKeyMode(t *testing.T) {
 	day := 24 * time.Hour
 	now := time.Now()
 	good := testcert.Issue(t, testcert.Options{Hosts: []string{"localhost", "mcp.example.com"}, Leaf: testcert.Valid(now, 90)})
 	other := testcert.Issue(t, testcert.Options{Leaf: testcert.Valid(now, 90)})
 	expired := testcert.Issue(t, testcert.Options{Leaf: testcert.Validity{NotBefore: now.Add(-90 * day), NotAfter: now.Add(-day)}})
+	soon := testcert.Issue(t, testcert.Options{Hosts: []string{"localhost", "mcp.example.com"}, Leaf: testcert.Validity{NotBefore: now.Add(3 * time.Minute), NotAfter: now.Add(90 * day)}})
 	for _, tc := range []struct {
 		name        string
 		bundle      testcert.Bundle
@@ -575,6 +576,7 @@ func TestTLSFilesThatCannotBeServedFailStartupCheckAndDoctorAndDevRelaxesOnlyThe
 	}{
 		{name: "the key of another certificate", bundle: testcert.Bundle{Cert: good.Cert, Key: other.Key}, want: "BYWARD_TLS_CERT_FILE / BYWARD_TLS_KEY_FILE: "},
 		{name: "an expired certificate", bundle: expired, want: "the certificate (CN=Test Leaf) expired on", doctorFails: true},
+		{name: "a certificate starting within the leeway is served", bundle: soon},
 		{name: "no certificate file", bundle: good, missingCert: true, want: "BYWARD_TLS_CERT_FILE / BYWARD_TLS_KEY_FILE: the certificate file: no such file or directory"},
 		{name: "a key other users can read", bundle: good, keyMode: 0o644, want: "BYWARD_TLS_KEY_FILE: secret file"},
 		{name: "a key other users can read is accepted in --dev", bundle: good, keyMode: 0o644, dev: true},

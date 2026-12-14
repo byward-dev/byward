@@ -293,6 +293,7 @@ func TestAnExchangeClientWithNoResourceExchangingIsRefusedOnce(t *testing.T) {
 func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 	type obj = map[string]any
 	http, stdio := obj{"upstream-url": "http://a:9000/mcp"}, obj{"upstream-command": []string{"/bin/x"}}
+	https := obj{"upstream-url": "https://a:9443/mcp"}
 	credential := obj{"upstream-credential-file": "/run/secrets/up", "assertion-header": "X-Id"}
 	with := func(base obj, kv ...any) obj {
 		o := obj{}
@@ -314,6 +315,8 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 		"upstream-credential-file":         {with(http, "upstream-credential-file", "/run/secrets/up", "assertion-header", "X-Id"), with(http, "assertion-header", "X-Id"), false},
 		"upstream-credential-header":       {with(with(http, "upstream-credential-header", "X-Key"), mapPairs(credential)...), with(http, mapPairs(credential)...), false},
 		"upstream-strip-headers":           {with(http, "upstream-strip-headers", []string{"X-A"}), http, false},
+		"upstream-tls-client-cert-file":    {with(https, "upstream-tls-client-cert-file", "/run/secrets/client.pem"), https, false},
+		"upstream-tls-ca-file":             {with(https, "upstream-tls-ca-file", "/etc/byward/upstream-ca.pem"), https, false},
 		"upstream-command":                 {with(stdio, "upstream-command", []string{"/bin/y"}), stdio, false},
 		"upstream-env-file":                {with(stdio, "upstream-env-file", "/run/secrets/env"), stdio, false},
 		"stdio-max-processes-per-resource": {with(stdio, "stdio-max-processes-per-resource", "3"), stdio, false},
@@ -346,7 +349,7 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 			t.Fatal(err)
 		}
 		read := filesOver(map[string]string{"/etc/byward/resources.json": string(file),
-			"/run/secrets/up": "s3cret", "/run/secrets/oidc": "s3cret", "/run/secrets/env": "A=b"})
+			"/run/secrets/up": "s3cret", "/run/secrets/oidc": "s3cret", "/run/secrets/env": "A=b", "/run/secrets/client.pem": "PEM"})
 		env := resourcesBase
 		if withOIDC {
 			env = oidcBeside
@@ -438,7 +441,7 @@ func TestAOneEntryResourcesFileHasNoDefaultResource(t *testing.T) {
 // an HTTP or a stdio upstream, or of an oidc exchange.
 func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	files := maps.Clone(oidcSecrets)
-	files["/run/secrets/up"], files["/run/secrets/env"] = "k3y", "A=b"
+	files["/run/secrets/up"], files["/run/secrets/env"], files["/run/secrets/client.pem"] = "k3y", "A=b", "PEM"
 	read := filesOver(files)
 	http := append(slices.Clone(base), "BYWARD_UPSTREAM_HEADER_TIMEOUT=7s", "BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/up",
 		"BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Key", "BYWARD_UPSTREAM_STRIP_HEADERS=X-A", "BYWARD_SCOPE=files", "BYWARD_SCOPE_DESCRIPTION=Files",
@@ -448,6 +451,8 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	stdio := slices.DeleteFunc(slices.Clone(base), func(e string) bool { return strings.HasPrefix(e, "BYWARD_UPSTREAM_URL=") })
 	stdio = append(stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/x","-v"]`, "BYWARD_UPSTREAM_ENV_FILE=/run/secrets/env", "BYWARD_STDIO_STREAM_IDLE_TIMEOUT=2m", "BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE=3",
 		"BYWARD_STDIO_REQUEST_TIMEOUT=9s", "BYWARD_STDIO_ISOLATION=on", "BYWARD_STDIO_ISOLATION_PATHS=/opt/x")
+	mtls := append(withHTTPS(slices.Clone(base)), "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=/run/secrets/client.pem",
+		"BYWARD_UPSTREAM_TLS_CA_FILE=/etc/byward/upstream-ca.pem")
 	exchange := append(slices.Clone(oidcBase), append(slices.Clone(oidcExchange), "BYWARD_GATE_ROLES=r", "BYWARD_OBO_AUDIENCE=api", "BYWARD_OBO_SCOPES=api-scope")...)
 	// Gate is a resources file's only: the flat settings' gate is the proxy's (Config.Gate*), which
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
@@ -456,7 +461,7 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	// resources file's only (ADR-0036 §1).
 	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true}
 	set := map[string]bool{}
-	for name, env := range map[string][]string{"http": http, "stdio": stdio, "an oidc exchange by audience": exchange} {
+	for name, env := range map[string][]string{"http": http, "https with mTLS": mtls, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {
 			c, _, err := Load(nil, env, read)
 			if err != nil {

@@ -1,11 +1,13 @@
-// Package testcert issues serving certificates for tests: a leaf under a fresh root, optionally
-// through an intermediate, as the PEM files an operator would mount.
+// Package testcert issues certificates for tests: a leaf under a fresh root, optionally through an
+// intermediate, as the PEM files an operator would mount; a serving certificate, or with
+// Options.Client a client certificate.
 package testcert
 
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -13,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +31,8 @@ type Options struct {
 	// Intermediate, when set, issues the leaf through an intermediate CA valid for that time, and
 	// the certificate file lists it after the leaf.
 	Intermediate *Validity
+	// Client issues a client certificate (extended key usage clientAuth) instead of a serving one.
+	Client bool
 }
 
 // Bundle is an issued certificate: the certificate file (leaf, then any intermediate), its key
@@ -56,8 +61,12 @@ func Issue(t testing.TB, o Options) Bundle {
 			KeyUsage: x509.KeyUsageCertSign, NotBefore: o.Intermediate.NotBefore, NotAfter: o.Intermediate.NotAfter}, root, rootKey)
 		chain = certPEM(parent)
 	}
+	usage := x509.ExtKeyUsageServerAuth
+	if o.Client {
+		usage = x509.ExtKeyUsageClientAuth
+	}
 	leafTmpl := &x509.Certificate{Subject: pkix.Name{CommonName: "Test Leaf"}, KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, NotBefore: o.Leaf.NotBefore, NotAfter: o.Leaf.NotAfter}
+		ExtKeyUsage: []x509.ExtKeyUsage{usage}, NotBefore: o.Leaf.NotBefore, NotAfter: o.Leaf.NotAfter}
 	for _, h := range o.Hosts {
 		if ip := net.ParseIP(h); ip != nil {
 			leafTmpl.IPAddresses = append(leafTmpl.IPAddresses, ip)
@@ -109,6 +118,28 @@ func (b Bundle) Write(t testing.TB, dir string) (cert, key string) {
 		}
 	}
 	return cert, key
+}
+
+// WriteOne writes the bundle's certificate file and key into one file, dir/client.pem (mode 0600),
+// as a setting that takes both in one file reads them, and returns its path.
+func (b Bundle) WriteOne(t testing.TB, dir string) string {
+	t.Helper()
+	p := filepath.Join(dir, "client.pem")
+	if err := os.WriteFile(p, append(slices.Clone(b.Cert), b.Key...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Pair is the bundle's certificate and key as a tls.Certificate, for a test server or client to
+// present.
+func (b Bundle) Pair(t testing.TB) tls.Certificate {
+	t.Helper()
+	pair, err := tls.X509KeyPair(b.Cert, b.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair
 }
 
 var serial atomic.Int64

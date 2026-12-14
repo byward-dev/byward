@@ -41,7 +41,7 @@ func (c *Config) upstream(u *Upstream, v *Values, dashes bool) []error {
 			return append(errs, errorf("%s (or %s)", err.Error(), commandName))
 		}
 		u.URL = parsed
-		return errs
+		return append(errs, upstreamTLS(u, v)...)
 	}
 	if !v.empty("upstream-url") { // no mode chosen, so neither mode's settings are read
 		return []error{errorf("%s and %s are both set: an upstream is either HTTP or stdio", urlName, commandName)}

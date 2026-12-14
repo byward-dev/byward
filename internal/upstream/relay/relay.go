@@ -4,6 +4,7 @@ package relay
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	stdlog "log"
@@ -51,6 +52,7 @@ type options struct {
 	headerTimeout    time.Duration
 	proxy            func(*http.Request) (*url.URL, error) // Proxy; tests give their own
 	refusalObservers []func(status int)
+	tls              *tls.Config // nil: Go's defaults, the system roots and no client certificate
 }
 
 // WithInject adds a function that sets headers on every upstream request, after the inbound
@@ -86,6 +88,13 @@ func WithResponseHeaderTimeout(d time.Duration) Option {
 	return func(o *options) { o.headerTimeout = d }
 }
 
+// WithTLS is the TLS the relay uses with an https upstream (#189): the client certificate it
+// presents, and the roots it trusts the upstream with, which replace the system roots. The relay
+// clones c: its transport adds h2 to the clone's NextProtos, so c may be shared.
+func WithTLS(c *tls.Config) Option {
+	return func(o *options) { o.tls = c.Clone() }
+}
+
 // New returns a handler relaying each request to target, the upstream's MCP endpoint URL: the
 // request path is replaced by target's path; the query is kept.
 func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
@@ -110,6 +119,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: time.Second,
 			ResponseHeaderTimeout: o.headerTimeout,
+			TLSClientConfig:       o.tls,
 		}),
 		FlushInterval: -1, // MCP responses may stream; never hold bytes back
 		// The proxy owns CORS, HSTS and the auth challenge on the MCP endpoint. An upstream's CORS headers

@@ -108,6 +108,14 @@ func pathLeakScenarios() []pathLeakScenario {
 			skipAsRoot(t)
 			return []string{"BYWARD_STORE_COUNTER_FILE=" + writeFile(t, filepath.Join(dir, "store-writes"), "1\n", 0o000)}
 		}, nil},
+		{"an upstream client certificate with another's key", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE", []string{"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE: the certificate and key files: tls: private key does not match public key"}, func(t *testing.T, dir string) []string {
+			good, other := bundle(t), bundle(t)
+			return []string{"BYWARD_UPSTREAM_URL=https://127.0.0.1:9/mcp",
+				"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=" + writeFile(t, filepath.Join(dir, "client.pem"), string(good.Cert)+string(other.Key), 0o600)}
+		}, nil},
+		{"an upstream CA file with no certificate", "BYWARD_UPSTREAM_TLS_CA_FILE", []string{"BYWARD_UPSTREAM_TLS_CA_FILE: the file holds no PEM certificate"}, func(t *testing.T, dir string) []string {
+			return []string{"BYWARD_UPSTREAM_URL=https://127.0.0.1:9/mcp", "BYWARD_UPSTREAM_TLS_CA_FILE=" + writeFile(t, filepath.Join(dir, "ca.pem"), "x", 0o600)}
+		}, nil},
 		{"a client secret file other users can read", "BYWARD_ENTRA_CLIENT_SECRET_FILE", []string{"BYWARD_ENTRA_CLIENT_SECRET_FILE: secret file has mode 0644"}, func(t *testing.T, dir string) []string {
 			return []string{"BYWARD_ENTRA_CLIENT_SECRET_FILE=" + writeFile(t, filepath.Join(dir, "secret"), entraSecret, 0o644)}
 		}, nil},

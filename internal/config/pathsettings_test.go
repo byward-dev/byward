@@ -10,10 +10,11 @@ import (
 	"testing"
 )
 
-// pathFields are the Config fields that hold a path the proxy reads or writes, and their settings
-// (security invariant 2, #587). The pairing documents which setting fills a field; the tests use the
-// fields and the settings each as a set.
+// pathFields are the Config and Upstream fields that hold a path the proxy reads or writes, and their
+// settings (security invariant 2, #587). The pairing documents which setting fills a field; the tests
+// use the fields and the settings each as a set.
 var pathFields = map[string]string{
+	"TLSCAFile":               "upstream-tls-ca-file",
 	"TLSCertFile":             "tls-cert-file",
 	"TLSKeyFile":              "tls-key-file",
 	"EntraFederatedTokenFile": "entra-federated-token-file",
@@ -24,6 +25,25 @@ var pathFields = map[string]string{
 	"StoreDir":                "store-dir",
 	"StoreCounterFile":        "store-counter-file",
 	"ResourcesFile":           "resources-file",
+}
+
+// secretFileFields are the fields that hold the path of a secret's file, which the proxy opens itself
+// instead of taking the secret Load read: a client certificate is read again when it changes (#189).
+// The secret shape already keeps the path out of every output, as for any secret's file.
+var secretFileFields = map[string]string{"TLSClientCertFile": "upstream-tls-client-cert"}
+
+// pathHolders are the structs whose string fields the path tests read: the proxy's settings, and an
+// upstream's, which a resources file gives per upstream.
+var pathHolders = []reflect.Type{reflect.TypeFor[Config](), reflect.TypeFor[Upstream]()}
+
+// fieldOf is the string field of that name in one of pathHolders.
+func fieldOf(name string) (reflect.StructField, bool) {
+	for _, typ := range pathHolders {
+		if f, ok := typ.FieldByName(name); ok && f.Type.Kind() == reflect.String {
+			return f, true
+		}
+	}
+	return reflect.StructField{}, false
 }
 
 // notOpened are the pathFields the proxy never hands to a file opener outside this package: the data
@@ -55,9 +75,14 @@ func TestThePathSettingsAreTheSettingsOfThePathFields(t *testing.T) {
 	if want := slices.Sorted(maps.Values(pathFields)); !slices.Equal(slices.Sorted(slices.Values(pathShaped)), want) {
 		t.Fatalf("settings with the path shape = %v, want pathFields' settings %v (and shapesOfSettings' path row)", slices.Sorted(slices.Values(pathShaped)), want)
 	}
-	for _, field := range slices.Sorted(maps.Keys(pathFields)) {
-		if f, ok := reflect.TypeFor[Config]().FieldByName(field); !ok || f.Type.Kind() != reflect.String {
-			t.Errorf("Config.%s: no such string field", field)
+	for _, field := range slices.Concat(slices.Sorted(maps.Keys(pathFields)), slices.Sorted(maps.Keys(secretFileFields))) {
+		if _, ok := fieldOf(field); !ok {
+			t.Errorf("%s: no such string field of Config or Upstream", field)
+		}
+	}
+	for field, name := range secretFileFields {
+		if !lookup(name).Secret() {
+			t.Errorf("%s: its setting %s is not a secret", field, name)
 		}
 	}
 }
@@ -71,12 +96,15 @@ func TestASettingOrFieldNamedAsAPathIsAPathSetting(t *testing.T) {
 			t.Errorf("%s is named as a path but does not have the path shape (#587)", s.Name)
 		}
 	}
-	ct := reflect.TypeFor[Config]()
-	for i := range ct.NumField() {
-		f := ct.Field(i)
-		if named := strings.HasSuffix(f.Name, "Dir") || strings.HasSuffix(f.Name, "File"); named && f.Type.Kind() == reflect.String {
-			if _, ok := pathFields[f.Name]; !ok {
-				t.Errorf("Config.%s is named as a path but is not in pathFields (#587)", f.Name)
+	for _, ct := range pathHolders {
+		for i := range ct.NumField() {
+			f := ct.Field(i)
+			if named := strings.HasSuffix(f.Name, "Dir") || strings.HasSuffix(f.Name, "File"); named && f.Type.Kind() == reflect.String {
+				_, path := pathFields[f.Name]
+				_, secret := secretFileFields[f.Name]
+				if !path && !secret {
+					t.Errorf("%s.%s is named as a path but is in neither pathFields nor secretFileFields (#587)", ct.Name(), f.Name)
+				}
 			}
 		}
 	}
@@ -86,7 +114,7 @@ func TestASettingOrFieldNamedAsAPathIsAPathSetting(t *testing.T) {
 // order, and nothing else: the leak test needs a scenario for each.
 func TestPathVariablesAreThePathAndSecretFileVariables(t *testing.T) {
 	want := []string{
-		"BYWARD_RESOURCES_FILE", "BYWARD_UPSTREAM_CREDENTIAL_FILE", "BYWARD_UPSTREAM_ENV_FILE", "BYWARD_TLS_CERT_FILE", "BYWARD_TLS_KEY_FILE",
+		"BYWARD_RESOURCES_FILE", "BYWARD_UPSTREAM_CREDENTIAL_FILE", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE", "BYWARD_UPSTREAM_TLS_CA_FILE", "BYWARD_UPSTREAM_ENV_FILE", "BYWARD_TLS_CERT_FILE", "BYWARD_TLS_KEY_FILE",
 		"BYWARD_ENTRA_CLIENT_SECRET_FILE", "BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE", "BYWARD_ENTRA_FEDERATED_TOKEN_FILE",
 		"BYWARD_OIDC_CLIENT_SECRET_FILE", "BYWARD_OIDC_CLIENT_KEY_FILE", "BYWARD_DATA_DIR", "BYWARD_KEYS_DIR",
 		"BYWARD_ASSERTION_KEYS_DIR", "BYWARD_OBO_CLIENT_SECRET_FILE", "BYWARD_OBO_CLIENT_KEY_FILE", "BYWARD_STATIC_CLIENTS_FILE", "BYWARD_STORE_DIR", "BYWARD_STORE_POSTGRES_DSN_FILE",
@@ -101,7 +129,8 @@ func TestPathVariablesAreThePathAndSecretFileVariables(t *testing.T) {
 // selected inside a call to one of fileOpeners, or in one of fileOptionTypes' literals, matched by
 // package name. It returns where it last saw each field and which entries of the two lists matched.
 // The scan is syntactic: it matches fields by name, so a field of the same name on another type
-// counts too, as does a field in a data argument. It cannot see a field copied into a variable, or
+// counts too, as does a field in a data argument; a selector that is called, a method such as
+// tmp.Name(), does not. It cannot see a field copied into a variable, or
 // passed to a function not listed, before it is opened, nor a package imported under another name,
 // nor a call to a loader in the scanned file's own package, which is unqualified and cannot be listed.
 // TestASettingOrFieldNamedAsAPathIsAPathSetting covers those for a setting named as a path, and
@@ -110,10 +139,14 @@ func TestPathVariablesAreThePathAndSecretFileVariables(t *testing.T) {
 func scanFileOpeners(t *testing.T) (opened map[string]string, matched map[string]bool) {
 	t.Helper()
 	stringFields := map[string]bool{}
-	ct := reflect.TypeFor[Config]()
-	for i := range ct.NumField() {
-		if f := ct.Field(i); f.Type.Kind() == reflect.String {
-			stringFields[f.Name] = true
+	for _, ct := range pathHolders {
+		for i := range ct.NumField() {
+			// Upstream's fields named as a path only: the scan matches by name, and Config already has
+			// the plain names an Upstream shares with any type, such as Name.
+			f := ct.Field(i)
+			if named := strings.HasSuffix(f.Name, "Dir") || strings.HasSuffix(f.Name, "File"); f.Type.Kind() == reflect.String && (ct == reflect.TypeFor[Config]() || named) {
+				stringFields[f.Name] = true
+			}
 		}
 	}
 	opened, matched = map[string]string{}, map[string]bool{}
@@ -134,8 +167,12 @@ func scanFileOpeners(t *testing.T) (opened map[string]string, matched map[string
 				}
 			}
 			for _, a := range args {
+				called := map[ast.Expr]bool{} // a method such as tmp.Name(): a string field is never called
 				ast.Inspect(a, func(m ast.Node) bool {
-					if sel, ok := m.(*ast.SelectorExpr); ok && stringFields[sel.Sel.Name] {
+					if call, ok := m.(*ast.CallExpr); ok {
+						called[call.Fun] = true
+					}
+					if sel, ok := m.(*ast.SelectorExpr); ok && stringFields[sel.Sel.Name] && !called[sel] {
 						opened[sel.Sel.Name] = fset.Position(sel.Pos()).String()
 					}
 					return true
@@ -171,7 +208,8 @@ func TestTheFileOpenerScanSeesEveryLoaderAndPathField(t *testing.T) {
 func TestEveryConfigFieldTheProxyOpensIsAPathSetting(t *testing.T) {
 	opened, _ := scanFileOpeners(t)
 	for _, field := range slices.Sorted(maps.Keys(opened)) {
-		if _, ok := pathFields[field]; !ok {
+		_, path := pathFields[field]
+		if _, secret := secretFileFields[field]; !path && !secret {
 			t.Errorf("%s: Config.%s is handed to a file opener but is no path setting; give its setting the path shape and list it in pathFields (#587)", opened[field], field)
 		}
 	}

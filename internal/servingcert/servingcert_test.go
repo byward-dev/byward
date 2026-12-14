@@ -124,13 +124,13 @@ func TestEveryCertificateInTheChainMustBeValidAndOnlyAFutureStartIsServableLater
 		{"valid with its intermediate", valid, &valid, "", time.Time{}},
 		{"expired leaf", testcert.Validity{NotBefore: now.Add(-90 * day), NotAfter: now.Add(-time.Second)}, nil, "the certificate (CN=Test Leaf) expired on 2026-11-13T11:59:59Z", time.Time{}},
 		{"expired intermediate", valid, &testcert.Validity{NotBefore: now.Add(-90 * day), NotAfter: now.Add(-day)}, "chain certificate 2 (CN=Test Intermediate) expired on 2026-11-12T12:00:00Z", time.Time{}},
-		{"issued a few minutes ahead of our clock", testcert.Validity{NotBefore: now.Add(leeway), NotAfter: now.Add(90 * day)}, nil, "", time.Time{}},
-		{"not valid yet", testcert.Validity{NotBefore: now.Add(leeway + time.Second), NotAfter: now.Add(90 * day)}, nil, "the certificate (CN=Test Leaf) is not valid until 2026-11-13T12:05:01Z", now.Add(time.Second)},
-		{"intermediate not valid yet", valid, &testcert.Validity{NotBefore: now.Add(day), NotAfter: now.Add(90 * day)}, "chain certificate 2 (CN=Test Intermediate) is not valid until", now.Add(day - leeway)},
+		{"issued a few minutes ahead of our clock", testcert.Validity{NotBefore: now.Add(Leeway), NotAfter: now.Add(90 * day)}, nil, "", time.Time{}},
+		{"not valid yet", testcert.Validity{NotBefore: now.Add(Leeway + time.Second), NotAfter: now.Add(90 * day)}, nil, "the certificate (CN=Test Leaf) is not valid until 2026-11-13T12:05:01Z", now.Add(time.Second)},
+		{"intermediate not valid yet", valid, &testcert.Validity{NotBefore: now.Add(day), NotAfter: now.Add(90 * day)}, "chain certificate 2 (CN=Test Intermediate) is not valid until", now.Add(day - Leeway)},
 		{"both not valid yet, the intermediate later", testcert.Validity{NotBefore: now.Add(day), NotAfter: now.Add(90 * day)}, &testcert.Validity{NotBefore: now.Add(2 * day), NotAfter: now.Add(90 * day)},
-			"is not valid until", now.Add(2*day - leeway)},
+			"is not valid until", now.Add(2*day - Leeway)},
 		{"both not valid yet, the leaf later", testcert.Validity{NotBefore: now.Add(2 * day), NotAfter: now.Add(90 * day)}, &testcert.Validity{NotBefore: now.Add(day), NotAfter: now.Add(90 * day)},
-			"is not valid until", now.Add(2*day - leeway)},
+			"is not valid until", now.Add(2*day - Leeway)},
 		{"expired, and its intermediate not valid yet", testcert.Validity{NotBefore: now.Add(-90 * day), NotAfter: now.Add(-day)}, &testcert.Validity{NotBefore: now.Add(day), NotAfter: now.Add(90 * day)}, "expired on", time.Time{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -139,7 +139,7 @@ func TestEveryCertificateInTheChainMustBeValidAndOnlyAFutureStartIsServableLater
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = p.Validity(now)
+			err = p.Validity(now, Leeway)
 			if c.want == "" {
 				if err != nil {
 					t.Fatal(err)

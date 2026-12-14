@@ -55,6 +55,7 @@ Then, for every deployment:
 - [Respond to alerts](how-to/respond-to-alerts.md): what each IdP alert and upstream refusal means.
 - [Watch byward in Grafana](how-to/grafana-dashboard.md): the dashboard over its metrics and audit stream.
 - [Serve TLS at the proxy](how-to/tls.md), and [trust a private CA](how-to/private-ca.md).
+- [Present a client certificate to the upstream (mTLS)](how-to/upstream-mtls.md).
 
 ### Your MCP server (the upstream)
 

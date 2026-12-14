@@ -22,7 +22,7 @@ type shapeSettings struct {
 // shape, such as #486's host rule, leaves the as-given list here.
 var shapesOfSettings = []shapeSettings{
 	{"secret", secretShape, []string{
-		"upstream-credential", "upstream-env", "entra-client-secret", "entra-client-certificate",
+		"upstream-credential", "upstream-tls-client-cert", "upstream-env", "entra-client-secret", "entra-client-certificate",
 		"oidc-client-secret", "oidc-client-key", "obo-client-secret", "obo-client-key", "store-postgres-dsn"}},
 	{"URL", urlShape, []string{"public-url", "upstream-url", "resource-documentation", "oidc-issuer"}},
 	{"URL list", urlListShape, []string{"client-denylist"}},
@@ -32,7 +32,7 @@ var shapesOfSettings = []shapeSettings{
 		"gate-hosted-domains", "cimd-trusted-hosts", "cimd-allowed-hosts", "app-roles", "app-client-ids"}},
 	{"command", commandShape, []string{"upstream-command"}},
 	{"path", pathShape, []string{
-		"resources-file", "tls-cert-file", "tls-key-file", "entra-federated-token-file", "data-dir", "keys-dir", "assertion-keys-dir",
+		"resources-file", "upstream-tls-ca-file", "tls-cert-file", "tls-key-file", "entra-federated-token-file", "data-dir", "keys-dir", "assertion-keys-dir",
 		"static-clients-file", "store-dir", "store-counter-file"}},
 	{"as given", asGivenShape, []string{
 		"upstream-header-timeout", "upstream-credential-header", "stdio-max-processes", "stdio-max-processes-per-user", "stdio-max-processes-per-resource",

@@ -136,11 +136,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 func certificate(t testing.TB, hosts []string) (tls.Certificate, *x509.CertPool) {
 	t.Helper()
 	b := testcert.Issue(t, testcert.Options{Hosts: hosts, Leaf: testcert.Valid(time.Now(), 1)})
-	cert, err := tls.X509KeyPair(b.Cert, b.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cert, b.Roots
+	return b.Pair(t), b.Roots
 }
 
 // Registration is a real client's dynamic registration request (RFC 7591), with a redirect URI the

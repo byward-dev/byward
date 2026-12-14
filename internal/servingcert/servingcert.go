@@ -1,6 +1,7 @@
-// Package servingcert is the public listener's TLS certificate (#183): the operator's certificate
-// and key files, checked when they are read and read again when they change, so a renewed
-// certificate is served from the next handshake on, with no restart.
+// Package servingcert is the public listener's TLS certificate (#183), and the client certificate
+// the proxy presents to an HTTP upstream (#189): the operator's certificate and key files, checked
+// when they are read and read again when they change, so a renewed certificate is used from the next
+// handshake on, with no restart.
 package servingcert
 
 import (
@@ -16,9 +17,11 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 )
 
-// leeway is how far in the future a certificate's NotBefore may be and still be served: a freshly
-// issued certificate starts at its issuer's clock, which may run ahead of ours.
-const leeway = 5 * time.Minute
+// Leeway is how far in the future a served certificate's NotBefore may be: a freshly issued
+// certificate starts at its issuer's clock, which may run ahead of ours, and a client's clock is not
+// ours. A client certificate presented to an upstream gets none (#189): the upstream checks NotBefore
+// against its own clock, so presenting one early fails the handshake.
+const Leeway = 5 * time.Minute
 
 // Files are the certificate file (the PEM certificate, then any intermediates) and its key file.
 type Files struct{ Cert, Key string }
@@ -74,10 +77,11 @@ func encrypted(pemData []byte) bool {
 	}
 }
 
-// notYetValidError is a certificate in the chain whose NotBefore is more than leeway away.
+// notYetValidError is a certificate in the chain whose NotBefore is more than the leeway away; at is
+// when it becomes usable, its NotBefore less the leeway.
 type notYetValidError struct {
-	name      string
-	notBefore time.Time
+	name          string
+	notBefore, at time.Time
 }
 
 func (e *notYetValidError) Error() string {
@@ -85,22 +89,22 @@ func (e *notYetValidError) Error() string {
 }
 
 // Validity checks every certificate in the chain at now: any expired one is an error, and so is a
-// NotBefore more than five minutes away.
-func (p *Pair) Validity(now time.Time) error {
+// NotBefore more than leeway away (Leeway for a served certificate, none for a presented one).
+func (p *Pair) Validity(now time.Time, leeway time.Duration) error {
 	var errs []error
 	for i, c := range p.chain {
 		switch {
 		case now.After(c.NotAfter):
 			errs = append(errs, fmt.Errorf("%s expired on %s", p.name(i), c.NotAfter.UTC().Format(time.RFC3339)))
 		case c.NotBefore.After(now.Add(leeway)):
-			errs = append(errs, &notYetValidError{name: p.name(i), notBefore: c.NotBefore})
+			errs = append(errs, &notYetValidError{name: p.name(i), notBefore: c.NotBefore, at: c.NotBefore.Add(-leeway)})
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// ServableAt is when a pair Validity refused with err becomes servable, if err says only that
-// certificates are not valid yet: five minutes before the latest of their NotBefore.
+// ServableAt is when a pair Validity refused with err becomes usable, if err says only that
+// certificates are not valid yet: the latest of their NotBefore, less the leeway Validity was given.
 func ServableAt(err error) (time.Time, bool) {
 	errs := []error{err}
 	if j, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // the errors.Join list itself
@@ -112,8 +116,8 @@ func ServableAt(err error) (time.Time, bool) {
 		if !errors.As(e, &nyv) {
 			return time.Time{}, false
 		}
-		if s := nyv.notBefore.Add(-leeway); s.After(at) {
-			at = s
+		if nyv.at.After(at) {
+			at = nyv.at
 		}
 	}
 	return at, true
