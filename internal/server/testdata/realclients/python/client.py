@@ -1,12 +1,15 @@
 """The Python SDK client (mcp, pinned in requirements.txt) signing in through byward as a
-pre-registered public client and calling the upstream's tool.
+pre-registered static client, refreshing its access token and calling the upstream's tool.
 
-Usage: python client.py <MCP URL> <client ID> <callback port> <text>
+Usage: python client.py <MCP URL> <client ID> <callback port> <text> [<credentials file>]
+The credentials file, for a client with a secret, is JSON: {"method": "client_secret_basic" or
+"client_secret_post", "secret": ...}. Without one the client is public.
 It prints "Please navigate to: <URL>" on stderr; the Go test plays the browser and requests the
 callback, and "RESULT: <text>" on stdout once the tool answered.
 """
 
 import asyncio
+import json
 import sys
 from urllib.parse import parse_qs, urlparse
 
@@ -18,6 +21,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAu
 
 MCP_URL, CLIENT_ID, PORT, TEXT = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 REDIRECT = f"http://127.0.0.1:{PORT}/callback"
+CREDENTIALS = json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}
 
 
 class Memory:
@@ -33,7 +37,13 @@ class Memory:
         self.tokens = tokens
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
-        return OAuthClientInformationFull(client_id=CLIENT_ID, redirect_uris=[REDIRECT], token_endpoint_auth_method="none")
+        # The SDK authenticates with the method the client record names, not byward's metadata.
+        return OAuthClientInformationFull(
+            client_id=CLIENT_ID,
+            redirect_uris=[REDIRECT],
+            token_endpoint_auth_method=CREDENTIALS.get("method", "none"),
+            client_secret=CREDENTIALS.get("secret"),
+        )
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         pass
@@ -71,6 +81,8 @@ async def main() -> None:
         async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
+                # The access token has expired: the SDK refreshes it before its next request.
+                provider.context.token_expiry_time = 1.0
                 result = await session.call_tool("echo", {"text": TEXT})
                 print(f"RESULT: {result.content[0].text}", flush=True)
     server.close()
