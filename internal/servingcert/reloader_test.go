@@ -37,6 +37,21 @@ func served(t *testing.T, r *Reloader) *x509.Certificate {
 	return leaf
 }
 
+// presented is the leaf r presents to an upstream at a handshake: served's counterpart for a client
+// certificate.
+func presented(t *testing.T, r *Reloader) *x509.Certificate {
+	t.Helper()
+	c, err := r.GetClientCertificate(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(c.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return leaf
+}
+
 // leafOf is the leaf in a bundle's certificate file.
 func leafOf(t *testing.T, b testcert.Bundle) *x509.Certificate {
 	t.Helper()
@@ -450,28 +465,17 @@ func TestARenewedClientCertificateIsPresentedFromItsNotBeforeNotEarlier(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	presented := func() *x509.Certificate {
-		cert, err := r.GetClientCertificate(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		leaf, err := x509.ParseCertificate(cert.Certificate[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return leaf
-	}
 	renewed := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(time.Minute), NotAfter: now.Add(90 * 24 * time.Hour)}})
 	if err := os.WriteFile(p, append(slices.Clone(renewed.Cert), renewed.Key...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	touch(t, p)
 	c.Set(now.Add(time.Minute - time.Second))
-	if !presented().Equal(leafOf(t, first)) {
+	if !presented(t, r).Equal(leafOf(t, first)) {
 		t.Fatal("presented a second before its NotBefore, within the serving leeway")
 	}
 	c.Set(now.Add(time.Minute))
-	if !presented().Equal(leafOf(t, renewed)) {
+	if !presented(t, r).Equal(leafOf(t, renewed)) {
 		t.Fatal("not presented at its NotBefore")
 	}
 }
@@ -622,18 +626,7 @@ func TestARenewedClientCertificateIsPresentedAtTheNextHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	presented := func() *x509.Certificate {
-		c, err := r.GetClientCertificate(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		leaf, err := x509.ParseCertificate(c.Certificate[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return leaf
-	}
-	if !presented().Equal(leafOf(t, first)) {
+	if !presented(t, r).Equal(leafOf(t, first)) {
 		t.Fatal("the loaded certificate is not presented")
 	}
 	rewrite := func(content []byte) {
@@ -644,12 +637,12 @@ func TestARenewedClientCertificateIsPresentedAtTheNextHandshake(t *testing.T) {
 	}
 	second := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
 	rewrite(append(slices.Clone(second.Cert), second.Key...))
-	if !presented().Equal(leafOf(t, second)) {
+	if !presented(t, r).Equal(leafOf(t, second)) {
 		t.Fatal("the renewed certificate is not presented at the next handshake")
 	}
 	mismatched := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
 	rewrite(append(slices.Clone(mismatched.Cert), second.Key...))
-	if !presented().Equal(leafOf(t, second)) {
+	if !presented(t, r).Equal(leafOf(t, second)) {
 		t.Fatal("a certificate with another's key replaced the one presented")
 	}
 	got := logs.String()

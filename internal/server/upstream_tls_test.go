@@ -124,6 +124,8 @@ func TestAnUpstreamTLSFileTheProxyCannotUseStopsItsStart(t *testing.T) {
 	good := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
 	other := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 30)})
 	expired := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Hour)}})
+	// Within the serving certificate's leeway, which a presented one does not get (Options.Client).
+	soon := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Validity{NotBefore: now.Add(3 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour)}})
 	certEnv := func(content []byte, mode os.FileMode) []string {
 		return []string{"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE=" + pemFile(t, content, mode)}
 	}
@@ -149,6 +151,8 @@ func TestAnUpstreamTLSFileTheProxyCannotUseStopsItsStart(t *testing.T) {
 			"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE: the certificate and key files: tls: private key does not match public key"},
 		{"an expired certificate", certEnv(append(slices.Clone(expired.Cert), expired.Key...), 0o600), false,
 			"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE: the certificate (CN=Test Leaf) expired on"},
+		{"a certificate valid in 3 minutes", certEnv(append(slices.Clone(soon.Cert), soon.Key...), 0o600), false,
+			"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE: the certificate (CN=Test Leaf) is not valid until"},
 		{"a key other users can read", certEnv(append(slices.Clone(good.Cert), good.Key...), 0o644), true,
 			"BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE: secret file has mode 0644, so other users can access it"},
 		{"a CA file with no certificate", []string{"BYWARD_UPSTREAM_TLS_CA_FILE=" + pemFile(t, good.Key, 0o644)}, true,
@@ -196,7 +200,7 @@ func TestDoctorReportsTheUpstreamsClientCertificateAndCABundle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := loadNoAuthConfig(t, "https://127.0.0.1:1/mcp", "BYWARD_UPSTREAM_TLS_CLIENT_CERT_FILE="+pemFile(t, tc.cert, 0o600),
 				"BYWARD_UPSTREAM_TLS_CA_FILE="+ca)
-			rep, err := Doctor(context.Background(), cfg, DoctorOptions{Proxy: &http.Client{Transport: refuse{}}})
+			rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, Proxy: &http.Client{Transport: refuse{}}})
 			if err != nil {
 				t.Fatal(err)
 			}

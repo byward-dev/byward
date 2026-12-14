@@ -718,6 +718,22 @@ func TestDoctorJudgesTheTLSFilesAsTheyAreNowAtItsClock(t *testing.T) {
 	}
 }
 
+// #183, #189: check --offline judges the served certificate with the leeway startup serves it with: a
+// pair starting within 5 minutes passes, as it is served (Leeway; a presented client certificate gets
+// none).
+func TestCheckOfflineAcceptsAServedCertificateStartingWithinTheLeeway(t *testing.T) {
+	now := time.Now()
+	for _, mode := range tlsModes {
+		t.Run(mode.name, func(t *testing.T) {
+			cfg := mode.load(t, tlsSettings(t, testcert.Issue(t, testcert.Options{Hosts: []string{mode.host},
+				Leaf: testcert.Validity{NotBefore: now.Add(3 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour)}}))...)
+			if _, err := servableCert(cfg, now); err != nil {
+				t.Fatalf("servableCert: %v, want the pair startup serves", err)
+			}
+		})
+	}
+}
+
 // pairFor reads a pair issued for o.
 func pairFor(t *testing.T, o testcert.Options) *servingcert.Pair {
 	t.Helper()
