@@ -119,7 +119,8 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 }
 
 // initialize opens a 2025-11-25 session for r's caller, from the client's initialize msg, and answers
-// with its sealed ID. The gateway's capabilities name tools only: list_changed is not served yet.
+// with its sealed ID. Its capabilities are discoverResult's: tools, prompts and resources, without
+// listChanged or resource subscriptions, which are not served yet.
 func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.RawMessage, msg []byte) {
 	var p struct {
 		Params struct {
@@ -148,7 +149,7 @@ func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.Raw
 }
 
 // initializeResult is the gateway's answer to a 2025-11-25 initialize.
-var initializeResult = json.RawMessage(`{"protocolVersion":"` + LegacyVersion + `","capabilities":{"tools":{}},"serverInfo":{"name":"byward","version":"gateway"}}`)
+var initializeResult = json.RawMessage(`{"protocolVersion":"` + LegacyVersion + `","capabilities":{"tools":{},"prompts":{},"resources":{}},"serverInfo":{"name":"byward","version":"gateway"}}`)
 
 // openSession opens id for r: sealed by this resource's box, not expired, for this resource and r's
 // caller. reason says why it is refused, "" when it is not. Direct mode's own binding is

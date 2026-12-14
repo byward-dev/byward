@@ -95,7 +95,7 @@ func TestALegacyClientInitializesListsAndCallsThroughModernUpstreams(t *testing.
 	w := legacyPost(g, "tid:oid", "", initializeBody)
 	sid := w.Header().Get(mcpsession.Header)
 	var want map[string]any
-	_ = json.Unmarshal([]byte(`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"byward","version":"gateway"}}}`), &want)
+	_ = json.Unmarshal([]byte(`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{},"prompts":{},"resources":{}},"serverInfo":{"name":"byward","version":"gateway"}}}`), &want)
 	if got := decoded(t, w); w.Code != http.StatusOK || !equalJSON(got, want) {
 		t.Fatalf("initialize: %d %s, want 200 %v", w.Code, w.Body, want)
 	}
@@ -282,7 +282,7 @@ func TestWhatALegacyClientCannotSendIsRefused(t *testing.T) {
 		{"a 2026-07-28 method", sid, `{"jsonrpc":"2.0","id":1,"method":"server/discover"}`, nil, http.StatusOK, `"code":-32601`},
 		{"a response", sid, `{"jsonrpc":"2.0","id":1,"result":{}}`, nil, http.StatusBadRequest, "sent no request to answer"},
 		{"client info over the bound", "", big, nil, http.StatusOK, "too large"},
-		{"an unknown method", sid, `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`, nil, http.StatusOK, `"code":-32601`},
+		{"an unknown method", sid, `{"jsonrpc":"2.0","id":1,"method":"completion/complete"}`, nil, http.StatusOK, `"code":-32601`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before, _ := a.requests()
