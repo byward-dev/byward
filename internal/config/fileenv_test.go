@@ -86,28 +86,29 @@ func buildsAFileName(lit string) bool {
 	return strings.HasPrefix(v, "_FILE") || strings.HasPrefix(v, "-file") || fileSuffixAfterVerb.MatchString(v)
 }
 
-// --help names each secret by its file flag and file variable, never by its own variable, which
-// byward refuses outside --dev (#506).
+// --help names each secret by its file flag and file variable first (#506); a secret the environment
+// may hold also by its own variable, after its file's, and a file-only one never by it (ADR-0036 §2).
 func TestHelpNamesASecretByItsFile(t *testing.T) {
 	u := Usage()
-	for _, want := range []string{"\n  --upstream-credential-file / BYWARD_UPSTREAM_CREDENTIAL_FILE\n", "\n  --oidc-client-key-file / BYWARD_OIDC_CLIENT_KEY_FILE\n"} {
+	for _, want := range []string{"\n  --upstream-credential-file / BYWARD_UPSTREAM_CREDENTIAL_FILE or BYWARD_UPSTREAM_CREDENTIAL\n", "\n  --oidc-client-key-file / BYWARD_OIDC_CLIENT_KEY_FILE\n"} {
 		if !strings.Contains(u, want) {
 			t.Errorf("--help lacks the line %q", strings.TrimSpace(want))
 		}
 	}
-	if strings.Contains(u, " / BYWARD_UPSTREAM_CREDENTIAL\n") {
-		t.Error("--help names the upstream credential by its own variable, not its file's")
+	if strings.Contains(u, " / BYWARD_OIDC_CLIENT_KEY\n") || strings.Contains(u, " or BYWARD_OIDC_CLIENT_KEY\n") {
+		t.Error("--help names a file-only secret by its own variable")
 	}
 }
 
-// Secrets given inline are refused together, and the hint names the first one's file variable, in
-// registry order (#506).
+// File-only secrets given inline are refused together, and the hint names the first one's file
+// variable, in registry order (#506); a secret the environment may hold beside them is not refused
+// (ADR-0036 §2).
 func TestInlineSecretsAreRefusedWithTheFirstOnesFileVariable(t *testing.T) {
-	v, err := resolve(registry, nil, []string{"BYWARD_ENTRA_CLIENT_SECRET=a", "BYWARD_UPSTREAM_CREDENTIAL=b"}, nil, nil)
+	v, err := resolve(registry, nil, []string{"BYWARD_ENTRA_CLIENT_SECRET=a", "BYWARD_OBO_CLIENT_KEY=b", "BYWARD_UPSTREAM_ENV=c", "BYWARD_OIDC_CLIENT_KEY=d"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "BYWARD_UPSTREAM_CREDENTIAL, BYWARD_ENTRA_CLIENT_SECRET: secrets must come from a file (BYWARD_UPSTREAM_CREDENTIAL_FILE)"
+	const want = "BYWARD_UPSTREAM_ENV, BYWARD_OIDC_CLIENT_KEY, BYWARD_OBO_CLIENT_KEY: secrets must come from a file (BYWARD_UPSTREAM_ENV_FILE)"
 	if _, err := checkInlineSecrets(v, false); !isConfigError(err) || err.Error() != want {
 		t.Fatalf("got %v, want the configuration error %q", err, want)
 	}

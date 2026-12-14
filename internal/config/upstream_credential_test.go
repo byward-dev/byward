@@ -117,8 +117,8 @@ func TestUpstreamCredentialSettingsRefuseWhatCannotWork(t *testing.T) {
 			"BYWARD_UPSTREAM_CREDENTIAL_FILE: want one header value of at most 4096 bytes on one line, without control characters or white space at either end; got a value (2049 characters, not shown): it is 4098 bytes long"},
 		{"too long", "k-123" + strings.Repeat("k", maxUpstreamCredential-4), []string{file, "BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Api-Key"},
 			"BYWARD_UPSTREAM_CREDENTIAL_FILE: want one header value of at most 4096 bytes on one line, without control characters or white space at either end; got a value (4097 characters, not shown): it is 4097 bytes long"},
-		{"a credential set inline, not from a file", "", []string{"BYWARD_UPSTREAM_CREDENTIAL=k-123", "BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Api-Key"},
-			"secrets must come from a file (BYWARD_UPSTREAM_CREDENTIAL_FILE)"},
+		{"a credential from the environment beside its file", "k-123", []string{file, "BYWARD_UPSTREAM_CREDENTIAL=k-123", "BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Api-Key"},
+			"BYWARD_UPSTREAM_CREDENTIAL and BYWARD_UPSTREAM_CREDENTIAL_FILE are both set; give one of them"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := loadCred(t, nil, tc.cred, tc.env...)

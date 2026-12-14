@@ -95,7 +95,7 @@ func (c *Config) entraIdP(v *Values) []error {
 		}
 	}
 	for _, name := range []string{"entra-client-secret", "entra-client-certificate"} {
-		if err := v.emptySecretFile(name); err != nil {
+		if err := v.emptySecret(name); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -206,7 +206,7 @@ func (c *Config) oidcIdP(v *Values) []error {
 	secretName, keyName := v.NameAsGiven("oidc-client-secret"), v.NameAsGiven("oidc-client-key") // each named here only when not given: the variable to set
 	hasSecret, hasKey := v.given("oidc-client-secret"), v.given("oidc-client-key")
 	for _, name := range []string{"oidc-client-secret", "oidc-client-key"} {
-		if err := v.emptySecretFile(name); err != nil {
+		if err := v.emptySecret(name); err != nil {
 			errs = append(errs, err)
 		}
 	}

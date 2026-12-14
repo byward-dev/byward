@@ -95,7 +95,7 @@ An Identity Assertion JWT Authorization Grant: a JWT the **IdP** issues an **MCP
 _Avoid_: assertion (alone), JAG, enterprise token
 
 **Upstream credential**:
-The operator's own header value (e.g. an API key) the proxy sends an HTTP **upstream** on every request, read from a secret file, in a header the **identity assertion** does not use; never a **user**'s or **MCP client**'s token (ADR-0016 §7).
+The operator's own header value (e.g. an API key) the proxy sends an HTTP **upstream** on every request, read from a secret file or an environment variable (ADR-0036 §2), in a header the **identity assertion** does not use; never a **user**'s or **MCP client**'s token (ADR-0016 §7).
 _Avoid_: upstream token, service token, passthrough
 
 **Grant**:

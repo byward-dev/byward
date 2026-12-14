@@ -84,20 +84,21 @@ func reported(allowed map[string]string, file string, n variableNaming) bool {
 // list stays exact.
 func TestNoRefusalNamesASettingByItsVariableWhateverTheSource(t *testing.T) {
 	allowed := map[string]string{
-		"registry.go:PathVariables":          "lists the variables that hold a path",
-		"registry.go:FileEnv":                "builds a secret's file variable from its variable",
-		"registry.go:EnvToSet":               "is the variable an operator is told to set",
-		"registry.go:nameAsGiven":            "names a setting by its file setting or variable, and one left at its default or built without a source by the variable to set",
-		"registry.go:resolve":                "reads the environment, names two forms both given there, and the two ways to give the command beside a command after --",
-		"config_upstream.go:offModeSettings": "names the other mode's selector as advice, the variable to set",
-		"registry.go:knownVariables":         "lists the variables byward reads",
-		"config_parse.go:checkInlineSecrets": "names an inline secret, which only the environment gives, and its file variable to set",
-		"quickstart.go:EnvFile":              "writes the quickstart's env file",
-		"settings.go:Usage":                  "lists each setting's variable in --help",
-		"settings.go:reference":              "lists each setting's variable in the settings reference",
-		"resources.go:inTerms":               "rewrites a per-resource setting's variable in fixed advice into its key in the resources file",
-		"resources.go:Shown":                 "lists each setting's variable in --print-config and the startup log, as they always have",
-		"resources.go:Named":                 "names a setting in a startup warning by its variable, as warnings always have, or by its resource key",
+		"registry.go:PathVariables":           "lists the variables that hold a path",
+		"registry.go:FileEnv":                 "builds a secret's file variable from its variable",
+		"registry.go:EnvToSet":                "is the variable an operator is told to set",
+		"registry.go:nameAsGiven":             "names a setting by its file setting or variable, and one left at its default or built without a source by the variable to set",
+		"registry.go:resolve":                 "reads the environment, names two forms both given there, and the two ways to give the command beside a command after --",
+		"config_upstream.go:offModeSettings":  "names the other mode's selector as advice, the variable to set",
+		"registry.go:knownVariables":          "lists the variables byward reads",
+		"config_parse.go:checkInlineSecrets":  "names an inline secret, which only the environment gives, and its file variable to set",
+		"envsecret.go:SecretsFromEnvironment": "names a flat secret read from the environment by its variable, which only the environment gives, and its file variable as the form to prefer",
+		"quickstart.go:EnvFile":               "writes the quickstart's env file",
+		"settings.go:Usage":                   "lists each setting's variable in --help",
+		"settings.go:reference":               "lists each setting's variable in the settings reference",
+		"resources.go:inTerms":                "rewrites a per-resource setting's variable in fixed advice into its key in the resources file",
+		"resources.go:Shown":                  "lists each setting's variable in --print-config and the startup log, as they always have",
+		"resources.go:Named":                  "names a setting in a startup warning by its variable, as warnings always have, or by its resource key",
 	}
 	variables := knownVariables(registry)
 	seen := map[string]bool{}

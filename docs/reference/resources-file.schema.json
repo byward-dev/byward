@@ -171,6 +171,11 @@
             "minItems": 1,
             "type": "array"
           },
+          "upstream-credential-env": {
+            "description": "instead of upstream-credential-file: the name of an environment variable holding upstream-credential, not a BYWARD_ one; never the secret itself (ADR-0036 §2): HTTP upstream: a header value the proxy sends with every upstream request, such as an API key the upstream needs from the proxy itself; never the user's or the client's token; read at start, never logged (ADR-0016 §7, docs/how-to/upstream-credential.md)",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
           "upstream-credential-file": {
             "description": "the path of a file holding upstream-credential, relative to the resources file's directory or absolute: HTTP upstream: a header value the proxy sends with every upstream request, such as an API key the upstream needs from the proxy itself; never the user's or the client's token; read at start, never logged (ADR-0016 §7, docs/how-to/upstream-credential.md)",
             "minLength": 1,

@@ -68,8 +68,14 @@ type Setting struct {
 	// PerResource setting it stays a flag or variable beside a resources file. Only a gate list may
 	// be one (checkPerResource, at init).
 	NarrowedPerResource bool
+	// FromEnv marks a secret that may also come from the environment, without --dev (ADR-0036 §2): its
+	// own variable holds it (BYWARD_ENTRA_CLIENT_SECRET), and a resource names the variable with its
+	// EnvKey. Only a scalar secret is one; PEM keys, upstream-env and every path stay file-only
+	// (checkFromEnv, at init). Exactly one source is taken per secret, a file or the environment.
+	FromEnv bool
 	// shape decides how the value is shown (ADR-0031 §3); secretShape also means the value is read
-	// only from a file. Every registry entry has one (checkShapes, at init).
+	// from a file, or from the environment for a FromEnv secret. Every registry entry has one
+	// (checkShapes, at init).
 	shape *shape
 }
 
@@ -86,8 +92,8 @@ const (
 	NotForAuth
 )
 
-// Secret reports whether the setting is a secret: read only from a file, `<ENV>_FILE` or
-// `--<name>-file`, and never shown. Its shape decides it.
+// Secret reports whether the setting is a secret: read from a file, `<ENV>_FILE` or `--<name>-file`,
+// or, for a FromEnv one, from the environment, and never shown. Its shape decides it.
 func (s Setting) Secret() bool { return s.shape == secretShape }
 
 // HoldsPath reports whether the setting's value is a path the proxy reads or writes: a file that
@@ -152,6 +158,16 @@ func (s Setting) FileFlag() string {
 	return s.Name + "-file"
 }
 
+// EnvKey is a FromEnv secret's key in a resource that names the environment variable holding it,
+// `<name>-env` (ADR-0036 §2), beside its file key (ResourceKey). It panics for a setting that is not
+// FromEnv, which has none.
+func (s Setting) EnvKey() string {
+	if !s.FromEnv {
+		panic("config: " + s.Name + " is not a secret the environment may hold, so it has no -env key")
+	}
+	return s.Name + "-env"
+}
+
 // EnvToSet is the environment variable an operator is told to set for the setting: its file variable for
 // a secret, its own for any other. Value.From, by contrast, names the flag or variable a secret's file
 // actually came by.
@@ -180,6 +196,9 @@ type Value struct {
 	Source  Source
 	Path    string // the file a SourceFile secret was read from
 	From    string // how that file was named: the flag or the env variable, for error messages
+	// Variable is the environment variable a resource's secret was read from, named by its EnvKey
+	// (SourceEnv); empty for a flat secret, which is read from its own Env.
+	Variable string
 }
 
 // SecretFile is a file a secret was read from, and the flag or env variable that named it.
@@ -255,6 +274,9 @@ type Values struct {
 	// resource is the name of the resource of the resources file whose keys these Values hold, beside
 	// the proxy's own settings; "" for the proxy's own Values (ADR-0035 §2).
 	resource string
+	// environ is the whole environment as resolve was given it, read once: a resource's EnvKey names
+	// a variable of it (ADR-0036 §2).
+	environ map[string]string
 }
 
 // value is the named setting's Value, for its parser. It panics on a name these Values do not hold,
@@ -321,13 +343,15 @@ func (v *Values) familyOf(enabler string) []string {
 // checked further (#631). A variable set to nothing never reaches here (resolve takes it as unset,
 // Setting.EmptyIsGiven), nor does a _FILE variable set to nothing, which names no file. A flag set to
 // nothing is not given here, though a check that reads its Source counts it: every check that refuses
-// a family's settings while the family is off does.
+// a family's settings while the family is off does. A secret read from a variable is given as its
+// file is, even when only a line end was there to read (emptySecret refuses it), so a DSN never falls
+// back to SQLite (ADR-0036 §2).
 func (v *Values) given(name string) bool {
 	if v.refusedOffMode(name) {
 		return false
 	}
 	val := v.byKey[name]
-	return !val.Given.empty() || val.Path != ""
+	return !val.Given.empty() || val.Path != "" || val.fromVariable()
 }
 
 // nameAsGiven names the setting val is a value of as the operator gave it (#619, #623): the file
@@ -357,16 +381,33 @@ func (val Value) nameAsGiven() string {
 // name neither they nor the registry hold.
 func (v *Values) NameAsGiven(name string) string { return v.valueOf(name).nameAsGiven() }
 
-// emptySecretFile is the error for a secret setting whose named file holds nothing, or only
-// whitespace, naming the setting as the operator gave it; nil otherwise.
-func (v *Values) emptySecretFile(name string) error {
-	switch val := v.byKey[name]; {
-	case val.Path == "" || v.refusedOffMode(name): // refused, its file is never read (readSecretFiles)
+// fromVariable reports whether val is a secret read from an environment variable: its own, inline,
+// or the one a resource's -env key names (ADR-0036 §2), as given (given), refused when blank
+// (emptySecret), refused without --dev when file-only (inlineSecrets) and unset once loaded
+// (Config.SecretsFromEnvironment).
+func (val Value) fromVariable() bool { return val.Source == SourceEnv && val.Setting.Secret() }
+
+// emptySecret is the error for a secret setting whose named file, or the variable it was read from
+// (ADR-0036 §2), holds nothing, or only whitespace, naming the setting as the operator gave it and
+// never a resource's variable; nil otherwise.
+func (v *Values) emptySecret(name string) error {
+	val := v.byKey[name]
+	what, shown := "the file", ""
+	switch {
+	case v.refusedOffMode(name): // refused, its file or variable is never read (readSecretFiles, secretFromEnv)
 		return nil
+	case val.Source == SourceEnv && val.Variable != "":
+		what, shown = "the variable it names", " (its name is not shown)"
+	case val.fromVariable():
+		what = "the variable"
+	case val.Path == "":
+		return nil
+	}
+	switch {
 	case val.Given.empty():
-		return errorf("%s: the file is empty", val.From)
+		return errorf("%s: %s is empty%s", val.nameAsGiven(), what, shown)
 	case val.Given.blank():
-		return errorf("%s: the file holds only whitespace", val.From)
+		return errorf("%s: %s holds only whitespace%s", val.nameAsGiven(), what, shown)
 	}
 	return nil
 }
@@ -438,10 +479,14 @@ func resolve(reg []Setting, args, environ []string, readFile readFileFunc, extra
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
-	env := map[string]string{}
+	env, all := map[string]string{}, map[string]string{}
 	for _, kv := range environ {
 		k, val, ok := strings.Cut(kv, "=")
-		if ok && strings.HasPrefix(k, envPrefix) {
+		if !ok {
+			continue
+		}
+		all[k] = val
+		if strings.HasPrefix(k, envPrefix) {
 			env[k] = val
 		}
 	}
@@ -449,7 +494,7 @@ func resolve(reg []Setting, args, environ []string, readFile readFileFunc, extra
 		return nil, err
 	}
 
-	vals := &Values{byKey: map[string]Value{}}
+	vals := &Values{byKey: map[string]Value{}, environ: all}
 	for _, s := range reg {
 		v := Value{Setting: s, Given: NewOpaque(s.Default), Source: SourceDefault}
 		switch {
@@ -468,6 +513,9 @@ func resolve(reg []Setting, args, environ []string, readFile readFileFunc, extra
 			v.Given, v.Source, v.Path, v.From = NewOpaque(""), SourceFile, env[s.FileEnv()], s.FileEnv() // read by readSecretFiles
 		default:
 			if e, ok := env[s.Env()]; ok && (e != "" || s.EmptyIsGiven) { // set to nothing is as if unset (Setting.EmptyIsGiven)
+				if s.Secret() {
+					e = secretText(e)
+				}
 				v.Given, v.Source = NewOpaque(e), SourceEnv
 			}
 		}
@@ -581,11 +629,12 @@ func refusedFlag(fs *flag.FlagSet, msg string) *flag.Flag {
 	return nil
 }
 
-// inlineSecrets lists secret settings given directly in env instead of through a file.
+// inlineSecrets lists secret settings given directly in env instead of through a file: a FromEnv one
+// as ADR-0036 §2 allows, or one that is file-only, which only --dev accepts (checkInlineSecrets).
 func (v *Values) inlineSecrets() []Setting {
 	var out []Setting
 	for _, val := range v.Effective() {
-		if val.Setting.Secret() && val.Source == SourceEnv && !v.refusedOffMode(val.Setting.Name) { // refused, its refusal (its hint or "remove it") is its one error (#631)
+		if val.fromVariable() && !v.refusedOffMode(val.Setting.Name) { // refused, its refusal (its hint or "remove it") is its one error (#631)
 			out = append(out, val.Setting)
 		}
 	}
@@ -622,8 +671,12 @@ func readSecret(readFile readFileFunc, s Setting, path, from string) (string, er
 		}
 		return "", refusedFormAs(from, s, whole, path, "the path of a file holding the secret, such as /run/secrets/"+s.Name, reason)
 	}
-	return strings.TrimRight(string(b), "\r\n"), nil
+	return secretText(string(b)), nil
 }
+
+// secretText is a secret as read from its file or its variable (ADR-0036 §2): without a trailing line
+// end, which an editor or a Kubernetes Secret made from a file adds.
+func secretText(raw string) string { return strings.TrimRight(raw, "\r\n") }
 
 // knownVariables are the variables byward reads for reg: each setting's, and a secret's file variable.
 func knownVariables(reg []Setting) map[string]bool {

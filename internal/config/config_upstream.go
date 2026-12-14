@@ -159,7 +159,7 @@ func (v *Values) CommandNameAsGiven() string {
 // a flag set to nothing included, as every check for a family that is off does (#596). A variable
 // set to nothing is unset already (resolve), and a file named for a secret is given, even when it is
 // not read. With no upstream, or both, there is no mode, so none is. A refused setting is not read
-// (resolve) or parsed (value, empty, given, emptySecretFile); a check that reads its Source itself,
+// (resolve) or parsed (value, empty, given, emptySecret); a check that reads its Source itself,
 // through byKey or Effective, must skip it too, as checkNoAuth and inlineSecrets do.
 func (v *Values) refusedOffMode(name string) bool {
 	val := v.byKey[name]
@@ -269,7 +269,7 @@ func (c *Config) upstreamCredential(u *Upstream, v *Values) []error {
 		return nil
 	}
 	var errs []error
-	emptyFile := v.emptySecretFile("upstream-credential")
+	emptyFile := v.emptySecret("upstream-credential")
 	// In the one format, named as the operator gave it: the length only, never the credential.
 	want := fmt.Sprintf("one header value of at most %d bytes on one line, without control characters or white space at either end", maxUpstreamCredential)
 	refused := func(cred, reason string) error { return refusedForm(val, whole, cred, want, reason) } // an inline value, accepted under --dev, is named by its variable

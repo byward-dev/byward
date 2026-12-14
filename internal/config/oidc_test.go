@@ -294,18 +294,26 @@ func TestAnHTTPIssuerOffLoopbackIsRefusedAtLoad(t *testing.T) {
 // --dev accepts inline secrets and records them as a relaxation naming every setting (security
 // invariant 12, #355's audit); without --dev it refuses to start.
 func TestDevRecordsAnInlineSecretAsARelaxation(t *testing.T) {
+	// The PEM key is file-only (ADR-0036 §2); the upstream credential may come from the environment.
 	inline := func(env []string) []string {
-		return with("BYWARD_OIDC_CLIENT_SECRET=s3cret", "BYWARD_UPSTREAM_CREDENTIAL=k3y", "BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Api-Key")(without("BYWARD_OIDC_CLIENT_SECRET_FILE")(env))
+		return with("BYWARD_OIDC_CLIENT_KEY=-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----", "BYWARD_UPSTREAM_CREDENTIAL=k3y", "BYWARD_UPSTREAM_CREDENTIAL_HEADER=X-Api-Key")(without("BYWARD_OIDC_CLIENT_SECRET_FILE")(env))
 	}
 	c, err := loadOIDC(t, func(env []string) []string { return with("BYWARD_DEV=true")(inline(env)) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(c.Relaxations, "inline secrets accepted: BYWARD_UPSTREAM_CREDENTIAL, BYWARD_OIDC_CLIENT_SECRET") {
-		t.Fatalf("with --dev: relaxations %v; want both inline secrets recorded", c.Relaxations)
+	if !slices.Contains(c.Relaxations, "inline secrets accepted: BYWARD_OIDC_CLIENT_KEY") || slices.ContainsFunc(c.Relaxations, func(r string) bool { return strings.Contains(r, "UPSTREAM_CREDENTIAL") }) {
+		t.Fatalf("with --dev: relaxations %v; want only the file-only secret recorded as a development relaxation", c.Relaxations)
 	}
-	if _, err := loadOIDC(t, inline); !isConfigError(err) || !strings.Contains(err.Error(), "BYWARD_UPSTREAM_CREDENTIAL, BYWARD_OIDC_CLIENT_SECRET: secrets must come from a file") {
-		t.Fatalf("without --dev: %v, want both inline secrets refused", err)
+	want := []EnvSecret{ // in registry order, so both are unset once loaded and the key's file form is hinted
+		{Variable: "BYWARD_UPSTREAM_CREDENTIAL", From: "BYWARD_UPSTREAM_CREDENTIAL", FileForm: "BYWARD_UPSTREAM_CREDENTIAL_FILE"},
+		{Variable: "BYWARD_OIDC_CLIENT_KEY", From: "BYWARD_OIDC_CLIENT_KEY", FileForm: "BYWARD_OIDC_CLIENT_KEY_FILE"},
+	}
+	if got := c.SecretsFromEnvironment(); !slices.Equal(got, want) {
+		t.Errorf("SecretsFromEnvironment = %+v, want %+v", got, want)
+	}
+	if _, err := loadOIDC(t, inline); !isConfigError(err) || !strings.HasSuffix(err.Error(), "BYWARD_OIDC_CLIENT_KEY: secrets must come from a file (BYWARD_OIDC_CLIENT_KEY_FILE)") {
+		t.Fatalf("without --dev: %v, want the file-only secret alone refused", err)
 	}
 }
 

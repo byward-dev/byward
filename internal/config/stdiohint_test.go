@@ -105,7 +105,7 @@ func probeValues(t *testing.T, probe Setting, args, env []string, readFile readF
 
 // A setting is refused beside a stdio upstream with its StdioHint's text once it has one, with no
 // other code: offModeSettings names it as given, a secret's file is never opened, and a parser written
-// the usual way, through given, empty, value or emptySecretFile, sees it as not given, so adds no
+// the usual way, through given, empty, value or emptySecret, sees it as not given, so adds no
 // error of its own. The probes are in a registry of their own, so the global one is never changed.
 func TestASettingGivenAStdioHintIsRefusedBesideStdioWithNoOtherCode(t *testing.T) {
 	const missing = "/run/secrets/missing"
@@ -135,8 +135,8 @@ func TestASettingGivenAStdioHintIsRefusedBesideStdioWithNoOtherCode(t *testing.T
 				t.Errorf("offModeSettings = %q, want only %q", got, tc.want)
 			}
 			name := tc.probe.Name
-			if v.given(name) || !v.empty(name) || v.value(name).Given.raw() != "" || v.emptySecretFile(name) != nil {
-				t.Errorf("given %v, empty %v, value %q, emptySecretFile %v: want it read as not given", v.given(name), v.empty(name), v.value(name).Given.raw(), v.emptySecretFile(name))
+			if v.given(name) || !v.empty(name) || v.value(name).Given.raw() != "" || v.emptySecret(name) != nil {
+				t.Errorf("given %v, empty %v, value %q, emptySecret %v: want it read as not given", v.given(name), v.empty(name), v.value(name).Given.raw(), v.emptySecret(name))
 			}
 		})
 	}

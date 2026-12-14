@@ -44,6 +44,8 @@ var allowed = map[string]bool{
 	"admin_consent_url": true,
 	"error":             true, "listen": true, "version": true, "relaxation": true,
 	"setting": true, "value": true, "source": true, "panic": true, "epoch": true,
+	// The name of an environment variable a secret was read from (ADR-0036 §2), never its value.
+	"variable": true,
 	// The client sources at startup: the static client count and whether CIMD and DCR are on.
 	"static_clients": true, "cimd": true, "dcr": true,
 	// stdio upstream processes (ADR-0003 §5, ADR-0021 §6): stderr lines are upstream-controlled text

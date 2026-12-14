@@ -163,6 +163,12 @@ const probeTimeout = 10 * time.Second
 // relaxationFix is doctor's fix for a relaxation, which only --dev and --insecure-no-auth make.
 const relaxationFix = "for trying byward out only: run production without BYWARD_DEV and BYWARD_INSECURE_NO_AUTH"
 
+// fileFormFix is doctor's fix for a secret read from the environment: its file form, as the platforms
+// that mount secrets as files give it (ADR-0036 §2).
+func fileFormFix(fileForm string) string {
+	return "prefer the file form, " + fileForm + ": Docker Compose secrets:, systemd LoadCredential= or a Kubernetes Secret volume (docs/reference/settings.md)"
+}
+
 // Doctor is `byward doctor` (ADR-0021 §11): the offline checks, a self-probe of the running proxy
 // at its public URL, and the IdP's checks. The error is a configuration error, before any check.
 func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Report, error) {
@@ -217,6 +223,9 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	var configuration []doctor.Result
 	for _, x := range cfg.Relaxations { // as startup and check list them (security invariant 12)
 		configuration = append(configuration, doctor.CheckConfiguration.Result(doctor.Warn, "relaxation: "+x, relaxationFix))
+	}
+	for _, s := range cfg.SecretsFromEnvironment() { // allowed in any mode, but files are the default (ADR-0036 §2)
+		configuration = append(configuration, doctor.CheckConfiguration.Result(doctor.Warn, "secret read from the environment: "+s.String(), fileFormFix(s.FileForm)))
 	}
 	for _, w := range cfgWarnings {
 		configuration = append(configuration, w.result(doctor.CheckConfiguration))

@@ -196,7 +196,8 @@ var resourceFileKeys = map[string]bool{"resources": true, "$schema": true}
 var resourceOwnKeys = map[string]bool{"name": true, "path": true}
 
 // ResourceKey is the key a per-resource setting takes in a resource of the resources file: its name,
-// or a secret's file flag, since a secret is given only by its file (ADR-0035 §2).
+// or a secret's file flag (ADR-0035 §2). A FromEnv secret may instead be given by its EnvKey, which
+// names an environment variable (ADR-0036 §2); never inline.
 func (s Setting) ResourceKey() string {
 	if s.Secret() {
 		return s.FileFlag()
@@ -215,6 +216,18 @@ func resourceSettings() map[string]Setting {
 	for _, s := range registry {
 		if s.resourceKey() {
 			keys[s.ResourceKey()] = s
+		}
+	}
+	return keys
+}
+
+// resourceEnvSettings are the FromEnv secrets a resource may give by its EnvKey, by that key (ADR-0036
+// §2): the variable it names holds the secret.
+func resourceEnvSettings() map[string]Setting {
+	keys := map[string]Setting{}
+	for _, s := range registry {
+		if s.PerResource && s.FromEnv {
+			keys[s.EnvKey()] = s
 		}
 	}
 	return keys
@@ -404,9 +417,12 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	if err != nil {
 		errs = append(errs, err)
 	}
-	settings := resourceSettings()
+	settings, envSettings := resourceSettings(), resourceEnvSettings()
 	known := map[string]bool{}
 	for k := range settings {
+		known[k] = true
+	}
+	for k := range envSettings {
 		known[k] = true
 	}
 	for k := range resourceOwnKeys {
@@ -424,15 +440,23 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 	if len(errs) > 0 {
 		return nil, errs
 	}
-	rv := &Values{order: v.order, byKey: map[string]Value{}, resource: name}
+	rv := &Values{order: v.order, byKey: map[string]Value{}, resource: name, environ: v.environ}
 	for key, val := range v.byKey {
 		if val.Setting.resourceKey() { // a gate rule list too: the resource's are its own, never the proxy's
 			val = Value{Setting: val.Setting, Given: NewOpaque(val.Setting.Default), Source: SourceDefault, From: label + ": " + val.Setting.ResourceKey()}
 		}
 		rv.byKey[key] = val
 	}
-	var secrets []string
+	var secrets, envKeys []string
 	for _, k := range order {
+		if s, ok := envSettings[k]; ok {
+			if _, both := entry[s.ResourceKey()]; both { // exactly one source (ADR-0036 §2)
+				errs = append(errs, bothSet(label+": "+s.ResourceKey(), label+": "+k))
+				continue
+			}
+			envKeys = append(envKeys, k) // read once the mode is known, as a secret's file is
+			continue
+		}
 		s, ok := settings[k]
 		if !ok { // name or path
 			continue
@@ -471,6 +495,11 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 		}
 		val.Given = NewOpaque(secret)
 		rv.byKey[s.Name] = val
+	}
+	for _, k := range envKeys {
+		if err := rv.secretFromEnv(envSettings[k], label+": "+k, entry[k]); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if len(errs) > 0 {
 		return &Resource{Name: name, Path: mount}, errs
@@ -732,13 +761,62 @@ func jsonObject(raw []byte) (order []string, values map[string]json.RawMessage, 
 	return order, values, ""
 }
 
+// secretFromEnv reads the FromEnv secret s of a resource from the environment variable its EnvKey
+// names, given at from as raw (ADR-0036 §2). The variable's name is checked for its form and never
+// shown in a refusal, as a secret pasted in its place would be: only a variable that is set is named,
+// by SecretsFromEnvironment. A secret refused for the upstream mode that is off is not read (#631).
+func (v *Values) secretFromEnv(s Setting, from string, raw json.RawMessage) error {
+	const want = "the name of an environment variable holding the secret, such as GRAPH_TOKEN"
+	var name string
+	switch err := json.Unmarshal(raw, &name); {
+	case err == nil && name == "" && string(raw) != "null":
+		return errorf("%s: want %s; got nothing", from, want)
+	case err != nil || name == "":
+		return errorf("%s: want %s; got %s", from, want, jsonKind(raw))
+	}
+	switch {
+	case !validVariableName(name):
+		return errorf("%s: want %s; got a name that is not one (not shown): a variable name is letters, digits and _, not starting with a digit", from, want)
+	case strings.HasPrefix(name, envPrefix):
+		return errorf("%s: want %s; got a %s variable (not shown), which is one of byward's own settings: give the secret its own variable", from, want, envPrefix)
+	}
+	val := Value{Setting: s, Given: NewOpaque(""), Source: SourceEnv, From: from, Variable: name}
+	v.byKey[s.Name] = val
+	if v.refusedOffMode(s.Name) {
+		return nil
+	}
+	secret, ok := v.environ[name]
+	if !ok {
+		return errorf("%s: the variable it names is not set (its name is not shown)", from)
+	}
+	val.Given = NewOpaque(secretText(secret)) // emptySecret refuses a blank one
+	v.byKey[s.Name] = val
+	return nil
+}
+
+// validVariableName reports whether name has the form shells accept for a variable's name: ASCII
+// letters, digits and _, not starting with a digit.
+func validVariableName(name string) bool {
+	for i, c := range name {
+		letter := c == '_' || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+		if !letter && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return name != ""
+}
+
 // unknownKey refuses key, which the object at label does not take, without showing it, since a value
 // may be pasted where a key belongs, as flagHint does for a flag: the secret's file key when key is a
 // per-resource secret's own name, else the nearest key when it is near enough to trust.
 func unknownKey(label, key string, known map[string]bool, settings map[string]Setting) error {
 	hint := ""
 	for _, s := range settings {
-		if s.Secret() && s.Name == key {
+		switch {
+		case !s.Secret() || s.Name != key:
+		case s.FromEnv:
+			hint = " (secrets come from a file or a variable: did you mean " + s.ResourceKey() + " or " + s.EnvKey() + "?)"
+		default:
 			hint = " (secrets come from a file: did you mean " + s.ResourceKey() + "?)"
 		}
 	}

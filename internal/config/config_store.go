@@ -26,7 +26,7 @@ func (c *Config) storeBackend(v *Values) []error {
 		return nil
 	}
 	var errs []error
-	if err := v.emptySecretFile("store-postgres-dsn"); err != nil { // never SQLite in its place
+	if err := v.emptySecret("store-postgres-dsn"); err != nil { // never SQLite in its place
 		errs = append(errs, err)
 	}
 	if v.byKey["store-dir"].Source != SourceDefault {

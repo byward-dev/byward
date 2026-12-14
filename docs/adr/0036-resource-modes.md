@@ -775,7 +775,9 @@ summarised where it decides something.
     not the delivery (research Q6). Polling keeps the relay correct either way.
 - **Open:**
   - how a permission change reaches an open session beyond §12 (agentgateway #4569);
-  - whether `--dev`'s inline secret (ADR-0020 §2) stays beside the `-env` form (§2);
+  - _Closed 2026-12-13:_ whether `--dev`'s inline secret (ADR-0020 §2) stays beside the `-env` form
+    (§2). It stays, for the file-only secrets only (a PEM key, `upstream-env`); the scalar secrets
+    come from their own variables in any mode (#972);
   - whether `app-tokens` stays the global switch that turns app-only tokens on (§7);
   - _Closed 2026-12-13:_ where the legacy-client, modern-upstream pair falls in §10's order of lifts.
     Every pair runs on several replicas (§10 as rewritten);

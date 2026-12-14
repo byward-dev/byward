@@ -176,7 +176,7 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 		{"an unknown key", file(`{"name": "a", "path": "/a", "upstrem-url": "http://a:9000/mcp"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (11 characters, not shown) (did you mean upstream-url?)"},
 		{"a secret given inline", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-credential": "Bearer x"}`), nil,
-			"got an unknown key (19 characters, not shown) (secrets come from a file: did you mean upstream-credential-file?)"},
+			"got an unknown key (19 characters, not shown) (secrets come from a file or a variable: did you mean upstream-credential-file or upstream-credential-env?)"},
 		{"a proxy's own setting", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "listen": "127.0.0.1:1"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: want keys it takes; got an unknown key (6 characters, not shown)"},
 		{"the gate's opt-in for an empty gate, the proxy's own", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "gate-allow-empty": true}`), nil,

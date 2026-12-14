@@ -98,6 +98,12 @@ func stdioAuthEnv(t *testing.T) []string {
 	return without(authEnv(t), "BYWARD_ASSERTION_KEYS_DIR=")
 }
 
+// stdioServeEnv is stdioAuthEnv serving a stdio upstream, /bin/cat, at a public URL.
+func stdioServeEnv(t *testing.T) []string {
+	t.Helper()
+	return append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", `BYWARD_UPSTREAM_COMMAND=["/bin/cat"]`)
+}
+
 // postgresDSNFile writes, to a new temporary file, a key=value DSN for a PostgreSQL store at
 // 127.0.0.1:port with verify-full TLS, then extra, and returns the file's path: an IP, so nothing
 // resolves a name.
