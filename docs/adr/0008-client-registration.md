@@ -61,6 +61,10 @@ domain; nobody offers operator-trusted hosts.
    still refused. RFC 6749 §2.3.1: the server "MUST support the HTTP Basic authentication scheme for
    authenticating clients that were issued a client password". The metadata lists both (§1), and an
    SDK that picks from it sends Basic, whatever the client registered.
+   _Amended 2026-12-14 (#1001):_ a Basic secret is compared form-decoded and, failing that, as sent,
+   both in constant time: the MCP TypeScript SDK sends it without the form-encoding RFC 6749 §2.3.1
+   asks for, so a secret with `+` or `%` failed. A form body's `client_secret` is decoded by the form
+   parser alone, as before. The Basic client ID is still decoded only.
 6. **`/token` re-checks** client ID, exact redirect URI, S256 verifier and client
    authentication; `private_key_jwt` assertions need `aud` = our token endpoint, a short `exp`,
    and a `jti` replay cache in the store.

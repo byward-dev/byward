@@ -65,7 +65,9 @@ func staticClientFor(t *testing.T, method string) staticClient {
 	c := staticClient{ID: realClientID + "-" + strings.ReplaceAll(method, "_", "-"), Method: method}
 	switch method {
 	case "client_secret_basic", "client_secret_post":
-		c.Secret = rand.Text() + rand.Text() // 52 base32 characters, above registration.MinSecretBytes; no + or % (#1001)
+		// Above registration.MinSecretBytes, with the characters form-encoding changes: a client that
+		// sends Basic unencoded (the TypeScript SDK) differs from one that encodes it (#1001).
+		c.Secret = rand.Text() + "+/=%2B" + rand.Text()
 	case "private_key_jwt":
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {

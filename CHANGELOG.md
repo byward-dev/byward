@@ -27,6 +27,13 @@ What changed in each byward release, for the operators who run it. The format fo
   keys, and nobody is signed out ([upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-three-releases-in-turn),
   [#987](https://github.com/byward-dev/byward/pull/987), [#938](https://github.com/byward-dev/byward/issues/938)).
 
+### Fixed
+
+- A static client whose secret contains `+` or `%` can authenticate with HTTP Basic from the MCP
+  TypeScript SDK, which sends the secret without the form-encoding RFC 6749 §2.3.1 asks for. byward
+  compares the Basic secret form-decoded and, failing that, as sent, both in constant time
+  ([#1003](https://github.com/byward-dev/byward/pull/1003), [#1001](https://github.com/byward-dev/byward/issues/1001)).
+
 ## [0.8.0] - 2026-12-13
 
 ### Added

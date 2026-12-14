@@ -149,7 +149,8 @@ func TestAuthenticate(t *testing.T) {
 		"jwt nbf within leeway": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"nbf": now.Add(AssertionLeeway).Unix()})
 		}},
-		"basic invalid escape": {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", goodSecret), reason: "not form-encoded"},
+		"basic sent unencoded": {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", goodSecret)}, // #1001; its %/ is no escape
+		"basic id not encoded": {id: "basic", form: url.Values{}.Clone, header: rawBasic("bas%ic", goodSecret), reason: "client ID is not form-encoded"},
 		"basic raw plus":       {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", strings.ReplaceAll(goodSecret, "%/:", "")), reason: "secret does not match"},
 		"jwt iat in the future": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"iat": now.Add(time.Minute).Unix()})
@@ -242,6 +243,72 @@ func TestAssertionWithoutKidUsesTheSingleKey(t *testing.T) {
 	}
 	if err := e.auth(t, "jwt", url.Values{"client_assertion_type": {clientAssertionType}, "client_assertion": {s}}, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A Basic secret is compared form-decoded and, failing that, as sent: the MCP TypeScript SDK sends
+// it unencoded (#1001). A secret that matches neither is refused. A client_secret in the body is
+// decoded by the form parser alone, as before.
+func TestBasicSecretIsAcceptedDecodedOrAsSent(t *testing.T) {
+	const plus, escape = "0123456789abcdef0123456789abcdef+/=plus", "0123456789abcdef0123456789abcdef%2Bescape"
+	reg, err := LoadStatic("/c.json", files{
+		"/c.json": `{"clients":[
+			{"client_id":"plus","token_endpoint_auth_method":"client_secret_basic","redirect_uris":["https://a.example/cb"],"client_secret_file":"plus"},
+			{"client_id":"escape","token_endpoint_auth_method":"client_secret_post","redirect_uris":["https://a.example/cb"],"client_secret_file":"escape"}
+		]}`,
+		"/plus": plus, "/escape": escape,
+	}.read, NewStoreJTICache(memory.New()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := func(raw string) url.Values {
+		f, err := url.ParseQuery(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	for name, tc := range map[string]struct {
+		id     string
+		header http.Header
+		form   url.Values
+		reason string // "" = accepted
+	}{
+		"%2B in the body, encoded":    {id: "escape", form: url.Values{"client_id": {"escape"}, "client_secret": {escape}}},
+		"%2B in the body, as sent":    {id: "escape", form: body("client_id=escape&client_secret=" + escape), reason: "secret does not match"},
+		"+/= in the body, as sent":    {id: "plus", form: body("client_id=plus&client_secret=" + plus), reason: "secret does not match"},
+		"+/= form-encoded":            {id: "plus", header: fakeidp.BasicHeader("plus", plus)},
+		"+/= as sent":                 {id: "plus", header: rawBasic("plus", plus)},
+		"%2B form-encoded":            {id: "escape", header: fakeidp.BasicHeader("escape", escape)},
+		"%2B as sent, a valid escape": {id: "escape", header: rawBasic("escape", escape)},
+		"+/= wrong, form-encoded":     {id: "plus", header: fakeidp.BasicHeader("plus", plus+"x"), reason: "secret does not match"},
+		"+/= wrong, as sent":          {id: "plus", header: rawBasic("plus", plus+"x"), reason: "secret does not match"},
+		"+ sent where a space is":     {id: "plus", header: rawBasic("plus", strings.ReplaceAll(plus, "+", " ")), reason: "secret does not match"},
+		"%2B decoded, sent as +":      {id: "escape", header: rawBasic("escape", strings.ReplaceAll(escape, "%2B", "+")), reason: "secret does not match"},
+		"%2B wrong, as sent":          {id: "escape", header: rawBasic("escape", escape+"%"), reason: "secret does not match"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := reg.Client(context.Background(), tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.header == nil {
+				tc.header = http.Header{}
+			}
+			if tc.form == nil {
+				tc.form = url.Values{}
+			}
+			err = c.Authenticate(context.Background(), tc.form, tc.header, tokenEndpoint, now)
+			if tc.reason == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("err = %v, want it to say %q", err, tc.reason)
+			}
+		})
 	}
 }
 
