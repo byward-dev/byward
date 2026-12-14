@@ -211,13 +211,21 @@ func TestMalformedTokensAreRejectedBeforeDecryption(t *testing.T) {
 	}
 }
 
+// handSealToken lays out a token of type t by hand: version, key ID kid, and what seal makes of plain
+// and ad after that header. Tests use it to seal what Sealer.Seal would refuse to.
+func handSealToken(t Type, version byte, kid string, plain, ad []byte, seal func(dst, plain, ad []byte) []byte) string {
+	header := append([]byte{version, byte(len(kid))}, kid...) //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
+	return t.prefix() + base64.RawURLEncoding.EncodeToString(seal(header, plain, ad))
+}
+
 // Claims that only our own key could seal: the checks after decryption still hold.
 func TestSealedButInvalidClaimsAreRejected(t *testing.T) {
 	s := newSealer(t)
 	k := s.ring.signing
 	seal := func(plain string) string {
-		b := k.seal(PurposeAccessToken, append([]byte{formatVersion, byte(len(k.id))}, k.id...), []byte(plain), s.ad(Access, k.id)) //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
-		return AccessPrefix + base64.RawURLEncoding.EncodeToString(b)
+		return handSealToken(Access, formatVersion, k.id, []byte(plain), s.ad(Access, k.id), func(dst, plain, ad []byte) []byte {
+			return k.seal(PurposeAccessToken, dst, plain, ad)
+		})
 	}
 	valid := `{"gid":"g","sub":"u","iat":100,"exp":200,"cid":"c"}`
 	if _, err := s.Open(Access, seal(valid)); err != nil {
@@ -344,9 +352,10 @@ func TestAccessTokensRoundTripTheAssertedClaims(t *testing.T) {
 func TestAVersion1AccessTokenIsRefused(t *testing.T) {
 	s := newSealer(t)
 	k := s.ring.signing
-	v1 := []byte{1, byte(len(k.id))} //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
-	v1 = k.seal(Access.purpose(), append(v1, k.id...), []byte(`{"gid":"g","sub":"u","iat":100,"exp":200}`), s.ad(Access, k.id))
-	if _, err := s.Open(Access, AccessPrefix+base64.RawURLEncoding.EncodeToString(v1)); !errors.Is(err, errVersion) {
+	v1 := handSealToken(Access, 1, k.id, []byte(`{"gid":"g","sub":"u","iat":100,"exp":200}`), s.ad(Access, k.id), func(dst, plain, ad []byte) []byte {
+		return k.seal(PurposeAccessToken, dst, plain, ad)
+	})
+	if _, err := s.Open(Access, v1); !errors.Is(err, errVersion) {
 		t.Fatalf("a version 1 token: %v, want errVersion", err)
 	}
 }

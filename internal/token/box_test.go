@@ -17,9 +17,10 @@ func boxRing(t *testing.T, ids ...string) *KeyRing {
 	return mustRing(t, keyDir(t, files))
 }
 
-// A box this build seals carries the layout byte 0x02, so an earlier build opens its layout (the
-// goldens in golden_test.go pin that older boxes open). It is the box's own version, which a new
-// proxy-token formatVersion (DPoP's cnf claim, say) must not move (L161).
+// A box this build seals carries the layout byte 0x02, the byte every box since v0.2.0 carries (the
+// goldens in golden_test.go pin that boxes sealed with the derived keys keep opening). It is the
+// box's own version, which a new proxy-token formatVersion (DPoP's cnf claim, say) must not move
+// (L161).
 func TestANewBoxKeepsItsLayoutByte(t *testing.T) {
 	box, err := NewBox(boxRing(t, "k1"), PurposeLogin, func() time.Time { return time.Unix(1_800_000_000, 0) })
 	if err != nil {

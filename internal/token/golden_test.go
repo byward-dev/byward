@@ -19,8 +19,9 @@ const goldenAccess = "byw_at_AgZnb2xkZW4HCyfPnN2vhtSQX1cqOX_bnkm35PrvZgewxPRHHvq
 // by v0.9 (#985).
 const goldenCode = "byw_ac_AgZnb2xkZW6ZthgAV0wDbZajY7xEykkHj-XKylosmUK7yLhoa8TynOZyccovy95QnYYDeGTafZXVxWjifa24o1G-ZDOL1Gfx57iiXkBZH0Y8qGIWNWs85aaivTvY6t5ZWqxFH2cWGQ"
 
-// goldenBoxKey seals goldenBoxes as key k1. It protects nothing.
-const goldenBoxKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
+// goldenBoxKey seals goldenBoxes as key k1: derivedKeyRing, whose purposes' keys are pinned in
+// derivedKeys. It protects nothing.
+const goldenBoxKey = derivedKeyRing
 
 // goldenBoxes holds, for each Box purpose, a box sealed with goldenBoxKey's key for that purpose by
 // v0.9 (#985), expiring in 2100. Boxes outlive releases: every grant's IdP tokens, remembered

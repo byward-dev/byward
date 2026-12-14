@@ -200,7 +200,7 @@ func sealedArtifacts(t *testing.T) []sealedArtifact {
 		{Access, "access-token", claims()},
 		{Code, "code", code},
 	} {
-		header := append([]byte{formatVersion, 2}, "k1"...)
+		header := append([]byte{formatVersion, 2}, "k1"...) // as handSealToken lays it out
 		ad := s.ad(tc.typ, "k1")
 		tok, err := s.Seal(tc.typ, tc.claims)
 		if err != nil {
@@ -217,10 +217,15 @@ func sealedArtifacts(t *testing.T) []sealedArtifact {
 				return decode(t, strings.TrimPrefix(tok, tc.typ.prefix()))[len(header):], ad
 			},
 			forge: func(a cipher.AEAD) string {
-				return tc.typ.prefix() + base64.RawURLEncoding.EncodeToString(a.Seal(slices.Clone(header), nil, plain, ad)) //nolint:gosec // G407: random nonce from the AEAD
+				return handSealToken(tc.typ, formatVersion, "k1", plain, ad, func(dst, plain, ad []byte) []byte {
+					return a.Seal(dst, nil, plain, ad) //nolint:gosec // G407: random nonce from the AEAD
+				})
 			},
 			open: func(tok string) error { _, err := s.Open(tc.typ, tok); return err },
 		})
+	}
+	if len(as) != len(purposes) {
+		t.Fatalf("%d sealed artifacts for %d purposes: add the new purpose above", len(as), len(purposes))
 	}
 	return as
 }
