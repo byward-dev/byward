@@ -66,7 +66,7 @@ func (k *key) seal(p Purpose, dst, plain, ad []byte) []byte {
 }
 
 // open opens what was sealed for purpose p: with p's derived key, else with the ring key itself,
-// which sealed every artifact before #938.
+// which sealed every artifact before #938 and still seals in this release.
 func (k *key) open(p Purpose, sealed, ad []byte) ([]byte, error) {
 	if plain, err := k.derived[p].Open(nil, nil, sealed, ad); err == nil {
 		return plain, nil

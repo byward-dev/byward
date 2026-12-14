@@ -11,9 +11,11 @@
 //
 //	prefix || base64url( version(1) || len(kid)(1) || kid || nonce(12) || ciphertext || tag(16) )
 //
-// Each token type seals with its own key, derived from the ring key (keyring.go). A derived key must
-// not seal more than 2^32 tokens (the random-nonce collision bound of cipher.NewGCMWithRandomNonce);
-// rotating to a new ring key resets the count.
+// Each token type has its own key, derived from the ring key (keyring.go). This release opens with
+// it but still seals with the ring key itself (#938), so until the derived keys seal, one ring key
+// must not seal more than 2^32 tokens and boxes together (the random-nonce collision bound of
+// cipher.NewGCMWithRandomNonce); after, each derived key carries that bound. Rotating to a new ring
+// key resets the count.
 package token
 
 import (
@@ -60,10 +62,13 @@ func (t Type) prefix() string {
 
 // purpose is the sealing purpose of t: its key is the one derived for it.
 func (t Type) purpose() Purpose {
-	if t == Access {
+	switch t {
+	case Access:
 		return PurposeAccessToken
+	case Code:
+		return PurposeCode
 	}
-	return PurposeCode
+	return ""
 }
 
 // formatVersion is the wire format. Version 2 added the client ID and the asserted identity

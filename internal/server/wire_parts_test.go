@@ -34,47 +34,13 @@ func TestAWarningNamesItsSettingInItsFixAndOneWithoutASettingShowsNoFix(t *testi
 	}
 }
 
-// Each box the proxy wires seals for the purpose its name says: what an earlier build sealed for
-// that purpose, and from #938 with that purpose's key, still opens after an upgrade. Within one
-// build a swap would go unseen, since a box opens what it sealed.
+// Each box the proxy wires, and each it hands the broker, seals for the purpose its name says: what
+// an earlier build sealed for that purpose, and from #938 with that purpose's key, still opens after
+// an upgrade. Within one build a swap (consent for the consent hint, say) would go unseen, since a
+// box opens what it sealed.
 func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
-	parts, err := loadAuthParts(loadConfig(t, "https://mcp.example.com/mcp"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name    string
-		box     *token.Box
-		purpose token.Purpose
-	}{
-		{"login", parts.loginBox, token.PurposeLogin},
-		{"IdP tokens", parts.idpBox, token.PurposeIdPTokens},
-		{"consent", parts.consentBox, token.PurposeConsent},
-		{"consent hint", parts.hintBox, token.PurposeConsentHint},
-		{"MCP session", parts.sessionBox, token.PurposeMCPSession},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			sealed, err := tc.box.Seal([]byte(tc.name), time.Now().Add(time.Minute))
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, err := token.NewBox(parts.ring, tc.purpose, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, err := want.Open(sealed); err != nil || string(got) != tc.name {
-				t.Fatalf("the %s box's seal opens for %q as %q, %v; want it sealed for that purpose", tc.name, tc.purpose, got, err)
-			}
-		})
-	}
-}
-
-// The broker gets each box for its own purpose. A swap where the boxes are handed over (consent for
-// the consent hint, say) would pass within one build, since a box opens what it sealed, but every
-// consent and hint cookie sealed by another build would stop opening (#938).
-func TestTheBrokerGetsEachBoxForItsOwnPurpose(t *testing.T) {
 	cfg := loadConfig(t, "https://mcp.example.com/mcp")
-	got := captureBroker(t, nil)
+	broker := captureBroker(t, nil)
 	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
 	if err != nil {
 		t.Fatal(err)
@@ -89,10 +55,15 @@ func TestTheBrokerGetsEachBoxForItsOwnPurpose(t *testing.T) {
 		box     *token.Box
 		purpose token.Purpose
 	}{
-		{"LoginBox", got.LoginBox, token.PurposeLogin},
-		{"IdPTokenBox", got.IdPTokenBox, token.PurposeIdPTokens},
-		{"ConsentBox", got.ConsentBox, token.PurposeConsent},
-		{"ConsentHintBox", got.ConsentHintBox, token.PurposeConsentHint},
+		{"parts/login", parts.loginBox, token.PurposeLogin},
+		{"parts/IdP tokens", parts.idpBox, token.PurposeIdPTokens},
+		{"parts/consent", parts.consentBox, token.PurposeConsent},
+		{"parts/consent hint", parts.hintBox, token.PurposeConsentHint},
+		{"parts/MCP session", parts.sessionBox, token.PurposeMCPSession},
+		{"broker/LoginBox", broker.LoginBox, token.PurposeLogin},
+		{"broker/IdPTokenBox", broker.IdPTokenBox, token.PurposeIdPTokens},
+		{"broker/ConsentBox", broker.ConsentBox, token.PurposeConsent},
+		{"broker/ConsentHintBox", broker.ConsentHintBox, token.PurposeConsentHint},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sealed, err := tc.box.Seal([]byte(tc.name), time.Now().Add(time.Minute))
@@ -103,8 +74,8 @@ func TestTheBrokerGetsEachBoxForItsOwnPurpose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if opened, err := want.Open(sealed); err != nil || string(opened) != tc.name {
-				t.Fatalf("the broker's %s does not seal for %q: %q, %v", tc.name, tc.purpose, opened, err)
+			if got, err := want.Open(sealed); err != nil || string(got) != tc.name {
+				t.Fatalf("the %s box's seal opens for %q as %q, %v; want it sealed for that purpose", tc.name, tc.purpose, got, err)
 			}
 		})
 	}

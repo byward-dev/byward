@@ -107,8 +107,8 @@ func TestAnArtifactSealedForOnePurposeOpensUnderNoOtherKey(t *testing.T) {
 	for _, p := range purposes {
 		sealed := k.derived[p].Seal(nil, nil, []byte("x"), ad) //nolint:gosec // G407: random nonce from the AEAD
 		for _, q := range purposes {
-			if _, err := k.derived[q].Open(nil, nil, sealed, ad); (err == nil) != (p == q) {
-				t.Errorf("sealed for %s, opened under %s's key: %v", p, q, err)
+			if _, err := k.open(q, sealed, ad); (err == nil) != (p == q) {
+				t.Errorf("sealed for %s, opened for %s: %v", p, q, err)
 			}
 		}
 		if _, err := k.raw.Open(nil, nil, sealed, ad); err == nil {
@@ -126,7 +126,7 @@ func sealedLikeNextRelease(t *testing.T, f func()) {
 	f()
 }
 
-// lastReleaseOpen opens a sealed box or token body as v0.9 did: AES-256-GCM under the key file's own
+// lastReleaseOpen opens a sealed box or token body as the previous release did: AES-256-GCM under the key file's own
 // bytes, with nothing derived.
 func lastReleaseOpen(t *testing.T, keyB64 string, body, ad []byte) ([]byte, error) {
 	t.Helper()
@@ -145,7 +145,7 @@ func TestThisReleaseAndTheReleasesBesideItOpenEachOthersBoxes(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	exp := now.Add(time.Minute)
 	ring := mustRing(t, keyDir(t, map[string]string{"k1": derivedKeyRing}))
-	for _, p := range boxPurposes {
+	for _, p := range []Purpose{"login", "idp-tokens", "consent", "consent-hint", "mcp-session"} {
 		t.Run(string(p), func(t *testing.T) {
 			b, err := NewBox(ring, p, func() time.Time { return now })
 			if err != nil {
@@ -171,6 +171,10 @@ func TestThisReleaseAndTheReleasesBesideItOpenEachOthersBoxes(t *testing.T) {
 			if _, err := lastReleaseOpen(t, derivedKeyRing, body(next), b.ad("k1", exp.Unix())); err == nil {
 				t.Fatal("the next release sealed with the ring key itself, not the derived key")
 			}
+			key, _ := hex.DecodeString(derivedKeys[p])
+			if _, err := aeadFor(t, key).Open(nil, nil, body(next), b.ad("k1", exp.Unix())); err != nil {
+				t.Fatalf("the next release did not seal with %s's pinned key: %v", p, err)
+			}
 			if got, err := b.Open(next); err != nil || string(got) != "next release" {
 				t.Fatalf("this release opens the next release's box as %q, %v", got, err)
 			}
@@ -178,29 +182,38 @@ func TestThisReleaseAndTheReleasesBesideItOpenEachOthersBoxes(t *testing.T) {
 	}
 }
 
-// The same for the proxy's tokens: access tokens and codes.
+// The same for the proxy's tokens: access tokens and codes, each under its own purpose's key.
 func TestThisReleaseAndTheReleasesBesideItOpenEachOthersTokens(t *testing.T) {
 	s := sealerFor(t, mustRing(t, keyDir(t, map[string]string{"k1": derivedKeyRing})), resourceA)
-	c := claims()
-	for _, typ := range []Type{Access, Code} {
-		t.Run(string(typ.purpose()), func(t *testing.T) {
-			if typ == Code {
-				c.ClientID = ""
-			}
+	code := claims()
+	code.ClientID = ""
+	for _, tc := range []struct {
+		typ     Type
+		purpose Purpose
+		claims  Claims
+	}{
+		{Access, "access-token", claims()},
+		{Code, "code", code},
+	} {
+		t.Run(string(tc.purpose), func(t *testing.T) {
 			body := func(tok string) []byte {
-				raw, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(tok, typ.prefix()))
+				raw, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(tok, tc.typ.prefix()))
 				return raw[2+len("k1"):]
 			}
-			ours := mustSeal(t, s, typ, c)
-			if _, err := lastReleaseOpen(t, derivedKeyRing, body(ours), s.ad(typ, "k1")); err != nil {
+			ours := mustSeal(t, s, tc.typ, tc.claims)
+			if _, err := lastReleaseOpen(t, derivedKeyRing, body(ours), s.ad(tc.typ, "k1")); err != nil {
 				t.Fatalf("the previous release does not open this release's token: %v", err)
 			}
 			var next string
-			sealedLikeNextRelease(t, func() { next = mustSeal(t, s, typ, c) })
-			if _, err := lastReleaseOpen(t, derivedKeyRing, body(next), s.ad(typ, "k1")); err == nil {
+			sealedLikeNextRelease(t, func() { next = mustSeal(t, s, tc.typ, tc.claims) })
+			if _, err := lastReleaseOpen(t, derivedKeyRing, body(next), s.ad(tc.typ, "k1")); err == nil {
 				t.Fatal("the next release sealed with the ring key itself, not the derived key")
 			}
-			if got, err := s.Open(typ, next); err != nil || got.GrantID != c.GrantID {
+			key, _ := hex.DecodeString(derivedKeys[tc.purpose])
+			if _, err := aeadFor(t, key).Open(nil, nil, body(next), s.ad(tc.typ, "k1")); err != nil {
+				t.Fatalf("the next release did not seal with %s's pinned key: %v", tc.purpose, err)
+			}
+			if got, err := s.Open(tc.typ, next); err != nil || got.GrantID != tc.claims.GrantID {
 				t.Fatalf("this release opens the next release's token as %+v, %v", got, err)
 			}
 		})

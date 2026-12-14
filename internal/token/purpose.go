@@ -20,7 +20,7 @@ const (
 )
 
 // purposes are every sealing purpose: a ring key derives a key for each at load.
-var purposes = []Purpose{PurposeLogin, PurposeIdPTokens, PurposeConsent, PurposeConsentHint, PurposeMCPSession, PurposeAccessToken, PurposeCode}
+var purposes = append(slices.Clone(boxPurposes), PurposeAccessToken, PurposeCode)
 
 // boxPurposes are the purposes a Box may seal for. The Sealer's two are not among them, so a Box
 // never shares a purpose, nor a key, with the proxy's tokens.
