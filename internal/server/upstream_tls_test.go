@@ -19,7 +19,6 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
-	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/testcert"
 )
@@ -101,45 +100,35 @@ func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 	plainUpstream := func(name string) map[string]any { // plain HTTP, for the upstream hop row
 		return map[string]any{"name": name, "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true}
 	}
-	exchangeUpstream := func(name string) map[string]any { // the user's IdP token, which refuses ID-JAGs
-		return map[string]any{"name": name, "upstream-url": "http://mcp.internal:8080/mcp", "obo-audience": "api-a", "obo-scopes": []string{"api-a"}}
-	}
-	direct := map[string]any{"name": "d", "path": "/d", "scope": "tools", "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true}
-	keycloak := func(t *testing.T) ([]string, *http.Client) {
-		app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, TokenExchange: true, ExchangeScopes: exchangeAudiences}
-		fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(app))
-		fake.Set(fakeidp.WithIssuer(fake.URL() + "/realms/byward"))
-		return oidcEnv(t, "keycloak", fake.Issuer(), app.ID, app.Secrets[0], "BYWARD_DEV=true", "BYWARD_ID_JAG=true"), fake.HTTPClient()
-	}
 	for name, tc := range map[string]struct {
-		idp       func(*testing.T) ([]string, *http.Client)
-		resources []any
-		reached   []string // every per-upstream check a gateway has today, with this IdP
+		setup   func(*testing.T) (*config.Config, *http.Client) // the configuration, and the IdP's client
+		reached []string                                        // the per-upstream checks this setup must reach
 	}{
 		"entra": {
-			idp: func(t *testing.T) ([]string, *http.Client) { return authEnv(t), fakeEntra(t) },
-			resources: []any{
-				map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": []any{tlsUpstream("a"), tlsUpstream("b")}},
-				map[string]any{"name": "h", "path": "/h", "scope": "tools", "upstreams": []any{plainUpstream("a"), plainUpstream("b")}},
-				direct,
+			setup: func(t *testing.T) (*config.Config, *http.Client) {
+				raw, _ := json.Marshal(map[string]any{"resources": []any{
+					map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": []any{tlsUpstream("a"), tlsUpstream("b")}},
+					map[string]any{"name": "h", "path": "/h", "scope": "tools", "upstreams": []any{plainUpstream("a"), plainUpstream("b")}},
+					map[string]any{"name": "d", "path": "/d", "scope": "tools", "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true},
+				}})
+				return loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)), fakeEntra(t)
 			},
 			// stdio isolation is not one yet: a stdio upstream in a gateway resource is not built
 			// (config/gateway.go; ADR-0036 §14 plans it).
 			reached: []string{"upstream", "upstream TLS client certificate", "upstream TLS CA bundle", "upstream hop", "identity headers"},
 		},
+		// Gateway resource g, whose upstreams a and b both get the user's IdP token, so g refuses ID-JAGs.
 		"keycloak, ID-JAG on": {
-			idp: keycloak,
-			resources: []any{
-				map[string]any{"name": "x", "path": "/x", "scope": "tools", "upstreams": []any{exchangeUpstream("a"), exchangeUpstream("b")}},
-				direct,
+			setup: func(t *testing.T) (*config.Config, *http.Client) {
+				e := severalServerWith(t, severalOptions{gateway: true, exchange: true, env: []string{"BYWARD_ID_JAG=true"}, keys: map[string]map[string]any{
+					"a": {"obo-audience": "api-a", "obo-scopes": []string{"api-a"}}, "b": {"obo-audience": "api-b", "obo-scopes": []string{"api-b"}}}})
+				return e.cfg, e.fake.HTTPClient()
 			},
 			reached: []string{"upstream", doctor.CheckIDJAGIssuer.Name()},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			env, idp := tc.idp(t)
-			raw, _ := json.Marshal(map[string]any{"resources": tc.resources})
-			cfg := loadResourcesFile(t, env, fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
+			cfg, idp := tc.setup(t)
 			// A public address, so the plain HTTP upstreams' hop row reports (upstreamHopResult).
 			rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: idp, Proxy: &http.Client{Transport: refuse{}}, Resolve: resolvesTo("mcp.internal", "1.1.1.1")})
 			if err != nil {
