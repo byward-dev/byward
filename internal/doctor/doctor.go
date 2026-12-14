@@ -88,6 +88,7 @@ func (r Report) ExitCode() int {
 func (r Report) WriteText(w io.Writer) {
 	for _, c := range r.Checks {
 		name := c.Name
+		// The same wording as config.Upstream.Label, kept apart: Label is sealed into session IDs.
 		var of []string
 		if c.Resource != "" {
 			of = append(of, "resource "+c.Resource)

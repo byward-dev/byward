@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -107,10 +106,7 @@ func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 	}})
 	cfg := loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
 	// A public address, so the plain HTTP upstreams' hop row reports (upstreamHopResult).
-	public := func(context.Context, string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
-	}
-	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: fakeEntra(t), Proxy: &http.Client{Transport: refuse{}}, Resolve: public})
+	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: fakeEntra(t), Proxy: &http.Client{Transport: refuse{}}, Resolve: resolvesTo("mcp.internal", "1.1.1.1")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,8 +148,8 @@ func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 			t.Errorf("%s of resource %s: one row, naming upstream %q", k.name, k.resource, ups[0])
 		}
 	}
-	// The walk reached every per-upstream check a gateway has today; stdio isolation is not one, as
-	// a gateway's upstreams are HTTP only (ADR-0036 §14).
+	// The walk reached every per-upstream check a gateway has today; stdio isolation is not one yet:
+	// a stdio upstream in a gateway resource is not built (config/gateway.go; ADR-0036 §14 plans it).
 	for _, name := range []string{"upstream", "upstream TLS client certificate", "upstream TLS CA bundle", "upstream hop", "identity headers"} {
 		if !perUpstream[name] {
 			t.Errorf("the walk never reached %q per upstream:\n%s", name, text.String())
