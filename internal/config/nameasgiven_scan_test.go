@@ -53,14 +53,8 @@ func variableNamingsOf(t *testing.T, file string, src any, variables map[string]
 				if n.Kind != token.STRING {
 					return true
 				}
-				s, err := strconv.Unquote(n.Value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, v := range variableRef.FindAllString(s, -1) {
-					if variables[v] {
-						found = append(found, variableNaming{fd.Name.Name, v})
-					}
+				for _, v := range spelledVariables(t, n.Value, variables) {
+					found = append(found, variableNaming{fd.Name.Name, v})
 				}
 			}
 			return true
@@ -147,10 +141,8 @@ func stdioRefusals(reg []Setting) []refusalText {
 func hintVariables(texts []refusalText, variables map[string]bool) map[string][]string {
 	found := map[string][]string{}
 	for _, t := range texts {
-		for _, v := range variableRef.FindAllString(t.text, -1) {
-			if variables[v] {
-				found[v] = append(found[v], t.owner)
-			}
+		for _, v := range spelled(t.text, variables) {
+			found[v] = append(found[v], t.owner)
 		}
 	}
 	return found
@@ -305,25 +297,16 @@ func TestOutsideConfigASecretTheEnvironmentMayHoldIsNamedAsGiven(t *testing.T) {
 		if strings.HasPrefix(rel, "internal/config/") {
 			return // TestNoRefusalNamesASettingByItsVariableWhateverTheSource
 		}
-		for _, d := range f.Decls {
-			where := rel + " " + declName(d)
-			ast.Inspect(d, func(n ast.Node) bool {
-				lit, ok := n.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					return true
-				}
-				s, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, v := range variableRef.FindAllString(s, -1) {
-					if names[v] {
-						found = append(found, where+": "+v)
+		eachDecl(f, func(owner string, n ast.Node) {
+			ast.Inspect(n, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					for _, v := range spelledVariables(t, lit.Value, names) {
+						found = append(found, rel+" "+owner+": "+v)
 					}
 				}
 				return true
 			})
-		}
+		})
 	})
 	want := []string{
 		"internal/server/newepoch.go ErrNewEpochNeedsPostgres: BYWARD_STORE_POSTGRES_DSN_FILE", // new-epoch without a PostgreSQL store: the setting to give
@@ -333,18 +316,23 @@ func TestOutsideConfigASecretTheEnvironmentMayHoldIsNamedAsGiven(t *testing.T) {
 	}
 }
 
-// declName names a top-level declaration for a scan's report: a function by its name, a var or const
-// by its first name.
-func declName(d ast.Decl) string {
-	switch d := d.(type) {
-	case *ast.FuncDecl:
-		return d.Name.Name
-	case *ast.GenDecl:
-		for _, s := range d.Specs {
-			if v, ok := s.(*ast.ValueSpec); ok && len(v.Names) > 0 {
-				return v.Names[0].Name
-			}
+// spelled are the variables, among variables, that text spells, in order.
+func spelled(text string, variables map[string]bool) []string {
+	var out []string
+	for _, v := range variableRef.FindAllString(text, -1) {
+		if variables[v] {
+			out = append(out, v)
 		}
 	}
-	return ""
+	return out
+}
+
+// spelledVariables is spelled for a string literal as written.
+func spelledVariables(t *testing.T, lit string, variables map[string]bool) []string {
+	t.Helper()
+	s, err := strconv.Unquote(lit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spelled(s, variables)
 }

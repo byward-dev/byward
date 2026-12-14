@@ -154,8 +154,8 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 			t.Fatalf("NewEpoch = %d, %q, %v; want epoch 2 in a store named by its database, never the password", epoch, where, err)
 		}
 		if out := logs.String(); strings.Count(out, `"event":"store_restored"`) != 1 || !strings.Contains(out, `"reason":"operator new-epoch"`) ||
-			!restoreLineNames(out, "dbname="+db) || strings.Contains(out, srv.Password) {
-			t.Fatalf("want one store_restored record with the operator's reason, a warning naming the database, and no password:\n%s", out)
+			!restoreLineNames(out, "dbname="+db) || !restoreLineNames(out, `"setting":"BYWARD_STORE_POSTGRES_DSN_FILE"`) || strings.Contains(out, srv.Password) {
+			t.Fatalf("want one store_restored record with the operator's reason, a warning naming the database and its setting as given, and no password:\n%s", out)
 		}
 		for _, r := range []*replica{a, b} {
 			if code, body := postRefresh(t, r.s, rt); code != http.StatusBadRequest || body["error"] != "invalid_grant" {

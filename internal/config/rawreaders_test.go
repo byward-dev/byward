@@ -128,17 +128,6 @@ func rawReadsOf(t *testing.T, name string, src any) []rawRead {
 			return true
 		})
 	}
-	for _, d := range f.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			scan(d.Name.Name, d)
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				if vs, ok := spec.(*ast.ValueSpec); ok {
-					scan(vs.Names[0].Name, vs)
-				}
-			}
-		}
-	}
+	eachDecl(f, scan)
 	return out
 }

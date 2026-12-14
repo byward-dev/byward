@@ -524,20 +524,7 @@ func urlReadsOf(name string, src any) (urlReads, error) {
 			}
 		}
 	}
-	for _, d := range file.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			if d.Body != nil {
-				check(d.Name.Name, d.Body)
-			}
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				if vs, ok := spec.(*ast.ValueSpec); ok {
-					check(vs.Names[0].Name, vs)
-				}
-			}
-		}
-	}
+	eachDecl(file, check)
 	return reads, nil
 }
 
