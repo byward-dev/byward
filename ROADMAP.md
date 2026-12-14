@@ -64,8 +64,9 @@ The order of the next releases, with no dates promised:
   ([#902](https://github.com/byward-dev/byward/issues/902), [#903](https://github.com/byward-dev/byward/issues/903)),
   with a test that runs two replicas ([#905](https://github.com/byward-dev/byward/issues/905)), and
   sizing figures ([#906](https://github.com/byward-dev/byward/issues/906)).
-- **v0.9:** the first part of gateway mode ([ADR-0036](docs/adr/0036-resource-modes.md)), accepted
-  after its prototype ([#907](https://github.com/byward-dev/byward/issues/907)): slices 1 to 5. One
+- **v0.9:** gateway mode ([ADR-0036](docs/adr/0036-resource-modes.md)), accepted after its
+  prototype ([#907](https://github.com/byward-dev/byward/issues/907)). It is cut once slices 1 to 5
+  are in, and every later slice merged by then ships with it. With slices 1 to 5, one
   resource serves the tools, prompts and resources of several HTTP upstreams under prefixed names,
   leaves out an upstream that cannot answer and retries it, and serves 2025-11-25 clients through a
   sealed session, on several replicas with no session affinity
@@ -80,9 +81,9 @@ The order of the next releases, with no dates promised:
   Then the real client runs and the guide to connecting each client
   ([#869](https://github.com/byward-dev/byward/issues/869)); and Harden-Runner in CI
   ([#265](https://github.com/byward-dev/byward/issues/265)).
-- **v0.10:** the rest of gateway mode
+- **v0.10:** the gateway slices not in v0.9
   ([#968](https://github.com/byward-dev/byward/issues/968) to
-  [#980](https://github.com/byward-dev/byward/issues/980)), including:
+  [#980](https://github.com/byward-dev/byward/issues/980)), among them:
   - 2025-11-25 and stdio upstreams;
   - `list_changed`;
   - tool permissions;
