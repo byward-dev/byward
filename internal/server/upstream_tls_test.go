@@ -19,6 +19,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/testcert"
 )
@@ -88,7 +89,8 @@ func TestDoctorNamesTheGatewayUpstreamOfEachTLSRow(t *testing.T) {
 // #1006: every per-upstream check of a gateway resource names its upstream, in JSON and in text, and
 // a direct resource's names none. It walks the report rather than a list of checks: in a gateway
 // whose two upstreams are set up alike, a check that reports per upstream has one row for each, so
-// any new per-upstream row is held to the rule without a test of its own.
+// any new per-upstream row is held to the rule without a test of its own. Two IdPs, since Entra
+// issues no ID-JAGs and the ID-JAG warning is per upstream too.
 func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 	now := time.Now()
 	cert := testcert.Issue(t, testcert.Options{Client: true, Leaf: testcert.Valid(now, 90)})
@@ -99,61 +101,94 @@ func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 	plainUpstream := func(name string) map[string]any { // plain HTTP, for the upstream hop row
 		return map[string]any{"name": name, "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true}
 	}
-	raw, _ := json.Marshal(map[string]any{"resources": []any{
-		map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": []any{tlsUpstream("a"), tlsUpstream("b")}},
-		map[string]any{"name": "h", "path": "/h", "scope": "tools", "upstreams": []any{plainUpstream("a"), plainUpstream("b")}},
-		map[string]any{"name": "d", "path": "/d", "scope": "tools", "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true},
-	}})
-	cfg := loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
-	// A public address, so the plain HTTP upstreams' hop row reports (upstreamHopResult).
-	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: fakeEntra(t), Proxy: &http.Client{Transport: refuse{}}, Resolve: resolvesTo("mcp.internal", "1.1.1.1")})
-	if err != nil {
-		t.Fatal(err)
+	exchangeUpstream := func(name string) map[string]any { // the user's IdP token, which refuses ID-JAGs
+		return map[string]any{"name": name, "upstream-url": "http://mcp.internal:8080/mcp", "obo-audience": "api-a", "obo-scopes": []string{"api-a"}}
 	}
-	var text, js strings.Builder
-	rep.WriteText(&text)
-	if err := rep.WriteJSON(&js); err != nil {
-		t.Fatal(err)
+	direct := map[string]any{"name": "d", "path": "/d", "scope": "tools", "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true}
+	keycloak := func(t *testing.T) ([]string, *http.Client) {
+		app := fakeidp.Client{ID: "byward", Secrets: []string{"s3cret"}, TokenExchange: true, ExchangeScopes: exchangeAudiences}
+		fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(app))
+		fake.Set(fakeidp.WithIssuer(fake.URL() + "/realms/byward"))
+		return oidcEnv(t, "keycloak", fake.Issuer(), app.ID, app.Secrets[0], "BYWARD_DEV=true", "BYWARD_ID_JAG=true"), fake.HTTPClient()
 	}
-	var decoded struct {
-		Checks []struct{ Name, Resource, Upstream string } `json:"checks"`
-	}
-	if err := json.Unmarshal([]byte(js.String()), &decoded); err != nil {
-		t.Fatal(err)
-	}
-	type key struct{ resource, name string }
-	upstreams := map[key][]string{}
-	for _, c := range decoded.Checks {
-		k := key{c.Resource, c.Name}
-		upstreams[k] = append(upstreams[k], c.Upstream)
-	}
-	perUpstream := map[string]bool{}
-	for k, ups := range upstreams {
-		switch {
-		case k.resource == "d" || k.resource == "":
-			if slices.ContainsFunc(ups, func(u string) bool { return u != "" }) {
-				t.Errorf("%s of resource %q names an upstream: %q", k.name, k.resource, ups)
+	for name, tc := range map[string]struct {
+		idp       func(*testing.T) ([]string, *http.Client)
+		resources []any
+		reached   []string // every per-upstream check a gateway has today, with this IdP
+	}{
+		"entra": {
+			idp: func(t *testing.T) ([]string, *http.Client) { return authEnv(t), fakeEntra(t) },
+			resources: []any{
+				map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": []any{tlsUpstream("a"), tlsUpstream("b")}},
+				map[string]any{"name": "h", "path": "/h", "scope": "tools", "upstreams": []any{plainUpstream("a"), plainUpstream("b")}},
+				direct,
+			},
+			// stdio isolation is not one yet: a stdio upstream in a gateway resource is not built
+			// (config/gateway.go; ADR-0036 §14 plans it).
+			reached: []string{"upstream", "upstream TLS client certificate", "upstream TLS CA bundle", "upstream hop", "identity headers"},
+		},
+		"keycloak, ID-JAG on": {
+			idp: keycloak,
+			resources: []any{
+				map[string]any{"name": "x", "path": "/x", "scope": "tools", "upstreams": []any{exchangeUpstream("a"), exchangeUpstream("b")}},
+				direct,
+			},
+			reached: []string{"upstream", doctor.CheckIDJAGIssuer.Name()},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, idp := tc.idp(t)
+			raw, _ := json.Marshal(map[string]any{"resources": tc.resources})
+			cfg := loadResourcesFile(t, env, fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
+			// A public address, so the plain HTTP upstreams' hop row reports (upstreamHopResult).
+			rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: idp, Proxy: &http.Client{Transport: refuse{}}, Resolve: resolvesTo("mcp.internal", "1.1.1.1")})
+			if err != nil {
+				t.Fatal(err)
 			}
-		case len(ups) > 1:
-			perUpstream[k.name] = true
-			if slices.Sort(ups); !slices.Equal(ups, []string{"a", "b"}) {
-				t.Errorf("%s of resource %s: rows name upstreams %q, want a and b", k.name, k.resource, ups)
+			var text, js strings.Builder
+			rep.WriteText(&text)
+			if err := rep.WriteJSON(&js); err != nil {
+				t.Fatal(err)
 			}
-			for _, u := range ups {
-				if line := k.name + " (resource " + k.resource + ", upstream " + u + "): "; !strings.Contains(text.String(), line) {
-					t.Errorf("no text line %q", line)
+			var decoded struct {
+				Checks []struct{ Name, Resource, Upstream string } `json:"checks"`
+			}
+			if err := json.Unmarshal([]byte(js.String()), &decoded); err != nil {
+				t.Fatal(err)
+			}
+			type key struct{ resource, name string }
+			upstreams := map[key][]string{}
+			for _, c := range decoded.Checks {
+				k := key{c.Resource, c.Name}
+				upstreams[k] = append(upstreams[k], c.Upstream)
+			}
+			perUpstream := map[string]bool{}
+			for k, ups := range upstreams {
+				switch {
+				case k.resource == "d" || k.resource == "":
+					if slices.ContainsFunc(ups, func(u string) bool { return u != "" }) {
+						t.Errorf("%s of resource %q names an upstream: %q", k.name, k.resource, ups)
+					}
+				case len(ups) > 1:
+					perUpstream[k.name] = true
+					if slices.Sort(ups); !slices.Equal(ups, []string{"a", "b"}) {
+						t.Errorf("%s of resource %s: rows name upstreams %q, want a and b", k.name, k.resource, ups)
+					}
+					for _, u := range ups {
+						if line := k.name + " (resource " + k.resource + ", upstream " + u + "): "; !strings.Contains(text.String(), line) {
+							t.Errorf("no text line %q", line)
+						}
+					}
+				case ups[0] != "":
+					t.Errorf("%s of resource %s: one row, naming upstream %q", k.name, k.resource, ups[0])
 				}
 			}
-		case ups[0] != "":
-			t.Errorf("%s of resource %s: one row, naming upstream %q", k.name, k.resource, ups[0])
-		}
-	}
-	// The walk reached every per-upstream check a gateway has today; stdio isolation is not one yet:
-	// a stdio upstream in a gateway resource is not built (config/gateway.go; ADR-0036 §14 plans it).
-	for _, name := range []string{"upstream", "upstream TLS client certificate", "upstream TLS CA bundle", "upstream hop", "identity headers"} {
-		if !perUpstream[name] {
-			t.Errorf("the walk never reached %q per upstream:\n%s", name, text.String())
-		}
+			for _, name := range tc.reached {
+				if !perUpstream[name] {
+					t.Errorf("the walk never reached %q per upstream:\n%s", name, text.String())
+				}
+			}
+		})
 	}
 }
 
