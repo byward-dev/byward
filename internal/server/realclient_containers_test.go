@@ -63,6 +63,9 @@ type containerClient struct {
 	refreshes bool
 	// gaps are rows byward fails today, each skipped with its issue until fixed.
 	gaps map[string]string
+	// defaultAud runs private_key_jwt once more with the client's own default assertion aud, not
+	// byward's token endpoint (#997).
+	defaultAud bool
 }
 
 var containerClients = map[string]containerClient{
@@ -76,13 +79,12 @@ var containerClients = map[string]containerClient{
 		sends: map[string]string{"none": "none", "client_secret_basic": "client_secret_basic", "client_secret_post": "client_secret_basic",
 			"private_key_jwt": "private_key_jwt"},
 		refreshes: true,
-		// Its private_key_jwt row sets aud to byward's token endpoint, which byward requires. The
-		// helper's default is the issuer, which RFC 10070 §4 makes the only value allowed.
+		// Its private_key_jwt row sets aud to byward's token endpoint; private_key_jwt_default_aud
+		// leaves the helper's default, the issuer, which RFC 10070 §4 makes the only value allowed
+		// and byward accepts too (#997).
 		// It sends HTTP Basic unencoded, not as RFC 6749 §2.3.1 asks; byward compares the secret as
 		// sent too (#1001), and every row's secret has + and %.
-		gaps: map[string]string{
-			"private_key_jwt_default_aud": "TypeScript SDK 1.32.2's default client assertion aud is the issuer; refused until #997",
-		}},
+		defaultAud: true},
 	// mcp 2.3.0 (requirements.txt, hashes, wheels only). It sends the method its client record
 	// names (OAuthContext.prepare_token_auth).
 	"PythonSDK": {dir: "python", image: pythonImage,
@@ -158,7 +160,12 @@ func TestIntegrationRealClientsSignInAndCallATool(t *testing.T) {
 						}
 						t.Skip(why)
 					}
-					containerClientSignsIn(t, c, image, work, staticClientFor(t, method), sends)
+					containerClientSignsIn(t, c, image, work, staticClientFor(t, method), sends, false)
+				})
+			}
+			if c.defaultAud {
+				t.Run("private_key_jwt_default_aud", func(t *testing.T) {
+					containerClientSignsIn(t, c, image, work, staticClientFor(t, "private_key_jwt"), c.sends["private_key_jwt"], true)
 				})
 			}
 			for row, why := range c.gaps {
@@ -168,8 +175,9 @@ func TestIntegrationRealClientsSignInAndCallATool(t *testing.T) {
 	}
 }
 
-// containerClientSignsIn runs c, installed in work, signing in as client and calling the tool.
-func containerClientSignsIn(t *testing.T, c containerClient, image, work string, client staticClient, sends string) {
+// containerClientSignsIn runs c, installed in work, signing in as client and calling the tool. With
+// defaultAud, a private_key_jwt client's assertion has its own default aud, not the token endpoint.
+func containerClientSignsIn(t *testing.T, c containerClient, image, work string, client staticClient, sends string, defaultAud bool) {
 	t.Helper()
 	env := newRealClientEnvAs(t, client)
 	credentials := ""
@@ -177,7 +185,10 @@ func containerClientSignsIn(t *testing.T, c containerClient, image, work string,
 		credentials = "/w/credentials.json"
 		file := map[string]any{"method": client.Method, "secret": client.Secret}
 		if client.Key != nil {
-			file = map[string]any{"jwk": client.jwk(true), "audience": env.public + "/token"}
+			file = map[string]any{"jwk": client.jwk(true)}
+			if !defaultAud {
+				file["audience"] = env.public + "/token"
+			}
 		}
 		b, err := json.Marshal(file)
 		if err != nil {
