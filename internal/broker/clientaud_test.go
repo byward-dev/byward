@@ -17,7 +17,7 @@ import (
 // /token and /revoke accept a client assertion whose aud is the token endpoint (RFC 7523) or the
 // issuer alone (RFC 10070 §4, the MCP TypeScript SDK's default), as the metadata advertises them, and
 // refuse a near miss of either (#997).
-func TestClientAssertionAudIsTheTokenEndpointOrTheIssuer(t *testing.T) {
+func TestClientAssertionAudIsTheTokenEndpointOrTheIssuerAlone(t *testing.T) {
 	cert := fakeidp.NewCertificate(t)
 	// The client set up as in TestClientAssertionAtTokenAndRevokeIgnoresKeysTheAssertionOffers.
 	jwks, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &cert.Key.PublicKey, KeyID: "k0", Use: "sig", Algorithm: "PS256"}}})
@@ -37,7 +37,11 @@ func TestClientAssertionAudIsTheTokenEndpointOrTheIssuer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	advertisedIssuer, advertisedToken := md["issuer"].(string), md["token_endpoint"].(string)
+	advertisedIssuer, okIssuer := md["issuer"].(string)
+	advertisedToken, okToken := md["token_endpoint"].(string)
+	if !okIssuer || !okToken {
+		t.Fatalf("the metadata has no issuer or token_endpoint string: %v", md)
+	}
 	for _, tc := range []struct {
 		name string
 		aud  any
@@ -49,11 +53,17 @@ func TestClientAssertionAudIsTheTokenEndpointOrTheIssuer(t *testing.T) {
 		{"the issuer and the token endpoint", []any{advertisedIssuer, advertisedToken}, true},
 		{"the issuer beside another value", []any{advertisedIssuer, "https://other.example"}, false},
 		{"the issuer with a trailing slash", advertisedIssuer + "/", false},
+		{"the issuer with a trailing slash, one-element array", []any{advertisedIssuer + "/"}, false},
 		{"the token endpoint with a trailing slash", advertisedToken + "/", false},
 	} {
-		for endpoint, form := range map[string]url.Values{
-			"token":  {"grant_type": {"refresh_token"}, "refresh_token": {"unknown"}},
-			"revoke": {"token": {"unknown"}},
+		// authorized is the status once the client is authenticated (refresh.go and revoke.go
+		// authenticate first): the token in form is unknown.
+		for endpoint, ep := range map[string]struct {
+			form       url.Values
+			authorized int
+		}{
+			"token":  {url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"unknown"}}, http.StatusBadRequest},
+			"revoke": {url.Values{"token": {"unknown"}}, http.StatusOK},
 		} {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
 				s, err := cert.SignJWT("PS256", map[string]any{"kid": "k0"}, map[string]any{"iss": "jwt", "sub": "jwt", "aud": tc.aud,
@@ -62,14 +72,17 @@ func TestClientAssertionAudIsTheTokenEndpointOrTheIssuer(t *testing.T) {
 					t.Fatal(err)
 				}
 				f := url.Values{"client_id": {"jwt"}, "client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}, "client_assertion": {s}}
-				for k, v := range form {
+				for k, v := range ep.form {
 					f[k] = v
 				}
 				res := e.do(t, "POST", "/"+endpoint, f, nil)
 				_ = res.Body.Close()
-				// Once the client is authenticated, the unknown token gets 400 at /token and 200 at /revoke.
-				if refused := res.StatusCode == http.StatusUnauthorized; refused == tc.ok {
-					t.Fatalf("aud %v: status %d, want accepted %v", tc.aud, res.StatusCode, tc.ok)
+				want := http.StatusUnauthorized
+				if tc.ok {
+					want = ep.authorized
+				}
+				if res.StatusCode != want {
+					t.Fatalf("aud %v: status %d, want %d", tc.aud, res.StatusCode, want)
 				}
 			})
 		}

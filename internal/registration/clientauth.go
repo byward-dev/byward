@@ -243,26 +243,7 @@ func (a Audience) accepts(aud any) bool {
 	if audienceContains(aud, a.TokenEndpoint) {
 		return true
 	}
-	if a.Issuer == "" {
-		return false
-	}
-	switch v := aud.(type) {
-	case string:
-		return v == a.Issuer
-	case []any:
-		s, ok := soleString(v)
-		return ok && s == a.Issuer
-	}
-	return false
-}
-
-// soleString is the one string in v, if v holds exactly one value and it is a string.
-func soleString(v []any) (string, bool) {
-	if len(v) != 1 {
-		return "", false
-	}
-	s, ok := v[0].(string)
-	return s, ok
+	return a.Issuer != "" && idp.OnlyAudience(aud, a.Issuer)
 }
 
 func audienceContains(aud any, want string) bool {

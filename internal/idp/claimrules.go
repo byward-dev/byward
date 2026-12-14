@@ -7,7 +7,8 @@ import (
 
 // OnlyAudience is aud naming want and nothing else: a string, or an array of that one string. ID
 // tokens (OIDC Core §3.1.3.7 step 3), Entra app-only tokens (ADR-0022 §3) and ID-JAGs (ADR-0034
-// §3) trust no audience besides ours.
+// §3) trust no audience besides ours; a client assertion naming our issuer does too (RFC 10070 §4,
+// ADR-0008 §6).
 func OnlyAudience(aud any, want string) bool {
 	switch a := aud.(type) {
 	case string:

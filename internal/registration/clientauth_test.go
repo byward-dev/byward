@@ -162,6 +162,9 @@ func TestAuthenticate(t *testing.T) {
 		"jwt aud another URL": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": "https://other.example"})
 		}, reason: "aud"},
+		"jwt aud another URL, one-element array": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{"https://other.example"}})
+		}, reason: "aud"},
 		"jwt aud empty":                      {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": ""}) }, reason: "aud"},
 		"jwt aud empty array":                {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{}}) }, reason: "aud"},
 		"jwt aud not a string":               {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": 42}) }, reason: "aud"},
@@ -468,5 +471,16 @@ func TestATokenRequestPresentsTheMethodItsCredentialUses(t *testing.T) {
 				t.Fatalf("PresentedMethod = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// An Audience without an issuer accepts no empty aud through the issuer rule: an unset issuer is not
+// a sole audience to match. Production always sets one (broker.New refuses an empty issuer).
+func TestAnAudienceWithoutAnIssuerDoesNotMatchAnEmptyAud(t *testing.T) {
+	a := Audience{TokenEndpoint: tokenEndpoint}
+	for _, aud := range []any{"", []any{""}} {
+		if a.accepts(aud) {
+			t.Errorf("aud %#v accepted with no issuer set", aud)
+		}
 	}
 }
