@@ -94,7 +94,7 @@ func (c staticClient) RedirectAllowed(u string) error {
 	}
 	return nil
 }
-func (c staticClient) Authenticate(_ context.Context, f url.Values, h http.Header, _ string, _ time.Time) error {
+func (c staticClient) Authenticate(_ context.Context, f url.Values, h http.Header, _ registration.Audience, _ time.Time) error {
 	if user, _, ok := (&http.Request{Header: h}).BasicAuth(); ok {
 		if u, err := url.QueryUnescape(user); err != nil || u != c.id {
 			return errors.New("Basic client ID mismatch")

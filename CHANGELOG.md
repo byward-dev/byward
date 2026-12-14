@@ -42,6 +42,11 @@ What changed in each byward release, for the operators who run it. The format fo
   TypeScript SDK, which sends the secret without the form-encoding RFC 6749 §2.3.1 asks for. byward
   compares the Basic secret form-decoded and, failing that, as sent, both in constant time
   ([#1003](https://github.com/byward-dev/byward/pull/1003), [#1001](https://github.com/byward-dev/byward/issues/1001)).
+- **A `private_key_jwt` client assertion may name the issuer as its `aud`:** `/token` and `/revoke`
+  accept an assertion whose `aud` is byward's issuer alone, as RFC 10070 asks and the MCP TypeScript
+  SDK's `createPrivateKeyJwtAuth` sends by default. Such a client was refused with `invalid_client`
+  before. The token endpoint is still accepted, as before
+  ([#997](https://github.com/byward-dev/byward/issues/997)).
 
 ## [0.8.0] - 2026-12-13
 

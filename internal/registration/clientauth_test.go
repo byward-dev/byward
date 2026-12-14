@@ -27,7 +27,12 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
-const tokenEndpoint = "https://proxy.example/token"
+const (
+	issuer        = "https://proxy.example"
+	tokenEndpoint = issuer + "/token"
+)
+
+var audience = Audience{Issuer: issuer, TokenEndpoint: tokenEndpoint}
 
 var now = time.Unix(1_800_000_000, 0)
 
@@ -68,7 +73,7 @@ func (e *authEnv) auth(t *testing.T, id string, form url.Values, h http.Header) 
 	if h == nil {
 		h = http.Header{}
 	}
-	return c.Authenticate(context.Background(), form, h, tokenEndpoint, now)
+	return c.Authenticate(context.Background(), form, h, audience, now)
 }
 
 func (e *authEnv) assertion(t *testing.T, signer *fakeidp.Certificate, alg string, override map[string]any) url.Values {
@@ -138,9 +143,36 @@ func TestAuthenticate(t *testing.T) {
 		"jwt wrong aud": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": "https://other.example/token"})
 		}, reason: "aud"},
-		"jwt wrong iss": {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"iss": "post"}) }, reason: "iss and sub"},
-		"jwt wrong sub": {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"sub": "post"}) }, reason: "iss and sub"},
-		"jwt no exp":    {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"exp": nil}) }, reason: "no exp"},
+		// RFC 10070 §4: the issuer as the sole aud, as the MCP TypeScript SDK sends by default.
+		"jwt aud issuer":                    {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": issuer}) }},
+		"jwt aud issuer, one-element array": {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer}}) }},
+		"jwt aud issuer and token endpoint": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer, tokenEndpoint}})
+		}},
+		"jwt aud issuer beside another value": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer, "https://other.example"}})
+		}, reason: "aud"},
+		"jwt aud issuer twice": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer, issuer}})
+		}, reason: "aud"},
+		"jwt aud issuer with a trailing slash": {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": issuer + "/"}) }, reason: "aud"},
+		"jwt aud issuer in another case": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": "https://PROXY.example"})
+		}, reason: "aud"},
+		"jwt aud another URL": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": "https://other.example"})
+		}, reason: "aud"},
+		"jwt aud another URL, one-element array": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{"https://other.example"}})
+		}, reason: "aud"},
+		"jwt aud empty":                      {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": ""}) }, reason: "aud"},
+		"jwt aud empty array":                {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{}}) }, reason: "aud"},
+		"jwt aud not a string":               {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": 42}) }, reason: "aud"},
+		"jwt aud array holding a non-string": {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{42}}) }, reason: "aud"},
+		"jwt no aud":                         {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": nil}) }, reason: "aud"},
+		"jwt wrong iss":                      {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"iss": "post"}) }, reason: "iss and sub"},
+		"jwt wrong sub":                      {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"sub": "post"}) }, reason: "iss and sub"},
+		"jwt no exp":                         {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"exp": nil}) }, reason: "no exp"},
 		"jwt expired": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"exp": now.Add(-AssertionLeeway).Unix()})
 		}, reason: "expired"},
@@ -255,11 +287,11 @@ func TestRedirectAllowedUsesRegisteredURIs(t *testing.T) {
 func TestAuthenticateWithNilHeader(t *testing.T) {
 	e := newAuthEnv(t)
 	c, _ := e.reg.Client(context.Background(), "basic")
-	if err := c.Authenticate(context.Background(), url.Values{}, nil, tokenEndpoint, now); !errors.Is(err, ErrInvalidClient) {
+	if err := c.Authenticate(context.Background(), url.Values{}, nil, audience, now); !errors.Is(err, ErrInvalidClient) {
 		t.Fatalf("err = %v", err)
 	}
 	cli, _ := e.reg.Client(context.Background(), "cli")
-	if err := cli.Authenticate(context.Background(), url.Values{}, nil, tokenEndpoint, now); err != nil {
+	if err := cli.Authenticate(context.Background(), url.Values{}, nil, audience, now); err != nil {
 		t.Fatalf("public client with nil header: %v", err)
 	}
 }
@@ -408,7 +440,7 @@ func TestAClientAssertionIsAcceptedForTheAdvertisedAlgorithmsOnly(t *testing.T) 
 				t.Fatal(err)
 			}
 			form := url.Values{"client_id": {"jwt"}, "client_assertion_type": {clientAssertionType}, "client_assertion": {raw}}
-			err = client.Authenticate(context.Background(), form, http.Header{}, tokenEndpoint, now)
+			err = client.Authenticate(context.Background(), form, http.Header{}, audience, now)
 			switch advertised := slices.Contains(AssertionAlgs(), c.alg); {
 			case advertised && err != nil:
 				t.Fatalf("an advertised algorithm is refused: %v", err)
@@ -439,5 +471,16 @@ func TestATokenRequestPresentsTheMethodItsCredentialUses(t *testing.T) {
 				t.Fatalf("PresentedMethod = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// An Audience without an issuer accepts no empty aud through the issuer rule: an unset issuer is not
+// a sole audience to match. Production always sets one (broker.New refuses an empty issuer).
+func TestAnAudienceWithoutAnIssuerDoesNotMatchAnEmptyAud(t *testing.T) {
+	a := Audience{TokenEndpoint: tokenEndpoint}
+	for _, aud := range []any{"", []any{""}} {
+		if a.accepts(aud) {
+			t.Errorf("aud %#v accepted with no issuer set", aud)
+		}
 	}
 }

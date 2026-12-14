@@ -82,8 +82,8 @@ func (c clientAuth) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.Str
 
 // Authenticate checks the credentials of a /token or /revoke request: one of the registered
 // methods, a matching client_id, secrets compared in constant time, and private_key_jwt per RFC 7523
-// with aud = tokenEndpoint, exp at most 5 min ahead and a jti replay check.
-func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header http.Header, tokenEndpoint string, now time.Time) error {
+// with an aud the Audience accepts, exp at most 5 min ahead and a jti replay check.
+func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header http.Header, aud Audience, now time.Time) error {
 	basic, hasBasic, err := basicAuth(header)
 	if err != nil {
 		return invalid("Basic client ID is not form-encoded")
@@ -118,7 +118,7 @@ func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header h
 		if form.Get("client_assertion_type") != clientAssertionType {
 			return invalid("client_assertion_type")
 		}
-		return c.checkAssertion(ctx, form.Get("client_assertion"), tokenEndpoint, now)
+		return c.checkAssertion(ctx, form.Get("client_assertion"), aud, now)
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func (c *clientAuth) checkSecret(got string) error {
 	return nil
 }
 
-func (c *clientAuth) checkAssertion(ctx context.Context, raw, tokenEndpoint string, now time.Time) error {
+func (c *clientAuth) checkAssertion(ctx context.Context, raw string, aud Audience, now time.Time) error {
 	claims, err := idp.VerifySignature(ctx, raw, c.keys, assertionAlgs)
 	if errors.Is(err, idp.ErrKeysUnavailable) {
 		if keysTransient(err) { // a jwks_uri that cannot be fetched for now is not a failed authentication (§6.1)
@@ -209,8 +209,8 @@ func (c *clientAuth) checkAssertion(ctx context.Context, raw, tokenEndpoint stri
 	if idp.StringClaim(claims, "iss") != c.id || idp.StringClaim(claims, "sub") != c.id {
 		return invalid("client assertion iss and sub must be the client ID")
 	}
-	if !audienceContains(claims["aud"], tokenEndpoint) {
-		return invalid("client assertion aud is not our token endpoint")
+	if !aud.accepts(claims["aud"]) {
+		return invalid("client assertion aud is neither our token endpoint nor our issuer alone")
 	}
 	exp, err := idp.CheckTimes(claims, now, idp.TimeRules{MaxAhead: MaxAssertionLifetime})
 	switch {
@@ -232,6 +232,18 @@ func (c *clientAuth) checkAssertion(ctx context.Context, raw, tokenEndpoint stri
 		return invalid("client assertion replayed")
 	}
 	return nil
+}
+
+// accepts reports whether a client assertion's aud names this server: the token endpoint anywhere
+// in it (RFC 7523 §3), else the issuer as its sole value, a string or a one-element array (RFC 10070
+// §4). Both compare as exact strings (RFC 10070 §4: Simple String Comparison), so a trailing slash
+// or another case is another audience. RFC 10070 also refuses the token endpoint, and any value
+// beside the issuer; refusing those is step 2 of #997, a breaking change decided at a release cut.
+func (a Audience) accepts(aud any) bool {
+	if audienceContains(aud, a.TokenEndpoint) {
+		return true
+	}
+	return a.Issuer != "" && idp.OnlyAudience(aud, a.Issuer)
 }
 
 func audienceContains(aud any, want string) bool {

@@ -143,7 +143,7 @@ func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, 
 		b.tokenFail(w, r, clientAuthFailed)
 		return nil, false
 	}
-	if err := client.Authenticate(ctx, f, r.Header, b.tokenEndpoint(), now); err != nil {
+	if err := client.Authenticate(ctx, f, r.Header, b.audience(), now); err != nil {
 		if errors.Is(err, registration.ErrReplayCheckUnavailable) { // the store, not the client, failed
 			b.unavailable(w, r, "client assertion replay check failed", err)
 			return nil, false

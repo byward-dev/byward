@@ -219,6 +219,12 @@ func New(cfg Config) (*Broker, error) {
 func (b *Broker) callbackPath() string  { return "/callback/" + b.cfg.IdPName }
 func (b *Broker) tokenEndpoint() string { return b.cfg.Issuer + "/token" }
 
+// audience is what a client assertion may name as its aud: the token endpoint anywhere in it, or
+// the issuer alone.
+func (b *Broker) audience() registration.Audience {
+	return registration.Audience{Issuer: b.cfg.Issuer, TokenEndpoint: b.tokenEndpoint()}
+}
+
 // Register adds the broker's routes to mux.
 func (b *Broker) Register(mux *http.ServeMux) {
 	md := b.metadataHandler()

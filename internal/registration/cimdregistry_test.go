@@ -328,11 +328,11 @@ func TestCIMDClientsAuthenticateWithAnyListedMethod(t *testing.T) {
 			}
 			form := e.assertion(t, e.cert, "PS256", map[string]any{"iss": cimdID, "sub": cimdID})
 			form.Set("client_id", cimdID)
-			err = c.Authenticate(context.Background(), form, http.Header{}, tokenEndpoint, now)
+			err = c.Authenticate(context.Background(), form, http.Header{}, audience, now)
 			if (err == nil) != tc.jwtOK || (tc.jwtErr != "" && !strings.Contains(fmt.Sprint(err), tc.jwtErr)) || errors.Is(err, ErrUnavailable) != tc.unavailable || errors.Is(err, ErrKeysRefused) != tc.refused {
 				t.Fatalf("private_key_jwt: err = %v, want ok %v (error containing %q), temporary %v, keys refused %v", err, tc.jwtOK, tc.jwtErr, tc.unavailable, tc.refused)
 			}
-			if err := c.Authenticate(context.Background(), url.Values{"client_id": {cimdID}}, http.Header{}, tokenEndpoint, now); (err == nil) != tc.noneOK {
+			if err := c.Authenticate(context.Background(), url.Values{"client_id": {cimdID}}, http.Header{}, audience, now); (err == nil) != tc.noneOK {
 				t.Fatalf("none: err = %v, want ok %v", err, tc.noneOK)
 			}
 		})

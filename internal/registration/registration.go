@@ -64,8 +64,15 @@ type Client interface {
 	// says "registered X, sent Y" and is safe to show on the error page.
 	RedirectAllowed(redirectURI string) error
 	// Authenticate checks the client's credentials in a /token or /revoke request (constant-time
-	// for secrets; private_key_jwt: aud = tokenEndpoint, short exp, jti replay check).
-	Authenticate(ctx context.Context, form url.Values, header http.Header, tokenEndpoint string, now time.Time) error
+	// for secrets; private_key_jwt: an aud the Audience accepts, short exp, jti replay check).
+	Authenticate(ctx context.Context, form url.Values, header http.Header, aud Audience, now time.Time) error
+}
+
+// Audience is what a private_key_jwt client assertion may name as its aud: the token endpoint,
+// anywhere in aud (RFC 7523 §3), or the issuer as the sole value (RFC 10070 §4).
+type Audience struct {
+	Issuer        string
+	TokenEndpoint string
 }
 
 // Registry finds clients by ID.

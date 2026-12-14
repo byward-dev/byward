@@ -369,7 +369,7 @@ func TestAClientWithInlineKeysAuthenticatesWithThem(t *testing.T) {
 	}
 	form := e.assertion(t, e.cert, "PS256", map[string]any{"iss": reg.ClientID, "sub": reg.ClientID})
 	form.Set("client_id", reg.ClientID)
-	if err := cl.Authenticate(context.Background(), form, http.Header{}, tokenEndpoint, now); err != nil {
+	if err := cl.Authenticate(context.Background(), form, http.Header{}, audience, now); err != nil {
 		t.Fatalf("assertion signed with the registered key: %v", err)
 	}
 }
