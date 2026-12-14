@@ -84,11 +84,11 @@ func (c clientAuth) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.Str
 // methods, a matching client_id, secrets compared in constant time, and private_key_jwt per RFC 7523
 // with aud = tokenEndpoint, exp at most 5 min ahead and a jti replay check.
 func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header http.Header, tokenEndpoint string, now time.Time) error {
-	basicID, basicSecret, hasBasic, err := basicAuth(header)
+	basic, hasBasic, err := basicAuth(header)
 	if err != nil {
-		return invalid("Basic credentials are not form-encoded")
+		return invalid("Basic client ID is not form-encoded")
 	}
-	if hasBasic && basicID != c.id {
+	if hasBasic && basic.id != c.id {
 		return invalid("Basic client ID does not match")
 	}
 	if id := form.Get("client_id"); id != "" && id != c.id {
@@ -111,7 +111,7 @@ func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header h
 	}
 	switch got {
 	case ClientSecretBasic:
-		return c.checkSecret(basicSecret)
+		return c.checkBasicSecret(basic)
 	case ClientSecretPost:
 		return c.checkSecret(form.Get("client_secret"))
 	case PrivateKeyJWT:
@@ -142,27 +142,46 @@ func presented(hasBasic bool, form url.Values) []AuthMethod {
 // is the one Authenticate checked: a client registered for none and another method may send none,
 // which the ID-JAG redemption refuses (ADR-0034 §4).
 func PresentedMethod(form url.Values, h http.Header) AuthMethod {
-	_, _, hasBasic, _ := basicAuth(h)
+	_, hasBasic, _ := basicAuth(h)
 	if used := presented(hasBasic, form); len(used) > 0 {
 		return used[0]
 	}
 	return None
 }
 
-// basicAuth parses RFC 6749 §2.3.1 Basic credentials, which are form-encoded inside.
-func basicAuth(h http.Header) (id, secret string, ok bool, err error) {
+// basicCredentials are RFC 6749 §2.3.1 Basic credentials, which are form-encoded inside: the client
+// ID decoded, and the secret both decoded and as sent. Some clients send the secret unencoded (the
+// MCP TypeScript SDK, #1001), so a secret with + or % is also compared as sent.
+type basicCredentials struct {
+	id, secret, sentSecret string
+	secretDecoded          bool // false when the secret as sent is not a valid form-encoding
+}
+
+// basicAuth parses Basic credentials; err is set only when the client ID is not form-encoded.
+func basicAuth(h http.Header) (basicCredentials, bool, error) {
 	r := http.Request{Header: h}
-	id, secret, ok = r.BasicAuth()
+	id, secret, ok := r.BasicAuth()
 	if !ok {
-		return "", "", false, nil
+		return basicCredentials{}, false, nil
 	}
-	if id, err = url.QueryUnescape(id); err != nil {
-		return "", "", true, err
+	id, err := url.QueryUnescape(id)
+	if err != nil {
+		return basicCredentials{}, true, err
 	}
-	if secret, err = url.QueryUnescape(secret); err != nil {
-		return "", "", true, err
+	b := basicCredentials{id: id, sentSecret: secret}
+	b.secret, err = url.QueryUnescape(secret)
+	b.secretDecoded = err == nil
+	return b, true, nil
+}
+
+// checkBasicSecret accepts a Basic secret that matches decoded or, failing that, as sent (#1001).
+// Each comparison is checkSecret's, in constant time; two candidates per request do not
+// measurably help guessing a secret of at least MinSecretBytes.
+func (c *clientAuth) checkBasicSecret(b basicCredentials) error {
+	if b.secretDecoded && c.checkSecret(b.secret) == nil {
+		return nil
 	}
-	return id, secret, true, nil
+	return c.checkSecret(b.sentSecret)
 }
 
 func (c *clientAuth) checkSecret(got string) error {

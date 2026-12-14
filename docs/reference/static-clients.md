@@ -75,7 +75,10 @@ clients file.
 Without one, only `none` and `private_key_jwt` are listed, which is what CIMD and DCR clients may use.
 
 **Secrets** are never written inline: a `client_secret` field is a startup error that points to
-`client_secret_file`. Keep secret files readable only by the proxy (`0600`).
+`client_secret_file`. Keep secret files readable only by the proxy (`0600`). To make a new secret,
+`openssl rand -hex 32` writes one with only `0-9a-f`. Some clients, the MCP TypeScript SDK among them,
+send HTTP Basic without the form-encoding RFC 6749 §2.3.1 asks for. byward accepts the secret either
+way, and a hex secret reads the same either way.
 
 **Keys** for `private_key_jwt` must be public keys only (a private key is a startup error), at least
 one must be usable for signing, and RSA keys need at least 2048 bits. The client signs its assertion

@@ -47,9 +47,11 @@ func newAuthEnv(t *testing.T) *authEnv {
 			{"client_id":"basic","token_endpoint_auth_method":"client_secret_basic","redirect_uris":["https://a.example/cb"],"client_secret_file":"s"},
 			{"client_id":"post","token_endpoint_auth_method":"client_secret_post","redirect_uris":["https://a.example/cb"],"client_secret_file":"s"},
 			{"client_id":"jwt","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + publicJWKS(t, cert) + `},
-			{"client_id":"jwt2","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + publicJWKS(t, cert) + `}
+			{"client_id":"jwt2","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + publicJWKS(t, cert) + `},
+			{"client_id":"plus","token_endpoint_auth_method":"client_secret_basic","redirect_uris":["https://a.example/cb"],"client_secret_file":"plus"},
+			{"client_id":"escape","token_endpoint_auth_method":"client_secret_post","redirect_uris":["https://a.example/cb"],"client_secret_file":"escape"}
 		]}`,
-		"/s": goodSecret + "\r\n",
+		"/s": goodSecret + "\r\n", "/plus": plusSecret, "/escape": escapeSecret,
 	}.read, jti)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +87,20 @@ func (e *authEnv) assertion(t *testing.T, signer *fakeidp.Certificate, alg strin
 		t.Fatal(err)
 	}
 	return url.Values{"client_id": {"jwt"}, "client_assertion_type": {clientAssertionType}, "client_assertion": {s}}
+}
+
+// plusSecret and escapeSecret are secrets form-encoding changes, unlike goodSecret, whose %/ is no
+// escape: a + with no %, and a valid escape, %2B.
+const plusSecret, escapeSecret = "0123456789abcdef0123456789abcdef+/=plus", "0123456789abcdef0123456789abcdef%2Bescape"
+
+// formBody is a request body as the form parser reads it.
+func formBody(t *testing.T, raw string) url.Values {
+	t.Helper()
+	f, err := url.ParseQuery(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
 }
 
 func TestAuthenticate(t *testing.T) {
@@ -149,8 +165,23 @@ func TestAuthenticate(t *testing.T) {
 		"jwt nbf within leeway": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"nbf": now.Add(AssertionLeeway).Unix()})
 		}},
-		"basic invalid escape": {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", goodSecret), reason: "not form-encoded"},
-		"basic raw plus":       {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", strings.ReplaceAll(goodSecret, "%/:", "")), reason: "secret does not match"},
+		"basic sent unencoded": {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", goodSecret)}, // #1001; its %/ is no escape
+		"basic id not encoded": {id: "basic", form: url.Values{}.Clone, header: rawBasic("bas%ic", goodSecret), reason: "client ID is not form-encoded"},
+		// A Basic secret is compared form-decoded and, failing that, as sent: the MCP TypeScript SDK
+		// sends it unencoded (#1001). A client_secret in the body is decoded by the form parser alone.
+		"basic +/= form-encoded":                                  {id: "plus", form: url.Values{}.Clone, header: fakeidp.BasicHeader("plus", plusSecret)},
+		"basic +/= as sent":                                       {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", plusSecret)},
+		"basic +/= wrong, form-encoded":                           {id: "plus", form: url.Values{}.Clone, header: fakeidp.BasicHeader("plus", plusSecret+"x"), reason: "secret does not match"},
+		"basic +/= wrong, as sent":                                {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", plusSecret+"x"), reason: "secret does not match"},
+		"basic space sent where + is":                             {id: "plus", form: url.Values{}.Clone, header: rawBasic("plus", strings.ReplaceAll(plusSecret, "+", " ")), reason: "secret does not match"},
+		"post-registered, %2B form-encoded by Basic":              {id: "escape", form: url.Values{}.Clone, header: fakeidp.BasicHeader("escape", escapeSecret)},
+		"post-registered, %2B as sent by Basic":                   {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", escapeSecret)},
+		"post-registered, + sent for %2B by Basic":                {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", strings.ReplaceAll(escapeSecret, "%2B", "+")), reason: "secret does not match"},
+		"post-registered, wrong and not a valid escape, by Basic": {id: "escape", form: url.Values{}.Clone, header: rawBasic("escape", escapeSecret+"%"), reason: "secret does not match"},
+		"post-registered, %2B form-encoded in the body":           {id: "escape", form: func() url.Values { return url.Values{"client_id": {"escape"}, "client_secret": {escapeSecret}} }},
+		"post-registered, %2B unencoded in the body":              {id: "escape", form: func() url.Values { return formBody(t, "client_id=escape&client_secret="+escapeSecret) }, reason: "secret does not match"},
+		"basic-registered, +/= unencoded in the body":             {id: "plus", form: func() url.Values { return formBody(t, "client_id=plus&client_secret="+plusSecret) }, reason: "secret does not match"},
+		"basic wrong secret with a raw +":                         {id: "basic", form: url.Values{}.Clone, header: rawBasic("basic", strings.ReplaceAll(goodSecret, "%/:", "")), reason: "secret does not match"},
 		"jwt iat in the future": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"iat": now.Add(time.Minute).Unix()})
 		}, reason: "iat is in the future"},
@@ -180,7 +211,7 @@ func TestAuthenticate(t *testing.T) {
 			if !errors.Is(err, ErrInvalidClient) || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("err = %v, want invalid_client with %q", err, tc.reason)
 			}
-			if strings.Contains(err.Error(), goodSecret) {
+			if strings.Contains(err.Error(), goodSecret) || strings.Contains(err.Error(), plusSecret) || strings.Contains(err.Error(), escapeSecret) {
 				t.Fatal("error contains the secret")
 			}
 		})
