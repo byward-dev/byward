@@ -80,17 +80,16 @@ The order of the next releases, with no dates promised:
   - a FIPS 140-3 build ([#190](https://github.com/byward-dev/byward/issues/190));
   - mTLS to an HTTP upstream ([#189](https://github.com/byward-dev/byward/issues/189));
   - a Helm chart ([#946](https://github.com/byward-dev/byward/issues/946));
-  - the first of three steps to a sealing key per purpose
-    ([#938](https://github.com/byward-dev/byward/issues/938)): each key is derived, and opens, but
-    does not seal yet;
+  - a sealing key per purpose ([#938](https://github.com/byward-dev/byward/issues/938), in three
+    steps: [#987](https://github.com/byward-dev/byward/pull/987),
+    [#985](https://github.com/byward-dev/byward/issues/985) and
+    [#986](https://github.com/byward-dev/byward/issues/986)). All three ship in v0.9, since byward
+    has no production users to keep through a rolling upgrade. The upgrade from v0.8 signs every user
+    out once;
   - then the real client runs and the guide to connecting each client
     ([#869](https://github.com/byward-dev/byward/issues/869));
   - Harden-Runner in CI ([#265](https://github.com/byward-dev/byward/issues/265)).
-- **v0.10:** sealing with the per-purpose keys
-  ([#985](https://github.com/byward-dev/byward/issues/985)). It must ship one release after step 1, so
-  that a replica of v0.9, or a rollback to it, opens what v0.10 seals. The last step, no longer
-  opening with the ring key itself ([#986](https://github.com/byward-dev/byward/issues/986)), comes
-  one release after that. DPoP follows when clients send it
+- **After v0.9:** DPoP when clients send it
   ([#940](https://github.com/byward-dev/byward/issues/940)).
 
 ### Next authorization standards
