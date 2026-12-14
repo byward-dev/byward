@@ -83,7 +83,8 @@ func (c *Config) gatewayResource(v *Values, path, label, name, mount string, ord
 	return r, errs
 }
 
-// gatewayKnown are the keys a gateway resource's object at lvl takes, for an unknown key's hint.
+// gatewayKnown are the keys a gateway resource's object at lvl takes, for an unknown key's hint: per
+// level, as resource() builds its known keys for a direct resource.
 func gatewayKnown(settings map[string]Setting, lvl level) map[string]bool {
 	known := map[string]bool{"name": true}
 	if lvl == levelResource {

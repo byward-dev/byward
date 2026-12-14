@@ -173,6 +173,9 @@ func TestAGatewayUpstreamsSecretComesFromTheVariableItsEnvKeyNames(t *testing.T)
 			t.Errorf("upstream %s keeps a copy of the environment", u.Name)
 		}
 	}
+	if c.Resources[0].values.environ != nil {
+		t.Error("the gateway resource keeps a copy of the environment")
+	}
 	onResource := resourcesOf(`{"name": "g", "path": "/g", "upstream-credential-env": "A_TOKEN", "upstreams": [{"name": "a", "upstream-url": "http://a:9000/mcp"}]}`)
 	if _, err := loadResources(t, onResource, nil, "A_TOKEN=a-k3y"); !isConfigError(err) || !strings.Contains(err.Error(), "upstream-credential-env is an upstream's key") {
 		t.Errorf("on the resource: %v, want it refused as an upstream's key", err)

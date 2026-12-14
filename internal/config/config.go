@@ -343,7 +343,7 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 	// The environment was read once, for the secrets a resource's EnvKey names; a loaded Config keeps no
 	// copy of it (ADR-0036 §2).
 	v.environ = nil
-	for _, u := range c.Upstreams() { // a gateway resource's own Values, and each upstream's
+	for _, u := range c.Upstreams() { // each upstream's; a gateway resource's own are cleared below
 		if u.values != nil {
 			u.values.environ = nil
 		}
