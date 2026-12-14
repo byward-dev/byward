@@ -503,7 +503,7 @@ func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([
 	}
 	if secretMethod {
 		if i := strings.IndexAny(e.ClientID, basicUnsafeIDChars); i >= 0 {
-			return nil, fmt.Errorf("client_id: holds %q, and a static client with a secret may not: some clients, the MCP TypeScript SDK among them, send HTTP Basic without the form-encoding RFC 6749 §2.3.1 asks for, and byward would read another client ID; leave out +, %% and :", e.ClientID[i:i+1])
+			return nil, fmt.Errorf("client_id: holds %q, and a static client with a secret may not: some clients, the MCP TypeScript SDK among them, send HTTP Basic without the form-encoding RFC 6749 §2.3.1 asks for, and byward would read another client ID; leave +, %% and : out of it", e.ClientID[i:i+1])
 		}
 		if e.SecretFile == "" {
 			return nil, errors.New("client_secret_file: required for " + string(e.AuthMethod))
