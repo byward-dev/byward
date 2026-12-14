@@ -436,8 +436,9 @@ func parseStatic(f staticFile, dir string, readFile, readSecret func(string) ([]
 }
 
 // basicUnsafeIDChars are the characters the ID of a static client with a secret may not hold, because
-// an ID sent in HTTP Basic unencoded would read as another (#1005): form-decoding turns "+" into a
-// space and "%" into an escape, and Basic ends the user ID at the first ":" (RFC 7617 §2).
+// an ID sent in HTTP Basic unencoded would read as another, or fail to decode (#1005): form-decoding
+// turns "+" into a space and "%" into an escape, and Basic ends the user ID at the first ":" (RFC 7617
+// §2).
 // Form-decoding changes no other printable ASCII character. A client without a secret never sends
 // HTTP Basic, so its ID may hold them: a URL, say, pinning a CIMD client.
 const basicUnsafeIDChars = "+%:"
@@ -503,7 +504,7 @@ func buildClient(e staticEntry, dir string, readFile, readSecret func(string) ([
 	}
 	if secretMethod {
 		if i := strings.IndexAny(e.ClientID, basicUnsafeIDChars); i >= 0 {
-			return nil, fmt.Errorf("client_id: holds %q, and a static client with a secret may not: some clients, the MCP TypeScript SDK among them, send HTTP Basic without the form-encoding RFC 6749 §2.3.1 asks for, and byward would read another client ID; leave +, %% and : out of it", e.ClientID[i:i+1])
+			return nil, fmt.Errorf("client_id: holds %q, and a static client with a secret may not: some clients, the MCP TypeScript SDK among them, send HTTP Basic without the form-encoding RFC 6749 §2.3.1 asks for, and byward would read another client ID, or none; leave +, %% and : out of it", e.ClientID[i:i+1])
 		}
 		if e.SecretFile == "" {
 			return nil, errors.New("client_secret_file: required for " + string(e.AuthMethod))

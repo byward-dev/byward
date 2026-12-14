@@ -69,7 +69,7 @@ entry "Each sealing purpose derives a key of its own" marks the first.
 
 A static client with a secret (`client_secret_basic` or `client_secret_post`) whose `client_id`
 holds `+`, `%` or `:` stops startup, and `byward check --offline` reports it (#1005). Some clients
-send HTTP Basic without form-encoding it, so such an ID would read as another one. A client without
+send HTTP Basic without form-encoding it, so such an ID would read as another one, or be refused as not form-encoded. A client without
 a secret is not affected. Rename the client in the static clients file and in the client's own configuration
 together; its users sign in again, because tokens name the old ID.
 
