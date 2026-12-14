@@ -43,40 +43,6 @@ has sqlite "{name: internal, containerPort: 9090}"
 has sqlite '{name: BYWARD_LISTEN, value: "0.0.0.0:8080"}'
 has sqlite '{name: BYWARD_INTERNAL_LISTEN, value: ":9090"}'
 lacks sqlite "BYWARD_STORE_POSTGRES_DSN_FILE"
-# The hardening docs/how-to/helm.md promises. A field under another parent would be dropped by the API
-# server, so each is pinned under its parent: the pod spec's two lines at its depth (6 spaces), and the
-# pod's and the container's securityContext whole, as exact blocks.
-for line in "automountServiceAccountToken: false" "enableServiceLinks: false"; do
-  n=$(awk -v want="$line" '{ sub(/ +#.*$/, ""); match($0, /^ */) } RLENGTH == 6 && substr($0, 7) == want { n++ }
-    END { print n + 0 }' "$tmp/sqlite.yaml")
-  [ "$n" = 1 ] || fail "sqlite: the pod spec holds '$line' $n times, want 1"
-done
-# block HEADER: the lines under the rendered line HEADER (exact, indentation included) that are indented
-# deeper than it, comments dropped; once per HEADER in sqlite.yaml.
-block() {
-  awk -v header="$1" '
-    { sub(/ +#.*$/, "") }
-    inside { match($0, /^ */); if (RLENGTH <= depth) inside = 0; else print }
-    $0 == header { seen++; inside = 1; match($0, /^ */); depth = RLENGTH }
-    END { if (seen != 1) exit 1 }' "$tmp/sqlite.yaml"
-}
-block "      securityContext:" > "$tmp/pod-security.got" || fail "sqlite: the pod spec has no securityContext, or several"
-cat > "$tmp/pod-security.want" <<'WANT'
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        fsGroup: 65532
-        seccompProfile: {type: RuntimeDefault}
-WANT
-diff "$tmp/pod-security.want" "$tmp/pod-security.got" >&2 || fail "sqlite: the pod's securityContext is not the chart's (above: want, then got)"
-block "          securityContext:" > "$tmp/container-security.got" || fail "sqlite: the container has no securityContext, or several"
-cat > "$tmp/container-security.want" <<'WANT'
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: [ALL]}
-WANT
-diff "$tmp/container-security.want" "$tmp/container-security.got" >&2 || fail "sqlite: the container's securityContext is not the chart's (above: want, then got)"
-
 # section NAME TEMPLATE KEY ARGS...: the lines of one rendered template from "  KEY:" to its end,
 # comments and blank lines dropped, for an exact comparison: a port added in any spelling changes it.
 section() {
@@ -127,6 +93,49 @@ lacks postgres "kind: PersistentVolumeClaim"
 lacks postgres "Recreate"
 lacks postgres "BYWARD_STORE_COUNTER_FILE"
 lacks postgres "fsGroup"
+
+# The hardening docs/how-to/helm.md promises, on SQLite and on PostgreSQL alike. A field under another
+# parent would be dropped by the API server, so each is pinned under its parent: the pod spec's two
+# lines at its depth (6 spaces), and the pod's and the container's securityContext whole, as exact
+# blocks.
+# block NAME HEADER: the lines under the rendered line HEADER (exact, indentation included) that are
+# indented deeper than it, comments and blank lines dropped; fails unless HEADER occurs exactly once in
+# $tmp/NAME.yaml.
+block() {
+  awk -v header="$2" '
+    { sub(/ +#.*$/, "") }
+    /^ *$/ { next } # YAML reads a mapping on past a blank or comment line, and so does the block
+    inside { match($0, /^ */); if (RLENGTH <= depth) inside = 0; else print }
+    $0 == header { seen++; inside = 1; match($0, /^ */); depth = RLENGTH }
+    END { if (seen != 1) exit 1 }' "$tmp/$1.yaml"
+}
+cat > "$tmp/container-security.want" <<'WANT'
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+WANT
+cat > "$tmp/sqlite-pod-security.want" <<'WANT'
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+WANT
+# PostgreSQL: no data volume, so no fsGroup.
+grep -v fsGroup "$tmp/sqlite-pod-security.want" > "$tmp/postgres-pod-security.want"
+for name in sqlite postgres; do
+  for line in "automountServiceAccountToken: false" "enableServiceLinks: false"; do
+    n=$(awk -v want="$line" '{ sub(/ +#.*$/, ""); match($0, /^ */) } RLENGTH == 6 && substr($0, 7) == want { n++ }
+      END { print n + 0 }' "$tmp/$name.yaml")
+    [ "$n" = 1 ] || fail "$name: the pod spec holds '$line' $n times, want 1"
+  done
+  block "$name" "      securityContext:" > "$tmp/$name-pod-security.got" || fail "$name: the pod spec has no securityContext, or several"
+  diff "$tmp/$name-pod-security.want" "$tmp/$name-pod-security.got" >&2 \
+    || fail "$name: the pod's securityContext is not the chart's (above: want, then got)"
+  block "$name" "          securityContext:" > "$tmp/$name-container-security.got" || fail "$name: the container has no securityContext, or several"
+  diff "$tmp/container-security.want" "$tmp/$name-container-security.got" >&2 \
+    || fail "$name: the container's securityContext is not the chart's (above: want, then got)"
+done
 
 render extras --set tls.secretName=byward-tls --set resourcesFile.configMapName=byward-resources \
   --set upstreamURL= --set caBundle.configMapName=byward-ca \
@@ -204,7 +213,7 @@ sh scripts/digest-check.sh "$digest" || fail "digest-check refused $digest"
 hex=sha256:$(printf '0123456789abcdef%.0s' 1 2 3 4)
 sh scripts/digest-check.sh "$hex" || fail "digest-check refused $hex"
 for bad in "SHA256:$(printf '%064d' 7)" "sha256:$(printf '%063d' 7)" "sha256:$(printf '%065d' 7)" \
-  "sha256:$(printf '%063dA' 7)" "sha256:$(printf '%063dg' 7)" "x$digest" "$digest x" "$digest
+  "sha256:$(printf '%063dA' 7)" "sha256:$(printf '%063dg' 7)" "sha512:${digest#sha256:}" "x$digest" "$digest x" "$digest
 $digest" ""; do
   if sh scripts/digest-check.sh "$bad" 2>/dev/null; then fail "digest-check accepted '$bad'"; fi
 done
