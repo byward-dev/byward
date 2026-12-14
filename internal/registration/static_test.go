@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/go-jose/go-jose/v4"
 
@@ -224,6 +225,66 @@ func TestLoadStaticRejects(t *testing.T) {
 			_, err := load(t, fs)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if strings.Contains(err.Error(), goodSecret) {
+				t.Fatal("error contains the secret")
+			}
+		})
+	}
+}
+
+// The ID of a static client with a secret may not hold +, % or :: some clients send HTTP Basic
+// unencoded, and byward form-decodes it and Basic ends the user ID at the first :, so such an ID
+// would read as another (#1005). Every other printable ASCII punctuation character loads, and a
+// client without a secret, which never sends HTTP Basic, may hold all three: a URL pinning a CIMD
+// client, say.
+func TestAStaticClientWithASecretHasNoIDCharacterUnencodedBasicChanges(t *testing.T) {
+	var punct strings.Builder
+	for c := byte('!'); c <= '~'; c++ {
+		if !strings.ContainsRune("+%:", rune(c)) && !unicode.IsLetter(rune(c)) && !unicode.IsDigit(rune(c)) {
+			punct.WriteByte(c)
+		}
+	}
+	cert := fakeidp.NewCertificate(t)
+	const url = "https://app.example/a%20b/client.json?v=1+2"
+	for name, tc := range map[string]struct{ id, method, char string }{
+		"basic, a +":                          {id: "svc+a", method: "client_secret_basic", char: `"+"`},
+		"basic, a %":                          {id: "a%zz", method: "client_secret_basic", char: `"%"`},
+		"basic, a valid escape":               {id: "%41x", method: "client_secret_basic", char: `"%"`},
+		"basic, a % at the end":               {id: "a%", method: "client_secret_basic", char: `"%"`},
+		"basic, a :":                          {id: "svc:a", method: "client_secret_basic", char: `":"`},
+		"post, a URN":                         {id: "urn:svc", method: "client_secret_post", char: `":"`},
+		"post, a +":                           {id: "svc+a", method: "client_secret_post", char: `"+"`},
+		"basic, every other punctuation":      {id: "a" + punct.String(), method: "client_secret_basic"},
+		"private_key_jwt, a URL with : and %": {id: url, method: "private_key_jwt"},
+		"none, a URL with : and %":            {id: url, method: "none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, err := json.Marshal(tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			auth := `,"client_secret_file":"s"`
+			switch tc.method {
+			case "none":
+				auth = ""
+			case "private_key_jwt":
+				auth = `,"jwks":` + publicJWKS(t, cert)
+			}
+			reg, err := load(t, files{"/etc/mcp/clients.json": `{"clients":[{"client_id":` + string(id) + `,"token_endpoint_auth_method":"` + tc.method + `","redirect_uris":["https://a.example/cb"]` + auth + `}]}`,
+				"/etc/mcp/s": goodSecret})
+			if tc.char == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := reg.Client(context.Background(), tc.id); err != nil {
+					t.Fatalf("client %q: %v", tc.id, err)
+				}
+				return
+			}
+			want := "static clients: " + tc.id + ": client_id: holds " + tc.char + ", and a static client with a secret may not"
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "send HTTP Basic without the form-encoding") {
+				t.Fatalf("err = %v, want %q and why", err, want)
 			}
 			if strings.Contains(err.Error(), goodSecret) {
 				t.Fatal("error contains the secret")

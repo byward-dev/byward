@@ -62,6 +62,7 @@ func FuzzLoadStatic(f *testing.F) {
 	f.Add(`{"clients":[{"client_id":"c","token_endpoint_auth_method":"client_secret_post","redirect_uris":["https://a.example/cb"],"client_secret_file":"s"}]}`)
 	f.Add(`{"clients":[{"client_id":"c","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":` + publicJWKS(f, fakeidp.NewCertificate(f)) + `}]}`)
 	f.Add(`{"clients":null}`)
+	f.Add(`{"clients":[{"client_id":"a+b%c:d","token_endpoint_auth_method":"client_secret_basic","redirect_uris":["https://a.example/cb"],"client_secret_file":"s"}]}`)
 	f.Fuzz(func(t *testing.T, data string) {
 		fs := files{"/c.json": data, "/s": goodSecret}
 		reg, err := LoadStatic("/c.json", fs.read, NewStoreJTICache(memory.New()))
@@ -88,6 +89,9 @@ func FuzzLoadStatic(f *testing.F) {
 			case slices.Equal(c.methods, []AuthMethod{ClientSecretBasic, ClientSecretPost}):
 				if len(c.secret) < MinSecretBytes {
 					t.Fatalf("short secret accepted for %q", id)
+				}
+				if strings.ContainsAny(id, "+%:") { // #1005
+					t.Fatalf("secret client ID that unencoded HTTP Basic changes accepted: %q", id)
 				}
 			case slices.Equal(c.methods, []AuthMethod{PrivateKeyJWT}):
 				if c.keys == nil {

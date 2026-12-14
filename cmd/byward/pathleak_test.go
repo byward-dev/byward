@@ -84,6 +84,12 @@ func pathLeakScenarios() []pathLeakScenario {
 		{"a malformed static clients file", "BYWARD_STATIC_CLIENTS_FILE", []string{"BYWARD_STATIC_CLIENTS_FILE: static clients: the file does not parse at line 1, column 12"}, func(t *testing.T, dir string) []string {
 			return []string{"BYWARD_STATIC_CLIENTS_FILE=" + writeFile(t, filepath.Join(dir, "clients.json"), `{"clients":`, 0o600)}
 		}, nil},
+		// A secret client whose ID unencoded HTTP Basic would read as another (#1005).
+		{"a static client with a secret and a : in its ID", "BYWARD_STATIC_CLIENTS_FILE", []string{`BYWARD_STATIC_CLIENTS_FILE: static clients: svc:a: client_id: holds ":", and a static client with a secret may not`}, func(t *testing.T, dir string) []string {
+			writeFile(t, filepath.Join(dir, "s"), "0123456789abcdef0123456789abcdef", 0o600)
+			return []string{"BYWARD_STATIC_CLIENTS_FILE=" + writeFile(t, filepath.Join(dir, "clients.json"),
+				`{"clients":[{"client_id":"svc:a","token_endpoint_auth_method":"client_secret_basic","redirect_uris":["https://a.example/cb"],"client_secret_file":"s"}]}`, 0o600)}
+		}, nil},
 		{"a missing assertion key directory", "BYWARD_ASSERTION_KEYS_DIR", []string{"BYWARD_ASSERTION_KEYS_DIR: assertion key directory: no such file or directory"}, func(_ *testing.T, dir string) []string {
 			return []string{"BYWARD_ASSERTION_KEYS_DIR=" + filepath.Join(dir, "assertion-keys")}
 		}, nil},

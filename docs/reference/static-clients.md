@@ -56,7 +56,7 @@ column, never with its text. A `jwks_file` stays strict JSON, a key set as RFC 7
 
 | Field | Required | Rules |
 |---|---|---|
-| `client_id` | yes | Printable ASCII without spaces, at most 255 characters, unique in the file. The value the client sends as `client_id`. |
+| `client_id` | yes | Printable ASCII without spaces, at most 255 characters, unique in the file. The value the client sends as `client_id`. A client with a secret (`client_secret_basic` or `client_secret_post`) may not hold `+`, `%` or `:` in it: some clients, the MCP TypeScript SDK among them, send HTTP Basic without form-encoding it. byward form-decodes it (RFC 6749 §2.3.1), so `+` would read as a space and `%` as an escape, and Basic ends the client ID at the first `:` (RFC 7617 §2): each would make it another ID, or one that fails to decode. A client without a secret never sends HTTP Basic, so its ID may be a URL. |
 | `client_name` | no | Shown on the consent page; defaults to `client_id`. At most 100 bytes of UTF-8, no control characters. |
 | `token_endpoint_auth_method` | yes | `none` (public client, PKCE only), `private_key_jwt`, or `client_secret_basic` or `client_secret_post` for a client with a secret. There is no default. The two secret methods mean the same: the client may send its secret either way, HTTP Basic or the form body, one per request (RFC 6749 §2.3.1); a request that sends both is refused. |
 | `redirect_uris` | with the `authorization_code` grant | 1 to 10 URIs, each at most 512 characters, following the redirect URI policy below. A client without the `authorization_code` grant lists none, and cannot sign in through `/authorize`. |
