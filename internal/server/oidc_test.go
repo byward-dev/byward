@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -91,6 +92,50 @@ func TestTheWiredServerSignsInThroughAnOIDCIdP(t *testing.T) {
 	// Startup tells the operator the redirect URI to register at the IdP, and nothing secret.
 	if l := logs.String(); !strings.Contains(l, "register this redirect URI with the IdP app: https://mcp.example.com/callback/oidc") || strings.Contains(l, "s3cret") {
 		t.Fatalf("startup log lacks the redirect URI or holds the secret:\n%s", l)
+	}
+}
+
+// With Google, the gate refuses a user outside its hosted domains, whether it lists one domain
+// (which Google also gets as the hd hint) or two: a 403 page, an access_denied event naming
+// hosted_domain, a callback the IdP metrics count as a success, and no ERROR line (#1022). A user of
+// a listed domain signs in.
+func TestGoogleRefusesAUserOutsideTheHostedDomainsAtTheGate(t *testing.T) {
+	const public = "https://mcp.example.com"
+	for name, domains := range map[string]string{"one domain": "contoso.example", "two domains": "contoso.example,fabrikam.example"} {
+		for user, hd := range map[string]string{"another Workspace": "other.example", "a consumer account": "", "a listed domain": "contoso.example"} {
+			t.Run(name+"/"+user, func(t *testing.T) {
+				app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/google"}}
+				fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(app), fakeidp.WithUser(fakeidp.User{Email: "alex@example.com", EmailVerified: true, HostedDomain: hd}))
+				cfg := loadOIDC(t, "google", fake.Issuer(), app.ID, "BYWARD_GATE_HOSTED_DOMAINS="+domains)
+				var logs logsink.Buffer
+				srv, err := New(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := httptest.NewServer(srv.Public.Handler)
+				t.Cleanup(h.Close)
+				back := newTestBrowser(t, h.URL, public).callback(fake, nil)
+				denied := auditRecords(t, logs.String(), audit.AccessDenied)
+				if hd == "contoso.example" {
+					if back.StatusCode != http.StatusFound || !strings.Contains(back.Header.Get("Location"), "code=") || len(denied) != 0 {
+						t.Fatalf("a listed domain: %d to %q and %d access_denied events, want a redirect with the code", back.StatusCode, back.Header.Get("Location"), len(denied))
+					}
+					return
+				}
+				if back.StatusCode != http.StatusForbidden {
+					t.Errorf("callback: %d, want the gate's 403", back.StatusCode)
+				}
+				if len(denied) != 1 || denied[0]["reason"] != "hosted_domain" {
+					t.Errorf("access_denied events %v, want one naming hosted_domain", denied)
+				}
+				if strings.Contains(logs.String(), `"level":"ERROR"`) {
+					t.Errorf("an ERROR line for a gate refusal:\n%s", logs.String())
+				}
+				if m := internalMetrics(t, srv.Internal.Handler); !strings.Contains(m, `operation="callback",outcome="success"`) || strings.Contains(m, `outcome="rejected"`) {
+					t.Errorf("the IdP callback is not counted as a success:\n%s", m)
+				}
+			})
+		}
 	}
 }
 

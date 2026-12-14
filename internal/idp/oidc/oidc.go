@@ -53,9 +53,10 @@ type Config struct {
 	// default `roles` and `groups`, for every preset. Auth0 drops claims with those names, so there
 	// the operator names a namespaced claim (#286).
 	RolesClaim, GroupsClaim string
-	// HostedDomain, if set, is sent as the hd hint and requires the `hd` claim to equal it (Google
-	// Workspace).
-	HostedDomain string
+	// HostedDomainHint, if set, is sent as the hd hint, so Google offers only that Workspace's
+	// accounts. It is a hint, not a check: the access gate's hosted domains decide (ADR-0015), so a
+	// user of another domain is refused and audited as every gate denial is (#1022).
+	HostedDomainHint string
 	// AllowLoopbackHTTP accepts an http issuer on a loopback host, and http endpoints on loopback
 	// for it: development mode only. Otherwise the issuer and every discovered endpoint are https.
 	// Private addresses are fine either way: the IdP is the operator's, not client-supplied.
@@ -271,9 +272,9 @@ func (p *Provider) AuthCodeURL(ctx context.Context, l idp.Login) (string, error)
 	if p.cfg.Audience != "" {
 		q.Set("audience", p.cfg.Audience)
 	}
-	if p.cfg.HostedDomain != "" {
-		// Google shows only that Workspace's accounts; the hd claim is still checked at the callback.
-		q.Set("hd", p.cfg.HostedDomain)
+	if p.cfg.HostedDomainHint != "" {
+		// Google shows only that Workspace's accounts; the gate checks the hd claim.
+		q.Set("hd", p.cfg.HostedDomainHint)
 	}
 	switch {
 	case l.Silent:
@@ -430,7 +431,7 @@ func (p *Provider) identity(ctx context.Context, raw, nonce string) (idp.Identit
 }
 
 // identityOf maps a verified token's claims to the user (ID tokens, and ID-JAGs, ADR-0034 §5):
-// the subject claim, the hosted domain, and the roles and groups claims. issuer is the identity's
+// the subject claim, and the roles and groups claims; the hd claim is kept for the gate (#1022). issuer is the identity's
 // Issuer, and kind names the token in errors.
 func (p *Provider) identityOf(claims map[string]any, issuer, kind string) (idp.Identity, error) {
 	subject := idp.StringClaim(claims, p.cfg.SubjectClaim)
@@ -442,10 +443,6 @@ func (p *Provider) identityOf(claims map[string]any, issuer, kind string) (idp.I
 	if key, ok := p.UserKey(subject); !ok || key != subject {
 		return idp.Identity{}, &idp.Error{Class: idp.Fatal, Err: fmt.Errorf("oidc: the %s's %s claim %s is not a user key revoke-user could name (no white space at either end and no control character; a sub is also at most %d printable ASCII characters, OIDC Core 1.0 §2)",
 			kind, p.cfg.SubjectClaim, logging.NotShown(subject), MaxSub)}
-	}
-	if p.cfg.HostedDomain != "" && idp.StringClaim(claims, "hd") != p.cfg.HostedDomain {
-		return idp.Identity{}, &idp.Error{Class: idp.Fatal, UserMessage: "This account is not in the organisation this service is for.",
-			Err: errors.New("oidc: hd claim does not match the configured hosted domain")}
 	}
 	return idp.Identity{
 		Subject:           subject,

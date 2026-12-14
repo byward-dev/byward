@@ -77,6 +77,11 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
+- **Google with one hosted domain refuses another domain's user at the access gate:** a user from
+  another Workspace, or with a consumer account, gets the gate's 403 page and an `access_denied` audit
+  event with the reason `hosted_domain`, as with two domains. Before, the Google adapter refused first:
+  a 502, an ERROR line and no `access_denied` event. Google still gets the domain as the `hd` hint
+  ([#1022](https://github.com/byward-dev/byward/issues/1022)).
 - A static client whose secret contains `+` or `%` can authenticate with HTTP Basic from the MCP
   TypeScript SDK, which sends the secret without the form-encoding RFC 6749 §2.3.1 asks for. byward
   compares the Basic secret form-decoded and, failing that, as sent, both in constant time

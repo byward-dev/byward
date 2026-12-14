@@ -140,7 +140,7 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 	}
 	hd := ""
 	if oidc.Presets[preset].HostedDomains && len(cfg.GateHostedDomains) == 1 {
-		hd = cfg.GateHostedDomains[0] // also the hd hint at Google; the gate list stays the rule (ADR-0015)
+		hd = cfg.GateHostedDomains[0] // the hd hint at Google only; the gate list is the rule (ADR-0015, #1022)
 	}
 	keyAlgSetting := config.Setting{Name: "oidc-client-key-alg"}.Env()
 	// config's one decision about an http issuer on loopback (#355): the adapter is relaxed by it,
@@ -151,7 +151,7 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 		return nil, err
 	}
 	p, err := oidc.New(oidc.Config{Preset: preset, Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientAuth: auth, KeyAlgSetting: keyAlgSetting, RedirectURL: redirect,
-		Scopes: cfg.OIDCScopes, Audience: cfg.OIDCAudience, SubjectClaim: cfg.OIDCSubjectClaim, RolesClaim: cfg.OIDCRolesClaim, GroupsClaim: cfg.OIDCGroupsClaim, HostedDomain: hd,
+		Scopes: cfg.OIDCScopes, Audience: cfg.OIDCAudience, SubjectClaim: cfg.OIDCSubjectClaim, RolesClaim: cfg.OIDCRolesClaim, GroupsClaim: cfg.OIDCGroupsClaim, HostedDomainHint: hd,
 		AllowLoopbackHTTP: loopbackHTTP, HTTPClient: idpHTTP, ExchangeClientID: cfg.OBOClientID, ExchangeClientAuth: exchangeAuth,
 		ExchangeSecretSetting: cfg.Values.NameAsGiven("obo-client-secret")})
 	if err != nil {
