@@ -45,25 +45,23 @@ sign in again.
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
   variable at startup (`unknown setting BYWARD_…`).
 
-## Sealing keys derived per purpose: three releases in turn
+## Sealing keys derived per purpose: every user signs in again once
 
-Each sealing key derives one key per purpose (#938) over three minor releases, so that replicas one
-release apart, and a rollback of one release, open each other's tokens and cookies. The CHANGELOG
-entry "Each sealing purpose derives a key of its own" marks the first.
+From v0.9, each sealing key derives one key per purpose, and each token, code and cookie is sealed
+and opened with its purpose's key only (#938, #985). Nothing to set and no new keys. Nothing that
+v0.8 sealed opens in v0.9, and nothing v0.9 sealed opens in v0.8:
 
-| Release | Seals with | Opens with |
-|---|---|---|
-| The first | the key itself | the derived key, or the key itself |
-| The next minor | the derived key | the derived key, or the key itself |
-| The one after | the derived key | the derived key only |
-
-- Nothing to set, no new keys, and nobody signs out when you upgrade through them in turn.
-- **With several replicas, don't skip the first.** A replica of an earlier release can't open what the
-  second seals, so during a rolling upgrade straight to it, sign-ins in flight and tokens fail on the
-  replicas not yet upgraded.
-- **Don't skip from before the first to the third.** The third opens nothing the key itself sealed:
-  every user signs in again, and each grant's stored IdP tokens and MCP session IDs are lost.
-- **Roll back one release at most** across these steps, for the same reasons.
+- **Every user signs in again once.** Access tokens and codes are refused, and a client's refresh
+  then fails, because the grant's stored IdP tokens no longer open: the grant is revoked, and the
+  user signs in again.
+- **Each grant's stored IdP tokens and MCP session IDs are dropped.** A client whose session ID no
+  longer opens gets 404 and starts a new session.
+- **Sign-ins in flight fail**, and the consent page shows once more where a remembered consent would
+  have skipped it.
+- **With several replicas,** a v0.8 replica and a v0.9 replica refuse each other's tokens and
+  cookies, so during a rolling upgrade sign-ins and requests fail when they reach the other release.
+  Upgrade every replica at once, or expect failures until the last one is upgraded.
+- **A rollback to v0.8 signs everyone out again**, for the same reason.
 
 ## Static client IDs without `+`, `%` or `:` for a client with a secret
 

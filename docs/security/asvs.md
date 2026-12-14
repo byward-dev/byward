@@ -381,7 +381,7 @@ Every row that is Partly met or Not met.
 | 8.2.1 | Partly met | With Entra, an empty access gate admits every user of the tenant, guests included, with only a startup warning. An OIDC IdP refuses an empty gate unless it is allowed explicitly | Known gap "An empty access gate with Entra admits every user of the tenant" |
 | 10.4.1 | Partly met | A loopback redirect URI matches any port. Kept by choice: RFC 8252 §7.3 requires it ([ADR-0009](../adr/0009-redirect-uri-policy.md)) | Accepted (ADR-0009) |
 | 10.4.5 | Partly met | Refresh tokens are not bound to the client's key (no DPoP), and a rotated one stays usable for the 30 s grace (ADR-0006 §4) | Known gap "Refresh tokens are not sender-constrained" |
-| 11.1.1 | Partly met | Keys are overshared: one key ring seals seven purposes (ADR-0006 §8 not built), and stdio upstream processes can read the keys | Known gaps "One key ring for every purpose" and "stdio upstream processes share byward's uid" (#182) |
+| 11.1.1 | Partly met | Stdio upstream processes can read the keys. Each sealing purpose has its own derived key (ADR-0006 §8) | Known gap "stdio upstream processes share byward's uid" (#182) |
 | 11.2.2 | Partly met | An operator cannot switch the sealing algorithm, and there is no command to re-seal. The format version byte lets a release change it ([changing an algorithm](../reference/keys.md#changing-an-algorithm)) | Design |
 | 11.2.3 | Partly met | RSA keys of 2048 bits (about 112-bit security) are accepted, and the docs make them | Known gap "RSA keys of 2048 bits are accepted" |
 | 13.2.1 | Partly met | Static backend secrets are accepted: the IdP client secret, the upstream credential and the PostgreSQL password | Known gap "Static backend credentials are accepted" |
