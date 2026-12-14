@@ -42,36 +42,21 @@ type KeyRing struct {
 
 type key struct {
 	id string
-	// raw is the ring key's own AEAD. Until the release that seals with the derived keys, it seals
-	// everything (sealWithDerivedKeys), so a replica of the previous release, or a rollback to it,
-	// still opens what this build seals; and it opens what earlier builds sealed.
-	raw cipher.AEAD
-	// derived holds one AEAD per purpose, each under a key derived from the ring key (derive).
+	// derived holds one AEAD per purpose, each under a key derived from the ring key (derive). The
+	// ring key itself seals and opens nothing, and is not kept once the purposes' keys are derived.
 	derived map[Purpose]cipher.AEAD
 }
 
-// sealWithDerivedKeys is false for one release (expand, then contract, #938): this build opens
-// with the derived keys but seals with the ring key itself, so replicas of the previous release
-// open what it seals. The next minor release seals with the derived keys; the one after stops
-// opening with the ring key. Tests set it to seal as that next release does.
-var sealWithDerivedKeys = false
-
-// seal seals plain for purpose p, appending to dst. The AEAD makes the random nonce.
+// seal seals plain for purpose p with p's derived key, appending to dst. The AEAD makes the random
+// nonce.
 func (k *key) seal(p Purpose, dst, plain, ad []byte) []byte {
-	a := k.raw
-	if sealWithDerivedKeys {
-		a = k.derived[p]
-	}
-	return a.Seal(dst, nil, plain, ad) //nolint:gosec // G407: NewGCMWithRandomNonce makes the nonce; nil is required
+	return k.derived[p].Seal(dst, nil, plain, ad) //nolint:gosec // G407: NewGCMWithRandomNonce makes the nonce; nil is required
 }
 
-// open opens what was sealed for purpose p: with p's derived key, else with the ring key itself,
-// which sealed every artifact before #938 and still seals in this release.
+// open opens what was sealed for purpose p, with p's derived key only. What the ring key itself
+// sealed, before #985, does not open.
 func (k *key) open(p Purpose, sealed, ad []byte) ([]byte, error) {
-	if plain, err := k.derived[p].Open(nil, nil, sealed, ad); err == nil {
-		return plain, nil
-	}
-	return k.raw.Open(nil, nil, sealed, ad)
+	return k.derived[p].Open(nil, nil, sealed, ad)
 }
 
 // derivationContext is the Context of the fixed input data each purpose's key is derived with.
@@ -191,17 +176,16 @@ func readKey(path, id string) (*key, error) {
 	if err != nil {
 		return nil, fmt.Errorf("token: key file %q: %w", id, err)
 	}
-	own, err := newAEAD(material)
-	if err != nil {
-		return nil, fmt.Errorf("token: key file %q: %w", id, err)
-	}
-	k := &key{id: id, raw: own, derived: make(map[Purpose]cipher.AEAD, len(purposes))}
+	defer clear(material)
+	k := &key{id: id, derived: make(map[Purpose]cipher.AEAD, len(purposes))}
 	for _, p := range purposes {
 		dk, err := derive(material, p)
 		if err != nil {
 			return nil, fmt.Errorf("token: key file %q: %w", id, err)
 		}
-		if k.derived[p], err = newAEAD(dk); err != nil {
+		k.derived[p], err = newAEAD(dk)
+		clear(dk)
+		if err != nil {
 			return nil, fmt.Errorf("token: key file %q: %w", id, err)
 		}
 	}

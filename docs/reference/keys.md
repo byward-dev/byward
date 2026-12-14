@@ -17,10 +17,9 @@ keys protect are in the [token model](../security-posture.md#token-model).
 - **Read at start.** byward reads a key or secret once, when it starts; a change takes a restart.
   It has no reload signal. Two exceptions: the TLS pair, read again at the next handshake after
   either file changes, and the Entra federated token, read at every token request.
-- **Each key has one use**, in the table below. The sealing key ring is the exception: it serves seven
-  kinds of artifact. Each of its keys derives one key per purpose, but this release still seals with
-  the key itself, so the previous release opens what it seals (see Known gaps, "One key ring for
-  every purpose").
+- **Each key has one use**, in the table below. The sealing key ring serves seven kinds of artifact,
+  but each of its keys derives one key per purpose, and only that derived key seals and opens the
+  purpose's artifacts (ADR-0006 §8).
 - **Every replica holds the same keys**, by design: any replica must open what another sealed. A
   stdio upstream process can read them, since it runs as byward's user (Known gaps, #182).
 - **Cryptoperiods** follow NIST SP 800-57 Part 1 Rev. 5 (May 2020), Table 1, as the column below
@@ -33,7 +32,7 @@ keys protect are in the [token model](../security-posture.md#token-model).
 
 | Key or secret | Algorithm | Comes from | Used only for | NIST cryptoperiod | Rotate by |
 |---|---|---|---|---|---|
-| Sealing keys | AES-256-GCM, 32 random bytes, random 96-bit nonce | The operator, `openssl rand -base64 32`; one file per key in `BYWARD_KEYS_DIR` (`internal/token/keyring.go`) | Sealing access tokens and codes, and boxing the login cookie, the IdP tokens at rest, the consent flow, the consent hint cookie and the upstream's MCP session IDs (invariant 13), each with its purpose as associated data (`internal/server/wire_parts.go`) | Symmetric data-encryption key: under 2 years to seal; to open, until what it sealed has expired | Adding a file whose name sorts last, restarting, and removing the old one after the refresh-token idle lifetime plus a day, 15 days by default ([sealing keys](../how-to/sealing-keys.md#rotating)). Also before a key seals 2^32 times, the random-nonce bound (`internal/token/token.go`) |
+| Sealing keys | AES-256-GCM, 32 random bytes, random 96-bit nonce | The operator, `openssl rand -base64 32`; one file per key in `BYWARD_KEYS_DIR` (`internal/token/keyring.go`) | Sealing access tokens and codes, and boxing the login cookie, the IdP tokens at rest, the consent flow, the consent hint cookie and the upstream's MCP session IDs (invariant 13), each with its purpose's own derived key and its purpose as associated data (`internal/server/wire_parts.go`) | Symmetric data-encryption key: under 2 years to seal; to open, until what it sealed has expired | Adding a file whose name sorts last, restarting, and removing the old one after the refresh-token idle lifetime plus a day, 15 days by default ([sealing keys](../how-to/sealing-keys.md#rotating)). Also before a key seals 2^32 artifacts of one purpose, the random-nonce bound (`internal/token/token.go`) |
 | Identity assertion signing keys | ES256, ECDSA P-256 | The operator; one PEM file per key in `BYWARD_ASSERTION_KEYS_DIR` (`internal/assertion/keys.go`) | Signing the identity assertion to the HTTP upstream; the public halves are served as the JWKS | Private signature key: 1 to 3 years | Adding a key whose name sorts last, restarting, and removing the old one at least 6 minutes later ([identity assertion](../how-to/identity-assertion.md#5-rotate-the-signing-key)) |
 | TLS certificate and key | As the certificate says; byward checks no size | The operator or the platform: `BYWARD_TLS_CERT_FILE`, `BYWARD_TLS_KEY_FILE` (`internal/servingcert`) | The public listener's TLS | Private authentication key: 1 to 2 years | Replacing both files; the next handshake serves them. A warning from 30 days before the end date ([TLS](../how-to/tls.md)) |
 | Entra client certificate | RSA, 2048 bits or more; `PS256` client assertions with `x5t#S256` | The operator: `BYWARD_ENTRA_CLIENT_CERTIFICATE_FILE` (`internal/idp/entra/certificate.go`) | Authenticating byward at Entra's token endpoint: sign-in, refresh and On-Behalf-Of | Private authentication key: 1 to 2 years | Uploading the new certificate beside the old one, replacing the file, restarting, deleting the old one ([certificate](../how-to/entra-certificate.md)). An expired one refuses to start |

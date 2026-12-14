@@ -91,8 +91,9 @@ requirement "scram-sha-256" failed: server requested md5 authentication`. SCRAM-
 PostgreSQL's default `password_encryption` since version 14.
 
 **Sealing keys.** byward seals with AES-256-GCM and a random 96-bit nonce, the construction of
-FIPS 140-3 Implementation Guidance C.H that limits each key to 2^32 seals. Every artifact the key
-seals counts, not only access tokens. Rotate before then ([sealing keys](sealing-keys.md#limits)).
+FIPS 140-3 Implementation Guidance C.H that limits each key to 2^32 seals. Each purpose seals with
+its own key, derived from the key file, so the count is per purpose: access tokens, codes, and boxes
+of each kind. Rotate before then ([sealing keys](sealing-keys.md#limits)).
 
 **Memory.** Module v1.26.0 seeds its random number generator from a CPU jitter entropy source, which
 "consumes 32 MiB of BSS memory" (Go). It is resident: a program that only reads random bytes peaked

@@ -14,8 +14,8 @@ import (
 // expiry are associated data, so a box sealed for one purpose never opens for another, and an
 // expired box does not open at all.
 //
-// Each purpose has its own key, derived from the ring key (ADR-0006 §8, keyring.go). This release
-// opens with it but still seals with the ring key itself (#938).
+// Each purpose has its own key, derived from the ring key (ADR-0006 §8, keyring.go), which seals and
+// opens its boxes; the ring key itself seals nothing.
 type Box struct {
 	ring    *KeyRing
 	purpose Purpose

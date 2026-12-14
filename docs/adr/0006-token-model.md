@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804) and 2026-12-13 (#938)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938) and 2026-12-14 (#985)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -200,11 +200,13 @@ MCP session IDs, each bound to its purpose only as associated data.
    rollback of one release open each other's artifacts: the first opens with the derived key or the
    ring key and seals with the ring key; the second seals with the derived key; the third stops
    opening with the ring key.
+   _Amended 2026-12-14 (#985):_ the second and third steps ship with the first, in v0.9: byward has
+   no production users yet, so v0.9 seals and opens with the derived keys only, and the upgrade
+   from v0.8 signs every user out once.
 
 **Consequences.** If a ring key leaks, every key derived from it leaks too (SP 800-57 Pt 1 Rev 5
 §8.2.4); every replica holds every key anyway, so separate directories would rarely isolate one
-purpose. Once the derived keys seal, the 2^32 random-nonce bound of SP 800-38D §8.3 applies per
-purpose.
+purpose. The 2^32 random-nonce bound of SP 800-38D §8.3 applies per purpose.
 
 **Considered.** A key directory per purpose: rejected, seven directories of operator work for
 isolation that every replica holding every key undoes. A counter-mode KDF of our own over

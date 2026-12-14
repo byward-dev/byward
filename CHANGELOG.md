@@ -41,15 +41,19 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Changed
 
-- **Each sealing purpose derives a key of its own, the first of three steps:** each key in
-  `BYWARD_KEYS_DIR` now derives one AES-256 key per purpose: access tokens, codes, IdP tokens, login
-  cookies, consent flows, the consent hint cookie and MCP session IDs. The derivation is NIST SP
-  800-108's KDF in feedback mode with HMAC-SHA256, which Go's `hkdf.Expand` computes inside its FIPS
-  140 module. This release opens what a derived key sealed but still seals with the key itself, so a
-  replica of the previous release, or a rollback, opens everything it seals. The next minor release
-  seals with the derived keys; the one after stops opening with the key itself. Nothing to set, no new
-  keys, and nobody is signed out ([upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-three-releases-in-turn),
-  [#987](https://github.com/byward-dev/byward/pull/987), [#938](https://github.com/byward-dev/byward/issues/938)).
+- **Each sealing purpose has a key of its own, and the upgrade signs every user out once:** each key
+  in `BYWARD_KEYS_DIR` derives one AES-256 key per purpose: access tokens, codes, IdP tokens, login
+  cookies, consent flows, the consent hint cookie and MCP session IDs. Each artifact is sealed and
+  opened with its purpose's key only, never with the key itself (ADR-0006 §8). The derivation is NIST
+  SP 800-108's KDF in feedback mode with HMAC-SHA256, which Go's `hkdf.Expand` computes inside its
+  FIPS 140 module. Nothing to set and no new keys, but nothing an earlier release sealed opens:
+  - every user signs in again once;
+  - each grant's stored IdP tokens and MCP session IDs are dropped;
+  - a rollback to v0.8 signs everyone out again.
+
+  See the [upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-every-user-signs-in-again-once)
+  ([#987](https://github.com/byward-dev/byward/pull/987), [#985](https://github.com/byward-dev/byward/issues/985),
+  [#938](https://github.com/byward-dev/byward/issues/938)).
 
 ### Fixed
 

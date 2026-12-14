@@ -11,11 +11,10 @@
 //
 //	prefix || base64url( version(1) || len(kid)(1) || kid || nonce(12) || ciphertext || tag(16) )
 //
-// Each token type has its own key, derived from the ring key (keyring.go). This release opens with
-// it but still seals with the ring key itself (#938), so until the derived keys seal, one ring key
-// must not seal more than 2^32 tokens and boxes together (the random-nonce collision bound of
-// cipher.NewGCMWithRandomNonce); after, each derived key carries that bound. Rotating to a new ring
-// key resets the count.
+// Each token type has its own key, derived from the ring key (keyring.go), which seals and opens its
+// tokens. Each derived key must not seal more than 2^32 artifacts, the random-nonce collision bound
+// of cipher.NewGCMWithRandomNonce: per ring key, at most 2^32 access tokens, 2^32 codes and 2^32
+// boxes of each purpose. Rotating to a new ring key resets every count.
 package token
 
 import (

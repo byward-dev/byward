@@ -344,8 +344,8 @@ func TestAccessTokensRoundTripTheAssertedClaims(t *testing.T) {
 func TestAVersion1AccessTokenIsRefused(t *testing.T) {
 	s := newSealer(t)
 	k := s.ring.signing
-	v1 := []byte{1, byte(len(k.id))}                                                                                   //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
-	v1 = k.raw.Seal(append(v1, k.id...), nil, []byte(`{"gid":"g","sub":"u","iat":100,"exp":200}`), s.ad(Access, k.id)) //nolint:gosec // G407: random-nonce AEAD; nil is required
+	v1 := []byte{1, byte(len(k.id))} //nolint:gosec // G115: key IDs are at most 64 bytes (keyIDPattern)
+	v1 = k.seal(Access.purpose(), append(v1, k.id...), []byte(`{"gid":"g","sub":"u","iat":100,"exp":200}`), s.ad(Access, k.id))
 	if _, err := s.Open(Access, AccessPrefix+base64.RawURLEncoding.EncodeToString(v1)); !errors.Is(err, errVersion) {
 		t.Fatalf("a version 1 token: %v, want errVersion", err)
 	}

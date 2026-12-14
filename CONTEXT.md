@@ -179,7 +179,7 @@ A number in the **store** that a restore from an older copy moves on; refresh to
 _Avoid_: generation, version
 
 **Sealing key**:
-A key from `BYWARD_KEYS_DIR` that seals (AES-256-GCM) **proxy tokens**, codes, stored **IdP tokens** and login and consent state; the key file that sorts last seals, and every key file opens (ADR-0006 §8). Not the key that signs the **identity assertion**.
+A key from `BYWARD_KEYS_DIR` from which byward derives one AES-256-GCM key per purpose: **proxy tokens**, codes, stored **IdP tokens**, login and consent state, and MCP session IDs. Only the derived keys seal and open, each for its own purpose; the key file that sorts last seals, and every key file opens (ADR-0006 §8). Not the key that signs the **identity assertion**.
 _Avoid_: signing key, secret
 
 **Deny list**:

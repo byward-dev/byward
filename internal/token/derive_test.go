@@ -4,7 +4,10 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +76,27 @@ func aeadFor(t *testing.T, k []byte) cipher.AEAD {
 	return a
 }
 
+// ringKeyAEAD is AES-256-GCM under the key file's own bytes, with nothing derived: how v0.8, and
+// step 1 of #938 (#987), sealed every artifact.
+func ringKeyAEAD(t *testing.T, keyB64 string) cipher.AEAD {
+	t.Helper()
+	k, err := base64.StdEncoding.DecodeString(strings.TrimSpace(keyB64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return aeadFor(t, k)
+}
+
+// pinnedAEAD is purpose p's pinned key (derivedKeys) as an AEAD.
+func pinnedAEAD(t *testing.T, p Purpose) cipher.AEAD {
+	t.Helper()
+	k, err := hex.DecodeString(derivedKeys[p])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return aeadFor(t, k)
+}
+
 // Each purpose's key is pinned, and the ring opens with it what that key sealed: every purpose has a
 // key of its own, under the fixed data pinned here.
 func TestEachPurposeDerivesItsPinnedKey(t *testing.T) {
@@ -84,107 +108,88 @@ func TestEachPurposeDerivesItsPinnedKey(t *testing.T) {
 	}
 	k := mustRing(t, keyDir(t, map[string]string{"k1": derivedKeyRing})).byID["k1"]
 	ad := []byte("associated data")
-	for p, want := range derivedKeys {
+	for p := range derivedKeys {
 		t.Run(string(p), func(t *testing.T) {
-			key, _ := hex.DecodeString(want)
-			sealed := aeadFor(t, key).Seal(nil, nil, []byte(p), ad) //nolint:gosec // G407: random nonce from the AEAD
+			sealed := pinnedAEAD(t, p).Seal(nil, nil, []byte(p), ad) //nolint:gosec // G407: random nonce from the AEAD
 			if got, err := k.open(p, sealed, ad); err != nil || string(got) != string(p) {
 				t.Fatalf("the ring does not open what %s's pinned key sealed: %q, %v", p, got, err)
-			}
-			if _, err := k.raw.Open(nil, nil, sealed, ad); err == nil {
-				t.Fatalf("the ring key itself opens what %s's derived key sealed", p)
 			}
 		})
 	}
 }
 
-// What one purpose's key sealed opens under no other purpose's key, nor under the ring key itself,
+// What the ring seals for one purpose opens for no other purpose, nor under the ring key itself,
 // even with the same associated data: the purposes are separated by their keys, not only by what
 // each binds as associated data.
 func TestAnArtifactSealedForOnePurposeOpensUnderNoOtherKey(t *testing.T) {
-	k := boxRing(t, "k1").byID["k1"]
+	k := mustRing(t, keyDir(t, map[string]string{"k1": derivedKeyRing})).byID["k1"]
 	ad := []byte("the same associated data")
 	for _, p := range purposes {
-		sealed := k.derived[p].Seal(nil, nil, []byte("x"), ad) //nolint:gosec // G407: random nonce from the AEAD
+		sealed := k.seal(p, nil, []byte("x"), ad)
 		for _, q := range purposes {
 			if _, err := k.open(q, sealed, ad); (err == nil) != (p == q) {
 				t.Errorf("sealed for %s, opened for %s: %v", p, q, err)
 			}
 		}
-		if _, err := k.raw.Open(nil, nil, sealed, ad); err == nil {
+		if _, err := ringKeyAEAD(t, derivedKeyRing).Open(nil, nil, sealed, ad); err == nil {
 			t.Errorf("sealed for %s, opened under the ring key itself", p)
 		}
 	}
 }
 
-// sealedLikeNextRelease makes seal, within f, seal as the next minor release will: with the derived
-// keys.
-func sealedLikeNextRelease(t *testing.T, f func()) {
-	t.Helper()
-	sealWithDerivedKeys = true
-	defer func() { sealWithDerivedKeys = false }()
-	f()
+// sealedArtifact is one kind of artifact the ring seals, under derivedKeyRing's key k1: a Box of one
+// purpose, or one of the Sealer's token types.
+type sealedArtifact struct {
+	purpose Purpose
+	// seal seals an artifact through the production path.
+	seal func(t *testing.T) string
+	// split returns what the AEAD sealed in s, and the associated data it was sealed with.
+	split func(t *testing.T, s string) (body, ad []byte)
+	// forge seals a valid artifact's plaintext with a, laid out as this build lays it out.
+	forge func(a cipher.AEAD) string
+	// open opens s through the production path.
+	open func(s string) error
 }
 
-// lastReleaseOpen opens a sealed box or token body as the previous release did: AES-256-GCM under the key file's own
-// bytes, with nothing derived.
-func lastReleaseOpen(t *testing.T, keyB64 string, body, ad []byte) ([]byte, error) {
+// sealedArtifacts are every Box purpose, plus Access and Code. Purposes are literals, so a swapped
+// purpose mapping fails.
+func sealedArtifacts(t *testing.T) []sealedArtifact {
 	t.Helper()
-	k, err := base64.StdEncoding.DecodeString(keyB64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return aeadFor(t, k).Open(nil, nil, body, ad)
-}
-
-// One release apart, both ways (expand, then contract): what this release seals, the previous
-// release opens, so a replica not yet upgraded, or a rollback, keeps every artifact; what the next
-// release seals with the derived keys, this release opens, so its replicas, and a rollback from it,
-// keep them too.
-func TestThisReleaseAndTheReleasesBesideItOpenEachOthersBoxes(t *testing.T) {
-	now := time.Unix(1_800_000_000, 0)
-	exp := now.Add(time.Minute)
+	now, exp := time.Unix(1_800_000_000, 0), time.Unix(4_102_444_800, 0)
 	ring := mustRing(t, keyDir(t, map[string]string{"k1": derivedKeyRing}))
+	decode := func(t *testing.T, s string) []byte {
+		t.Helper()
+		raw, err := base64.RawURLEncoding.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	var as []sealedArtifact
 	for _, p := range []Purpose{"login", "idp-tokens", "consent", "consent-hint", "mcp-session"} {
-		t.Run(string(p), func(t *testing.T) {
-			b, err := NewBox(ring, p, func() time.Time { return now })
-			if err != nil {
-				t.Fatal(err)
-			}
-			// body is a box without its layout byte, key ID and expiry: what the AEAD sealed.
-			body := func(s string) []byte {
-				raw, _ := base64.RawURLEncoding.DecodeString(s)
-				return raw[2+len("k1")+8:]
-			}
-			ours, err := b.Seal([]byte("this release"), exp)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, err := lastReleaseOpen(t, derivedKeyRing, body(ours), b.ad("k1", exp.Unix())); err != nil || string(got) != "this release" {
-				t.Fatalf("the previous release opens this release's box as %q, %v", got, err)
-			}
-			var next string
-			sealedLikeNextRelease(t, func() { next, err = b.Seal([]byte("next release"), exp) })
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := lastReleaseOpen(t, derivedKeyRing, body(next), b.ad("k1", exp.Unix())); err == nil {
-				t.Fatal("the next release sealed with the ring key itself, not the derived key")
-			}
-			key, _ := hex.DecodeString(derivedKeys[p])
-			if _, err := aeadFor(t, key).Open(nil, nil, body(next), b.ad("k1", exp.Unix())); err != nil {
-				t.Fatalf("the next release did not seal with %s's pinned key: %v", p, err)
-			}
-			if got, err := b.Open(next); err != nil || string(got) != "next release" {
-				t.Fatalf("this release opens the next release's box as %q, %v", got, err)
-			}
+		b, err := NewBox(ring, p, func() time.Time { return now })
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := binary.BigEndian.AppendUint64(append([]byte{boxVersion, 2}, "k1"...), uint64(exp.Unix())) //nolint:gosec // G115: a positive constant
+		ad := b.ad("k1", exp.Unix())
+		as = append(as, sealedArtifact{
+			purpose: p,
+			seal: func(t *testing.T) string {
+				s, err := b.Seal([]byte("plain"), exp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			},
+			split: func(t *testing.T, s string) ([]byte, []byte) { return decode(t, s)[len(header):], ad },
+			forge: func(a cipher.AEAD) string {
+				return base64.RawURLEncoding.EncodeToString(a.Seal(slices.Clone(header), nil, []byte("plain"), ad)) //nolint:gosec // G407: random nonce from the AEAD
+			},
+			open: func(s string) error { _, err := b.Open(s); return err },
 		})
 	}
-}
-
-// The same for the proxy's tokens: access tokens and codes, each under its own purpose's key.
-func TestThisReleaseAndTheReleasesBesideItOpenEachOthersTokens(t *testing.T) {
-	s := sealerFor(t, mustRing(t, keyDir(t, map[string]string{"k1": derivedKeyRing})), resourceA)
+	s := sealerFor(t, ring, resourceA)
 	code := claims()
 	code.ClientID = ""
 	for _, tc := range []struct {
@@ -195,26 +200,60 @@ func TestThisReleaseAndTheReleasesBesideItOpenEachOthersTokens(t *testing.T) {
 		{Access, "access-token", claims()},
 		{Code, "code", code},
 	} {
-		t.Run(string(tc.purpose), func(t *testing.T) {
-			body := func(tok string) []byte {
-				raw, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(tok, tc.typ.prefix()))
-				return raw[2+len("k1"):]
+		header := append([]byte{formatVersion, 2}, "k1"...)
+		ad := s.ad(tc.typ, "k1")
+		tok, err := s.Seal(tc.typ, tc.claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := s.openPlain(tc.typ, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		as = append(as, sealedArtifact{
+			purpose: tc.purpose,
+			seal:    func(t *testing.T) string { return mustSeal(t, s, tc.typ, tc.claims) },
+			split: func(t *testing.T, tok string) ([]byte, []byte) {
+				return decode(t, strings.TrimPrefix(tok, tc.typ.prefix()))[len(header):], ad
+			},
+			forge: func(a cipher.AEAD) string {
+				return tc.typ.prefix() + base64.RawURLEncoding.EncodeToString(a.Seal(slices.Clone(header), nil, plain, ad)) //nolint:gosec // G407: random nonce from the AEAD
+			},
+			open: func(tok string) error { _, err := s.Open(tc.typ, tok); return err },
+		})
+	}
+	return as
+}
+
+// Every Box and every token is sealed with its own purpose's derived key: it opens under that
+// purpose's pinned key, and under neither the ring key itself nor another purpose's pinned key.
+func TestEveryBoxAndTokenIsSealedWithItsPurposesDerivedKey(t *testing.T) {
+	for _, a := range sealedArtifacts(t) {
+		t.Run(string(a.purpose), func(t *testing.T) {
+			body, ad := a.split(t, a.seal(t))
+			for q := range derivedKeys {
+				if _, err := pinnedAEAD(t, q).Open(nil, nil, body, ad); (err == nil) != (q == a.purpose) {
+					t.Errorf("sealed for %s, opened under %s's key: %v", a.purpose, q, err)
+				}
 			}
-			ours := mustSeal(t, s, tc.typ, tc.claims)
-			if _, err := lastReleaseOpen(t, derivedKeyRing, body(ours), s.ad(tc.typ, "k1")); err != nil {
-				t.Fatalf("the previous release does not open this release's token: %v", err)
+			if _, err := ringKeyAEAD(t, derivedKeyRing).Open(nil, nil, body, ad); err == nil {
+				t.Error("sealed with the ring key itself")
 			}
-			var next string
-			sealedLikeNextRelease(t, func() { next = mustSeal(t, s, tc.typ, tc.claims) })
-			if _, err := lastReleaseOpen(t, derivedKeyRing, body(next), s.ad(tc.typ, "k1")); err == nil {
-				t.Fatal("the next release sealed with the ring key itself, not the derived key")
+		})
+	}
+}
+
+// What the ring key itself sealed, as v0.8 and step 1 (#987) sealed every artifact, does not open:
+// the upgrade from v0.8 signs every user out once. The same artifact sealed with the purpose's
+// derived key opens, so the refusal is the key's and not the layout's.
+func TestAnArtifactTheRingKeyItselfSealedDoesNotOpen(t *testing.T) {
+	for _, a := range sealedArtifacts(t) {
+		t.Run(string(a.purpose), func(t *testing.T) {
+			if err := a.open(a.forge(pinnedAEAD(t, a.purpose))); err != nil {
+				t.Fatalf("the same artifact sealed with the derived key: %v", err)
 			}
-			key, _ := hex.DecodeString(derivedKeys[tc.purpose])
-			if _, err := aeadFor(t, key).Open(nil, nil, body(next), s.ad(tc.typ, "k1")); err != nil {
-				t.Fatalf("the next release did not seal with %s's pinned key: %v", tc.purpose, err)
-			}
-			if got, err := s.Open(tc.typ, next); err != nil || got.GrantID != tc.claims.GrantID {
-				t.Fatalf("this release opens the next release's token as %+v, %v", got, err)
+			if err := a.open(a.forge(ringKeyAEAD(t, derivedKeyRing))); !errors.Is(err, errOpen) {
+				t.Fatalf("sealed with the ring key itself: %v, want errOpen", err)
 			}
 		})
 	}

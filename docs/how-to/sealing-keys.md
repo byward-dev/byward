@@ -81,9 +81,7 @@ and refresh; refresh tokens themselves are stored as hashes, not sealed.
 
 ## Limits
 
-A key must not seal more than 2^32 tokens: AES-256-GCM with random 96-bit nonces is safe only below
-that count. Rotating to a new key resets it. Each key derives one key per purpose at start, so
-rotation needs nothing more; once the derived keys seal (the release after the first,
-[upgrade](upgrade.md#sealing-keys-derived-per-purpose-three-releases-in-turn)), the count is per
-purpose. At one token per second this is more than 100 years per
-key.
+A key must not seal more than 2^32 artifacts of one purpose (access tokens, codes, or boxes of one
+kind): AES-256-GCM with random 96-bit nonces is safe only below that count, and each purpose seals
+with its own key, derived from the key file at start. Rotating to a new key resets every count, and
+needs nothing more. At one token per second this is more than 100 years per key.
