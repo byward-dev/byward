@@ -78,7 +78,12 @@ var containerClients = map[string]containerClient{
 		refreshes: true,
 		// Its private_key_jwt row sets aud to byward's token endpoint, which byward requires. The
 		// helper's default is the issuer, which RFC 10070 §4 makes the only value allowed.
-		gaps: map[string]string{"private_key_jwt_default_aud": "TypeScript SDK 1.32.2's default client assertion aud is the issuer; refused until #997"}},
+		// Its Basic credentials are not form-encoded (RFC 6749 §2.3.1), which byward decodes; the rows'
+		// secrets are base32, so these gaps need secrets of their own once fixed.
+		gaps: map[string]string{
+			"private_key_jwt_default_aud":        "TypeScript SDK 1.32.2's default client assertion aud is the issuer; refused until #997",
+			"client_secret_basic_reserved_chars": tsUnencodedBasic, "client_secret_post_reserved_chars": tsUnencodedBasic,
+		}},
 	// mcp 2.3.0 (requirements.txt, hashes, wheels only). It sends the method its client record
 	// names (OAuthContext.prepare_token_auth).
 	"PythonSDK": {dir: "python", image: pythonImage,
@@ -107,6 +112,9 @@ var containerClients = map[string]containerClient{
 			"client_secret_basic": inspectorOneRun, "client_secret_post": inspectorOneRun,
 			"private_key_jwt": "inspector 2.12.0's CLI takes no client key"}},
 }
+
+// tsUnencodedBasic is why the TypeScript SDK's secret rows use secrets without + or %.
+const tsUnencodedBasic = "TypeScript SDK 1.32.2 sends HTTP Basic unencoded, so it picks Basic for either secret client and a secret with + or % is refused until #1001"
 
 // inspectorOneRun is why the inspector CLI has no secret rows: one CLI run signs in and calls the
 // tool, with no way to make it refresh, so a row could not check the refresh's method.
@@ -148,7 +156,11 @@ func TestIntegrationRealClientsSignInAndCallATool(t *testing.T) {
 				t.Run(method, func(t *testing.T) {
 					sends, ok := c.sends[method]
 					if !ok {
-						t.Skip(c.skips[method])
+						why, named := c.skips[method]
+						if !named {
+							t.Fatalf("%s has neither a method it sends nor a skip reason for %s", name, method)
+						}
+						t.Skip(why)
 					}
 					containerClientSignsIn(t, c, image, work, staticClientFor(t, method), sends)
 				})

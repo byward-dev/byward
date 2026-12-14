@@ -27,6 +27,11 @@ var goSDKTokenRequests = map[string][]string{
 	"client_secret_post":  signInAndRefresh("client_secret_post"),
 }
 
+// goSDKSkips are the methods go-sdk lacks, with the reason.
+var goSDKSkips = map[string]string{
+	"private_key_jwt": "go-sdk v1.9.0 authenticates a pre-registered client with a secret or none, never private_key_jwt (oauthex.ClientCredentials)",
+}
+
 // ADR-0024 §3: the go-sdk client (github.com/modelcontextprotocol/go-sdk, pinned in go.mod)
 // discovers byward from its 401, signs in as a pre-registered static client with PKCE through the
 // consent page and the fake IdP, refreshes its access token, and calls the upstream's tool. A row
@@ -37,7 +42,11 @@ func TestIntegrationGoSDKClientSignsInAndCallsATool(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			want, ok := goSDKTokenRequests[method]
 			if !ok {
-				t.Skip("go-sdk v1.9.0 authenticates a pre-registered client with a secret or none, never private_key_jwt (oauthex.ClientCredentials)")
+				why, named := goSDKSkips[method]
+				if !named {
+					t.Fatalf("go-sdk has neither /token requests nor a skip reason for %s", method)
+				}
+				t.Skip(why)
 			}
 			goSDKSignsInAndCallsATool(t, staticClientFor(t, method), want)
 		})

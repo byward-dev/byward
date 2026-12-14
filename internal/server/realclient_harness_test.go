@@ -8,7 +8,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -26,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/byward-dev/byward/internal/broker"
@@ -65,7 +65,7 @@ func staticClientFor(t *testing.T, method string) staticClient {
 	c := staticClient{ID: realClientID + "-" + strings.ReplaceAll(method, "_", "-"), Method: method}
 	switch method {
 	case "client_secret_basic", "client_secret_post":
-		c.Secret = rand.Text() + rand.Text() // 52 characters, above registration.MinSecretBytes
+		c.Secret = rand.Text() + rand.Text() // 52 base32 characters, above registration.MinSecretBytes; no + or % (#1001)
 	case "private_key_jwt":
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -96,21 +96,11 @@ func (c staticClient) entry(t *testing.T, dir string) map[string]any {
 	return e
 }
 
-// jwk is c's key as an ES256 JWK, with its private part d when private.
-func (c staticClient) jwk(private bool) map[string]any {
-	pub, err := c.Key.PublicKey.Bytes() // 0x04, X, Y
-	if err != nil {
-		panic(err)
-	}
-	b64 := base64.RawURLEncoding.EncodeToString
-	k := map[string]any{"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": "real-client-key",
-		"x": b64(pub[1:33]), "y": b64(pub[33:])}
+// jwk is c's key as an ES256 JWK, its private key when private.
+func (c staticClient) jwk(private bool) jose.JSONWebKey {
+	k := jose.JSONWebKey{Key: &c.Key.PublicKey, KeyID: "real-client-key", Algorithm: "ES256", Use: "sig"}
 	if private {
-		d, err := c.Key.Bytes()
-		if err != nil {
-			panic(err)
-		}
-		k["d"] = b64(d)
+		k.Key = c.Key
 	}
 	return k
 }
