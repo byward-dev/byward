@@ -8,7 +8,8 @@
   §§6, 23, when the name-length warning fires); amended 2026-12-13 (#907, the §17 prototype's
   phases 1 and 2: §§3, 5, 10, 15); amended 2026-12-13 (#907, the prototype's phase 3: §§4, 11, 24);
   amended 2026-12-13 (#907, the prototype's phases 4 and 5: §§3, 5, 9, 10, 14, 17, 22, 23,
-  Consequences; §10 rewritten for several replicas); accepted 2026-12-13; amended 2026-12-14 (#968: §3)
+  Consequences; §10 rewritten for several replicas); accepted 2026-12-13; amended 2026-12-14 (#968: §3;
+  #1004: §6, where `doctor` reads the hidden names)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -281,6 +282,15 @@ decides something):
      holding the name is first built (§20), and `doctor` gives it too. Tool names are known only once
      an upstream answers its list, and stdio processes start lazily (§14), so neither startup nor
      `check --offline` can know them.
+   - _Amended 2026-12-14 (#1004):_ `doctor` reports the names the running proxy has already hidden,
+     never lists an upstream itself, so it needs no principal of its own and makes no call to an
+     upstream. Each replica keeps the names it hid, each once and up to 1,000, shown by the log's
+     rules, and serves them read-only at `GET /doctor/hidden-names` on the internal listener, beside
+     `/metrics`. `doctor` reads them there and gives one warning per name, with its resource and
+     upstream; it skips the check when the internal listener is off, does not answer, or answers
+     anything but this configuration's hidden names. Its output states the limits: only names some
+     caller's list has held, on the replica it reaches, since that replica started. The audit stream
+     was the other candidate; `doctor` cannot read it back.
    - Tool rules use the unprefixed names, inside each upstream's block.
    - A per-upstream `prefix` key comes later, only if asked.
    - _Why:_ stable, reversible names that follow the spec's advice.

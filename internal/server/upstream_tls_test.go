@@ -63,8 +63,7 @@ func TestDoctorNamesTheGatewayUpstreamOfEachTLSRow(t *testing.T) {
 		{"name": "a", "upstream-url": "https://127.0.0.1:1/mcp", "upstream-tls-client-cert-file": expired.WriteOne(t, t.TempDir())},
 		{"name": "b", "upstream-url": "https://127.0.0.1:2/mcp", "upstream-tls-client-cert-file": later.WriteOne(t, t.TempDir()), "upstream-tls-ca-file": pemFile(t, later.RootPEM, 0o644)},
 	}
-	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": ups}}})
-	cfg := loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
+	cfg := loadResourcesFile(t, authEnv(t), gatewayFile(t, ups...))
 	rep, err := Doctor(context.Background(), cfg, DoctorOptions{Now: func() time.Time { return now }, IdP: fakeEntra(t), Proxy: &http.Client{Transport: refuse{}}})
 	if err != nil {
 		t.Fatal(err)
@@ -194,8 +193,7 @@ func TestEachGatewayUpstreamPresentsOnlyItsOwnClientCertificate(t *testing.T) {
 		{"name": "a", "upstream-url": a.up.URL + "/mcp", "upstream-tls-client-cert-file": client.WriteOne(t, t.TempDir()), "upstream-tls-ca-file": a.caFile},
 		{"name": "b", "upstream-url": b.URL + "/mcp", "upstream-tls-ca-file": pemFile(t, servingB.RootPEM, 0o644)},
 	}
-	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": ups}}})
-	cfg := loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
+	cfg := loadResourcesFile(t, authEnv(t), gatewayFile(t, ups...))
 	for _, u := range cfg.Resources[0].Upstreams() { // as New builds a gateway resource's relays
 		up, err := newUpstream(cfg, u, nil, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
 		if err != nil {

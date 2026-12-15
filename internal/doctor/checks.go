@@ -58,6 +58,7 @@ var (
 	CheckUnauthenticatedMCPRequest    = declare(ClassProxy, "unauthenticated MCP request")
 	CheckHostHeader                   = declare(ClassProxy, "Host header")
 	CheckIdentityAssertionKeys        = declare(ClassProxy, "identity assertion keys (discovery)")
+	CheckHiddenNames                  = declare(ClassProxy, "hidden names")
 	CheckAuthentication               = declare(ClassProxy, "authentication")
 	CheckDiscovery                    = declare(ClassIdP, "discovery")
 	CheckClientCredential             = declare(ClassIdP, "client credential")

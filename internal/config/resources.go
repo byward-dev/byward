@@ -212,8 +212,9 @@ const (
 
 // ReservedPaths are the paths byward serves itself, on the public listener or the internal one: a
 // resource's path may not equal or sit under one (ADR-0035 §3). /callback covers every IdP's
-// callback, /assets the stylesheet, /.well-known the metadata and the JWKS.
-var ReservedPaths = []string{"/.well-known", "/authorize", "/consent", "/assets", "/callback", "/token", "/revoke", "/register", "/metrics", "/livez", "/readyz"}
+// callback, /assets the stylesheet, /.well-known the metadata and the JWKS, /doctor what doctor
+// reads from the internal listener (#1004).
+var ReservedPaths = []string{"/.well-known", "/authorize", "/consent", "/assets", "/callback", "/token", "/revoke", "/register", "/metrics", "/livez", "/readyz", "/doctor"}
 
 // resourceFileKeys are the keys of the resources file's top level.
 var resourceFileKeys = map[string]bool{"resources": true, "$schema": true}

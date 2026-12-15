@@ -61,8 +61,8 @@ func sessionRejected(a *audit.Log) func(*http.Request, string) {
 
 // gatewayHandler is gateway resource r's handler over handlers, its upstreams' in r.Gateway's order,
 // each behind its own admission (ADR-0036 §15 as amended): it audits and counts each upstream left
-// out of a list, warns of and audits each hidden tool, prompt and resource, and gives the request's
-// audit record what the gateway read from the body and where it sent the request. Its background
+// out of a list, warns of, audits and keeps for doctor (o.Hidden) each hidden tool, prompt and
+// resource, and gives the request's audit record what the gateway read from the body and where it sent the request. Its background
 // retries of left-out upstreams end with ctx, the server's lifetime, or once revoked says their
 // caller was revoked (nil without authentication), and never write a request's audit record
 // (retryContext). sessions seals its 2025-11-25 clients'.
@@ -81,7 +81,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		},
 		Hidden: func(k *gateway.Kind, upstream, name string) {
 			e := audit.Event{Outcome: audit.Success, Resource: r.Name, Upstream: upstream}
-			why, field := "its prefixed name is not a valid "+k.Noun+" name (over 128 characters, or outside A-Z a-z 0-9 _ . -)", ""
+			why, field := whyHidden(k.Noun), ""
 			switch k {
 			case gateway.Tools:
 				e.Name, e.MCPTool, field = audit.ToolHidden, shownTool(name), "mcp_tool"
@@ -89,10 +89,11 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 				e.Name, e.MCPPrompt, field = audit.PromptHidden, shownTool(name), "mcp_prompt"
 			case gateway.Resources:
 				e.Name, e.MCPResource, field = audit.ResourceHidden, shownURI(name), "mcp_resource"
-				why = "its URI is not an absolute URI"
 			}
-			log.Warn("a "+k.Noun+" is hidden: "+why, "resource", r.Name, "upstream", upstream, field, cmp.Or(e.MCPTool, e.MCPPrompt, e.MCPResource))
+			shown := cmp.Or(e.MCPTool, e.MCPPrompt, e.MCPResource)
+			log.Warn("a "+k.Noun+" is hidden: "+why, "resource", r.Name, "upstream", upstream, field, shown)
 			o.Audit.Record(nil, e)
+			o.Hidden.add(hiddenName{Kind: k.Noun, Resource: r.Name, Upstream: upstream, Name: shown})
 		},
 		Read: func(req *http.Request, method, name string) {
 			withHandled(req.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
@@ -105,6 +106,15 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		},
 		FannedOut: func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.fanOut = true }) },
 	})
+}
+
+// whyHidden says why a gateway resource hides a tool, prompt or resource, by its noun, in the log and
+// in doctor's report (ADR-0036 §6).
+func whyHidden(noun string) string {
+	if noun == gateway.Resources.Noun {
+		return "its URI is not an absolute URI"
+	}
+	return "its prefixed name is not a valid " + noun + " name (over 128 characters, or outside A-Z a-z 0-9 _ . -)"
 }
 
 // retryContext is ctx, a request's, for a gateway's background retry made after it: without the

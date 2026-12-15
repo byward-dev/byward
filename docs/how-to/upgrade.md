@@ -71,6 +71,13 @@ send HTTP Basic without form-encoding it, so such an ID would read as another on
 a secret is not affected. Rename the client in the static clients file and in the client's own configuration
 together; its users sign in again, because tokens name the old ID.
 
+## No resource path under `/doctor`
+
+A resource whose `path` is `/doctor` or under it stops startup, and `byward check --offline` reports
+it (#1004): the internal listener serves `/doctor/hidden-names` for `byward doctor`, and byward keeps
+every path it serves off the resources' paths. Move the resource to another path, and point its
+clients at the new resource URL. The flat settings (no resources file) are not affected.
+
 ## v0.8.0: schema migration, and one rate-limit budget across PostgreSQL replicas
 
 No breaking changes. SQLite goes from schema v9 to v10, and PostgreSQL from v4 to v6, on first start:

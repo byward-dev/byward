@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 	for _, k := range otelenv.Variables() {
 		_ = os.Unsetenv(k)
 	}
-	doctorOptions = server.DoctorOptions{IdP: &http.Client{Transport: refusing{}}, Proxy: &http.Client{Transport: refusing{}},
+	doctorOptions = server.DoctorOptions{IdP: &http.Client{Transport: refusing{}}, Proxy: &http.Client{Transport: refusing{}}, Internal: &http.Client{Transport: refusing{}},
 		Resolve: func(context.Context, string) ([]netip.Addr, error) {
 			return nil, errors.New("the tests resolve no names")
 		},

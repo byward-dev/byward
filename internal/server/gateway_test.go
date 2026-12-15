@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -340,12 +338,7 @@ func TestAGatewayResourceOverSixteenUpstreamsWarns(t *testing.T) {
 		for i := range ups {
 			ups[i] = map[string]any{"name": fmt.Sprintf("u%d", i), "upstream-url": fmt.Sprintf("http://u%d.example/mcp", i)}
 		}
-		file := filepath.Join(t.TempDir(), "resources.json")
-		raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": ups}}})
-		if err := os.WriteFile(file, raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cfg := loadResourcesFile(t, authEnv(t), file)
+		cfg := loadResourcesFile(t, authEnv(t), gatewayFile(t, ups...))
 		var got []Warning
 		for _, w := range gatewayWarnings(cfg) {
 			if strings.HasSuffix(w.Setting, ": resource g: upstreams") && strings.Contains(w.Message, fmt.Sprintf("has %d upstreams", n)) {
@@ -665,9 +658,9 @@ func TestAHiddenPromptOrResourceIsWarnedOfAndAuditedOnce(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ event, field, shown, msg string }{
-		{audit.PromptHidden, "mcp_prompt", "has space", `"msg":"a prompt is hidden`},
-		{audit.ResourceHidden, "mcp_resource", "relative/p", `"msg":"a resource is hidden`},
-		{audit.ResourceHidden, "mcp_resource", "the value (not shown: it may hold a password)", `"msg":"a resource is hidden`},
+		{audit.PromptHidden, "mcp_prompt", "has space", `"msg":"a prompt is hidden: its prefixed name is not a valid prompt name (over 128 characters, or outside A-Z a-z 0-9 _ . -)"`},
+		{audit.ResourceHidden, "mcp_resource", "relative/p", `"msg":"a resource is hidden: its URI is not an absolute URI"`},
+		{audit.ResourceHidden, "mcp_resource", "the value (not shown: it may hold a password)", `"msg":"a resource is hidden: its URI is not an absolute URI"`},
 	} {
 		var records []map[string]any
 		for _, r := range auditRecords(t, e.logs.String(), c.event) {

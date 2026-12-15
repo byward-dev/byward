@@ -8,7 +8,7 @@ of the `405` a method it does not take gets.
 
 - **Two listeners:** the public one (`BYWARD_LISTEN`, the address users and MCP clients reach) and
   the internal one (`BYWARD_INTERNAL_LISTEN`, default `127.0.0.1:9090`, empty to turn it off), for
-  health, metrics and the JWKS ([observability](observability.md)).
+  health, metrics, the JWKS and the names doctor reads ([observability](observability.md)).
 - **`{path}`** is the path of `BYWARD_PUBLIC_URL`, for example `/mcp`; with a resources file
   (`BYWARD_RESOURCES_FILE`), each resource's `path`, one MCP endpoint and one path-inserted metadata
   document per resource ([ADR-0035](../adr/0035-several-protected-resources.md)). **`{idp}`** is the
@@ -36,6 +36,7 @@ of the `405` a method it does not take gets.
 | `/authorize` | public | GET | Starts a sign-in: checks the client and its redirect URI, shows the consent page or goes straight to the IdP | OAuth 2.1 authorization endpoint, PKCE required. Rate-limited. [ADR-0009](../adr/0009-redirect-uri-policy.md), [ADR-0010](../adr/0010-consent-screen.md) |
 | `/callback/{idp}` | public | GET, HEAD | The IdP's redirect back: redeems the IdP's code and gives the MCP client its authorization code | Rate-limited. [ADR-0011](../adr/0011-idp-adapters.md) |
 | `/consent` | public | POST | The consent page's answer (allow or deny) | Body up to 16 KiB; only from byward's own page. Rate-limited. [ADR-0010](../adr/0010-consent-screen.md) |
+| `GET /doctor/hidden-names` | internal | GET, HEAD | The tools, prompts and resources this replica's gateway resources hid for their names since it started, each once and up to 1,000, as JSON (`names`: `kind`, `resource`, `upstream`, `name` as the log shows it; `dropped`: how many more), for `byward doctor`. An empty list without a gateway resource. No authentication | [ADR-0036](../adr/0036-resource-modes.md) §6; [commands](commands.md#byward-doctor) |
 | `GET /livez` | internal | GET, HEAD | Liveness: 200 while the process serves | [ADR-0021](../adr/0021-observability.md); [observability](observability.md) |
 | `GET /metrics` | internal | GET, HEAD | Prometheus metrics | [ADR-0021](../adr/0021-observability.md); [metrics](observability.md#metrics) |
 | `GET /readyz` | internal | GET, HEAD | Readiness: 503 while the store or another check fails, and while byward drains at shutdown | [ADR-0021](../adr/0021-observability.md); [observability](observability.md) |
