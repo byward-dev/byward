@@ -552,7 +552,7 @@ var tokenForms = []struct {
 // os.Stderr or the log package.
 func TestOperatorCommandsShowNoArgumentTheyAreGiven(t *testing.T) {
 	const (
-		checkUsage           = "byward: usage: byward check --offline [-- stdio-upstream-command [args...]] (for the network checks, run byward doctor)\n"
+		checkUsage           = "byward: usage: byward check --offline [--json] [--explain] [--as roles=<a,b>] [--as groups=<a,b>] [--diff <baseline.json> [--no-new-access]] [-- stdio-upstream-command [args...]] (for the network checks, run byward doctor)\n"
 		doctorUsage          = "byward: usage: byward doctor [--json] [-- stdio-upstream-command [args...]]\n"
 		jwksUsage            = "byward: usage: byward jwks [--ml-dsa] (prints the JWKS; redirect it to a file)\n"
 		downstreamTokenUsage = "byward: usage: byward downstream-token [--json] (run by a stdio upstream process or one of its descendants)\n"

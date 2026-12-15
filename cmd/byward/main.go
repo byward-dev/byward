@@ -127,6 +127,9 @@ func run(ctx context.Context, args, environ []string, stdout, stderr io.Writer) 
 		for _, v := range cfg.Shown() {
 			_, _ = fmt.Fprintf(stdout, "%s=%s (%s)\n", v.Name, v.Value, v.Source)
 		}
+		for _, v := range cfg.AccessPointers() {
+			_, _ = fmt.Fprintf(stdout, "%s=%s (%s)\n", v.Name, v.Value, v.Source)
+		}
 		return exitOK
 	}
 

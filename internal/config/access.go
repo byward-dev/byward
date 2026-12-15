@@ -74,3 +74,18 @@ func (c *Config) idpConditions(entra bool) []permission.Condition {
 	id := c.IdP + " " + c.OIDCIssuer + " roles=" + c.OIDCRolesClaim + " groups=" + c.OIDCGroupsClaim
 	return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{id}, false)}
 }
+
+// AccessPointers are --print-config's line per resource that points to `byward check --offline` for
+// its effective access, so that it has one printer (ADR-0036 §24 point 6, as amended). Each is shaped
+// as a setting's line, labelled as the resource's own lines are.
+func (c *Config) AccessPointers() []ShownSetting {
+	label := c.Values.NameAsGiven("public-url")
+	out := make([]ShownSetting, len(c.Resources))
+	for i := range c.Resources {
+		if c.ResourcesFile != "" {
+			label = c.ResourceLabel(&c.Resources[i])
+		}
+		out[i] = ShownSetting{label + ": access", "see byward check --offline, which prints who may reach each tool, prompt and resource", "check"}
+	}
+	return out
+}

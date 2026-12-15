@@ -1,0 +1,152 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/byward-dev/byward/internal/permission"
+)
+
+// accessFile is a gateway resource g whose upstream a has rules over two caller sets and a toolset,
+// beside an upstream b without rules. widen gives staff a second group.
+func accessFile(t *testing.T, widen bool) string {
+	t.Helper()
+	groups := `"00000000-0000-0000-0000-0000000000AB"`
+	if widen {
+		groups += `, "00000000-0000-0000-0000-0000000000CD"`
+	}
+	file := filepath.Join(t.TempDir(), "resources.json")
+	body := `{"callers": {"admins": {"roles": ["Admin"]}, "staff": {"groups": [` + groups + `]}},
+	 "resources": [{"name": "g", "path": "/mcp", "upstreams": [
+	  {"name": "a", "upstream-url": "http://a:9000/mcp", "toolsets": {"read": ["list", "get"]},
+	   "tools": [{"callers": ["staff"], "toolsets": ["read"]}, {"callers": ["admins"], "allow": ["*"]}]},
+	  {"name": "b", "upstream-url": "http://b:9000/mcp"}]}]}`
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func accessEnv(t *testing.T, file string) []string {
+	t.Helper()
+	return append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example", "BYWARD_RESOURCES_FILE="+file, "BYWARD_GATE_ROLES=Admin,User")
+}
+
+// check --offline prints the effective access by resource, upstream and kind, with the caller set
+// and rule behind each line, and --explain the conditions too (ADR-0036 §4, §24 point 6).
+func TestCheckPrintsTheEffectiveAccessByUpstreamAndCallerSet(t *testing.T) {
+	env := accessEnv(t, accessFile(t, false))
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--explain"}, env...)
+	if code != exitOK || stderr != "" {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	for _, line := range []string{
+		"access resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])\n",
+		"         if groups in 00000000-0000-0000-0000-0000000000ab (caller set staff)\n",
+		"access resource g, upstream a, tools: every one ← users in caller set admins (rule a.tools[1])\n",
+		"access resource g, upstream b, prompts: every one ← every user the gate admits (no rules here)\n",
+		"         if roles in Admin, User (gate)\n",
+		"configuration OK",
+	} {
+		if !strings.Contains(stdout, line) {
+			t.Errorf("stdout lacks %q:\n%s", line, stdout)
+		}
+	}
+	if strings.Contains(stdout, "upstream a, prompts") {
+		t.Errorf("a's prompts are denied to everyone, but are printed:\n%s", stdout)
+	}
+}
+
+// With --json, stdout is the report alone, which --diff reads back; the warnings and the verdict go
+// to stderr.
+func TestCheckJSONIsTheReportAloneOnStdout(t *testing.T) {
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--json"}, accessEnv(t, accessFile(t, false))...)
+	r, err := permission.ReadReport([]byte(stdout))
+	if code != exitOK || err != nil || len(r.Access) == 0 || !strings.Contains(stderr, "configuration OK") {
+		t.Fatalf("code %d, report %v (%v), stderr %q", code, r, err, stderr)
+	}
+}
+
+// --diff prints what a configuration adds and removes since a baseline report, and with
+// --no-new-access exits 1 on any added access, never on access taken away.
+func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
+	_, baseline, _ := runWith([]string{"check", "--offline", "--json"}, accessEnv(t, accessFile(t, false))...)
+	path := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(path, []byte(baseline), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, accessEnv(t, accessFile(t, true))...)
+	if code != exitNewAccess || !strings.Contains(stdout, "added  resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff") ||
+		!strings.Contains(stderr, "--no-new-access: 2 new access since the baseline") {
+		t.Fatalf("widened: code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+	if code, stdout, _ := runWith([]string{"check", "--offline", "--diff", path}, accessEnv(t, accessFile(t, true))...); code != exitOK || !strings.Contains(stdout, "2 added, 0 removed") {
+		t.Fatalf("widened without --no-new-access: code %d stdout %q", code, stdout)
+	}
+	env := append(accessEnv(t, accessFile(t, false)), "BYWARD_GATE_ROLES=Admin")
+	if code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...); code != exitOK || !strings.Contains(stdout, "0 added") || !strings.Contains(stdout, "removed") {
+		t.Fatalf("narrowed: code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+// --as prints what a caller with the claims it gives reaches, and names the claims the decision
+// read: a claim set, not a user.
+func TestCheckAsPrintsTheAccessOfAClaimSet(t *testing.T) {
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--as", "groups=00000000-0000-0000-0000-0000000000AB", "--as", "roles=User"}, accessEnv(t, accessFile(t, false))...)
+	if code != exitOK || stderr != "" {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	for _, want := range []string{"the decision read roles=User and groups=00000000-0000-0000-0000-0000000000ab: a claim set, not a user",
+		"tools: get (toolset read), list (toolset read) ← users in caller set staff", "upstream b, tools: every one"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "caller set admins") {
+		t.Errorf("the admins' access is printed for a caller without Admin:\n%s", stdout)
+	}
+}
+
+// A command line check does not take, and a baseline it cannot read as a report, exit 2.
+func TestCheckRefusesAFlagItDoesNotTakeOrABaselineItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{"version": 2, "access": []}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := accessEnv(t, accessFile(t, false))
+	for name, tc := range map[string]struct {
+		args   []string
+		stderr string
+	}{
+		"--json without --offline":       {[]string{"check", "--json"}, "usage: byward check --offline"},
+		"--as without a value":           {[]string{"check", "--offline", "--as"}, "usage: byward check --offline"},
+		"--as of another kind":           {[]string{"check", "--offline", "--as", "tenants=x"}, "usage: byward check --offline"},
+		"--as with a token pasted":       {[]string{"check", "--offline", "--as", "roles=ghp_" + strings.Repeat("a", 36)}, "usage: byward check --offline"},
+		"--as with no values":            {[]string{"check", "--offline", "--as", "roles="}, "usage: byward check --offline"},
+		"--no-new-access without --diff": {[]string{"check", "--offline", "--no-new-access"}, "usage: byward check --offline"},
+		"--diff with --json":             {[]string{"check", "--offline", "--json", "--diff", bad}, "usage: byward check --offline"},
+		"--diff with --as":               {[]string{"check", "--offline", "--as", "roles=A", "--diff", bad}, "usage: byward check --offline"},
+		"--diff twice":                   {[]string{"check", "--offline", "--diff", bad, "--diff", bad}, "usage: byward check --offline"},
+		"a baseline of another version":  {[]string{"check", "--offline", "--diff", bad}, "--diff: want a report of version 1; got version 2"},
+		"a baseline that cannot be read": {[]string{"check", "--offline", "--diff", filepath.Join(dir, "none.json")}, "--diff: want a readable baseline report"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := runWith(tc.args, env...)
+			if code != exitConfig || !strings.Contains(stderr, tc.stderr) || strings.Contains(stdout, "configuration OK") || strings.Contains(stdout+stderr, "ghp_") {
+				t.Fatalf("code %d stdout %q stderr %q, want exit 2 and %q", code, stdout, stderr, tc.stderr)
+			}
+		})
+	}
+}
+
+// --print-config points to check for the effective access, one line per resource, so there is one
+// printer of it (ADR-0036 §24 point 6, as amended).
+func TestPrintConfigPointsToCheckForEachResourcesAccess(t *testing.T) {
+	code, stdout, _ := runWith([]string{"--print-config"}, accessEnv(t, accessFile(t, false))...)
+	if code != exitOK || !strings.Contains(stdout, "BYWARD_RESOURCES_FILE: resource g: access=see byward check --offline") || strings.Contains(stdout, "caller set") {
+		t.Fatalf("code %d stdout %q", code, stdout)
+	}
+}

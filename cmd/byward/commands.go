@@ -35,7 +35,7 @@ var commands = map[string]command{
 		run:   storeCommand,
 	},
 	"check": {
-		usage: "byward check --offline [-- stdio-upstream-command [args...]]\n      validate the configuration, keys and static clients without network access; exit 0 or 2",
+		usage: "byward check --offline [--json] [--explain] [--as roles=<a,b>] [--as groups=<a,b>] [--diff <baseline.json> [--no-new-access]] [-- stdio-upstream-command [args...]]\n      validate the configuration, keys and static clients without network access, and print the effective access: who may reach each tool, prompt and resource; exit 0, 2, or 1 when --no-new-access finds access the baseline does not give",
 		run:   checkOffline,
 	},
 	"doctor": {

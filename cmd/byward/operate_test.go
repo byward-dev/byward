@@ -70,7 +70,7 @@ func TestOperateCommandMisuseExits2WithTheRightCallOnStderr(t *testing.T) {
 		env      []string
 		inStderr string
 	}{
-		{"check without --offline", []string{"check"}, nil, "usage: byward check --offline [-- stdio-upstream-command [args...]] (for the network checks, run byward doctor)"},
+		{"check without --offline", []string{"check"}, nil, "usage: byward check --offline [--json] [--explain] [--as roles=<a,b>] [--as groups=<a,b>] [--diff <baseline.json> [--no-new-access]] [-- stdio-upstream-command [args...]] (for the network checks, run byward doctor)"},
 		{"check with another flag", []string{"check", "--online"}, nil, "usage: byward check --offline"},
 		{"check with a stdio command but without --offline", []string{"check", "--", "/bin/sh"}, nil, "usage: byward check --offline"},
 		{"doctor with another flag", []string{"doctor", "--yaml"}, nil, "usage: byward doctor [--json]"},

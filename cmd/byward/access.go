@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/permission"
 )
 
@@ -55,7 +56,8 @@ func parseCheckFlags(args []string) (checkFlags, bool) {
 				continue
 			}
 			kind, values, ok := strings.Cut(args[i], "=")
-			if !ok || (kind != permission.CondRoles && kind != permission.CondGroups) || values == "" {
+			// printed back as the claims the decision read, so a pasted secret is refused, never shown
+			if !ok || (kind != permission.CondRoles && kind != permission.CondGroups) || values == "" || logging.ShownSecretKind(values) != "" {
 				return f, false
 			}
 			if f.as == nil {
