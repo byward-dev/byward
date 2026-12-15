@@ -51,7 +51,8 @@ type Events interface {
 	// An event without its resource, kind or time is ErrInvalid (Event.CheckNew).
 	PublishEvent(ctx context.Context, e Event) (int64, error)
 	// EventsSince returns up to limit events numbered above after, lowest number first, and newest,
-	// the highest number of an event the store holds (0 for none).
+	// the highest number of an event the store holds (0 for none). limit must be above 0. An event
+	// published while it reads may be returned with a number above newest.
 	EventsSince(ctx context.Context, after int64, limit int) (events []Event, newest int64, err error)
 }
 
@@ -68,24 +69,25 @@ type EventCursor struct {
 	events Events
 	window int64
 	page   int
-	last   int64          // the highest number read
-	seen   map[int64]bool // the numbers read within window of last
+	last   int64           // the highest number read
+	seen   map[int64]Event // the events read within window of last, by number
 	ready  bool
 }
 
 // NewEventCursor reads events from now on: its first Next reads nothing, and marks every event the
 // store holds as read.
 func NewEventCursor(events Events) *EventCursor {
-	return &EventCursor{events: events, window: eventWindow, page: eventPage, seen: map[int64]bool{}}
+	return &EventCursor{events: events, window: eventWindow, page: eventPage, seen: map[int64]Event{}}
 }
 
 // Next returns the events that became readable since the last call, lowest number first.
 //
 // It reads again the window of numbers below the highest it has read, so an event whose insert
-// committed after a later one's is still read, once. When the store's newest number is below the
-// highest read, the events went back (a restore or a crash): it forgets what it read and returns
-// every event the store holds, so none published since is lost, at the cost of telling again of
-// events it told of before.
+// committed after a later one's is still read, once. The events went back (a restore or a crash)
+// when the store's newest number is below the highest read, or when a number it read now holds
+// another event, given again after a restore by events published before this call: it forgets
+// what it read and returns every event the store holds, so none published since is lost, at the
+// cost of telling again of events it told of before.
 func (c *EventCursor) Next(ctx context.Context) ([]Event, error) {
 	if !c.ready {
 		_, newest, err := c.events.EventsSince(ctx, math.MaxInt64, 1)
@@ -98,7 +100,7 @@ func (c *EventCursor) Next(ctx context.Context) ([]Event, error) {
 		}
 		c.last = newest
 		for _, e := range held {
-			c.seen[e.ID] = true
+			c.seen[e.ID] = e
 			c.last = max(c.last, e.ID)
 		}
 		c.ready = true
@@ -108,7 +110,7 @@ func (c *EventCursor) Next(ctx context.Context) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	if newest < c.last { // the events went back
+	if newest < c.last || c.numberGivenAgain(events) { // the events went back
 		clear(c.seen)
 		c.last = 0
 		if events, _, err = c.read(ctx, 0); err != nil {
@@ -117,8 +119,8 @@ func (c *EventCursor) Next(ctx context.Context) ([]Event, error) {
 	}
 	var fresh []Event
 	for _, e := range events {
-		if !c.seen[e.ID] {
-			c.seen[e.ID] = true
+		if _, ok := c.seen[e.ID]; !ok {
+			c.seen[e.ID] = e
 			fresh = append(fresh, e)
 		}
 		c.last = max(c.last, e.ID)
@@ -129,6 +131,21 @@ func (c *EventCursor) Next(ctx context.Context) ([]Event, error) {
 		}
 	}
 	return fresh, nil
+}
+
+// numberGivenAgain reports whether one of events carries the number of another event read before.
+func (c *EventCursor) numberGivenAgain(events []Event) bool {
+	for _, e := range events {
+		if was, ok := c.seen[e.ID]; ok && !sameEvent(was, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameEvent reports whether a and b are the same event, read twice.
+func sameEvent(a, b Event) bool {
+	return a.ID == b.ID && a.Resource == b.Resource && a.Caller == b.Caller && a.Upstream == b.Upstream && a.Kind == b.Kind && a.Replica == b.Replica && a.At.Equal(b.At)
 }
 
 // read is every event numbered above after, a page at a time, and the newest number the last page

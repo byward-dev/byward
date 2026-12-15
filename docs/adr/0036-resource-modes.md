@@ -399,10 +399,11 @@ decides something):
       - A modern client hears `list_changed` through `subscriptions/listen`, which the prototype does
         not serve.
       - **The events cursor** (the structure review at acceptance): events are read so that one
-        committed out of order is not missed (§17's requirements, P5-7), and a replica whose cursor is
-        above the newest event's number resets it to that number. Event numbers can go back: a restore
-        brings the events table back as it was at the dump (`pg_dump` keeps an UNLOGGED table's rows
-        unless told not to), and a crash empties an UNLOGGED table.
+        committed out of order is not missed (§17's requirements, P5-7), and a replica whose events
+        went back (its cursor above the newest event's number, or a number it read now holding
+        another event) reads every held event again. Event numbers can go back: a restore brings the
+        events table back as it was at the dump. The table is logged, not UNLOGGED, so a crash keeps
+        it (#970).
     - **The header budget is 8 KB** (the nginx and ingress-nginx defaults, and Azure Application
       Gateway's limit per HTTP/2 field; research Q2). Measured at 10 legacy upstreams: 1.8 to 2.0 KB
       with typical session IDs, 3.2 KB with 128-character ones. 32 upstreams with long IDs exceed it

@@ -46,7 +46,7 @@ func eventsEqual(a, b []store.Event) bool {
 
 // Events are numbered in the order they are published and read back whole, lowest number first:
 // after a number, up to a limit, with the newest number the store holds. A public list's event has
-// no caller. An event without its resource, kind or time is ErrInvalid and publishes nothing.
+// no caller.
 func eventsAreNumberedInPublishOrderAndReadBackAfterANumber(t *testing.T, s store.Store) {
 	if events, newest := eventsSince(t, s, 0, 10); len(events) != 0 || newest != 0 {
 		t.Fatalf("an empty store's events: %v, newest %d; want none, 0", events, newest)
@@ -71,17 +71,24 @@ func eventsAreNumberedInPublishOrderAndReadBackAfterANumber(t *testing.T, s stor
 			t.Errorf("EventsSince(%d, %d) = %+v, newest %d; want %+v, newest %d", tc.after, tc.limit, got, newest, tc.want, c.ID)
 		}
 	}
-	for _, bad := range []store.Event{
-		{Caller: "tid:alice", Upstream: "a", Kind: "tools", Replica: "r1", At: t0},
-		{Resource: "g", Caller: "tid:alice", Upstream: "a", Replica: "r1", At: t0},
-		{Resource: "g", Caller: "tid:alice", Upstream: "a", Kind: "tools", Replica: "r1"},
+}
+
+// An event without its resource, its kind or its time is ErrInvalid, and publishes nothing.
+func anEventWithoutItsResourceKindOrTimeIsInvalidAndNotPublished(t *testing.T, s store.Store) {
+	for _, bad := range []struct {
+		name string
+		e    store.Event
+	}{
+		{"no resource", store.Event{Caller: "tid:alice", Upstream: "a", Kind: "tools", Replica: "r1", At: t0}},
+		{"no kind", store.Event{Resource: "g", Caller: "tid:alice", Upstream: "a", Replica: "r1", At: t0}},
+		{"no time", store.Event{Resource: "g", Caller: "tid:alice", Upstream: "a", Kind: "tools", Replica: "r1"}},
 	} {
-		if _, err := s.PublishEvent(ctx, bad); !errors.Is(err, store.ErrInvalid) {
-			t.Errorf("PublishEvent(%+v): %v, want ErrInvalid", bad, err)
+		if _, err := s.PublishEvent(ctx, bad.e); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("an event with %s: %v, want ErrInvalid", bad.name, err)
 		}
 	}
-	if got, newest := eventsSince(t, s, 0, 10); !eventsEqual(got, []store.Event{a, b, c}) || newest != c.ID {
-		t.Errorf("events after the invalid ones: %+v, newest %d; want only the three published", got, newest)
+	if got, newest := eventsSince(t, s, 0, 10); len(got) != 0 || newest != 0 {
+		t.Errorf("events after the invalid ones: %+v, newest %d; want none, 0", got, newest)
 	}
 }
 
@@ -135,7 +142,7 @@ func concurrentPublishesGetOneNumberEach(t *testing.T, s store.Store) {
 // A cursor reads each event once: it starts after the events the store holds, reads the ones
 // published since, and none of them again. Once the store's events went back (here Collect dropped
 // them all; a restore or a crash does the same), it reads every event published after.
-func aCursorReadsEachEventOnceAndFollowsTheEventsBack(t *testing.T, s store.Store) {
+func aCursorReadsEachEventOnceAndThosePublishedAfterItsEventsWentBack(t *testing.T, s store.Store) {
 	publish(t, s, event("g", "tid:alice", t0))
 	c := store.NewEventCursor(s)
 	if got, err := c.Next(ctx); err != nil || len(got) != 0 {

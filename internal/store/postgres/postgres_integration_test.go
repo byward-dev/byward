@@ -79,7 +79,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"EachEndpointHasItsOwnBucket", eachEndpointHasItsOwnBucket},
 		{"TheSweepTakesNoStoreWrite", theSweepTakesNoStoreWrite},
 		{"AnEventCommittedOutOfOrderIsStillRead", anEventCommittedOutOfOrderIsStillRead},
-		{"ACursorReadsTheEventsPublishedAfterARestore", aCursorReadsTheEventsPublishedAfterARestore},
+		{"ACursorReadsEveryEventARestoreHoldsThenTheNewOnes", aCursorReadsEveryEventARestoreHoldsThenTheNewOnes},
 	}
 	// A swept table's case must run, or the walk would pass on a sweep nothing tests.
 	ours := map[string]bool{}
@@ -831,12 +831,13 @@ func aReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.T, s
 	}
 }
 
-// gatewayEvent is a tools list change of resource g for caller, heard by replica r.
+// gatewayEvent is a tools list change of resource g for caller, heard by replica r; as event in
+// internal/store/storetest/events.go.
 func gatewayEvent(caller, r string) store.Event {
 	return store.Event{Resource: "g", Caller: caller, Upstream: "a", Kind: "tools", Replica: r, At: time.Now()}
 }
 
-// nextIDs is the numbers c.Next returns.
+// nextIDs is the numbers c.Next returns; as next in internal/store/events_test.go.
 func nextIDs(t *testing.T, c *store.EventCursor) []int64 {
 	t.Helper()
 	events, err := c.Next(ctx)
@@ -884,7 +885,7 @@ func anEventCommittedOutOfOrderIsStillRead(t *testing.T, srv *server) {
 // copy's: the next event published is numbered as one the cursor read before the restore. The cursor
 // sees its highest read above the store's newest, and reads every event the store holds, then the
 // new one (ADR-0036 §10, the events cursor).
-func aCursorReadsTheEventsPublishedAfterARestore(t *testing.T, srv *server) {
+func aCursorReadsEveryEventARestoreHoldsThenTheNewOnes(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	cursor := store.NewEventCursor(s)
 	nextIDs(t, cursor)

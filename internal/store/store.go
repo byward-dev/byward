@@ -57,7 +57,7 @@ const UnusedClientLifetime = 24 * time.Hour
 // rely on finer differences.
 const RevocationRetention = time.Hour + time.Minute
 
-// Store is everything the broker keeps.
+// Store is everything the broker keeps, and the gateway's events (ADR-0036 §10).
 //
 // Values passed in and returned are copies: changing a slice after a call never changes what is
 // stored. Codes and refresh tokens belong to a grant that must exist (ErrNotFound otherwise) and go
