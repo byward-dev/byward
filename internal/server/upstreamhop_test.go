@@ -202,10 +202,7 @@ func TestThePlainHTTPWarningIsLoggedForEachUpstreamAtStartup(t *testing.T) {
 	if err := os.WriteFile(file, []byte(entries), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, err := config.Load(nil, []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file}, os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadNoAuthResources(t, file)
 	var logs bytes.Buffer
 	if _, err := New(context.Background(), cfg, logging.New(&logs, "text")); err != nil {
 		t.Fatal(err)

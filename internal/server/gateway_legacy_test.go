@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpsession"
@@ -110,10 +108,7 @@ func TestALegacySessionIsSealedWithoutAuthentication(t *testing.T) {
 	ups := []any{map[string]any{"name": "a", "upstream-url": up.URL + "/mcp"}}
 	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "upstreams": ups}, map[string]any{"name": "h", "path": "/h", "upstreams": ups}}})
 	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
-	cfg, _, err := config.Load(nil, []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_PUBLIC_URL=http://127.0.0.1:8080", "BYWARD_RESOURCES_FILE=" + file}, os.ReadFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadNoAuthResources(t, file)
 	logs := &logsink.Buffer{}
 	s := started(t, cfg, logging.New(logs, "json"))
 	const target = "http://127.0.0.1:8080/g"
@@ -196,4 +191,44 @@ func (b *bearerVia) RoundTrip(r *http.Request) (*http.Response, error) {
 		b.seen = append(b.seen, r.Method+" "+res.Status)
 	}
 	return res, err
+}
+
+// A gateway resource without authentication ends its 2025-11-25 upstream's session at shutdown too,
+// as one with authentication does (TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown):
+// closeUpstream closes every gateway, whichever way its sessions are sealed (ADR-0036 §3).
+func TestAGatewayResourceWithoutAuthenticationEndsItsLegacyUpstreamSessionAtShutdown(t *testing.T) {
+	deletes := make(chan http.Header, 1)
+	legacy := legacyHTTPUpstream()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			deletes <- r.Header.Clone()
+		}
+		legacy(w, r)
+	}))
+	t.Cleanup(up.Close)
+	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "upstreams": []any{map[string]any{"name": "b", "upstream-url": up.URL + "/mcp"}}}}})
+	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
+	cfg := loadNoAuthResources(t, file)
+	s := started(t, cfg, logging.New(&logsink.Buffer{}, "json"))
+	const target = "http://127.0.0.1:8080/g"
+	sid := legacySession(t, s.Public.Handler, target, "")
+	if got := readAnswer(t, legacyRPC(t, s.Public.Handler, target, "", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Equal(got, []string{"b_y"}) {
+		t.Fatalf("tools/list: %v, want b_y", got)
+	}
+	if s.closeUpstream == nil {
+		t.Fatal("no closeUpstream: the gateway is never closed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.closeUpstream(ctx); err != nil {
+		t.Fatalf("closeUpstream: %v", err)
+	}
+	select {
+	case h := <-deletes:
+		if h.Get("Mcp-Session-Id") != "session-b" || h.Get("Authorization") != "" {
+			t.Errorf("the DELETE: session %q, Authorization %q; want session-b and none", h.Get("Mcp-Session-Id"), h.Get("Authorization"))
+		}
+	default:
+		t.Error("the 2025-11-25 upstream's session got no DELETE at shutdown")
+	}
 }

@@ -223,7 +223,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	if err != nil {
 		return fail(err)
 	}
-	mounts, stdios, err := buildMounts(ctx, cfg, units, log, o)
+	mounts, lifecycle, err := buildMounts(ctx, cfg, units, log, o)
 	if err != nil {
 		return fail(err)
 	}
@@ -246,7 +246,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	}
 	h := Handler(cfg, log, mounts, register, o)
 	s := &Servers{Public: hardened(cfg.Listen, h, log), Health: health.New(log, checks...), background: background,
-		closeStore: closeStore, drainUpstream: stdios.drain, closeUpstream: stdios.shutdown, killUpstream: stdios.kill}
+		closeStore: closeStore, drainUpstream: lifecycle.drain, closeUpstream: lifecycle.shutdown, killUpstream: lifecycle.kill}
 	s.Public.TLSConfig = tlsConfig
 	if cfg.InternalListen != "" {
 		mux := http.NewServeMux()
@@ -262,13 +262,13 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 
 // buildMounts builds each resource's upstream, with what its unit (units[i], nil without
 // authentication) gives it, and logs the plain-http upstream warning for each. Every stdio upstream
-// shares one process pool, whose caps count them all (ADR-0035 §7); stdios is their lifecycle, as
-// one, and empty without a stdio upstream.
-func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, stdios upstream, err error) {
+// shares one process pool, whose caps count them all (ADR-0035 §7); lifecycle is theirs and each
+// gateway resource's (its legacy upstream sessions, ADR-0036 §3), as one, and empty without either.
+func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, lifecycle upstream, err error) {
 	pool := stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
-	var ups []*upstream
-	var noAuth *gateway.Sessions // made at the first gateway resource without authentication, shared by all
-	for i, u := range units {    // one per resource
+	var ups, gateways []*upstream // gateways end their legacy upstream sessions at shutdown (ADR-0036 §3)
+	var noAuth *gateway.Sessions  // made at the first gateway resource without authentication, shared by all
+	for i, u := range units {     // one per resource
 		r := &cfg.Resources[i]
 		m := mount{resource: r, validator: resource.NoTokens{}}
 		rus := r.Upstreams()
@@ -303,7 +303,9 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 				}
 				noAuth, sessions = &s, s
 			}
-			m.up = gatewayHandler(ctx, r, handlers, revoked, sessions, log, o)
+			g := gatewayHandler(ctx, r, handlers, revoked, sessions, log, o)
+			m.up = g
+			gateways = append(gateways, &upstream{drain: func() {}, shutdown: g.Close, kill: func() {}})
 		}
 		mounts = append(mounts, m)
 	}
@@ -317,10 +319,10 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 	if len(ups) > 0 {
 		o.Metrics.StdioProcesses(pool.Len)
 	}
-	return mounts, allUpstreams(ups), nil
+	return mounts, allUpstreams(append(ups, gateways...)), nil
 }
 
-// allUpstreams is the lifecycle of every stdio upstream of ups as one: each drained, each stopped at
+// allUpstreams is the lifecycle of every stdio upstream and gateway of ups as one: each drained, each stopped at
 // once within the same ctx, so one's grace periods do not delay another's stop, and each killed.
 // Empty for none.
 func allUpstreams(ups []*upstream) upstream {

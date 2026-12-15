@@ -4,14 +4,17 @@
 // tools/call, prompts/get and resources/read to its one upstream. Every list and call reads the
 // caller's visible catalogue, and a name missing from it is the only path to "unknown" (§20).
 //
-// It serves 2026-07-28 upstreams, to 2026-07-28 clients, statelessly, and to 2025-11-25 clients
-// through the client adapter (legacy.go), whose sessions are sealed in their Mcp-Session-Id (§10).
-// Each sub-request goes through its upstream's own handler, the relay a direct resource has, which
-// sets the upstream's URL, credential, header strips and identity assertion (invariants 1, 16, 22);
-// the core sets the MCP headers itself and never copies the client's (#917 G1).
+// It serves 2026-07-28 clients statelessly, and 2025-11-25 clients through the client adapter
+// (legacy.go), whose sessions are sealed in their Mcp-Session-Id (§10). Its upstreams speak 2026-07-28
+// or, over HTTP, 2025-11-25: each upstream's era is probed, and a 2025-11-25 one is spoken to in a
+// session of the caller's own (the upstream adapter, legacyup.go, §3). Each sub-request goes through
+// its upstream's own handler, the relay a direct resource has, which sets the upstream's URL,
+// credential, header strips and identity assertion (invariants 1, 16, 22); the core sets the MCP
+// headers itself and never copies the client's (#917 G1).
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +22,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpheader"
@@ -40,6 +44,7 @@ const codeUnsupportedVersion = -32022
 type Upstream struct {
 	Name    string
 	Handler http.Handler
+	st      *upstreamState // its era and legacy sessions, set by New
 }
 
 // Config is a gateway resource's.
@@ -67,6 +72,12 @@ type Config struct {
 	// call's answer (#917 G7).
 	MaxListBytes, MaxCallBytes int64
 	MaxListItems               int
+	// EraFor is how long an upstream's era, as its probe found, is kept; SessionIdle how long a
+	// legacy upstream session may go unused before it gets a DELETE; MaxSessions how many legacy
+	// sessions one upstream may have, past which the least recently used one is ended (§3). Zero
+	// takes a default.
+	EraFor, SessionIdle time.Duration
+	MaxSessions         int
 	// Omitted is told each upstream left out of a list of k, and why (§5: audited and counted).
 	Omitted func(r *http.Request, k *Kind, upstream, reason string)
 	// Hidden is told, once per kind, upstream and name, of a tool or prompt hidden for its prefixed
@@ -98,6 +109,8 @@ var ReplicaLocal = map[string]Local{
 	"Gateway.hidden": {"the tools, prompts and resources already warned about for their names (§6)", "a warning once per replica"},
 	"Gateway.retries": {"the background retries of left-out upstreams' lists, and when each last answered (§5)",
 		"each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
+	"Gateway.states": {"each upstream's era, and the callers' sessions with a 2025-11-25 upstream (§3)",
+		"a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own"},
 }
 
 // Gateway is the handler of a gateway resource.
@@ -106,6 +119,7 @@ type Gateway struct {
 	lists   *listCache
 	hidden  *onceSet
 	retries *retries
+	states  map[string]*upstreamState // by upstream name
 }
 
 // New is the handler of a gateway resource configured by c.
@@ -125,7 +139,18 @@ func New(c Config) *Gateway {
 	if c.Lifetime == nil {
 		c.Lifetime = context.Background()
 	}
-	return &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries()}
+	c.EraFor = cmp.Or(c.EraFor, defaultEraFor)
+	c.SessionIdle = cmp.Or(c.SessionIdle, defaultSessionIdle)
+	c.MaxSessions = cmp.Or(c.MaxSessions, defaultMaxSessions)
+	c.Upstreams = slices.Clone(c.Upstreams)
+	states := map[string]*upstreamState{}
+	for i := range c.Upstreams {
+		u := &c.Upstreams[i]
+		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{}}
+		u.st.c = conn{u: *u, log: c.Log}
+		states[u.Name] = u.st
+	}
+	return &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries(), states: states}
 }
 
 // request is one client request as the core reads it.

@@ -345,7 +345,7 @@ func TestAnAnswerAskingForInputIsAToolErrorForALegacyClient(t *testing.T) {
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":{}}},"requestState":"s"}}`))
 	})
 	g, _ := legacyGateway(t, legacyRing(t), time.Now)
-	g.c.Upstreams = []Upstream{{Name: "a", Handler: asks}}
+	setUpstreams(g, Upstream{Name: "a", Handler: asks})
 	sid := initialized(t, g, "tid:oid")
 	out := decoded(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"a_x"}}`))
 	res, _ := out["result"].(map[string]any)

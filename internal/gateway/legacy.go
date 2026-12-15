@@ -18,7 +18,9 @@ import (
 
 // LegacyVersion is the protocol version of the 2025-11-25 client adapter (ADR-0036 §3). Such a client
 // opens a session with initialize; the session's resumable part is sealed in its Mcp-Session-Id, so
-// any replica serves it (§10: a legacy client with modern upstreams).
+// any replica serves it (§10: a legacy client with modern upstreams). It is also the version the
+// upstream adapter (legacyup.go) speaks to an upstream that does not speak Version: the core works
+// in Version's terms, and each adapter translates at the edge.
 const LegacyVersion = "2025-11-25"
 
 // Sessions seals and opens the 2025-11-25 client sessions of a gateway resource.

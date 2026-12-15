@@ -243,6 +243,13 @@ func DiscoveryCORS(w http.ResponseWriter, r *http.Request, methods string) {
 
 type identityKey struct{}
 
+// WithIdentity is ctx with id attached, as Guard attaches it, for a request the proxy sends on a
+// caller's behalf after the caller's own request: a gateway's DELETE of a legacy upstream session
+// it held for that caller (ADR-0036 §3). id must be one Guard admitted.
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
+
 // IdentityFrom returns the identity Guard attached to the request context.
 func IdentityFrom(ctx context.Context) (Identity, bool) {
 	id, ok := ctx.Value(identityKey{}).(Identity)
@@ -304,7 +311,7 @@ func Guard(m Metadata, v Validator, rec *audit.Log, next http.Handler) http.Hand
 			rec.Record(r, *id.Audit)
 			id.Audit = nil
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
+		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
 }
 

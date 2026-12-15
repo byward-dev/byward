@@ -25,11 +25,12 @@ type Servers struct {
 	background func(ctx context.Context) // nil without authentication; runs while the public listener serves
 	closeStore func() error              // nil without authentication; releases the store once Run is done
 	// drainUpstream ends the upstream's open subscriptions with a completion result before the
-	// public listener cancels its requests; nil for HTTP.
+	// public listener cancels its requests; nil without a stdio upstream or a gateway resource.
 	drainUpstream func()
-	// closeUpstream stops the upstream's processes once the requests are ended; nil for HTTP.
+	// closeUpstream stops the upstream's processes, and ends a gateway's legacy upstream sessions,
+	// once the requests are ended; nil without a stdio upstream or a gateway resource.
 	closeUpstream func(context.Context) error
-	killUpstream  func() // ends the upstream's processes at once; nil for HTTP
+	killUpstream  func() // ends the upstream's processes at once; nil as closeUpstream is
 }
 
 // Kill ends the upstream's processes at once (SIGKILL), for an exit that cannot wait for Run's

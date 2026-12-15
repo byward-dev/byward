@@ -106,7 +106,7 @@ func resourcesReference() string {
 	b.WriteString("```json\n{\"resources\": [\n  {\"name\": \"graph\", \"path\": \"/graph/mcp\", \"upstream-url\": \"http://graph:9000/mcp\", \"upstream-credential-file\": \"graph.key\"},\n  {\"name\": \"tools\", \"path\": \"/tools\", \"upstream-command\": [\"/usr/local/bin/tools\", \"--stdio\"]}\n]}\n```\n\n")
 	b.WriteString("A resource with `upstreams` is in gateway mode (ADR-0036): it keeps the keys marked *resource* below, and each\n")
 	fmt.Fprintf(&b, "upstream, of 1 to %d, has its own `name` and the keys marked *upstream*; a key at the other level is refused.\n", MaxGatewayUpstreams)
-	b.WriteString("Only HTTP upstreams are served in a gateway resource so far, and `tools-view` takes only `merged`, the default.\n\n")
+	b.WriteString("Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2026-07-28 or 2025-11-25, and `tools-view` takes only `merged`, the default.\n\n")
 	b.WriteString("```json\n{\"resources\": [\n  {\"name\": \"tools\", \"path\": \"/mcp\", \"upstreams\": [\n    {\"name\": \"weather\", \"upstream-url\": \"http://weather:9000/mcp\"},\n    {\"name\": \"files\", \"upstream-url\": \"http://files:9000/mcp\", \"assertion-claims\": [\"email\"]}\n  ]}\n]}\n```\n\n")
 	b.WriteString("| Key | Setting | Level | Default |\n|---|---|---|---|\n")
 	b.WriteString("| `name` | — | both | required: a resource's 1 to 32 characters a to z, 0 to 9 and -, unique; an upstream's 1 to 64, single hyphens, none first or last, unique in its resource |\n")

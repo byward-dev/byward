@@ -8,7 +8,7 @@
   §§6, 23, when the name-length warning fires); amended 2026-12-13 (#907, the §17 prototype's
   phases 1 and 2: §§3, 5, 10, 15); amended 2026-12-13 (#907, the prototype's phase 3: §§4, 11, 24);
   amended 2026-12-13 (#907, the prototype's phases 4 and 5: §§3, 5, 9, 10, 14, 17, 22, 23,
-  Consequences; §10 rewritten for several replicas); accepted 2026-12-13
+  Consequences; §10 rewritten for several replicas); accepted 2026-12-13; amended 2026-12-14 (#968: §3)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -196,6 +196,14 @@ decides something):
          answer is taken back, and the client gets the same `-32602` with the hint to call again;
        - until the relay is built, byward declares no `elicitation` to legacy upstreams for modern
          clients (interim E). E never ships in a release.
+   - _Amended 2026-12-14 (#968, the legacy upstream adapter):_ two rules of 2025-11-25 that 2026-07-28
+     has no word for.
+     - **A `ping` a legacy upstream sends during a call gets its empty result,** not `-32601`: "The
+       receiver MUST respond promptly with an empty response" (2025-11-25, ping).
+     - **A call its caller gave up on is cancelled at a legacy upstream with
+       `notifications/cancelled`.** Under 2026-07-28 a closed stream is the cancellation; under
+       2025-11-25 "Disconnection SHOULD NOT be interpreted as the client cancelling its request", so the
+       adapter sends it, as the stdio bridge does (ADR-0018 §7).
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.

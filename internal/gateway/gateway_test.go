@@ -26,10 +26,11 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 )
 
-// fakeUpstream is a 2026-07-28 upstream: tools/list answers its tools, a page at a time when
-// pageSize is set, and tools/call answers the tool's name and its arguments; prompts/list and
-// resources/list answer its prompts and resource URIs, and prompts/get and resources/read answer
-// the name or URI asked for. It records each request's headers and body.
+// fakeUpstream is a 2026-07-28 upstream: server/discover answers 2026-07-28, tools/list its tools, a
+// page at a time when pageSize is set, and tools/call the tool's name and its arguments;
+// prompts/list and resources/list answer its prompts and resource URIs, and prompts/get and
+// resources/read the name or URI asked for. It records each request's headers and body but the era
+// probe's.
 type fakeUpstream struct {
 	name     string
 	tools    []string
@@ -44,12 +45,17 @@ type fakeUpstream struct {
 	mu        sync.Mutex
 	got       []*http.Request
 	bodies    []string
+	probes    int
 }
 
 func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
-	f.got, f.bodies = append(f.got, r.Clone(context.Background())), append(f.bodies, string(body))
+	if bytes.Contains(body, []byte(`"server/discover"`)) {
+		f.probes++
+	} else {
+		f.got, f.bodies = append(f.got, r.Clone(context.Background())), append(f.bodies, string(body))
+	}
 	down := f.down
 	f.mu.Unlock()
 	if down {
@@ -93,6 +99,8 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return res
 	}
 	switch m.Method {
+	case "server/discover":
+		result = map[string]any{"resultType": "complete", "supportedVersions": []string{"2026-07-28"}, "capabilities": map[string]any{"tools": map[string]any{}}}
 	case "tools/list":
 		result = page("tools", "name", f.tools, func(t string) map[string]any {
 			return map[string]any{"description": f.name + "'s " + t, "inputSchema": map[string]any{"type": "object"}}
@@ -124,6 +132,13 @@ func (f *fakeUpstream) requests() ([]*http.Request, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.got), slices.Clone(f.bodies)
+}
+
+// asked is how many requests the upstream got, era probes included.
+func (f *fakeUpstream) asked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.bodies) + f.probes
 }
 
 func (f *fakeUpstream) setDown(down bool) {
@@ -168,7 +183,39 @@ func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gate
 	return New(c), ev
 }
 
+// modern answers the era probe as a 2026-07-28 upstream, and passes every other request to h.
+func modern(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"server/discover"`)) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"]}}`))
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		h.ServeHTTP(w, r)
+	})
+}
+
+// setUpstreams makes g a gateway over ups, each a 2026-07-28 upstream (modern), with g's other
+// settings: New gives each upstream its state.
+func setUpstreams(g *Gateway, ups ...Upstream) {
+	c := g.c
+	c.Upstreams = nil
+	for _, u := range ups {
+		c.Upstreams = append(c.Upstreams, Upstream{Name: u.Name, Handler: modern(u.Handler)})
+	}
+	*g = *New(c)
+}
+
 const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}`
+
+// givenUpOnce is a request edit: its client gives up on it once an upstream holds it (entered).
+func givenUpOnce[T any](entered <-chan T) func(*http.Request) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-entered; cancel() }()
+	return func(r *http.Request) { *r = *r.WithContext(ctx) }
+}
 
 // post sends one 2026-07-28 request with its mirrored headers, as a client does, for a caller whose
 // token ends at exp.
@@ -405,8 +452,8 @@ func TestAnAmbiguousVersionIsRefused(t *testing.T) {
 	r.Header.Set("Mcp-Method", "tools/list")
 	w := httptest.NewRecorder()
 	g.ServeHTTP(w, r)
-	if _, bodies := a.requests(); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "-32600") || len(bodies) != 0 {
-		t.Errorf("%d %s, %d upstream requests; want 400 -32600 and none", w.Code, w.Body, len(bodies))
+	if n := a.asked(); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "-32600") || n != 0 {
+		t.Errorf("%d %s, %d upstream requests; want 400 -32600 and none", w.Code, w.Body, n)
 	}
 }
 
@@ -477,8 +524,8 @@ func TestDiscoverAndPingAnswerWithoutAnUpstream(t *testing.T) {
 	if _, out := post(g, "ping", "", time.Time{}); out["result"] == nil {
 		t.Errorf("ping: %v", out)
 	}
-	if reqs, _ := a.requests(); len(reqs) != 0 {
-		t.Errorf("the upstream got %d requests", len(reqs))
+	if n := a.asked(); n != 0 {
+		t.Errorf("the upstream got %d requests, era probes included", n)
 	}
 }
 
@@ -533,7 +580,7 @@ func TestEachFailedListLeavesItsUpstreamOutWithItsReason(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: []string{"x"}}
 			g, ev := newGateway(t, time.Now, a)
-			g.c.Upstreams = append(g.c.Upstreams, Upstream{Name: "b", Handler: c.b})
+			setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: c.b})
 			g.c.ListTimeout, g.c.MaxListBytes, g.c.MaxListItems = time.Second, 200, 2
 			if c.reason == OmittedTimeout { // short only where it is the point: a paused runner must not time out the others
 				g.c.ListTimeout = 50 * time.Millisecond
@@ -561,11 +608,18 @@ func TestAnUpstreamWhoseHandlerPanicsIsLeftOutNotFatal(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: []string{"x"}}
 			b := &fakeUpstream{name: "b", tools: []string{"y"}}
-			g, ev := newGateway(t, time.Now, a, b)
+			g, ev := newGateway(t, time.Now, a)
 			var logs bytes.Buffer
 			g.c.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+			var panics atomic.Bool
+			setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if panics.Load() {
+					panic(c.panic)
+				}
+				b.ServeHTTP(w, r)
+			})})
 			post(g, "tools/list", "", time.Time{}) // b's last good list
-			g.c.Upstreams[1].Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(c.panic) })
+			panics.Store(true)
 			_, out := post(g, "tools/list", "", time.Time{})
 			if !slices.Equal(listed(t, Tools, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: unavailable"}) {
 				t.Errorf("tools %v, omitted %v; want a_x alone, and b unavailable", listed(t, Tools, out), ev.omitted)
@@ -588,7 +642,7 @@ func TestACallDoesNotWaitForADownUpstreamAgain(t *testing.T) {
 	b := &fakeUpstream{name: "b", down: true}
 	clock := fakeclock.New(time.Now())
 	g, _ := newGateway(t, clock.Now, a, b)
-	asked := func() int { _, bodies := b.requests(); return len(bodies) }
+	asked := b.asked // a down upstream gives no verdict, so it is asked for its era, not its list
 	post(g, "tools/list", "", time.Time{})
 	for range 3 {
 		post(g, "tools/call", `"name":"a_x"`, time.Time{})
@@ -620,12 +674,10 @@ func TestAListItsClientGaveUpOnLeavesNoUpstreamDown(t *testing.T) {
 	})
 	g, _ := newGateway(t, time.Now, a)
 	g.c.ListTimeout = time.Minute // only the client's cancel ends b's list, however late it runs
-	g.c.Upstreams = append(g.c.Upstreams, Upstream{Name: "b", Handler: slow})
+	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: slow})
 	post(g, "tools/list", "", time.Time{})
 	stall.Store(true)
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { <-entered; cancel() }()
-	post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	post(g, "tools/list", "", time.Time{}, givenUpOnce(entered))
 	stall.Store(false)
 	_, call := post(g, "tools/call", `"name":"b_y"`, time.Time{})
 	if res, _ := call["result"].(map[string]any); res == nil || res["isError"] == true {
@@ -682,7 +734,7 @@ func TestACallsAnswerIsTheUpstreamsUnderItsBound(t *testing.T) {
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"it failed"}}`))
 	})
 	g, _ := newGateway(t, time.Now)
-	g.c.Upstreams = []Upstream{{Name: "e", Handler: failing}, {Name: "a", Handler: &fakeUpstream{name: "a", tools: []string{"x"}}}}
+	setUpstreams(g, Upstream{Name: "e", Handler: failing}, Upstream{Name: "a", Handler: &fakeUpstream{name: "a", tools: []string{"x"}}})
 	post(g, "tools/list", "", time.Time{})
 	if _, out := post(g, "tools/call", `"name":"e_x"`, time.Time{}); out["id"] != float64(7) || out["error"].(map[string]any)["message"] != "it failed" {
 		t.Errorf("an upstream's error: %v, want it under the client's id", out)
