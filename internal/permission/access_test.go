@@ -2,6 +2,7 @@ package permission
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,21 +91,60 @@ func TestABaselineReportIsReadStrictlyWithoutQuotingIt(t *testing.T) {
 }
 
 // Covers compares every field of a grant that says where, what or to whom, and none of the others:
-// a field added later must be read by Covers, or set down here as one that says only why, so that
-// --no-new-access cannot fail open on it.
+// a grant that differs from the baseline's in one such field is not covered, and one that differs
+// only in another field is. A field added later must be set down here, so that --no-new-access
+// cannot fail open on it.
 func TestCoversReadsEveryFieldThatSaysWhereWhatOrToWhom(t *testing.T) {
-	for typ, fields := range map[reflect.Type]map[string]bool{
-		reflect.TypeFor[Grant](): {"Resource": true, "Upstream": true, "Target": true, "Kind": true, "Name": true, "Principal": true,
-			"Conditions": true, "CallerSet": false, "Rule": false, "Toolset": false},
-		reflect.TypeFor[Condition](): {"Kind": true, "Values": true, "From": false},
-	} {
-		for i := range typ.NumField() {
-			if _, ok := fields[typ.Field(i).Name]; !ok {
-				t.Errorf("%s.%s: Covers does not say whether it narrows a grant", typ.Name(), typ.Field(i).Name)
-			}
+	base := Grant{Resource: "g", Upstream: "a", Target: "http://a:9000/mcp", Kind: Tools, Name: "x", Principal: PrincipalUser,
+		Conditions: []Condition{cond(CondRoles, "Admin")}, CallerSet: "s", Rule: "a.tools[0]", Toolset: "t"}
+	other := func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.String:
+			v.SetString(v.String() + "-other")
+		case reflect.Slice:
+			v.Set(reflect.Zero(v.Type()))
 		}
+	}
+	grantFields := map[string]bool{"Resource": true, "Upstream": true, "Target": true, "Kind": true, "Name": true, "Principal": true,
+		"Conditions": true, "CallerSet": false, "Rule": false, "Toolset": false}
+	condFields := map[string]bool{"Kind": true, "Values": true, "From": false}
+	for typ, fields := range map[reflect.Type]map[string]bool{reflect.TypeFor[Grant](): grantFields, reflect.TypeFor[Condition](): condFields} {
 		if typ.NumField() != len(fields) {
 			t.Errorf("%s has %d fields; the list here has %d", typ.Name(), typ.NumField(), len(fields))
+		}
+		for i := range typ.NumField() {
+			f := typ.Field(i).Name
+			narrows, ok := fields[f]
+			if !ok {
+				t.Errorf("%s.%s: say whether it narrows a grant, and make Covers read it if so", typ.Name(), f)
+				continue
+			}
+			n := base
+			n.Conditions = slices.Clone(base.Conditions)
+			if typ == reflect.TypeFor[Grant]() {
+				other(reflect.ValueOf(&n).Elem().FieldByName(f))
+			} else {
+				other(reflect.ValueOf(&n.Conditions[0]).Elem().FieldByName(f))
+			}
+			if covered := Covers(base, n); covered == narrows {
+				t.Errorf("%s.%s changed: covered %v, want %v", typ.Name(), f, covered, !narrows)
+			}
+		}
+	}
+}
+
+// Access turns every user kind of a caller set into a condition of the grant, so a grant is never
+// wider than Decide (matches reads them all); an app kind matches nobody until #975. A kind added
+// later must be set down here, and ruleGrants must read it.
+func TestEveryUserKindOfACallerSetIsAConditionOfItsGrants(t *testing.T) {
+	kinds := map[string]string{"Roles": CondRoles, "Groups": CondGroups, "AppRoles": "", "AppClientIDs": ""}
+	typ := reflect.TypeFor[CallerSet]()
+	if typ.NumField() != len(kinds) {
+		t.Errorf("CallerSet has %d fields; the list here has %d", typ.NumField(), len(kinds))
+	}
+	for i := range typ.NumField() {
+		if _, ok := kinds[typ.Field(i).Name]; !ok {
+			t.Errorf("CallerSet.%s: say which condition its grants carry, and make ruleGrants add it", typ.Field(i).Name)
 		}
 	}
 }

@@ -80,7 +80,8 @@ func (c *Config) callers(r *Resource) permission.Callers {
 // configured tenant (always one tenant's ID). A changed issuer, client, or claims roles and groups
 // are read from, is a new IdP: an app role, and a client role, belong to one app registration or
 // client, so --diff never reads a role of one as the role of another. ID-JAG redemption is another
-// way in, with claims from another issuer (ADR-0034), so turning it on is a new IdP too.
+// way in, whose token may come from another issuer (the okta preset's org server, ADR-0034 §2), so
+// turning it on or off is a new IdP too.
 func (c *Config) idpConditions(entra bool) []permission.Condition {
 	jag := ""
 	if c.IDJAG {

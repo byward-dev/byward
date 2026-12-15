@@ -70,8 +70,8 @@ tool, prompt and resource ([ADR-0036](../adr/0036-resource-modes.md) §4, §24).
 kind and who gets the names (the caller set and its rule, users, apps or anyone):
 
 ```text
-access resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])
-access resource g, upstream b, tools: every one ← every user the gate admits (no rules here)
+access resource g, upstream a at http://a:9000/mcp, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])
+access resource g, upstream b at http://b:9000/mcp, tools: every one ← every user the gate admits (no rules here)
 ```
 
 - **An upstream with rules** ([tool permissions](settings.md#resources-file)) gives each
@@ -102,13 +102,14 @@ access resource g, upstream b, tools: every one ← every user the gate admits (
   that only repeats access the baseline gives does not. Two grants that only together cover a
   new one leave it new, so the check fails closed.
 
-  The target is the server an upstream reaches, as `--print-config` shows it: a URL with its
-  credentials redacted, or a stdio command as its program and how many arguments. A name pointed at
-  another server is new access; a change the redaction hides, such as a URL's query value or a
-  stdio argument, is not seen. A baseline saved by a byward without targets makes every grant new,
+  The target is the server an upstream reaches, as `--print-config` shows it: a URL with its query
+  and fragment hidden, or a stdio command as its program and how many arguments. Each line names it
+  (`upstream a at http://a:9000/mcp`). A name pointed at another server is new access; a change the
+  display hides, such as in a URL's query or a stdio argument, is not seen. A baseline saved by a byward without targets makes every grant new,
   and the check says to re-save the baseline.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
-  standard error. Narrowing access never fails it. Run it in CI against the report of the
+  standard error. Narrowing a list, a name or a caller set never fails it; any change to the IdP,
+  ID-JAG redemption turned off included, does. Run it in CI against the report of the
   configuration you last approved:
 
   ```sh

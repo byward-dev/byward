@@ -222,20 +222,21 @@ func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 		env   []string
 		isNew bool
 	}{
-		"the same configuration":         {permissionsFile(okCallers, okRules), []string{gateRoles}, false},
-		"a role added to the gate":       {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin,User,Guest"}, true},
-		"the gate emptied":               {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ALLOW_EMPTY=true"}, true},
-		"another tenant":                 {permissionsFile(okCallers, okRules), []string{gateRoles, "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000009"}, true},
-		"a group added to a caller set":  {permissionsFile(wider(`0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`).Replace(okCallers), okRules), []string{gateRoles}, true},
-		"a name added to a toolset":      {permissionsFile(okCallers, wider(`["list", "get"]`, `["list", "get", "put"]`).Replace(okRules)), []string{gateRoles}, true},
-		"a prompt rule opened to *":      {permissionsFile(okCallers, wider(`"allow": ["summary"]`, `"allow": ["*"]`).Replace(okRules)), []string{gateRoles}, true},
-		"a caller set added to a rule":   {permissionsFile(okCallers, wider(`"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`).Replace(okRules)), []string{gateRoles}, true},
-		"an upstream's rules removed":    {permissionsFile(okCallers, ""), []string{gateRoles}, true},
-		"two upstreams' servers swapped": {strings.NewReplacer("http://a:9000", "http://b:9000", "http://b:9000", "http://a:9000").Replace(permissionsFile(okCallers, okRules)), []string{gateRoles}, true},
-		"a name removed from a toolset":  {permissionsFile(okCallers, wider(`["list", "get"]`, `["list"]`).Replace(okRules)), []string{gateRoles}, false},
-		"a role removed from the gate":   {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin"}, false},
-		"a resource's own gate added":    {strings.Replace(permissionsFile(okCallers, okRules), `"path": "/mcp",`, `"path": "/mcp", "gate-roles": ["Admin"],`, 1), []string{gateRoles}, false},
-		"a rule's * narrowed to a name":  {permissionsFile(okCallers, wider(`"allow": ["*"]`, `"allow": ["create"]`).Replace(okRules)), []string{gateRoles}, false},
+		"the same configuration":                {permissionsFile(okCallers, okRules), []string{gateRoles}, false},
+		"a role added to the gate":              {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin,User,Guest"}, true},
+		"the gate emptied":                      {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ALLOW_EMPTY=true"}, true},
+		"another tenant":                        {permissionsFile(okCallers, okRules), []string{gateRoles, "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000009"}, true},
+		"a group added to a caller set":         {permissionsFile(wider(`0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`).Replace(okCallers), okRules), []string{gateRoles}, true},
+		"a name added to a toolset":             {permissionsFile(okCallers, wider(`["list", "get"]`, `["list", "get", "put"]`).Replace(okRules)), []string{gateRoles}, true},
+		"a prompt rule opened to *":             {permissionsFile(okCallers, wider(`"allow": ["summary"]`, `"allow": ["*"]`).Replace(okRules)), []string{gateRoles}, true},
+		"a caller set added to a rule":          {permissionsFile(okCallers, wider(`"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`).Replace(okRules)), []string{gateRoles}, true},
+		"an upstream's rules removed":           {permissionsFile(okCallers, ""), []string{gateRoles}, true},
+		"two upstreams' servers swapped":        {strings.NewReplacer("http://a:9000", "http://b:9000", "http://b:9000", "http://a:9000").Replace(permissionsFile(okCallers, okRules)), []string{gateRoles}, true},
+		"the second upstream at another server": {strings.Replace(permissionsFile(okCallers, okRules), "http://b:9000", "http://c:9000", 1), []string{gateRoles}, true},
+		"a name removed from a toolset":         {permissionsFile(okCallers, wider(`["list", "get"]`, `["list"]`).Replace(okRules)), []string{gateRoles}, false},
+		"a role removed from the gate":          {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin"}, false},
+		"a resource's own gate added":           {strings.Replace(permissionsFile(okCallers, okRules), `"path": "/mcp",`, `"path": "/mcp", "gate-roles": ["Admin"],`, 1), []string{gateRoles}, false},
+		"a rule's * narrowed to a name":         {permissionsFile(okCallers, wider(`"allow": ["*"]`, `"allow": ["create"]`).Replace(okRules)), []string{gateRoles}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := loadAccess(t, tc.file, tc.env)

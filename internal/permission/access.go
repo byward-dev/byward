@@ -72,7 +72,7 @@ func Fold(kind, v string, entra bool) string {
 // Grant is one access the configuration gives: a caller who is Principal and meets every Condition
 // may see and use Name, of Kind, at Upstream of Resource. Name is Wildcard for every name of the kind.
 // Upstream is "" for a resource in direct mode. Target is the server that upstream reaches, as
-// --print-config shows it (a URL's credentials stay redacted; a stdio command is its program and
+// --print-config shows it (a URL's query and fragment hidden; a stdio command is its program and
 // how many arguments), so a name repointed at another server is new access; a report written before
 // it has none, so all of its grants are. CallerSet, Rule and Toolset say which caller set,
 // rule ("<upstream>.<kind>[<i>]", as Decide and the audit name it) and toolset give it; all three

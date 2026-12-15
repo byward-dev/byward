@@ -41,10 +41,10 @@ func TestCheckPrintsTheEffectiveAccessByUpstreamAndCallerSet(t *testing.T) {
 		t.Fatalf("code %d stderr %q", code, stderr)
 	}
 	for _, line := range []string{
-		"access resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])\n",
+		"access resource g, upstream a at http://a:9000/mcp, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])\n",
 		"         if groups in 00000000-0000-0000-0000-0000000000ab (caller set staff)\n",
-		"access resource g, upstream a, tools: every one ← users in caller set admins (rule a.tools[1])\n",
-		"access resource g, upstream b, prompts: every one ← every user the gate admits (no rules here)\n",
+		"access resource g, upstream a at http://a:9000/mcp, tools: every one ← users in caller set admins (rule a.tools[1])\n",
+		"access resource g, upstream b at http://b:9000/mcp, prompts: every one ← every user the gate admits (no rules here)\n",
 		"         if roles in Admin, User (gate)\n",
 		"configuration OK",
 	} {
@@ -52,7 +52,7 @@ func TestCheckPrintsTheEffectiveAccessByUpstreamAndCallerSet(t *testing.T) {
 			t.Errorf("stdout lacks %q:\n%s", line, stdout)
 		}
 	}
-	if strings.Contains(stdout, "upstream a, prompts") {
+	if strings.Contains(stdout, "upstream a at http://a:9000/mcp, prompts") {
 		t.Errorf("a's prompts are denied to everyone, but are printed:\n%s", stdout)
 	}
 }
@@ -99,7 +99,7 @@ func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
 	_, baseline, _ := runWith([]string{"check", "--offline", "--json"}, accessEnv(t, accessFile(t, false))...)
 	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), baseline, 0o600)
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, accessEnv(t, accessFile(t, true))...)
-	if code != exitNewAccess || !strings.Contains(stdout, "added  resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff") ||
+	if code != exitNewAccess || !strings.Contains(stdout, "added  resource g, upstream a at http://a:9000/mcp, tools: get (toolset read), list (toolset read) ← users in caller set staff") ||
 		!strings.Contains(stderr, "--no-new-access: 2 new access since the baseline") {
 		t.Fatalf("widened: code %d stdout %q stderr %q", code, stdout, stderr)
 	}
@@ -131,12 +131,26 @@ func TestCheckDiffAgainstABaselineWithoutTargetsFailsAndSaysToResaveIt(t *testin
 	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), string(data), 0o600)
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...)
 	if want := fmt.Sprintf("%d added, %d removed", len(r.Access), len(r.Access)); code != exitNewAccess || !strings.Contains(stdout, want) ||
-		!strings.Contains(stderr, "re-save the baseline") {
+		!strings.Contains(stdout, "info  the baseline has no upstream targets") || !strings.Contains(stderr, "re-save the baseline") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
 
-// One grant more than the baseline is enough to fail --no-new-access.
+// An upstream pointed at another server is new access, and the lines name both servers, so the
+// operator sees what moved.
+func TestCheckDiffNamesTheServersOfARepointedUpstream(t *testing.T) {
+	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u:9000/mcp")
+	_, out, _ := runWith([]string{"check", "--offline", "--json"}, env...)
+	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), out, 0o600)
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, append(env, "BYWARD_UPSTREAM_URL=http://v:9000/mcp")...)
+	if code != exitNewAccess || !strings.Contains(stdout, "added  resource at http://v:9000/mcp, tools: every one") ||
+		!strings.Contains(stdout, "removed resource at http://u:9000/mcp, tools: every one") {
+		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+// One grant more than the baseline is enough to fail --no-new-access; its baseline is edited as
+// TestCheckDiffAgainstABaselineWithoutTargetsFailsAndSaysToResaveIt's is.
 func TestCheckDiffFailsOnASingleNewGrant(t *testing.T) {
 	env := accessEnv(t, accessFile(t, false))
 	_, out, _ := runWith([]string{"check", "--offline", "--json"}, env...)
@@ -164,7 +178,7 @@ func TestCheckAsPrintsTheAccessOfAClaimSet(t *testing.T) {
 		t.Fatalf("code %d stderr %q", code, stderr)
 	}
 	for _, want := range []string{"the decision read roles=User and groups=00000000-0000-0000-0000-0000000000ab: a claim set, not a user",
-		"tools: get (toolset read), list (toolset read) ← users in caller set staff", "upstream b, tools: every one"} {
+		"tools: get (toolset read), list (toolset read) ← users in caller set staff", "upstream b at http://b:9000/mcp, tools: every one"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout)
 		}
@@ -173,7 +187,7 @@ func TestCheckAsPrintsTheAccessOfAClaimSet(t *testing.T) {
 		t.Errorf("the admins' access is printed for a caller without Admin:\n%s", stdout)
 	}
 	if _, stdout, _ := runWith([]string{"check", "--offline", "--as", "roles=User"}, accessEnv(t, accessFile(t, false))...); strings.Contains(stdout, "caller set staff") ||
-		!strings.Contains(stdout, "upstream b, tools: every one") {
+		!strings.Contains(stdout, "upstream b at http://b:9000/mcp, tools: every one") {
 		t.Errorf("without staff's group:\n%s", stdout)
 	}
 	// --as is a user's claims: an app-only caller's access is never theirs.

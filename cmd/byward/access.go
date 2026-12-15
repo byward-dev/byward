@@ -159,6 +159,9 @@ func writeGrants(w io.Writer, label string, grants []permission.Grant, explain b
 		if g.Upstream != "" {
 			place += ", upstream " + g.Upstream
 		}
+		if g.Target != "" {
+			place = strings.TrimSpace(place + " at " + g.Target)
+		}
 		_, _ = fmt.Fprintf(w, "%-6s resource %s, %s: %s ← %s\n", label, place, g.Kind, names(grants[i:j]), who(g))
 		if explain {
 			for _, c := range g.Conditions {
