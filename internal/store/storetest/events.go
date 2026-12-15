@@ -54,7 +54,7 @@ func eventsAreNumberedInPublishOrderAndReadBackAfterANumber(t *testing.T, s stor
 	a := publish(t, s, event("g", "tid:alice", t0))
 	b := publish(t, s, store.Event{Resource: "h", Upstream: "b", Kind: "prompts", Replica: "r2", At: t0.In(otherZone).Add(tick)})
 	c := publish(t, s, event("g", "tid:bob", t0.Add(2*tick)))
-	if !(a.ID < b.ID && b.ID < c.ID) {
+	if a.ID >= b.ID || b.ID >= c.ID {
 		t.Fatalf("numbers %d, %d, %d; want them growing in publish order", a.ID, b.ID, c.ID)
 	}
 	for _, tc := range []struct {
