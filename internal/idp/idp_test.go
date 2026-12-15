@@ -459,32 +459,42 @@ func jwksKid(t *testing.T, f *fakeidp.IdP) string {
 	return set.Keys[len(set.Keys)-1].KeyID
 }
 
+// An `iss` that arrives is checked whether or not the IdP advertises RFC 9207; advertised, it is
+// also required (RFC 9207 §2.4). Without an issuer (Entra's), no `iss` is checked.
 func TestReadCallback(t *testing.T) {
+	const issuer = "https://i"
 	l := Login{State: "s1"}
 	for name, tc := range map[string]struct {
-		q       url.Values
-		wantIss string
-		code    string
-		oauth   string
-		wantErr bool
+		q           url.Values
+		issuer      string
+		issRequired bool
+		code        string
+		oauth       string
+		wantErr     bool
 	}{
-		"code":           {q: url.Values{"state": {"s1"}, "code": {"c"}}, code: "c"},
-		"error":          {q: url.Values{"state": {"s1"}, "error": {"access_denied"}}, oauth: "access_denied"},
-		"state mismatch": {q: url.Values{"state": {"s2"}, "code": {"c"}}, wantErr: true},
-		"no state":       {q: url.Values{"code": {"c"}}, wantErr: true},
-		"iss ok":         {q: url.Values{"state": {"s1"}, "code": {"c"}, "iss": {"https://i"}}, wantIss: "https://i", code: "c"},
-		"iss missing":    {q: url.Values{"state": {"s1"}, "code": {"c"}}, wantIss: "https://i", wantErr: true},
-		"iss on error":   {q: url.Values{"state": {"s1"}, "error": {"x"}, "iss": {"https://evil"}}, wantIss: "https://i", wantErr: true},
-		"empty":          {q: url.Values{"state": {"s1"}}, wantErr: true},
+		"code":                               {q: url.Values{"state": {"s1"}, "code": {"c"}}, code: "c"},
+		"error":                              {q: url.Values{"state": {"s1"}, "error": {"access_denied"}}, oauth: "access_denied"},
+		"state mismatch":                     {q: url.Values{"state": {"s2"}, "code": {"c"}}, wantErr: true},
+		"no state":                           {q: url.Values{"code": {"c"}}, wantErr: true},
+		"empty":                              {q: url.Values{"state": {"s1"}}, wantErr: true},
+		"advertised, iss ok":                 {q: url.Values{"state": {"s1"}, "code": {"c"}, "iss": {issuer}}, issuer: issuer, issRequired: true, code: "c"},
+		"advertised, iss missing":            {q: url.Values{"state": {"s1"}, "code": {"c"}}, issuer: issuer, issRequired: true, wantErr: true},
+		"advertised, other iss on error":     {q: url.Values{"state": {"s1"}, "error": {"x"}, "iss": {"https://evil"}}, issuer: issuer, issRequired: true, wantErr: true},
+		"not advertised, iss missing":        {q: url.Values{"state": {"s1"}, "code": {"c"}}, issuer: issuer, code: "c"},
+		"not advertised, iss ok":             {q: url.Values{"state": {"s1"}, "code": {"c"}, "iss": {issuer}}, issuer: issuer, code: "c"},
+		"not advertised, other iss":          {q: url.Values{"state": {"s1"}, "code": {"c"}, "iss": {"https://evil"}}, issuer: issuer, wantErr: true},
+		"not advertised, empty iss":          {q: url.Values{"state": {"s1"}, "code": {"c"}, "iss": {""}}, issuer: issuer, wantErr: true},
+		"not advertised, other iss on error": {q: url.Values{"state": {"s1"}, "error": {"x"}, "iss": {"https://evil"}}, issuer: issuer, wantErr: true},
+		"no issuer, any iss":                 {q: url.Values{"state": {"s1"}, "code": {"c"}, "iss": {"https://evil"}}, code: "c"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, err := ReadCallback(tc.q, l, tc.wantIss)
+			r, err := ReadCallback(tc.q, l, tc.issuer, tc.issRequired)
 			if (err != nil) != tc.wantErr || r.Code != tc.code || r.Error != tc.oauth {
 				t.Fatalf("result %+v, err %v", r, err)
 			}
 		})
 	}
-	if _, err := ReadCallback(url.Values{"code": {"c"}}, Login{}, ""); err == nil {
+	if _, err := ReadCallback(url.Values{"code": {"c"}}, Login{}, "", false); err == nil {
 		t.Error("empty expected state accepted")
 	}
 }

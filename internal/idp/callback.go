@@ -15,13 +15,15 @@ type CallbackResult struct {
 	ErrorDescription string
 }
 
-// ReadCallback checks state and, when the IdP advertises RFC 9207, `iss` (ADR-0011 §6), and returns
-// the code or the IdP's error. wantIss is "" when the IdP does not send `iss`.
-func ReadCallback(q url.Values, l Login, wantIss string) (CallbackResult, error) {
+// ReadCallback checks state and the RFC 9207 `iss` (ADR-0011 §6), and returns the code or the IdP's
+// error. With an issuer, an `iss` that arrives must equal it, and issRequired (the IdP advertises
+// RFC 9207) refuses a response without one; issuer "" checks no `iss`, for an IdP whose issuer is
+// a template (Entra's organizations).
+func ReadCallback(q url.Values, l Login, issuer string, issRequired bool) (CallbackResult, error) {
 	if l.State == "" || subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(l.State)) != 1 {
 		return CallbackResult{}, errors.New("idp: callback state mismatch")
 	}
-	if wantIss != "" && q.Get("iss") != wantIss {
+	if issuer != "" && (q.Has("iss") || issRequired) && q.Get("iss") != issuer {
 		return CallbackResult{}, errors.New("idp: callback iss mismatch")
 	}
 	if e := q.Get("error"); e != "" {

@@ -177,14 +177,13 @@ type settings struct {
 	silentFail    *Failure
 	jwksDown      bool
 	jwksEmpty     bool
-	// authMethods replaces the generic discovery's token_endpoint_auth_methods_supported when
-	// authMethodsSet; nil then leaves the field out.
-	authMethods    any
-	authMethodsSet bool
-	jwksUnusable   bool
-	jwksNotASet    bool
-	badSignature   bool
-	tokenFail      map[string]Failure
+	// discoveryMembers replace the generic discovery's members of the same name; a nil value
+	// leaves the member out.
+	discoveryMembers map[string]any
+	jwksUnusable     bool
+	jwksNotASet      bool
+	badSignature     bool
+	tokenFail        map[string]Failure
 	// exchangeUnadvertised leaves the token-exchange grant out of the generic discovery document.
 	exchangeUnadvertised bool
 	tls                  bool // read at New only
@@ -382,11 +381,17 @@ func WithClientAssertionAlgs(algs ...string) Option {
 	return func(s *settings) { s.assertionAlgs = append([]string{}, algs...) }
 }
 
-// WithTokenEndpointAuthMethods makes the generic discovery document's
-// token_endpoint_auth_methods_supported methods (a []string, or any other JSON value an IdP might
-// send), or leaves the field out with nil. The token endpoint still accepts every method.
-func WithTokenEndpointAuthMethods(methods any) Option {
-	return func(s *settings) { s.authMethods, s.authMethodsSet = methods, true }
+// WithDiscoveryMember sets the generic discovery document's member name to value (any JSON value
+// an IdP might send, json.RawMessage("null") for null), or leaves it out with nil. Only the document
+// changes: the endpoints still accept every method and grant, and the `iss` callback parameter
+// follows WithIssParameter.
+func WithDiscoveryMember(name string, value any) Option {
+	return func(s *settings) {
+		if s.discoveryMembers == nil {
+			s.discoveryMembers = map[string]any{}
+		}
+		s.discoveryMembers[name] = value
+	}
 }
 
 // WithEmptyJWKS makes the JWKS endpoint answer 200 with no keys, as a proxy that rewrites

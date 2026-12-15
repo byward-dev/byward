@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -74,11 +73,9 @@ func (p *Provider) DiagnoseClient(ctx context.Context, d Diagnosis) doctor.Resul
 		"sign in once to check the credential")
 }
 
-// listsWithout reports whether raw is a list of methods without method; absent, null or not a list
-// of strings, it lists nothing.
-func listsWithout(raw json.RawMessage, method string) bool {
-	var methods []string
-	return json.Unmarshal(raw, &methods) == nil && methods != nil && !slices.Contains(methods, method)
+// listsWithout reports whether methods is listed and leaves out method.
+func listsWithout(methods optionalList, method string) bool {
+	return methods != nil && !slices.Contains(methods, method)
 }
 
 // credentialFix is the fix for a refused credential; badClient is an invalid_client answer, the only

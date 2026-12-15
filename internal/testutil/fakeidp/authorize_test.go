@@ -80,6 +80,25 @@ func TestGenericDiscoveryAdvertisesPKCEAndIss(t *testing.T) {
 	wantClaim(t, doc, "authorization_response_iss_parameter_supported", true)
 }
 
+// WithDiscoveryMember sets a member to any JSON value, null included, and leaves it out with nil;
+// only the document changes, so the callback still carries iss.
+func TestGenericDiscoveryMembersCanBeSetOrLeftOut(t *testing.T) {
+	f := newFixture(t, Generic, WithDiscoveryMember("grant_types_supported", "not a list"),
+		WithDiscoveryMember("authorization_response_iss_parameter_supported", json.RawMessage("null")),
+		WithDiscoveryMember("token_endpoint_auth_methods_supported", nil))
+	doc := discover(t, f.idp.DiscoveryURL(""))
+	wantClaim(t, doc, "grant_types_supported", "not a list")
+	if v, ok := doc["authorization_response_iss_parameter_supported"]; !ok || v != nil {
+		t.Errorf("iss flag = %v (present %v), want null", v, ok)
+	}
+	if _, ok := doc["token_endpoint_auth_methods_supported"]; ok {
+		t.Error("a nil member is still in the document")
+	}
+	if q := redirectQuery(t, f.authorize(t, nil)); q.Get("iss") != f.idp.Issuer() {
+		t.Errorf("callback iss = %q, want the issuer", q.Get("iss"))
+	}
+}
+
 func TestJWKSRotationKeepsOldKeysUntilRetired(t *testing.T) {
 	f := newFixture(t, Entra)
 	before := f.login(t)

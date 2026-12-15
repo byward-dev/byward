@@ -99,16 +99,19 @@ func FuzzTokenResponse(f *testing.F) {
 }
 
 func FuzzReadCallback(f *testing.F) {
-	f.Add("state=s&code=c", "s", "")
-	f.Add("state=s&error=x&iss=i", "s", "i")
-	f.Fuzz(func(t *testing.T, query, state, iss string) {
+	f.Add("state=s&code=c", "s", "", false)
+	f.Add("state=s&error=x&iss=i", "s", "i", true)
+	f.Add("state=s&code=c&iss=j", "s", "i", false)
+	f.Add("state=s&code=c", "s", "i", true)
+	f.Fuzz(func(t *testing.T, query, state, iss string, issRequired bool) {
 		q, err := url.ParseQuery(query)
 		if err != nil {
 			return
 		}
-		r, err := ReadCallback(q, Login{State: state}, iss)
-		if err == nil && (state == "" || q.Get("state") != state || (iss != "" && q.Get("iss") != iss) || (r.Code == "" && r.Error == "")) {
-			t.Fatalf("accepted %q with state %q iss %q", query, state, iss)
+		r, err := ReadCallback(q, Login{State: state}, iss, issRequired)
+		issWrong := iss != "" && (q.Has("iss") || issRequired) && q.Get("iss") != iss
+		if err == nil && (state == "" || q.Get("state") != state || issWrong || (r.Code == "" && r.Error == "")) {
+			t.Fatalf("accepted %q with state %q iss %q required %v", query, state, iss, issRequired)
 		}
 	})
 }

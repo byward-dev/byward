@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
@@ -170,6 +172,116 @@ func TestCallbackAcceptsMissingIssWhenNotAdvertised(t *testing.T) {
 	if _, _, err := e.p.Callback(context.Background(), signIn(t, e, login), login); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// RFC 9207 §2.4: an `iss` the IdP sends is compared with its issuer even when its discovery does not
+// advertise the parameter, here because the flag is the string "true", which reads as absent (#1024).
+func TestCallbackChecksAnIssItWasNotPromised(t *testing.T) {
+	e := newEnv(t, Config{}, fakeidp.WithDiscoveryMember("authorization_response_iss_parameter_supported", "true"))
+	q := signIn(t, e, login)
+	if q.Get("iss") != e.fake.Issuer() {
+		t.Fatalf("the fake sent iss %q, want its issuer", q.Get("iss"))
+	}
+	if _, _, err := e.p.Callback(context.Background(), q, login); err != nil {
+		t.Fatalf("its own iss: %v", err)
+	}
+	q = signIn(t, e, login)
+	q.Set("iss", "https://evil.example")
+	if _, _, err := e.p.Callback(context.Background(), q, login); idp.ClassOf(err) != idp.Fatal || !strings.Contains(fmt.Sprint(err), "iss mismatch") {
+		t.Fatalf("another iss: %v", err)
+	}
+	q = signIn(t, e, login)
+	q.Del("iss")
+	if _, _, err := e.p.Callback(context.Background(), q, login); err != nil { // not promised, so not required
+		t.Fatalf("no iss: %v", err)
+	}
+}
+
+// The members sign-in needs are typed strictly; every other member has a type that reads a wrongly
+// typed value as not listed, so a member added later cannot bring back #931's failure.
+func TestEveryOptionalDiscoveryMemberIsReadLeniently(t *testing.T) {
+	required := map[string]bool{"Issuer": true, "AuthorizationEndpoint": true, "TokenEndpoint": true, "JWKSURI": true}
+	lenient := map[reflect.Type]bool{reflect.TypeFor[optionalBool](): true, reflect.TypeFor[optionalList](): true}
+	for f := range reflect.TypeFor[metadata]().Fields() {
+		if !required[f.Name] && !lenient[f.Type] {
+			t.Errorf("metadata.%s is a %s: an optional member must be an optionalBool or optionalList", f.Name, f.Type)
+		}
+	}
+}
+
+// Every optional discovery member reads a wrongly typed value as not listed, and never fails
+// discovery and with it every sign-in (#931, #1024). Each member's first row is its well-typed
+// value, which is listed, so the row's reader is seen telling the two apart.
+func TestDiscoveryReadsAWronglyTypedOptionalMemberAsNotListed(t *testing.T) {
+	null := json.RawMessage("null")
+	for _, m := range []struct {
+		name   string
+		listed any
+		odd    []any
+		opts   []fakeidp.Option
+		cfg    Config
+		read   func(t *testing.T, e *env) bool // whether the member is listed
+	}{
+		{
+			name:   "grant_types_supported",
+			listed: []string{"authorization_code", GrantTokenExchange},
+			odd:    []any{GrantTokenExchange, []any{GrantTokenExchange, 1}, map[string]any{"0": GrantTokenExchange}, 1, true, null},
+			read: func(t *testing.T, e *env) bool {
+				ok, err := e.p.AdvertisesTokenExchange(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ok
+			},
+		},
+		{
+			name:   "authorization_response_iss_parameter_supported",
+			listed: true,
+			odd:    []any{"true", 1, []any{true}, map[string]any{}, null, false},
+			opts:   []fakeidp.Option{fakeidp.WithIssParameter(false)}, // the callback carries no iss
+			read: func(t *testing.T, e *env) bool { // advertised, the callback without iss is refused
+				_, _, err := e.p.Callback(context.Background(), signIn(t, e, login), login)
+				if err != nil && !strings.Contains(err.Error(), "iss mismatch") {
+					t.Fatal(err)
+				}
+				return err != nil
+			},
+		},
+		{
+			name:   "token_endpoint_auth_methods_supported",
+			listed: []string{"client_secret_basic"},
+			odd:    []any{"client_secret_basic", []any{"client_secret_basic", 1}, map[string]any{}, 1, true, null},
+			cfg:    Config{ClientAuth: idp.ClientSecret("wrong-secret")},
+			read: func(t *testing.T, e *env) bool { // listed without client_secret_post, doctor notes it
+				r := e.p.DiagnoseClient(context.Background(), secretDiagnosis)
+				if r.Status != doctor.Fail {
+					t.Fatalf("result %+v, want a refused secret", r)
+				}
+				return strings.Contains(r.Message, "the IdP's discovery does not list client_secret_post")
+			},
+		},
+	} {
+		for i, v := range append([]any{m.listed}, m.odd...) {
+			t.Run(fmt.Sprintf("%s=%s", m.name, mustJSON(t, v)), func(t *testing.T) {
+				e := newEnv(t, m.cfg, append(slices.Clone(m.opts), fakeidp.WithDiscoveryMember(m.name, v))...)
+				if err := e.p.Ready(context.Background()); err != nil {
+					t.Fatalf("discovery failed: %v", err)
+				}
+				if got := m.read(t, e); got != (i == 0) {
+					t.Fatalf("listed = %v, want %v", got, i == 0)
+				}
+			})
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func TestCallbackRejects(t *testing.T) {
