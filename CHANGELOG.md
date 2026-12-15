@@ -99,6 +99,10 @@ What changed in each byward release, for the operators who run it. The format fo
   `token_endpoint_auth_methods_supported` that is not a list of strings lists nothing, and
   `authorization_response_iss_parameter_supported` other than the boolean `true` reads as not
   advertised, as RFC 9207 §3's default is.
+- **Beside a resources file, the refusal of an upstream's setting given as a flag or variable names
+  both places it can go:** a resource, or an upstream of a gateway resource
+  ([#1033](https://github.com/byward-dev/byward/issues/1033)). A resource's own setting and a stdio
+  setting still name a resource only.
 - **Google with one hosted domain refuses another domain's user at the access gate:** a user from
   another Workspace, or with a consumer account, gets the gate's 403 page and an `access_denied` audit
   event with the reason `hosted_domain`, as with two domains. Before, the Google adapter refused first:
