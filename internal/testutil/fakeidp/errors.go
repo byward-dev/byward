@@ -92,6 +92,11 @@ var (
 		Description: "The signed in user isn't assigned to a role for the signed in app."}
 	UserFromOtherTenant = Failure{Error: "access_denied", Code: 50020,
 		Description: "User account from identity provider does not exist in tenant and cannot access the application."}
+	// UserDeclinedConsent is a user cancelling at Entra's consent page: AADSTS65004, described as in
+	// Microsoft's error code reference (UserDeclinedConsent). Its error value, access_denied, is
+	// assumed as for the other front-channel refusals; not observed in a real tenant.
+	UserDeclinedConsent = Failure{Error: "access_denied", Code: 65004,
+		Description: "User declined to consent to access the app."}
 	BlockedByConditionalAccess = Failure{Error: "access_denied", Code: 53003,
 		Description: "Access has been blocked by Conditional Access policies."}
 	TemporarilyUnavailable = Failure{Status: http.StatusServiceUnavailable, Error: "temporarily_unavailable",

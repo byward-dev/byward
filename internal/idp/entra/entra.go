@@ -200,7 +200,8 @@ func (p *Provider) Callback(ctx context.Context, query url.Values, l idp.Login) 
 	if cb.Error != "" {
 		// The callback query is the browser's and anyone can forge it, so its error never alerts the
 		// operator (#204); a rejected credential shows at the token endpoint.
-		e := newError(0, cb.Error, cb.ErrorDescription, nil, "", "")
+		trace, corr := frontChannelIDs(cb.ErrorDescription)
+		e := newError(0, cb.Error, cb.ErrorDescription, nil, trace, corr)
 		e.Alert = ""
 		return idp.Identity{}, idp.Tokens{}, e
 	}
