@@ -629,12 +629,12 @@ func TestInitResourcesPrintsAGatewayAtThePublicURLsPathOrAtMCP(t *testing.T) {
 		inStderr  string
 	}{
 		"the variable's upstream as main": {env: direct, code: exitOK,
-			inStdout: []string{`{"name": "mcp", "path": "/mcp", "upstreams": [`, `{"name": "main", "upstream-url": "http://up:3001/mcp"},`}},
+			inStdout: []string{`{"name": "mcp", "path": "/mcp", "upstreams": [`, `{"name":"main","upstream-url":"http://up:3001/mcp"},`}},
 		"the public URL's own path kept": {env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/Tickets", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitOK,
 			inStdout: []string{`{"name": "mcp", "path": "/Tickets", "upstreams": [`}},
 		"each --upstream at /mcp, the variables not read": {args: []string{"--upstream", "a=http://a/mcp", "--upstream", "b=http://b/mcp"},
-			env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/Tickets", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitOK, notStdout: `"name": "main"`,
-			inStdout: []string{"{\"name\": \"mcp\", \"path\": \"/mcp\", \"upstreams\": [\n      {\"name\": \"a\", \"upstream-url\": \"http://a/mcp\"},\n      {\"name\": \"b\", \"upstream-url\": \"http://b/mcp\"},\n    ]},"}},
+			env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/Tickets", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitOK, notStdout: `"name":"main"`,
+			inStdout: []string{"{\"name\": \"mcp\", \"path\": \"/mcp\", \"upstreams\": [\n      {\"name\":\"a\",\"upstream-url\":\"http://a/mcp\"},\n      {\"name\":\"b\",\"upstream-url\":\"http://b/mcp\"},\n    ]},"}},
 		"nothing to serve": {code: exitConfig, inStderr: "(give --upstream, or set BYWARD_UPSTREAM_URL)"},
 		"no public URL": {env: []string{"BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitConfig,
 			inStderr: "BYWARD_PUBLIC_URL is required (the resource keeps BYWARD_PUBLIC_URL's path so that its URL stays"},

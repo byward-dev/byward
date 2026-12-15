@@ -72,7 +72,11 @@ func InitResources(path string, upstreams []InitUpstream, version string) (strin
 		if kind := logging.ShownSecretKind(u.URL); kind != "" { // printed whole, as init entra's (#641)
 			return "", secretKindRefusal(val, u.URL, kind)
 		}
-		entries = append(entries, fmt.Sprintf(`      {"name": %s, "upstream-url": %s},`, jsonString(name), jsonString(u.URL)))
+		entry, _ := json.Marshal(struct {
+			Name string `json:"name"`
+			URL  string `json:"upstream-url"`
+		}{name, u.URL}) // marshalled whole, so no value is quoted by hand
+		entries = append(entries, "      "+string(entry)+",")
 	}
 	schema, release := SchemaURL(version)
 	var b strings.Builder
