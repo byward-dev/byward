@@ -673,6 +673,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			{"DELETE FROM spent_logins WHERE expires_at <= ?", n},
 			{"DELETE FROM spent_assertions WHERE expires_at <= ?", n},
 			{"DELETE FROM consent_answers WHERE expires_at <= ?", n},
+			{"DELETE FROM gateway_events WHERE at <= ?", micros(now.Add(-store.EventRetention))},
 			{"DELETE FROM clients WHERE expires_at <= ?", n},
 			{"DELETE FROM clients WHERE used_at IS NULL AND created_at <= ?", micros(now.Add(-store.UnusedClientLifetime))},
 		} {
@@ -767,6 +768,50 @@ func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bo
 		return false, false, err
 	}
 	return answer, first, nil
+}
+
+// PublishEvent implements store.Events.
+func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) {
+	if err := e.CheckNew(); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `INSERT INTO gateway_events (resource, caller, upstream, kind, replica, at)
+			VALUES (?, ?, ?, ?, ?, ?) RETURNING id`, e.Resource, e.Caller, e.Upstream, e.Kind, e.Replica, micros(e.At)).Scan(&id)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sqlite store: publish event: %w", err)
+	}
+	return id, nil
+}
+
+// EventsSince implements store.Events.
+func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]store.Event, int64, error) {
+	var newest int64
+	if err := s.db.QueryRowContext(ctx, "SELECT coalesce(max(id), 0) FROM gateway_events").Scan(&newest); err != nil {
+		return nil, 0, fmt.Errorf("sqlite store: read events: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, resource, caller, upstream, kind, replica, at FROM gateway_events
+		WHERE id > ? ORDER BY id LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("sqlite store: read events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var events []store.Event
+	for rows.Next() {
+		var e store.Event
+		var at int64
+		if err := rows.Scan(&e.ID, &e.Resource, &e.Caller, &e.Upstream, &e.Kind, &e.Replica, &at); err != nil {
+			return nil, 0, fmt.Errorf("sqlite store: read events: %w", err)
+		}
+		e.At = fromMicros(at)
+		events = append(events, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("sqlite store: read events: %w", err)
+	}
+	return events, newest, nil
 }
 
 // RememberConsent implements store.Consents.

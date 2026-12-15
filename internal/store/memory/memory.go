@@ -29,6 +29,8 @@ type Store struct {
 	logins   map[[sha256.Size]byte]time.Time  // spent logins, by hash, until their expiry
 	asserts  map[[sha256.Size]byte]time.Time  // spent client assertions, by hash, until their expiry
 	answers  map[[sha256.Size]byte]flowAnswer // consent answers, by the flow's hash
+	events   []store.Event                    // lowest number first
+	numbered int64                            // the highest number PublishEvent gave
 }
 
 // flowAnswer is a recorded consent answer and its expiry.
@@ -127,6 +129,44 @@ func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bo
 	}
 	s.answers[hash] = flowAnswer{allow: allow, expires: expiresAt}
 	return allow, true, nil
+}
+
+// PublishEvent implements store.Events.
+func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) {
+	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
+		return 0, err
+	}
+	if err := e.CheckNew(); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.numbered++
+	e.ID = s.numbered
+	s.events = append(s.events, e)
+	return e.ID, nil
+}
+
+// EventsSince implements store.Events.
+func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]store.Event, int64, error) {
+	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
+		return nil, 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var newest int64
+	if n := len(s.events); n > 0 {
+		newest = s.events[n-1].ID
+	}
+	i := sort.Search(len(s.events), func(i int) bool { return s.events[i].ID > after })
+	var out []store.Event
+	for _, e := range s.events[i:] {
+		if len(out) == limit {
+			break
+		}
+		out = append(out, e)
+	}
+	return out, newest, nil
 }
 
 // CreateGrant implements store.Grants.
@@ -427,6 +467,8 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			delete(s.answers, h)
 		}
 	}
+	old := now.Add(-store.EventRetention)
+	s.events = slices.DeleteFunc(s.events, func(e store.Event) bool { return !e.At.After(old) })
 	unused := now.Add(-store.UnusedClientLifetime)
 	for id, c := range s.clients {
 		if !now.Before(c.ExpiresAt) || (c.UsedAt.IsZero() && !c.CreatedAt.After(unused)) {

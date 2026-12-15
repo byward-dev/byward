@@ -838,7 +838,7 @@ func TestEverySchemaVersionHasAFixture(t *testing.T) {
 }
 
 // The schema version that first holds each part of the migration fixture.
-var fixtureSince = storetest.FixtureSince{RevokeAll: 3, RotatedToken: 2, Client: 4, Consent: 5, SpentLogin: 6, SpentAssertion: 7, MarkedConsents: 8, ShownLifetimes: 9, ConsentAnswer: 10}
+var fixtureSince = storetest.FixtureSince{RevokeAll: 3, RotatedToken: 2, Client: 4, Consent: 5, SpentLogin: 6, SpentAssertion: 7, MarkedConsents: 8, ShownLifetimes: 9, ConsentAnswer: 10, Event: 11}
 
 func TestFixturesMigrateToTheCurrentSchemaKeepingTheirData(t *testing.T) {
 	want := schemaOf(t, openTemp(t).db)

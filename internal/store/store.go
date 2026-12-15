@@ -1,4 +1,5 @@
-// Package store is the broker's persistent state (ADR-0007): one narrow interface split by
+// Package store is the broker's persistent state, and the gateway's events (ADR-0007; ADR-0036 §10):
+// one narrow interface split by
 // concern, with a conformance suite (storetest) every adapter must pass. Adapters live in
 // internal/store/<impl>; only internal/server picks one.
 package store
@@ -73,6 +74,7 @@ type Store interface {
 	Revocations
 	Clients
 	Consents
+	Events
 	Collector
 }
 
@@ -81,11 +83,11 @@ type Collector interface {
 	// Collect deletes codes (pending or consumed) with ExpiresAt <= now, refresh tokens with
 	// IdleExpiresAt <= now, grants with ExpiresAt <= now together with their codes and refresh
 	// tokens, revocations with At <= now - RevocationRetention, clients with ExpiresAt <= now or
-	// never used and CreatedAt <= now - UnusedClientLifetime, consents with ExpiresAt <= now, and
-	// spent logins, spent client assertions and consent answers with expiresAt <= now. An expired
-	// spent login, assertion or answer already counts as absent, so the shared suite cannot see it
-	// collected: each adapter tests that with its own row count. A store
-	// shared by several replicas may return nil having deleted nothing while another replica
+	// never used and CreatedAt <= now - UnusedClientLifetime, consents with ExpiresAt <= now, spent
+	// logins, spent client assertions and consent answers with expiresAt <= now, and events with At
+	// <= now - EventRetention. An expired spent login, assertion or answer already counts as absent,
+	// so the shared suite cannot see it collected: each adapter tests that with its own row count. A
+	// store shared by several replicas may return nil having deleted nothing while another replica
 	// collects; the rows go at a later call.
 	Collect(ctx context.Context, now time.Time) error
 }

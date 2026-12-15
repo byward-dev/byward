@@ -82,6 +82,10 @@ What changed in each byward release, for the operators who run it. The format fo
     current token, so a change at the IdP applies at the next refresh; `byward revoke-user` applies
     it at once. App caller sets are refused for now
     ([#973](https://github.com/byward-dev/byward/issues/973)).
+  - The store keeps a gateway resource's list changes for 10 minutes, so one replica can tell the
+    others: SQLite schema v11 and PostgreSQL schema v7 add the table `gateway_events`. Nothing
+    publishes to it yet; see [upgrading](docs/how-to/upgrade.md#v09-schema-migration)
+    ([#970](https://github.com/byward-dev/byward/issues/970)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

@@ -57,6 +57,8 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 		"UseClient":          func() error { return s.UseClient(ended, c.ID, at, later.Add(90*24*time.Hour), time.Hour) },
 		"RememberConsent":    func() error { return s.RememberConsent(ended, consent(other.ID, other.Subject, "http://127.0.0.1/cb")) },
 		"Consent":            func() error { _, err := s.Consent(ended, k.Key); return err },
+		"PublishEvent":       func() error { _, err := s.PublishEvent(ended, event("g", "tid:carol", at)); return err },
+		"EventsSince":        func() error { _, _, err := s.EventsSince(ended, 0, 10); return err },
 	}
 	var methods []string
 	typ := reflect.TypeFor[store.Store]()
@@ -115,5 +117,8 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 	}
 	if _, err := s.Consent(ctx, consent(other.ID, other.Subject, "http://127.0.0.1/cb").Key); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a consent remembered under an ended context: err = %v, want ErrNotFound", err)
+	}
+	if events, newest, err := s.EventsSince(ctx, 0, 10); err != nil || len(events) != 0 || newest != 0 {
+		t.Errorf("events after the calls: %v, %d, %v; want none (none published under the ended context)", events, newest, err)
 	}
 }
