@@ -137,6 +137,9 @@ store staying where they are.
   the resource and the upstream, such as `BYWARD_RESOURCES_FILE: resource tools: upstream weather:
   upstream-url`.
 - **`byward --print-config`** shows each resource's keys and each upstream's.
+- **`byward doctor`** warns about each name the running proxy hid, with its resource and upstream,
+  read from the internal listener. It sees only names some caller's list has held, on the replica it
+  reaches, since that replica started ([commands](../reference/commands.md#byward-doctor)).
 - **Audit and metrics:** each routed call's `mcp_request_handled` record names its `upstream`
   (for the methods `BYWARD_AUDIT_MCP_METHODS` records, `all` by default), with
   `mcp_tool`, `mcp_prompt` or `mcp_resource`; a name the caller's list lacks has the reason
@@ -149,5 +152,3 @@ store staying where they are.
   `contents[].uri`, a resource link or an embedded resource with the upstream's URI, not the prefixed
   one, so a client that reads it back gets "Resource not found"
   ([#1011](https://github.com/byward-dev/byward/issues/1011)).
-- **`byward doctor` does not report hidden names.** The WARN and the audit record do
-  ([#1004](https://github.com/byward-dev/byward/issues/1004)).
