@@ -223,16 +223,16 @@ func TestACursorRemembersOnlyTheEventsWithinItsWindow(t *testing.T) {
 	}
 }
 
-// A backlog of 1200 events is read a page of 500 at a time, each page after the last one's highest
-// number: three reads.
+// A backlog of 1100 events is read a page of 500 at a time, each page after the last one's highest
+// number: three reads (a page of 600 would take two).
 func TestACursorReadsABacklogAPageAtATime(t *testing.T) {
 	v := &visibleEvents{}
 	cur := NewEventCursor(v)
 	next(t, cur)
-	v.commit(seq(1, 1200)...)
+	v.commit(seq(1, 1100)...)
 	v.reads = 0
-	if got := next(t, cur); !slices.Equal(got, seq(1, 1200)) {
-		t.Fatalf("read %d events, want 1 to 1200 in order", len(got))
+	if got := next(t, cur); !slices.Equal(got, seq(1, 1100)) {
+		t.Fatalf("read %d events, want 1 to 1100 in order", len(got))
 	}
 	if v.reads != 3 {
 		t.Errorf("%d reads of the store, want 3", v.reads)
@@ -264,24 +264,28 @@ func TestAnEventReadAgainIsTheSameAndOneGivenItsNumberAgainIsNot(t *testing.T) {
 }
 
 // A failed read of the store is Next's error, at the first read and at a later one, and loses no
-// event: the next read returns the events the failed one did not.
+// event: the next read returns the events the failed one did not. After a failed first read, the
+// next one still starts after the events the store held.
 func TestACursorReturnsAFailedReadAndLosesNoEvent(t *testing.T) {
 	failed := errors.New("the store is unreachable")
 	v := &visibleEvents{fail: failed}
+	v.commit(10)
 	cur := NewEventCursor(v)
 	if _, err := cur.Next(context.Background()); !errors.Is(err, failed) {
 		t.Fatalf("the first read: %v, want the store's error", err)
 	}
 	v.fail = nil
-	next(t, cur)
-	v.commit(1, 2)
+	if got := next(t, cur); len(got) != 0 {
+		t.Fatalf("the first read after the failed one: %v, want nothing: event 10 was held before", got)
+	}
+	v.commit(11, 12)
 	v.fail = failed
 	if _, err := cur.Next(context.Background()); !errors.Is(err, failed) {
 		t.Fatalf("a later read: %v, want the store's error", err)
 	}
 	v.fail = nil
-	if got := next(t, cur); !slices.Equal(got, []int64{1, 2}) {
-		t.Fatalf("after the failed read: %v, want 1 and 2", got)
+	if got := next(t, cur); !slices.Equal(got, []int64{11, 12}) {
+		t.Fatalf("after the failed read: %v, want 11 and 12", got)
 	}
 }
 
