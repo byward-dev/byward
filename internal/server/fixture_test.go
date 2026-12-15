@@ -130,6 +130,17 @@ func loadResourcesFile(t testing.TB, env []string, file string) *config.Config {
 	return cfg
 }
 
+// gatewayFile writes a resources file of one gateway resource, g at /g with the scope tools, over
+// ups, and returns its path.
+func gatewayFile(t testing.TB, ups ...map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": ups}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
+}
+
 // noAuthEnv is the settings without authentication for the public URL http://127.0.0.1:8080/mcp
 // and upstreamURL, plus extra entries; an extra entry overrides a default one (a later entry wins).
 func noAuthEnv(upstreamURL string, extra ...string) []string {
@@ -353,6 +364,11 @@ func TestMain(m *testing.M) {
 			}
 		}
 		return nil, fmt.Errorf("the tests dial no names and no address off this machine: %s", addr)
+	}
+	// Doctor's default read of the hidden names would reach a proxy running on this machine; a test
+	// that reads them gives its own client (DoctorOptions.Internal).
+	dialInternal = func(_ context.Context, _, addr string) (net.Conn, error) {
+		return nil, fmt.Errorf("the tests read no internal listener of their own: %s", addr)
 	}
 	// No DNS query leaves this machine, whichever client makes it: the Go resolver is used and its
 	// connection to a name server is refused. A name in /etc/hosts (localhost) still resolves (#585).

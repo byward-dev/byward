@@ -232,7 +232,7 @@ Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2
 | Key | Setting | Level | Default |
 |---|---|---|---|
 | `name` | — | both | required: a resource's 1 to 32 characters a to z, 0 to 9 and -, unique; an upstream's 1 to 64, single hyphens, none first or last, unique in its resource |
-| `path` | — | resource | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics, /livez, /readyz |
+| `path` | — | resource | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics, /livez, /readyz, /doctor |
 | `upstreams` | — | resource | a gateway resource's upstreams |
 | `tools-view` | — | resource | `merged`, in a gateway resource |
 | `upstream-url` | [`--upstream-url`](#upstream-http) | upstream | — |

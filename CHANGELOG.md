@@ -22,6 +22,10 @@ What changed in each byward release, for the operators who run it. The format fo
   would read such an ID as another one, or refuse it as not form-encoded. A static clients file with one
   stops startup, and `byward check --offline` reports it; a client without a secret is not affected. See
   [upgrading](docs/how-to/upgrade.md#static-client-ids-without---or--for-a-client-with-a-secret).
+- **A resource's path may not be under `/doctor`**, which the internal listener now serves
+  ([#1026](https://github.com/byward-dev/byward/pull/1026), [#1004](https://github.com/byward-dev/byward/issues/1004)).
+  A resources file with such a path stops startup, and `byward check --offline` reports it. See
+  [upgrading](docs/how-to/upgrade.md#no-resource-path-under-doctor).
 
 ### Added
 
@@ -56,6 +60,11 @@ What changed in each byward release, for the operators who run it. The format fo
     and answers an `elicitation/create` it sends anyway with `-32602` and a `ping` with its empty
     result. A call the client gives up on is cancelled at the upstream with
     `notifications/cancelled` ([#968](https://github.com/byward-dev/byward/issues/968)).
+- **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
+  resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
+  `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it
+  sees only names some caller's list has held, on the replica it reaches, since that replica started.
+  See [commands](docs/reference/commands.md#byward-doctor) ([#1026](https://github.com/byward-dev/byward/pull/1026), [#1004](https://github.com/byward-dev/byward/issues/1004)).
 - **`byward doctor` names the upstream of a gateway resource's per-upstream rows:** an `upstream`
   field in `--json`, and `(resource g, upstream a)` in the text, so two upstreams of one resource
   are told apart on every check about them. A direct resource's rows are unchanged. See

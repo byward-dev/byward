@@ -157,6 +157,8 @@ type DoctorOptions struct {
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	// UpstreamProxy is the HTTP proxy the relay would use for a request; nil is envproxy.Proxy, as the relay's.
 	UpstreamProxy func(*http.Request) (*url.URL, error)
+	// Internal reaches the proxy's internal listener, for the hidden names (#1004).
+	Internal *http.Client
 }
 
 // lookupNetIP is the system resolver, for startup and doctor; the package's tests replace it.
@@ -167,6 +169,10 @@ var lookupNetIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
 // dialSelfProbe dials for doctor's default self-probe, as http.DefaultTransport does (it resolves the
 // public URL's host too); the package's tests replace it, as they do lookupNetIP (#570).
 var dialSelfProbe = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+
+// dialInternal dials for doctor's default read of the internal listener; the package's tests refuse
+// it, so that no test reads a proxy running on this machine.
+var dialInternal = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 
 // probeTimeout bounds one doctor request (the discovery budget in docs/quality-lenses.md).
 const probeTimeout = 10 * time.Second
@@ -199,6 +205,16 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 	}
 	if o.UpstreamProxy == nil {
 		o.UpstreamProxy = envproxy.Proxy
+	}
+	if o.Internal == nil {
+		// As the self-probe's client above, but the internal listener is on this host: never through a
+		// proxy setting.
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.Proxy = nil
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialInternal(ctx, network, addr)
+		}
+		o.Internal = &http.Client{Timeout: probeTimeout, Transport: tr}
 	}
 	// Configuration errors first: they stop doctor before any check (exit code 2).
 	var r doctor.Report
@@ -266,7 +282,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		return hop
 	})...)
 	if cfg.NoAuth {
-		r.Checks = slices.Concat(certificate, configuration, environment)
+		r.Checks = slices.Concat(certificate, configuration, environment, hiddenNamesResults(ctx, cfg, o.Internal))
 		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
 		return r, nil
 	}
@@ -287,6 +303,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		}
 	}
 	r.Checks = append(r.Checks, doctor.SelfProbe(ctx, o.Proxy, target)...)
+	r.Checks = append(r.Checks, hiddenNamesResults(ctx, cfg, o.Internal)...)
 	r.Checks = append(r.Checks, parts.idp.diagnose(ctx, o.Now())...)
 	return r, nil
 }
