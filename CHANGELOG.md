@@ -97,6 +97,11 @@ What changed in each byward release, for the operators who run it. The format fo
   AADSTS code, and Entra's trace and correlation IDs, and the `login` audit event's reason names the
   code. Before, the MCP client was told "the user declined to sign in", and the log had no hint. A
   user who cancels still declines ([#1021](https://github.com/byward-dev/byward/issues/1021)).
+- **A silent sign-in that Entra refuses is logged for the operator:** with `prompt=none`, an
+  `access_denied` that Entra explains, such as AADSTS50105, 53003 or 50020, is logged with the fix,
+  the AADSTS code and Entra's trace and correlation IDs, and audited as a failed `login` naming the
+  code. Before, only a `consent_silent` event recorded it. The client still gets `access_denied`
+  ([#1035](https://github.com/byward-dev/byward/issues/1035)).
 - A static client whose secret contains `+` or `%` can authenticate with HTTP Basic from the MCP
   TypeScript SDK, which sends the secret without the form-encoding RFC 6749 §2.3.1 asks for. byward
   compares the Basic secret form-decoded and, failing that, as sent, both in constant time
