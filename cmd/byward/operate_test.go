@@ -75,6 +75,7 @@ func TestOperateCommandMisuseExits2WithTheRightCallOnStderr(t *testing.T) {
 		{"check with a stdio command but without --offline", []string{"check", "--", "/bin/sh"}, nil, "usage: byward check --offline"},
 		{"doctor with another flag", []string{"doctor", "--yaml"}, nil, "usage: byward doctor [--json]"},
 		{"init without an IdP", []string{"init"}, nil, "init prints the setup of an entra IdP"},
+		{"init without an IdP offers a starting resources file", []string{"init"}, nil, "byward: or: byward init resources [--upstream <name>=<url>]... (a starting resources file)"},
 		{"init for another IdP", []string{"init", "okta", "--tenant", tenant, "--public-url", "https://m.example/mcp"}, nil, "byward: init: the IdP must be entra; got another name (4 characters, not shown); for an oidc IdP see docs/how-to/oidc.md\n"},
 		{"init entra without a tenant", []string{"init", "entra"}, nil, "usage: byward init entra --tenant"},
 		{"init entra with an extra argument", []string{"init", "entra", "--tenant", tenant, "now"}, nil, "usage: byward init entra"},
@@ -608,6 +609,59 @@ func TestTheNoUpstreamRefusalSuggestsACommandAfterDashesOnlyWhereOneIsTaken(t *t
 			code, stdout, stderr := runWith(tc.args, env...)
 			if code != exitConfig || stdout != "" || stderr != tc.want {
 				t.Errorf("code %d, stdout %q, stderr %q; want %d, nothing, %q", code, stdout, stderr, exitConfig, tc.want)
+			}
+		})
+	}
+}
+
+// init resources prints the starting file on stdout. With no --upstream it is the move from direct
+// mode (ADR-0036 §16): BYWARD_UPSTREAM_URL is the upstream main, served at BYWARD_PUBLIC_URL's own
+// path so the URL stays; each --upstream is served at /mcp, and the variables are not read. A command
+// line it does not take, or a path no resource can have, exits 2 with nothing printed.
+func TestInitResourcesPrintsAGatewayAtThePublicURLsPathOrAtMCP(t *testing.T) {
+	direct := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}
+	for name, tc := range map[string]struct {
+		args      []string
+		env       []string
+		code      int
+		inStdout  []string
+		notStdout string
+		inStderr  string
+	}{
+		"the variable's upstream as main": {env: direct, code: exitOK,
+			inStdout: []string{`{"name": "mcp", "path": "/mcp", "upstreams": [`, `{"name":"main","upstream-url":"http://up:3001/mcp"},`}},
+		"the public URL's own path kept": {env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/Tickets", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitOK,
+			inStdout: []string{`{"name": "mcp", "path": "/Tickets", "upstreams": [`}},
+		"each --upstream at /mcp, the variables not read": {args: []string{"--upstream", "a=http://a/mcp", "--upstream", "b=http://b/mcp"},
+			env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/Tickets", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitOK, notStdout: `"name":"main"`,
+			inStdout: []string{"{\"name\": \"mcp\", \"path\": \"/mcp\", \"upstreams\": [\n      {\"name\":\"a\",\"upstream-url\":\"http://a/mcp\"},\n      {\"name\":\"b\",\"upstream-url\":\"http://b/mcp\"},\n    ]},"}},
+		"nothing to serve": {code: exitConfig, inStderr: "(give --upstream, or set BYWARD_UPSTREAM_URL)"},
+		"no public URL": {env: []string{"BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitConfig,
+			inStderr: "BYWARD_PUBLIC_URL is required (the resource keeps BYWARD_PUBLIC_URL's path so that its URL stays"},
+		"a path no resource can have": {env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/tick%2Fets", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitConfig,
+			inStderr: "BYWARD_PUBLIC_URL: path: want an absolute path"},
+		"the variable's URL refused, named as given": {env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL=ftp://up/mcp"}, code: exitConfig,
+			inStderr: "BYWARD_UPSTREAM_URL: want an absolute http(s) URL"},
+		"an --upstream without =": {args: []string{"--upstream", "a"}, code: exitConfig, inStderr: "(each --upstream is a name, =, and a URL)"},
+		"a stray argument":        {args: []string{"--upstream", "a=http://a/mcp", "extra"}, code: exitConfig, inStderr: "(each --upstream is a name, =, and a URL)"},
+		"an unknown flag":         {args: []string{"--tenant", "x"}, code: exitConfig, inStderr: "byward: usage: byward init resources"},
+		"a URL the proxy refuses": {args: []string{"--upstream", "a=ftp://a/mcp"}, code: exitConfig, inStderr: "--upstream 1: url: want an absolute http(s) URL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := runWith(append([]string{"init", "resources"}, tc.args...), tc.env...)
+			if code != tc.code {
+				t.Fatalf("exit %d, want %d; stderr %q", code, tc.code, stderr)
+			}
+			for _, want := range tc.inStdout {
+				if !strings.Contains(stdout, want) {
+					t.Errorf("stdout\n%s\nwant %q in it", stdout, want)
+				}
+			}
+			if tc.notStdout != "" && strings.Contains(stdout, tc.notStdout) {
+				t.Errorf("stdout\n%s\nholds %q", stdout, tc.notStdout)
+			}
+			if tc.code != exitOK && (stdout != "" || !strings.Contains(stderr, tc.inStderr)) {
+				t.Errorf("stdout %q stderr %q, want nothing printed and %q", stdout, stderr, tc.inStderr)
 			}
 		})
 	}

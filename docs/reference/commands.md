@@ -15,6 +15,7 @@ them.
 | `byward check --offline [-- <command>]` | validates the configuration as the proxy does at startup | none | 0, 2 |
 | `byward doctor [--json] [-- <command>]` | probes the running proxy as MCP clients do, and the IdP app | the public URL and the IdP | 0, 2, 4, 8, 12 |
 | `byward init entra --tenant <id>` | prints the `az` commands for the Entra app registration and a minimal env file | none | 0, 2 |
+| `byward init resources [--upstream <name>=<url>]...` | prints a starting resources file: one gateway resource, at `BYWARD_PUBLIC_URL`'s path or `/mcp` ([below](#byward-init-resources)) | none | 0, 2 |
 | `byward revoke-user (--key=<user key> \| <user key>) [-- <command>]` | ends one user's access ([below](#byward-revoke-user)) | the store | 0, 1, 2 |
 | `byward revoke-all --yes [-- <command>]` | ends every user's access ([below](#byward-revoke-all)) | the store | 0, 1, 2 |
 | `byward store new-epoch --yes [-- <command>]` | after restoring the PostgreSQL store: starts a new store epoch, so refresh tokens from before it are refused ([below](#byward-store-new-epoch)) | the store | 0, 1, 2 |
@@ -223,6 +224,35 @@ the script stops if `az` is signed in elsewhere). It follows
 Each run creates a new app registration. Afterwards, assign users or groups to the enterprise
 application with the `byward.user` role, create a [sealing key](../how-to/sealing-keys.md), start the
 proxy and run `byward doctor`.
+
+## `byward init resources`
+
+```sh
+byward init resources [--upstream <name>=<url>]... > resources.json
+```
+
+Prints a starting [resources file](settings.md#resources-file): one gateway-mode resource named `mcp`
+([gateway mode](../how-to/gateway.md), ADR-0036 §9 and §16). It writes no file and runs nothing.
+
+- **With `--upstream`,** the resource is at `"path": "/mcp"`, with one HTTP upstream per `--upstream`,
+  in order.
+- **Without `--upstream`,** it is the move from one server in direct mode to one gateway at the same
+  URL ([upgrade guide](../how-to/upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url)): the
+  upstream is `BYWARD_UPSTREAM_URL`, named `main`, and the resource's `path` is `BYWARD_PUBLIC_URL`'s
+  own path, exactly as written, so the URL stays. A public URL whose path no resource can have (`/`, a
+  trailing `/`, a `%`-escape, a path byward serves itself) is refused with exit 2, naming the setting
+  and why, since the URL could not stay. Without `BYWARD_UPSTREAM_URL` it prints its usage and exits 2; without
+  `BYWARD_PUBLIC_URL` it names that setting and exits 2.
+- **Each name and URL is checked as startup checks them:** a name of 1 to 64 characters `a`–`z`,
+  `0`–`9` and single hyphens, not shaped like a secret, unique; an absolute http(s) URL with no user name or password. 1 to 32
+  upstreams. The URL is printed whole, so one whose text holds a secret's kind is refused. A refusal
+  exits 2 and names the value as given, or the count (`--upstream 2: url`, `--upstream 2: name`, or
+  `BYWARD_UPSTREAM_URL`); it never shows a URL, and a name given twice is named.
+- **It prints no secret, credential, scope or gate rule.** Comments name the keys to add, such as
+  `upstream-credential-env`, `scope` and `gate-roles`.
+- **`$schema`** names the [JSON Schema](resources-file.schema.json) at this byward's release tag, so
+  an editor checks the file against what this version reads. A build that is not a release, such as
+  one from source, names `main`'s, and a comment says so.
 
 ## `byward revoke-user`
 

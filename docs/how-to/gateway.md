@@ -1,0 +1,154 @@
+# Serve several MCP servers as one (gateway mode, preview)
+
+Preview, on `main` for v0.9 ([upgrade guide](upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url)).
+How to put several MCP servers behind one byward URL, as one MCP server: one sign-in, one consent, one
+list of tools, prompts and resources. Background: [ADR-0036](../adr/0036-resource-modes.md). Terms:
+[CONTEXT.md](../../CONTEXT.md) (**gateway mode**, **direct mode**).
+
+## What the preview serves
+
+Gateway mode is being built in slices. What is on `main`:
+
+- **2026-07-28 and 2025-11-25 clients.** A 2025-11-25 client initializes and gets a session of the
+  gateway resource's own, sealed and bound to the caller and the resource. It opens at any replica;
+  without authentication, only at the replica that issued it, and not after a restart. A session
+  lasts as long as a grant (`BYWARD_REFRESH_TOKEN_LIFETIME`), or 24 hours without authentication. An
+  expired session, one of another caller or of another resource, or one tampered with gets `404`, and
+  the client initializes again. For a 2025-11-25 client:
+  - its `initialize` answer declares tools, prompts and resources, without `listChanged` or resource
+    subscriptions;
+  - a `GET` stream or a `DELETE` gets `405`;
+  - an upstream's answer that asks the client for input becomes a tool result with `isError`, or
+    `-32603` for a prompt or resource.
+- **2026-07-28 and 2025-11-25 HTTP upstreams,** to clients of either version. byward asks each
+  upstream `server/discover` before its first request and keeps the answer for 10 minutes; an
+  upstream that gives no verdict (no answer, an unreadable one, or an HTTP status other than `200`,
+  `400`, `404` or `405`, such as a `5xx`, `401`, `403` or `429`) is unavailable for that request,
+  and the next one asks again. A 2025-11-25 upstream is spoken to in a session of the caller's own,
+  held in memory at the replica and never given to the client; it is ended with a
+  `DELETE` once it has gone unused for 10 minutes (at the next request to that upstream), when it is
+  the least recently used of 1000, and at shutdown. Such an upstream is offered no roots, sampling or
+  elicitation: an `elicitation/create` it sends anyway gets `-32602`, and a `ping` its empty result.
+  A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
+- **A left-out upstream's list retried in the background,** after 1 second, then twice as long each
+  time, up to 30 seconds, until it answers, no caller has found it out for a minute, or the caller it
+  lists for has an expired or revoked token.
+- **Tools, prompts and resources, merged** under prefixed names, each call routed to its own upstream.
+- **Each upstream's own settings:** URL, credential (from a file or a variable), header strips, mTLS,
+  identity assertion and its claims, and downstream tokens: the HTTP upstream's keys marked
+  *upstream* in the [settings reference](../reference/settings.md#resources-file). The stdio keys
+  (`upstream-command`, `upstream-env-file` and the `stdio-*` keys) are refused on a gateway upstream.
+
+**Planned, not built:** each item names its issue; none is a promise of behaviour until it merges.
+
+| Planned | Issue |
+|---|---|
+| A 2025-11-25 upstream's sessions sealed into a 2025-11-25 client's own, so any replica serves them | [#969](https://github.com/byward-dev/byward/issues/969) |
+| stdio upstreams | [#971](https://github.com/byward-dev/byward/issues/971) |
+| Tool permissions per caller set, and `byward check` showing the effective access | [#973](https://github.com/byward-dev/byward/issues/973), [#974](https://github.com/byward-dev/byward/issues/974) |
+| App-only callers | [#975](https://github.com/byward-dev/byward/issues/975) |
+| Server-to-client requests and `list_changed` | [#976](https://github.com/byward-dev/byward/issues/976) to [#979](https://github.com/byward-dev/byward/issues/979), [#970](https://github.com/byward-dev/byward/issues/970) |
+| The search view (`tools-view: search`), tool groups and add-ons | [#980](https://github.com/byward-dev/byward/issues/980), [#981](https://github.com/byward-dev/byward/issues/981) |
+
+## 1. Write the resources file
+
+A resource with `upstreams` is in gateway mode. Start from `byward init resources`
+([commands](../reference/commands.md#byward-init-resources)), or from the shape 3 example,
+[3-one-gateway.jsonc](../examples/shapes/3-one-gateway.jsonc):
+
+```jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/byward-dev/byward/main/docs/reference/resources-file.schema.json",
+  "resources": [
+    {"name": "tools", "path": "/mcp", "resource-name": "Tools", "scope": "tools",
+     "upstreams": [
+       {"name": "weather", "upstream-url": "http://weather:9000/mcp",
+        "upstream-credential-env": "WEATHER_API_KEY", "upstream-credential-header": "X-Api-Key"},
+       {"name": "files", "upstream-url": "http://files:9000/mcp", "assertion-claims": ["email"]},
+     ]},
+  ],
+}
+```
+
+- **The resource keeps the resource's keys** (such as `name`, `path`, `scope`, `resource-name`,
+  `resource-documentation`, `scope-description` and the `gate-*` rules); **each upstream has its own `name` and the upstream's keys.** A key at the other
+  level is refused at startup, and names the level it belongs to.
+- **An upstream's `name`** is 1 to 64 characters `a`–`z`, `0`–`9` and single hyphens, none first or
+  last, not shaped like a secret, and unique in its resource. It is the prefix of everything the upstream serves.
+- **1 to 32 upstreams** per gateway resource, each with `upstream-url`. An upstream with
+  `upstream-command` is refused: stdio upstreams in a gateway are planned (#971).
+- **Secrets come from a file or a variable,** exactly one per secret, never the secret itself:
+  `upstream-credential-file`, a path relative to the resources file's directory or absolute, or
+  `upstream-credential-env`, the name of a variable byward reads.
+- **mTLS to an upstream:** `upstream-tls-client-cert-file` and `upstream-tls-ca-file`, per upstream
+  ([mTLS to the upstream](upstream-mtls.md)).
+- **Comments and trailing commas are allowed,** and `$schema` points an editor at the
+  [generated schema](../reference/resources-file.schema.json); byward does not read it.
+
+The other shapes have examples beside it, each loaded by a test as startup loads it:
+[one server](../examples/shapes/1-one-server.env),
+[several resources](../examples/shapes/2-several-resources.jsonc) and
+[resources of either mode](../examples/shapes/4-mixed.jsonc).
+
+## 2. Point byward at it
+
+```sh
+BYWARD_PUBLIC_URL=https://mcp.example.com          # the origin only: the resource has its path
+BYWARD_RESOURCES_FILE=/etc/byward/resources.json   # an absolute path
+WEATHER_API_KEY=...                                # the variable the file names
+```
+
+Gateway mode needs the resources file: there is no gateway in the flat settings. Everything
+[several resources](several-resources.md#2-point-byward-at-it) says about the file applies: the
+origin-only public URL, per-resource settings refused as flags or variables, and the IdP, keys and
+store staying where they are.
+
+## 3. What clients see
+
+- **Prefixed names.** A tool `forecast` of `weather` is `weather_forecast`; a prompt `summary` of
+  `files` is `files_summary`; a resource `file:///notes.txt` of `files` is
+  `files+file:///notes.txt`. Calls are routed by exact lookup in the caller's own list, never by
+  splitting a name.
+- **Hidden names.** A tool or prompt whose prefixed name is over 128 characters, or outside
+  `A`–`Z`, `a`–`z`, `0`–`9`, `_`, `-` and `.`, and a resource whose URI is not absolute, is never
+  listed, and a call to it is unknown (`-32602`). byward logs a WARN and writes a `tool_hidden`,
+  `prompt_hidden` or `resource_hidden` audit record once per upstream and name on each replica.
+- **Per caller.** Each caller's lists are fetched with that caller's identity and kept for 1 minute
+  to route their calls; one caller's list never resolves another's call.
+- **Resource templates** list as empty: a read made from a template cannot be routed by exact lookup.
+
+## 4. When an upstream fails
+
+- **It is left out, and the rest are served.** An upstream whose list takes longer than 10 seconds,
+  fails, or holds more than 1000 items is left out of that list: the list is partial, with
+  `ttlMs` 0, and byward writes an `upstream_omitted` audit record naming the list's `mcp_method`, and
+  counts `byward_gateway_upstream_omitted_total` by reason.
+- **An upstream that has none of a kind** answers that list with method not found (`-32601`): it is
+  not left out, its list of that kind is empty.
+- **It is retried in the background,** after 1 second, then twice as long each time, up to 30
+  seconds. A retry is not a served list: it is not audited or counted.
+- **A call to a left-out upstream** resolves from the caller's last good list, which is never served
+  as a list. It gets a tool result with `isError` for a tool, and `-32603` naming the upstream for a
+  prompt or resource. A name with no good list behind it is unknown (`-32602`).
+
+## 5. Check it
+
+- **`byward check --offline`** reads the file as startup does, upstream by upstream; each error names
+  the resource and the upstream, such as `BYWARD_RESOURCES_FILE: resource tools: upstream weather:
+  upstream-url`.
+- **`byward --print-config`** shows each resource's keys and each upstream's.
+- **`byward doctor`** warns about each name the running proxy hid, with its resource and upstream,
+  read from the internal listener. It sees only names some caller's list has held, on the replica it
+  reaches, since that replica started ([commands](../reference/commands.md#byward-doctor)).
+- **Audit and metrics:** each routed call's `mcp_request_handled` record names its `upstream`
+  (for the methods `BYWARD_AUDIT_MCP_METHODS` records, `all` by default), with
+  `mcp_tool`, `mcp_prompt` or `mcp_resource`; a name the caller's list lacks has the reason
+  `unknown_tool`, `unknown_prompt` or `unknown_resource`
+  ([observability](../reference/observability.md)).
+
+## Known gaps
+
+- **URIs inside results are the upstream's own.** A `resources/read` or tool result can carry
+  `contents[].uri`, a resource link or an embedded resource with the upstream's URI, not the prefixed
+  one, so a client that reads it back gets "Resource not found"
+  ([#1011](https://github.com/byward-dev/byward/issues/1011)).

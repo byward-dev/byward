@@ -1,0 +1,15 @@
+// Shape 3: one protected resource in front of several MCP servers (gateway mode, ADR-0036).
+// Clients see one MCP server at https://mcp.example.com/mcp with every upstream's tools, prompts and
+// resources under prefixed names: weather_forecast, files_read, files+file:///notes.txt.
+// Preview: see docs/how-to/gateway.md for what is served today and what is planned.
+{
+  "$schema": "https://raw.githubusercontent.com/byward-dev/byward/main/docs/reference/resources-file.schema.json",
+  "resources": [
+    {"name": "tools", "path": "/mcp", "resource-name": "Tools", "scope": "tools",
+     "upstreams": [
+       {"name": "weather", "upstream-url": "http://weather:9000/mcp",
+        "upstream-credential-env": "WEATHER_API_KEY", "upstream-credential-header": "X-Api-Key"},
+       {"name": "files", "upstream-url": "http://files:9000/mcp", "assertion-claims": ["email"]},
+     ]},
+  ],
+}

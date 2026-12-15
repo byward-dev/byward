@@ -159,12 +159,17 @@ func newInitFlags(environ []string) (*flag.FlagSet, initFlags) {
 }
 
 // initIdP is `init entra` (ADR-0020 §8, ADR-0012 §12): it prints a script of az commands and a
-// minimal env file. It runs nothing, calls no API and never sees a secret.
+// minimal env file. It runs nothing, calls no API and never sees a secret. `init resources` is
+// passed on to initResources.
 func initIdP(_ context.Context, args, environ []string, stdout, stderr io.Writer) int {
 	const usage = "byward: usage: byward init entra --tenant <tenant-id> [--public-url <url>] [--upstream-url <url>] [--secret-years 1|2] [--credential secret|certificate]"
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		_, _ = fmt.Fprintln(stderr, usage+" (init prints the setup of an entra IdP; for an oidc IdP see docs/how-to/oidc.md)")
+		_, _ = fmt.Fprintln(stderr, usage+" (init prints the setup of an entra IdP; for an oidc IdP see docs/how-to/oidc.md)\n"+
+			"byward: or: byward init resources [--upstream <name>=<url>]... (a starting resources file)")
 		return exitConfig
+	}
+	if args[0] == "resources" {
+		return initResources(args[1:], environ, stdout, stderr)
 	}
 	fs, f := newInitFlags(environ)
 	if err := fs.Parse(args[1:]); err != nil {
@@ -210,5 +215,60 @@ func initIdP(_ context.Context, args, environ []string, stdout, stderr io.Writer
 		return exitConfig
 	}
 	_, _ = io.WriteString(stdout, script)
+	return exitOK
+}
+
+// initResources is `init resources` (ADR-0036 §9, §16): it prints a starting resources file with one
+// gateway resource. Each --upstream is name=url, served at /mcp; with none, it is the move from direct
+// mode: BYWARD_UPSTREAM_URL is the upstream main, at BYWARD_PUBLIC_URL's own path, so the URL stays.
+// It writes no file and prints no secret.
+func initResources(args, environ []string, stdout, stderr io.Writer) int {
+	const usage = "byward: usage: byward init resources [--upstream <name>=<url>]..."
+	var ups []config.InitUpstream
+	bad := false
+	fs := flag.NewFlagSet("init resources", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Func("upstream", "", func(v string) error { // checked below, so the flag package never quotes it (#576)
+		name, u, ok := strings.Cut(v, "=")
+		if !ok {
+			bad = true
+		}
+		ups = append(ups, config.InitUpstream{Name: name, URL: u})
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = fmt.Fprintln(stderr, usage)
+		} else {
+			_, _ = fmt.Fprintf(stderr, "%s\nbyward: init: %s\n", usage, initFlagRefusal(err))
+		}
+		return exitConfig
+	}
+	if fs.NArg() > 0 || bad {
+		_, _ = fmt.Fprintln(stderr, usage+" (each --upstream is a name, =, and a URL)")
+		return exitConfig
+	}
+	path := "/mcp"
+	if len(ups) == 0 {
+		env := getenv(environ)
+		upstream := config.Setting{Name: "upstream-url"}.Env()
+		u := env(upstream)
+		if u == "" {
+			_, _ = fmt.Fprintln(stderr, usage+" (give --upstream, or set BYWARD_UPSTREAM_URL)")
+			return exitConfig
+		}
+		p, err := config.DirectPath(env(config.Setting{Name: "public-url"}.Env()))
+		if err != nil { // the URL could not stay: never a silent /mcp
+			_, _ = fmt.Fprintf(stderr, "byward: init resources: %v (the resource keeps BYWARD_PUBLIC_URL's path so that its URL stays; to serve it at another path, which moves the URL, give --upstream and edit path)\n", err)
+			return exitConfig
+		}
+		path, ups = p, []config.InitUpstream{{Name: "main", URL: u, From: upstream}}
+	}
+	file, err := config.InitResources(path, ups, buildInfo().Version)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "byward: init resources: %v\n", err)
+		return exitConfig
+	}
+	_, _ = io.WriteString(stdout, file)
 	return exitOK
 }
