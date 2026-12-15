@@ -47,7 +47,7 @@ The family of MCP spec revisions a request belongs to: legacy (`initialize` hand
 _Avoid_: protocol mode, version (when meaning the family)
 
 **MCP session**:
-A legacy-era session between an **MCP client** and an **upstream**, identified by `Mcp-Session-Id` and bound to one **user**.
+A legacy-era session of an **MCP client**, identified by `Mcp-Session-Id` and bound to one **user**: in **direct mode** a sealed ID that carries the **upstream**'s own and binds it to the user and the upstream (ADR-0004 §2); in **gateway mode** byward's own session with the client, its state sealed for the caller and the resource so any replica serves it (ADR-0036 §3, §10).
 _Avoid_: session (alone — ambiguous with login/browser sessions), connection
 
 **Broker**:
@@ -55,7 +55,7 @@ The proxy's authorization-server role toward **MCP clients**: it serves AS metad
 _Avoid_: proxy AS, OAuth proxy, authorization server (alone)
 
 **Protected resource**:
-The proxy's resource-server role toward **MCP clients**: it serves protected resource metadata (RFC 9728) and admits MCP requests only with a valid **proxy token** (ADR-0013, ADR-0014). One proxy may front several, each at its own path with its own **upstream**, scope and **consent**, from a **resources file**; without one, it fronts one, at the **public URL** (ADR-0035).
+The proxy's resource-server role toward **MCP clients**: it serves protected resource metadata (RFC 9728) and admits MCP requests only with a valid **proxy token** (ADR-0013, ADR-0014). One proxy may front several, each at its own path with its own **upstream** (one or more in **gateway mode**), scope and **consent**, from a **resources file**; without one, it fronts one, at the **public URL** (ADR-0035).
 _Avoid_: RS (alone), gateway (alone; see **gateway mode**), resource (alone)
 
 **Direct mode** (ADR-0036):
@@ -63,8 +63,12 @@ How a **protected resource** serves one **upstream**, HTTP or stdio, relaying ea
 _Avoid_: relay mode, passthrough
 
 **Gateway mode** (ADR-0036):
-How a **protected resource** serves several **upstreams** at once: it reads the MCP messages, merges the upstreams' lists under prefixed names, routes each call to its upstream, fans lists out to every upstream, and may apply **tool permissions**.
+How a **protected resource** serves several **upstreams** at once: it reads the MCP messages, merges the upstreams' lists under **prefixed names**, routes each call to its upstream, fans lists out to every upstream, and may apply **tool permissions**.
 _Avoid_: gateway (alone), aggregator, virtual server, mux
+
+**Prefixed name** (ADR-0036):
+How a resource in **gateway mode** names an **upstream**'s tools and prompts (`<upstream>_<name>`) and resources (`<upstream>+<uri>`), even with one upstream, so names from different upstreams never clash and none changes when an upstream is added. A tool or prompt whose prefixed name is over 128 characters or outside `A-Z a-z 0-9 _ . -` (ADR-0036 §6), or a resource whose URI is not absolute, is hidden, with a warning and an audit record. **Tool permissions** name tools without the prefix.
+_Avoid_: namespaced name
 
 **IdP token**:
 A token issued by the **IdP** (ID token, access token, refresh token).
@@ -207,7 +211,7 @@ The Unix socket the proxy gives a stdio **upstream process** (`BYWARD_DOWNSTREAM
 _Avoid_: token file, credential endpoint
 
 **Internal listener**:
-The second listener (`BYWARD_INTERNAL_LISTEN`, `127.0.0.1:9090` by default) for `/metrics`, `/livez`, `/readyz` and the assertion keys; plain http, never exposed like the public one (ADR-0018 §10).
+The second listener (`BYWARD_INTERNAL_LISTEN`, `127.0.0.1:9090` by default) for `/metrics`, `/livez`, `/readyz`, the assertion keys and the names a **gateway mode** resource hid (`/doctor/hidden-names`, for `byward doctor`); plain http, never exposed like the public one (ADR-0018 §10).
 _Avoid_: admin port, management API
 
 **SSRF guard**:
