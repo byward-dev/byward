@@ -12,7 +12,7 @@ them.
 
 | Command | What it does | Network | Exit codes |
 |---|---|---|---|
-| `byward check --offline [-- <command>]` | validates the configuration as the proxy does at startup | none | 0, 2 |
+| `byward check --offline [--json] [--explain] [--as …] [--diff <baseline> [--no-new-access]] [-- <command>]` | validates the configuration as the proxy does at startup, and prints the effective access ([below](#effective-access)) | none | 0, 1, 2 |
 | `byward doctor [--json] [-- <command>]` | probes the running proxy as MCP clients do, and the IdP app | the public URL and the IdP | 0, 2, 4, 8, 12 |
 | `byward init entra --tenant <id>` | prints the `az` commands for the Entra app registration and a minimal env file | none | 0, 2 |
 | `byward init resources [--upstream <name>=<url>]...` | prints a starting resources file: one gateway resource, at `BYWARD_PUBLIC_URL`'s path or `/mcp` ([below](#byward-init-resources)) | none | 0, 2 |
@@ -62,6 +62,54 @@ names the credential: a client secret, or `private_key_jwt` with its signing alg
 if set. A problem is a
 configuration error on standard error, exit code 2. `check` without `--offline` is refused, so that a
 script written today keeps meaning the same thing.
+
+### Effective access
+
+Check also prints the effective access before `configuration OK`: who may reach each
+tool, prompt and resource ([ADR-0036](../adr/0036-resource-modes.md) §4, §24). There is one line per resource, upstream
+and kind, with the names and who gets them:
+
+```text
+access resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])
+access resource g, upstream b, tools: every one ← every user the gate admits (no rules here)
+```
+
+- **An upstream with rules** ([tool permissions](settings.md#resources-file)) gives each
+  name only to the users of the caller sets its rules name, after the gate. The rule is named as the
+  `permission_rule` audit field names it. A kind no rule of that upstream allows is not printed:
+  nobody gets it.
+- **An upstream without rules**, and a resource in direct mode, give every name of each kind to every
+  user the gate admits. With app-only tokens (`BYWARD_APP_TOKENS`), they also give it to every app
+  the app gate admits. Without authentication, they give it to anyone.
+- **`--explain`** adds, under each line, every condition a caller must meet, and where it comes from:
+  the IdP (`idp`), the proxy's gate, the resource's own gate, the app gate, or the caller set.
+- **`--json`** prints the access as a report on standard output, and nothing else. The warnings and
+  `configuration OK` go to standard error. The report has a `version` (1) and one entry per grant
+  (`access`). It is the baseline `--diff` reads.
+- **`--as roles=<a,b>` and `--as groups=<a,b>`** print only what a caller with those claims reaches.
+  `--as` is a claim set, not a user: check contacts no IdP, and the decision reads only the roles
+  and groups in the proxy token. The first line names the claims it read. The IdP and the gate's
+  other lists (tenants, email and hosted domains) are taken as met. A value shaped like a secret is
+  refused.
+- **`--diff <baseline.json>`** compares the access with a report saved earlier from
+  `check --offline --json`. It prints the grants added (`added`) and removed (`removed`), each with
+  its conditions, and a count. A grant is new unless one baseline grant alone covers it: the same
+  resource, upstream and kind, the same name or every name, and each list of the baseline grant met by
+  every caller of the new one. A role or group added to a list, a list removed, a name, a rule or an
+  upstream added, or a changed IdP or tenant all count as new. Two grants that only together cover a
+  new one leave it new, so the check fails closed.
+- **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
+  standard error. Narrowing access never fails it. Run it in CI against the report of the
+  configuration you last approved:
+
+  ```sh
+  byward check --offline --json > approved-access.json   # once, after review
+  byward check --offline --diff approved-access.json --no-new-access
+  ```
+
+`--diff` takes neither `--json` nor `--as`. A baseline of another report version, or one that does
+not read as a report, is a configuration error (exit 2) that never quotes the file. `--print-config`
+prints one line per resource that points here, so there is one printer of the access.
 
 ## `byward doctor`
 
