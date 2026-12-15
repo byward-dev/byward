@@ -52,7 +52,8 @@ type Events interface {
 	PublishEvent(ctx context.Context, e Event) (int64, error)
 	// EventsSince returns up to limit events numbered above after, lowest number first, and newest,
 	// the highest number of an event the store holds (0 for none). limit must be above 0. An event
-	// published while it reads may be returned with a number above newest.
+	// published while it reads may be returned with a number above newest. A number read again holds
+	// the same event, every field equal, until the events go back.
 	EventsSince(ctx context.Context, after int64, limit int) (events []Event, newest int64, err error)
 }
 
@@ -143,9 +144,11 @@ func (c *EventCursor) numberGivenAgain(events []Event) bool {
 	return false
 }
 
-// sameEvent reports whether a and b are the same event, read twice.
+// sameEvent reports whether a and b are the same event, read twice: every field equal, their times
+// as instants. Comparing the whole struct keeps a field added to Event in the comparison.
 func sameEvent(a, b Event) bool {
-	return a.ID == b.ID && a.Resource == b.Resource && a.Caller == b.Caller && a.Upstream == b.Upstream && a.Kind == b.Kind && a.Replica == b.Replica && a.At.Equal(b.At)
+	a.At, b.At = a.At.UTC(), b.At.UTC()
+	return a == b
 }
 
 // read is every event numbered above after, a page at a time, and the newest number the last page

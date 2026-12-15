@@ -36,7 +36,7 @@ func eventsSince(t *testing.T, s store.Store, after int64, limit int) ([]store.E
 	return events, newest
 }
 
-// eventsEqual compares events, their times as instants.
+// eventsEqual compares events, their times as instants; as sameEvent in internal/store/events.go.
 func eventsEqual(a, b []store.Event) bool {
 	return slices.EqualFunc(a, b, func(x, y store.Event) bool {
 		x.At, y.At = x.At.UTC(), y.At.UTC()

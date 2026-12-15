@@ -882,30 +882,39 @@ func anEventCommittedOutOfOrderIsStillRead(t *testing.T, srv *server) {
 }
 
 // pg_dump keeps the events and their identity's value, so a restore takes the numbers back to the
-// copy's: the next event published is numbered as one the cursor read before the restore. The cursor
-// sees its highest read above the store's newest, and reads every event the store holds, then the
-// new one (ADR-0036 §10, the events cursor).
+// copy's: the next events published are numbered as ones the cursor read before the restore. With
+// one, the cursor sees its highest read above the store's newest; with as many as it read after the
+// copy, the newest is back at its highest read, and a number holding another event tells it. Either
+// way it reads every event the store holds, then the new ones (ADR-0036 §10, the events cursor).
 func aCursorReadsEveryEventARestoreHoldsThenTheNewOnes(t *testing.T, srv *server) {
-	s, db := srv.open(t)
-	cursor := store.NewEventCursor(s)
-	nextIDs(t, cursor)
-	copied, err := s.PublishEvent(ctx, gatewayEvent("tid:alice", "A"))
-	must(t, err)
-	dump := copyOf(t, srv, db)
-	for range 3 {
-		_, err := s.PublishEvent(ctx, gatewayEvent("tid:bob", "A"))
-		must(t, err)
-	}
-	if got := nextIDs(t, cursor); len(got) != 4 {
-		t.Fatalf("before the restore: %v, want 4 events", got)
-	}
-	restoreCopy(t, srv, db, dump)
-	after, err := s.PublishEvent(ctx, gatewayEvent("tid:carol", "B"))
-	must(t, err)
-	if after != copied+1 {
-		t.Fatalf("the event after the restore is numbered %d, want %d: the copy's identity value", after, copied+1)
-	}
-	if got := nextIDs(t, cursor); !slices.Equal(got, []int64{copied, after}) {
-		t.Fatalf("after the restore: %v, want the copy's %d and the new %d", got, copied, after)
+	for _, published := range []int{1, 3} {
+		t.Run(fmt.Sprint(published, " published after the restore"), func(t *testing.T) {
+			s, db := srv.open(t)
+			cursor := store.NewEventCursor(s)
+			nextIDs(t, cursor)
+			copied, err := s.PublishEvent(ctx, gatewayEvent("tid:alice", "A"))
+			must(t, err)
+			dump := copyOf(t, srv, db)
+			for range 3 {
+				_, err := s.PublishEvent(ctx, gatewayEvent("tid:bob", "A"))
+				must(t, err)
+			}
+			if got := nextIDs(t, cursor); !slices.Equal(got, []int64{copied, copied + 1, copied + 2, copied + 3}) {
+				t.Fatalf("before the restore: %v, want %d to %d", got, copied, copied+3)
+			}
+			restoreCopy(t, srv, db, dump)
+			want := []int64{copied}
+			for range published {
+				after, err := s.PublishEvent(ctx, gatewayEvent("tid:carol", "B"))
+				must(t, err)
+				want = append(want, after)
+			}
+			if want[1] != copied+1 {
+				t.Fatalf("the first event after the restore is numbered %d, want %d: the copy's identity value", want[1], copied+1)
+			}
+			if got := nextIDs(t, cursor); !slices.Equal(got, want) {
+				t.Fatalf("after the restore: %v, want the copy's %d and the new ones, %v", got, copied, want)
+			}
+		})
 	}
 }

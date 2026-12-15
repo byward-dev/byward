@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -14,14 +13,15 @@ import (
 // as PostgreSQL makes them readable in the order their inserts commit, not their numbers.
 type visibleEvents struct {
 	readable []Event // committed events, lowest number first
-	restores int     // how many times the events went back, which tells apart an event given a number again
+	restores int     // how many times the events went back; an event given a number again is published later
 	reads    int     // EventsSince calls
 	fail     error   // what EventsSince returns while set
 }
 
 func (v *visibleEvents) commit(ids ...int64) {
 	for _, id := range ids {
-		v.readable = append(v.readable, Event{ID: id, Resource: "g", Kind: "tools", Replica: fmt.Sprint("after restore ", v.restores), At: time.Unix(id, 0)})
+		at := time.Unix(id, 0).Add(time.Duration(v.restores) * time.Hour)
+		v.readable = append(v.readable, Event{ID: id, Resource: "g", Kind: "tools", Replica: "r1", At: at})
 	}
 	slices.SortFunc(v.readable, func(a, b Event) int { return cmp.Compare(a.ID, b.ID) })
 }
@@ -123,7 +123,7 @@ func TestANewCursorStartsAfterEveryHeldEvent(t *testing.T) {
 // An event whose insert commits up to 999 numbers below the highest one read is still read, and one
 // further below is not: the window of 1000 numbers (ADR-0036 §10) bounds how late a commit may be,
 // and how much the cursor reads again each time.
-func TestAnEventCommittedWithinTheWindowIsReadAndOneLaterIsNot(t *testing.T) {
+func TestAnEventCommittedWithinTheWindowIsReadAndOneFurtherBelowIsNot(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		highest int64 // events 2 to highest commit first, then 1
@@ -175,10 +175,11 @@ func TestACursorWhoseEventsWentBackReadsEveryHeldEventThenTheNewOnes(t *testing.
 	}
 }
 
-// When events published after a restore have given again every number the cursor read, before it
-// reads, the newest number is not below the highest read; a number that now holds another event
-// tells it the events went back, and none of the new events is lost.
-func TestACursorReadsTheNewEventsWhenARestoreIsOvertakenBeforeItReads(t *testing.T) {
+// When events published after a restore have brought the newest number back up to the highest one
+// the cursor read, before it reads, under numbers it read, the newest number is not below the
+// highest read; a number that now holds another event tells it the events went back. It reads every
+// held event again, and none of the new events is lost.
+func TestACursorReadsEveryHeldEventWhenARestoreIsOvertakenBeforeItReads(t *testing.T) {
 	v := &visibleEvents{}
 	cur := NewEventCursor(v)
 	next(t, cur)
@@ -196,19 +197,29 @@ func TestACursorReadsTheNewEventsWhenARestoreIsOvertakenBeforeItReads(t *testing
 
 // A restore of a store whose numbers have run far past the window, to a copy holding only its first
 // events, gives back those events: the cursor reads every held event from the lowest number, not only
-// the window below its last. What it remembers of the events it read stays within the window.
+// the window below its last.
 func TestACursorRestoredFarBelowItsWindowReadsEveryHeldEvent(t *testing.T) {
 	v := &visibleEvents{}
 	cur := NewEventCursor(v)
 	next(t, cur)
 	v.commit(seq(1, 3000)...)
 	next(t, cur)
-	if len(cur.seen) > 1001 {
-		t.Errorf("after 3000 events the cursor remembers %d, want at most the window's 1001", len(cur.seen))
-	}
 	v.restore(1, 2)
 	if got := next(t, cur); !slices.Equal(got, []int64{1, 2}) {
 		t.Fatalf("after the restore: %v, want the held 1 and 2", got)
+	}
+}
+
+// A cursor remembers only the events within its window of 1000 numbers below the highest it read,
+// however many it read: what it keeps does not grow with a replica's life.
+func TestACursorRemembersOnlyTheEventsWithinItsWindow(t *testing.T) {
+	v := &visibleEvents{}
+	cur := NewEventCursor(v)
+	next(t, cur)
+	v.commit(seq(1, 3000)...)
+	next(t, cur)
+	if len(cur.seen) != 1000 {
+		t.Errorf("after 3000 events the cursor remembers %d, want the window's 1000", len(cur.seen))
 	}
 }
 
@@ -220,11 +231,35 @@ func TestACursorReadsABacklogAPageAtATime(t *testing.T) {
 	next(t, cur)
 	v.commit(seq(1, 1200)...)
 	v.reads = 0
-	if got := next(t, cur); len(got) != 1200 {
-		t.Fatalf("read %d events, want 1200", len(got))
+	if got := next(t, cur); !slices.Equal(got, seq(1, 1200)) {
+		t.Fatalf("read %d events, want 1 to 1200 in order", len(got))
 	}
 	if v.reads != 3 {
 		t.Errorf("%d reads of the store, want 3", v.reads)
+	}
+}
+
+// The same event read again is the same, its time compared as an instant whatever its zone, and an
+// event given the number of another one read before is not.
+func TestAnEventReadAgainIsTheSameAndOneGivenItsNumberAgainIsNot(t *testing.T) {
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	read := Event{ID: 4, Resource: "g", Caller: "tid:alice", Upstream: "a", Kind: "tools", Replica: "r1", At: at}
+	for _, c := range []struct {
+		name  string
+		again func(Event) Event
+		same  bool
+	}{
+		{"the same event, its time in another zone", func(e Event) Event { e.At = e.At.In(time.FixedZone("UTC+5:45", 5*3600+45*60)); return e }, true},
+		{"published later", func(e Event) Event { e.At = e.At.Add(time.Microsecond); return e }, false},
+		{"by another replica", func(e Event) Event { e.Replica = "r2"; return e }, false},
+		{"for another caller", func(e Event) Event { e.Caller = "tid:bob"; return e }, false},
+		{"for another resource", func(e Event) Event { e.Resource = "h"; return e }, false},
+		{"for another upstream", func(e Event) Event { e.Upstream = "b"; return e }, false},
+		{"of another list", func(e Event) Event { e.Kind = "prompts"; return e }, false},
+	} {
+		if got := sameEvent(read, c.again(read)); got != c.same {
+			t.Errorf("%s: same event %v, want %v", c.name, got, c.same)
+		}
 	}
 }
 
