@@ -137,6 +137,8 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 		// key (no gateway upstream takes one yet), only on a resource (#1033).
 		{"a flat upstream setting beside it", file(ok), []string{"BYWARD_UPSTREAM_URL=http://x:9000/mcp"},
 			"BYWARD_UPSTREAM_URL is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-url of a resource in the file, or of an upstream in a gateway resource, and remove it here"},
+		{"a flat identity setting beside it", file(ok), []string{"BYWARD_ASSERTION_HEADER=X-Identity"},
+			"BYWARD_ASSERTION_HEADER is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key assertion-header of a resource in the file, or of an upstream in a gateway resource, and remove it here"},
 		{"a flat resource setting beside it", file(ok), []string{"BYWARD_SCOPE=files"},
 			"BYWARD_SCOPE is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key scope of a resource in the file, and remove it here"},
 		{"a flat stdio setting beside it", file(ok), []string{"BYWARD_UPSTREAM_COMMAND=/usr/bin/server"},
