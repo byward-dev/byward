@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/byward-dev/byward/internal/permission"
 )
 
 // resourcesSchema is the JSON Schema of the resources file (ADR-0035 §2), generated from the
@@ -22,8 +24,11 @@ func resourcesSchema() string {
 		}
 	}
 	direct, gateway := own(), own()
-	upstream := map[string]any{"name": map[string]any{"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": maxUpstreamName,
-		"description": "the upstream's name, unique in its resource and the prefix of its tools: 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last"}}
+	gname := func(eg string) map[string]any {
+		return map[string]any{"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": maxUpstreamName,
+			"description": gatewayNameWant(eg)}
+	}
+	upstream := map[string]any{"name": withDescription(gname("weather"), "the upstream's name, unique in its resource and the prefix of its tools: "+gatewayNameWant("weather"))}
 	for key, s := range resourceSettings() {
 		direct[key] = keySchema(s)
 		if s.level() == levelResource {
@@ -42,6 +47,21 @@ func resourcesSchema() string {
 			upstream[key] = envKey
 		}
 	}
+	values := map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1}}
+	upstream["toolsets"] = map[string]any{"type": "object", "minProperties": 1, "propertyNames": gname("read-only"),
+		"description":          "named lists of this upstream's exact tool names, which its tools rules may allow (ADR-0036 §24)",
+		"additionalProperties": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1, "not": map[string]any{"const": "*"}}}}
+	for _, pk := range permission.Kinds {
+		k := string(pk)
+		props := map[string]any{"callers": withDescription(values, "the caller sets this rule allows, defined in callers"),
+			"allow": withDescription(values, "the "+k+" it allows, by the upstream's own exact names (a resource's URI), or * for every one")}
+		if k == "tools" {
+			props["toolsets"] = withDescription(values, "this upstream's toolsets it allows")
+		}
+		upstream[k] = map[string]any{"type": "array", "minItems": 1,
+			"description": "tool permissions for this upstream's " + k + " (ADR-0036 §4): once any rule list is given, every tool, prompt and resource no rule allows is hidden",
+			"items":       map[string]any{"type": "object", "required": []string{"callers"}, "additionalProperties": false, "properties": props}}
+	}
 	gateway["tools-view"] = map[string]any{"enum": []string{"merged"}, "description": "how tools/list shows the upstreams' tools: merged, under prefixed names (the search view is not built yet)"}
 	gateway["upstreams"] = map[string]any{"type": "array", "minItems": 1, "maxItems": MaxGatewayUpstreams,
 		"description": "a gateway resource's upstreams (ADR-0036): HTTP only for now",
@@ -58,6 +78,11 @@ func resourcesSchema() string {
 		"required":             []string{"resources"},
 		"additionalProperties": false,
 		"properties": map[string]any{"resources": map[string]any{"type": "array", "minItems": 1, "maxItems": maxResources, "items": resource},
+			"callers": map[string]any{"type": "object", "minProperties": 1, "propertyNames": gname("admins"),
+				"description": "caller sets by name, which gateway upstreams' tool permissions name (ADR-0036 §4): each gives roles and groups, or app-roles and app-client-ids, never both",
+				"additionalProperties": map[string]any{"type": "object", "minProperties": 1, "additionalProperties": false, "properties": map[string]any{
+					"roles": withDescription(values, "app roles, any one of which matches"), "groups": withDescription(values, "groups, any one of which matches; every kind a set gives must match"),
+					"app-roles": withDescription(values, "an app-only caller's app roles (not served in gateway mode yet)"), "app-client-ids": withDescription(values, "app-only callers' client IDs (not served in gateway mode yet)")}}},
 			"$schema": map[string]any{"type": "string", "minLength": 1, "description": "the URL of this schema, for an editor; byward does not read it"}},
 	}
 	out, err := json.MarshalIndent(schema, "", "  ")
@@ -65,6 +90,16 @@ func resourcesSchema() string {
 		panic("config: the resources file's schema does not marshal: " + err.Error()) // maps of strings, numbers and slices always marshal
 	}
 	return string(out) + "\n"
+}
+
+// withDescription is a copy of schema with its description.
+func withDescription(schema map[string]any, d string) map[string]any {
+	out := map[string]any{}
+	for k, v := range schema {
+		out[k] = v
+	}
+	out["description"] = d // over schema's own
+	return out
 }
 
 // keySchema is the schema of s's key in a resource, in the JSON form jsonForm reads.
@@ -107,12 +142,22 @@ func resourcesReference() string {
 	b.WriteString("A resource with `upstreams` is in gateway mode (ADR-0036): it keeps the keys marked *resource* below, and each\n")
 	fmt.Fprintf(&b, "upstream, of 1 to %d, has its own `name` and the keys marked *upstream*; a key at the other level is refused.\n", MaxGatewayUpstreams)
 	b.WriteString("Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2026-07-28 or 2025-11-25, and `tools-view` takes only `merged`, the default.\n\n")
+	b.WriteString("Tool permissions (ADR-0036 §4, §24): the file's top-level `callers` names caller sets, each with `roles` and\n")
+	b.WriteString("`groups` (any one value of a kind matches; every kind a set gives must match), each value checked as the access\n")
+	b.WriteString("gate's: with Entra, group object IDs and app role values, so a group's display name is refused. A gateway upstream's `tools`, `prompts`\n")
+	b.WriteString("and `resources` are rule lists, `[{\"callers\": [...], \"allow\": [...]}]`, by the upstream's own names or `*`; a tools\n")
+	b.WriteString("rule may also allow the upstream's `toolsets`. Once an upstream has any rule, every tool, prompt and resource of it that\n")
+	b.WriteString("no rule allows the caller is hidden: missing from lists, and a call to it answers as an unknown name. The rules need\n")
+	b.WriteString("authentication. Access tokens carry the roles and groups the caller sets name, so a change at the IdP, an addition or a\n")
+	b.WriteString("removal, takes effect at the user's next refresh, within one access-token lifetime; `byward revoke-user` ends it at once.\n\n")
+	b.WriteString("```json\n{\"callers\": {\"admins\": {\"roles\": [\"Tools.Admin\"]}, \"staff\": {\"groups\": [\"00000000-0000-0000-0000-000000000001\"]}},\n \"resources\": [\n  {\"name\": \"tools\", \"path\": \"/mcp\", \"upstreams\": [\n    {\"name\": \"files\", \"upstream-url\": \"http://files:9000/mcp\",\n     \"toolsets\": {\"read\": [\"list\", \"get\"]},\n     \"tools\": [{\"callers\": [\"staff\"], \"toolsets\": [\"read\"]}, {\"callers\": [\"admins\"], \"allow\": [\"*\"]}],\n     \"resources\": [{\"callers\": [\"admins\", \"staff\"], \"allow\": [\"*\"]}]}\n  ]}\n]}\n```\n\n")
 	b.WriteString("```json\n{\"resources\": [\n  {\"name\": \"tools\", \"path\": \"/mcp\", \"upstreams\": [\n    {\"name\": \"weather\", \"upstream-url\": \"http://weather:9000/mcp\"},\n    {\"name\": \"files\", \"upstream-url\": \"http://files:9000/mcp\", \"assertion-claims\": [\"email\"]}\n  ]}\n]}\n```\n\n")
 	b.WriteString("| Key | Setting | Level | Default |\n|---|---|---|---|\n")
 	b.WriteString("| `name` | — | both | required: a resource's 1 to 32 characters a to z, 0 to 9 and -, unique; an upstream's 1 to 64, single hyphens, none first or last, unique in its resource |\n")
 	b.WriteString("| `path` | — | resource | required: absolute, no trailing slash, unique, not under " + strings.Join(ReservedPaths, ", ") + " |\n")
 	b.WriteString("| `upstreams` | — | resource | a gateway resource's upstreams |\n")
 	b.WriteString("| `tools-view` | — | resource | `merged`, in a gateway resource |\n")
+	b.WriteString("| `toolsets`, `tools`, `prompts`, `resources` | — | upstream | a gateway upstream's tool permissions, below |\n")
 	for _, s := range registry {
 		if !s.resourceKey() {
 			continue

@@ -94,11 +94,18 @@ type Config struct {
 	// a hidden tool is audited as refused), and FannedOut of a request sent to every upstream (§15's
 	// audit fields).
 	Read      func(r *http.Request, method, name string)
-	Routed    func(r *http.Request, k *Kind, upstream, name string)
+	Routed    func(r *http.Request, k *Kind, upstream, name, rule string)
 	Unknown   func(r *http.Request, k *Kind)
 	FannedOut func(r *http.Request)
-	Log       *slog.Logger
-	Now       func() time.Time
+	// Permit decides whether r's caller may see and use name, an item of kind k of upstream as the
+	// upstream names it, and by which rule (§4, §11); nil when no upstream has tool permissions, so
+	// every item is the caller's. It is asked where the caller's catalogue is built, so a list and a
+	// call decide alike. A refused name answers as a missing one; Refused is told of a call to it,
+	// with the upstream and its own name (§15: audited as refused).
+	Permit  func(r *http.Request, k *Kind, upstream, name string) (rule string, ok bool)
+	Refused func(r *http.Request, k *Kind, upstream, name string)
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // Local declares a replica-local field: what it holds, and how gateway mode stays right on several
@@ -325,16 +332,19 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: a "+k.Noun+" "+k.key()+" is required"))
 		return
 	}
-	e, ok := g.catalogue(req, k, false).lookup(name)
+	cat := g.catalogue(req, k, false)
+	e, ok := cat.lookup(name)
 	if !ok { // the only "unknown" path: a hidden name answers as a missing one (§11, §20)
-		if g.c.Unknown != nil {
+		if r, refused := cat.refused[name]; refused && g.c.Refused != nil {
+			g.c.Refused(req.r, k, r.upstream, r.original)
+		} else if g.c.Unknown != nil {
 			g.c.Unknown(req.r, k)
 		}
 		writeJSON(w, http.StatusOK, unknown(req.id, k, name))
 		return
 	}
 	if g.c.Routed != nil {
-		g.c.Routed(req.r, k, e.upstream, e.original)
+		g.c.Routed(req.r, k, e.upstream, e.original, e.rule)
 	}
 	if !e.live { // availability after the hit (§5 as amended)
 		writeJSON(w, http.StatusOK, unavailable(req.id, k, e.upstream))

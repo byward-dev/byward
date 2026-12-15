@@ -176,6 +176,9 @@ func brokerResources(cfg *config.Config, parts *authParts) []broker.Resource {
 		if g, ok := parts.gates[u.String()]; ok && g != nil { // never a typed nil, which would not fall back to Config.Gate
 			rs[i].Gate = g
 		}
+		if !r.Permissions.Empty() { // the caller sets' roles and groups go into its tokens (ADR-0036 §11)
+			rs[i].CallerClaims = r.Permissions.Keep
+		}
 	}
 	return rs
 }

@@ -36,6 +36,8 @@ func (c *Config) gatewayResource(v *Values, path, label, name, mount string, ord
 		s, isSetting := settingOrEnvKey(settings, k)
 		switch {
 		case resourceOwnKeys[k] || gatewayOwnKeys[k]:
+		case permissionKeys[k]:
+			errs = append(errs, errorf("%s: %s is an upstream's key: tool permissions are per upstream, in upstreams (ADR-0036 §4)", label, k))
 		case isSetting && s.level() == levelResource:
 		case isSetting:
 			errs = append(errs, errorf("%s: %s is an upstream's key: in a gateway resource each upstream gives its own, in upstreams (ADR-0036 §1)", label, k))
@@ -170,7 +172,7 @@ func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, 
 	for _, k := range order {
 		s, isSetting := settingOrEnvKey(settings, k)
 		switch {
-		case k == "name":
+		case k == "name" || permissionKeys[k]:
 		case isSetting && s.level() == levelUpstream:
 		case isSetting || resourceOwnKeys[k] || gatewayOwnKeys[k]:
 			errs = append(errs, errorf("%s: %s is the resource's key, not an upstream's: give it once, on the resource (ADR-0036 §1)", at, k))
@@ -194,7 +196,8 @@ func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, 
 		return nil, errs
 	}
 	u := &Upstream{Name: name, Resource: rv.resource, values: uv, secretFiles: uv.SecretFiles()}
-	errs = c.upstreamSettings(u, uv)
+	u.Permissions, errs = upstreamPermissions(at, entry)
+	errs = append(errs, c.upstreamSettings(u, uv)...)
 	if u.Command != nil {
 		errs = append(errs, errorf("%s: %s: a stdio upstream in a gateway resource is not built yet (ADR-0036 §14); give an HTTP upstream's %s, or serve it from a resource of its own",
 			at, lookup(commandSetting).ResourceKey(), lookup("upstream-url").ResourceKey()))
@@ -207,7 +210,7 @@ func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, 
 // neither _ nor +, the prefixes' separators (§6), and names the upstream in refusals, logs, the
 // audit and metrics.
 func upstreamName(label string, entry map[string]json.RawMessage) (string, error) {
-	const want = "a name of 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last, such as weather"
+	want := gatewayNameWant("weather")
 	raw, ok := entry["name"]
 	if !ok {
 		return "", errorf("%s: name: want %s; got none", label, want)
@@ -216,9 +219,36 @@ func upstreamName(label string, entry map[string]json.RawMessage) (string, error
 	if json.Unmarshal(raw, &name) != nil {
 		return "", errorf("%s: name: want %s; got %s", label, want, jsonKind(raw))
 	}
+	if err := gatewayName(label+": name", name, "weather"); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// gatewayName refuses name, at label, unless it is a gateway name (gatewayNameReason): an upstream's, a
+// caller set's or a toolset's, as defined or as a rule names it; example is the refusal's such-as. A
+// refused name is shown by its length only, so a pasted secret or a control character never reaches
+// the refusal.
+func gatewayName(label, name, example string) error {
+	if reason := gatewayNameReason(name); reason != "" {
+		return refusedFormAs(label, Setting{shape: asGivenShape}, whole, name, gatewayNameWant(example), reason)
+	}
+	return nil
+}
+
+// gatewayNameWant is what a gateway name is, as a refusal says: an upstream's, a caller set's or a
+// toolset's (gatewayNameReason), with example as its such-as.
+func gatewayNameWant(example string) string {
+	return "a name of 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last, such as " + example
+}
+
+// gatewayNameReason says why name is not a gateway name: an upstream's (upstreamName), a caller set's or a
+// toolset's; "" when it is one.
+func gatewayNameReason(name string) string {
 	reason := ""
 	switch {
 	case name == "":
+		reason = "it is empty"
 	case len(name) > maxUpstreamName:
 		reason = fmt.Sprintf("it is %d characters long", len(name))
 	case strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-") != "":
@@ -230,8 +260,5 @@ func upstreamName(label string, entry map[string]json.RawMessage) (string, error
 	case logging.ShownSecretKind(name) != "":
 		reason = "it looks like " + logging.ShownSecretKind(name)
 	}
-	if name == "" || reason != "" {
-		return "", refusedFormAs(label+": name", Setting{shape: asGivenShape}, whole, name, want, reason)
-	}
-	return name, nil
+	return reason
 }

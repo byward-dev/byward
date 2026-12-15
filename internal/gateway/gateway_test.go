@@ -174,7 +174,7 @@ func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gate
 			ev.add(&ev.omitted, u+": "+reason)
 			ev.add(&ev.omittedFrom, k.List())
 		},
-		Routed:    func(_ *http.Request, _ *Kind, u, name string) { ev.add(&ev.routed, u+"/"+name) },
+		Routed:    func(_ *http.Request, _ *Kind, u, name, _ string) { ev.add(&ev.routed, u+"/"+name) },
 		Hidden:    func(k *Kind, u, name string) { ev.add(&ev.hidden, k.Noun+" "+u+"/"+name) },
 		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() }}
 	for _, u := range ups {
@@ -225,6 +225,14 @@ func post(g http.Handler, method, params string, exp time.Time, edit ...func(*ht
 
 // postAs is post for the caller of principal type and subject.
 func postAs(g http.Handler, principal, subject, method, params string, exp time.Time, edit ...func(*http.Request)) (int, map[string]any) {
+	w := postID(g, resource.Identity{Subject: subject, PrincipalType: principal, ExpiresAt: exp}, method, params, edit...)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+// postID is postAs for the caller id, its claims too, answered as sent.
+func postID(g http.Handler, id resource.Identity, method, params string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	body := `{"jsonrpc":"2.0","id":7,"method":"` + method + `","params":{` + meta
 	if params != "" {
 		body += "," + params
@@ -246,12 +254,8 @@ func postAs(g http.Handler, principal, subject, method, params string, exp time.
 		e(r)
 	}
 	w := httptest.NewRecorder()
-	guarded := resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
-		fixedIdentity{Subject: subject, PrincipalType: principal, ExpiresAt: exp}, nil, g)
-	guarded.ServeHTTP(w, r)
-	var out map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	return w.Code, out
+	resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, fixedIdentity(id), nil, g).ServeHTTP(w, r)
+	return w
 }
 
 func TestToolsListMergesEveryUpstreamsToolsUnderPrefixedNames(t *testing.T) {

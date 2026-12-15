@@ -27,6 +27,10 @@ type Resource struct {
 	// assertions (ADR-0016 §1): the union of what each upstream opted into. Each upstream's minter
 	// then keeps only its own (#956).
 	Assert resource.Asserted
+	// CallerClaims keeps of a user's roles and groups those that a caller set of the resource's tool
+	// permissions names, which access tokens carry beside Assert's (ADR-0036 §11: the intersection);
+	// nil without tool permissions.
+	CallerClaims func(resource.Claims) resource.Claims
 	// Consent page wording (ADR-0010 §4): the upstream's name (default: the public host, and its
 	// path for a resource that is not the default) and what the scope lets an app do in plain words.
 	// Both optional.

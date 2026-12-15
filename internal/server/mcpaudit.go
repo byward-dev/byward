@@ -28,6 +28,10 @@ type handled struct {
 	jti, method, name, upstream, routed string
 	kind                                *gateway.Kind
 	read, unknown, fanOut               bool
+	// rule is the tool permission that allowed the call, or permission.Denied for one refused, which
+	// refused marks (ADR-0036 §15: audited as refused).
+	rule    string
+	refused bool
 }
 
 type handledKey struct{}
@@ -65,7 +69,11 @@ func (h *handled) fill(e *audit.Event) {
 	if !h.fanOut {
 		e.AssertionID = h.jti
 	}
-	if h.unknown {
+	e.PermissionRule = h.rule
+	switch {
+	case h.refused:
+		e.Outcome, e.Reason = audit.Failure, "refused_"+h.kind.Noun
+	case h.unknown:
 		e.Outcome, e.Reason = audit.Failure, "unknown_"+h.kind.Noun
 	}
 }

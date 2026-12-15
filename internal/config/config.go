@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/permission"
 )
 
 // Config is the validated configuration.
@@ -133,6 +134,9 @@ type Config struct {
 	// has no field of a resource's (TestTheFlatSettingsFillTheOneResourceAndNoConfigField).
 	Resources     []Resource
 	ResourcesFile string
+	// Callers are the resources file's caller sets by name (ADR-0036 §4), which gateway upstreams' tool
+	// permissions name; nil without any.
+	Callers map[string]permission.CallerSet
 	// DefaultResource is the flat settings' one resource, Resources[0], and nil with a resources file,
 	// even a one-entry one (ADR-0035 §11): the resource a request that names none gets, and the one
 	// whose metadata is also served at the root. Code outside config reads it, never ResourcesFile, to

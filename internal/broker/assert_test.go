@@ -83,7 +83,7 @@ func TestAnEmailIsAssertedOnlyWhenTheIdPVerifiedItOrTheOperatorOptedIn(t *testin
 		{"verified but no address", resource.Asserted{Email: true}, idp.Identity{EmailVerified: true}, assertedClaims{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := claimsOf(tc.assert, tc.id); !reflect.DeepEqual(got, tc.want) {
+			if got := claimsOf(&Resource{Assert: tc.assert}, tc.id); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("claims %+v, want %+v", got, tc.want)
 			}
 		})
@@ -151,9 +151,53 @@ func TestGroupsThatDoNotFitAreLeftOutWithAWarning(t *testing.T) {
 // Groups the IdP left out (Entra overage) are never asserted as an incomplete list, even when it
 // still sent some.
 func TestGroupsOverageAssertsNoGroups(t *testing.T) {
-	c := claimsOf(resource.Asserted{Roles: true, Groups: true}, idp.Identity{Roles: []string{"r"}, Groups: []string{"g"}, GroupsUnavailable: true})
+	c := claimsOf(&Resource{Assert: resource.Asserted{Roles: true, Groups: true}}, idp.Identity{Roles: []string{"r"}, Groups: []string{"g"}, GroupsUnavailable: true})
 	if c.Groups != nil || !reflect.DeepEqual(c.Roles, []string{"r"}) {
 		t.Fatalf("claims %+v", c)
+	}
+}
+
+// An access token carries the roles and groups a caller set of the resource's tool permissions names,
+// beside what its upstreams' assertions opt in to, and no other (ADR-0036 §11: the intersection), in
+// the IdP's order; overage carries no group, so a rule by group denies.
+func TestATokenCarriesTheRolesAndGroupsItsCallerSetsName(t *testing.T) {
+	keep := func(c resource.Claims) resource.Claims { // a caller set of role "admin" and group "g2"
+		var k resource.Claims
+		for _, r := range c.Roles {
+			if r == "admin" {
+				k.Roles = append(k.Roles, r)
+			}
+		}
+		for _, g := range c.Groups {
+			if g == "g2" {
+				k.Groups = append(k.Groups, g)
+			}
+		}
+		return k
+	}
+	user := idp.Identity{Roles: []string{"reader", "admin"}, Groups: []string{"g1", "g2", "g3"}, Email: "a@b.example", EmailVerified: true}
+	overage := user
+	overage.GroupsUnavailable = true
+	for _, tc := range []struct {
+		name   string
+		assert resource.Asserted
+		keep   func(resource.Claims) resource.Claims
+		id     idp.Identity
+		want   assertedClaims
+	}{
+		{"no tool permissions: what the assertions opt in to", resource.Asserted{Roles: true}, nil, user, assertedClaims{Roles: []string{"reader", "admin"}}},
+		{"nothing opted in: the caller sets' values only", resource.Asserted{}, keep, user, assertedClaims{Roles: []string{"admin"}, Groups: []string{"g2"}}},
+		{"roles opted in: every role, and the sets' groups", resource.Asserted{Roles: true}, keep, user, assertedClaims{Roles: []string{"reader", "admin"}, Groups: []string{"g2"}}},
+		{"groups opted in: every group, and the sets' roles", resource.Asserted{Groups: true, Email: true}, keep, user,
+			assertedClaims{Roles: []string{"admin"}, Groups: []string{"g1", "g2", "g3"}, Email: "a@b.example", EmailVerified: true}},
+		{"overage: no group at all", resource.Asserted{}, keep, overage, assertedClaims{Roles: []string{"admin"}}},
+		{"a user in no set", resource.Asserted{}, keep, idp.Identity{Roles: []string{"reader"}, Groups: []string{"g1"}}, assertedClaims{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := claimsOf(&Resource{Assert: tc.assert, CallerClaims: tc.keep}, tc.id); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("claims %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

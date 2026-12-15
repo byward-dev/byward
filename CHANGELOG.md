@@ -73,6 +73,15 @@ What changed in each byward release, for the operators who run it. The format fo
     a session of the replica's own. No replica sends such a session a `DELETE`: it lives until the
     upstream expires it. The startup warning above 16 upstreams now also names the 8 KB header limit
     such a session ID can pass ([#969](https://github.com/byward-dev/byward/issues/969)).
+  - Tool permissions: `callers` in the resources file names caller sets of IdP roles and groups, and
+    an upstream's `tools`, `prompts` and `resources` rules say which sets may see and use which of its
+    items, with `toolsets` naming lists of tools. Once an upstream has any rule, every tool, prompt
+    or resource of it no rule allows is hidden from the caller's lists and answered as unknown, audited as refused
+    with `permission_rule`. The roles and groups the sets name are sealed into the resource's access
+    tokens, but reach an upstream's assertion only if it opts in. The decision follows the caller's
+    current token, so a change at the IdP applies at the next refresh; `byward revoke-user` applies
+    it at once. App caller sets are refused for now
+    ([#973](https://github.com/byward-dev/byward/issues/973)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

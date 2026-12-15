@@ -46,6 +46,11 @@ func legacyGateway(t *testing.T, ring *token.KeyRing, now func() time.Time, ups 
 //
 // It wraps the gateway as postAs does (gateway_test.go), with a legacy client's headers.
 func legacyPost(g http.Handler, subject, sid, body string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
+	return legacyPostID(g, caller(subject), sid, body, edit...)
+}
+
+// legacyPostID is legacyPost for the caller id, its claims too.
+func legacyPostID(g http.Handler, id resource.Identity, sid, body string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
@@ -58,8 +63,7 @@ func legacyPost(g http.Handler, subject, sid, body string, edit ...func(*http.Re
 		e(r)
 	}
 	w := httptest.NewRecorder()
-	resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
-		fixedIdentity{Subject: subject, PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, g).ServeHTTP(w, r)
+	resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, fixedIdentity(id), nil, g).ServeHTTP(w, r)
 	return w
 }
 

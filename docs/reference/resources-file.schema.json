@@ -8,6 +8,60 @@
       "minLength": 1,
       "type": "string"
     },
+    "callers": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "app-client-ids": {
+            "description": "app-only callers' client IDs (not served in gateway mode yet)",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "app-roles": {
+            "description": "an app-only caller's app roles (not served in gateway mode yet)",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "groups": {
+            "description": "groups, any one of which matches; every kind a set gives must match",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "roles": {
+            "description": "app roles, any one of which matches",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "description": "caller sets by name, which gateway upstreams' tool permissions name (ADR-0036 §4): each gives roles and groups, or app-roles and app-client-ids, never both",
+      "minProperties": 1,
+      "propertyNames": {
+        "description": "a name of 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last, such as admins",
+        "maxLength": 64,
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+        "type": "string"
+      },
+      "type": "object"
+    },
     "resources": {
       "items": {
         "oneOf": [
@@ -343,7 +397,7 @@
                       "type": "boolean"
                     },
                     "name": {
-                      "description": "the upstream's name, unique in its resource and the prefix of its tools: 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last",
+                      "description": "the upstream's name, unique in its resource and the prefix of its tools: a name of 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last, such as weather",
                       "maxLength": 64,
                       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
                       "type": "string"
@@ -368,6 +422,70 @@
                       "items": {
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "prompts": {
+                      "description": "tool permissions for this upstream's prompts (ADR-0036 §4): once any rule list is given, every tool, prompt and resource no rule allows is hidden",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "allow": {
+                            "description": "the prompts it allows, by the upstream's own exact names (a resource's URI), or * for every one",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "callers": {
+                            "description": "the caller sets this rule allows, defined in callers",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "callers"
+                        ],
+                        "type": "object"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "resources": {
+                      "description": "tool permissions for this upstream's resources (ADR-0036 §4): once any rule list is given, every tool, prompt and resource no rule allows is hidden",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "allow": {
+                            "description": "the resources it allows, by the upstream's own exact names (a resource's URI), or * for every one",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "callers": {
+                            "description": "the caller sets this rule allows, defined in callers",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "callers"
+                        ],
+                        "type": "object"
                       },
                       "minItems": 1,
                       "type": "array"
@@ -400,6 +518,69 @@
                       "description": "stdio upstream: a process kept busy only by open streams (a legacy GET stream, a subscriptions/listen) that has had no traffic for this long can be stopped when a process cap is full; 0 keeps such processes however long they are quiet, otherwise at least 1m",
                       "minLength": 1,
                       "type": "string"
+                    },
+                    "tools": {
+                      "description": "tool permissions for this upstream's tools (ADR-0036 §4): once any rule list is given, every tool, prompt and resource no rule allows is hidden",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "allow": {
+                            "description": "the tools it allows, by the upstream's own exact names (a resource's URI), or * for every one",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "callers": {
+                            "description": "the caller sets this rule allows, defined in callers",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "toolsets": {
+                            "description": "this upstream's toolsets it allows",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "callers"
+                        ],
+                        "type": "object"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "toolsets": {
+                      "additionalProperties": {
+                        "items": {
+                          "minLength": 1,
+                          "not": {
+                            "const": "*"
+                          },
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "description": "named lists of this upstream's exact tool names, which its tools rules may allow (ADR-0036 §24)",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "description": "a name of 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last, such as read-only",
+                        "maxLength": 64,
+                        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "upstream-command": {
                       "description": "stdio upstream: the command as a JSON array, e.g. [\"/usr/local/bin/server\",\"--flag\"], never run through a shell; or give it after -- on the command line (docs/how-to/stdio-upstream.md)",
