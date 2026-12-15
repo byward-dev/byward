@@ -64,13 +64,14 @@ func TestAGrantCoveredOnlyByTwoTogetherIsNew(t *testing.T) {
 // the refusal never quotes the file.
 func TestABaselineReportIsReadStrictlyWithoutQuotingIt(t *testing.T) {
 	for name, tc := range map[string]struct{ data, want string }{
-		"another version":   {`{"version": 2, "access": []}`, "want a report of version 1; got version 2"},
-		"no version":        {`{"access": []}`, "want a report of version 1; got version 0"},
-		"an unknown key":    {`{"version": 1, "access": [], "secret-xyz": 1}`, "a key it does not have"},
-		"two reports":       {`{"version": 1, "access": []} {"version": 1, "access": []}`, "got more after it"},
-		"not JSON":          {`secret-xyz`, "not JSON at byte"},
-		"cut short":         {`{"version": 1, "access": [`, "ends early"},
-		"a wrong-type name": {`{"version": 1, "access": [{"name": 7}]}`, "wrong type"},
+		"another version":        {`{"version": 2, "access": []}`, "want a report of version 1; got version 2"},
+		"no version":             {`{"access": []}`, "want a report of version 1; got version 0"},
+		"a stray close after it": {`{"version": 1, "access": []} ]`, "got more after it"},
+		"an unknown key":         {`{"version": 1, "access": [], "secret-xyz": 1}`, "a key it does not have"},
+		"two reports":            {`{"version": 1, "access": []} {"version": 1, "access": []}`, "got more after it"},
+		"not JSON":               {`secret-xyz`, "not valid JSON at byte"},
+		"cut short":              {`{"version": 1, "access": [`, "unexpected end of input"},
+		"a wrong-type name":      {`{"version": 1, "access": [{"name": 7}]}`, "wrong JSON type at byte"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ReadReport([]byte(tc.data))

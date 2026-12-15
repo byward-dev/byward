@@ -66,13 +66,18 @@ func (c *Config) callers(r *Resource) permission.Callers {
 // idpConditions are what signing in at the IdP itself requires: the IdP, and with Entra the
 // configured tenant (always one tenant's ID). A changed issuer, client, or claims roles and groups
 // are read from, is a new IdP: an app role, and a client role, belong to one app registration or
-// client, so --diff never reads a role of one as the role of another.
+// client, so --diff never reads a role of one as the role of another. ID-JAG redemption is another
+// way in, with claims from another issuer (ADR-0034), so turning it on is a new IdP too.
 func (c *Config) idpConditions(entra bool) []permission.Condition {
+	jag := ""
+	if c.IDJAG {
+		jag = " id-jag"
+	}
 	if entra {
-		return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{"entra client=" + c.EntraClientID}, true),
+		return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{"entra client=" + c.EntraClientID + jag}, true),
 			permission.NewCondition(permission.CondTenants, "idp", []string{c.EntraTenant}, true)}
 	}
-	id := c.IdP + " " + c.OIDCIssuer + " client=" + c.OIDCClientID + " roles=" + c.OIDCRolesClaim + " groups=" + c.OIDCGroupsClaim
+	id := c.IdP + " " + c.OIDCIssuer + " client=" + c.OIDCClientID + " roles=" + c.OIDCRolesClaim + " groups=" + c.OIDCGroupsClaim + jag
 	return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{id}, false)}
 }
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,10 +23,7 @@ func accessFile(t *testing.T, widen bool) string {
 	  {"name": "a", "upstream-url": "http://a:9000/mcp", "toolsets": {"read": ["list", "get"]},
 	   "tools": [{"callers": ["staff"], "toolsets": ["read"]}, {"callers": ["admins"], "allow": ["*"]}]},
 	  {"name": "b", "upstream-url": "http://b:9000/mcp"}]}]}`
-	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return file
+	return writeFile(t, file, body, 0o600)
 }
 
 func accessEnv(t *testing.T, file string) []string {
@@ -100,10 +96,7 @@ func TestCheckWithoutAuthenticationGivesEveryNameToAnyone(t *testing.T) {
 // --no-new-access exits 1 on any added access, never on access taken away.
 func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
 	_, baseline, _ := runWith([]string{"check", "--offline", "--json"}, accessEnv(t, accessFile(t, false))...)
-	path := filepath.Join(t.TempDir(), "baseline.json")
-	if err := os.WriteFile(path, []byte(baseline), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), baseline, 0o600)
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, accessEnv(t, accessFile(t, true))...)
 	if code != exitNewAccess || !strings.Contains(stdout, "added  resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff") ||
 		!strings.Contains(stderr, "--no-new-access: 2 new access since the baseline") {
@@ -118,8 +111,6 @@ func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
 	}
 }
 
-// --as prints what a caller with the claims it gives reaches, and names the claims the decision
-// read: a claim set, not a user.
 // One grant more than the baseline is enough to fail --no-new-access.
 func TestCheckDiffFailsOnASingleNewGrant(t *testing.T) {
 	env := accessEnv(t, accessFile(t, false))
@@ -133,16 +124,15 @@ func TestCheckDiffFailsOnASingleNewGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "baseline.json")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), string(data), 0o600)
 	if code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...); code != exitNewAccess ||
 		!strings.Contains(stdout, "1 added, 0 removed") || !strings.Contains(stderr, "--no-new-access: 1 new access") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
 
+// --as prints what a caller with the claims it gives reaches, and names the claims the decision
+// read: a claim set, not a user.
 func TestCheckAsPrintsTheAccessOfAClaimSet(t *testing.T) {
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--as", "groups=00000000-0000-0000-0000-0000000000AB", "--as", "roles=User"}, accessEnv(t, accessFile(t, false))...)
 	if code != exitOK || stderr != "" {
@@ -172,10 +162,7 @@ func TestCheckAsPrintsTheAccessOfAClaimSet(t *testing.T) {
 // A command line check does not take, and a baseline it cannot read as a report, exit 2.
 func TestCheckRefusesAFlagItDoesNotTakeOrABaselineItCannotRead(t *testing.T) {
 	dir := t.TempDir()
-	bad := filepath.Join(dir, "bad.json")
-	if err := os.WriteFile(bad, []byte(`{"version": 2, "access": []}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	bad := writeFile(t, filepath.Join(dir, "bad.json"), `{"version": 2, "access": []}`, 0o600)
 	env := accessEnv(t, accessFile(t, false))
 	for name, tc := range map[string]struct {
 		args   []string

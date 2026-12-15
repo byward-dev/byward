@@ -8,6 +8,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/byward-dev/byward/internal/idp"
 )
 
 // Who a Grant is for. An app-only caller (ADR-0022) never matches a caller set until #975, so it
@@ -292,20 +294,11 @@ func ReadReport(data []byte) (Report, error) {
 	return r, nil
 }
 
-// decodeProblem is what kind of problem err is, never its text, which can quote the file. It is a
-// second copy of idp.JSONError, which permission does not import (it would bring go-jose to config).
+// decodeProblem is what kind of problem err is, never its text, which can quote the file:
+// idp.JSONError, and the key DisallowUnknownFields refuses, which it names only as unknown.
 func decodeProblem(err error) string {
-	var syn *json.SyntaxError
-	var typ *json.UnmarshalTypeError
-	switch {
-	case errors.As(err, &syn):
-		return fmt.Sprintf("not JSON at byte %d", syn.Offset)
-	case errors.As(err, &typ):
-		return fmt.Sprintf("a value of the wrong type at byte %d", typ.Offset)
-	case strings.HasPrefix(err.Error(), "json: unknown field "):
+	if strings.HasPrefix(err.Error(), "json: unknown field ") {
 		return "a key it does not have"
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return "it ends early"
 	}
-	return "it is not a report"
+	return idp.JSONError(err).Error()
 }

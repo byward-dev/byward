@@ -208,7 +208,8 @@ func loadAccess(t *testing.T, file string, env []string) (*Config, error) {
 
 // Every change to a configuration that lets someone reach more is new access, and one that lets
 // nobody reach more is not (ADR-0036 §24 point 6): --diff --no-new-access compares Access, so each
-// setting and key that widens access is a row here, from the IdP's tenant to a toolset.
+// resources-file key that widens access is a row here, from a caller set to a toolset; the gate's
+// lists and the IdP's app are TestWideningAGateListOrChangingTheIdPAppIsNewAccess's.
 func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 	gateRoles := "BYWARD_GATE_ROLES=Admin,User"
 	baseline, err := loadAccess(t, permissionsFile(okCallers, okRules), []string{gateRoles})
@@ -253,17 +254,14 @@ func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 // role read from another app registration or client is another role. Each runs with an IdP that takes
 // the list.
 func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
-	type idpEnv struct {
-		env   []string
-		files readFileFunc
-	}
-	entra := idpEnv{base, baseFiles}
-	apps := idpEnv{append(slices.Clone(base), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader"), baseFiles}
-	oidc := idpEnv{oidcBase, oidcFiles}
-	google := idpEnv{with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), oidcFiles}
+	// The IdPs as TestEachGateAndAppListEntryIsRefusedByItsOwnRule reads them.
+	entra := readContext{env: base, files: baseFiles}
+	apps := readContext{env: append(slices.Clone(base), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader"), files: baseFiles}
+	oidc := readContext{env: oidcBase, files: oidcFiles}
+	google := readContext{env: with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), files: oidcFiles}
 	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
 	for name, tc := range map[string]struct {
-		idp      idpEnv
+		idp      readContext
 		from, to string
 		isNew    bool
 	}{
@@ -276,6 +274,7 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 		"an email domain removed from the gate":        {oidc, "BYWARD_GATE_EMAIL_DOMAINS=a.example,b.example", "BYWARD_GATE_EMAIL_DOMAINS=a.example", false},
 		"another OIDC client":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_CLIENT_ID=other", true},
 		"another OIDC issuer":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ISSUER=https://other.example.com/realms/acme", true},
+		"ID-JAG redemption turned on":                  {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_ID_JAG=true", true},
 		"roles read from another OIDC claim":           {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ROLES_CLAIM=other_roles", true},
 		"groups read from another OIDC claim":          {oidc, "BYWARD_GATE_GROUPS=staff", "BYWARD_OIDC_GROUPS_CLAIM=other_groups", true},
 		"a group added to the gate":                    {entra, "BYWARD_GATE_GROUPS=" + t1, "BYWARD_GATE_GROUPS=" + t1 + "," + t2, true},
