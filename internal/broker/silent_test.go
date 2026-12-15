@@ -169,20 +169,26 @@ func TestPromptNoneAnswersTheIdPsFailureAtTheRedirect(t *testing.T) {
 		name    string
 		idp     fakeidp.Option
 		want    string
-		audited string // the reason of the IdP sign-in failure logged and audited, if one is
-		redeem  error  // what the IdP's code redemption fails with, if it does
-		alerts  string // the operator alerts raised
+		audited string   // the reason of the IdP sign-in failure logged and audited, if one is
+		redeem  error    // what the IdP's code redemption fails with, if it does
+		alerts  string   // the operator alerts raised
+		logged  []string // what the sign-in failure line must carry, if one is logged
 	}{
-		{"no IdP session passes login_required through", nil, "login_required", "", nil, "[]"},
-		{"the IdP needing interaction passes interaction_required through", fakeidp.WithSilentError("interaction_required"), "interaction_required", "", nil, "[]"},
-		{"the IdP needing an account choice passes account_selection_required through", fakeidp.WithSilentError("account_selection_required"), "account_selection_required", "", nil, "[]"},
-		{"the IdP needing its own consent passes consent_required through", fakeidp.WithSilentError("consent_required"), "consent_required", "", nil, "[]"},
-		{"the IdP refusing the user passes access_denied through", fakeidp.WithSilentError("access_denied"), "access_denied", "", nil, "[]"},
-		{"the IdP being unavailable is temporarily_unavailable", fakeidp.WithSilentError("temporarily_unavailable"), "temporarily_unavailable", "the IdP sign-in failed (unavailable)", nil, "[]"},
-		{"any other IdP error is server_error", fakeidp.WithSilentError("invalid_request"), "server_error", "the IdP sign-in failed (fatal)", nil, "[]"},
+		{"no IdP session passes login_required through", nil, "login_required", "", nil, "[]", nil},
+		{"the IdP needing interaction passes interaction_required through", fakeidp.WithSilentError("interaction_required"), "interaction_required", "", nil, "[]", nil},
+		{"the IdP needing an account choice passes account_selection_required through", fakeidp.WithSilentError("account_selection_required"), "account_selection_required", "", nil, "[]", nil},
+		{"the IdP needing its own consent passes consent_required through", fakeidp.WithSilentError("consent_required"), "consent_required", "", nil, "[]", nil},
+		{"the IdP refusing the user passes access_denied through", fakeidp.WithSilentError("access_denied"), "access_denied", "", nil, "[]", nil},
+		{"the IdP being unavailable is temporarily_unavailable", fakeidp.WithSilentError("temporarily_unavailable"), "temporarily_unavailable", "the IdP sign-in failed (unavailable)", nil, "[]", nil},
+		{"any other IdP error is server_error", fakeidp.WithSilentError("invalid_request"), "server_error", "the IdP sign-in failed (fatal)", nil, "[]", nil},
+		// Entra explains its refusal with a fix for the operator: the client gets access_denied, and the
+		// operator the fix, the code and Entra's IDs (#1035).
+		{"the IdP refusing the user with a fix for the operator passes access_denied through and logs the fix", fakeidp.FailAuthorize(&fakeidp.UserNotAssigned),
+			"access_denied", "the IdP sign-in failed (fatal, IdP error 50105)", nil, "[]",
+			[]string{`"reason":"AADSTS50105: `, `"idp_error_code":50105`, `"trace_id":"`, `"correlation_id":"`}},
 		// Auth0 answers its wrong secret access_denied 401 (#315): no refusal of the user, so it is not passed through.
 		{"an access_denied refusing the proxy's credential is server_error", fakeidp.WithSilentSession(), "server_error", "the IdP sign-in failed (fatal)",
-			&idp.Error{Class: idp.Fatal, OAuth: "access_denied", Status: 401, Alert: idp.AlertCredentialRejected}, "[callback credential_rejected]"},
+			&idp.Error{Class: idp.Fatal, OAuth: "access_denied", Status: 401, Alert: idp.AlertCredentialRejected}, "[callback credential_rejected]", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			counted := &consentOutcomes{}
@@ -203,8 +209,12 @@ func TestPromptNoneAnswersTheIdPsFailureAtTheRedirect(t *testing.T) {
 			if got := e.auditEvents(t, "login")[logins:]; tc.audited == "" && len(got) != 0 || tc.audited != "" && (len(got) != 1 || got[0]["outcome"] != "failure" || got[0]["reason"] != tc.audited) {
 				t.Fatalf("login records %v, want an IdP failure audited as %q", got, tc.audited)
 			}
-			// ADR-0021 §7: none of these IdP errors carries a code or trace IDs, so the sign-in failure
-			// line names none, not a zero or an empty one.
+			for _, want := range tc.logged {
+				if !strings.Contains(e.logs.String(), want) {
+					t.Fatalf("the log has no %s: %s", want, e.logs.String())
+				}
+			}
+			// ADR-0021 §7: a field the IdP did not send is left out, not logged as a zero or an empty one.
 			for _, unset := range []string{`"idp_error_code":0`, `"trace_id":""`, `"correlation_id":""`} {
 				if strings.Contains(e.logs.String(), unset) {
 					t.Fatalf("the log has %s, a field the IdP did not send: %s", unset, e.logs.String())
