@@ -78,7 +78,7 @@ What changed in each byward release, for the operators who run it. The format fo
 ### Fixed
 
 - **A wrongly typed optional member of the IdP's discovery document no longer fails discovery and every
-  sign-in** ([#1024](https://github.com/byward-dev/byward/issues/1024)): `grant_types_supported` or
+  sign-in** ([#1038](https://github.com/byward-dev/byward/pull/1038), [#1024](https://github.com/byward-dev/byward/issues/1024)): `grant_types_supported` or
   `token_endpoint_auth_methods_supported` that is not a list of strings lists nothing, and
   `authorization_response_iss_parameter_supported` other than the boolean `true` reads as not
   advertised, as RFC 9207 §3's default is.
@@ -100,7 +100,7 @@ What changed in each byward release, for the operators who run it. The format fo
 ### Security
 
 - **An `iss` that differs from the issuer is refused even when discovery doesn't advertise it (RFC 9207)**
-  ([#1024](https://github.com/byward-dev/byward/issues/1024)): an `iss` the IdP sends on the sign-in callback
+  ([#1038](https://github.com/byward-dev/byward/pull/1038), [#1024](https://github.com/byward-dev/byward/issues/1024)): an `iss` the IdP sends on the sign-in callback
   must equal the issuer in its discovery document. Before, byward ignored an `iss` the document did not
   promise. Entra sends none and is not affected.
 
