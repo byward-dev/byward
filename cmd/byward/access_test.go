@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,6 +120,29 @@ func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
 
 // --as prints what a caller with the claims it gives reaches, and names the claims the decision
 // read: a claim set, not a user.
+// One grant more than the baseline is enough to fail --no-new-access.
+func TestCheckDiffFailsOnASingleNewGrant(t *testing.T) {
+	env := accessEnv(t, accessFile(t, false))
+	_, out, _ := runWith([]string{"check", "--offline", "--json"}, env...)
+	r, err := permission.ReadReport([]byte(out))
+	if err != nil || len(r.Access) < 2 {
+		t.Fatalf("report %v (%v)", r, err)
+	}
+	r.Access = r.Access[1:]
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...); code != exitNewAccess ||
+		!strings.Contains(stdout, "1 added, 0 removed") || !strings.Contains(stderr, "--no-new-access: 1 new access") {
+		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
 func TestCheckAsPrintsTheAccessOfAClaimSet(t *testing.T) {
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--as", "groups=00000000-0000-0000-0000-0000000000AB", "--as", "roles=User"}, accessEnv(t, accessFile(t, false))...)
 	if code != exitOK || stderr != "" {

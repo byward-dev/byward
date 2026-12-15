@@ -65,6 +65,7 @@ func TestAGrantCoveredOnlyByTwoTogetherIsNew(t *testing.T) {
 func TestABaselineReportIsReadStrictlyWithoutQuotingIt(t *testing.T) {
 	for name, tc := range map[string]struct{ data, want string }{
 		"another version":   {`{"version": 2, "access": []}`, "want a report of version 1; got version 2"},
+		"no version":        {`{"access": []}`, "want a report of version 1; got version 0"},
 		"an unknown key":    {`{"version": 1, "access": [], "secret-xyz": 1}`, "a key it does not have"},
 		"two reports":       {`{"version": 1, "access": []} {"version": 1, "access": []}`, "got more after it"},
 		"not JSON":          {`secret-xyz`, "not JSON at byte"},
