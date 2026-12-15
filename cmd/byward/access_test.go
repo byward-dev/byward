@@ -67,6 +67,32 @@ func TestCheckJSONIsTheReportAloneOnStdout(t *testing.T) {
 	if code != exitOK || err != nil || len(r.Access) == 0 || !strings.Contains(stderr, "configuration OK") {
 		t.Fatalf("code %d, report %v (%v), stderr %q", code, r, err, stderr)
 	}
+	// The report's keys are a contract: CI keeps reports as baselines, so a renamed key needs a new
+	// version.
+	for _, key := range []string{`"version": 1`, `"access": [`, `"resource": "g"`, `"upstream": "a"`, `"kind": "tools"`, `"name": "list"`,
+		`"principal": "user"`, `"conditions": [`, `"kind": "roles"`, `"values": [`, `"from": "caller set staff"`, `"caller_set": "staff"`,
+		`"rule": "a.tools[0]"`, `"toolset": "read"`} {
+		if !strings.Contains(stdout, key) {
+			t.Errorf("the report lacks %s:\n%s", key, stdout)
+		}
+	}
+	code, stdout, stderr = runWith([]string{"check", "--offline", "--json", "--as", "roles=User"}, accessEnv(t, accessFile(t, false))...)
+	if r, err := permission.ReadReport([]byte(stdout)); code != exitOK || err != nil || len(r.Access) == 0 || !strings.Contains(stderr, "--as: the decision read roles=User") {
+		t.Fatalf("with --as: code %d, report %v (%v), stderr %q", code, r, err, stderr)
+	}
+}
+
+func TestCheckWithoutAuthenticationGivesEveryNameToAnyone(t *testing.T) {
+	env := []string{"BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp", "BYWARD_UPSTREAM_URL=http://u/mcp", "BYWARD_INSECURE_NO_AUTH=true"}
+	code, stdout, stderr := runWith([]string{"check", "--offline"}, env...)
+	if code != exitOK {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	for _, k := range []string{"tools", "prompts", "resources"} {
+		if want := k + ": every one ← anyone (authentication is off)"; !strings.Contains(stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
 }
 
 // --diff prints what a configuration adds and removes since a baseline report, and with
@@ -86,7 +112,7 @@ func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
 		t.Fatalf("widened without --no-new-access: code %d stdout %q", code, stdout)
 	}
 	env := append(accessEnv(t, accessFile(t, false)), "BYWARD_GATE_ROLES=Admin")
-	if code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...); code != exitOK || !strings.Contains(stdout, "0 added") || !strings.Contains(stdout, "removed") {
+	if code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...); code != exitOK || !strings.Contains(stdout, "0 added, 5 removed") || !strings.Contains(stdout, "removed resource g") {
 		t.Fatalf("narrowed: code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
@@ -106,6 +132,16 @@ func TestCheckAsPrintsTheAccessOfAClaimSet(t *testing.T) {
 	}
 	if strings.Contains(stdout, "caller set admins") {
 		t.Errorf("the admins' access is printed for a caller without Admin:\n%s", stdout)
+	}
+	if _, stdout, _ := runWith([]string{"check", "--offline", "--as", "roles=User"}, accessEnv(t, accessFile(t, false))...); strings.Contains(stdout, "caller set staff") ||
+		!strings.Contains(stdout, "upstream b, tools: every one") {
+		t.Errorf("without staff's group:\n%s", stdout)
+	}
+	// --as is a user's claims: an app-only caller's access is never theirs.
+	apps := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u:9000/mcp", "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader")
+	if code, stdout, stderr := runWith([]string{"check", "--offline", "--as", "roles=Reader"}, apps...); code != exitOK || strings.Contains(stdout, "app-only") ||
+		!strings.Contains(stdout, "tools: every one ← every user the gate admits") {
+		t.Errorf("with app tokens: code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
 

@@ -7,7 +7,6 @@ package permission
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/byward-dev/byward/internal/resource"
 )
@@ -143,10 +142,7 @@ func New(c Config) (*Rules, error) {
 
 // group is v as compared: lower case for Entra's group object IDs.
 func (r *Rules) group(v string) string {
-	if r.groupGUIDs {
-		return strings.ToLower(v)
-	}
-	return v
+	return Fold(CondGroups, v, r.groupGUIDs)
 }
 
 // Empty reports whether no upstream has a rule: everything is exposed, and nothing is sealed for it.

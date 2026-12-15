@@ -75,11 +75,12 @@ func parseCheckFlags(args []string) (checkFlags, bool) {
 }
 
 // writeAccess prints cfg's effective access as f asks: the report as JSON, the access of the claims
-// --as gives, or the change since a baseline report (--diff). It returns check's exit code.
-func writeAccess(cfg *config.Config, f checkFlags, stdout, stderr io.Writer) int {
+// --as gives, or the change since a baseline report (--diff). Lines for the operator go to human,
+// which is stderr under --json. It returns check's exit code.
+func writeAccess(cfg *config.Config, f checkFlags, stdout, human, stderr io.Writer) int {
 	grants := cfg.Access()
 	if f.as != nil {
-		grants = claimsAccess(cfg, grants, f.as, stdout)
+		grants = claimsAccess(cfg.IdP == "entra", grants, f.as, human)
 	}
 	if f.diff != "" {
 		return diffAccess(f, grants, stdout, stderr)
@@ -96,26 +97,22 @@ func writeAccess(cfg *config.Config, f checkFlags, stdout, stderr io.Writer) int
 	return exitOK
 }
 
-// claimsAccess are the grants a user with the claims as gives reaches. It says which claims the
-// decision read: --as is a claim set, not a user, and the IdP's and the gate's other conditions are
-// taken as met.
-func claimsAccess(cfg *config.Config, grants []permission.Grant, as map[string][]string, w io.Writer) []permission.Grant {
-	entra := cfg.IdP == "entra"
-	for _, kind := range []string{permission.CondRoles, permission.CondGroups} {
+// claimsAccess are the grants a user with the claims as gives reaches (Grant.MetBy). It says on w
+// which claims the decision read: --as is a claim set, not a user, and the IdP's and the gate's
+// other conditions are taken as met.
+func claimsAccess(entra bool, grants []permission.Grant, as map[string][]string, w io.Writer) []permission.Grant {
+	read := func(kind string) string {
+		vs := make([]string, len(as[kind]))
 		for i, v := range as[kind] {
-			as[kind][i] = permission.Fold(kind, v, entra)
+			vs[i] = permission.Fold(kind, v, entra)
 		}
+		return strings.Join(vs, ",")
 	}
 	_, _ = fmt.Fprintf(w, "info  --as: the decision read roles=%s and groups=%s: a claim set, not a user; the IdP and the gate's other lists (tenants, email and hosted domains) are taken as met\n",
-		strings.Join(as[permission.CondRoles], ","), strings.Join(as[permission.CondGroups], ","))
+		read(permission.CondRoles), read(permission.CondGroups))
 	var out []permission.Grant
 	for _, g := range grants {
-		if g.Principal != permission.PrincipalUser && g.Principal != permission.PrincipalAnyone {
-			continue
-		}
-		if !slices.ContainsFunc(g.Conditions, func(c permission.Condition) bool {
-			return (c.Kind == permission.CondRoles || c.Kind == permission.CondGroups) && !slices.ContainsFunc(as[c.Kind], func(v string) bool { return slices.Contains(c.Values, v) })
-		}) {
+		if g.MetBy(as[permission.CondRoles], as[permission.CondGroups], entra) {
 			out = append(out, g)
 		}
 	}

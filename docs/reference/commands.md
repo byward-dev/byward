@@ -66,8 +66,8 @@ script written today keeps meaning the same thing.
 ### Effective access
 
 Check also prints the effective access before `configuration OK`: who may reach each
-tool, prompt and resource ([ADR-0036](../adr/0036-resource-modes.md) §4, §24). There is one line per resource, upstream
-and kind, with the names and who gets them:
+tool, prompt and resource ([ADR-0036](../adr/0036-resource-modes.md) §4, §24). There is a line per resource, upstream,
+kind and who gets the names (the caller set and its rule, users, apps or anyone):
 
 ```text
 access resource g, upstream a, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])
@@ -83,20 +83,22 @@ access resource g, upstream b, tools: every one ← every user the gate admits (
   the app gate admits. Without authentication, they give it to anyone.
 - **`--explain`** adds, under each line, every condition a caller must meet, and where it comes from:
   the IdP (`idp`), the proxy's gate, the resource's own gate, the app gate, or the caller set.
-- **`--json`** prints the access as a report on standard output, and nothing else. The warnings and
-  `configuration OK` go to standard error. The report has a `version` (1) and one entry per grant
+- **`--json`** prints the access as a report on standard output, and nothing else. The warnings, the `--as`
+  line and `configuration OK` go to standard error. The report has a `version` (1) and one entry per grant
   (`access`). It is the baseline `--diff` reads.
 - **`--as roles=<a,b>` and `--as groups=<a,b>`** print only what a caller with those claims reaches.
   `--as` is a claim set, not a user: check contacts no IdP, and the decision reads only the roles
-  and groups in the proxy token. The first line names the claims it read. The IdP and the gate's
+  and groups in the proxy token. A line before the access names the claims it read. The IdP and the gate's
   other lists (tenants, email and hosted domains) are taken as met. A value shaped like a secret is
   refused.
 - **`--diff <baseline.json>`** compares the access with a report saved earlier from
   `check --offline --json`. It prints the grants added (`added`) and removed (`removed`), each with
   its conditions, and a count. A grant is new unless one baseline grant alone covers it: the same
-  resource, upstream and kind, the same name or every name, and each list of the baseline grant met by
-  every caller of the new one. A role or group added to a list, a list removed, a name, a rule or an
-  upstream added, or a changed IdP or tenant all count as new. Two grants that only together cover a
+  resource, upstream and kind, the same name or every name, the same callers (users or apps) or
+  anyone, and each list of the baseline grant met by every caller of the new one. A role or group
+  added to a list, a list removed, a name, a caller set or an upstream given access, or another IdP,
+  tenant, client, or claim roles and groups are read from, all count as new. A rule that only repeats
+  access the baseline gives does not. Two grants that only together cover a
   new one leave it new, so the check fails closed.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
   standard error. Narrowing access never fails it. Run it in CI against the report of the

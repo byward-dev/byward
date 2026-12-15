@@ -62,7 +62,7 @@ func checkOffline(ctx context.Context, args, environ []string, stdout, stderr io
 	if report.ClientCredentialDesc != "" {
 		_, _ = fmt.Fprintf(human, "info  client credential: %s\n", report.ClientCredentialDesc)
 	}
-	if code := writeAccess(cfg, f, stdout, stderr); code != exitOK {
+	if code := writeAccess(cfg, f, stdout, human, stderr); code != exitOK {
 		return code
 	}
 	_, _ = fmt.Fprintln(human, "configuration OK (offline: the IdP and the running proxy were not contacted; run byward doctor for those)")

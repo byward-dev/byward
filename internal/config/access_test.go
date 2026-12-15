@@ -102,7 +102,7 @@ func walkNames(t *testing.T, c *Config, r *Resource, grants []permission.Grant, 
 				}
 				got := slices.ContainsFunc(grants, func(g permission.Grant) bool {
 					return g.Resource == r.Name && g.Upstream == u && g.Kind == k && (g.Name == permission.Wildcard || g.Name == n) &&
-						g.Principal == principal && meets(g.Conditions, roles, groups, c.IdP == "entra")
+						g.Principal == principal && metBy(g, roles, groups, c.IdP == "entra")
 				})
 				if got != want {
 					t.Errorf("resource %s, upstream %q, %s %q, %s with roles %v groups %v: a grant gives it %v, the gate and Decide %v",
@@ -113,20 +113,16 @@ func walkNames(t *testing.T, c *Config, r *Resource, grants []permission.Grant, 
 	}
 }
 
-// meets reports whether a caller with these roles and groups meets every condition: the IdP's, and
-// tenants, are the ones the walk's caller signs in with.
-func meets(conds []permission.Condition, roles, groups []string, entra bool) bool {
-	for _, cd := range conds {
-		var have []string
-		switch cd.Kind {
-		case permission.CondRoles, permission.CondAppRoles:
-			have = roles
-		case permission.CondGroups:
-			have = groups
-		default:
-			continue
-		}
-		if !slices.ContainsFunc(have, func(v string) bool { return slices.Contains(cd.Values, permission.Fold(cd.Kind, v, entra)) }) {
+// metBy reports whether a caller with these roles and groups meets g: for a user, as --as decides
+// (Grant.MetBy), so the walk holds it to the gate and Decide too; for an app, its app roles. The
+// IdP's conditions, and tenants, are the ones the walk's caller signs in with; the gate's other
+// lists are each walked by TestWideningAGateListOrChangingTheIdPAppIsNewAccess.
+func metBy(g permission.Grant, roles, groups []string, entra bool) bool {
+	if g.Principal != permission.PrincipalApp {
+		return g.MetBy(roles, groups, entra)
+	}
+	for _, cd := range g.Conditions {
+		if cd.Kind == permission.CondAppRoles && !slices.ContainsFunc(roles, func(v string) bool { return slices.Contains(cd.Values, v) }) {
 			return false
 		}
 	}
@@ -245,6 +241,59 @@ func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			added := permission.Added(baseline.Access(), c.Access())
+			if got := len(added) > 0; got != tc.isNew {
+				t.Errorf("new access %v, want %v: %+v", got, tc.isNew, added)
+			}
+		})
+	}
+}
+
+// Every gate list, and the IdP's app, is in the effective access, so --no-new-access catches a
+// widening of any of them: a value added to the list (or the list emptied) lets more callers in, and a
+// role read from another app registration or client is another role. Each runs with an IdP that takes
+// the list.
+func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
+	type idpEnv struct {
+		env   []string
+		files readFileFunc
+	}
+	entra := idpEnv{base, baseFiles}
+	apps := idpEnv{append(slices.Clone(base), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader"), baseFiles}
+	oidc := idpEnv{oidcBase, oidcFiles}
+	google := idpEnv{with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), oidcFiles}
+	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
+	for name, tc := range map[string]struct {
+		idp      idpEnv
+		from, to string
+		isNew    bool
+	}{
+		// Entra signs users in at its one tenant, so the gate's tenants only ever narrow it.
+		"a tenant added to the gate, beside the IdP's": {entra, "BYWARD_GATE_TENANTS=" + t1, "BYWARD_GATE_TENANTS=" + t1 + "," + t2, false},
+		"the gate's tenants emptied, from another":     {entra, "BYWARD_GATE_TENANTS=" + t2, "BYWARD_GATE_TENANTS=", true},
+		"a tenant removed from the gate":               {entra, "BYWARD_GATE_TENANTS=" + t1 + "," + t2, "BYWARD_GATE_TENANTS=" + t1, false},
+		"another Entra app registration":               {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_ENTRA_CLIENT_ID=" + t2, true},
+		"an email domain added to the gate":            {oidc, "BYWARD_GATE_EMAIL_DOMAINS=a.example", "BYWARD_GATE_EMAIL_DOMAINS=a.example,b.example", true},
+		"an email domain removed from the gate":        {oidc, "BYWARD_GATE_EMAIL_DOMAINS=a.example,b.example", "BYWARD_GATE_EMAIL_DOMAINS=a.example", false},
+		"another OIDC client":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_CLIENT_ID=other", true},
+		"another OIDC issuer":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ISSUER=https://other.example.com/realms/acme", true},
+		"roles read from another OIDC claim":           {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ROLES_CLAIM=other_roles", true},
+		"groups read from another OIDC claim":          {oidc, "BYWARD_GATE_GROUPS=staff", "BYWARD_OIDC_GROUPS_CLAIM=other_groups", true},
+		"a group added to the gate":                    {entra, "BYWARD_GATE_GROUPS=" + t1, "BYWARD_GATE_GROUPS=" + t1 + "," + t2, true},
+		"an app role added to the app gate":            {apps, "BYWARD_APP_ROLES=Reader", "BYWARD_APP_ROLES=Reader,Writer", true},
+		"a hosted domain added to the gate":            {google, "BYWARD_GATE_HOSTED_DOMAINS=a.example", "BYWARD_GATE_HOSTED_DOMAINS=a.example,b.example", true},
+		"an app client ID added to the gate":           {apps, "BYWARD_APP_CLIENT_IDS=" + t1, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, true},
+		"an app client ID removed from the gate":       {apps, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, "BYWARD_APP_CLIENT_IDS=" + t1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, _, err := Load(nil, append(slices.Clone(tc.idp.env), tc.from), tc.idp.files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, _, err := Load(nil, append(slices.Clone(tc.idp.env), tc.from, tc.to), tc.idp.files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			added := permission.Added(before.Access(), after.Access())
 			if got := len(added) > 0; got != tc.isNew {
 				t.Errorf("new access %v, want %v: %+v", got, tc.isNew, added)
 			}

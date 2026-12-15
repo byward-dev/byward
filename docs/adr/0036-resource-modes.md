@@ -764,7 +764,8 @@ summarised where it decides something.
            effective access has one printer.
          - `--diff` reads a baseline saved from `check --offline --json`. With `--no-new-access` it
            fails on any grant that no single baseline grant covers. A grant is covered when the
-           place and the name match (or the baseline gives every name), and every list of the
+           place, the callers (or the baseline gives anyone) and the name match (or the baseline gives
+           every name), and every list of the
            baseline grant is met by every caller of the new one. Two grants that only together cover
            a new one leave it new, so the check fails closed.
          - The `doctor` warning moved out of S12 to #1042, since doctor never lists an upstream and

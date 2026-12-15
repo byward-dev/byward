@@ -53,8 +53,8 @@ func NewCondition(kind, from string, values []string, entra bool) Condition {
 	return c
 }
 
-// Fold is v of kind as compared: the one place a condition's value, and a claim given to --as, are
-// folded, so the two cannot disagree.
+// Fold is v of kind as compared: the fold Decide uses for groups (Rules.group), the gate's for its
+// lists, and the one a condition's value and a claim given to --as are folded with.
 func Fold(kind, v string, entra bool) string {
 	switch kind {
 	case CondTenants, CondAppClientIDs, CondEmailDomains, CondHostedDomains:
@@ -225,6 +225,24 @@ func Covers(b, n Grant) bool {
 	return true
 }
 
+// MetBy reports whether a user with these roles and groups, and only these, meets g: g is to users
+// or to anyone, and each of its roles and groups conditions holds one of them, folded as Decide folds
+// them (entra). The IdP's and the gate's other conditions are taken as met: it is --as's claim set,
+// which the decision reads from the proxy token (ADR-0036 §11).
+func (g Grant) MetBy(roles, groups []string, entra bool) bool {
+	if g.Principal != PrincipalUser && g.Principal != PrincipalAnyone {
+		return false
+	}
+	have := map[string][]string{CondRoles: roles, CondGroups: groups}
+	for _, c := range g.Conditions {
+		claims, ok := have[c.Kind]
+		if ok && !slices.ContainsFunc(claims, func(v string) bool { return slices.Contains(c.Values, Fold(c.Kind, v, entra)) }) {
+			return false
+		}
+	}
+	return true
+}
+
 // Added are the grants of current that no grant of baseline covers: the new access.
 func Added(baseline, current []Grant) []Grant {
 	return uncovered(current, baseline)
@@ -265,7 +283,7 @@ func ReadReport(data []byte) (Report, error) {
 	if err := dec.Decode(&r); err != nil {
 		return Report{}, fmt.Errorf("want a report of byward check --offline --json; got one that does not parse as one (%s)", decodeProblem(err))
 	}
-	if dec.More() {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Report{}, fmt.Errorf("want one report; got more after it")
 	}
 	if r.Version != ReportVersion {
@@ -274,7 +292,8 @@ func ReadReport(data []byte) (Report, error) {
 	return r, nil
 }
 
-// decodeProblem is what kind of problem err is, never its text, which can quote the file.
+// decodeProblem is what kind of problem err is, never its text, which can quote the file. It is a
+// second copy of idp.JSONError, which permission does not import (it would bring go-jose to config).
 func decodeProblem(err error) string {
 	var syn *json.SyntaxError
 	var typ *json.UnmarshalTypeError
