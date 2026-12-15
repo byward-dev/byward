@@ -64,15 +64,12 @@ func (c *Config) callers(r *Resource) permission.Callers {
 }
 
 // idpConditions are what signing in at the IdP itself requires: the IdP, and with Entra the
-// configured tenant unless it is multi-tenant. A changed issuer, or the claims roles and groups are
+// configured tenant (always one tenant's ID). A changed issuer, or the claims roles and groups are
 // read from, is a new IdP, so --diff never reads a role of one as the role of another.
 func (c *Config) idpConditions(entra bool) []permission.Condition {
 	if entra {
-		conds := []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{"entra"}, true)}
-		if c.EntraTenant != "organizations" {
-			conds = append(conds, permission.NewCondition(permission.CondTenants, "idp", []string{c.EntraTenant}, true))
-		}
-		return conds
+		return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{"entra"}, true),
+			permission.NewCondition(permission.CondTenants, "idp", []string{c.EntraTenant}, true)}
 	}
 	id := c.IdP + " " + c.OIDCIssuer + " roles=" + c.OIDCRolesClaim + " groups=" + c.OIDCGroupsClaim
 	return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{id}, false)}
