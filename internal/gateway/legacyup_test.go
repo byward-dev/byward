@@ -30,6 +30,7 @@ type legacyUpstream struct {
 	probe   func(http.ResponseWriter)
 	ask     string        // a method the upstream asks during a call
 	version string        // what initialize answers; LegacyVersion when ""
+	prefix  string        // of the session IDs it gives: "<prefix>s<n>"
 	always  bool          // answer 404 to every request in a session but the initialized notification
 	hold    chan struct{} // when set, a request holdOn names waits for it, or for its sender to give up
 	holdOn  string        // a method, or "<method> <subject>"
@@ -50,6 +51,7 @@ type legacyUpstream struct {
 	answer  chan string
 	owns    []string // the method of each request that was byward's own ("answer" for an answer, DELETE)
 	cancels []string // the requestId of each notifications/cancelled
+	sent    []string // the Mcp-Session-Id of every request it got, as sent, refused ones too
 }
 
 func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +83,7 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.live, f.ids = map[string]bool{}, map[string]bool{}
 	}
 	session := r.Header.Get("Mcp-Session-Id")
+	f.sent = append(f.sent, session)
 	switch {
 	case r.Context().Err() != nil: // a request its sender gave up on never arrives, as at a real transport
 		f.mu.Unlock()
@@ -106,7 +109,7 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case m.Method == "initialize":
 		f.n++
-		s := fmt.Sprint("s", f.n)
+		s := fmt.Sprint(f.prefix, "s", f.n)
 		f.live[s] = true
 		f.inits = append(f.inits, id.Subject)
 		version := f.version

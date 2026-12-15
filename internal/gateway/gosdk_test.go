@@ -231,7 +231,9 @@ func TestTheGoSDKClientReachesA2025UpstreamThroughTheGateway(t *testing.T) {
 // A 2025-11-25 client reaches the tools, prompts and resources of a go-sdk server that speaks only
 // 2025-11-25: the client adapter (legacy.go) at one edge, the upstream adapter (legacyup.go) at the
 // other, the core in 2026-07-28's terms between. The client is offered every kind, as over
-// 2026-07-28 upstreams, and the upstream's session gets a DELETE at Close (ADR-0036 §3, §10).
+// 2026-07-28 upstreams. The upstream's session, opened at the client's initialize and sealed into its
+// session, serves a second replica too, which opens no session of its own, and gets no DELETE at
+// Close: another replica may be using it (ADR-0036 §3, §10, P5-5).
 func TestALegacyClientReachesALegacyUpstreamsToolsPromptsAndResources(t *testing.T) {
 	var mu sync.Mutex
 	var methods []string
@@ -259,12 +261,24 @@ func TestALegacyClientReachesALegacyUpstreamsToolsPromptsAndResources(t *testing
 			t.Errorf("%s: %d %s, want %s", c.body, w.Code, w.Body, c.want)
 		}
 	}
-	if err := g.Close(context.Background()); err != nil {
-		t.Fatalf("Close: %v", err)
+	mu.Lock()
+	before := len(methods)
+	mu.Unlock()
+	replica := New(c) // the same keys, its own upstream state
+	if w := legacyPost(replica, "tid:oid", sid, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{}}}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"text":"b:y:`+LegacyVersion+`"`) {
+		t.Errorf("a call at a second replica: %d %s", w.Code, w.Body)
+	}
+	for _, g := range []*Gateway{g, replica} {
+		if err := g.Close(context.Background()); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Contains(methods, http.MethodDelete) {
-		t.Errorf("the 2025-11-25 server got %v, no DELETE", methods)
+	if slices.Contains(methods, http.MethodDelete) {
+		t.Errorf("the 2025-11-25 server got %v: a DELETE of the sealed session", methods)
+	}
+	if n := len(methods) - before; n != 3 { // its probe, its own tools/list to resolve the call, the call: no initialize
+		t.Errorf("the second replica sent %d requests, want 3: its probe, then its list and the call in the sealed session: %v", n, methods[before:])
 	}
 }

@@ -3,19 +3,24 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -195,9 +200,12 @@ func (b *bearerVia) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // A gateway resource without authentication ends its 2025-11-25 upstream's session at shutdown too,
 // as one with authentication does (TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown):
-// closeUpstream closes every gateway, whichever way its sessions are sealed (ADR-0036 §3).
+// closeUpstream closes every gateway, whichever way its sessions are sealed (ADR-0036 §3). With a
+// 2025-11-25 client's sealed session and a 2026-07-28 client's own, it sends one DELETE, not one for
+// each: the sealed session is never ended (§10, P5-5, #969). Which session got it is pinned in
+// internal/gateway, whose fake numbers its sessions; this upstream names every one session-b.
 func TestAGatewayResourceWithoutAuthenticationEndsItsLegacyUpstreamSessionAtShutdown(t *testing.T) {
-	deletes := make(chan http.Header, 1)
+	deletes := make(chan http.Header, 4)
 	legacy := legacyHTTPUpstream()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
@@ -215,6 +223,16 @@ func TestAGatewayResourceWithoutAuthenticationEndsItsLegacyUpstreamSessionAtShut
 	if got := readAnswer(t, legacyRPC(t, s.Public.Handler, target, "", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Equal(got, []string{"b_y"}) {
 		t.Fatalf("tools/list: %v, want b_y", got)
 	}
+	h := mcpHeader("") // a 2026-07-28 client's request, as severalEnv.modern builds one
+	h.Set("MCP-Protocol-Version", gateway.Version)
+	h.Set("Mcp-Method", "tools/list")
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"`+gateway.Version+`"}}}`))
+	r.Header = h
+	w := httptest.NewRecorder()
+	s.Public.Handler.ServeHTTP(w, r)
+	if got := readAnswer(t, w).toolNames(); !slices.Equal(got, []string{"b_y"}) {
+		t.Fatalf("a 2026-07-28 client's tools/list: %v, want b_y", got)
+	}
 	if s.closeUpstream == nil {
 		t.Fatal("no closeUpstream: the gateway is never closed")
 	}
@@ -223,12 +241,83 @@ func TestAGatewayResourceWithoutAuthenticationEndsItsLegacyUpstreamSessionAtShut
 	if err := s.closeUpstream(ctx); err != nil {
 		t.Fatalf("closeUpstream: %v", err)
 	}
-	select {
-	case h := <-deletes:
-		if h.Get("Mcp-Session-Id") != "session-b" || h.Get("Authorization") != "" {
-			t.Errorf("the DELETE: session %q, Authorization %q; want session-b and none", h.Get("Mcp-Session-Id"), h.Get("Authorization"))
-		}
-	default:
-		t.Error("the 2025-11-25 upstream's session got no DELETE at shutdown")
+	if n := len(deletes); n != 1 {
+		t.Fatalf("%d DELETEs at shutdown, want 1: none for the sealed session", n)
+	}
+	if h := <-deletes; h.Get("Mcp-Session-Id") != "session-b" || h.Get("Authorization") != "" {
+		t.Errorf("the DELETE: session %q, Authorization %q; want session-b and none", h.Get("Mcp-Session-Id"), h.Get("Authorization"))
+	}
+}
+
+// sessionNamed is a response whose Mcp-Session-Id, when it has one, is id.
+type sessionNamed struct {
+	http.ResponseWriter
+	id string
+}
+
+func (w sessionNamed) WriteHeader(code int) {
+	if w.Header().Get(mcpsession.Header) != "" {
+		w.Header().Set(mcpsession.Header, w.id)
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w sessionNamed) Write(b []byte) (int, error) {
+	if w.Header().Get(mcpsession.Header) != "" {
+		w.Header().Set(mcpsession.Header, w.id)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// #969, invariant 21: the server hands each gateway upstream its own URL, which a session sealed into
+// a 2025-11-25 client's session is bound to. Two gateways with one session box, whose upstream l is at
+// two URLs on one host (another replica's config, or l pointed at another path since) while k stays
+// put, never send one server the session sealed for the other: the second opens its own. Both orders
+// of k and l, so no upstream is handed another's URL; the whole URL, not only its host.
+func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		lFirst bool
+	}{{"l first", true}, {"l second", false}} {
+		lFirst := tc.lFirst
+		t.Run(tc.name, func(t *testing.T) {
+			sessions, err := noAuthSessions(Observability{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var mu sync.Mutex
+			var atB []string
+			legacy := legacyHTTPUpstream()
+			a := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { legacy(sessionNamed{w, "session-a"}, r) })
+			b := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				atB = append(atB, r.Header.Get(mcpsession.Header))
+				mu.Unlock()
+				legacy(w, r)
+			})
+			k := legacyHTTPUpstream()
+			at := func(u string, h http.Handler) *gateway.Gateway {
+				p, _ := url.Parse(u)
+				kp, _ := url.Parse("https://k.example/mcp")
+				ups := []config.Upstream{{Name: "l", Resource: "g", URL: p}, {Name: "k", Resource: "g", URL: kp}}
+				hs := []http.Handler{h, k}
+				if !lFirst {
+					slices.Reverse(ups)
+					slices.Reverse(hs)
+				}
+				r := &config.Resource{Name: "g", Gateway: ups}
+				return gatewayHandler(context.Background(), r, hs, func(resource.Identity) bool { return false }, sessions, slog.New(slog.DiscardHandler), Observability{})
+			}
+			const target = "http://127.0.0.1:8080/g"
+			sid := legacySession(t, at("https://a.example/mcp", a), target, "")
+			if got := readAnswer(t, legacyRPC(t, at("https://a.example/other", b), target, "", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Contains(got, "l_y") {
+				t.Fatalf("tools/list with l at b: %v, want l_y among them", got)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if slices.Contains(atB, "session-a") {
+				t.Errorf("b got sessions %v: the one sealed for a", atB)
+			}
+		})
 	}
 }

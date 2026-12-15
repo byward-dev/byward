@@ -67,10 +67,10 @@ func sessionRejected(a *audit.Log) func(*http.Request, string) {
 // caller was revoked (nil without authentication), and never write a request's audit record
 // (retryContext). sessions seals its 2025-11-25 clients'.
 func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, sessions gateway.Sessions, log *slog.Logger, o Observability) *gateway.Gateway {
-	ups := make([]gateway.Upstream, len(r.Gateway))
-	for j := range r.Gateway {
+	ups := make([]gateway.Upstream, len(handlers))
+	for j, h := range handlers { // r.Gateway's order
 		u := &r.Gateway[j]
-		ups[j] = gateway.Upstream{Name: u.Name, Handler: admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: r.Name, Name: u.Name}, handlers[j])}
+		ups[j] = gateway.Upstream{Name: u.Name, URL: urlOf(u), Handler: admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: r.Name, Name: u.Name}, h)}
 	}
 	return gateway.New(gateway.Config{Upstreams: ups, Resource: r.Name, Sessions: sessions, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
@@ -117,6 +117,15 @@ func whyHidden(noun string) string {
 	return "its prefixed name is not a valid " + noun + " name (over 128 characters, or outside A-Z a-z 0-9 _ . -)"
 }
 
+// urlOf is u's URL, which binds the sessions a 2025-11-25 client's session seals for it (invariant
+// 21); "" for a stdio upstream.
+func urlOf(u *config.Upstream) string {
+	if u.URL == nil {
+		return ""
+	}
+	return u.URL.String()
+}
+
 // retryContext is ctx, a request's, for a gateway's background retry made after it: without the
 // request's audit record, which an identity assertion minted for the retry would otherwise mark with
 // its jti, maybe while the request's own call is still under way.
@@ -157,13 +166,17 @@ func shownURI(uri string) string {
 }
 
 // gatewayWarnings warn of each gateway resource with more than config.WarnGatewayUpstreams upstreams:
-// every list fans out to all of them, and waits for the slowest (ADR-0036 §5).
+// every list fans out to all of them, and waits for the slowest (ADR-0036 §5), and a 2025-11-25
+// client's session ID holds a session with each 2025-11-25 upstream, which nears the 8 KB header
+// budget of the proxies in front of byward (§10, §17's P5-4). An upstream's era is known only once
+// it is probed, so every upstream counts.
 func gatewayWarnings(cfg *config.Config) []Warning {
 	var w []Warning
 	for i := range cfg.Resources {
 		r := &cfg.Resources[i]
 		if n := len(r.Gateway); n > config.WarnGatewayUpstreams {
-			w = append(w, Warning{Message: fmt.Sprintf("gateway resource %s has %d upstreams: every tools list asks all of them and waits for the slowest", r.Name, n),
+			w = append(w, Warning{Message: fmt.Sprintf("gateway resource %s has %d upstreams: every tools list asks all of them and waits for the slowest, "+
+				"and a 2025-11-25 client's session ID, which holds its session with each 2025-11-25 upstream, may pass the 8 KB header limit of a proxy in front of byward", r.Name, n),
 				Setting: cfg.Values.NameAsGiven("resources-file") + ": resource " + r.Name + ": upstreams",
 				Fix:     fmt.Sprintf("keep a gateway resource to %d upstreams or fewer; split the rest into another resource", config.WarnGatewayUpstreams)})
 		}

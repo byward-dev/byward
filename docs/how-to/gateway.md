@@ -24,11 +24,18 @@ Gateway mode is being built in slices. What is on `main`:
   upstream `server/discover` before its first request and keeps the answer for 10 minutes; an
   upstream that gives no verdict (no answer, an unreadable one, or an HTTP status other than `200`,
   `400`, `404` or `405`, such as a `5xx`, `401`, `403` or `429`) is unavailable for that request,
-  and the next one asks again. A 2025-11-25 upstream is spoken to in a session of the caller's own,
-  held in memory at the replica and never given to the client; it is ended with a
-  `DELETE` once it has gone unused for 10 minutes (at the next request to that upstream), when it is
-  the least recently used of 1000, and at shutdown. Such an upstream is offered no roots, sampling or
-  elicitation: an `elicitation/create` it sends anyway gets `-32602`, and a `ping` its empty result.
+  and the next one asks again. A 2025-11-25 client's sessions with the 2025-11-25 upstreams are
+  opened at its `initialize`, all at once within 10 seconds, and sealed into its own session, so any
+  replica serves them without opening another. Each is bound to its upstream's name and URL: once an
+  upstream is pointed at another URL, its sealed session is never sent there. No replica sends such
+  a session a `DELETE` (see [Known gaps](#known-gaps)). Otherwise a 2025-11-25 upstream is spoken to
+  in a session of the caller's own, held in memory at the replica and never given to the client:
+  for a 2026-07-28 client, for an upstream that had not answered by then, one whose session ID is
+  over 256 characters or not visible ASCII, or one that ended the sealed session. That session is
+  ended with a `DELETE` once it has gone unused for 10 minutes (at the next request to that
+  upstream), when it is the least recently used of 1000, and at shutdown. Such an upstream is
+  offered no roots, sampling or elicitation: an `elicitation/create` it sends anyway gets `-32602`,
+  and a `ping` its empty result.
   A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
 - **A left-out upstream's list retried in the background,** after 1 second, then twice as long each
   time, up to 30 seconds, until it answers, no caller has found it out for a minute, or the caller it
@@ -43,7 +50,6 @@ Gateway mode is being built in slices. What is on `main`:
 
 | Planned | Issue |
 |---|---|
-| A 2025-11-25 upstream's sessions sealed into a 2025-11-25 client's own, so any replica serves them | [#969](https://github.com/byward-dev/byward/issues/969) |
 | stdio upstreams | [#971](https://github.com/byward-dev/byward/issues/971) |
 | Tool permissions per caller set, and `byward check` showing the effective access | [#973](https://github.com/byward-dev/byward/issues/973), [#974](https://github.com/byward-dev/byward/issues/974) |
 | App-only callers | [#975](https://github.com/byward-dev/byward/issues/975) |
@@ -148,6 +154,14 @@ store staying where they are.
 
 ## Known gaps
 
+- **A 2025-11-25 client's sealed upstream sessions are never ended by byward.** A client's `DELETE`
+  gets `405`, and no replica knows when the client is done, so each session opened at an
+  `initialize` lives until the upstream expires it. A client that initializes often leaves that
+  many sessions open at each 2025-11-25 upstream
+  ([security posture](../security-posture.md#known-gaps), [#969](https://github.com/byward-dev/byward/issues/969)).
+- **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
+  carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
+  8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.
 - **URIs inside results are the upstream's own.** A `resources/read` or tool result can carry
   `contents[].uri`, a resource link or an embedded resource with the upstream's URI, not the prefixed
   one, so a client that reads it back gets "Resource not found"

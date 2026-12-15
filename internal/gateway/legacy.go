@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -41,20 +42,31 @@ const (
 	RejectedOtherResource = "session of another resource"
 )
 
-// maxSessionState bounds the session state before it is sealed, so a client's info and capabilities
-// cannot push the Mcp-Session-Id past what proxies in front of byward take (§10's 8 KB header budget).
+// maxSessionState bounds the session state before it is sealed, its upstream sessions aside, so a
+// client's info and capabilities cannot push the Mcp-Session-Id past what proxies in front of byward
+// take (§10's 8 KB header budget). The upstream sessions are bounded by maxSealedSessionID each.
 const maxSessionState = 2 << 10
 
 // sessionState is a 2025-11-25 client session's resumable part (§10), sealed as raw JSON (§17, P5-4):
 // the resource and caller it is bound to (invariants 13, 21), the protocol version, and what the
-// client's initialize gave. ID tells two sessions of one caller apart.
+// client's initialize gave, and the sessions opened then with its 2025-11-25 upstreams, by upstream
+// name (§3 as amended, P5-1). ID tells two sessions of one caller apart.
 type sessionState struct {
-	ID       string          `json:"id"`
-	Resource string          `json:"r"`
-	Caller   string          `json:"k"`
-	Version  string          `json:"v"`
-	Info     json.RawMessage `json:"i,omitempty"`
-	Caps     json.RawMessage `json:"c,omitempty"`
+	ID       string                   `json:"id"`
+	Resource string                   `json:"r"`
+	Caller   string                   `json:"k"`
+	Version  string                   `json:"v"`
+	Info     json.RawMessage          `json:"i,omitempty"`
+	Caps     json.RawMessage          `json:"c,omitempty"`
+	Up       map[string]sealedSession `json:"u,omitempty"`
+}
+
+// sealedSession is a session with a 2025-11-25 upstream, opened at the client's initialize: its
+// Mcp-Session-Id, "" when it gave none, and hashURL of the upstream's URL, so it is sent to that
+// upstream only, and to no other one later given its name (invariant 21).
+type sealedSession struct {
+	ID      string `json:"s,omitempty"`
+	URLHash string `json:"h"`
 }
 
 // legacyClient reports whether r comes from a 2025-11-25 client: one that opens a session, or presents
@@ -116,12 +128,12 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 		return
 	}
 	held := &capture{header: http.Header{}, limit: math.MaxInt64}
-	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version})
+	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up})
 	legacyAnswer(w, held, env.Method, env.ID)
 }
 
 // initialize opens a 2025-11-25 session for r's caller, from the client's initialize msg, and answers
-// with its sealed ID. Its capabilities are discoverResult's: tools, prompts and resources, without
+// with its sealed ID, which holds the sessions opened with its 2025-11-25 upstreams. Its capabilities are discoverResult's: tools, prompts and resources, without
 // listChanged or resource subscriptions, which are not served yet.
 func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.RawMessage, msg []byte) {
 	var p struct {
@@ -140,6 +152,9 @@ func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.Raw
 		writeJSON(w, http.StatusOK, answer.Error(id, mcpmessage.CodeInvalidParams, "Invalid params: the client's info and capabilities are too large"))
 		return
 	}
+	if st.Up = g.openUpstreams(r, st); len(st.Up) > 0 {
+		plain, _ = json.Marshal(st) // strings added to what marshalled
+	}
 	sealed, err := g.c.Sessions.Box.Seal(plain, g.c.Now().Add(g.c.Sessions.Lifetime))
 	if err != nil {
 		g.c.Log.ErrorContext(r.Context(), "sealing the gateway session failed", "error", err)
@@ -148,6 +163,53 @@ func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.Raw
 	}
 	w.Header().Set(mcpsession.Header, mcpsession.Prefix+sealed)
 	writeResult(w, id, initializeResult)
+}
+
+// openUpstreams opens a session with each 2025-11-25 upstream for the client initializing st, to be
+// sealed into its session (§3 as amended, P5-1): all at once, within ListTimeout. An upstream that
+// fails, speaks Version, or has not answered in time is left out, and served in a session of the
+// replica's own; a session opened that cannot be sealed, or past the bound, is ended.
+func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sealedSession {
+	ctx, cancel := context.WithTimeout(r.Context(), g.c.ListTimeout)
+	defer cancel()
+	req := request{r: coreRequest(r).WithContext(ctx), caller: st.Caller, params: modernParams(nil, st), version: Version}
+	type opened struct {
+		u Upstream
+		s *legacySession
+	}
+	got := make(chan opened, len(g.c.Upstreams))
+	for _, u := range g.c.Upstreams {
+		go func() {
+			s, err := u.st.open(conn{u: u, log: g.c.Log}, req)
+			if err != nil {
+				g.c.Log.WarnContext(ctx, "gateway upstream session not opened at initialize", "upstream", u.Name, "error", err)
+			}
+			got <- opened{u, s}
+		}()
+	}
+	out := map[string]sealedSession{}
+	for left := len(g.c.Upstreams); left > 0; left-- {
+		select {
+		case o := <-got:
+			switch {
+			case o.s == nil:
+			case !sealable(o.s.id):
+				o.u.st.closeLater([]*legacySession{o.s})
+			default:
+				out[o.u.Name] = sealedSession{ID: o.s.id, URLHash: o.u.st.urlHash}
+			}
+		case <-ctx.Done():
+			go func() { // those still opening fail with ctx; one that opened all the same is ended
+				for ; left > 0; left-- {
+					if o := <-got; o.s != nil {
+						o.u.st.closeLater([]*legacySession{o.s})
+					}
+				}
+			}()
+			return out
+		}
+	}
+	return out
 }
 
 // initializeResult is the gateway's answer to a 2025-11-25 initialize.
