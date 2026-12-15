@@ -49,7 +49,7 @@ sign in again.
 
 Opt-in, nothing to do on upgrade: a resource is in gateway mode only when the resources file gives it
 `upstreams` ([gateway mode](gateway.md)). The preview serves 2026-07-28 and 2025-11-25 clients, and
-2026-07-28 HTTP upstreams ([what the preview serves](gateway.md#what-the-preview-serves)).
+HTTP upstreams of either version ([what the preview serves](gateway.md#what-the-preview-serves)).
 
 To serve the server you have from one gateway resource at the URL it has today, for example to add
 upstreams beside it, run `byward init resources` in the proxy's environment

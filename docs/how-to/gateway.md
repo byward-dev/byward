@@ -20,8 +20,16 @@ Gateway mode is being built in slices. What is on `main`:
   - a `GET` stream or a `DELETE` gets `405`;
   - an upstream's answer that asks the client for input becomes a tool result with `isError`, or
     `-32603` for a prompt or resource.
-- **2026-07-28 HTTP upstreams.** An upstream that refuses a 2026-07-28 request is left out of the
-  lists, as `unavailable` or `error`.
+- **2026-07-28 and 2025-11-25 HTTP upstreams,** to clients of either version. byward asks each
+  upstream `server/discover` before its first request and keeps the answer for 10 minutes; an
+  upstream that gives no verdict (no answer, an unreadable one, or an HTTP status other than `200`,
+  `400`, `404` or `405`, such as a `5xx`, `401`, `403` or `429`) is unavailable for that request,
+  and the next one asks again. A 2025-11-25 upstream is spoken to in a session of the caller's own,
+  held in memory at the replica and never given to the client; it is ended with a
+  `DELETE` once it has gone unused for 10 minutes (at the next request to that upstream), when it is
+  the least recently used of 1000, and at shutdown. Such an upstream is offered no roots, sampling or
+  elicitation: an `elicitation/create` it sends anyway gets `-32602`, and a `ping` its empty result.
+  A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
 - **A left-out upstream's list retried in the background,** after 1 second, then twice as long each
   time, up to 30 seconds, until it answers, no caller has found it out for a minute, or the caller it
   lists for has an expired or revoked token.
@@ -35,7 +43,7 @@ Gateway mode is being built in slices. What is on `main`:
 
 | Planned | Issue |
 |---|---|
-| 2025-11-25 HTTP upstreams | [#968](https://github.com/byward-dev/byward/issues/968), [#969](https://github.com/byward-dev/byward/issues/969) |
+| A 2025-11-25 upstream's sessions sealed into a 2025-11-25 client's own, so any replica serves them | [#969](https://github.com/byward-dev/byward/issues/969) |
 | stdio upstreams | [#971](https://github.com/byward-dev/byward/issues/971) |
 | Tool permissions per caller set, and `byward check` showing the effective access | [#973](https://github.com/byward-dev/byward/issues/973), [#974](https://github.com/byward-dev/byward/issues/974) |
 | App-only callers | [#975](https://github.com/byward-dev/byward/issues/975) |
