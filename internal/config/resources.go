@@ -285,7 +285,7 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	for _, val := range v.Effective() {
 		if val.Setting.PerResource && val.Source != SourceDefault && (v.command == nil || val.Setting.Name != commandSetting) { // a command after -- is refused below, in its own terms
 			where := "of a resource in the file"
-			if val.Setting.level() == levelUpstream && val.Setting.Group != GroupStdioUpstream { // a gateway upstream takes no stdio key yet (ADR-0036 §14)
+			if val.Setting.level() == levelUpstream && val.Setting.Group != GroupStdioUpstream { // a gateway upstream takes no stdio key yet (ADR-0036 §14), as gateway.go refuses one
 				where = "of a resource in the file, or of an upstream in a gateway resource"
 			}
 			errs = append(errs, errorf("%s is set, but with %s each resource sets it for itself: give it as the key %s %s, and remove it here",
