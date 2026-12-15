@@ -770,7 +770,7 @@ summarised where it decides something.
            a new one leave it new, so the check fails closed.
          - _Amended 2026-12-15 (#974, decided by the coordinating session after the round-2 runtime
            sweep):_ the place includes the upstream's target, the server it reaches, as
-           `--print-config` shows it (a URL's query and fragment hidden; a stdio command is its
+           `--print-config` shows it (a URL's path parameters, query and fragment hidden; a stdio command is its
            program and how many arguments). A name repointed at another server is new access, since
            a gate called `--no-new-access` must catch exactly that change. A change the redaction
            hides is not seen. A baseline written before targets covers nothing, so every grant is

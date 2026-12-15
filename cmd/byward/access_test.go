@@ -93,11 +93,33 @@ func TestCheckWithoutAuthenticationGivesEveryNameToAnyone(t *testing.T) {
 	}
 }
 
+// saveBaseline writes the --json report of env, changed by edit when it is not nil, as a baseline
+// file for --diff, and returns its path.
+func saveBaseline(t *testing.T, env []string, edit func(*permission.Report)) string {
+	t.Helper()
+	code, out, stderr := runWith([]string{"check", "--offline", "--json"}, env...)
+	if code != exitOK {
+		t.Fatalf("check --json: code %d stderr %q", code, stderr)
+	}
+	if edit != nil {
+		r, err := permission.ReadReport([]byte(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		edit(&r)
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = string(data)
+	}
+	return writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), out, 0o600)
+}
+
 // --diff prints what a configuration adds and removes since a baseline report, and with
 // --no-new-access exits 1 on any added access, never on access taken away.
 func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
-	_, baseline, _ := runWith([]string{"check", "--offline", "--json"}, accessEnv(t, accessFile(t, false))...)
-	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), baseline, 0o600)
+	path := saveBaseline(t, accessEnv(t, accessFile(t, false)), nil)
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, accessEnv(t, accessFile(t, true))...)
 	if code != exitNewAccess || !strings.Contains(stdout, "added  resource g, upstream a at http://a:9000/mcp, tools: get (toolset read), list (toolset read) ← users in caller set staff") ||
 		!strings.Contains(stderr, "--no-new-access: 2 new access since the baseline") {
@@ -116,21 +138,15 @@ func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
 // re-save it.
 func TestCheckDiffAgainstABaselineWithoutTargetsFailsAndSaysToResaveIt(t *testing.T) {
 	env := accessEnv(t, accessFile(t, false))
-	_, out, _ := runWith([]string{"check", "--offline", "--json"}, env...)
-	r, err := permission.ReadReport([]byte(out))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range r.Access {
-		r.Access[i].Target = ""
-	}
-	data, err := json.Marshal(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), string(data), 0o600)
+	var n int
+	path := saveBaseline(t, env, func(r *permission.Report) {
+		n = len(r.Access)
+		for i := range r.Access {
+			r.Access[i].Target = ""
+		}
+	})
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...)
-	if want := fmt.Sprintf("%d added, %d removed", len(r.Access), len(r.Access)); code != exitNewAccess || !strings.Contains(stdout, want) ||
+	if want := fmt.Sprintf("%d added, %d removed", n, n); code != exitNewAccess || !strings.Contains(stdout, want) ||
 		!strings.Contains(stdout, "info  the baseline has no upstream targets") || !strings.Contains(stderr, "re-save the baseline") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
@@ -140,8 +156,7 @@ func TestCheckDiffAgainstABaselineWithoutTargetsFailsAndSaysToResaveIt(t *testin
 // operator sees what moved.
 func TestCheckDiffNamesTheServersOfARepointedUpstream(t *testing.T) {
 	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u:9000/mcp")
-	_, out, _ := runWith([]string{"check", "--offline", "--json"}, env...)
-	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), out, 0o600)
+	path := saveBaseline(t, env, nil)
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, append(env, "BYWARD_UPSTREAM_URL=http://v:9000/mcp")...)
 	if code != exitNewAccess || !strings.Contains(stdout, "added  resource at http://v:9000/mcp, tools: every one") ||
 		!strings.Contains(stdout, "removed resource at http://u:9000/mcp, tools: every one") {
@@ -149,21 +164,15 @@ func TestCheckDiffNamesTheServersOfARepointedUpstream(t *testing.T) {
 	}
 }
 
-// One grant more than the baseline is enough to fail --no-new-access; its baseline is edited as
-// TestCheckDiffAgainstABaselineWithoutTargetsFailsAndSaysToResaveIt's is.
+// One grant more than the baseline is enough to fail --no-new-access.
 func TestCheckDiffFailsOnASingleNewGrant(t *testing.T) {
 	env := accessEnv(t, accessFile(t, false))
-	_, out, _ := runWith([]string{"check", "--offline", "--json"}, env...)
-	r, err := permission.ReadReport([]byte(out))
-	if err != nil || len(r.Access) < 2 {
-		t.Fatalf("report %v (%v)", r, err)
-	}
-	r.Access = r.Access[1:]
-	data, err := json.Marshal(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), string(data), 0o600)
+	path := saveBaseline(t, env, func(r *permission.Report) {
+		if len(r.Access) < 2 {
+			t.Fatalf("report has %d grants, want 2 or more", len(r.Access))
+		}
+		r.Access = r.Access[1:]
+	})
 	if code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...); code != exitNewAccess ||
 		!strings.Contains(stdout, "1 added, 0 removed") || !strings.Contains(stderr, "--no-new-access: 1 new access") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)

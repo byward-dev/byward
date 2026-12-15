@@ -102,15 +102,16 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   that only repeats access the baseline gives does not. Two grants that only together cover a
   new one leave it new, so the check fails closed.
 
-  The target is the server an upstream reaches, as `--print-config` shows it: a URL with its query
-  and fragment hidden, or a stdio command as its program and how many arguments. Each line names it
+  The target is the server an upstream reaches, as `--print-config` shows it: a URL with its path
+  parameters, query and fragment hidden, or a stdio command as its program and how many arguments. Each line names it
   (`upstream a at http://a:9000/mcp`). A name pointed at another server is new access; a change the
   display hides, such as in a URL's query or a stdio argument, is not seen. A baseline saved by a byward without targets makes every grant new,
   and the check says to re-save the baseline.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
-  standard error. Narrowing a list, a name or a caller set never fails it; any change to the IdP,
-  ID-JAG redemption turned off included, does. Run it in CI against the report of the
-  configuration you last approved:
+  standard error. Narrowing a list, a name or a caller set never fails it; another IdP, tenant,
+  client or claim roles and groups are read from, or ID-JAG redemption turned on or off, does.
+  Other IdP settings, such as the audience or the subject claim, are not compared. Run it in CI
+  against the report of the configuration you last approved:
 
   ```sh
   byward check --offline --json > approved-access.json   # once, after review
