@@ -271,14 +271,20 @@ func (w sessionNamed) Write(b []byte) (int, error) {
 
 // #969, invariant 21: the server hands each gateway upstream its own URL, which a session sealed into
 // a 2025-11-25 client's session is bound to. Two gateways with one session box, whose upstream l is at
-// two URLs on one host (another replica's config, or l pointed at another path since) while k stays
-// put, never send one server the session sealed for the other: the second opens its own. Both orders
-// of k and l, so no upstream is handed another's URL; the whole URL, not only its host.
+// two URLs (another replica's config, or l pointed elsewhere since) while k stays put, never send one
+// server the session sealed for the other: the second opens its own. The URLs differ in path alone,
+// or in host alone, so the whole URL binds; k and l in both orders, so no upstream is handed another's.
 func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		lFirst bool
-	}{{"l first", true}, {"l second", false}} {
+		there  string // l's URL at the second gateway; at the first it is https://a.example/mcp
+	}{
+		{"l first, another path", true, "https://a.example/other"},
+		{"l second, another path", false, "https://a.example/other"},
+		{"l first, another host", true, "https://b.example/mcp"},
+		{"l second, another host", false, "https://b.example/mcp"},
+	} {
 		lFirst := tc.lFirst
 		t.Run(tc.name, func(t *testing.T) {
 			sessions, err := noAuthSessions(Observability{})
@@ -310,7 +316,7 @@ func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T)
 			}
 			const target = "http://127.0.0.1:8080/g"
 			sid := legacySession(t, at("https://a.example/mcp", a), target, "")
-			if got := readAnswer(t, legacyRPC(t, at("https://a.example/other", b), target, "", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Contains(got, "l_y") {
+			if got := readAnswer(t, legacyRPC(t, at(tc.there, b), target, "", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Contains(got, "l_y") {
 				t.Fatalf("tools/list with l at b: %v, want l_y among them", got)
 			}
 			mu.Lock()
