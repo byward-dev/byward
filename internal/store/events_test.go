@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -15,7 +16,8 @@ type visibleEvents struct {
 	readable []Event // committed events, lowest number first
 	restores int     // how many times the events went back; an event given a number again is published later
 	reads    int     // EventsSince calls
-	fail     error   // what EventsSince returns while set
+	fail     error   // what EventsSince returns while set: at every call, or only at call failCall
+	failCall int
 }
 
 func (v *visibleEvents) commit(ids ...int64) {
@@ -37,7 +39,7 @@ func (*visibleEvents) PublishEvent(context.Context, Event) (int64, error) { pani
 
 func (v *visibleEvents) EventsSince(_ context.Context, after int64, limit int) ([]Event, int64, error) {
 	v.reads++
-	if v.fail != nil {
+	if v.fail != nil && (v.failCall == 0 || v.reads == v.failCall) {
 		return nil, 0, v.fail
 	}
 	var out []Event
@@ -286,6 +288,75 @@ func TestACursorReturnsAFailedReadAndLosesNoEvent(t *testing.T) {
 	v.fail = nil
 	if got := next(t, cur); !slices.Equal(got, []int64{11, 12}) {
 		t.Fatalf("after the failed read: %v, want 11 and 12", got)
+	}
+}
+
+// A failed read after one that succeeded within the same Next is its error too, and costs neither an
+// event nor a repeated one: the window read of a cursor's first Next, after it found the newest
+// number, and the read from the lowest number after the events went back.
+func TestACursorReturnsAFailedReadWithinANextAndLosesNoEvent(t *testing.T) {
+	failed := errors.New("the store is unreachable")
+	t.Run("the window read of the first Next", func(t *testing.T) {
+		v := &visibleEvents{}
+		v.commit(10)
+		cur := NewEventCursor(v)
+		v.fail, v.failCall = failed, 2
+		if _, err := cur.Next(context.Background()); !errors.Is(err, failed) {
+			t.Fatalf("the first Next: %v, want the store's error", err)
+		}
+		v.fail = nil
+		if got := next(t, cur); len(got) != 0 {
+			t.Fatalf("the next read: %v, want nothing: event 10 was held before", got)
+		}
+		v.commit(11)
+		if got := next(t, cur); !slices.Equal(got, []int64{11}) {
+			t.Fatalf("after event 11: %v, want it", got)
+		}
+	})
+	t.Run("the read from the lowest number after the events went back", func(t *testing.T) {
+		v := &visibleEvents{}
+		cur := NewEventCursor(v)
+		next(t, cur)
+		v.commit(1, 2, 3)
+		next(t, cur)
+		v.restore(1, 2)
+		v.reads = 0
+		v.fail, v.failCall = failed, 2
+		if _, err := cur.Next(context.Background()); !errors.Is(err, failed) {
+			t.Fatalf("the Next after the restore: %v, want the store's error", err)
+		}
+		v.fail = nil
+		if got := next(t, cur); !slices.Equal(got, []int64{1, 2}) {
+			t.Fatalf("the next read: %v, want the held 1 and 2", got)
+		}
+	})
+}
+
+// A restore that takes away only the highest event read is found at the next read: the newest number
+// is one below it.
+func TestACursorFindsARestoreThatTookAwayOnlyTheHighestEvent(t *testing.T) {
+	v := &visibleEvents{}
+	cur := NewEventCursor(v)
+	next(t, cur)
+	v.commit(1, 2, 3)
+	next(t, cur)
+	v.restore(1, 2)
+	if got := next(t, cur); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("after the restore: %v, want the held 1 and 2", got)
+	}
+}
+
+// Every field of Event compares by value under ==, which sameEvent and eventsEqual use after setting
+// At to UTC: a pointer, an interface or a second time would compare by identity or with its zone,
+// and every event read again would look like another one, resetting the cursor at each read.
+func TestEveryFieldOfAnEventComparesByValue(t *testing.T) {
+	for f := range reflect.TypeFor[Event]().Fields() {
+		switch {
+		case f.Type.Kind() == reflect.String, f.Type.Kind() == reflect.Int64:
+		case f.Name == "At":
+		default:
+			t.Errorf("Event.%s is a %s: normalise it in sameEvent and eventsEqual, then allow it here", f.Name, f.Type)
+		}
 	}
 }
 
