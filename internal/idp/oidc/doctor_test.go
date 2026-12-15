@@ -2,7 +2,6 @@ package oidc
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -63,7 +62,8 @@ func TestDoctorTellsARefusedClientCredentialFromAnAcceptedOne(t *testing.T) {
 // byward sends a secret only in the request body, so a refused secret's fix says the IdP app must
 // allow client_secret_post, and its message notes a discovery document that lists methods without
 // it. A passing probe says nothing of it: the IdP took the secret (#929). A key credential's rows are
-// in TestDoctorChecksAPrivateKeyJWTCredential.
+// in TestDoctorChecksAPrivateKeyJWTCredential; wrongly typed lists in
+// TestDiscoveryReadsAWronglyTypedOptionalMemberAsNotListed.
 func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) {
 	const notListed = "the IdP's discovery does not list client_secret_post"
 	withoutPost, withPost := []string{"client_secret_basic", "private_key_jwt"}, []string{"client_secret_basic", "client_secret_post"}
@@ -78,12 +78,11 @@ func TestDoctorTellsARefusedSecretTheIdPMustAllowClientSecretPost(t *testing.T) 
 		{name: "refused secret, post not listed", methods: withoutPost, secret: "wrong-secret", status: doctor.Fail, notListed: true, fix: secretFix},
 		{name: "refused secret, post listed", methods: withPost, secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
 		{name: "refused secret, discovery lists no methods", secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
-		{name: "refused secret, methods null", methods: json.RawMessage("null"), secret: "wrong-secret", status: doctor.Fail, fix: secretFix},
-		{name: "refused secret, methods not a list", methods: "client_secret_basic", secret: "wrong-secret", status: doctor.Fail, fix: secretFix}, // discovery still works
+		{name: "refused secret, an empty list", methods: []string{}, secret: "wrong-secret", status: doctor.Fail, notListed: true, fix: secretFix}, // listed, without post
 		{name: "accepted secret, post not listed", methods: withoutPost, secret: secret, status: doctor.Pass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t, Config{ClientAuth: idp.ClientSecret(tc.secret)}, fakeidp.WithTokenEndpointAuthMethods(tc.methods))
+			e := newEnv(t, Config{ClientAuth: idp.ClientSecret(tc.secret)}, fakeidp.WithDiscoveryMember("token_endpoint_auth_methods_supported", tc.methods))
 			r := e.p.DiagnoseClient(context.Background(), secretDiagnosis)
 			refused := strings.HasPrefix(r.Message, "the IdP refused the client ID or its credential (")
 			if r.Status != tc.status || refused != (tc.status == doctor.Fail) || strings.Contains(r.Message, notListed) != tc.notListed || r.Fix != tc.fix {
@@ -137,7 +136,7 @@ func TestDoctorChecksAPrivateKeyJWTCredential(t *testing.T) {
 		{name: "the registered key", key: registered, status: doctor.Pass},
 		{name: "another key", key: other, status: doctor.Fail, fixTail: algFix},
 		{name: "another key, discovery without client_secret_post", key: other, status: doctor.Fail, fixTail: algFix, // no secret hint (#929)
-			opts: []fakeidp.Option{fakeidp.WithTokenEndpointAuthMethods([]string{"client_secret_basic", "private_key_jwt"})}},
+			opts: []fakeidp.Option{fakeidp.WithDiscoveryMember("token_endpoint_auth_methods_supported", []string{"client_secret_basic", "private_key_jwt"})}},
 		{name: "a refused algorithm at okta", key: registered, preset: "okta", opts: []fakeidp.Option{fakeidp.WithClientAssertionAlgs("RS256")},
 			status: doctor.Fail, fixHead: "Okta refuses PS256 for client assertions: set BYWARD_OIDC_CLIENT_KEY_ALG=RS256 (or use an EC P-256 key); otherwise "},
 		{name: "a refused grant at okta", key: registered, preset: "okta", opts: []fakeidp.Option{fakeidp.FailToken(fakeidp.GrantAuthorizationCode, &fakeidp.UnknownClient)},

@@ -193,7 +193,7 @@ func (p *Provider) Callback(ctx context.Context, query url.Values, l idp.Login) 
 	if err := p.Ready(ctx); err != nil {
 		return idp.Identity{}, idp.Tokens{}, err
 	}
-	cb, err := idp.ReadCallback(query, l, "")
+	cb, err := idp.ReadCallback(query, l, "", false)
 	if err != nil {
 		return idp.Identity{}, idp.Tokens{}, &idp.Error{Class: idp.Fatal, Err: err}
 	}

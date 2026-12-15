@@ -88,16 +88,40 @@ type Provider struct {
 	idjagKeys *idp.KeySet
 }
 
+// metadata is the discovery document. The endpoints and issuer sign-in needs fail discovery when
+// wrongly typed; every optional member has a type that reads a wrongly typed value as not listed,
+// so it never fails discovery and with it every sign-in (#931, #1024).
 type metadata struct {
-	Issuer                string   `json:"issuer"`
-	AuthorizationEndpoint string   `json:"authorization_endpoint"`
-	TokenEndpoint         string   `json:"token_endpoint"`
-	JWKSURI               string   `json:"jwks_uri"`
-	IssParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
-	GrantTypesSupported   []string `json:"grant_types_supported"`
-	// TokenEndpointAuthMethods is kept raw: only doctor reads it (#929), so a value of the wrong
-	// type must not fail discovery and with it sign-in.
-	TokenEndpointAuthMethods json.RawMessage `json:"token_endpoint_auth_methods_supported"`
+	Issuer                   string       `json:"issuer"`
+	AuthorizationEndpoint    string       `json:"authorization_endpoint"`
+	TokenEndpoint            string       `json:"token_endpoint"`
+	JWKSURI                  string       `json:"jwks_uri"`
+	IssParameterSupported    optionalBool `json:"authorization_response_iss_parameter_supported"`
+	GrantTypesSupported      optionalList `json:"grant_types_supported"`
+	TokenEndpointAuthMethods optionalList `json:"token_endpoint_auth_methods_supported"` // only doctor reads it (#929)
+}
+
+// optionalBool is an optional boolean member: only the JSON boolean true is true (RFC 9207 §3:
+// absent means false).
+type optionalBool bool
+
+func (b *optionalBool) UnmarshalJSON(data []byte) error {
+	var v bool
+	*b = optionalBool(json.Unmarshal(data, &v) == nil && v)
+	return nil
+}
+
+// optionalList is an optional list of strings: absent, null or anything but an array of strings is
+// nil (not listed); an empty array is listed and empty.
+type optionalList []string
+
+func (l *optionalList) UnmarshalJSON(data []byte) error {
+	var v []string
+	if json.Unmarshal(data, &v) != nil {
+		v = nil
+	}
+	*l = v
+	return nil
 }
 
 var _ interface {
@@ -303,11 +327,7 @@ func (p *Provider) Callback(ctx context.Context, query url.Values, l idp.Login) 
 	if err != nil {
 		return idp.Identity{}, idp.Tokens{}, err
 	}
-	wantIss := ""
-	if m.IssParameterSupported {
-		wantIss = m.Issuer
-	}
-	cb, err := idp.ReadCallback(query, l, wantIss)
+	cb, err := idp.ReadCallback(query, l, m.Issuer, bool(m.IssParameterSupported))
 	if err != nil {
 		return idp.Identity{}, idp.Tokens{}, &idp.Error{Class: idp.Fatal, Err: err}
 	}

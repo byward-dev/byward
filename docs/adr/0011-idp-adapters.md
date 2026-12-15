@@ -45,7 +45,9 @@ rate-limit them (`oidc/jwks.go`).
    and checked; an algorithm allowlist per IdP (never `HS*` or `none`); signatures always verified,
    including on the direct token-endpoint flow.
 6. **Mix-up defence:** a callback path per IdP (`/callback/{idp}`, RFC 9700 §4.4.2.2), the expected
-   issuer bound into the sealed `state`, and `iss` required whenever the IdP advertises it.
+   issuer bound into the sealed `state`, and `iss` required whenever the IdP advertises it. An `iss`
+   the IdP sends without advertising it must still equal its issuer (RFC 9207 §2.4 leaves it to local
+   policy; #1024). Entra, whose organizations issuer is a template, sends none and is not checked.
 7. **Discovery and JWKS:** go-oidc's key set with a rate limit on refetching for an unknown `kid`;
    discovery is lazy with bounded retries and never caches errors; the last good discovery and JWKS
    stay in memory if a refresh fails; readiness is false until discovery succeeds. Presets compare

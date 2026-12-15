@@ -239,7 +239,7 @@ operator sets, read from a file, not a user password.
 | Requirement | Status | Evidence |
 |---|---|---|
 | **10.2.1** (L2) CSRF protection on the code flow (PKCE or state) | Met | Both: PKCE S256 and `state` on every login, for Entra and OIDC IdPs (`TestAuthCodeURLCarriesPKCEStateNonceAndPresetParams`, [entra.go](../../internal/idp/entra/entra.go) `AuthCodeURL`). |
-| **10.2.2** (L2) Mix-up defence when several authorization servers are used | Not applicable | One IdP per proxy ([ADR-0011](../adr/0011-idp-adapters.md) §8, [several IdPs](../how-to/several-identity-providers.md#why-one-idp-per-proxy)). The defences are in place anyway: a callback path per IdP and `iss` required when the IdP advertises RFC 9207 (`TestCallbackRequiresIssWhenAdvertised`; RFC 9700 §4.4.2). As an authorization server, byward sends `iss` in every authorization response for its own clients (invariant 6). |
+| **10.2.2** (L2) Mix-up defence when several authorization servers are used | Not applicable | One IdP per proxy ([ADR-0011](../adr/0011-idp-adapters.md) §8, [several IdPs](../how-to/several-identity-providers.md#why-one-idp-per-proxy)). The defences are in place anyway: a callback path per IdP and `iss` required when the IdP advertises RFC 9207, and compared with its issuer whenever it is sent (`TestCallbackRequiresIssWhenAdvertised`, `TestCallbackChecksAnIssItWasNotPromised`; RFC 9700 §4.4.2). As an authorization server, byward sends `iss` in every authorization response for its own clients (invariant 6). |
 
 ### 10.3 Resource server (the MCP endpoint)
 
