@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/byward-dev/byward/internal/registration"
 )
 
 // resourcesBase is base with a resources file in place of the flat endpoint and upstream: the public
@@ -547,12 +549,10 @@ func TestAFlatSecretBesideAResourcesFileIsRefusedUnread(t *testing.T) {
 	}
 }
 
-// The generated schema accepts what config accepts, as a JSON Schema validator reads it: every name,
-// path and key value config reads, and every file config loads, at its limits too (a path of
-// maxResourcePath characters, maxResources resources, a stdio resource, secret files), validates;
-// a name or path config refuses for a character, a slash or its length does not. An editor checking
-// a file against the schema never flags a file byward loads.
-func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
+// validateResourcesFile validates file, a resources file that may hold comments and trailing commas,
+// against the generated schema an editor reads.
+func validateResourcesFile(t *testing.T, file []byte) error {
+	t.Helper()
 	var s jsonschema.Schema
 	if err := json.Unmarshal([]byte(resourcesSchema()), &s); err != nil {
 		t.Fatal(err)
@@ -561,13 +561,24 @@ func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	validates := func(file string) error {
-		var v any
-		if err := json.Unmarshal([]byte(file), &v); err != nil {
-			t.Fatal(err)
-		}
-		return schema.Validate(v)
+	std, err := registration.StandardizeJSON(file)
+	if err != nil {
+		t.Fatal(err)
 	}
+	var v any
+	if err := json.Unmarshal(std, &v); err != nil {
+		t.Fatal(err)
+	}
+	return schema.Validate(v)
+}
+
+// The generated schema accepts what config accepts, as a JSON Schema validator reads it: every name,
+// path and key value config reads, and every file config loads, at its limits too (a path of
+// maxResourcePath characters, maxResources resources, a stdio resource, secret files), validates;
+// a name or path config refuses for a character, a slash or its length does not. An editor checking
+// a file against the schema never flags a file byward loads.
+func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
+	validates := func(file string) error { return validateResourcesFile(t, []byte(file)) }
 	fileOf := func(entry map[string]any) string {
 		b, err := json.Marshal(map[string]any{"resources": []any{entry}})
 		if err != nil {

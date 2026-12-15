@@ -47,8 +47,9 @@ var commands = map[string]command{
 		run:   exportJWKS,
 	},
 	"init": {
-		usage: "byward init entra --tenant <tenant-id> [--public-url <url>] [--upstream-url <url>] [--secret-years 1|2] [--credential secret|certificate]\n      print the az commands for the Entra app registration and a minimal env file; runs nothing",
-		run:   initIdP,
+		usage: "byward init entra --tenant <tenant-id> [--public-url <url>] [--upstream-url <url>] [--secret-years 1|2] [--credential secret|certificate]\n      print the az commands for the Entra app registration and a minimal env file; runs nothing\n" +
+			"  byward init resources [--upstream <name>=<url>]...\n      print a starting resources file: one gateway resource at /mcp over those upstreams, or BYWARD_UPSTREAM_URL as main at BYWARD_PUBLIC_URL's path; writes no file",
+		run: initIdP,
 	},
 	"downstream-token": {
 		usage: "byward downstream-token [--json]\n      run by a stdio upstream process or one of its descendants: print its user's On-Behalf-Of token\n      (--json: with expires_at); reads only BYWARD_DOWNSTREAM_TOKEN_SOCKET; on an error answer, its code alone on stderr and exit 1",

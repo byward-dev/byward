@@ -64,6 +64,9 @@ Then, for every deployment:
   ([example image](examples/stdio-node/Dockerfile)).
 - [Serve several MCP servers from one byward](how-to/several-resources.md), each its own protected
   resource with its own URL, consent and access rules.
+- [Serve several MCP servers as one](how-to/gateway.md) (gateway mode, preview): one URL, their tools,
+  prompts and resources merged under prefixed names; an
+  [example resources file per deployment shape](examples/shapes/).
 - [Tell the upstream who the user is](how-to/identity-assertion.md) (the identity assertion), or
   [plain identity headers](how-to/plain-identity-headers.md) for an upstream that cannot verify a JWT.
 - [Give the upstream the proxy's own credential](how-to/upstream-credential.md).

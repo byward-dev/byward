@@ -45,6 +45,44 @@ sign in again.
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
   variable at startup (`unknown setting BYWARD_…`).
 
+## v0.9: gateway mode (preview), one gateway at the same URL
+
+Opt-in, nothing to do on upgrade: a resource is in gateway mode only when the resources file gives it
+`upstreams` ([gateway mode](gateway.md)). The preview serves 2026-07-28 and 2025-11-25 clients, and
+2026-07-28 HTTP upstreams ([what the preview serves](gateway.md#what-the-preview-serves)).
+
+To serve the server you have from one gateway resource at the URL it has today, for example to add
+upstreams beside it, run `byward init resources` in the proxy's environment
+([commands](../reference/commands.md#byward-init-resources)). It writes one gateway resource at
+`BYWARD_PUBLIC_URL`'s own path, exactly as written, with `BYWARD_UPSTREAM_URL` as the upstream `main`.
+A public URL whose path no resource can have, such as one ending in `/` or holding a `%`-escape, is
+refused, since the URL could not stay. The file holds no scope, gate rule or credential: move each
+other per-resource setting into it, such as `scope`, `resource-name`, `resource-documentation` and
+`scope-description` on the resource, and `upstream-credential-*`, `upstream-tls-*`,
+`upstream-strip-headers`, `upstream-header-timeout`, `identity-headers`, `assertion-header`,
+`assertion-claims`, `obo-scopes` and `obo-audience` on the upstream `main` (the *upstream* and *resource* keys in the
+[settings reference](../reference/settings.md#resources-file)). The gate rules, such as
+`BYWARD_GATE_ROLES`, may stay as the proxy-wide gate, which a resource's `gate-*` rules only narrow, or move onto the resource. Then
+set `BYWARD_PUBLIC_URL` to the origin, set `BYWARD_RESOURCES_FILE`, and remove `BYWARD_UPSTREAM_URL`
+and the other settings you moved, which startup refuses beside the file. Moving from direct mode to one gateway at the same URL:
+
+- **The URL and the token audience stay the same.** Proxy tokens, grants and consents carry over
+  when the resource keeps the scope it had (`BYWARD_SCOPE`, `mcp` by default), so nobody signs in
+  again; only a sign-in in progress during the switch starts again.
+- **`BYWARD_PUBLIC_URL` becomes the origin only,** and its path moves to the resource's `path`. A
+  path in `BYWARD_PUBLIC_URL` beside a resources file is refused at startup, with a hint.
+- **Tool names gain the upstream's prefix,** such as `main_create` for `create` (the upstream `init resources`
+  names `main`): clients see the
+  new names on their next list, and a saved name or an allow-list in a client needs the prefix.
+- **Protocol fidelity follows the gateway's adapters,** not pass-through: byward reads and answers
+  the MCP messages itself, so what the gateway does not serve yet does not pass through: for example
+  a request from an upstream back to the client, a 2025-11-25 client's `GET` stream, or a
+  `list_changed` notice ([what the preview serves](gateway.md#what-the-preview-serves)).
+
+To roll back, give the resource its single `upstream-url` again in place of `upstreams` (direct mode at
+the same path), or remove the resources file as the
+[v0.7 section](#v07-several-mcp-servers-from-one-byward) says.
+
 ## Sealing keys derived per purpose: every user signs in again once
 
 From v0.9, each sealing key derives one key per purpose, and each token, code and cookie is sealed

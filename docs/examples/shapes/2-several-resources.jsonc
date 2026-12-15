@@ -1,0 +1,15 @@
+// Shape 2: several protected resources, each with one upstream (direct mode, ADR-0035).
+// Each is its own MCP server to clients: its own URL, audience, scope and consent.
+// Serve it with BYWARD_PUBLIC_URL=https://mcp.example.com and BYWARD_RESOURCES_FILE pointing here.
+// Guide: docs/how-to/several-resources.md.
+{
+  "$schema": "https://raw.githubusercontent.com/byward-dev/byward/main/docs/reference/resources-file.schema.json",
+  "resources": [
+    {"name": "tickets", "path": "/mcp", "upstream-url": "http://tickets:3001/mcp",
+     "resource-name": "Tickets", "scope": "tickets", "gate-roles": ["Tickets.User"]},
+    {"name": "finance", "path": "/mcp/finance", "upstream-url": "http://finance:3002/mcp",
+     // the secret comes from a variable byward reads, never from this file
+     "upstream-credential-env": "FINANCE_TOKEN", "assertion-header": "X-Byward-Identity",
+     "resource-name": "Finance", "scope": "finance", "gate-roles": ["Finance.User"]},
+  ],
+}

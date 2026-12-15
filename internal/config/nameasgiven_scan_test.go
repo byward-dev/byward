@@ -88,6 +88,8 @@ func TestNoRefusalNamesASettingByItsVariableWhateverTheSource(t *testing.T) {
 		"config_parse.go:checkInlineSecrets":  "names an inline secret, which only the environment gives, and its file variable to set",
 		"envsecret.go:SecretsFromEnvironment": "names a flat secret read from the environment by its variable, which only the environment gives, and its file variable as the form to prefer",
 		"quickstart.go:EnvFile":               "writes the quickstart's env file",
+		"initresources.go:InitResources":      "prints the starting resources file's comment, which names the variables an operator sets to serve it",
+		"initresources.go:DirectPath":         "names BYWARD_PUBLIC_URL, which only the environment gives init resources, when its path is no resource's",
 		"settings.go:Usage":                   "lists each setting's variable in --help",
 		"settings.go:reference":               "lists each setting's variable in the settings reference",
 		"resources.go:inTerms":                "rewrites a per-resource setting's variable in fixed advice into its key in the resources file",

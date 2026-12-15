@@ -60,6 +60,13 @@ What changed in each byward release, for the operators who run it. The format fo
     and answers an `elicitation/create` it sends anyway with `-32602` and a `ping` with its empty
     result. A call the client gives up on is cancelled at the upstream with
     `notifications/cancelled` ([#968](https://github.com/byward-dev/byward/issues/968)).
+  - `byward init resources` prints a starting resources file: one gateway resource, at `/mcp` for the
+    upstreams given, or, for the server you serve today, at `BYWARD_PUBLIC_URL`'s own path so the URL
+    stays; `$schema` names the schema at the release's own tag. The
+    [gateway how-to](docs/how-to/gateway.md) covers what the preview serves, and the
+    [upgrade guide](docs/how-to/upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url) the move from one
+    server in direct mode to one gateway at the same URL. `docs/examples/shapes/` has an example file
+    per deployment shape, each loaded by a test ([#1030](https://github.com/byward-dev/byward/pull/1030), [#966](https://github.com/byward-dev/byward/issues/966)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

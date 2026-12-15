@@ -13,9 +13,10 @@ Terms: [CONTEXT.md](../../CONTEXT.md).
   token (invariant 22), and a user consents to each one separately.
 - **Without a resources file nothing changes.** byward serves one upstream at `BYWARD_PUBLIC_URL`,
   as before.
-- **To merge several servers behind one URL**, with one tool list and tool-level permissions, use a
-  gateway behind byward instead: [agentgateway behind byward](behind-byward/agentgateway.md). A
-  gateway mode inside byward is proposed in [ADR-0036](../adr/0036-resource-modes.md); it is not built.
+- **To merge several servers behind one URL**, as one MCP server with one tool list, see
+  [gateway mode](gateway.md), a preview. For tool-level permissions, use a gateway behind byward
+  instead:
+  [agentgateway behind byward](behind-byward/agentgateway.md).
 
 ## 1. Write the resources file
 

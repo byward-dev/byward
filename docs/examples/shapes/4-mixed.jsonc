@@ -1,0 +1,18 @@
+// Shape 4: several resources, each in either mode.
+// "tools" is a gateway over two HTTP upstreams; "finance" relays one HTTP upstream unchanged;
+// "files" runs a stdio server, each process for one user only. Tool permissions on the gateway are planned (ADR-0036 §4).
+{
+  "$schema": "https://raw.githubusercontent.com/byward-dev/byward/main/docs/reference/resources-file.schema.json",
+  "resources": [
+    {"name": "tools", "path": "/mcp", "scope": "tools",
+     "upstreams": [
+       {"name": "weather", "upstream-url": "http://weather:9000/mcp"},
+       {"name": "tickets", "upstream-url": "http://tickets:3001/mcp", "upstream-credential-env": "TICKETS_TOKEN",
+        // its credential goes in Authorization, so its identity assertion needs a header of its own
+        "assertion-header": "X-Byward-Identity"},
+     ]},
+    {"name": "finance", "path": "/mcp/finance", "scope": "finance", "upstream-url": "http://finance:3002/mcp"},
+    {"name": "files", "path": "/mcp/files", "scope": "files",
+     "upstream-command": ["/usr/local/bin/files-mcp", "--stdio"]},
+  ],
+}
