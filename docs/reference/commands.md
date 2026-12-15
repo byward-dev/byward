@@ -94,13 +94,19 @@ access resource g, upstream b, tools: every one ← every user the gate admits (
 - **`--diff <baseline.json>`** compares the access with a report saved earlier from
   `check --offline --json`. It prints the grants added (`added`) and removed (`removed`), each with
   its conditions, and a count. A grant is new unless one baseline grant alone covers it: the same
-  resource, upstream and kind, the same name or every name, the same callers (users or apps) or
+  resource, upstream, target and kind, the same name or every name, the same callers (users or apps) or
   anyone, and each list of the baseline grant met by every caller of the new one. A role or group
   added to a list, a list removed, a name, a caller set or an upstream given access count as new
   when they let in a caller, or reach a name, that the baseline did not. Another IdP, tenant, client,
   claim roles and groups are read from, or ID-JAG redemption turned on, always counts as new. A rule
   that only repeats access the baseline gives does not. Two grants that only together cover a
   new one leave it new, so the check fails closed.
+
+  The target is the server an upstream reaches, as `--print-config` shows it: a URL with its
+  credentials redacted, or a stdio command as its program and how many arguments. A name pointed at
+  another server is new access; a change the redaction hides, such as a URL's query value or a
+  stdio argument, is not seen. A baseline saved by a byward without targets makes every grant new,
+  and the check says to re-save the baseline.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
   standard error. Narrowing access never fails it. Run it in CI against the report of the
   configuration you last approved:

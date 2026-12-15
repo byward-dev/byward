@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,7 +68,7 @@ func TestCheckJSONIsTheReportAloneOnStdout(t *testing.T) {
 	// The report's keys are a contract: CI keeps reports as baselines, so a renamed key needs a new
 	// version.
 	for _, key := range []string{`"version": 1`, `"access": [`, `"resource": "g"`, `"upstream": "a"`, `"kind": "tools"`, `"name": "list"`,
-		`"principal": "user"`, `"conditions": [`, `"kind": "roles"`, `"values": [`, `"from": "caller set staff"`, `"caller_set": "staff"`,
+		`"target": "http://a:9000/mcp"`, `"principal": "user"`, `"conditions": [`, `"kind": "roles"`, `"values": [`, `"from": "caller set staff"`, `"caller_set": "staff"`,
 		`"rule": "a.tools[0]"`, `"toolset": "read"`} {
 		if !strings.Contains(stdout, key) {
 			t.Errorf("the report lacks %s:\n%s", key, stdout)
@@ -108,6 +109,30 @@ func TestCheckDiffFailsOnNewAccessOnly(t *testing.T) {
 	env := append(accessEnv(t, accessFile(t, false)), "BYWARD_GATE_ROLES=Admin")
 	if code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...); code != exitOK || !strings.Contains(stdout, "0 added, 5 removed") || !strings.Contains(stdout, "removed resource g") {
 		t.Fatalf("narrowed: code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+// A baseline from an older check, without upstream targets, makes every grant new, and says to
+// re-save it.
+func TestCheckDiffAgainstABaselineWithoutTargetsFailsAndSaysToResaveIt(t *testing.T) {
+	env := accessEnv(t, accessFile(t, false))
+	_, out, _ := runWith([]string{"check", "--offline", "--json"}, env...)
+	r, err := permission.ReadReport([]byte(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range r.Access {
+		r.Access[i].Target = ""
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeFile(t, filepath.Join(t.TempDir(), "baseline.json"), string(data), 0o600)
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, env...)
+	if want := fmt.Sprintf("%d added, %d removed", len(r.Access), len(r.Access)); code != exitNewAccess || !strings.Contains(stdout, want) ||
+		!strings.Contains(stderr, "re-save the baseline") {
+		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
 

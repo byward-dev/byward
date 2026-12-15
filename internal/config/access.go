@@ -12,15 +12,28 @@ func (c *Config) Access() []permission.Grant {
 	rs := make([]permission.Resource, len(c.Resources))
 	for i := range c.Resources {
 		r := &c.Resources[i]
-		rs[i] = permission.Resource{Name: r.Name, Rules: r.Permissions, Callers: c.callers(r)}
-		if r.IsGateway() {
-			rs[i].Upstreams = make([]string, len(r.Gateway))
-			for j := range r.Gateway {
-				rs[i].Upstreams[j] = r.Gateway[j].Name
-			}
+		rs[i] = permission.Resource{Name: r.Name, Rules: r.Permissions, Callers: c.callers(r), Targets: map[string]string{}}
+		if !r.IsGateway() {
+			rs[i].Targets[""] = c.shownTarget(&r.Upstream)
+			continue
+		}
+		rs[i].Upstreams = make([]string, len(r.Gateway))
+		for j := range r.Gateway {
+			u := &r.Gateway[j]
+			rs[i].Upstreams[j] = u.Name
+			rs[i].Targets[u.Name] = c.shownTarget(u)
 		}
 	}
 	return permission.Access(rs)
+}
+
+// shownTarget is the server u reaches as --print-config shows it (permission.Grant.Target): an HTTP
+// upstream's URL through its shape, a stdio upstream's command as its program and how many arguments.
+func (c *Config) shownTarget(u *Upstream) string {
+	if u.URL != nil {
+		return c.ShownUpstreamURL(u)
+	}
+	return c.ValuesOfUpstream(u).display("upstream-command")
 }
 
 // callers are who reaches r before any rule (permission.Callers): with authentication off, anyone;

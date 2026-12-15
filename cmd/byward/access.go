@@ -134,8 +134,13 @@ func diffAccess(f checkFlags, grants []permission.Grant, stdout, stderr io.Write
 	writeGrants(stdout, "added", added, true)
 	writeGrants(stdout, "removed", removed, true)
 	_, _ = fmt.Fprintf(stdout, "info  access since the baseline: %d added, %d removed\n", len(added), len(removed))
+	older := ""
+	if slices.ContainsFunc(base.Access, func(g permission.Grant) bool { return g.Target == "" }) {
+		older = "; the baseline is from an older byward check, without upstream targets, so every grant counts as new: re-save the baseline"
+		_, _ = fmt.Fprintf(stdout, "info  the baseline has no upstream targets: it is from an older byward check, so every grant counts as new; re-save the baseline\n")
+	}
 	if f.noNewAccess && len(added) > 0 {
-		_, _ = fmt.Fprintf(stderr, "byward: --no-new-access: %d new access since the baseline (the added lines above)\n", len(added))
+		_, _ = fmt.Fprintf(stderr, "byward: --no-new-access: %d new access since the baseline (the added lines above)%s\n", len(added), older)
 		return exitNewAccess
 	}
 	return exitOK

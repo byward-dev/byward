@@ -222,19 +222,20 @@ func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 		env   []string
 		isNew bool
 	}{
-		"the same configuration":        {permissionsFile(okCallers, okRules), []string{gateRoles}, false},
-		"a role added to the gate":      {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin,User,Guest"}, true},
-		"the gate emptied":              {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ALLOW_EMPTY=true"}, true},
-		"another tenant":                {permissionsFile(okCallers, okRules), []string{gateRoles, "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000009"}, true},
-		"a group added to a caller set": {permissionsFile(wider(`0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`).Replace(okCallers), okRules), []string{gateRoles}, true},
-		"a name added to a toolset":     {permissionsFile(okCallers, wider(`["list", "get"]`, `["list", "get", "put"]`).Replace(okRules)), []string{gateRoles}, true},
-		"a prompt rule opened to *":     {permissionsFile(okCallers, wider(`"allow": ["summary"]`, `"allow": ["*"]`).Replace(okRules)), []string{gateRoles}, true},
-		"a caller set added to a rule":  {permissionsFile(okCallers, wider(`"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`).Replace(okRules)), []string{gateRoles}, true},
-		"an upstream's rules removed":   {permissionsFile(okCallers, ""), []string{gateRoles}, true},
-		"a name removed from a toolset": {permissionsFile(okCallers, wider(`["list", "get"]`, `["list"]`).Replace(okRules)), []string{gateRoles}, false},
-		"a role removed from the gate":  {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin"}, false},
-		"a resource's own gate added":   {strings.Replace(permissionsFile(okCallers, okRules), `"path": "/mcp",`, `"path": "/mcp", "gate-roles": ["Admin"],`, 1), []string{gateRoles}, false},
-		"a rule's * narrowed to a name": {permissionsFile(okCallers, wider(`"allow": ["*"]`, `"allow": ["create"]`).Replace(okRules)), []string{gateRoles}, false},
+		"the same configuration":         {permissionsFile(okCallers, okRules), []string{gateRoles}, false},
+		"a role added to the gate":       {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin,User,Guest"}, true},
+		"the gate emptied":               {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ALLOW_EMPTY=true"}, true},
+		"another tenant":                 {permissionsFile(okCallers, okRules), []string{gateRoles, "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000009"}, true},
+		"a group added to a caller set":  {permissionsFile(wider(`0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`).Replace(okCallers), okRules), []string{gateRoles}, true},
+		"a name added to a toolset":      {permissionsFile(okCallers, wider(`["list", "get"]`, `["list", "get", "put"]`).Replace(okRules)), []string{gateRoles}, true},
+		"a prompt rule opened to *":      {permissionsFile(okCallers, wider(`"allow": ["summary"]`, `"allow": ["*"]`).Replace(okRules)), []string{gateRoles}, true},
+		"a caller set added to a rule":   {permissionsFile(okCallers, wider(`"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`).Replace(okRules)), []string{gateRoles}, true},
+		"an upstream's rules removed":    {permissionsFile(okCallers, ""), []string{gateRoles}, true},
+		"two upstreams' servers swapped": {strings.NewReplacer("http://a:9000", "http://b:9000", "http://b:9000", "http://a:9000").Replace(permissionsFile(okCallers, okRules)), []string{gateRoles}, true},
+		"a name removed from a toolset":  {permissionsFile(okCallers, wider(`["list", "get"]`, `["list"]`).Replace(okRules)), []string{gateRoles}, false},
+		"a role removed from the gate":   {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin"}, false},
+		"a resource's own gate added":    {strings.Replace(permissionsFile(okCallers, okRules), `"path": "/mcp",`, `"path": "/mcp", "gate-roles": ["Admin"],`, 1), []string{gateRoles}, false},
+		"a rule's * narrowed to a name":  {permissionsFile(okCallers, wider(`"allow": ["*"]`, `"allow": ["create"]`).Replace(okRules)), []string{gateRoles}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := loadAccess(t, tc.file, tc.env)
@@ -259,6 +260,7 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 	apps := readContext{env: append(slices.Clone(base), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader"), files: baseFiles}
 	oidc := readContext{env: oidcBase, files: oidcFiles}
 	google := readContext{env: with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), files: oidcFiles}
+	stdio := readContext{env: without("BYWARD_UPSTREAM_URL")(slices.Clone(base)), files: baseFiles}
 	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
 	for name, tc := range map[string]struct {
 		idp      readContext
@@ -275,13 +277,17 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 		"another OIDC client":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_CLIENT_ID=other", true},
 		"another OIDC issuer":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ISSUER=https://other.example.com/realms/acme", true},
 		"ID-JAG redemption turned on":                  {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_ID_JAG=true", true},
-		"roles read from another OIDC claim":           {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ROLES_CLAIM=other_roles", true},
-		"groups read from another OIDC claim":          {oidc, "BYWARD_GATE_GROUPS=staff", "BYWARD_OIDC_GROUPS_CLAIM=other_groups", true},
-		"a group added to the gate":                    {entra, "BYWARD_GATE_GROUPS=" + t1, "BYWARD_GATE_GROUPS=" + t1 + "," + t2, true},
-		"an app role added to the app gate":            {apps, "BYWARD_APP_ROLES=Reader", "BYWARD_APP_ROLES=Reader,Writer", true},
-		"a hosted domain added to the gate":            {google, "BYWARD_GATE_HOSTED_DOMAINS=a.example", "BYWARD_GATE_HOSTED_DOMAINS=a.example,b.example", true},
-		"an app client ID added to the gate":           {apps, "BYWARD_APP_CLIENT_IDS=" + t1, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, true},
-		"an app client ID removed from the gate":       {apps, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, "BYWARD_APP_CLIENT_IDS=" + t1, false},
+		"the upstream at another server":               {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_UPSTREAM_URL=http://other:9000/mcp", true},
+		"another stdio program":                        {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/b"]`, true},
+		// A stdio command shows as its program and how many arguments, so other arguments are unseen.
+		"the stdio program's arguments changed":  {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "x"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "y"]`, false},
+		"roles read from another OIDC claim":     {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ROLES_CLAIM=other_roles", true},
+		"groups read from another OIDC claim":    {oidc, "BYWARD_GATE_GROUPS=staff", "BYWARD_OIDC_GROUPS_CLAIM=other_groups", true},
+		"a group added to the gate":              {entra, "BYWARD_GATE_GROUPS=" + t1, "BYWARD_GATE_GROUPS=" + t1 + "," + t2, true},
+		"an app role added to the app gate":      {apps, "BYWARD_APP_ROLES=Reader", "BYWARD_APP_ROLES=Reader,Writer", true},
+		"a hosted domain added to the gate":      {google, "BYWARD_GATE_HOSTED_DOMAINS=a.example", "BYWARD_GATE_HOSTED_DOMAINS=a.example,b.example", true},
+		"an app client ID added to the gate":     {apps, "BYWARD_APP_CLIENT_IDS=" + t1, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, true},
+		"an app client ID removed from the gate": {apps, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, "BYWARD_APP_CLIENT_IDS=" + t1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before, _, err := Load(nil, append(slices.Clone(tc.idp.env), tc.from), tc.idp.files)
@@ -297,5 +303,20 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 				t.Errorf("new access %v, want %v: %+v", got, tc.isNew, added)
 			}
 		})
+	}
+}
+
+// A grant's target is the upstream as --print-config shows it, so a report kept as a CI baseline
+// holds no credential the URL carries.
+func TestAGrantsTargetHoldsNoCredentialOfTheUpstreamURL(t *testing.T) {
+	const secret = "s3cr3t-value"
+	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_UPSTREAM_URL=http://up:9000/mcp?key="+secret), baseFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range c.Access() {
+		if g.Target == "" || strings.Contains(g.Target, secret) {
+			t.Fatalf("target %q", g.Target)
+		}
 	}
 }
