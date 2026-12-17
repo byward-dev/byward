@@ -245,3 +245,32 @@ func TestPrintConfigPointsToCheckForEachResourcesAccess(t *testing.T) {
 		t.Fatalf("code %d stdout %q", code, stdout)
 	}
 }
+
+// Beside a resources file, the effective access gives app-only callers a line per caller set the
+// gate names, and one per set a rule names, but nothing at an upstream that needs On-Behalf-Of
+// (ADR-0036 §7).
+func TestCheckPrintsWhatEachAppCallerSetReaches(t *testing.T) {
+	body := `{"callers": {"ci": {"app-roles": ["Builder"]}, "bots": {"app-roles": ["Robot"]}},
+	 "resources": [{"name": "g", "path": "/mcp", "gate-app-callers": ["ci"], "upstreams": [
+	  {"name": "a", "upstream-url": "http://a:9000/mcp", "tools": [{"callers": ["bots"], "allow": ["x"]}]},
+	  {"name": "b", "upstream-url": "http://b:9000/mcp"},
+	  {"name": "o", "upstream-url": "http://o:9000/mcp", "obo-scopes": ["https://graph.microsoft.com/User.Read"]}]}]}`
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), body, 0o600)
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--explain"}, append(accessEnv(t, file), "BYWARD_APP_TOKENS=entra")...)
+	if code != exitOK {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	for _, line := range []string{
+		"access resource g, upstream a at http://a:9000/mcp, tools: x ← app-only callers in caller set bots (rule a.tools[0])\n",
+		"access resource g, upstream b at http://b:9000/mcp, tools: every one ← app-only callers in caller set ci, which the gate names (no rules here)\n",
+		"         if app-roles in Builder (caller set ci)\n",
+		"         if app-roles in Robot (caller set bots)\n",
+	} {
+		if !strings.Contains(stdout, line) {
+			t.Errorf("stdout lacks %q:\n%s", line, stdout)
+		}
+	}
+	if strings.Contains(stdout, "upstream o at http://o:9000/mcp, tools: every one ← app-only") {
+		t.Errorf("an app-only caller is given the On-Behalf-Of upstream o:\n%s", stdout)
+	}
+}

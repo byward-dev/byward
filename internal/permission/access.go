@@ -12,9 +12,9 @@ import (
 	"github.com/byward-dev/byward/internal/idp"
 )
 
-// Who a Grant is for. An app-only caller (ADR-0022) never matches a caller set until #975, so it
-// reaches only an upstream without rules. Anyone is every request while authentication is off
-// (ADR-0027), when no rule may exist.
+// Who a Grant is for. An app-only caller (ADR-0022) matches only a set of app kinds, and beside a
+// resources file passes a gateway resource's gate by a set its gate-app-callers names (ADR-0036 §7).
+// Anyone is every request while authentication is off (ADR-0027), when no rule may exist.
 const (
 	PrincipalUser   = "user"
 	PrincipalApp    = "app"
@@ -76,7 +76,8 @@ func Fold(kind, v string, entra bool) string {
 // how many arguments), so a name repointed at another server is new access; a report written before
 // it has none, so all of its grants are. CallerSet, Rule and Toolset say which caller set,
 // rule ("<upstream>.<kind>[<i>]", as Decide and the audit name it) and toolset give it; all three
-// are "" where the upstream has no rules.
+// are "" where the upstream has no rules, but for an app-only caller beside a resources file,
+// whose CallerSet there is the set it passes the gate by.
 type Grant struct {
 	Resource   string      `json:"resource"`
 	Upstream   string      `json:"upstream,omitempty"`
@@ -90,30 +91,41 @@ type Grant struct {
 	Toolset    string      `json:"toolset,omitempty"`
 }
 
-// Callers are who reaches a resource before any rule: the conditions a user, and an app-only caller,
-// must meet (the IdP and the gate's lists). Users and Apps say whether each is admitted at all;
+// Callers are who reaches a resource before any rule: the conditions a user must meet (the IdP and
+// the gate's lists), and each way an app-only caller passes the app gate, any one enough (a set of
+// gate.NewAppSets). Users says whether users are admitted at all, Apps none while no app is;
 // Anyone is authentication off.
 type Callers struct {
-	Anyone      bool
-	Users, Apps bool
-	User, App   []Condition
+	Anyone bool
+	Users  bool
+	User   []Condition
+	Apps   []AppGate
+}
+
+// AppGate is one way an app-only caller passes the app gate: the conditions it must meet, and the
+// caller set the resource's gate-app-callers names for it ("" for the flat app settings).
+type AppGate struct {
+	CallerSet  string
+	Conditions []Condition
 }
 
 // Resource is one resource's access, as Access reads it: its name, its gateway upstreams in order
 // (nil in direct mode), each one's target by name ("" in direct mode; Grant.Target), its compiled
-// rules (nil without any), and who reaches it.
+// rules (nil without any), who reaches it, and the upstreams an app-only caller never reaches: those
+// that need On-Behalf-Of, which acts for a user (ADR-0036 §7).
 type Resource struct {
 	Name      string
 	Upstreams []string
 	Targets   map[string]string
 	Rules     *Rules
 	Callers   Callers
+	UsersOnly map[string]bool
 }
 
 // Access is every grant of rs, in order: resource, upstream, kind, rule, caller set, name. It is
 // what Decide and the gate allow, and nothing more: an upstream without rules gives every name of
 // each kind to every admitted caller, and one with rules gives exactly what its rules allow to the
-// users their caller sets name.
+// callers their caller sets name.
 func Access(rs []Resource) []Grant {
 	var out []Grant
 	for _, r := range rs {
@@ -127,7 +139,7 @@ func Access(rs []Resource) []Grant {
 				out = append(out, open(r, u)...)
 				continue
 			}
-			if !r.Callers.Users || r.Callers.Anyone { // only a user matches a set; config refuses rules without authentication
+			if r.Callers.Anyone { // config refuses rules without authentication
 				continue
 			}
 			for _, k := range Kinds {
@@ -149,12 +161,12 @@ func (r *Rules) governed(upstream string) (map[Kind][]compiled, bool) {
 	return kinds, ok
 }
 
-// open is every name of every kind at upstream u of r, for each caller r admits.
+// open is every name of every kind at upstream u of r, for each caller r admits there.
 func open(r Resource, u string) []Grant {
 	var out []Grant
-	for _, p := range r.Callers.principals() {
+	for _, p := range r.principals(u) {
 		for _, k := range Kinds {
-			out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Kind: k, Name: Wildcard, Principal: p.who, Conditions: p.conds})
+			out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Kind: k, Name: Wildcard, Principal: p.who, Conditions: p.conds, CallerSet: p.set})
 		}
 	}
 	return out
@@ -163,24 +175,38 @@ func open(r Resource, u string) []Grant {
 type principal struct {
 	who   string
 	conds []Condition
+	set   string
 }
 
-func (c Callers) principals() []principal {
+// principals are the callers r admits at upstream u: anyone, or users and each way an app passes
+// the app gate, unless u is for users only.
+func (r Resource) principals(u string) []principal {
+	c := r.Callers
 	if c.Anyone {
 		return []principal{{who: PrincipalAnyone}}
 	}
 	var ps []principal
 	if c.Users {
-		ps = append(ps, principal{PrincipalUser, c.User})
+		ps = append(ps, principal{who: PrincipalUser, conds: c.User})
 	}
-	if c.Apps {
-		ps = append(ps, principal{PrincipalApp, c.App})
+	for _, a := range r.apps(u) {
+		ps = append(ps, principal{who: PrincipalApp, conds: a.Conditions, set: a.CallerSet})
 	}
 	return ps
 }
 
-// ruleGrants are the grants of rule i of kind k at upstream u: each name it allows, for each user
-// caller set it names. A set of app kinds, or one mixing them in, matches nobody (Decide's matches).
+// apps are the ways an app-only caller passes r's app gate, none at an upstream for users only.
+func (r Resource) apps(u string) []AppGate {
+	if r.UsersOnly[u] {
+		return nil
+	}
+	return r.Callers.Apps
+}
+
+// ruleGrants are the grants of rule i of kind k at upstream u: each name it allows, for each caller
+// set it names. A set of user kinds gives it to the users the gate admits; a set of app kinds to the
+// app-only callers that pass the app gate by some way of it, one grant for each way; a set mixing
+// both matches nobody (Decide's matches).
 func (r Resource) ruleGrants(u string, k Kind, i int, cr compiled) []Grant {
 	names := make([]string, 0, len(cr.names))
 	for n := range cr.names {
@@ -189,11 +215,15 @@ func (r Resource) ruleGrants(u string, k Kind, i int, cr compiled) []Grant {
 	slices.Sort(names)
 	var out []Grant
 	for j, s := range cr.sets {
-		if !s.User() || s.App() {
+		from := "caller set " + cr.setNames[j]
+		var callers []principal
+		switch {
+		case s.User() == s.App():
 			continue
-		}
-		for _, n := range names {
-			from := "caller set " + cr.setNames[j]
+		case s.User():
+			if !r.Callers.Users {
+				continue
+			}
 			conds := slices.Clone(r.Callers.User)
 			if len(s.Roles) > 0 {
 				conds = append(conds, NewCondition(CondRoles, from, s.Roles, r.Rules.groupGUIDs))
@@ -201,8 +231,26 @@ func (r Resource) ruleGrants(u string, k Kind, i int, cr compiled) []Grant {
 			if len(s.Groups) > 0 {
 				conds = append(conds, NewCondition(CondGroups, from, s.Groups, r.Rules.groupGUIDs))
 			}
-			out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Kind: k, Name: n, Principal: PrincipalUser, Conditions: conds,
-				CallerSet: cr.setNames[j], Rule: fmt.Sprintf("%s.%s[%d]", u, k, i), Toolset: cr.toolsetOf[n]})
+			callers = []principal{{who: PrincipalUser, conds: conds}}
+		default:
+			for _, a := range r.apps(u) {
+				conds := slices.Clone(a.Conditions)
+				if a.CallerSet != cr.setNames[j] { // a set the gate names is already among its way's conditions
+					if len(s.AppRoles) > 0 {
+						conds = append(conds, NewCondition(CondAppRoles, from, s.AppRoles, true))
+					}
+					if len(s.AppClientIDs) > 0 {
+						conds = append(conds, NewCondition(CondAppClientIDs, from, s.AppClientIDs, true))
+					}
+				}
+				callers = append(callers, principal{who: PrincipalApp, conds: conds})
+			}
+		}
+		for _, p := range callers {
+			for _, n := range names {
+				out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Kind: k, Name: n, Principal: p.who, Conditions: p.conds,
+					CallerSet: cr.setNames[j], Rule: fmt.Sprintf("%s.%s[%d]", u, k, i), Toolset: cr.toolsetOf[n]})
+			}
 		}
 	}
 	return out

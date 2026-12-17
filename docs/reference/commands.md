@@ -75,12 +75,16 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
 ```
 
 - **An upstream with rules** ([tool permissions](settings.md#resources-file)) gives each
-  name only to the users of the caller sets its rules name, after the gate. The rule is named as the
+  name only to the callers of the caller sets its rules name, after the gate: the users of a set of
+  users, and the app-only callers of a set of apps. The rule is named as the
   `permission_rule` audit field names it. A kind no rule of that upstream allows is not printed:
   nobody gets it.
 - **An upstream without rules**, and a resource in direct mode, give every name of each kind to every
   user the gate admits. With app-only tokens (`BYWARD_APP_TOKENS`), they also give it to every app
-  the app gate admits. Without authentication, they give it to anyone.
+  the app gate admits: beside a resources file, a line per caller set the resource's
+  `gate-app-callers` names. An upstream that needs On-Behalf-Of gives app-only callers nothing
+  ([app-only tokens](../how-to/app-tokens.md#beside-a-resources-file)). Without authentication,
+  they give it to anyone.
 - **`--explain`** adds, under each line, every condition a caller must meet, and where it comes from:
   the IdP (`idp`), the proxy's gate, the resource's own gate, the app gate, or the caller set.
 - **`--json`** prints the access as a report on standard output, and nothing else. The warnings, the `--as`

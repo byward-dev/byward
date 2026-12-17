@@ -20,10 +20,12 @@ func (c *Config) Access() []permission.Grant {
 			continue
 		}
 		rs[i].Upstreams = make([]string, len(r.Gateway))
+		rs[i].UsersOnly = map[string]bool{}
 		for j := range r.Gateway {
 			u := &r.Gateway[j]
 			rs[i].Upstreams[j] = u.Name
 			rs[i].Targets[u.Name] = c.shownTarget(u)
+			rs[i].UsersOnly[u.Name] = u.DownstreamTokens() // the server's servesApps (a second copy)
 		}
 	}
 	return permission.Access(rs)
@@ -40,7 +42,9 @@ func (c *Config) shownTarget(u *Upstream) string {
 
 // callers are who reaches r before any rule (permission.Callers): with authentication off, anyone;
 // otherwise a user who signs in at the IdP and passes the proxy's gate and r's, and, with app-only
-// tokens on, an app that passes the app gate.
+// tokens on, an app that passes the app gate: the flat settings' one, or beside a resources file
+// r's, by any caller set its gate-app-callers names, within the proxy's and r's tenants (the
+// server's resourceAppValidator, a second copy).
 func (c *Config) callers(r *Resource) permission.Callers {
 	if c.NoAuth {
 		return permission.Callers{Anyone: true}
@@ -68,12 +72,23 @@ func (c *Config) callers(r *Resource) permission.Callers {
 		user = append(user, cond(permission.CondHostedDomains, g.from, g.rules.HostedDomains)...)
 	}
 	callers := permission.Callers{Users: true, User: user}
-	if c.AppTokens == "entra" { // the app gate (gate.NewApp): app roles, client IDs, and the gate's tenants
-		callers.Apps = true
-		callers.App = append(append(append(append([]permission.Condition{}, idp...),
-			cond(permission.CondAppRoles, "app gate", c.AppRoles)...),
-			cond(permission.CondAppClientIDs, "app gate", c.AppClientIDs)...),
+	if c.AppTokens != "entra" {
+		return callers
+	}
+	app := func(set, from string, roles, clientIDs, tenants []string) permission.AppGate {
+		conds := append(append(append(append([]permission.Condition{}, idp...),
+			cond(permission.CondAppRoles, from, roles)...),
+			cond(permission.CondAppClientIDs, from, clientIDs)...),
 			cond(permission.CondTenants, "gate", c.GateTenants)...)
+		return permission.AppGate{CallerSet: set, Conditions: append(conds, cond(permission.CondTenants, "resource gate", tenants)...)}
+	}
+	if c.ResourcesFile == "" { // the flat app gate (gate.NewApp)
+		callers.Apps = []permission.AppGate{app("", "app gate", c.AppRoles, c.AppClientIDs, nil)}
+		return callers
+	}
+	for _, n := range r.AppCallers {
+		s := c.Callers[n]
+		callers.Apps = append(callers.Apps, app(n, "caller set "+n, s.AppRoles, s.AppClientIDs, r.Gate.Tenants))
 	}
 	return callers
 }

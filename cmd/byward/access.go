@@ -200,6 +200,10 @@ func who(g permission.Grant) string {
 	switch {
 	case g.Principal == permission.PrincipalAnyone:
 		return "anyone (authentication is off)"
+	case g.Principal == permission.PrincipalApp && g.Rule != "":
+		return "app-only callers in caller set " + g.CallerSet + " (rule " + g.Rule + ")"
+	case g.Principal == permission.PrincipalApp && g.CallerSet != "":
+		return "app-only callers in caller set " + g.CallerSet + ", which the gate names (no rules here)"
 	case g.Principal == permission.PrincipalApp:
 		return "every app-only caller the app gate admits (no rules here)"
 	case g.CallerSet == "":

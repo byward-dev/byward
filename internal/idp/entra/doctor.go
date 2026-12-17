@@ -24,8 +24,9 @@ type Diagnosis struct {
 	CredentialKind, CredentialSetting string
 	// GateRoles are the access gate's app roles, which the app registration must define.
 	GateRoles []string
-	// AppRoles are the app gate's roles when app-only tokens are on (ADR-0022), else nil; the
-	// app registration must define them for applications, and the idtyp claim is then required.
+	// AppRoles are the app gate's roles when app-only tokens are on (ADR-0022), beside a resources
+	// file those of the caller sets the gates name (ADR-0036 §7), else nil; the app registration
+	// must define them for applications, and the idtyp claim is then required.
 	AppRoles []string
 }
 

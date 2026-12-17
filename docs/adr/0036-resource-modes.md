@@ -367,7 +367,9 @@ decides something):
        compared exactly as the app gate compares them, and by its client ID when the set gives any.
        The principal type is checked first, both ways.
      - **`check --offline`** lists, as `info` lines, each resource's upstreams that its app callers
-       never reach.
+       never reach. Its effective access (§24 point 6) gives app-only callers a line per set the gate
+       names and per app set a rule names, none at an upstream that needs On-Behalf-Of, so
+       `--no-new-access` sees a set newly named.
    - _Why:_ headless callers are among the uses gateway mode is for, and a caller set describes them the
      same way as users.
    - _Rejected:_ keeping app-only callers refused with a resources file (a permanent gap); per-resource

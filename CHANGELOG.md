@@ -115,7 +115,8 @@ What changed in each byward release, for the operators who run it. The format fo
     (required), narrowed by `app-client-ids`, names Entra app-only callers. A gateway resource admits
     the sets its `gate-app-callers` names, and its tool permissions may name them too. Every other
     resource answers an app-only token 403, since every app-only token has the same audience. An
-    upstream that needs On-Behalf-Of is hidden from app-only callers, and `check --offline` names it.
+    upstream that needs On-Behalf-Of is hidden from app-only callers, and `check --offline` names it;
+    its effective access shows what each app caller set reaches.
     `BYWARD_APP_ROLES` and `BYWARD_APP_CLIENT_IDS` are refused beside a resources file, where
     app-only tokens were refused before ([#975](https://github.com/byward-dev/byward/issues/975)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or

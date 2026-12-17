@@ -7,6 +7,7 @@ package permission
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/byward-dev/byward/internal/resource"
 )
