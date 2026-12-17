@@ -8,7 +8,7 @@ interface; they change only through deprecation ([ADR-0023](../adr/0023-project-
 | What | Where | Setting |
 |---|---|---|
 | Logs and the audit stream | standard error, JSON (`text` for development), UTC; a format or other non-printable character in a logged string (such as U+202E) is written escaped in both formats (`\u202e`; in JSON, JSON's own escape, so the value decodes unchanged); standard output carries only command output such as `--print-config` | `BYWARD_LOG_FORMAT` |
-| `/metrics`, `/livez`, `/readyz`, `/doctor/hidden-names` | the **internal listener**, never the public one | `BYWARD_INTERNAL_LISTEN` (default `127.0.0.1:9090`; empty turns it off) |
+| `/metrics`, `/livez`, `/readyz`, `/doctor/hidden-names`, `/doctor/unserved-names` | the **internal listener**, never the public one | `BYWARD_INTERNAL_LISTEN` (default `127.0.0.1:9090`; empty turns it off) |
 | Traces | an OTLP collector you name; **off** unless `OTEL_TRACES_EXPORTER` is set | `OTEL_*` |
 
 In Kubernetes set `BYWARD_INTERNAL_LISTEN=:9090` so the kubelet and Prometheus can reach it, and keep the port

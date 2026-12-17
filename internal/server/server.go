@@ -31,6 +31,9 @@ type Observability struct {
 	Metrics *metrics.Metrics
 	// Hidden keeps the names the gateway resources hid, for doctor (#1004); nil keeps none.
 	Hidden *hiddenNames
+	// Unserved keeps which exactly allowed names no list has held yet, for doctor (#1042); nil keeps
+	// none.
+	Unserved *unservedNames
 }
 
 // routeOf names a request for metrics and spans by the mux pattern it matches, so the mux stays the
@@ -197,7 +200,7 @@ const startupResolveTimeout = 2 * time.Second
 // configuration problems (a key directory, a clients file, IdP settings).
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, error) {
 	m := metrics.New(metricUpstreams(cfg)...)
-	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m, Hidden: &hiddenNames{}}
+	o := Observability{Audit: audit.New(log, m.AuditEvent, time.Now), Metrics: m, Hidden: &hiddenNames{}, Unserved: newUnservedNames(cfg)}
 	var checks []health.Check
 	var background func(context.Context)
 	var closeStore func() error
@@ -266,6 +269,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 		mux := http.NewServeMux()
 		mux.Handle("GET /metrics", m.Handler())
 		mux.Handle("GET /doctor/hidden-names", o.Hidden)
+		mux.Handle("GET /doctor/unserved-names", o.Unserved)
 		if a != nil {
 			mountJWKS(mux, a.jwks)
 		}

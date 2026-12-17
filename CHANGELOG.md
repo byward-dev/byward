@@ -140,6 +140,14 @@ What changed in each byward release, for the operators who run it. The format fo
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it
   sees only names some caller's list has held, on the replica it reaches, since that replica started.
   See [commands](docs/reference/commands.md#byward-doctor) ([#1026](https://github.com/byward-dev/byward/pull/1026), [#1004](https://github.com/byward-dev/byward/issues/1004)).
+- **`byward doctor` reports allowed names no upstream list has held:** a warning for each tool, prompt
+  or resource a gateway upstream's rule allows by its exact name that no list of that upstream has
+  held on the running proxy, such as a typo or a tool the upstream dropped; such a rule grants nothing
+  for it. Read from the new `GET /doctor/unserved-names` on the internal listener, which serves only
+  the configuration's own names. Doctor knows only the lists callers made on the replica it reaches,
+  since that replica started: an upstream with no list seen yet is a skip. Where the running proxy's
+  rules differ from doctor's configuration, it says so instead. See
+  [commands](docs/reference/commands.md#byward-doctor) ([#1042](https://github.com/byward-dev/byward/issues/1042)).
 - **`byward doctor` names the upstream of a gateway resource's per-upstream rows:** an `upstream`
   field in `--json`, and `(resource g, upstream a)` in the text, so two upstreams of one resource
   are told apart on every check about them. A direct resource's rows are unchanged. See

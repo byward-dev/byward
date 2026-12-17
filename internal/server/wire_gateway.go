@@ -80,7 +80,7 @@ func sessionRejected(a *audit.Log) func(*http.Request, string) {
 // gatewayHandler is gateway resource r's handler over handlers, its upstreams' in r.Gateway's order,
 // each behind its own admission (ADR-0036 §15 as amended): it audits and counts each upstream left
 // out of a list, warns of, audits and keeps for doctor (o.Hidden) each hidden tool, prompt and
-// resource, and gives the request's audit record what the gateway read from the body and where it sent the request. Its background
+// resource, marks for doctor (o.Unserved) the allowed names each answered list holds, and gives the request's audit record what the gateway read from the body and where it sent the request. Its background
 // retries of left-out upstreams end with ctx, the server's lifetime, or once revoked says their
 // caller was revoked (nil without authentication), and never write a request's audit record
 // (retryContext). seals seals its 2025-11-25 clients' sessions and its parked calls.
@@ -119,6 +119,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 			o.Audit.Record(nil, e)
 			o.Hidden.add(hiddenName{Kind: k.Noun, Resource: r.Name, Upstream: upstream, Name: shown})
 		},
+		Listed: func(k *gateway.Kind, upstream string, names []string) { o.Unserved.listed(r.Name, k, upstream, names) },
 		Read: func(req *http.Request, method, name string) {
 			withHandled(req.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
 		},

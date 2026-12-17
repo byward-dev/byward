@@ -125,32 +125,42 @@ func localAddr(listen string) string {
 // count of none or more; anything else answered at the internal listener's address is not byward's.
 func readHiddenNames(ctx context.Context, client *http.Client, target string) (hiddenNamesDoc, error) {
 	var doc hiddenNamesDoc
-	c := *client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
+	if err := readDoctorDoc(ctx, client, target, "the hidden names document", &doc); err != nil {
 		return doc, err
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return doc, logging.URLError(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return doc, fmt.Errorf("it answered %d, want 200", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxHiddenNamesBytes+1))
-	if err != nil {
-		return doc, logging.BodyError(err)
-	}
-	if len(b) > maxHiddenNamesBytes {
-		return doc, fmt.Errorf("its answer is over %d bytes", maxHiddenNamesBytes)
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		return doc, fmt.Errorf("its answer is not the hidden names document: %w", err)
 	}
 	if doc.Names == nil || doc.Dropped < 0 {
 		return doc, errors.New("its answer is not the hidden names document")
 	}
 	return doc, nil
+}
+
+// readDoctorDoc decodes into doc, which what names, the JSON the internal listener answers at target
+// for doctor (readHiddenNames, readUnservedNames), never following a redirect, and at most
+// maxHiddenNamesBytes of it.
+func readDoctorDoc(ctx context.Context, client *http.Client, target, what string, doc any) error {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return logging.URLError(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("it answered %d, want 200", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxHiddenNamesBytes+1))
+	if err != nil {
+		return logging.BodyError(err)
+	}
+	if len(b) > maxHiddenNamesBytes {
+		return fmt.Errorf("its answer is over %d bytes", maxHiddenNamesBytes)
+	}
+	if err := json.Unmarshal(b, doc); err != nil {
+		return fmt.Errorf("its answer is not %s: %w", what, err)
+	}
+	return nil
 }

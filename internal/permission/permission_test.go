@@ -187,3 +187,29 @@ func TestNewRefusesARuleItCannotDecide(t *testing.T) {
 		})
 	}
 }
+
+// Exact is each upstream's exactly allowed names by kind, sorted, its toolsets expanded and the
+// wildcard left out; none where an upstream has no rule of the kind, or no rules (§24 point 6).
+func TestExactIsEachUpstreamsExactlyAllowedNamesByKind(t *testing.T) {
+	r := sample(t, false)
+	for _, c := range []struct {
+		upstream string
+		kind     Kind
+		want     []string
+	}{
+		{"files", Tools, []string{"delete", "get", "list"}},
+		{"files", Prompts, []string{"summary"}},
+		{"files", Resources, []string{"file:///a"}},
+		{"mail", Tools, []string{"send"}},
+		{"mail", Prompts, nil},
+		{"open", Tools, nil},
+		{"absent", Tools, nil},
+	} {
+		if got := r.Exact(c.upstream, c.kind); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("Exact(%s, %s) = %q, want %q", c.upstream, c.kind, got, c.want)
+		}
+	}
+	if got := (*Rules)(nil).Exact("files", Tools); got != nil {
+		t.Errorf("nil rules: %q, want none", got)
+	}
+}

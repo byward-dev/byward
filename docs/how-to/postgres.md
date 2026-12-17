@@ -89,8 +89,8 @@ replica at its next deny-list sync, within seconds.
   answer within `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT` (200 ms), each replica applies the budget alone
   until it does ([several replicas](../reference/rate-limits.md#several-replicas)).
 - **Metrics and the audit stream** are per replica too: each serves its own `/metrics` and writes its
-  own log. Scrape every replica and collect every replica's log. So are the hidden names
-  `byward doctor` reads: it reports those of the replica it reaches.
+  own log. Scrape every replica and collect every replica's log. So are the hidden names and the
+  allowed names' lists `byward doctor` reads: it reports those of the replica it reaches.
 - **No session affinity needed:** a legacy MCP session ID is sealed, so any replica can check it. The
   upstream may still need affinity if it keeps session state per instance.
 

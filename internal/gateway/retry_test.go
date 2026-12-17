@@ -450,3 +450,34 @@ func callText(res map[string]any) string {
 	s, _ := item["text"].(string)
 	return s
 }
+
+// Listed is told each list an upstream answered, by a client's list or a background retry, with its
+// names as the upstream gives them, and never of a list that failed (§24 point 6 as amended).
+func TestListedIsToldEachListAnUpstreamAnswered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y", "z"}}, status: http.StatusBadGateway, fails: 1}
+		g, _, end := retryGateway(t, b)
+		defer end()
+		var mu sync.Mutex
+		var heard []string
+		g.c.Listed = func(k *Kind, upstream string, names []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			heard = append(heard, k.Noun+" "+upstream+": "+strings.Join(names, ","))
+		}
+		seen := func() []string {
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Sorted(slices.Values(heard))
+		}
+		postAs(g, "user", "alice", "tools/list", "", time.Time{}) // a answers; b fails, and is retried 1 s on
+		if got := seen(); !slices.Equal(got, []string{"tool a: x"}) {
+			t.Fatalf("after the client's list: %q, want a's tools only", got)
+		}
+		time.Sleep(time.Second)
+		if got := seen(); !slices.Equal(got, []string{"tool a: x", "tool b: y,z"}) {
+			t.Fatalf("after the retry: %q, want b's tools too", got)
+		}
+	})
+}
