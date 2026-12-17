@@ -13,9 +13,9 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -514,19 +514,33 @@ func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) 
 	return id, nil
 }
 
-// storedCaller is an event's caller as the caller column holds it, base64url: the gateway's caller
-// key joins its parts with a NUL, which PostgreSQL's text refuses (store.Event.Caller).
-func storedCaller(caller string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(caller))
-}
+// storedCaller is an event's caller as the caller column holds it: each NUL as \0 and each \ as \\,
+// since the gateway's caller key joins its parts with a NUL, which PostgreSQL's text refuses
+// (store.Event.Caller). A caller with neither is held as it is.
+var storedCaller = strings.NewReplacer(`\`, `\\`, "\x00", `\0`).Replace
 
 // callerStored is the caller storedCaller wrote.
 func callerStored(s string) (string, error) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return "", fmt.Errorf("an event's caller is not base64url: %w", err)
+	if !strings.Contains(s, `\`) {
+		return s, nil
 	}
-	return string(b), nil
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch {
+		case i < len(s) && s[i] == '\\':
+			b.WriteByte('\\')
+		case i < len(s) && s[i] == '0':
+			b.WriteByte(0)
+		default:
+			return "", errors.New("an event's caller holds an escape storedCaller never writes")
+		}
+	}
+	return b.String(), nil
 }
 
 // EventsSince implements store.Events.
@@ -546,7 +560,9 @@ func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]stor
 		err := row.Scan(&e.ID, &e.Resource, &caller, &e.Upstream, &e.Kind, &e.Replica, &e.At)
 		e.At = e.At.UTC()
 		if err == nil {
-			e.Caller, err = callerStored(caller)
+			if e.Caller, err = callerStored(caller); err != nil {
+				err = fmt.Errorf("event %d: %w", e.ID, err)
+			}
 		}
 		return e, err
 	})

@@ -172,7 +172,7 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	if n := elsewhere.Load(); n != 1 {
 		t.Errorf("l at its new URL saw %d initializes, want 1: a session of the replica's own, never the sealed one", n)
 	}
-	for _, r := range []*replica{a, b} {
+	for _, r := range []*replica{a, b, c} { // c too: its GET listener holds l's stream at up2 open until it closes
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := r.s.closeUpstream(ctx); err != nil {
 			t.Errorf("closeUpstream: %v", err)
