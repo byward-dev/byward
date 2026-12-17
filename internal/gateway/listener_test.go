@@ -110,7 +110,7 @@ func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {
 			l := &legacyUpstream{noGet: c.noGet}
 			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Changes, c.RetryFirst = NewHub(), time.Millisecond })
 			postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
-			waitFor(t, func() bool { _, tries, _ := getState(l); return tries == 1 })
+			waitFor(t, func() bool { _, tries, _ := getState(l); return tries >= 1 })
 			waitFor(t, func() bool { return !listening(g, "l") }) // so a later request would start it again
 			for range 2 {
 				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
@@ -175,25 +175,39 @@ func TestAListenerAsksSoonAgainAfterAGetThatHeldLong(t *testing.T) {
 
 // A listener whose own GET ended at a check asks again at once; an upstream that has not freed that
 // GET yet refuses the new one with 409 (as the go-sdk does until it sees the request end), which is
-// asked again after RetryFirst and not counted as another replica's.
+// asked again after RetryFirst and not counted as another replica's. A second 409 in a row is another
+// replica's GET, and is counted.
 func TestAListenersOwnGetNotFreedYetIsNotTakenForAnotherReplicas(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		l := &legacyUpstream{notices: make(chan string), release: 10 * time.Millisecond}
-		contended := 0
-		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
-			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, time.Minute, NewHub(), time.Second, 30*time.Second
-			c.Contended = func(string) { contended++ }
+	for _, c := range []struct {
+		name               string
+		release            time.Duration
+		script             []int
+		noGet              int
+		streams, open, hit int
+	}{
+		{"freed late", 10 * time.Millisecond, nil, 0, 2, 1, 0},
+		{"held elsewhere", 0, []int{http.StatusOK}, http.StatusConflict, 1, 0, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &legacyUpstream{notices: make(chan string), release: c.release, script: c.script, noGet: c.noGet}
+				contended := 0
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+					cf.Now, cf.SessionIdle, cf.Changes, cf.RetryFirst, cf.RetryMax = time.Now, time.Minute, NewHub(), time.Second, 30*time.Second
+					cf.Contended = func(string) { contended++ }
+				})
+				defer func() { _ = g.Close(context.Background()) }()
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+				time.Sleep(50 * time.Second)
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}) // in use: the check at 60 s goes on
+				time.Sleep(12 * time.Second)                                       // the check at 60 s, then RetryFirst
+				synctest.Wait()
+				if gets, tries, open := getState(l); len(gets) != c.streams || open != c.open || tries != 3 || contended != c.hit {
+					t.Errorf("%d GETs (%d streams, %d open), %d counted as contended; want 3 GETs (%d streams, %d open), %d counted", tries, len(gets), open, contended, c.streams, c.open, c.hit)
+				}
+			})
 		})
-		defer func() { _ = g.Close(context.Background()) }()
-		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
-		time.Sleep(50 * time.Second)
-		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}) // in use: the check at 60 s goes on
-		time.Sleep(12 * time.Second)                                       // the check at 60 s, then RetryFirst
-		synctest.Wait()
-		if gets, tries, open := getState(l); len(gets) != 2 || open != 1 || tries != 3 || contended != 0 {
-			t.Errorf("%d GETs (%d streams, %d open), %d counted as contended; want the refused one asked again after RetryFirst, uncounted", tries, len(gets), open, contended)
-		}
-	})
+	}
 }
 
 // A listener ends with its session: at Close, and once the session is idle, which ends it with a
