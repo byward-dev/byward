@@ -93,6 +93,9 @@ func TestACallerSetsGroupDecidesThroughASignInWithoutBeingAsserted(t *testing.T)
 					rule, _ := r["permission_rule"].(string)
 					reason, _ := r["reason"].(string)
 					rules, reasons = append(rules, r["mcp_tool"].(string)+" "+rule), append(reasons, reason)
+					if r["upstream"] != "a" { // a refused call names its upstream too (ADR-0036 §15)
+						t.Errorf("%s audited with upstream %v, want a", r["mcp_tool"], r["upstream"])
+					}
 				}
 			}
 			wantRules, wantReasons := []string{"z denied", "x a.tools[0]"}, []string{"refused_tool", ""}
