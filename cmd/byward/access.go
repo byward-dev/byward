@@ -201,7 +201,7 @@ func who(g permission.Grant) string {
 	case g.Principal == permission.PrincipalAnyone:
 		return "anyone (authentication is off)"
 	case g.Principal == permission.PrincipalApp && g.Rule != "":
-		return "app-only callers in caller set " + g.CallerSet + " (rule " + g.Rule + ")"
+		return "app-only callers in caller set " + g.CallerSet + gateSet(g) + " (rule " + g.Rule + ")"
 	case g.Principal == permission.PrincipalApp && g.CallerSet != "":
 		return "app-only callers in caller set " + g.CallerSet + ", which the gate names (no rules here)"
 	case g.Principal == permission.PrincipalApp:
@@ -210,6 +210,18 @@ func who(g permission.Grant) string {
 		return "every user the gate admits (no rules here)"
 	}
 	return "users in caller set " + g.CallerSet + " (rule " + g.Rule + ")"
+}
+
+// gateSet names the caller set an app-only grant of a rule passes the gate by, when it is another
+// set than the rule's: a rule's app set gives one grant per set the gate names, which would
+// otherwise print as the same line.
+func gateSet(g permission.Grant) string {
+	for _, c := range g.Conditions {
+		if set, ok := strings.CutPrefix(c.From, "caller set "); ok && set != g.CallerSet {
+			return ", through the gate by caller set " + set
+		}
+	}
+	return ""
 }
 
 // nonNil is gs, or an empty list, so the report says "access": [] rather than null.

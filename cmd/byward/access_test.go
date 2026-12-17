@@ -261,7 +261,7 @@ func TestCheckPrintsWhatEachAppCallerSetReaches(t *testing.T) {
 		t.Fatalf("code %d stderr %q", code, stderr)
 	}
 	for _, line := range []string{
-		"access resource g, upstream a at http://a:9000/mcp, tools: x ← app-only callers in caller set bots (rule a.tools[0])\n",
+		"access resource g, upstream a at http://a:9000/mcp, tools: x ← app-only callers in caller set bots, through the gate by caller set ci (rule a.tools[0])\n",
 		"access resource g, upstream b at http://b:9000/mcp, tools: every one ← app-only callers in caller set ci, which the gate names (no rules here)\n",
 		"         if app-roles in Builder (caller set ci)\n",
 		"         if app-roles in Robot (caller set bots)\n",

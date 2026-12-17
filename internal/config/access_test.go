@@ -134,7 +134,7 @@ func walkNames(t *testing.T, c *Config, r *Resource, grants []permission.Grant, 
 
 // metBy reports whether a caller with these roles and groups meets g: for a user, as --as decides
 // (Grant.MetBy), so the walk holds it to the gate and Decide too; for an app, its app roles and its
-// client ID. The IdP's conditions, and tenants, are the ones the walk's caller signs in with; the
+// client ID, and never a user's claim. The IdP's conditions, and tenants, are the ones the walk's caller signs in with; the
 // gate's other lists are each walked by TestWideningAGateListOrChangingTheIdPAppIsNewAccess.
 func metBy(g permission.Grant, roles, groups []string, clientID string, entra bool) bool {
 	if g.Principal != permission.PrincipalApp {
@@ -146,6 +146,8 @@ func metBy(g permission.Grant, roles, groups []string, clientID string, entra bo
 			return false
 		case cd.Kind == permission.CondAppClientIDs && !slices.Contains(cd.Values, permission.Fold(cd.Kind, clientID, entra)):
 			return false
+		case cd.Kind != permission.CondIdP && cd.Kind != permission.CondTenants && cd.Kind != permission.CondAppRoles && cd.Kind != permission.CondAppClientIDs:
+			return false // a user's claim, which no app has
 		}
 	}
 	return true

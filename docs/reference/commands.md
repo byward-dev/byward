@@ -76,7 +76,8 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
 
 - **An upstream with rules** ([tool permissions](settings.md#resources-file)) gives each
   name only to the callers of the caller sets its rules name, after the gate: the users of a set of
-  users, and the app-only callers of a set of apps. The rule is named as the
+  users, and the app-only callers of a set of apps, with a line for each set the gate names that they
+  pass it by (`through the gate by caller set …`, when that is another set). The rule is named as the
   `permission_rule` audit field names it. A kind no rule of that upstream allows is not printed:
   nobody gets it.
 - **An upstream without rules**, and a resource in direct mode, give every name of each kind to every
