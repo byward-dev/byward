@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/permission"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -218,5 +219,16 @@ func TestCheckOfflineNamesTheUpstreamsAppCallersNeverReach(t *testing.T) {
 	}
 	if !slices.Equal(d.AppRoles, []string{"Builder", "Operator", "Robot"}) {
 		t.Errorf("doctor's app roles %v, want Builder, Operator and Robot", d.AppRoles)
+	}
+}
+
+// doctor's app roles are those of the caller sets a gate names, each once however many sets and
+// gates name it, and none of a set no gate names, which admits no app (ADR-0036 §7).
+func TestDoctorNamesTheAppRolesOfTheSetsGatesNameOnce(t *testing.T) {
+	cfg := &config.Config{AppTokens: "entra", ResourcesFile: "/etc/byward/resources.json",
+		Callers:   map[string]permission.CallerSet{"a": {AppRoles: []string{"R", "S"}}, "b": {AppRoles: []string{"S", "T"}}, "spare": {AppRoles: []string{"X"}}},
+		Resources: []config.Resource{{Name: "g", AppCallers: []string{"a", "b"}}, {Name: "h", AppCallers: []string{"b", "a"}}}}
+	if got := appRoles(cfg); !slices.Equal(got, []string{"R", "S", "T"}) {
+		t.Errorf("doctor's app roles %v, want R, S and T", got)
 	}
 }
