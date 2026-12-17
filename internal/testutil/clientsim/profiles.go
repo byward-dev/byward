@@ -117,6 +117,10 @@ var ChatGPT = Profile{
 		{"403 and insufficient_scope handling", Assumed},
 		{"refuses an authorization server whose code_challenge_methods_supported lacks S256 (MCP authorization MUST)", Assumed},
 		{"the simulator signs the assertion with a test key served at the document's jwks_uri; the document itself is the captured one", "test setup"},
+		// OpenAI's docs do not say which aud ChatGPT signs (#1061): the simulator signs the token
+		// endpoint, which byward accepts and warns about until #1062; the v0.9 client sitting records
+		// the real one as client_assertion_aud.
+		{"its client assertion's aud is the token endpoint", Assumed},
 	},
 }
 

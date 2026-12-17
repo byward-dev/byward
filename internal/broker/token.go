@@ -105,7 +105,7 @@ func (b *Broker) unsupportedGrant(w http.ResponseWriter, r *http.Request) {
 // ctx is the context the lookup and the authentication run on: the request's at /token, a detached
 // one at /revoke, whose revocation must not be lost to the request's end (#693). Whether the
 // request ended is read from r.
-func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, r *http.Request, now time.Time, onRefused func(r *http.Request, clientID string, now time.Time, why string)) (registration.Client, bool) {
+func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, r *http.Request, now time.Time, onRefused func(r *http.Request, clientID string, now time.Time, why string)) (registration.Client, registration.AudForm, bool) {
 	f := r.PostForm
 	clientID := f.Get("client_id")
 	if user, _, ok := r.BasicAuth(); ok {
@@ -113,7 +113,7 @@ func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, 
 		u, err := url.QueryUnescape(user)
 		if err != nil {
 			b.tokenFail(w, r, clientAuthFailed)
-			return nil, false
+			return nil, "", false
 		}
 		clientID = u
 	}
@@ -126,44 +126,46 @@ func (b *Broker) authenticateClient(ctx context.Context, w http.ResponseWriter, 
 	if err != nil {
 		if errors.Is(err, registration.ErrStoreUnavailable) { // a DCR registration could not be read: the store, not the client
 			b.unavailable(w, r, "loading a client registration failed", err)
-			return nil, false
+			return nil, "", false
 		}
 		if errors.Is(err, registration.ErrUnavailable) && shutdown.AnswerIfEnded(w, r) { // a lookup that waited until its request ended is answered by how it ended, and is no failed lookup (#672)
-			return nil, false
+			return nil, "", false
 		}
 		b.clientLookupFailed(ctx, clientID, nil, err)
 		if errors.Is(err, registration.ErrUnavailable) { // draft -03 §6.1: 503 for a transient failure
 			w.Header().Set("Retry-After", cimdRetryAfter)
 			b.tokenFail(w, r, tokenError{http.StatusServiceUnavailable, "temporarily_unavailable", "the client's metadata could not be fetched"})
-			return nil, false
+			return nil, "", false
 		}
 		if why, refused := refusalReason(err); refused && onRefused != nil {
 			onRefused(r, clientID, now, why)
 		}
 		b.tokenFail(w, r, clientAuthFailed)
-		return nil, false
+		return nil, "", false
 	}
-	if err := client.Authenticate(ctx, f, r.Header, b.audience(), now); err != nil {
+	form, err := client.Authenticate(ctx, f, r.Header, b.audience(), now)
+	if err != nil {
 		if errors.Is(err, registration.ErrReplayCheckUnavailable) { // the store, not the client, failed
 			b.unavailable(w, r, "client assertion replay check failed", err)
-			return nil, false
+			return nil, "", false
 		}
 		if errors.Is(err, registration.ErrUnavailable) { // the client's jwks_uri could not be fetched for now
 			if shutdown.AnswerIfEnded(w, r) { // its fetch waited until the request ended (#672)
-				return nil, false
+				return nil, "", false
 			}
 			b.clientLookupFailed(ctx, clientID, client, err)
 			w.Header().Set("Retry-After", cimdRetryAfter)
 			b.tokenFail(w, r, tokenError{http.StatusServiceUnavailable, "temporarily_unavailable", "the client's keys could not be fetched"})
-			return nil, false
+			return nil, "", false
 		}
 		if errors.Is(err, registration.ErrKeysRefused) { // the client's jwks_uri is unusable, not its assertion
 			b.clientLookupFailed(ctx, clientID, client, err)
 		}
 		b.tokenFail(w, r, clientAuthFailed)
-		return nil, false
+		return nil, "", false
 	}
-	return client, true
+	b.observeAssertionAud(ctx, client.ID(), form)
+	return client, form, true
 }
 
 // The grant_revoked reasons for a client the operator denied (by its CIMD client ID at lookup, or
@@ -194,7 +196,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	f := r.PostForm
 	now := b.cfg.Now()
-	client, ok := b.authenticateClient(ctx, w, r, now, b.revokeForRefusedCode)
+	client, aud, ok := b.authenticateClient(ctx, w, r, now, b.revokeForRefusedCode)
 	if !ok {
 		return
 	}
@@ -286,7 +288,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.recordUse(ctx, client, now)
-	b.issue(w, r, res, client.ID(), claims.GrantID, claims.Subject, asserted, idpExpiry, now, expires, scopes, refresh, "")
+	b.issue(w, r, res, client.ID(), aud, claims.GrantID, claims.Subject, asserted, idpExpiry, now, expires, scopes, refresh, "")
 }
 
 // grantClaims are the identity claims kept with a grant at sign-in, for its first access token,
@@ -306,7 +308,7 @@ func (b *Broker) grantClaims(ctx context.Context, grantID string) (assertedClaim
 // issue seals an access token for res (capped at the grant's expiry and, with CapAccessToIdPToken,
 // at the IdP access token's) carrying the client and the asserted identity claims, and writes the
 // token response. origin is the grant's origin for the audit record, "" for a sign-in's (ADR-0034 §6).
-func (b *Broker) issue(w http.ResponseWriter, r *http.Request, res *Resource, clientID, grantID, subject string, asserted assertedClaims, idpExpiry, now, grantExpires time.Time, scopes []string, refresh, origin string) {
+func (b *Broker) issue(w http.ResponseWriter, r *http.Request, res *Resource, clientID string, aud registration.AudForm, grantID, subject string, asserted assertedClaims, idpExpiry, now, grantExpires time.Time, scopes []string, refresh, origin string) {
 	ctx := r.Context()
 	exp := minTime(now.Add(b.cfg.AccessLifetime), grantExpires)
 	if res.CapAccessToIdPToken && !idpExpiry.IsZero() {
@@ -334,7 +336,7 @@ func (b *Broker) issue(w http.ResponseWriter, r *http.Request, res *Resource, cl
 		b.tokenFail(w, r, cannotIssue)
 		return
 	}
-	b.cfg.Audit.Record(r, audit.Event{Name: audit.TokenIssued, Outcome: audit.Success, ClientID: clientID, UserKey: subject, GrantID: grantID, GrantOrigin: origin})
+	b.cfg.Audit.Record(r, audit.Event{Name: audit.TokenIssued, Outcome: audit.Success, ClientID: clientID, ClientAssertionAud: string(aud), UserKey: subject, GrantID: grantID, GrantOrigin: origin})
 	body := map[string]any{
 		"access_token": access,
 		"token_type":   "Bearer",

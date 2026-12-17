@@ -187,9 +187,9 @@ func wantBounded(t *testing.T, call context.Context) {
 // that store call does on a SQL store.
 type replayChecked struct{ registration.Client }
 
-func (c replayChecked) Authenticate(ctx context.Context, f url.Values, h http.Header, aud registration.Audience, now time.Time) error {
+func (c replayChecked) Authenticate(ctx context.Context, f url.Values, h http.Header, aud registration.Audience, now time.Time) (registration.AudForm, error) {
 	if ctx.Err() != nil {
-		return fmt.Errorf("%w: %w", registration.ErrReplayCheckUnavailable, ctx.Err()) // as clientauth.go wraps it
+		return "", fmt.Errorf("%w: %w", registration.ErrReplayCheckUnavailable, ctx.Err()) // as clientauth.go wraps it
 	}
 	return c.Client.Authenticate(ctx, f, h, aud, now)
 }

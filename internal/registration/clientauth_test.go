@@ -64,7 +64,7 @@ func newAuthEnv(t *testing.T) *authEnv {
 	return &authEnv{reg: reg, cert: cert, jti: jti}
 }
 
-func (e *authEnv) auth(t *testing.T, id string, form url.Values, h http.Header) error {
+func (e *authEnv) auth(t *testing.T, id string, form url.Values, h http.Header) (AudForm, error) {
 	t.Helper()
 	c, err := e.reg.Client(context.Background(), id)
 	if err != nil {
@@ -116,6 +116,9 @@ func TestAuthenticate(t *testing.T) {
 		form   func() url.Values
 		header http.Header
 		reason string // "" = accepted
+		// aud is the form an accepted client assertion's aud is classified as (#1061); unset, a jwt
+		// row's assertion has e.assertion's aud, the token endpoint alone. Other methods have none.
+		aud AudForm
 	}{
 		"none":                                 {id: "cli", form: func() url.Values { return url.Values{"client_id": {"cli"}} }},
 		"none with secret":                     {id: "cli", form: func() url.Values { return url.Values{"client_id": {"cli"}, "client_secret": {"x"}} }, reason: "registered none, sent client_secret_post"},
@@ -138,17 +141,23 @@ func TestAuthenticate(t *testing.T) {
 		"jwt RS256":                                  {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "RS256", nil) }},
 		"jwt aud array": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{"x", tokenEndpoint}})
-		}},
+		}, aud: AudTokenEndpoint},
+		"jwt aud token endpoint, one-element array": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{tokenEndpoint}})
+		}, aud: AudTokenEndpoint},
 		"jwt other key": {id: "jwt", form: func() url.Values { return e.assertion(t, stranger, "PS256", nil) }, reason: "signature"},
 		"jwt wrong aud": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": "https://other.example/token"})
 		}, reason: "aud"},
 		// RFC 10070 §4: the issuer as the sole aud, as the MCP TypeScript SDK sends by default.
-		"jwt aud issuer":                    {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": issuer}) }},
-		"jwt aud issuer, one-element array": {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer}}) }},
+		"jwt aud issuer":                    {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": issuer}) }, aud: AudIssuer},
+		"jwt aud issuer, one-element array": {id: "jwt", form: func() url.Values { return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer}}) }, aud: AudIssuer},
 		"jwt aud issuer and token endpoint": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer, tokenEndpoint}})
-		}},
+		}, aud: AudIssuerAndTokenEndpoint},
+		"jwt aud token endpoint and issuer": {id: "jwt", form: func() url.Values {
+			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{tokenEndpoint, issuer, "x"}})
+		}, aud: AudIssuerAndTokenEndpoint},
 		"jwt aud issuer beside another value": {id: "jwt", form: func() url.Values {
 			return e.assertion(t, e.cert, "PS256", map[string]any{"aud": []any{issuer, "https://other.example"}})
 		}, reason: "aud"},
@@ -233,12 +242,22 @@ func TestAuthenticate(t *testing.T) {
 		"jwt as secret": {id: "jwt", form: func() url.Values { return url.Values{"client_id": {"jwt"}, "client_secret": {goodSecret}} }, reason: "registered private_key_jwt, sent client_secret_post"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := e.auth(t, tc.id, tc.form(), tc.header)
+			form, err := e.auth(t, tc.id, tc.form(), tc.header)
 			if tc.reason == "" {
 				if err != nil {
 					t.Fatalf("rejected: %v", err)
 				}
+				want := tc.aud
+				if want == "" && tc.id == "jwt" {
+					want = AudTokenEndpoint
+				}
+				if form != want {
+					t.Fatalf("aud form %q, want %q", form, want)
+				}
 				return
+			}
+			if form != "" {
+				t.Errorf("aud form %q for a refused client", form)
 			}
 			if !errors.Is(err, ErrInvalidClient) || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("err = %v, want invalid_client with %q", err, tc.reason)
@@ -253,10 +272,10 @@ func TestAuthenticate(t *testing.T) {
 func TestAssertionReplayIsRejected(t *testing.T) {
 	e := newAuthEnv(t)
 	form := e.assertion(t, e.cert, "PS256", nil)
-	if err := e.auth(t, "jwt", form, nil); err != nil {
+	if _, err := e.auth(t, "jwt", form, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.auth(t, "jwt", form, nil); !errors.Is(err, ErrInvalidClient) || !strings.Contains(err.Error(), "replayed") {
+	if _, err := e.auth(t, "jwt", form, nil); !errors.Is(err, ErrInvalidClient) || !strings.Contains(err.Error(), "replayed") {
 		t.Fatalf("replay: %v", err)
 	}
 }
@@ -267,7 +286,7 @@ func TestAReplayCheckThatCannotAnswerIsUnavailableNotInvalidClient(t *testing.T)
 	e := newAuthEnv(t)
 	broken := errors.New("store down")
 	e.jti.Bind(&recordingAssertions{err: broken})
-	err := e.auth(t, "jwt", e.assertion(t, e.cert, "PS256", nil), nil)
+	_, err := e.auth(t, "jwt", e.assertion(t, e.cert, "PS256", nil), nil)
 	if err == nil || errors.Is(err, ErrInvalidClient) || !errors.Is(err, ErrReplayCheckUnavailable) || !errors.Is(err, broken) {
 		t.Fatalf("err = %v", err)
 	}
@@ -287,11 +306,11 @@ func TestRedirectAllowedUsesRegisteredURIs(t *testing.T) {
 func TestAuthenticateWithNilHeader(t *testing.T) {
 	e := newAuthEnv(t)
 	c, _ := e.reg.Client(context.Background(), "basic")
-	if err := c.Authenticate(context.Background(), url.Values{}, nil, audience, now); !errors.Is(err, ErrInvalidClient) {
+	if _, err := c.Authenticate(context.Background(), url.Values{}, nil, audience, now); !errors.Is(err, ErrInvalidClient) {
 		t.Fatalf("err = %v", err)
 	}
 	cli, _ := e.reg.Client(context.Background(), "cli")
-	if err := cli.Authenticate(context.Background(), url.Values{}, nil, audience, now); err != nil {
+	if _, err := cli.Authenticate(context.Background(), url.Values{}, nil, audience, now); err != nil {
 		t.Fatalf("public client with nil header: %v", err)
 	}
 }
@@ -303,7 +322,7 @@ func TestAssertionWithoutKidUsesTheSingleKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.auth(t, "jwt", url.Values{"client_assertion_type": {clientAssertionType}, "client_assertion": {s}}, nil); err != nil {
+	if _, err := e.auth(t, "jwt", url.Values{"client_assertion_type": {clientAssertionType}, "client_assertion": {s}}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -317,10 +336,10 @@ func rawBasic(id, secret string) http.Header {
 func TestReplayIsRejectedInsideTheLeewayWindow(t *testing.T) {
 	e := newAuthEnv(t)
 	form := e.assertion(t, e.cert, "PS256", map[string]any{"exp": now.Add(-AssertionLeeway + time.Second).Unix()})
-	if err := e.auth(t, "jwt", form, nil); err != nil {
+	if _, err := e.auth(t, "jwt", form, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.auth(t, "jwt", form, nil); !errors.Is(err, ErrInvalidClient) || !strings.Contains(err.Error(), "replayed") {
+	if _, err := e.auth(t, "jwt", form, nil); !errors.Is(err, ErrInvalidClient) || !strings.Contains(err.Error(), "replayed") {
 		t.Fatalf("replay within leeway: %v", err)
 	}
 }
@@ -330,7 +349,7 @@ func TestJTIIsScopedPerClient(t *testing.T) {
 	for _, id := range []string{"jwt", "jwt2"} {
 		form := e.assertion(t, e.cert, "PS256", map[string]any{"iss": id, "sub": id, "jti": "shared"})
 		form.Set("client_id", id)
-		if err := e.auth(t, id, form, nil); err != nil {
+		if _, err := e.auth(t, id, form, nil); err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
 	}
@@ -440,7 +459,7 @@ func TestAClientAssertionIsAcceptedForTheAdvertisedAlgorithmsOnly(t *testing.T) 
 				t.Fatal(err)
 			}
 			form := url.Values{"client_id": {"jwt"}, "client_assertion_type": {clientAssertionType}, "client_assertion": {raw}}
-			err = client.Authenticate(context.Background(), form, http.Header{}, audience, now)
+			_, err = client.Authenticate(context.Background(), form, http.Header{}, audience, now)
 			switch advertised := slices.Contains(AssertionAlgs(), c.alg); {
 			case advertised && err != nil:
 				t.Fatalf("an advertised algorithm is refused: %v", err)
@@ -479,7 +498,7 @@ func TestATokenRequestPresentsTheMethodItsCredentialUses(t *testing.T) {
 func TestAnAudienceWithoutAnIssuerDoesNotMatchAnEmptyAud(t *testing.T) {
 	a := Audience{TokenEndpoint: tokenEndpoint}
 	for _, aud := range []any{"", []any{""}} {
-		if a.accepts(aud) {
+		if a.form(aud) != "" {
 			t.Errorf("aud %#v accepted with no issuer set", aud)
 		}
 	}

@@ -94,10 +94,10 @@ func replayIsRefusedAcrossReplicas(t *testing.T, env []string) {
 	form := map[string][]string{"client_id": {"jwt-app"}, "client_assertion": {assertion},
 		"client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}}
 
-	if err := a.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: tokenEndpoint}, now); err != nil {
+	if _, err := a.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: tokenEndpoint}, now); err != nil {
 		t.Fatalf("first use on one replica: %v", err)
 	}
-	if err := b.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: tokenEndpoint}, now); !errors.Is(err, registration.ErrInvalidClient) || !strings.Contains(err.Error(), "replayed") {
+	if _, err := b.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: tokenEndpoint}, now); !errors.Is(err, registration.ErrInvalidClient) || !strings.Contains(err.Error(), "replayed") {
 		t.Fatalf("replay on another replica: %v, want the replay refused", err)
 	}
 }

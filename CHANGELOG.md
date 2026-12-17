@@ -155,6 +155,14 @@ What changed in each byward release, for the operators who run it. The format fo
   See the [upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-every-user-signs-in-again-once)
   ([#987](https://github.com/byward-dev/byward/pull/987), [#985](https://github.com/byward-dev/byward/issues/985),
   [#938](https://github.com/byward-dev/byward/issues/938)).
+- **A client assertion whose `aud` holds the token endpoint is recorded and warned about:** byward
+  still accepts it at `/token` and `/revoke`, but RFC 10070 §4 refuses it, and a later release will
+  once the conditions in [#1062](https://github.com/byward-dev/byward/issues/1062) are met. The
+  `token_issued` audit event names the form of a `private_key_jwt` client's `aud` in
+  `client_assertion_aud` (`issuer`, `token_endpoint` or `issuer_and_token_endpoint`), the counter
+  `byward_client_assertion_aud_total{form}` counts every accepted assertion, and a WARN line names
+  each client sending a form other than `issuer`, once per replica. Nothing that works today stops
+  ([#1061](https://github.com/byward-dev/byward/issues/1061)).
 
 ### Fixed
 

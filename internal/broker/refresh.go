@@ -22,7 +22,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	f := r.PostForm
 	now := b.cfg.Now()
-	client, ok := b.authenticateClient(ctx, w, r, now, b.revokeForRefusedRefresh)
+	client, aud, ok := b.authenticateClient(ctx, w, r, now, b.revokeForRefusedRefresh)
 	if !ok {
 		return
 	}
@@ -134,7 +134,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.recordUse(ctx, client, now)
-	b.issue(w, r, res, client.ID(), g.ID, g.Subject, asserted, idpExpiry, now, g.ExpiresAt, scopes, next, "")
+	b.issue(w, r, res, client.ID(), aud, g.ID, g.Subject, asserted, idpExpiry, now, g.ExpiresAt, scopes, next, "")
 }
 
 // idpUnavailable is the answer to a refresh the IdP could not serve for now.

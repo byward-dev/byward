@@ -82,21 +82,22 @@ func (c clientAuth) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.Str
 
 // Authenticate checks the credentials of a /token or /revoke request: one of the registered
 // methods, a matching client_id, secrets compared in constant time, and private_key_jwt per RFC 7523
-// with an aud the Audience accepts, exp at most 5 min ahead and a jti replay check.
-func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header http.Header, aud Audience, now time.Time) error {
+// with an aud the Audience accepts, exp at most 5 min ahead and a jti replay check. For an accepted
+// client assertion it returns the form of its aud; "" for any other method.
+func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header http.Header, aud Audience, now time.Time) (AudForm, error) {
 	basic, hasBasic, err := basicAuth(header)
 	if err != nil {
-		return invalid("Basic client ID is not form-encoded")
+		return "", invalid("Basic client ID is not form-encoded")
 	}
 	if hasBasic && basic.id != c.id {
-		return invalid("Basic client ID does not match")
+		return "", invalid("Basic client ID does not match")
 	}
 	if id := form.Get("client_id"); id != "" && id != c.id {
-		return invalid("client_id does not match")
+		return "", invalid("client_id does not match")
 	}
 	used := presented(hasBasic, form)
 	if len(used) > 1 {
-		return invalid("more than one authentication method")
+		return "", invalid("more than one authentication method")
 	}
 	got := None
 	if len(used) == 1 {
@@ -107,20 +108,20 @@ func (c *clientAuth) Authenticate(ctx context.Context, form url.Values, header h
 		for i, m := range c.methods {
 			names[i] = string(m)
 		}
-		return invalid(fmt.Sprintf("registered %s, sent %s", strings.Join(names, " or "), got))
+		return "", invalid(fmt.Sprintf("registered %s, sent %s", strings.Join(names, " or "), got))
 	}
 	switch got {
 	case ClientSecretBasic:
-		return c.checkBasicSecret(basic)
+		return "", c.checkBasicSecret(basic)
 	case ClientSecretPost:
-		return c.checkSecret(form.Get("client_secret"))
+		return "", c.checkSecret(form.Get("client_secret"))
 	case PrivateKeyJWT:
 		if form.Get("client_assertion_type") != clientAssertionType {
-			return invalid("client_assertion_type")
+			return "", invalid("client_assertion_type")
 		}
 		return c.checkAssertion(ctx, form.Get("client_assertion"), aud, now)
 	}
-	return nil
+	return "", nil
 }
 
 func presented(hasBasic bool, form url.Values) []AuthMethod {
@@ -192,58 +193,75 @@ func (c *clientAuth) checkSecret(got string) error {
 	return nil
 }
 
-func (c *clientAuth) checkAssertion(ctx context.Context, raw string, aud Audience, now time.Time) error {
+func (c *clientAuth) checkAssertion(ctx context.Context, raw string, aud Audience, now time.Time) (AudForm, error) {
 	claims, err := idp.VerifySignature(ctx, raw, c.keys, assertionAlgs)
 	if errors.Is(err, idp.ErrKeysUnavailable) {
 		if keysTransient(err) { // a jwks_uri that cannot be fetched for now is not a failed authentication (§6.1)
-			return fmt.Errorf("%w: client assertion keys: %v", ErrUnavailable, err)
+			return "", fmt.Errorf("%w: client assertion keys: %v", ErrUnavailable, err)
 		}
-		return fmt.Errorf("%w: %v", ErrKeysRefused, err)
+		return "", fmt.Errorf("%w: %v", ErrKeysRefused, err)
 	}
 	if errors.Is(err, ErrKeysRefused) { // jwks_uri keys breaking the registered-key rules (clientKeys)
-		return err
+		return "", err
 	}
 	if err != nil {
-		return invalid("client assertion: " + err.Error())
+		return "", invalid("client assertion: " + err.Error())
 	}
 	if idp.StringClaim(claims, "iss") != c.id || idp.StringClaim(claims, "sub") != c.id {
-		return invalid("client assertion iss and sub must be the client ID")
+		return "", invalid("client assertion iss and sub must be the client ID")
 	}
-	if !aud.accepts(claims["aud"]) {
-		return invalid("client assertion aud is neither our token endpoint nor our issuer alone")
+	form := aud.form(claims["aud"])
+	if form == "" {
+		return "", invalid("client assertion aud is neither our token endpoint nor our issuer alone")
 	}
 	exp, err := idp.CheckTimes(claims, now, idp.TimeRules{MaxAhead: MaxAssertionLifetime})
 	switch {
 	case errors.Is(err, idp.ErrExpTooFarAhead):
-		return invalid("client assertion exp is more than 5 minutes ahead")
+		return "", invalid("client assertion exp is more than 5 minutes ahead")
 	case err != nil:
-		return invalid("client assertion " + err.Error())
+		return "", invalid("client assertion " + err.Error())
 	}
 	jti := idp.StringClaim(claims, "jti")
 	if jti == "" || len(jti) > MaxJTILen {
-		return invalid("client assertion jti missing or too long")
+		return "", invalid("client assertion jti missing or too long")
 	}
 	// The replay key is the client ID, 0x00 and the jti, so one client's jti never blocks another's.
 	seen, err := c.jti.Seen(ctx, c.id+"\x00"+jti, now, exp.Add(AssertionLeeway))
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrReplayCheckUnavailable, err)
+		return "", fmt.Errorf("%w: %w", ErrReplayCheckUnavailable, err)
 	}
 	if seen {
-		return invalid("client assertion replayed")
+		return "", invalid("client assertion replayed")
 	}
-	return nil
+	return form, nil
 }
 
-// accepts reports whether a client assertion's aud names this server: the token endpoint anywhere
-// in it (RFC 7523 §3), else the issuer as its sole value, a string or a one-element array (RFC 10070
-// §4). Both compare as exact strings (RFC 10070 §4: Simple String Comparison), so a trailing slash
-// or another case is another audience. RFC 10070 also refuses the token endpoint, and any value
-// beside the issuer; refusing those is step 2 of #997, a breaking change decided at a release cut.
-func (a Audience) accepts(aud any) bool {
-	if audienceContains(aud, a.TokenEndpoint) {
-		return true
+// AudForm is the form of an accepted client assertion's aud (#1061): the issuer alone, as RFC 10070
+// §4 requires, or one of the two forms byward still accepts and warns about until #1062.
+type AudForm string
+
+const (
+	AudIssuer                 AudForm = "issuer"                    // the issuer as the sole value
+	AudTokenEndpoint          AudForm = "token_endpoint"            // the token endpoint, alone or in an array
+	AudIssuerAndTokenEndpoint AudForm = "issuer_and_token_endpoint" // both, in an array
+)
+
+// form is the form of a client assertion's aud, or "" when it does not name this server. It
+// accepts the token endpoint anywhere in aud (RFC 7523 §3), else the issuer as its sole value, a
+// string or a one-element array (RFC 10070 §4). Both compare as exact strings (RFC 10070 §4: Simple
+// String Comparison), so a trailing slash or another case is another audience. RFC 10070 also
+// refuses the token endpoint, and any value beside the issuer; refusing those is step 2 of #997
+// (#1062), a breaking change decided at a release cut.
+func (a Audience) form(aud any) AudForm {
+	switch {
+	case a.Issuer != "" && idp.OnlyAudience(aud, a.Issuer):
+		return AudIssuer
+	case !audienceContains(aud, a.TokenEndpoint):
+		return ""
+	case a.Issuer != "" && audienceContains(aud, a.Issuer):
+		return AudIssuerAndTokenEndpoint
 	}
-	return a.Issuer != "" && idp.OnlyAudience(aud, a.Issuer)
+	return AudTokenEndpoint
 }
 
 func audienceContains(aud any, want string) bool {
