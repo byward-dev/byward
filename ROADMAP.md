@@ -87,10 +87,15 @@ The order of the next releases, with no dates promised:
     has no production users to keep through a rolling upgrade. The upgrade from v0.8 signs every user
     out once;
   - then the real client runs and the guide to connecting each client
-    ([#869](https://github.com/byward-dev/byward/issues/869));
-  - Harden-Runner in CI ([#265](https://github.com/byward-dev/byward/issues/265)).
-- **After v0.9:** DPoP when clients send it
-  ([#940](https://github.com/byward-dev/byward/issues/940)).
+    ([#869](https://github.com/byward-dev/byward/issues/869)).
+- **v0.10:** the MCP 2027-03-30 specification revision
+  ([#1067](https://github.com/byward-dev/byward/issues/1067)), shipped after that revision, and work
+  toward the [1.0 criteria](#10): the conformance lane green against the new revision, and OpenSSF
+  Best Practices silver ([#265](https://github.com/byward-dev/byward/issues/265), including
+  Harden-Runner in CI, and [#808](https://github.com/byward-dev/byward/issues/808)). Also the
+  security self-assessments ([#268](https://github.com/byward-dev/byward/issues/268)). DPoP
+  ([#940](https://github.com/byward-dev/byward/issues/940)) joins only once a major client sends it;
+  tool search in gateway mode waits for an MCP standard.
 
 ### Next authorization standards
 
