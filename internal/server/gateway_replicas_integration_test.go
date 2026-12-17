@@ -21,6 +21,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
@@ -254,6 +255,9 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	notice := func(kind string) string {
 		return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
 	}
+	listenNotice := func(kind string) string { // a listen's names its subscription
+		return strings.TrimSuffix(notice(kind), "}") + `,"params":{"_meta":{"io.modelcontextprotocol/subscriptionId":7}}}`
+	}
 	next := func(s stream) string {
 		d, _ := ssedata.Next(t, s.data, "event on "+s.who+"'s stream at replica "+s.at, 10*time.Second)
 		return d
@@ -273,15 +277,13 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 		t.Fatal(err)
 	}
 	for _, s := range streams {
-		notice := func(kind string) string {
-			if strings.HasSuffix(s.at, "listen") { // a listen's names its subscription
-				return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":7}}}`
-			}
-			return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
+		noticeOn := notice
+		if strings.HasSuffix(s.at, "listen") {
+			noticeOn = listenNotice
 		}
-		want := []string{notice("resources")}
+		want := []string{noticeOn("resources")}
 		if s.who == "alice" {
-			want = []string{notice("tools"), notice("resources")}
+			want = []string{noticeOn("tools"), noticeOn("resources")}
 		}
 		var got []string
 		for range want {
@@ -311,7 +313,7 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 		t.Fatalf("prompts/list with a down: %d %s, want a left out", w.Code, w.Body)
 	}
 	down.Store(false) // its background retry, a second later, finds it again
-	recovered := `{"jsonrpc":"2.0","method":"notifications/prompts/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":7}}}`
+	recovered := listenNotice("prompts")
 	for _, s := range streams {
 		if !strings.HasSuffix(s.at, "listen") {
 			continue
@@ -358,7 +360,7 @@ func listenData(t *testing.T, h http.Handler, target, bearer string) <-chan stri
 	r, _ := http.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	r.Header = mcpHeader(bearer)
 	r.Header.Set("MCP-Protocol-Version", gateway.Version)
-	r.Header.Set("Mcp-Method", "subscriptions/listen")
+	r.Header.Set("Mcp-Method", mcpmessage.MethodListen)
 	data := streamOf(t, h, r, bearer)
 	select {
 	case d := <-data:

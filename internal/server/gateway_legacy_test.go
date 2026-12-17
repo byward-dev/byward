@@ -386,7 +386,8 @@ func openStream(t *testing.T, client *http.Client, bearer, sid string) *http.Res
 }
 
 // openListen opens a 2026-07-28 subscriptions/listen for tools list changes at the gateway resource
-// with client.
+// with client, as listenData in gateway_replicas_integration_test.go does for every kind; the caller
+// closes the response's body.
 func openListen(t *testing.T, client *http.Client, bearer string) *http.Response {
 	t.Helper()
 	r, _ := http.NewRequest(http.MethodPost, gatewayResource, strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"_meta":`+
