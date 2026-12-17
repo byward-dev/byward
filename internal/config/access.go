@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/byward-dev/byward/internal/permission"
 )
@@ -14,16 +16,16 @@ func (c *Config) Access() []permission.Grant {
 	rs := make([]permission.Resource, len(c.Resources))
 	for i := range c.Resources {
 		r := &c.Resources[i]
-		rs[i] = permission.Resource{Name: r.Name, Rules: r.Permissions, Callers: c.callers(r), Targets: map[string]string{}}
+		rs[i] = permission.Resource{Name: r.Name, Rules: r.Permissions, Callers: c.callers(r), Targets: map[string]string{}, Sends: map[string]string{}}
 		if !r.IsGateway() {
-			rs[i].Targets[""] = c.shownTarget(&r.Upstream)
+			rs[i].Targets[""], rs[i].Sends[""] = c.shownTarget(&r.Upstream), c.sends(&r.Upstream)
 			continue
 		}
 		rs[i].Upstreams = make([]string, len(r.Gateway))
 		for j := range r.Gateway {
 			u := &r.Gateway[j]
 			rs[i].Upstreams[j] = u.Name
-			rs[i].Targets[u.Name] = c.shownTarget(u)
+			rs[i].Targets[u.Name], rs[i].Sends[u.Name] = c.shownTarget(u), c.sends(u)
 		}
 		rs[i].UsersOnly = map[string]bool{}
 		for _, n := range r.UsersOnly() {
@@ -40,6 +42,41 @@ func (c *Config) shownTarget(u *Upstream) string {
 		return c.ShownUpstreamURL(u)
 	}
 	return c.ValuesOfUpstream(u).display("upstream-command")
+}
+
+// sends is what byward sends u about each caller besides the request (permission.Grant.Sends):
+// an HTTP upstream's identity assertion with the claims it opted into, and the identity headers; and a
+// downstream token, by what decides what it grants: its scopes and, from an oidc IdP's token
+// exchange, its audience and the client that asks for it (#1059). Lists are sorted, so a reordering
+// is nothing new. Nothing with authentication off, where no caller is known.
+func (c *Config) sends(u *Upstream) string {
+	if c.NoAuth {
+		return ""
+	}
+	sorted := func(vs []string, sep string) string { return strings.Join(slices.Sorted(slices.Values(vs)), sep) }
+	var out []string
+	if u.URL != nil { // a stdio upstream gets the user in its environment, never an assertion (ADR-0016 §6)
+		a := fmt.Sprintf("assertion claims=%q", sorted(u.AssertionClaims, ","))
+		if u.AssertionUnverifiedEmail {
+			a += " unverified-email"
+		}
+		out = append(out, a)
+		if u.IdentityHeaders {
+			out = append(out, "identity-headers")
+		}
+	}
+	switch {
+	case !u.DownstreamTokens():
+	case c.IdP == "entra": // On-Behalf-Of, by the sign-in app registration (the idp condition's client)
+		out = append(out, fmt.Sprintf("downstream-token scopes=%q", sorted(u.OBOScopes, " ")))
+	default:
+		client := c.OBOClientID
+		if client == "" {
+			client = c.OIDCClientID
+		}
+		out = append(out, fmt.Sprintf("downstream-token audience=%q scopes=%q client=%q", u.OBOAudience, sorted(u.OBOScopes, " "), client))
+	}
+	return strings.Join(out, "; ")
 }
 
 // callers are who reaches r before any rule (permission.Callers): with authentication off, anyone;
@@ -106,7 +143,9 @@ func (c *Config) callers(r *Resource) permission.Callers {
 // that no field's text can stand for another's: a claim name may hold spaces, and a subject claim
 // of `sub oidc-audience=x` must not read as the audience x. ID-JAG redemption is another
 // way in, whose token may come from another issuer (the okta preset's org server, ADR-0034 §2), so
-// turning it on or off is a new IdP too.
+// turning it on or off is a new IdP too. So are the sign-in scopes, sorted: at some IdPs a scope
+// decides which claims arrive, which the gate and the rules read, and the token they shape is the one
+// byward exchanges; per IdP this is unverified, so any change fails closed (#1059).
 func (c *Config) idpConditions(entra bool) []permission.Condition {
 	jag := ""
 	if c.IDJAG {
@@ -120,6 +159,9 @@ func (c *Config) idpConditions(entra bool) []permission.Condition {
 		c.IdP, c.OIDCIssuer, c.OIDCClientID, c.OIDCRolesClaim, c.OIDCGroupsClaim, c.OIDCSubjectClaim)
 	if c.OIDCAudience != "" {
 		id += fmt.Sprintf(" oidc-audience=%q", c.OIDCAudience)
+	}
+	if len(c.OIDCScopes) > 0 {
+		id += fmt.Sprintf(" oidc-scopes=%q", strings.Join(slices.Sorted(slices.Values(c.OIDCScopes)), " "))
 	}
 	id += jag
 	return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{id}, false)}

@@ -102,6 +102,10 @@ What changed in each byward release, for the operators who run it. The format fo
     Changing an `oidc` IdP's subject claim or audience counts as new access too, so
     `--no-new-access` fails, and `--diff` names the setting. Each field of the `idp` condition is
     quoted, so a claim name that holds spaces cannot hide a change ([#1045](https://github.com/byward-dev/byward/issues/1045)).
+    So does a change to the sign-in scopes, or to what an upstream is sent about each caller: the
+    identity assertion's claims, the identity headers, or a downstream token's scopes, audience or
+    client, which `--explain` and `--diff` print on a `sends` line. A test classifies every setting
+    and resources-file key as access or not, so a new one can't be missed ([#1059](https://github.com/byward-dev/byward/issues/1059)).
   - A 2025-11-25 client hears `notifications/tools/list_changed`, and its prompts and resources
     counterparts, on its session's `GET` stream, which used to get `405`; its `initialize` answer now
     declares `listChanged`. A change reaches the caller's sessions on every replica, through the store,

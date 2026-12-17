@@ -99,12 +99,13 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
 - **`--diff <baseline.json>`** compares the access with a report saved earlier from
   `check --offline --json`. It prints the grants added (`added`) and removed (`removed`), each with
   its conditions, and a count. A grant is new unless one baseline grant alone covers it: the same
-  resource, upstream, target and kind, the same name or every name, the same callers (users or apps) or
+  resource, upstream, target, what the upstream is sent and kind, the same name or every name, the same callers (users or apps) or
   anyone, and each list of the baseline grant met by every caller of the new one. A role or group
   added to a list, a list removed, a name, a caller set or an upstream given access count as new
   when they let in a caller, or reach a name, that the baseline did not. Another IdP, tenant, client,
-  claim roles and groups are read from, subject claim (`BYWARD_OIDC_SUBJECT_CLAIM`) or audience
-  (`BYWARD_OIDC_AUDIENCE`), or ID-JAG redemption turned on or off, always counts as new. A rule
+  claim roles and groups are read from, subject claim (`BYWARD_OIDC_SUBJECT_CLAIM`), audience
+  (`BYWARD_OIDC_AUDIENCE`) or sign-in scopes (`BYWARD_OIDC_SCOPES`), or ID-JAG redemption turned on
+  or off, always counts as new. A rule
   that only repeats access the baseline gives does not. Two grants that only together cover a
   new one leave it new, so the check fails closed.
 
@@ -113,10 +114,35 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   (`upstream a at http://a:9000/mcp`). A name pointed at another server is new access; a change the
   display hides, such as in a URL's query or a stdio argument, is not seen. A baseline saved by a byward without targets makes every grant new,
   and the check says to re-save the baseline.
+
+  What an upstream is sent about each caller is part of each grant too, and `--explain` and `--diff`
+  print it on a `sends` line under the grant's line:
+
+  ```text
+           sends assertion claims="email,roles"; identity-headers; downstream-token audience="orders-api" scopes="orders.read" client="byward"
+  ```
+
+  It lists the identity assertion's claims (`BYWARD_ASSERTION_CLAIMS`), with `unverified-email` under
+  `BYWARD_ASSERTION_UNVERIFIED_EMAIL`, and `identity-headers` (`BYWARD_IDENTITY_HEADERS`), for an
+  HTTP upstream. It also lists a downstream token's scopes (`BYWARD_OBO_SCOPES`); with the token
+  exchange, its audience (`BYWARD_OBO_AUDIENCE`) and the client that asks for it
+  (`BYWARD_OBO_CLIENT_ID`, or the sign-in client). Any change to it is new access, narrowing
+  included: it is new disclosure to the upstream, or a downstream token that grants something else.
+  Lists compare in any order. The sign-in scopes count as part of the IdP: a scope can decide which
+  claims arrive, and it shapes the token byward exchanges. Whether it does is unverified per IdP, so
+  any change fails closed.
+
+  Every other setting never changes the access. Which clients may register (`BYWARD_DCR`,
+  `BYWARD_CIMD` and its host lists, `BYWARD_CLIENT_DENYLIST`, `BYWARD_STATIC_CLIENTS_FILE`) is out of
+  scope; every client still needs a user who passes the gate and consents. Credentials, header
+  names, timeouts and consent wording don't change it either. A test lists every setting and
+  resources-file key with its reason (`internal/config/accesswalk_test.go`), and a new one fails it
+  until it is classified.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
   standard error. Narrowing a list, a name or a caller set never fails it; another IdP, tenant,
   client, claim roles and groups are read from, a changed subject claim, an audience set, changed or
-  unset, or ID-JAG redemption turned on or off, does. The added lines' `idp` condition names the
+  unset, a sign-in scope added or removed, ID-JAG redemption turned on or off, or any change to what an
+  upstream is sent, does. The added lines' `idp` condition names the
   setting, such as `oidc-subject-claim="email"` or `oidc-audience="https://api.example.com"`, or the
   removed lines' for an audience unset. Each field of the `idp` condition is labelled and quoted, so
   a claim name that holds spaces never reads as another field. Run it in CI against the report of

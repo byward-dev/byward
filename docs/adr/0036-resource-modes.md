@@ -833,6 +833,17 @@ summarised where it decides something.
            and quoted (decided by the coordinating session after the round-2 sweep): a claim name
            may hold spaces, and `--no-new-access` reviews configurations others write, so no field's
            text may stand for another's.
+         - _Amended 2026-12-17 (#1059, decided by the coordinating session on the plan):_ a test
+           walks the registry and the resources file's schema, and classifies every setting and key
+           that could change access as part of it, or as never changing it, with a reason; a new
+           one fails the test until it is classified. The sign-in scopes join the IdP value: a scope
+           can decide which claims arrive and shapes the token byward exchanges, which is unverified
+           per IdP, so any change fails closed. Each grant also carries what its upstream is sent
+           about each caller (`sends`): the identity assertion's claims, the identity headers, and a
+           downstream token's scopes, audience and client. It is compared exactly, since any change
+           is new disclosure to the upstream, or a downstream token that grants something else.
+           Which clients may register is out of scope: every client still needs a user who passes
+           the gate and consents.
          - The `doctor` warning moved out of S12 to #1042, since doctor never lists an upstream and
            lists are per caller (§20).
     7. **Later kinds:** `tenants` (it needs the tenant ID sealed in the proxy token), `users`, `clients`,

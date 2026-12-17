@@ -95,7 +95,7 @@ func TestABaselineReportIsReadStrictlyWithoutQuotingIt(t *testing.T) {
 // only in another field is. A field added later must be set down here, so that --no-new-access
 // cannot fail open on it.
 func TestCoversReadsEveryFieldThatSaysWhereWhatOrToWhom(t *testing.T) {
-	base := Grant{Resource: "g", Upstream: "a", Target: "http://a:9000/mcp", Kind: Tools, Name: "x", Principal: PrincipalUser,
+	base := Grant{Resource: "g", Upstream: "a", Target: "http://a:9000/mcp", Sends: `assertion claims="roles"`, Kind: Tools, Name: "x", Principal: PrincipalUser,
 		Conditions: []Condition{cond(CondRoles, "Admin")}, CallerSet: "s", Rule: "a.tools[0]", Toolset: "t"}
 	other := func(v reflect.Value) {
 		switch v.Kind() {
@@ -105,7 +105,7 @@ func TestCoversReadsEveryFieldThatSaysWhereWhatOrToWhom(t *testing.T) {
 			v.Set(reflect.Zero(v.Type()))
 		}
 	}
-	grantFields := map[string]bool{"Resource": true, "Upstream": true, "Target": true, "Kind": true, "Name": true, "Principal": true,
+	grantFields := map[string]bool{"Resource": true, "Upstream": true, "Target": true, "Sends": true, "Kind": true, "Name": true, "Principal": true,
 		"Conditions": true, "CallerSet": false, "Rule": false, "Toolset": false}
 	condFields := map[string]bool{"Kind": true, "Values": true, "From": false}
 	for typ, fields := range map[reflect.Type]map[string]bool{reflect.TypeFor[Grant](): grantFields, reflect.TypeFor[Condition](): condFields} {

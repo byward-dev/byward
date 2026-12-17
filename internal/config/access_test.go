@@ -354,6 +354,7 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 	google := readContext{env: with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), files: oidcFiles}
 	stdio := readContext{env: without("BYWARD_UPSTREAM_URL")(slices.Clone(base)), files: baseFiles}
 	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
+	const oboRead, oboWrite = "api://00000000-0000-0000-0000-000000000003/read", "api://00000000-0000-0000-0000-000000000003/write"
 	for name, tc := range map[string]struct {
 		idp readContext
 		// from and to are settings, one per line.
@@ -406,6 +407,17 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 		"a hosted domain added to the gate":      {google, "BYWARD_GATE_HOSTED_DOMAINS=a.example", "BYWARD_GATE_HOSTED_DOMAINS=a.example,b.example", true, ""},
 		"an app client ID added to the gate":     {apps, "BYWARD_APP_CLIENT_IDS=" + t1, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, true, ""},
 		"an app client ID removed from the gate": {apps, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, "BYWARD_APP_CLIENT_IDS=" + t1, false, ""},
+		// #1059: the sign-in scopes, and what an upstream is sent, compare exactly but in any order.
+		"a sign-in scope added": {idp: oidc, from: "BYWARD_OIDC_SCOPES=team", to: "BYWARD_OIDC_SCOPES=team,groups", isNew: true,
+			names: `oidc-scopes="groups team"`},
+		"a sign-in scope removed":                    {idp: oidc, from: "BYWARD_OIDC_SCOPES=team,groups", to: "BYWARD_OIDC_SCOPES=team", isNew: true, names: `oidc-scopes="team"`},
+		"the sign-in scopes reordered":               {oidc, "BYWARD_OIDC_SCOPES=team,groups", "BYWARD_OIDC_SCOPES=groups,team", false, ""},
+		"an Entra downstream token's scopes widened": {entra, "BYWARD_OBO_SCOPES=" + oboRead, "BYWARD_OBO_SCOPES=" + oboRead + " " + oboWrite, true, ""},
+		"the exchange's scopes widened":              {oidc, "BYWARD_OBO_AUDIENCE=downstream\nBYWARD_OBO_SCOPES=read", "BYWARD_OBO_SCOPES=read write", true, ""},
+		"the exchange's scopes reordered":            {oidc, "BYWARD_OBO_AUDIENCE=downstream\nBYWARD_OBO_SCOPES=read write", "BYWARD_OBO_SCOPES=write read", false, ""},
+		"the assertion's claims reordered":           {entra, "BYWARD_ASSERTION_CLAIMS=roles,email", "BYWARD_ASSERTION_CLAIMS=email,roles", false, ""},
+		// Narrowing what the upstream is sent fails closed too: an upstream may read a claim's absence.
+		"a claim taken out of the assertion": {entra, "BYWARD_ASSERTION_CLAIMS=roles,email", "BYWARD_ASSERTION_CLAIMS=roles", true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			from, to := strings.Split(tc.from, "\n"), strings.Split(tc.to, "\n")

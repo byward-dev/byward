@@ -74,14 +74,17 @@ func Fold(kind, v string, entra bool) string {
 // Upstream is "" for a resource in direct mode. Target is the server that upstream reaches, as
 // --print-config shows it (a URL's path parameters, query and fragment hidden; a stdio command is its program and
 // how many arguments), so a name repointed at another server is new access; a report written before
-// it has none, so all of its grants are. CallerSet, Rule and Toolset say which caller set,
-// rule ("<upstream>.<kind>[<i>]", as Decide and the audit name it) and toolset give it; all three
-// are "" where the upstream has no rules, but for an app-only caller beside a resources file,
-// whose CallerSet there is the set it passes the gate by.
+// it has none, so all of its grants are. Sends is what byward sends that upstream about each caller
+// besides the request (the identity assertion's claims, the identity headers, a downstream token's
+// audience, scopes and client), so new disclosure to the upstream is new access too; "" for nothing.
+// CallerSet, Rule and Toolset say which caller set, rule ("<upstream>.<kind>[<i>]", as Decide and the
+// audit name it) and toolset give it; all three are "" where the upstream has no rules, but for an
+// app-only caller beside a resources file, whose CallerSet there is the set it passes the gate by.
 type Grant struct {
 	Resource   string      `json:"resource"`
 	Upstream   string      `json:"upstream,omitempty"`
 	Target     string      `json:"target"`
+	Sends      string      `json:"sends,omitempty"`
 	Kind       Kind        `json:"kind"`
 	Name       string      `json:"name"`
 	Principal  string      `json:"principal"`
@@ -110,13 +113,14 @@ type AppGate struct {
 }
 
 // Resource is one resource's access, as Access reads it: its name, its gateway upstreams in order
-// (nil in direct mode), each one's target by name ("" in direct mode; Grant.Target), its compiled
-// rules (nil without any), who reaches it, and the upstreams an app-only caller never reaches: those
-// that need On-Behalf-Of, which acts for a user (ADR-0036 §7).
+// (nil in direct mode), each one's target and what it is sent by name ("" in direct mode;
+// Grant.Target, Grant.Sends), its compiled rules (nil without any), who reaches it, and the upstreams
+// an app-only caller never reaches: those that need On-Behalf-Of, which acts for a user (ADR-0036 §7).
 type Resource struct {
 	Name      string
 	Upstreams []string
 	Targets   map[string]string
+	Sends     map[string]string
 	Rules     *Rules
 	Callers   Callers
 	UsersOnly map[string]bool
@@ -166,7 +170,7 @@ func open(r Resource, u string) []Grant {
 	var out []Grant
 	for _, p := range r.principals(u) {
 		for _, k := range Kinds {
-			out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Kind: k, Name: Wildcard, Principal: p.who, Conditions: p.conds, CallerSet: p.set})
+			out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Sends: r.Sends[u], Kind: k, Name: Wildcard, Principal: p.who, Conditions: p.conds, CallerSet: p.set})
 		}
 	}
 	return out
@@ -248,7 +252,7 @@ func (r Resource) ruleGrants(u string, k Kind, i int, cr compiled) []Grant {
 		}
 		for _, p := range callers {
 			for _, n := range names {
-				out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Kind: k, Name: n, Principal: p.who, Conditions: p.conds,
+				out = append(out, Grant{Resource: r.Name, Upstream: u, Target: r.Targets[u], Sends: r.Sends[u], Kind: k, Name: n, Principal: p.who, Conditions: p.conds,
 					CallerSet: cr.setNames[j], Rule: fmt.Sprintf("%s.%s[%d]", u, k, i), Toolset: cr.toolsetOf[n]})
 			}
 		}
@@ -257,13 +261,13 @@ func (r Resource) ruleGrants(u string, k Kind, i int, cr compiled) []Grant {
 }
 
 // Covers reports whether b gives every caller N gives the same name, so that n is no new access:
-// the same resource, upstream, target and kind (a baseline grant without a target, from a report
-// written before targets, covers nothing); b's name is n's or Wildcard; b's principal is n's or Anyone;
+// the same resource, upstream, target, what it is sent, and kind (a baseline grant without a target,
+// from a report written before targets, covers nothing); b's name is n's or Wildcard; b's principal is n's or Anyone;
 // and each condition of b is met by every caller n admits, as some condition of n of the same kind
 // whose values are all b's. It never covers a grant b does not cover alone, so two grants that
 // together cover n still leave n new: --no-new-access fails closed.
 func Covers(b, n Grant) bool {
-	if b.Resource != n.Resource || b.Upstream != n.Upstream || b.Target == "" || b.Target != n.Target || b.Kind != n.Kind {
+	if b.Resource != n.Resource || b.Upstream != n.Upstream || b.Target == "" || b.Target != n.Target || b.Sends != n.Sends || b.Kind != n.Kind {
 		return false
 	}
 	if b.Name != Wildcard && b.Name != n.Name {
