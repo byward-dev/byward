@@ -1,6 +1,10 @@
 package config
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/byward-dev/byward/internal/idp"
+)
 
 // oidcScopes are login scopes, never a downstream API's.
 var oidcScopes = map[string]bool{"openid": true, "profile": true, "email": true, "offline_access": true}
@@ -10,7 +14,7 @@ var oidcScopes = map[string]bool{"openid": true, "profile": true, "email": true,
 // https:// or api:// URI, or an app ID (a GUID), as for an API known by its application ID, e.g.
 // AKS's server app 6dae42f8-4368-4678-94ff-3960e28e3630/.default (#196).
 func scopeSlash(s string) int {
-	if id, scope, ok := strings.Cut(s, "/"); ok && isGUID(id) && scope != "" && !strings.Contains(scope, "/") {
+	if id, scope, ok := strings.Cut(s, "/"); ok && idp.IsGUID(id) && scope != "" && !strings.Contains(scope, "/") {
 		return len(id)
 	}
 	for _, scheme := range []string{"https://", "api://"} {

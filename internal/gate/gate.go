@@ -311,7 +311,7 @@ func domains(what string, in []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, s := range in {
 		d := strings.ToLower(s)
-		if !validDomain(d) {
+		if !ValidDomain(d) {
 			return nil, fieldErr(what, "an entry is not a domain name (no @, no wildcards)") // config refuses it first (#495); never echoed
 		}
 		out[d] = true
@@ -319,7 +319,10 @@ func domains(what string, in []string) (map[string]bool, error) {
 	return out, nil
 }
 
-func validDomain(d string) bool {
+// ValidDomain is the domain rule for a claim's domain, given in lower case: a host name of at least
+// two labels, each of letters, digits and hyphens, no hyphen at either end. internal/host holds a
+// different rule (ADR-0032's WHATWG host, which allows what a claim's domain does not).
+func ValidDomain(d string) bool {
 	if len(d) == 0 || len(d) > 253 || !strings.Contains(d, ".") || strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") {
 		return false
 	}

@@ -273,24 +273,6 @@ func parseSecretExpiry(val Value) (time.Time, error) {
 	return time.Time{}, refusedForm(val, whole, raw, "a date such as 2027-11-06 or an RFC 3339 time", "it is neither")
 }
 
-// isGUID is idp.IsGUID's rule, a second copy (as validDomain is of gate's).
-func isGUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i, r := range s {
-		switch {
-		case i == 8 || i == 13 || i == 18 || i == 23:
-			if r != '-' {
-				return false
-			}
-		case !strings.ContainsRune("0123456789abcdefABCDEF", r):
-			return false
-		}
-	}
-	return true
-}
-
 // parseIssuer reads BYWARD_OIDC_ISSUER as given; empty means a preset's issuer or none. It refuses,
 // before the startup log lists the settings, every issuer the oidc adapter would refuse for its form,
 // and one with a user name or password, a query or a fragment, which an issuer never has (OpenID

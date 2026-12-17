@@ -116,11 +116,11 @@ func TestADomainGivenWhereAGUIDListEntryBelongsIsNamedAsADomain(t *testing.T) {
 	}
 }
 
-// Config's copies of gate's rules for names, GUIDs and domain names are gate's: an entry config
-// accepts, gate accepts, and one config refuses, gate refuses for that rule, so the backstop never
-// refuses what config let through, and a change on either side fails here, not in review.
+// Config's copy of gate's name rule is gate's: an entry config accepts, gate accepts, and one config
+// refuses, gate refuses for that rule, so the backstop never refuses what config let through, and a
+// change on either side fails here, not in review. GUIDs and domain names need no comparison: config
+// calls idp.IsGUID and gate.ValidDomain (#1046).
 func TestConfigsGateRulesAreGates(t *testing.T) {
-	const tenant = "11111111-1111-4111-8111-111111111111"
 	for _, rule := range []struct {
 		name    string
 		entries []string
@@ -133,18 +133,6 @@ func TestConfigsGateRulesAreGates(t *testing.T) {
 			func(s string) (gate.Rules, gate.Options) {
 				return gate.Rules{Roles: []string{s}}, gate.Options{IdP: gate.Generic}
 			}, "not a valid name"},
-		{"GUIDs", []string{tenant, strings.ToUpper(tenant), "11111111111141118111111111111111", tenant[:35], tenant + "1", "{" + tenant[1:35] + "}", "g1111111-1111-4111-8111-111111111111", "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEF"},
-			isGUID,
-			func(s string) (gate.Rules, gate.Options) {
-				return gate.Rules{Groups: []string{s}}, gate.Options{IdP: gate.Entra, Tenant: tenant}
-			}, "not a GUID"},
-		{"domain names", []string{"example.com", "a.b.c.example", "xn--bcher-kva.example", "EXAMPLE.com", "a-b.example",
-			"example", ".example.com", "example.com.", "a..b", "-a.example", "a-.example", "*.example.com", "a_b.example",
-			"user@example.com", strings.Repeat("a", 63) + ".example", strings.Repeat("a", 64) + ".example", strings.Repeat("a.", 126) + "a", strings.Repeat("a.", 126) + "ab"},
-			func(s string) bool { return validDomain(strings.ToLower(s)) },
-			func(s string) (gate.Rules, gate.Options) {
-				return gate.Rules{EmailDomains: []string{s}}, gate.Options{IdP: gate.Generic}
-			}, "not a domain name"},
 	} {
 		for _, e := range rule.entries {
 			_, _, err := gate.New(rule.gate(e))

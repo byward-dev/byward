@@ -336,3 +336,34 @@ func TestAResourcesRulesAreCheckedForTheIdP(t *testing.T) {
 		})
 	}
 }
+
+// A claim's domain, in lower case, is two or more labels of letters, digits and hyphens, no hyphen
+// at either end, each at most 63 characters and at most 253 in all: no @, wildcard, underscore,
+// capital or empty label.
+func TestValidDomainTakesHostNamesOfTwoOrMoreLabels(t *testing.T) {
+	for d, want := range map[string]bool{
+		"example.com":                        true,
+		"a.b.c.example":                      true,
+		"xn--bcher-kva.example":              true,
+		"a-b.example":                        true,
+		strings.Repeat("a", 63) + ".example": true,
+		strings.Repeat("a.", 126) + "a":      true, // 253 characters
+		strings.Repeat("a.", 126) + "ab":     false,
+		strings.Repeat("a", 64) + ".example": false,
+		"EXAMPLE.com":                        false, // config lowers the case first
+		"example":                            false,
+		".example.com":                       false,
+		"example.com.":                       false,
+		"a..b":                               false,
+		"-a.example":                         false,
+		"a-.example":                         false,
+		"*.example.com":                      false,
+		"a_b.example":                        false,
+		"user@example.com":                   false,
+		"":                                   false,
+	} {
+		if got := ValidDomain(d); got != want {
+			t.Errorf("ValidDomain(%q) = %v, want %v", d, got, want)
+		}
+	}
+}

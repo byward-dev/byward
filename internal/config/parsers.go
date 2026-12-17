@@ -9,6 +9,9 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/byward-dev/byward/internal/gate"
+	"github.com/byward-dev/byward/internal/idp"
 )
 
 // The shared parsers (ADR-0031 §1): of a word, a boolean, a whole number, a duration, free text, page
@@ -184,9 +187,9 @@ func guidsOf(what string) entryCheck {
 // guidReason is why s is not a GUID, or "": a domain name is named as one, the likely mistake.
 func guidReason(s string) string {
 	switch {
-	case isGUID(s):
+	case idp.IsGUID(s):
 		return ""
-	case validDomain(strings.ToLower(s)):
+	case gate.ValidDomain(strings.ToLower(s)):
 		return "it looks like a domain name, not a GUID"
 	}
 	return "it is not a GUID"
@@ -226,30 +229,8 @@ var appRoleValues = entryCheck{"app role values, each at most 120 letters, digit
 
 // domainNames is a list of domain names, as gate takes them: no @, no wildcards.
 var domainNames = entryCheck{"domain names such as example.com, without @ or wildcards", func(s string) string {
-	if validDomain(strings.ToLower(s)) {
+	if gate.ValidDomain(strings.ToLower(s)) {
 		return ""
 	}
 	return "it is not a domain name"
 }}
-
-// validDomain is gate's domain rule: a host name of at least two labels, each of letters, digits
-// and hyphens, no hyphen at either end. config keeps its own copy, as it keeps isGUID's (config
-// already reaches idp and go-jose through registration), and internal/host holds a different rule (ADR-0032's
-// WHATWG host, which allows what a claim's domain does not). TestConfigsGateRulesAreGates, not
-// review, keeps the two copies in step.
-func validDomain(d string) bool {
-	if len(d) == 0 || len(d) > 253 || !strings.Contains(d, ".") || strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") {
-		return false
-	}
-	for _, label := range strings.Split(d, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, r := range label {
-			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
-				return false
-			}
-		}
-	}
-	return true
-}
