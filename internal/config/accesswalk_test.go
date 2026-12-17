@@ -14,7 +14,8 @@ import (
 // (permission.Grant: its IdP condition, gate lists, target, what the upstream is sent, or rules) or
 // never changes it, and why. from and to are a sample change that shows it: settings, one per line,
 // loaded over the setting's readContextOf (or ctx); or, with file, resources files loaded by
-// loadAccess over ctx's settings, if any. A credential, key or certificate file has no sample: the reason says why.
+// loadAccess over ctx's env, or else BYWARD_GATE_ROLES=Admin,User. A credential, key or
+// certificate file has no sample: the reason says why.
 type accessEntry struct {
 	access   bool
 	reason   string
@@ -41,19 +42,17 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 		return accessEntry{access: access, reason: reason, from: from, to: to, file: true}
 	}
 	rules := permissionsFile(okCallers, okRules)
-	edit := func(old, new string) string {
-		if !strings.Contains(rules, old) {
+	// edit is base with old, which must be in it, replaced by new.
+	edit := func(base, old, new string) string {
+		if !strings.Contains(base, old) {
 			panic("accessWalk: no " + old + " in the sample file")
 		}
-		return strings.Replace(rules, old, new, 1)
+		return strings.Replace(base, old, new, 1)
 	}
 	// apps is #975's app caller sets; its samples load over its own settings.
 	apps := accessFiles["app caller sets at two gateway resources, beside a direct one"]
 	appFile := func(reason, old, new string) accessEntry {
-		if !strings.Contains(apps.file, old) {
-			panic("accessWalk: no " + old + " in the app sample file")
-		}
-		return accessEntry{access: true, reason: reason, from: apps.file, to: strings.Replace(apps.file, old, new, 1), file: true, ctx: &readContext{env: apps.env}}
+		return accessEntry{access: true, reason: reason, from: apps.file, to: edit(apps.file, old, new), file: true, ctx: &readContext{env: apps.env}}
 	}
 	credential := func(of string) accessEntry {
 		return accessEntry{reason: "a credential byward proves itself with as " + of + "; which one it proves is its own setting's"}
@@ -142,22 +141,22 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 	}
 	keys = map[string]accessEntry{
 		"$schema":   file(false, "an editor's, which byward does not read", rules, `{"$schema": "https://example.com/s.json", `+strings.TrimPrefix(rules, "{")),
-		"name":      file(true, "the resource, or the upstream, a grant is of", rules, edit(`"name": "b"`, `"name": "c"`)),
-		"path":      file(false, "where the resource is served, not who reaches it", rules, edit(`"path": "/mcp"`, `"path": "/tools"`)),
-		"upstreams": file(true, "the upstreams a resource reaches", rules, edit(`{"name": "b", "upstream-url": "http://b:9000/mcp"}`, `{"name": "b", "upstream-url": "http://b:9000/mcp"}, {"name": "c", "upstream-url": "http://c:9000/mcp"}`)),
+		"name":      file(true, "the resource, or the upstream, a grant is of", rules, edit(rules, `"name": "b"`, `"name": "c"`)),
+		"path":      file(false, "where the resource is served, not who reaches it", rules, edit(rules, `"path": "/mcp"`, `"path": "/tools"`)),
+		"upstreams": file(true, "the upstreams a resource reaches", rules, edit(rules, `{"name": "b", "upstream-url": "http://b:9000/mcp"}`, `{"name": "b", "upstream-url": "http://b:9000/mcp"}, {"name": "c", "upstream-url": "http://c:9000/mcp"}`)),
 		// merged is the only view yet: when the search view is built, the sample must turn it on.
-		"tools-view":       file(false, "how tools/list names the tools, not which", rules, edit(`"path": "/mcp",`, `"path": "/mcp", "tools-view": "merged",`)),
-		"callers":          file(true, "the caller sets a rule allows", rules, edit(`"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`)),
-		"roles":            file(true, "a caller set's roles", rules, edit(`"admins": {"roles": ["Admin"]}`, `"admins": {"roles": ["Admin", "User"]}`)),
-		"groups":           file(true, "a caller set's groups", rules, edit(`0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`)),
+		"tools-view":       file(false, "how tools/list names the tools, not which", rules, edit(rules, `"path": "/mcp",`, `"path": "/mcp", "tools-view": "merged",`)),
+		"callers":          file(true, "the caller sets a rule allows", rules, edit(rules, `"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`)),
+		"roles":            file(true, "a caller set's roles", rules, edit(rules, `"admins": {"roles": ["Admin"]}`, `"admins": {"roles": ["Admin", "User"]}`)),
+		"groups":           file(true, "a caller set's groups", rules, edit(rules, `0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`)),
 		"app-roles":        appFile("an app caller set's app roles", `"bots": {"app-roles": ["Robot"]}`, `"bots": {"app-roles": ["Robot", "Droid"]}`),
 		"app-client-ids":   appFile("the clients an app caller set narrows to", `, "app-client-ids": ["`+accessApp+`"]`, ``),
 		"gate-app-callers": appFile("the app caller sets a gate admits", `"gate-app-callers": ["bots"],`, `"gate-app-callers": ["bots", "ci"],`),
-		"toolsets":         file(true, "the names a toolset gives", rules, edit(`["list", "get"]`, `["list", "get", "put"]`)),
-		"tools":            file(true, "an upstream's tool rules", rules, edit(`"tools": [{"callers": ["staff"]`, `"tools": [{"callers": ["staff", "spare"]`)),
-		"prompts":          file(true, "an upstream's prompt rules", rules, edit(`"allow": ["summary"]`, `"allow": ["*"]`)),
-		"resources":        file(true, "an upstream's resource rules", rules, edit(`"allow": ["file:///a"]`, `"allow": ["file:///a", "file:///b"]`)),
-		"allow":            file(true, "the names a rule allows", rules, edit(`"allow": ["summary"]`, `"allow": ["summary", "draft"]`)),
+		"toolsets":         file(true, "the names a toolset gives", rules, edit(rules, `["list", "get"]`, `["list", "get", "put"]`)),
+		"tools":            file(true, "an upstream's tool rules", rules, edit(rules, `"tools": [{"callers": ["staff"]`, `"tools": [{"callers": ["staff", "spare"]`)),
+		"prompts":          file(true, "an upstream's prompt rules", rules, edit(rules, `"allow": ["summary"]`, `"allow": ["*"]`)),
+		"resources":        file(true, "an upstream's resource rules", rules, edit(rules, `"allow": ["file:///a"]`, `"allow": ["file:///a", "file:///b"]`)),
+		"allow":            file(true, "the names a rule allows", rules, edit(rules, `"allow": ["summary"]`, `"allow": ["summary", "draft"]`)),
 	}
 	return settings, keys
 }
