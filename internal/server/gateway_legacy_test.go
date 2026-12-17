@@ -385,13 +385,16 @@ func openStream(t *testing.T, client *http.Client, bearer, sid string) *http.Res
 	return res
 }
 
+// toolsListen is a 2026-07-28 subscriptions/listen with id 7 for tools list changes.
+var toolsListen = `{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
+	gateway.Version + `"},"notifications":{"toolsListChanged":true}}}`
+
 // openListen opens a 2026-07-28 subscriptions/listen for tools list changes at the gateway resource
 // with client, as listenData in gateway_replicas_integration_test.go does for every kind; the caller
 // closes the response's body.
 func openListen(t *testing.T, client *http.Client, bearer string) *http.Response {
 	t.Helper()
-	r, _ := http.NewRequest(http.MethodPost, gatewayResource, strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"_meta":`+
-		`{"io.modelcontextprotocol/protocolVersion":"`+gateway.Version+`"},"notifications":{"toolsListChanged":true}}}`))
+	r, _ := http.NewRequest(http.MethodPost, gatewayResource, strings.NewReader(toolsListen))
 	r.Header = mcpHeader(bearer)
 	r.Header.Set("MCP-Protocol-Version", gateway.Version)
 	r.Header.Set("Mcp-Method", mcpmessage.MethodListen)
@@ -466,8 +469,6 @@ func TestAGatewayResourcesClientStreamsAreCappedApartFromItsCalls(t *testing.T) 
 func TestAListenWhoseMcpMethodIsNotItsOwnOpensNoStream(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
 	access, _ := e.tokenFor(gatewayResource)
-	body := `{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
-		gateway.Version + `"},"notifications":{"toolsListChanged":true}}}`
 	for name, method := range map[string]string{"no Mcp-Method": "", "Mcp-Method tools/list": "tools/list", "Mcp-Method in another case": "Subscriptions/Listen"} {
 		t.Run(name, func(t *testing.T) {
 			h := mcpHeader(access)
@@ -477,7 +478,7 @@ func TestAListenWhoseMcpMethodIsNotItsOwnOpensNoStream(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // ends a stream opened by mistake
 			defer cancel()
-			r := httptest.NewRequestWithContext(ctx, http.MethodPost, gatewayResource, strings.NewReader(body))
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, gatewayResource, strings.NewReader(toolsListen))
 			r.Header = h
 			w := httptest.NewRecorder()
 			e.public.ServeHTTP(w, r)

@@ -423,8 +423,9 @@ func mcpMethods(next http.Handler) http.Handler {
 	})
 }
 
-// admit caps concurrent requests to upstream u: GET streams against maxStreams, everything else
-// against maxRequests, which 0 leaves uncapped; over a cap the answer is 503 with Retry-After.
+// admit caps concurrent requests to upstream u: GET streams and subscriptions/listen against
+// maxStreams, everything else against maxRequests, which 0 leaves uncapped; over a cap the answer is
+// 503 with Retry-After.
 func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, next http.Handler) http.Handler {
 	var requests chan struct{} // nil: uncapped
 	if maxRequests > 0 {
