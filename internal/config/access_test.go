@@ -114,7 +114,7 @@ func walkNames(t *testing.T, c *Config, r *Resource, grants []permission.Grant, 
 	for _, u := range ups {
 		for _, k := range permission.Kinds {
 			for _, n := range append(namesOf(r, u, k), "unlisted") {
-				want := admitted && !(principal == permission.PrincipalApp && usersOnly[u])
+				want := admitted && (principal != permission.PrincipalApp || !usersOnly[u])
 				if want && u != "" {
 					_, want = r.Permissions.Decide(id, true, u, k, n)
 				}
