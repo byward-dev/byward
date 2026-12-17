@@ -1,0 +1,366 @@
+package gateway
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
+	"github.com/byward-dev/byward/internal/testutil/memstore"
+)
+
+// listening reports whether a GET listener runs in any of upstream's sessions at g.
+func listening(g *Gateway, upstream string) bool {
+	st := g.states[upstream]
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, s := range st.sessions {
+		if s.listener != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// getState is what l saw of GETs: the streams opened, all GETs, and the streams open now.
+func getState(l *legacyUpstream) (gets []string, tries, open int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.gets), l.tries, l.open
+}
+
+// heardWithin is the next change of ch, failing the test after 5 s without one.
+func heardWithin(t *testing.T, ch <-chan ListChange) ListChange {
+	t.Helper()
+	select {
+	case c := <-ch:
+		return c
+	case <-time.After(5 * time.Second):
+		t.Fatal("no change heard")
+		return ListChange{}
+	}
+}
+
+// ADR-0036 §3, §10: the core holds a GET listener in each caller's session with a legacy upstream, as
+// byward's own request with the caller's identity. A list_changed the upstream sends on it reaches
+// that caller's streams on this replica and the store, never another caller's; any other message on
+// it is passed over.
+func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.T) {
+	l := &legacyUpstream{notices: make(chan string)}
+	events := memstore.New()
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+		c.Resource, c.Changes, c.Events, c.Replica = "g", NewHub(), events, "r1"
+	})
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	alice, cancel := g.c.Changes.Subscribe("g", "user\x00u1")
+	defer cancel()
+	bob, cancel2 := g.c.Changes.Subscribe("g", "user\x00u2")
+	defer cancel2()
+	postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+	waitFor(t, func() bool { gets, _, _ := getState(l); return len(gets) == 1 })
+	if gets, _, _ := getState(l); gets[0] != "s1/u1 own=true" {
+		t.Errorf("GET %s, want byward's own in u1's session s1", gets[0])
+	}
+	for _, msg := range []string{
+		`{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"x"}}`,
+		`{"jsonrpc":"2.0","id":"up-1","method":"ping"}`,
+		`{"jsonrpc":"2.0","method":"notifications/widgets/list_changed"}`,
+		notice("prompts"),
+		notice("tools"),
+	} {
+		l.notices <- msg
+	}
+	for _, kind := range []string{"prompts", "tools"} {
+		if got, want := heardWithin(t, alice), (ListChange{Resource: "g", Caller: "user\x00u1", Upstream: "l", Kind: kind}); got != want {
+			t.Errorf("u1 heard %+v, want %+v", got, want)
+		}
+	}
+	if got := received(bob); len(got) != 0 {
+		t.Errorf("u2 heard %v, want nothing", got)
+	}
+	var es []store.Event
+	var err error
+	waitFor(t, func() bool {
+		es, _, err = events.EventsSince(context.Background(), 0, 10)
+		return err != nil || len(es) >= 2
+	}) // published after the hub
+	if err != nil || len(es) != 2 || es[0].Caller != "user\x00u1" || es[1].Caller != "user\x00u1" || es[0].Kind != "prompts" || es[1].Kind != "tools" {
+		t.Errorf("events %+v (%v), want u1's prompts and tools", es, err)
+	}
+}
+
+// An upstream that answers a session's GET with 405 (2025-11-25: it offers no GET stream) or 404 (it
+// has no GET route) is not asked again in that session, however many requests the session serves.
+func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		noGet int // the fake's GET status; 0 for its 405
+	}{
+		{"405", 0},
+		{"404", http.StatusNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := &legacyUpstream{noGet: c.noGet}
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Changes, c.RetryFirst = NewHub(), time.Millisecond })
+			postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+			waitFor(t, func() bool { _, tries, _ := getState(l); return tries >= 1 })
+			waitFor(t, func() bool { return !listening(g, "l") }) // so a later request would start it again
+			for range 2 {
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+			}
+			time.Sleep(50 * time.Millisecond)
+			if _, tries, _ := getState(l); tries != 1 {
+				t.Errorf("%d GETs, want 1", tries)
+			}
+		})
+	}
+}
+
+// A listener whose GET fails asks again after a backoff from RetryFirst, doubling up to RetryMax; one
+// whose GET another replica holds (409) asks again each RetryMax.
+func TestAListenerBacksOffBetweenFailedGets(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status int
+		want   int // GETs within 12.5 s, RetryFirst 1 s and RetryMax 4 s
+	}{
+		{"failed: at 0, 1, 3, 7 and 11 s", http.StatusInternalServerError, 5},
+		{"held elsewhere: at 0, 4, 8 and 12 s", http.StatusConflict, 4},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &legacyUpstream{noGet: c.status}
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+					cf.Now, cf.SessionIdle, cf.Changes, cf.RetryFirst, cf.RetryMax = time.Now, time.Hour, NewHub(), time.Second, 4*time.Second
+				})
+				defer func() { _ = g.Close(context.Background()) }()
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+				time.Sleep(12500 * time.Millisecond)
+				synctest.Wait()
+				if _, tries, _ := getState(l); tries != c.want {
+					t.Errorf("%d GETs, want %d", tries, c.want)
+				}
+			})
+		})
+	}
+}
+
+// A GET that held for RetryMax was no failure in a row: after it ends, the listener asks again after
+// RetryFirst, however long the backoff had grown before it.
+func TestAListenerAsksSoonAgainAfterAGetThatHeldLong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &legacyUpstream{notices: make(chan string), script: []int{500, 500, http.StatusOK}, noGet: 500}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, time.Hour, NewHub(), time.Second, 4*time.Second
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}) // GETs at 0 and 1 s fail; the one at 3 s holds
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		l.notices <- "" // ends it at 10 s, after 7 s
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		if _, tries, _ := getState(l); tries != 4 {
+			t.Errorf("%d GETs by 11.5 s, want the 4th 1 s after the held one ended", tries)
+		}
+	})
+}
+
+// A listener whose own GET ended at a check asks again at once; an upstream that has not freed that
+// GET yet refuses the new one with 409 (as the go-sdk does until it sees the request end), which is
+// asked again after RetryFirst and not counted as another replica's. A second 409 in a row is another
+// replica's GET, and is counted.
+func TestAListenersOwnGetNotFreedYetIsNotTakenForAnotherReplicas(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		release            time.Duration
+		script             []int
+		noGet              int
+		streams, open, hit int
+	}{
+		{"freed late", 10 * time.Millisecond, nil, 0, 2, 1, 0},
+		{"held elsewhere", 0, []int{http.StatusOK}, http.StatusConflict, 1, 0, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &legacyUpstream{notices: make(chan string), release: c.release, script: c.script, noGet: c.noGet}
+				contended := 0
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+					cf.Now, cf.SessionIdle, cf.Changes, cf.RetryFirst, cf.RetryMax = time.Now, time.Minute, NewHub(), time.Second, 30*time.Second
+					cf.Contended = func(string) { contended++ }
+				})
+				defer func() { _ = g.Close(context.Background()) }()
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+				time.Sleep(50 * time.Second)
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}) // in use: the check at 60 s goes on
+				time.Sleep(12 * time.Second)                                       // the check at 60 s, then RetryFirst
+				synctest.Wait()
+				if gets, tries, open := getState(l); len(gets) != c.streams || open != c.open || tries != 3 || contended != c.hit {
+					t.Errorf("%d GETs (%d streams, %d open), %d counted as contended; want 3 GETs (%d streams, %d open), %d counted", tries, len(gets), open, contended, c.streams, c.open, c.hit)
+				}
+			})
+		})
+	}
+}
+
+// A listener ends with its session: at Close, and once the session is idle, which ends it with a
+// DELETE. It also ends once its caller's token has expired, which leaves the session for its next
+// request, whose newer token starts it again.
+func TestAListenerEndsWithItsSessionOrItsCallersToken(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		exp     time.Duration // of u1's first token, 0 for none
+		after   time.Duration
+		deleted bool
+	}{
+		{"idle", 0, 61 * time.Second, true},
+		{"expired", 30 * time.Second, 31 * time.Second, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &legacyUpstream{notices: make(chan string)}
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+					cf.Now, cf.SessionIdle, cf.Changes = time.Now, time.Minute, NewHub()
+				})
+				defer func() { _ = g.Close(context.Background()) }()
+				var exp time.Time
+				if c.exp > 0 {
+					exp = time.Now().Add(c.exp)
+				}
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, exp)
+				synctest.Wait()
+				if _, _, open := getState(l); open != 1 {
+					t.Fatalf("%d GET streams open, want 1", open)
+				}
+				time.Sleep(c.after)
+				synctest.Wait()
+				_, deletes, _ := l.record()
+				if _, _, open := getState(l); open != 0 || len(deletes) > 0 != c.deleted {
+					t.Errorf("%d GET streams open, DELETEs %v; want none open, deleted %v", open, deletes, c.deleted)
+				}
+				if c.deleted {
+					return
+				}
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Now().Add(time.Hour))
+				synctest.Wait()
+				if gets, _, open := getState(l); open != 1 || len(gets) != 2 {
+					t.Errorf("after a request with a new token: %d open of %v, want the listener again", open, gets)
+				}
+			})
+		})
+	}
+}
+
+// A listener asks before each GET whether its caller is revoked, as a retry does: once the caller
+// is, a GET that ends is not opened again, and the session is left for its next request.
+func TestAListenerOpensNoGetForARevokedCaller(t *testing.T) {
+	l := &legacyUpstream{notices: make(chan string)}
+	var revoked atomic.Bool
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+		c.Changes, c.RetryFirst = NewHub(), time.Millisecond
+		c.Revoked = func(resource.Identity) bool { return revoked.Load() }
+	})
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+	l.notices <- "" // the upstream ends the GET: the listener opens another
+	waitFor(t, func() bool { gets, _, open := getState(l); return len(gets) == 2 && open == 1 })
+	revoked.Store(true)
+	l.notices <- ""
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 0 })
+	time.Sleep(50 * time.Millisecond)
+	if gets, _, open := getState(l); len(gets) != 2 || open != 0 {
+		t.Errorf("GETs %v, %d open; want none after the revocation", gets, open)
+	}
+	if _, deletes, _ := l.record(); len(deletes) != 0 {
+		t.Errorf("DELETEs %v, want the session left for its next request", deletes)
+	}
+}
+
+// ADR-0036 §3 as amended (P5-2, 2026-12-17), §10: a 2025-11-25 client's session with a 2025-11-25
+// upstream, sealed at its initialize, is listened in by the replica that opened it from then on. Each
+// replica that adopts it tries too, as the caller; the upstream lets one GET stream be open per
+// session and refuses the others with 409, which are counted and asked again each RetryMax, so another
+// replica takes over once the holder's GET ends. What the upstream sends on the GET is the caller's
+// change; no replica sends the session a DELETE.
+func TestEachReplicaHoldingASealedSessionListensInItInTurn(t *testing.T) {
+	ring := legacyRing(t)
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{notices: make(chan string)}
+	events := memstore.New()
+	hubs := []*Hub{NewHub(), NewHub()}
+	var mu sync.Mutex
+	contended := map[string]int{}
+	replica := func(i int) func(*Config) {
+		return func(c *Config) {
+			c.Changes, c.Events, c.Replica = hubs[i], events, []string{"r1", "r2"}[i]
+			c.RetryFirst, c.RetryMax = time.Millisecond, 20*time.Millisecond
+			c.Contended = func(upstream string) { mu.Lock(); contended[c.Replica+"/"+upstream]++; mu.Unlock() }
+		}
+	}
+	g1, g2 := sealingGateway(t, ring, clock, l, replica(0)), sealingGateway(t, ring, clock, l, replica(1))
+	sid := initialized(t, g1, "tid:oid")
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 }) // g1's, from its initialize
+	if got := legacyCall(t, g2, "tid:oid", sid, "l_x"); got != "s1:x" {
+		t.Fatalf("a call at g2: %q, want s1:x", got)
+	}
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return contended["r2/l"] >= 2 }) // g2 asks again
+	mu.Lock()
+	if contended["r2/l"] < 2 || contended["r1/l"] != 0 {
+		t.Errorf("refused GETs counted %v, want r2's of l only", contended)
+	}
+	mu.Unlock()
+	if gets, _, open := getState(l); open != 1 || !slices.Equal(gets, []string{"s1/tid:oid own=true"}) {
+		t.Errorf("GET streams %v, %d open; want g1's alone, byward's own as the caller", gets, open)
+	}
+	l.notices <- notice("tools")
+	waitFor(t, func() bool { es, _, _ := events.EventsSince(context.Background(), 0, 10); return len(es) == 1 })
+	if err := g1.Close(context.Background()); err != nil { // ends g1's GET: g2 takes over
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { gets, _, open := getState(l); return open == 1 && len(gets) == 2 })
+	l.notices <- notice("prompts")
+	var es []store.Event
+	waitFor(t, func() bool { es, _, _ = events.EventsSince(context.Background(), 0, 10); return len(es) == 2 })
+	for i, e := range es {
+		if want := []string{"r1", "r2"}[i]; e.Resource != "g" || e.Caller != "user\x00tid:oid" || e.Upstream != "l" || e.Replica != want {
+			t.Errorf("event %+v, want the caller's change of l, from %s", e, want)
+		}
+	}
+	if err := g2.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, deletes, _ := l.record(); len(deletes) != 0 {
+		t.Errorf("DELETEs %v, want none of the sealed session", deletes)
+	}
+	if _, _, open := getState(l); open != 0 {
+		t.Errorf("%d GETs open after Close, want none", open)
+	}
+}
+
+// Close ends every listener, and returns once they have.
+func TestCloseEndsTheListeners(t *testing.T) {
+	l := &legacyUpstream{notices: make(chan string)}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Changes = NewHub() })
+	for _, who := range []string{"u1", "u2"} {
+		postAs(g, "user", who, "tools/call", `"name":"l_x"`, time.Time{})
+	}
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 2 })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := g.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, open := getState(l); open != 0 {
+		t.Errorf("%d GET streams open after Close, want none", open)
+	}
+}
+
+var _ http.Handler = (*legacyUpstream)(nil)

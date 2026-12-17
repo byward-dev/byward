@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,12 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
+	"github.com/byward-dev/byward/internal/testutil/poll"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
 // #967, ADR-0036 §10 (a 2025-11-25 client with 2026-07-28 upstreams): two replicas on one PostgreSQL
@@ -167,7 +173,7 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	if n := elsewhere.Load(); n != 1 {
 		t.Errorf("l at its new URL saw %d initializes, want 1: a session of the replica's own, never the sealed one", n)
 	}
-	for _, r := range []*replica{a, b} {
+	for _, r := range []*replica{a, b, c} { // c too: its GET listener holds l's stream at up2 open until it closes
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := r.s.closeUpstream(ctx); err != nil {
 			t.Errorf("closeUpstream: %v", err)
@@ -179,4 +185,189 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	if inits != 1 || deletes != 0 || len(dup) != 0 || len(foreign) != 0 {
 		t.Errorf("the upstream saw %d initializes, %d DELETEs, reused request IDs %v and other sessions %v; want 1, 0, none, none", inits, deletes, dup, foreign)
 	}
+}
+
+// #970, ADR-0036 §10, invariant 13: two replicas on one PostgreSQL store, each 2025-11-25 session with
+// a GET stream at both. A list_changed a legacy upstream sends on one caller's session, which the
+// replica that serves it holds, reaches that caller's streams on both replicas and no other caller's;
+// a change of a public list, through the store, reaches every stream on both.
+func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing.T) {
+	pgtest.Require(t)
+	img := pgtest.Images[len(pgtest.Images)-1]
+	srv := pgtest.Start(t, img.Image)
+	var down atomic.Bool
+	upA, upB := httptest.NewServer(gatewayUpstream(&down, "x")), &notifyingUpstream{streams: map[string]chan string{}}
+	b := httptest.NewServer(upB)
+	t.Cleanup(upA.Close)
+	t.Cleanup(b.Close)
+	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{
+		map[string]any{"name": "a", "upstream-url": upA.URL + "/mcp"}, map[string]any{"name": "b", "upstream-url": b.URL + "/mcp"}}}}})
+	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
+	var env []string
+	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
+		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
+			env = append(env, kv)
+		}
+	}
+	cfg, _, err := config.Load(nil, append(env, "BYWARD_PUBLIC_URL="+replicaPublic, "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, two := startReplica(t, cfg), startReplica(t, cfg)
+	for _, r := range []*replica{one, two} { // before b closes: their listeners hold its GETs
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := r.s.closeUpstream(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	const target = replicaPublic + "/mcp"
+	access := map[string]string{}
+	for who, subject := range map[string]string{"alice": signedInSubject, "bob": fixtureTenant + ":22222222-2222-2222-2222-2222222222ee"} {
+		code, body := postRefresh(t, two.s, seedSignedInUserAs(t, one.wired, "g-"+who, subject, time.Now()))
+		access[who], _ = body["access_token"].(string)
+		if code != http.StatusOK || access[who] == "" {
+			t.Fatalf("refresh for %s: %d %v", who, code, body)
+		}
+	}
+	type stream struct {
+		who, at string
+		data    <-chan string
+	}
+	var streams []stream
+	sids := map[string]string{}
+	for _, who := range []string{"alice", "bob"} {
+		sids[who] = legacySession(t, one.s.Public.Handler, target, access[who])
+		for at, r := range map[string]*replica{"one": one, "two": two} {
+			streams = append(streams, stream{who, at, sseData(t, r.s.Public.Handler, target, access[who], sids[who])})
+		}
+	}
+	// alice's call to b at replica one opens her session with b there, and its GET listener.
+	call := readAnswer(t, legacyRPC(t, one.s.Public.Handler, target, access["alice"], sids["alice"], `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"b_y","arguments":{}}}`))
+	if len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called y" {
+		t.Fatalf("tools/call: %+v, want b's answer", call)
+	}
+	notice := func(kind string) string {
+		return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
+	}
+	next := func(s stream) string {
+		d, _ := ssedata.Next(t, s.data, "event on "+s.who+"'s stream at replica "+s.at, 10*time.Second)
+		return d
+	}
+	// alice's change reaches her streams on both replicas; once it has, both have handed it to every
+	// stream it reaches, so a leak to bob is the first thing his streams hold.
+	upB.send(t, "s1", notice("tools"))
+	for _, s := range streams {
+		if s.who == "alice" {
+			if got := next(s); got != notice("tools") {
+				t.Errorf("alice's stream at replica %s: %s, want her tools change", s.at, got)
+			}
+		}
+	}
+	events := one.wired.Store.(store.Events)
+	if _, err := events.PublishEvent(context.Background(), store.Event{Resource: "g", Upstream: "a", Kind: "resources", Replica: "elsewhere", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range streams { // a public list's change reaches every stream; bob's held nothing before it
+		if got := next(s); got != notice("resources") {
+			t.Errorf("%s's stream at replica %s: %s, want the public resources change", s.who, s.at, got)
+		}
+	}
+	if t.Failed() {
+		t.Logf("one: %s\ntwo: %s", one.logs, two.logs)
+	}
+}
+
+// sseData opens a 2025-11-25 session's GET stream at h, over a real TLS server, and returns the data
+// of its events as they come.
+func sseData(t *testing.T, h http.Handler, target, bearer, sid string) <-chan string {
+	t.Helper()
+	srv := httptest.NewTLSServer(h)
+	t.Cleanup(srv.Close)
+	r, _ := http.NewRequest(http.MethodGet, target, nil)
+	r.Header = mcpHeader(bearer)
+	r.Header.Set("Accept", "text/event-stream")
+	r.Header.Set(mcpsession.Header, sid)
+	r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
+	resp, err := (&http.Client{Transport: &bearerOver{bearer: bearer, srv: srv}}).Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET: %d", resp.StatusCode)
+	}
+	return ssedata.Read(resp.Body)
+}
+
+// notifyingUpstream is a 2025-11-25 upstream with a tool y whose sessions each hold a GET stream, on
+// which send writes a message. Its sessions are s1, s2, ... in the order they open. It is the third
+// 2025-11-25 fake, after the gateway's legacyUpstream (internal/gateway/legacyup_test.go) and
+// legacyHTTPUpstream (gateway_test.go); one shared fake in internal/testutil is Ref #1051.
+type notifyingUpstream struct {
+	mu      sync.Mutex
+	n       int
+	streams map[string]chan string // by session, once its GET is open
+}
+
+func (f *notifyingUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	body, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(body, &m)
+	result := func(v any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": v})
+	}
+	switch {
+	case r.Method == http.MethodDelete:
+	case r.Method == http.MethodGet:
+		ch := make(chan string)
+		f.mu.Lock()
+		f.streams[r.Header.Get("Mcp-Session-Id")] = ch
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case msg := <-ch:
+				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", msg)
+				w.(http.Flusher).Flush()
+			}
+		}
+	case m.Method == "server/discover":
+		http.Error(w, "Bad Request: Missing session ID", http.StatusBadRequest)
+	case m.Method == "initialize":
+		f.mu.Lock()
+		f.n++
+		w.Header().Set("Mcp-Session-Id", fmt.Sprint("s", f.n))
+		f.mu.Unlock()
+		result(map[string]any{"protocolVersion": gateway.LegacyVersion, "capabilities": map[string]any{"tools": map[string]any{"listChanged": true}}, "serverInfo": map[string]any{"name": "b", "version": "1"}})
+	case m.Method == "notifications/initialized":
+		w.WriteHeader(http.StatusAccepted)
+	case m.Method == "tools/list":
+		result(map[string]any{"tools": []any{map[string]any{"name": "y", "inputSchema": map[string]any{"type": "object"}}}})
+	case m.Method == "tools/call":
+		result(map[string]any{"content": []any{map[string]any{"type": "text", "text": "called y"}}})
+	}
+}
+
+// send writes msg on session's GET stream, once it is open.
+func (f *notifyingUpstream) send(t *testing.T, session, msg string) {
+	t.Helper()
+	var ch chan string
+	poll.Until(t, "a GET stream in session "+session, 10*time.Second, 10*time.Millisecond, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		ch = f.streams[session]
+		return ch != nil
+	})
+	ch <- msg
 }

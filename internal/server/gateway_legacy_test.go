@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -137,15 +139,22 @@ func TestALegacySessionIsSealedWithoutAuthentication(t *testing.T) {
 	}
 }
 
-// #967: the go-sdk client (pinned in go.mod), told to speak 2025-11-25, initializes at a gateway
-// resource, lists the merged tools, calls one and closes its session, as a real legacy client would.
+// #967, #970: the go-sdk client (pinned in go.mod), told to speak 2025-11-25, initializes at a gateway
+// resource, opens its GET stream, lists the merged tools, hears tools/list_changed on that stream once
+// an upstream it found out answers again (ADR-0036 §5), calls one and closes its session, as a real
+// legacy client would. It runs over a real TLS server, so the stream is read as it is written.
 func TestTheGoSDKSpeaking20251125UsesAGatewayResource(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
+	srv := httptest.NewTLSServer(e.public)
+	t.Cleanup(srv.Close)
 	access, _ := e.tokenFor(gatewayResource)
-	transport := &bearerVia{bearer: access, h: e.public}
+	transport := &bearerOver{bearer: access, srv: srv}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "go-sdk-legacy", Version: "1.0.0"}, nil)
+	changed := make(chan struct{}, 4)
+	client := mcp.NewClient(&mcp.Implementation{Name: "go-sdk-legacy", Version: "1.0.0"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { changed <- struct{}{} },
+	})
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: gatewayResource, HTTPClient: &http.Client{Transport: transport}}, &mcp.ClientSessionOptions{ProtocolVersion: gateway.LegacyVersion})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
@@ -153,15 +162,32 @@ func TestTheGoSDKSpeaking20251125UsesAGatewayResource(t *testing.T) {
 	if got := session.InitializeResult().ProtocolVersion; got != gateway.LegacyVersion {
 		t.Fatalf("negotiated %s, want %s", got, gateway.LegacyVersion)
 	}
-	tools, err := session.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatalf("tools/list: %v", err)
+	if caps := session.InitializeResult().Capabilities; caps.Tools == nil || !caps.Tools.ListChanged {
+		t.Fatalf("capabilities %+v, want tools with listChanged", caps)
 	}
-	var names []string
-	for _, tool := range tools.Tools {
-		names = append(names, tool.Name)
+	toolNames := func() []string {
+		t.Helper()
+		tools, err := session.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatalf("tools/list: %v", err)
+		}
+		var names []string
+		for _, tool := range tools.Tools {
+			names = append(names, tool.Name)
+		}
+		return names
 	}
-	if !slices.Equal(names, []string{"a_x", "b_y"}) {
+	e.down[resourceB].Store(true)
+	if names := toolNames(); !slices.Equal(names, []string{"a_x"}) {
+		t.Fatalf("tools with b down: %v, want a_x", names)
+	}
+	e.down[resourceB].Store(false)
+	select { // the background retry, a second on, finds b back
+	case <-changed:
+	case <-ctx.Done():
+		t.Fatal("no tools/list_changed once b answered again")
+	}
+	if names := toolNames(); !slices.Equal(names, []string{"a_x", "b_y"}) {
 		t.Fatalf("tools: %v, want a_x and b_y", names)
 	}
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "b_y", Arguments: map[string]any{}})
@@ -174,28 +200,42 @@ func TestTheGoSDKSpeaking20251125UsesAGatewayResource(t *testing.T) {
 	if err := session.Close(); err != nil {
 		t.Errorf("close: %v", err)
 	}
-	// Its stream (GET) and its session's end (DELETE) are answered 405, which the SDK takes as "none".
-	want := []string{"POST 200 OK", "GET 405 Method Not Allowed", "POST 202 Accepted", "POST 200 OK", "POST 200 OK", "DELETE 405 Method Not Allowed"}
-	if !slices.Equal(transport.seen, want) {
-		t.Errorf("requests: %q, want %q", transport.seen, want)
+	// Its stream (GET) is served; its session's end (DELETE) is answered 405, which the SDK takes as
+	// "none". The GET runs beside the POSTs, so the order is not pinned.
+	want := []string{"DELETE 405 Method Not Allowed", "GET 200 OK", "POST 200 OK", "POST 200 OK", "POST 200 OK", "POST 200 OK", "POST 202 Accepted"}
+	if seen := transport.requests(); !slices.Equal(seen, want) {
+		t.Errorf("requests: %q, want %q", seen, want)
 	}
 }
 
-// bearerVia sends each request with bearer to h in process (viaHandler), and records its method and status.
-type bearerVia struct {
+// bearerOver sends each request to srv with bearer, as if to the URL it names (its Host kept), and
+// records each method and status.
+type bearerOver struct {
 	bearer string
-	h      http.Handler
+	srv    *httptest.Server
+	mu     sync.Mutex
 	seen   []string
 }
 
-func (b *bearerVia) RoundTrip(r *http.Request) (*http.Response, error) {
+func (b *bearerOver) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.bearer)
-	res, err := viaHandler{b.h}.RoundTrip(r)
+	r.Host = r.URL.Host
+	r.URL.Host = strings.TrimPrefix(b.srv.URL, "https://")
+	res, err := b.srv.Client().Transport.RoundTrip(r)
 	if err == nil {
+		b.mu.Lock()
 		b.seen = append(b.seen, r.Method+" "+res.Status)
+		b.mu.Unlock()
 	}
 	return res, err
+}
+
+// requests are the method and status of each request, sorted.
+func (b *bearerOver) requests() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Sorted(slices.Values(b.seen))
 }
 
 // A gateway resource without authentication ends its 2025-11-25 upstream's session at shutdown too,
@@ -312,7 +352,7 @@ func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T)
 					slices.Reverse(hs)
 				}
 				r := &config.Resource{Name: "g", Gateway: ups}
-				return gatewayHandler(context.Background(), r, hs, func(resource.Identity) bool { return false }, sessions, slog.New(slog.DiscardHandler), Observability{})
+				return gatewayHandler(context.Background(), r, hs, func(resource.Identity) bool { return false }, sessions, listChanges{}, slog.New(slog.DiscardHandler), Observability{})
 			}
 			const target = "http://127.0.0.1:8080/g"
 			sid := legacySession(t, at("https://a.example/mcp", a), target, "")
@@ -325,5 +365,105 @@ func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T)
 				t.Errorf("b got sessions %v: the one sealed for a", atB)
 			}
 		})
+	}
+}
+
+// openStream opens the GET stream of 2025-11-25 session sid at the gateway resource over client, as
+// sseData in gateway_replicas_integration_test.go does; the caller closes the response's body.
+func openStream(t *testing.T, client *http.Client, bearer, sid string) *http.Response {
+	t.Helper()
+	r, _ := http.NewRequest(http.MethodGet, gatewayResource, nil)
+	r.Header = mcpHeader(bearer)
+	r.Header.Set("Accept", "text/event-stream")
+	r.Header.Set(mcpsession.Header, sid)
+	r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
+	res, err := client.Do(r)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	return res
+}
+
+// A gateway resource's clients' GET streams are capped at MaxStreams for the resource, as a direct
+// resource's are (ADR-0018 §7, ADR-0036 §10): one more is answered 503 with Retry-After and counted,
+// another opens once a stream ends, and a call beside the full cap is answered: the streams take no
+// upstream's request slots.
+func TestAGatewayResourcesClientStreamsAreCappedApartFromItsCalls(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	srv := httptest.NewTLSServer(e.public)
+	t.Cleanup(srv.Close)
+	access, _ := e.tokenFor(gatewayResource)
+	sid := legacySession(t, e.public, gatewayResource, access)
+	client := &http.Client{Transport: &bearerOver{bearer: access, srv: srv}}
+	var held []*http.Response
+	t.Cleanup(func() {
+		for _, res := range held {
+			_ = res.Body.Close()
+		}
+	})
+	for i := range MaxStreams {
+		res := openStream(t, client, access, sid)
+		held = append(held, res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("stream %d of %d: %d, want 200", i+1, MaxStreams, res.StatusCode)
+		}
+	}
+	over := openStream(t, client, access, sid)
+	_ = over.Body.Close()
+	if over.StatusCode != http.StatusServiceUnavailable || over.Header.Get("Retry-After") == "" {
+		t.Fatalf("a stream over the cap: %d, Retry-After %q; want 503 with Retry-After", over.StatusCode, over.Header.Get("Retry-After"))
+	}
+	if got := internalMetrics(t, e.internal); !strings.Contains(got, `byward_upstream_busy_total{kind="stream",resource="g",upstream=""} 1`) {
+		t.Errorf("metrics lack the refused stream for resource g:\n%s", got)
+	}
+	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); call.Result.IsError || len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called x" {
+		t.Errorf("a call beside the full stream cap: %+v, want a's answer", call)
+	}
+	_ = held[0].Body.Close()
+	eventually(t, "a stream once one ended", func() bool {
+		res := openStream(t, client, access, sid)
+		if res.StatusCode != http.StatusOK {
+			_ = res.Body.Close()
+			return false
+		}
+		held = append(held, res)
+		return true
+	})
+}
+
+// An upstream whose request slots are all taken leaves a gateway resource's clients' streams their
+// own cap: a GET stream still opens (ADR-0036 §10, §15).
+func TestAGatewayUpstreamsFullRequestSlotsLeaveTheClientsStreamsOpen(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	release, held := make(chan struct{}), make(chan struct{}, MaxInFlight)
+	a := gatewayUpstream(e.down[resourceA], "x")
+	e.ups[resourceA].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"tools/call"`) {
+			held <- struct{}{}
+			<-release
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		a(w, r)
+	})
+	srv := httptest.NewTLSServer(e.public)
+	t.Cleanup(srv.Close)
+	access, _ := e.tokenFor(gatewayResource)
+	sid := legacySession(t, e.public, gatewayResource, access)
+	var wg sync.WaitGroup
+	for range MaxInFlight {
+		wg.Go(func() { e.modern(access, "tools/call", "a_x") })
+	}
+	t.Cleanup(func() { close(release); wg.Wait() })
+	for range MaxInFlight {
+		<-held
+	}
+	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); !call.Result.IsError {
+		t.Fatalf("a's call with its slots taken: %+v, want the proxy's isError answer", call)
+	}
+	res := openStream(t, &http.Client{Transport: &bearerOver{bearer: access, srv: srv}}, access, sid)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("a stream beside a's full request slots: %d, want 200", res.StatusCode)
 	}
 }

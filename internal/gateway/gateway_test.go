@@ -752,9 +752,6 @@ func TestACallsAnswerIsTheUpstreamsUnderItsBound(t *testing.T) {
 	}
 }
 
-// kinds are the three kinds a gateway resource lists and routes.
-var kinds = []*Kind{Tools, Prompts, Resources}
-
 // listed is the names, or a resource list's URIs, of a list of k.
 func listed(t *testing.T, k *Kind, out map[string]any) []string {
 	t.Helper()

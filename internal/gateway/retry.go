@@ -20,6 +20,9 @@ type retries struct {
 	mu        sync.Mutex
 	pending   map[retryKey]*retrying
 	recovered map[retryKey]time.Time // when the upstream last answered a list of the kind
+	down      map[retryKey]bool      // left out since it last answered a list of the kind
+	loops     sync.WaitGroup         // the running retry loops and recovery notices, which Close waits for: each may still publish to the store
+	shut      bool                   // Close began: neither starts
 }
 
 // retryKey is one upstream's list of one kind: a list that fails for one kind says nothing of another.
@@ -36,7 +39,7 @@ type retrying struct {
 }
 
 func newRetries() *retries {
-	return &retries{pending: map[retryKey]*retrying{}, recovered: map[retryKey]time.Time{}}
+	return &retries{pending: map[retryKey]*retrying{}, recovered: map[retryKey]time.Time{}, down: map[retryKey]bool{}}
 }
 
 // leftOut records that req's caller found u out of a list of k, at now, and starts that list's retry
@@ -45,23 +48,40 @@ func (g *Gateway) leftOut(req request, k *Kind, u Upstream, now time.Time) {
 	key := retryKey{u.Name, k}
 	g.retries.mu.Lock()
 	defer g.retries.mu.Unlock()
+	g.retries.down[key] = true
 	if p, ok := g.retries.pending[key]; ok {
 		p.req, p.asked = req, now // the newest caller, whose identity is the freshest
 		return
 	}
+	if g.retries.shut {
+		return
+	}
 	p := &retrying{req: req, asked: now}
 	g.retries.pending[key] = p
-	go g.retry(k, u, p)
+	g.retries.loops.Go(func() { g.retry(k, u, p) })
+}
+
+// stopRetries stops new retry loops and recovery notices and waits for those running, which end
+// with the gateway's lifetime, so none writes to the store once it closes.
+func (g *Gateway) stopRetries() {
+	g.retries.mu.Lock()
+	g.retries.shut = true
+	g.retries.mu.Unlock()
+	g.retries.loops.Wait()
 }
 
 // answered records that u answered a list of k at now: that list's retry loop, if any, ends, and the
-// lists of k left out before now are stale.
-func (g *Gateway) answered(k *Kind, u string, now time.Time) {
+// lists of k left out before now are stale. It reports whether u had been left out since it last
+// answered one, so its recovery is announced once, by whichever list saw it first.
+func (g *Gateway) answered(k *Kind, u string, now time.Time) (recovered bool) {
 	key := retryKey{u, k}
 	g.retries.mu.Lock()
 	defer g.retries.mu.Unlock()
 	delete(g.retries.pending, key)
 	g.retries.recovered[key] = now
+	recovered = g.retries.down[key]
+	delete(g.retries.down, key)
+	return recovered
 }
 
 // stale reports whether l, a list of k from u, failed before u last answered one, so it is fetched
@@ -98,7 +118,9 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		if err == nil {
 			g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
 			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
-			g.answered(k, u.Name, now)
+			if g.answered(k, u.Name, now) { // else a client's list saw it answer first, and announced it
+				g.recovered(req.caller, u.Name, k)
+			}
 			return
 		}
 		reason := OmittedUnavailable // as catalogue maps it; this is the 2nd copy
@@ -108,6 +130,27 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		g.c.Log.Info("a background retry of a left-out upstream's list failed", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
 		wait = min(2*wait, g.c.RetryMax)
 	}
+}
+
+// recovered announces that upstream answered a list of k again (§5: byward sends list_changed when
+// the upstream recovers) to every caller whose list of it failed on this replica, and to retried, the
+// caller whose retry it answered and cached ("" for none), whose new list stays. Each caller is told
+// of its own list only (§10, invariant 13); a caller whose list failed on another replica is told by
+// that replica, when it sees the upstream answer.
+func (g *Gateway) recovered(retried, upstream string, k *Kind) {
+	for _, c := range g.lists.failed(upstream, k) {
+		g.announce(c, upstream, k)
+	}
+	if retried != "" {
+		g.tell(retried, upstream, k)
+	}
+}
+
+// ended reports whether byward no longer acts for id at now: its token has expired, or revoked says
+// it is revoked. A retry (retryFor), a GET listener (listenable) and a client's GET stream
+// (serveStream) each end on it.
+func ended(id resource.Identity, now time.Time, revoked func(resource.Identity) bool) bool {
+	return !id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt) || revoked != nil && revoked(id)
 }
 
 // retryFor is the request the next retry of loop p lists for, or false when p ends: its upstream
@@ -121,8 +164,7 @@ func (g *Gateway) retryFor(key retryKey, p *retrying) (request, bool) {
 	}
 	now := g.c.Now()
 	id, authed := resource.IdentityFrom(p.req.r.Context())
-	expired := authed && !id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt)
-	if now.Sub(p.asked) >= g.c.CacheFor || expired || authed && g.c.Revoked != nil && g.c.Revoked(id) {
+	if now.Sub(p.asked) >= g.c.CacheFor || authed && ended(id, now, g.c.Revoked) {
 		delete(g.retries.pending, key)
 		return request{}, false
 	}

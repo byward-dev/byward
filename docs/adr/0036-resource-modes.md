@@ -219,6 +219,16 @@ decides something):
        it. It lives until the upstream expires it (P5-5, a Known gap).
      - **The opens at `initialize` run at once, within the list timeout;** an upstream that has not
        answered by then is left out of the session.
+   - _Amended 2026-12-17 (#970, list changes):_ **one GET listener per adopted session at a time,** not
+     one per replica (P5-2 as written). A server lets one GET stream be open per session: the go-sdk
+     (v1.9.0, `mcp/streamable.go`) answers a second, concurrent GET with `409`. Each replica that
+     holds or adopts a session still tries to listen in it. A replica whose GET gets `409` counts it
+     (`byward_gateway_listener_contended_total`), logs it only at debug, and asks again each retry
+     maximum (30 s), so it takes over once the holder's GET ends. The other replicas hear the change
+     through the store (§10). Measured with the go-sdk: after the holding process is killed, the next
+     GET gets `200` at once, because the holder's connection is closed with the process. A holder
+     whose host or network fails holds the GET until the upstream's connection times out. Changes the
+     upstream sends meanwhile are not heard, and reach clients when their lists expire (Known gap).
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.
@@ -388,8 +398,10 @@ decides something):
       - modern client, legacy upstream: each replica holds its own upstream sessions, and a parked
         call crosses replicas through the store relay (§3 as amended).
     - **Open streams stay replica-local:** a legacy client's GET stream, through whichever replica
-      serves it, and the core's GET listeners to legacy upstreams, which each replica holds for the
-      sessions it opened or adopted (P5-2).
+      serves it, and the core's GET listeners to legacy upstreams, one per session at a time, held by
+      a replica that opened or adopted it (P5-2, §3 as amended 2026-12-17). A legacy client's GET
+      streams count against the resource's own stream cap, 256 per replica as a direct resource's
+      (ADR-0018 §7), and take none of its upstreams' slots (2026-12-17, #970).
     - **`list_changed` reaches every replica.** A legacy upstream sends a message on one of a session's
       streams only, so the replica that hears it drops its list, tells its own sessions and publishes
       an event through the relay; every other replica drops its list and tells its own sessions.

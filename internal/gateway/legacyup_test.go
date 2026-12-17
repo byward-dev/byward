@@ -25,8 +25,18 @@ import (
 // lists x; tools/call answers "<session>:<tool>", first asking ask (a request of its own) on the
 // call's stream when it is set, and waiting for the answer. listPad and callPad pad those answers;
 // trail writes that many bytes of SSE comment after the call's answer, in its write. It records what it was
-// sent, and which requests were byward's own (Own).
+// sent, and which requests were byward's own (Own). A GET is answered 405, as by a server that offers
+// no GET stream, unless notices is set (get); a second GET stream in a session gets 409, as the
+// go-sdk answers it (mcp/streamable.go, v1.9.0).
 type legacyUpstream struct {
+	notices chan string     // when set, a GET in a live session is a stream of what it is sent; "" ends it
+	gets    []string        // "<session>/<subject> own=<Own>" of each GET stream opened
+	tries   int             // GETs, streams or not
+	open    int             // GET streams open now
+	held    map[string]bool // the sessions with a GET stream open
+	release time.Duration   // how long after its sender gives up a GET stream is freed: an upstream sees the end late
+	noGet   int             // when set, the status every GET gets (404: as from a server with no GET route)
+	script  []int           // when set, the status of each next GET in turn, before noGet; 200 for a stream
 	probe   func(http.ResponseWriter)
 	ask     string        // a method the upstream asks during a call
 	version string        // what initialize answers; LegacyVersion when ""
@@ -54,6 +64,74 @@ type legacyUpstream struct {
 	sent    []string // the Mcp-Session-Id of every request it got, as sent, refused ones too
 }
 
+// get answers a GET: 405 without notices; else, in a live session, an event stream of each message
+// notices is sent, until the GET's sender gives up, or 409 while the session's stream is open.
+func (f *legacyUpstream) get(w http.ResponseWriter, r *http.Request, id resource.Identity) {
+	f.mu.Lock()
+	session := r.Header.Get("Mcp-Session-Id")
+	notices, live, held := f.notices, f.live[session], f.held[session]
+	f.tries++
+	noGet := f.noGet
+	if len(f.script) > 0 {
+		noGet, f.script = f.script[0], f.script[1:]
+		if noGet == http.StatusOK {
+			noGet = 0
+		}
+	}
+	switch {
+	case noGet != 0:
+	case notices != nil && live && held:
+	case notices != nil && live:
+		f.gets = append(f.gets, fmt.Sprintf("%s/%s own=%v", session, id.Subject, Own(r.Context())))
+		f.open++
+		if f.held == nil {
+			f.held = map[string]bool{}
+		}
+		f.held[session] = true
+		free := func() { f.mu.Lock(); f.open--; delete(f.held, session); f.mu.Unlock() }
+		defer func() {
+			if f.release > 0 {
+				time.AfterFunc(f.release, free)
+				return
+			}
+			free()
+		}()
+	}
+	f.mu.Unlock()
+	switch {
+	case noGet != 0:
+		http.Error(w, http.StatusText(noGet), noGet)
+		return
+	case notices == nil:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	case !live:
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	case held:
+		http.Error(w, "stream ID conflicts with ongoing stream", http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	_ = rc.Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg := <-notices:
+			if msg == "" {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", msg); err != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+	}
+}
+
 func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	id, _ := resource.IdentityFrom(r.Context())
@@ -65,6 +143,10 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &m)
+	if r.Method == http.MethodGet {
+		f.get(w, r, id)
+		return
+	}
 	f.mu.Lock()
 	if Own(r.Context()) {
 		label := m.Method

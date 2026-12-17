@@ -76,9 +76,9 @@ func (g *Gateway) legacyClient(r *http.Request, method string) bool {
 }
 
 // legacy serves a 2025-11-25 client's message msg: initialize opens a session; any other message needs
-// one, opened from its Mcp-Session-Id, and goes to the core in 2026-07-28 terms. GET and DELETE are
-// answered 405 before this (ServeHTTP): there is no stream to open yet, and a sealed session cannot be
-// ended early, both of which 2025-11-25 allows.
+// one, opened from its Mcp-Session-Id, and goes to the core in 2026-07-28 terms. A GET opens the
+// session's stream of list changes (stream.go), and a DELETE is answered 405 before this (ServeHTTP):
+// a sealed session cannot be ended early, which 2025-11-25 allows.
 func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.Envelope, msg []byte) {
 	ids := r.Header.Values(mcpsession.Header)
 	if env.Method == "initialize" {
@@ -133,8 +133,9 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 }
 
 // initialize opens a 2025-11-25 session for r's caller, from the client's initialize msg, and answers
-// with its sealed ID, which holds the sessions opened with its 2025-11-25 upstreams. Its capabilities are discoverResult's: tools, prompts and resources, without
-// listChanged or resource subscriptions, which are not served yet.
+// with its sealed ID, which holds the sessions opened with its 2025-11-25 upstreams. Its capabilities
+// are tools, prompts and resources, each with listChanged (§5: always advertised), which its GET
+// stream carries; no resource subscriptions, which are not served.
 func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.RawMessage, msg []byte) {
 	var p struct {
 		Params struct {
@@ -197,6 +198,9 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 				o.u.st.closeLater([]*legacySession{o.s})
 			default:
 				out[o.u.Name] = sealedSession{ID: o.s.id, URLHash: o.u.st.urlHash}
+				if a, err := o.u.st.adopt(req, o.s.id); err == nil && a != nil { // so this replica listens in it from now (§10)
+					o.u.st.release(a)
+				}
 			}
 		case <-ctx.Done():
 			go func() { // those still opening fail with ctx; one that opened all the same is ended
@@ -213,7 +217,7 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 }
 
 // initializeResult is the gateway's answer to a 2025-11-25 initialize.
-var initializeResult = json.RawMessage(`{"protocolVersion":"` + LegacyVersion + `","capabilities":{"tools":{},"prompts":{},"resources":{}},"serverInfo":{"name":"byward","version":"gateway"}}`)
+var initializeResult = json.RawMessage(`{"protocolVersion":"` + LegacyVersion + `","capabilities":{"tools":{"listChanged":true},"prompts":{"listChanged":true},"resources":{"listChanged":true}},"serverInfo":{"name":"byward","version":"gateway"}}`)
 
 // openSession opens id for r: sealed by this resource's box, not expired, for this resource and r's
 // caller. reason says why it is refused, "" when it is not. Direct mode's own binding is

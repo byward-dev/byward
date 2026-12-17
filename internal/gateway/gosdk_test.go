@@ -268,6 +268,11 @@ func TestALegacyClientReachesALegacyUpstreamsToolsPromptsAndResources(t *testing
 	if w := legacyPost(replica, "tid:oid", sid, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{}}}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"text":"b:y:`+LegacyVersion+`"`) {
 		t.Errorf("a call at a second replica: %d %s", w.Code, w.Body)
 	}
+	waitFor(t, func() bool { // each replica's GET listener in the sealed session (§10), which the server holds open
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(methods[before:], http.MethodGet)
+	})
 	for _, g := range []*Gateway{g, replica} {
 		if err := g.Close(context.Background()); err != nil {
 			t.Fatalf("Close: %v", err)
@@ -278,7 +283,8 @@ func TestALegacyClientReachesALegacyUpstreamsToolsPromptsAndResources(t *testing
 	if slices.Contains(methods, http.MethodDelete) {
 		t.Errorf("the 2025-11-25 server got %v: a DELETE of the sealed session", methods)
 	}
-	if n := len(methods) - before; n != 3 { // its probe, its own tools/list to resolve the call, the call: no initialize
-		t.Errorf("the second replica sent %d requests, want 3: its probe, then its list and the call in the sealed session: %v", n, methods[before:])
+	posts := slices.DeleteFunc(slices.Clone(methods[before:]), func(m string) bool { return m == http.MethodGet })
+	if n := len(posts); n != 3 { // its probe, its own tools/list to resolve the call, the call: no initialize
+		t.Errorf("the second replica sent %d requests besides its GET listener's, want 3: its probe, then its list and the call in the sealed session: %v", n, methods[before:])
 	}
 }

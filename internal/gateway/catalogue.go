@@ -73,6 +73,9 @@ var (
 	Resources = &Kind{Noun: "resource", list: "resources/list", call: "resources/read", field: "resources", sep: "+"}
 )
 
+// kinds are the three kinds a gateway resource lists and routes.
+var kinds = []*Kind{Tools, Prompts, Resources}
+
 // shown reports whether an item of k named original by its upstream is shown as prefixed: a tool's
 // or prompt's prefixed name is the spec's tool name (§6); a resource's own URI is an absolute URI,
 // which the spec has servers validate. Anything else is hidden.
@@ -121,7 +124,13 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 			if err == nil || req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
 				g.lists.put(key, l)
 				if err == nil {
-					g.answered(k, u.Name, l.at)
+					if g.answered(k, u.Name, l.at) { // this caller has the new list; the others whose list left it out are told, while it is served
+						g.retries.mu.Lock()
+						if !g.retries.shut { // Close waits for it, as for a retry loop (leftOut); once shut, the other replicas fetch anew within CacheFor
+							g.retries.loops.Go(func() { g.recovered("", u.Name, k) })
+						}
+						g.retries.mu.Unlock()
+					}
 				} else {
 					g.leftOut(req, k, u, l.at)
 				}
@@ -329,6 +338,32 @@ func (c *listCache) put(k listKey, l *upstreamList) {
 	if len(c.m) > maxCachedLists {
 		delete(c.m, oldest)
 	}
+}
+
+// expire makes caller's cached list of k from upstream, or every caller's when caller is "", be fetched
+// anew at its next use. Its items stay, so a call still resolves through a left-out upstream's last
+// good list (§5 as amended) until a list is fetched.
+func (c *listCache) expire(caller, upstream string, k *Kind) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, l := range c.m {
+		if key.upstream == upstream && key.kind == k && (caller == "" || key.caller == caller) {
+			c.m[key] = &upstreamList{items: l.items, ok: l.ok} // at zero: older than any CacheFor
+		}
+	}
+}
+
+// failed is the callers whose cached list of k from upstream failed: their upstream left it out.
+func (c *listCache) failed(upstream string, k *Kind) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var callers []string
+	for key, l := range c.m {
+		if key.upstream == upstream && key.kind == k && !l.ok {
+			callers = append(callers, key.caller)
+		}
+	}
+	return callers
 }
 
 // onceSet reports each key's first time only.

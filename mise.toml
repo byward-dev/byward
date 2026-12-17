@@ -158,9 +158,9 @@ run = "go test -race -count=1 -v -timeout 11m -tags=integration -run ^TestIntegr
 extends = "go-test"
 
 [tasks."test:postgres"]
-description = "The PostgreSQL store on PostgreSQL 15 and 18 in pinned containers with TLS (verify-full): the conformance suite, the migration fixtures, the adapter's own tests, two replicas of the wired proxy sharing it (a gateway's 2025-11-25 sessions among them), and the operator commands on it (needs Docker). Each container carries the label dev.byward.test=pgtest and ends on its own within an hour if its run was killed; list leftovers with `docker ps --filter label=dev.byward.test=pgtest`"
+description = "The PostgreSQL store on PostgreSQL 15 and 18 in pinned containers with TLS (verify-full): the conformance suite, the migration fixtures, the adapter's own tests, two replicas of the wired proxy sharing it (a gateway's 2025-11-25 sessions and list changes among them), and the operator commands on it (needs Docker). Each container carries the label dev.byward.test=pgtest and ends on its own within an hour if its run was killed; list leftovers with `docker ps --filter label=dev.byward.test=pgtest`"
 env = { BYWARD_POSTGRES = "1" }
-run = "go test -race -count=1 -v -timeout 10m -tags=integration -run '^TestIntegrationPostgres$|^TestIntegrationTwoReplicasShareThePostgreSQLStore$|^TestIntegrationOperatorCommandsOnPostgreSQL|^TestIntegrationALegacy|^TestIntegrationAPostgresContainerIsLabelledAndEndsOnItsOwn$' ./internal/store/postgres/ ./internal/server/ ./cmd/byward/ ./internal/testutil/pgtest/"
+run = "go test -race -count=1 -v -timeout 10m -tags=integration -run '^TestIntegrationPostgres$|^TestIntegrationTwoReplicasShareThePostgreSQLStore$|^TestIntegrationOperatorCommandsOnPostgreSQL|^TestIntegrationALegacy|^TestIntegrationAPostgresContainerIsLabelledAndEndsOnItsOwn$|^TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas$' ./internal/store/postgres/ ./internal/server/ ./cmd/byward/ ./internal/testutil/pgtest/"
 extends = "go-test"
 
 [tasks."test:integration"]

@@ -151,6 +151,7 @@ are exported at 0 from the start.
 | `byward_upstream_busy_total` | counter | `kind`: requests refused with 503 because an admission cap was full |
 | `byward_upstream_refusals_total` | counter | `status` (`401`, `403`): relayed requests the HTTP upstream refused ([ADR-0025](../adr/0025-upstream-refusal.md)); both are exported at 0 from the start |
 | `byward_gateway_upstream_omitted_total` | counter | `reason` (`timeout`, `unavailable`, `error`, `invalid`, `over_bound`): upstreams a gateway resource left out of a caller's tools, prompts or resources list, as `upstream_omitted` records them |
+| `byward_gateway_listener_contended_total` | counter | none: GETs a gateway resource's 2025-11-25 upstream refused with 409 because another replica holds that session's GET stream ([ADR-0036 §3](../adr/0036-resource-modes.md)). The replica asks again every 30 s and takes over when that GET ends; it logs these only at debug. One per session and replica every 30 s is expected with several replicas |
 | `byward_audit_events_total` | counter | `event`, `outcome`: every audit event, including rate-limited ones |
 | `byward_rate_limited_total` | counter | `endpoint`: OAuth requests refused with 429 (or a `temporarily_unavailable` redirect) over a client address's budget |
 | `byward_rate_limit_degraded_total` | counter | `endpoint`: OAuth requests this replica decided by its own budget alone, because the budget the replicas share in the PostgreSQL store did not answer within 200 ms or failed ([rate limits](rate-limits.md#several-replicas)) |

@@ -62,13 +62,22 @@ type upstreamState struct {
 	eraFor, idleFor time.Duration
 	maxSessions     int
 	now             func() time.Time
-	mu              sync.Mutex
-	verdict         era
-	verdictAt       time.Time
-	sessions        map[string]*legacySession // by caller (callerOf), or adoptKey for an adopted one
-	urlHash         string                    // hashURL of the upstream's URL, which binds its sealed sessions
-	shut            bool                      // Close began: no session opens, and what is sent later goes at once
-	closing         sync.WaitGroup            // what is sent later: DELETEs of sessions that expired or were evicted, cancellations
+	// Of the sessions' GET listeners (listener.go): what they hear goes to heard; they back off from
+	// retryFirst up to retryMax, end with lifetime, and stop for a caller revoked by now; contended is
+	// told each GET the upstream refused because another replica holds it.
+	heard                func(caller string, k *Kind)
+	contended            func(upstream string)
+	retryFirst, retryMax time.Duration
+	lifetime             context.Context
+	revoked              func(resource.Identity) bool
+	mu                   sync.Mutex
+	verdict              era
+	verdictAt            time.Time
+	sessions             map[string]*legacySession // by caller (callerOf), or adoptKey for an adopted one
+	urlHash              string                    // hashURL of the upstream's URL, which binds its sealed sessions
+	shut                 bool                      // Close began: no session opens, and what is sent later goes at once
+	closing              sync.WaitGroup            // what is sent later: DELETEs of sessions that expired or were evicted, cancellations
+	listeners            sync.WaitGroup            // the sessions' GET listeners, each stopped when its session ends
 }
 
 // legacySession is one caller's session with a 2025-11-25 upstream.
@@ -79,7 +88,7 @@ type legacySession struct {
 	used     time.Time
 	inUse    int
 	ids      atomic.Int64       // the last request ID: 2025-11-25 never reuses one in a session
-	identity *resource.Identity // the caller's, for a DELETE outside its requests; holds no credential
+	identity *resource.Identity // the caller's newest, for a DELETE and a GET outside its requests; holds no credential
 	url      string
 	host     string
 	remote   string
@@ -89,6 +98,8 @@ type legacySession struct {
 	// one the upstream ended: the caller's requests take a session of this replica's own instead.
 	adopted, gone bool
 	idPrefix      string
+	listener      *listener // its GET listener, while one runs
+	noStream      bool      // the upstream answered its GET 405 or 404: it offers no GET stream
 }
 
 // isLegacy reports whether the upstream speaks LegacyVersion, probing it when no verdict is kept.
@@ -211,6 +222,7 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 	}
 	s.used = st.now()
 	s.inUse++
+	s.usedBy(req)
 	st.mu.Unlock()
 	st.closeLater(ended)
 	select { // another request of the caller's may be opening it, and the upstream not answering
@@ -233,6 +245,7 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 			return nil, err
 		}
 	}
+	st.listen(s, req.caller, req.caller)
 	return s, nil
 }
 
@@ -262,10 +275,23 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 		s = nil
 	} else {
 		s.inUse++
+		s.usedBy(req)
 	}
 	st.mu.Unlock()
 	st.closeLater(ended)
+	if s != nil {
+		st.listen(s, key, req.caller)
+	}
 	return s, nil
+}
+
+// usedBy keeps req's identity as s's newest, for its DELETE and its GET listener, which are sent
+// outside the caller's requests; st.mu is held, or s is not yet shared.
+func (s *legacySession) usedBy(req request) {
+	if id, ok := resource.IdentityFrom(req.r.Context()); ok {
+		id.Audit = nil // its first-use record is the request's own, written once
+		s.identity = &id
+	}
 }
 
 // adoptKey keys an adopted session by its caller and its ID, apart from the caller's own session.
@@ -278,6 +304,7 @@ func (st *upstreamState) open(c conn, req request) (*legacySession, error) {
 		return nil, err
 	}
 	s := &legacySession{opening: make(chan struct{}, 1)}
+	s.usedBy(req) // for its DELETE, should it not be sealed
 	if err := st.initialize(c, req, s); err != nil {
 		return nil, err
 	}
@@ -363,6 +390,7 @@ func (st *upstreamState) forget(caller string, s *legacySession) {
 		delete(st.sessions, caller)
 	}
 	st.mu.Unlock()
+	st.unlisten(s, nil)
 }
 
 // initialize opens s for req's caller: initialize at LegacyVersion, offering no roots, sampling or
@@ -370,10 +398,6 @@ func (st *upstreamState) forget(caller string, s *legacySession) {
 // initialized notification. An upstream that answers another version is unavailable.
 func (st *upstreamState) initialize(c conn, req request, s *legacySession) error {
 	s.url, s.host, s.remote = req.r.URL.String(), req.r.Host, req.r.RemoteAddr
-	if id, ok := resource.IdentityFrom(req.r.Context()); ok {
-		id.Audit = nil // its first-use record is the request's own, written once
-		s.identity = &id
-	}
 	init := map[string]any{"protocolVersion": LegacyVersion, "capabilities": map[string]any{},
 		"clientInfo": map[string]any{"name": "byward-gateway", "version": "1"}}
 	id := s.nextID()
@@ -503,6 +527,7 @@ func (st *upstreamState) post(c conn, ctx context.Context, s *legacySession, bod
 // upstream that does not allow a DELETE (405) is no failure. An adopted session is never ended:
 // another replica may be using it, and the upstream expires it (P5-5).
 func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
+	st.unlisten(s, nil)
 	if s.id == "" || s.adopted {
 		return
 	}
@@ -590,10 +615,12 @@ func (st *upstreamState) close(ctx context.Context) {
 	}
 	wg.Wait()
 	st.closing.Wait()
+	st.listeners.Wait()
 }
 
 // Close ends every legacy upstream session the gateway holds with a DELETE, at shutdown, once no
-// request needs them (§3 as amended). It returns ctx's error when ctx ends first.
+// request needs them (§3 as amended), and waits for the background retries, which end with the
+// gateway's lifetime. It returns ctx's error when ctx ends first.
 func (g *Gateway) Close(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
@@ -602,6 +629,7 @@ func (g *Gateway) Close(ctx context.Context) error {
 		for _, st := range g.states {
 			wg.Go(func() { st.close(ctx) })
 		}
+		wg.Go(g.stopRetries)
 		wg.Wait()
 	}()
 	select {

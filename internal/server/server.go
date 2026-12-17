@@ -19,6 +19,7 @@ import (
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/origin"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/tracing"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
@@ -150,11 +151,13 @@ func steps(cfg *config.Config, m mount, origins []string, o Observability) []fun
 		},
 		func(next http.Handler) http.Handler { return limitBody(MaxMCPBody, next) },
 	}
-	if !m.resource.IsGateway() { // a gateway resource admits per upstream (gatewayHandler)
-		s = append(s, func(next http.Handler) http.Handler {
-			return admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: m.resource.Name}, next)
-		})
+	requests := MaxInFlight
+	if m.resource.IsGateway() { // a gateway resource admits its requests per upstream (gatewayHandler), its clients' streams here (ADR-0036 §10)
+		requests = 0
 	}
+	s = append(s, func(next http.Handler) http.Handler {
+		return admit(requests, MaxStreams, o.Metrics, metrics.Upstream{Resource: m.resource.Name}, next)
+	})
 	if m.sessions != nil {
 		s = append(s, m.sessions)
 	}
@@ -225,7 +228,11 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	if err != nil {
 		return fail(err)
 	}
-	mounts, lifecycle, err := buildMounts(ctx, cfg, units, log, o)
+	var events store.Events
+	if a != nil {
+		events = a.events
+	}
+	mounts, lifecycle, follow, err := buildMounts(ctx, cfg, units, events, log, o)
 	if err != nil {
 		return fail(err)
 	}
@@ -244,7 +251,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 			}
 		}
 		checks = a.checks
-		background, closeStore = a.background, a.closeStore
+		background = func(ctx context.Context) { a.background(ctx, follow) } // follow is nil without a gateway resource
+		closeStore = a.closeStore
 	}
 	h := Handler(cfg, log, mounts, register, o)
 	s := &Servers{Public: hardened(cfg.Listen, h, log), Health: health.New(log, checks...), background: background,
@@ -267,8 +275,13 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 // authentication) gives it, and logs the plain-http upstream warning for each. Every stdio upstream
 // shares one process pool, whose caps count them all (ADR-0035 §7); lifecycle is theirs and each
 // gateway resource's (its legacy upstream sessions, ADR-0036 §3), as one, and empty without either.
-func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *slog.Logger, o Observability) (mounts []mount, lifecycle upstream, err error) {
+// The gateway resources share one hub of list changes, which events, the store's (nil without
+// authentication), carries to the other replicas; follow applies theirs here, and is nil without a
+// gateway resource or events (ADR-0036 §10).
+func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events store.Events, log *slog.Logger, o Observability) (mounts []mount, lifecycle upstream, follow func(context.Context), err error) {
 	pool := stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
+	changes := listChanges{hub: gateway.NewHub(), events: events, replica: replicaID()}
+	byName := map[string]*gateway.Gateway{}
 	var ups, gateways []*upstream // gateways end their legacy upstream sessions at shutdown (ADR-0036 §3)
 	var noAuth *gateway.Sessions  // made at the first gateway resource without authentication, shared by all
 	for i, u := range units {     // one per resource
@@ -284,7 +297,7 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 		for j, ru := range rus {
 			up, err := newUpstream(cfg, ru, pool, log, o, presents[j].minter, presents[j].downstream)
 			if err != nil {
-				return nil, upstream{}, err
+				return nil, upstream{}, nil, err
 			}
 			handlers[j] = up.handler
 			if up.shutdown != nil {
@@ -302,11 +315,12 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 			default:
 				s, err := noAuthSessions(o)
 				if err != nil {
-					return nil, upstream{}, err
+					return nil, upstream{}, nil, err
 				}
 				noAuth, sessions = &s, s
 			}
-			g := gatewayHandler(ctx, r, handlers, revoked, sessions, log, o)
+			g := gatewayHandler(ctx, r, handlers, revoked, sessions, changes, log, o)
+			byName[r.Name] = g
 			m.up = g
 			gateways = append(gateways, &upstream{drain: func() {}, shutdown: g.Close, kill: func() {}})
 		}
@@ -322,7 +336,14 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, log *sl
 	if len(ups) > 0 {
 		o.Metrics.StdioProcesses(pool.Len)
 	}
-	return mounts, allUpstreams(append(ups, gateways...)), nil
+	if len(byName) > 0 && events != nil {
+		follow = func(ctx context.Context) {
+			gateway.Follow(ctx, events, changes.replica, byName, gatewayEventsEvery, func(err error) {
+				log.Warn("reading the gateway list changes of the other replicas failed", "error", err)
+			})
+		}
+	}
+	return mounts, allUpstreams(append(ups, gateways...)), follow, nil
 }
 
 // allUpstreams is the lifecycle of every stdio upstream and gateway of ups as one: each drained, each stopped at
@@ -388,15 +409,23 @@ func mcpMethods(next http.Handler) http.Handler {
 }
 
 // admit caps concurrent requests to upstream u: GET streams against maxStreams, everything else
-// against maxRequests; over a cap the answer is 503 with Retry-After.
+// against maxRequests, which 0 leaves uncapped; over a cap the answer is 503 with Retry-After.
 func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, next http.Handler) http.Handler {
-	requests, streams := make(chan struct{}, maxRequests), make(chan struct{}, maxStreams)
+	var requests chan struct{} // nil: uncapped
+	if maxRequests > 0 {
+		requests = make(chan struct{}, maxRequests)
+	}
+	streams := make(chan struct{}, maxStreams)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sem, kind := requests, "request"
 		// A legacy GET stream and a modern subscriptions/listen are both long-lived: neither may use
 		// up tool-call slots. A mislabelled request only moves itself to the stream cap.
 		if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == "subscriptions/listen" {
 			sem, kind = streams, "stream"
+		}
+		if sem == nil {
+			next.ServeHTTP(w, r)
+			return
 		}
 		select {
 		case sem <- struct{}{}:

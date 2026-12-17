@@ -149,40 +149,51 @@ func readAnswer(contentType string, r io.Reader, id string, asked func(msg []byt
 		}
 		return parseAnswer(body, id)
 	}
-	br := bufio.NewReader(r)
-	var data []string
-	flush := func() (response, bool) {
-		defer func() { data = data[:0] }()
-		if len(data) == 0 {
-			return response{}, false
-		}
-		msg := []byte(strings.Join(data, "\n"))
-		if res, err := parseAnswer(msg, id); err == nil {
-			return res, true
+	var res response
+	found := false
+	err := eachEvent(r, func(msg []byte) bool {
+		if a, err := parseAnswer(msg, id); err == nil {
+			res, found = a, true
+			return false
 		}
 		if e, err := mcpmessage.ParseEnvelope(msg); asked != nil && err == nil && e.Kind() == mcpmessage.KindRequest {
 			asked(msg)
 		}
-		return response{}, false
+		return true
+	})
+	switch {
+	case found:
+		return res, nil
+	case err == nil:
+		return response{}, errNoAnswer
+	}
+	return response{}, err
+}
+
+// eachEvent reads the event stream r, line by line as it arrives, and hands each event's data to
+// each, until each returns false or r ends: at its end, with nil; else with r's error.
+func eachEvent(r io.Reader, each func(msg []byte) bool) error {
+	br := bufio.NewReader(r)
+	var data []string
+	flush := func() bool {
+		defer func() { data = data[:0] }()
+		return len(data) == 0 || each([]byte(strings.Join(data, "\n")))
 	}
 	for {
 		line, err := br.ReadString('\n')
 		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		if line == "" && err == nil {
-			if res, ok := flush(); ok {
-				return res, nil
+			if !flush() {
+				return nil
 			}
 		} else if v, ok := strings.CutPrefix(line, "data:"); ok {
 			data = append(data, strings.TrimPrefix(v, " "))
 		}
 		if err != nil {
-			if res, ok := flush(); ok {
-				return res, nil
+			if !flush() || errors.Is(err, io.EOF) {
+				return nil
 			}
-			if errors.Is(err, io.EOF) {
-				return response{}, errNoAnswer
-			}
-			return response{}, err
+			return err
 		}
 	}
 }

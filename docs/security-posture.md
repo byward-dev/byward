@@ -66,7 +66,8 @@ OpenID Connect IdP ([OIDC how-to](how-to/oidc.md)), one per proxy.
   itself. An upstream reachable other than through the proxy, that skips this, trusts whoever
   calls it.
 - **Rate-limit MCP traffic.** Only the OAuth endpoints are rate-limited. MCP requests are only
-  [capped in flight](reference/rate-limits.md#mcp-in-flight-caps).
+  [capped in flight](reference/rate-limits.md#mcp-in-flight-caps), a gateway resource's clients' GET
+  streams included.
 - **Choose where TLS ends.** At your ingress or reverse proxy, or at byward with your certificate
   (`BYWARD_TLS_CERT_FILE`, see the threat model below; [ADR-0019](adr/0019-packaging.md) §9 as
   amended). byward never obtains a certificate itself.
@@ -472,6 +473,8 @@ module, not byward or the deployment ([run the FIPS 140-3 variant](how-to/fips.m
 | RSA keys of 2048 bits are accepted | The smallest RSA key byward accepts or signs with is 2048 bits (`internal/idp/clientauth.go`), about 112-bit security, below ASVS 5.0.0 11.2.3's 128 bits. This covers the Entra certificate, the OIDC and token-exchange client keys, and client assertions. The how-tos make 2048-bit keys. Raising the minimum would refuse keys that work today. | [ASVS self-assessment](security/asvs.md) |
 | Static backend credentials are accepted | The IdP client secret, the upstream credential and the PostgreSQL password are static secrets, read from files (ASVS 5.0.0 13.2.1). With Entra, a certificate or a federated credential avoids the client secret; with an OIDC IdP, `private_key_jwt` does. | [ASVS self-assessment](security/asvs.md) |
 | Client-supplied URLs may name any public host | The SSRF guard keeps client metadata and `jwks_uri` fetches off private and loopback addresses, but allows any public `https` host. CIMD documents may come from any host while `BYWARD_CIMD_ALLOWED_HOSTS` is empty, the default; a registered client's `jwks_uri` has no host list (ASVS 5.0.0 13.2.4, 13.2.5). | [ASVS self-assessment](security/asvs.md) |
+| A 2026-07-28 upstream's list change reaches gateway clients only when their list expires | byward does not hold `subscriptions/listen` toward a 2026-07-28 upstream, so it hears no `list_changed` from one: a client sees a tool that upstream added or removed only once its cached list expires (`ttlMs`), and a call to a tool it removed meanwhile gets the upstream's own error. 2025-11-25 upstreams, and an upstream that answers again after it was left out, are announced at once (ADR-0036 §10). | #970, #979 |
+| A 2025-11-25 upstream's list change can go unheard while a replica takes over its GET | The upstream lets one replica at a time hold a session's `GET` stream; the others ask again every 30 s. When the holding replica stops, another takes over within 30 s: after a killed process, the upstream frees the `GET` at once (measured with the go-sdk). After a host or network failure, it frees it only once its own connection times out, which byward does not control. A list change the upstream sends before the takeover is not heard: clients see it when their cached list expires (`ttlMs`). | #970, ADR-0036 §3 as amended 2026-12-17 |
 | The consent hint cookie outlives a revocation | The sealed consent hint cookie stays in the browser for up to 30 days, and byward sends no `Clear-Site-Data`. After a revocation, it matches no remembered consent, so it only lets `/authorize` look one up (ASVS 5.0.0 14.3.1). | [ASVS self-assessment](security/asvs.md) |
 
 ## Dependencies and supply chain

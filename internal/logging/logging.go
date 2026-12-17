@@ -6,6 +6,7 @@
 // its path; and the catalogue of secret kinds a value that is not a secret must never show
 // (ShownSecretKind, ShownListSecretKind). And it observes each request for the request line, the request metric and the server
 // span: the status it sent and, for a response cut off after its headers, why (Observe, CutOff).
+// Failing tells a background loop which of its repeated failures to log.
 package logging
 
 import (

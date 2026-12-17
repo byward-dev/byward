@@ -29,6 +29,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/commanddir"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
@@ -405,25 +406,8 @@ func shutdownEndsAnOpenListen(t *testing.T, internalListen string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	events := make(chan string)
-	go func() {
-		defer close(events)
-		sc := bufio.NewScanner(res.Body)
-		for sc.Scan() {
-			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
-				events <- d
-			}
-		}
-	}()
-	next := func(what string) (string, bool) {
-		select {
-		case d, ok := <-events:
-			return d, ok
-		case <-time.After(10 * time.Second):
-			t.Fatalf("no %s within 10s", what)
-			return "", false
-		}
-	}
+	events := ssedata.Read(res.Body)
+	next := func(what string) (string, bool) { return ssedata.Next(t, events, what, 10*time.Second) }
 	if ack, _ := next("acknowledgement"); !strings.Contains(ack, "notifications/subscriptions/acknowledged") {
 		t.Fatalf("status %d, first event %s; want the acknowledgement", res.StatusCode, ack)
 	}
@@ -600,7 +584,7 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen = built{}
-		_, up, err := buildMounts(context.Background(), cfg, make([]*unit, 1), slog.New(slog.DiscardHandler), Observability{})
+		_, up, _, err := buildMounts(context.Background(), cfg, make([]*unit, 1), nil, slog.New(slog.DiscardHandler), Observability{})
 		if err != nil {
 			t.Fatal(err)
 		}

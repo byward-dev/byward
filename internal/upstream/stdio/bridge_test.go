@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 const userHeader = "X-Test-User" // the bridge harness's stand-in for the signed-in user
@@ -191,13 +192,7 @@ func readEvents(t *testing.T, res *http.Response) []string {
 // eventually fails the test unless cond becomes true within guard.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(guard)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	poll.Until(t, what, guard, 10*time.Millisecond, cond)
 }
 
 func rpcErrorCode(t *testing.T, body []byte) int {

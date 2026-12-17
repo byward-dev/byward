@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -505,12 +506,41 @@ func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) 
 	var id int64
 	err := s.write(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO gateway_events (resource, caller, upstream, kind, replica, at)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, e.Resource, e.Caller, e.Upstream, e.Kind, e.Replica, ts(e.At)).Scan(&id)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, e.Resource, storedCaller(e.Caller), e.Upstream, e.Kind, e.Replica, ts(e.At)).Scan(&id)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("postgres store: publish event: %w", err)
 	}
 	return id, nil
+}
+
+// storedCaller is an event's caller as the caller column holds it: each NUL as \0 and each \ as \\,
+// since the gateway's caller key joins its parts with a NUL, which PostgreSQL's text refuses
+// (store.Event.Caller). A caller with neither is held as it is.
+var storedCaller = strings.NewReplacer(`\`, `\\`, "\x00", `\0`).Replace
+
+// callerStored is the caller storedCaller wrote.
+func callerStored(s string) (string, error) {
+	if !strings.Contains(s, `\`) {
+		return s, nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch {
+		case i < len(s) && s[i] == '\\':
+			b.WriteByte('\\')
+		case i < len(s) && s[i] == '0':
+			b.WriteByte(0)
+		default:
+			return "", errors.New("an event's caller holds an escape storedCaller never writes")
+		}
+	}
+	return b.String(), nil
 }
 
 // EventsSince implements store.Events.
@@ -526,8 +556,14 @@ func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]stor
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (store.Event, error) {
 		var e store.Event
-		err := row.Scan(&e.ID, &e.Resource, &e.Caller, &e.Upstream, &e.Kind, &e.Replica, &e.At)
+		var caller string
+		err := row.Scan(&e.ID, &e.Resource, &caller, &e.Upstream, &e.Kind, &e.Replica, &e.At)
 		e.At = e.At.UTC()
+		if err == nil {
+			if e.Caller, err = callerStored(caller); err != nil {
+				err = fmt.Errorf("event %d: %w", e.ID, err)
+			}
+		}
 		return e, err
 	})
 	if err != nil {
