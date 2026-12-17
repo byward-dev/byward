@@ -263,6 +263,12 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 	google := readContext{env: with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), files: oidcFiles}
 	stdio := readContext{env: without("BYWARD_UPSTREAM_URL")(slices.Clone(base)), files: baseFiles}
 	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
+	namedSetting := map[string]string{
+		"the subject claim changed":     "oidc-subject-claim=email",
+		"the subject claim back to sub": "oidc-subject-claim=sub",
+		"an audience set":               "oidc-audience=https://api.a.example",
+		"the audience changed":          "oidc-audience=https://api.b.example",
+	}
 	for name, tc := range map[string]struct {
 		idp      readContext
 		from, to string
@@ -278,8 +284,15 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 		"another OIDC client":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_CLIENT_ID=other", true},
 		"another OIDC issuer":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ISSUER=https://other.example.com/realms/acme", true},
 		"ID-JAG redemption turned on":                  {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_ID_JAG=true", true},
-		"the upstream at another server":               {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_UPSTREAM_URL=http://other:9000/mcp", true},
-		"another stdio program":                        {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/b"]`, true},
+		"ID-JAG redemption turned off":                 {oidc, "BYWARD_ID_JAG=true", "BYWARD_ID_JAG=false", true},
+		// #1045: a subject claim re-keys every user; an audience changes the token byward exchanges.
+		"the subject claim changed":      {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_SUBJECT_CLAIM=email", true},
+		"the subject claim back to sub":  {oidc, "BYWARD_OIDC_SUBJECT_CLAIM=email", "BYWARD_OIDC_SUBJECT_CLAIM=sub", true},
+		"an audience set":                {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_AUDIENCE=https://api.a.example", true},
+		"the audience changed":           {oidc, "BYWARD_OIDC_AUDIENCE=https://api.a.example", "BYWARD_OIDC_AUDIENCE=https://api.b.example", true},
+		"the audience unset":             {oidc, "BYWARD_OIDC_AUDIENCE=https://api.a.example", "BYWARD_OIDC_AUDIENCE=", true},
+		"the upstream at another server": {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_UPSTREAM_URL=http://other:9000/mcp", true},
+		"another stdio program":          {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/b"]`, true},
 		// A stdio command shows as its program and how many arguments, so other arguments are unseen.
 		"the stdio program's arguments changed":  {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "x"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "y"]`, false},
 		"roles read from another OIDC claim":     {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ROLES_CLAIM=other_roles", true},
@@ -302,6 +315,14 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 			added := permission.Added(before.Access(), after.Access())
 			if got := len(added) > 0; got != tc.isNew {
 				t.Errorf("new access %v, want %v: %+v", got, tc.isNew, added)
+			}
+			// --diff names the setting that changed, in the added grant's IdP condition.
+			if want, ok := namedSetting[name]; ok && !slices.ContainsFunc(added, func(g permission.Grant) bool {
+				return slices.ContainsFunc(g.Conditions, func(c permission.Condition) bool {
+					return c.Kind == permission.CondIdP && slices.ContainsFunc(c.Values, func(v string) bool { return strings.Contains(v, want) })
+				})
+			}) {
+				t.Errorf("no added grant's IdP condition names %q: %+v", want, added)
 			}
 		})
 	}
