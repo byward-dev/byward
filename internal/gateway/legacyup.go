@@ -220,10 +220,7 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 	}
 	s.used = st.now()
 	s.inUse++
-	if id, ok := resource.IdentityFrom(req.r.Context()); ok {
-		id.Audit = nil // its first-use record is the request's own, written once
-		s.identity = &id
-	}
+	s.usedBy(req)
 	st.mu.Unlock()
 	st.closeLater(ended)
 	select { // another request of the caller's may be opening it, and the upstream not answering
@@ -246,7 +243,7 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 			return nil, err
 		}
 	}
-	st.listen(s, req.caller)
+	st.listen(s, req.caller, req.caller)
 	return s, nil
 }
 
@@ -276,10 +273,23 @@ func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
 		s = nil
 	} else {
 		s.inUse++
+		s.usedBy(req)
 	}
 	st.mu.Unlock()
 	st.closeLater(ended)
+	if s != nil {
+		st.listen(s, key, req.caller)
+	}
 	return s, nil
+}
+
+// usedBy keeps req's identity as s's newest, for its DELETE and its GET listener, which are sent
+// outside the caller's requests; st.mu is held, or s is not yet shared.
+func (s *legacySession) usedBy(req request) {
+	if id, ok := resource.IdentityFrom(req.r.Context()); ok {
+		id.Audit = nil // its first-use record is the request's own, written once
+		s.identity = &id
+	}
 }
 
 // adoptKey keys an adopted session by its caller and its ID, apart from the caller's own session.
@@ -292,6 +302,7 @@ func (st *upstreamState) open(c conn, req request) (*legacySession, error) {
 		return nil, err
 	}
 	s := &legacySession{opening: make(chan struct{}, 1)}
+	s.usedBy(req) // for its DELETE, should it not be sealed
 	if err := st.initialize(c, req, s); err != nil {
 		return nil, err
 	}

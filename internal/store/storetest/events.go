@@ -46,14 +46,14 @@ func eventsEqual(a, b []store.Event) bool {
 
 // Events are numbered in the order they are published and read back whole, lowest number first:
 // after a number, up to a limit, with the newest number the store holds. A public list's event has
-// no caller.
+// no caller; a caller is the gateway's caller key, whose parts a NUL joins, and comes back whole.
 func eventsAreNumberedInPublishOrderAndReadBackAfterANumber(t *testing.T, s store.Store) {
 	if events, newest := eventsSince(t, s, 0, 10); len(events) != 0 || newest != 0 {
 		t.Fatalf("an empty store's events: %v, newest %d; want none, 0", events, newest)
 	}
-	a := publish(t, s, event("g", "tid:alice", t0))
+	a := publish(t, s, event("g", "user\x00tid:alice", t0))
 	b := publish(t, s, store.Event{Resource: "h", Upstream: "b", Kind: "prompts", Replica: "r2", At: t0.In(otherZone).Add(tick)})
-	c := publish(t, s, event("g", "tid:bob", t0.Add(2*tick)))
+	c := publish(t, s, event("g", "client\x00tid:bob", t0.Add(2*tick)))
 	if a.ID >= b.ID || b.ID >= c.ID {
 		t.Fatalf("numbers %d, %d, %d; want them growing in publish order", a.ID, b.ID, c.ID)
 	}

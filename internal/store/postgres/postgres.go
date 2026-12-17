@@ -13,6 +13,7 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
@@ -505,12 +506,27 @@ func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) 
 	var id int64
 	err := s.write(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO gateway_events (resource, caller, upstream, kind, replica, at)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, e.Resource, e.Caller, e.Upstream, e.Kind, e.Replica, ts(e.At)).Scan(&id)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, e.Resource, storedCaller(e.Caller), e.Upstream, e.Kind, e.Replica, ts(e.At)).Scan(&id)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("postgres store: publish event: %w", err)
 	}
 	return id, nil
+}
+
+// storedCaller is an event's caller as the caller column holds it, base64url: the gateway's caller
+// key joins its parts with a NUL, which PostgreSQL's text refuses (store.Event.Caller).
+func storedCaller(caller string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(caller))
+}
+
+// callerStored is the caller storedCaller wrote.
+func callerStored(s string) (string, error) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return "", fmt.Errorf("an event's caller is not base64url: %w", err)
+	}
+	return string(b), nil
 }
 
 // EventsSince implements store.Events.
@@ -526,8 +542,12 @@ func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]stor
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (store.Event, error) {
 		var e store.Event
-		err := row.Scan(&e.ID, &e.Resource, &e.Caller, &e.Upstream, &e.Kind, &e.Replica, &e.At)
+		var caller string
+		err := row.Scan(&e.ID, &e.Resource, &caller, &e.Upstream, &e.Kind, &e.Replica, &e.At)
 		e.At = e.At.UTC()
+		if err == nil {
+			e.Caller, err = callerStored(caller)
+		}
 		return e, err
 	})
 	if err != nil {

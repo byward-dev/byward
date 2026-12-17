@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/base64"
 	"time"
 
 	"github.com/byward-dev/byward/internal/store"
@@ -51,22 +50,10 @@ func (g *Gateway) tell(caller, upstream string, k *Kind) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
-	e := store.Event{Resource: g.c.Resource, Caller: storedCaller(caller), Upstream: upstream, Kind: k.field, Replica: g.c.Replica, At: g.c.Now()}
+	e := store.Event{Resource: g.c.Resource, Caller: caller, Upstream: upstream, Kind: k.field, Replica: g.c.Replica, At: g.c.Now()}
 	if _, err := g.c.Events.PublishEvent(ctx, e); err != nil {
 		g.c.Log.Warn("a list change was not published to the other replicas", "upstream", upstream, "method", k.list, "error", err)
 	}
-}
-
-// storedCaller is caller as an event carries it, base64url: a caller key holds a NUL (callerOf),
-// which PostgreSQL's text refuses. A public list's "" stays "".
-func storedCaller(caller string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(caller))
-}
-
-// callerStored is the caller key an event carries, and whether it is one storedCaller wrote.
-func callerStored(s string) (string, bool) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	return string(b), err == nil
 }
 
 // Follow applies, on this replica, the list changes the other replicas publish to events (ADR-0036
@@ -84,11 +71,10 @@ func Follow(ctx context.Context, events store.Events, replica string, gateways m
 		}
 		for _, e := range es {
 			g, k := gateways[e.Resource], kindNamed(e.Kind)
-			caller, ok := callerStored(e.Caller)
-			if e.Replica == replica || g == nil || k == nil || !ok {
+			if e.Replica == replica || g == nil || k == nil {
 				continue
 			}
-			g.changed(caller, e.Upstream, k)
+			g.changed(e.Caller, e.Upstream, k)
 		}
 		select {
 		case <-ctx.Done():

@@ -198,6 +198,9 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 				o.u.st.closeLater([]*legacySession{o.s})
 			default:
 				out[o.u.Name] = sealedSession{ID: o.s.id, URLHash: o.u.st.urlHash}
+				if a, err := o.u.st.adopt(req, o.s.id); err == nil && a != nil { // so this replica listens in it from now (§10)
+					o.u.st.release(a)
+				}
 			}
 		case <-ctx.Done():
 			go func() { // those still opening fail with ctx; one that opened all the same is ended

@@ -21,7 +21,8 @@ type Event struct {
 	Resource string
 	// Caller is the caller key whose list changed, the gateway's own (principal type and subject):
 	// lists are per caller (§20). Empty for a list its upstream marked public, which changed for
-	// every caller of the resource.
+	// every caller of the resource. Any string, a NUL among them: the gateway's key joins its parts
+	// with one, so a store that cannot hold one encodes it.
 	Caller string
 	// Upstream is the upstream whose list changed, and Kind which list: tools, prompts or resources.
 	Upstream, Kind string

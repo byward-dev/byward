@@ -77,7 +77,7 @@ func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.
 		es, _, err = events.EventsSince(context.Background(), 0, 10)
 		return err != nil || len(es) >= 2
 	}) // published after the hub
-	if err != nil || len(es) != 2 || es[0].Caller != "dXNlcgB1MQ" || es[1].Caller != "dXNlcgB1MQ" || es[0].Kind != "prompts" || es[1].Kind != "tools" {
+	if err != nil || len(es) != 2 || es[0].Caller != "user\x00u1" || es[1].Caller != "user\x00u1" || es[0].Kind != "prompts" || es[1].Kind != "tools" {
 		t.Errorf("events %+v (%v), want u1's prompts and tools", es, err)
 	}
 }
@@ -167,6 +167,51 @@ func TestAListenerOpensNoGetForARevokedCaller(t *testing.T) {
 	}
 	if _, deletes, _ := l.record(); len(deletes) != 0 {
 		t.Errorf("DELETEs %v, want the session left for its next request", deletes)
+	}
+}
+
+// ADR-0036 §3 as amended (P5-2), §10: a 2025-11-25 client's session with a 2025-11-25 upstream,
+// sealed at its initialize, is listened in by the replica that opened it from then on, and by each
+// replica that adopts it, each with a GET of its own as the caller. What the upstream sends on either
+// GET is the caller's change; no replica sends the session a DELETE.
+func TestEachReplicaHoldingASealedSessionListensInIt(t *testing.T) {
+	ring := legacyRing(t)
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{notices: make(chan string)}
+	events := memstore.New()
+	hubs := []*Hub{NewHub(), NewHub()}
+	replica := func(i int) func(*Config) {
+		return func(c *Config) { c.Changes, c.Events, c.Replica = hubs[i], events, []string{"r1", "r2"}[i] }
+	}
+	g1, g2 := sealingGateway(t, ring, clock, l, replica(0)), sealingGateway(t, ring, clock, l, replica(1))
+	sid := initialized(t, g1, "tid:oid")
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 }) // g1's, from its initialize
+	if got := legacyCall(t, g2, "tid:oid", sid, "l_x"); got != "s1:x" {
+		t.Fatalf("a call at g2: %q, want s1:x", got)
+	}
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 2 })
+	if gets, _, _ := getState(l); !slices.Equal(gets, []string{"s1/tid:oid own=true", "s1/tid:oid own=true"}) {
+		t.Errorf("GETs %v, want one per replica in the sealed s1, each byward's own as the caller", gets)
+	}
+	l.notices <- notice("tools")
+	l.notices <- notice("prompts")
+	var es []store.Event
+	waitFor(t, func() bool { es, _, _ = events.EventsSince(context.Background(), 0, 10); return len(es) == 2 })
+	for _, e := range es {
+		if e.Resource != "g" || e.Caller != "user\x00tid:oid" || e.Upstream != "l" {
+			t.Errorf("event %+v, want the caller's change of l", e)
+		}
+	}
+	for _, g := range []*Gateway{g1, g2} {
+		if err := g.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, deletes, _ := l.record(); len(deletes) != 0 {
+		t.Errorf("DELETEs %v, want none of the sealed session", deletes)
+	}
+	if _, _, open := getState(l); open != 0 {
+		t.Errorf("%d GETs open after Close, want none", open)
 	}
 }
 

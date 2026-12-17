@@ -21,7 +21,11 @@ const maxListenBytes = 1 << 20
 // to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle, its
 // caller's token has expired or is revoked, or the upstream ended s, and the session's next request
 // starts it again.
-func (st *upstreamState) listen(s *legacySession, caller string) {
+//
+// key is s's key among st's sessions: caller for a session of this replica's own, adoptKey for one
+// adopted from a 2025-11-25 client's session, which each replica that adopts it listens in (§3 as
+// amended, P5-2).
+func (st *upstreamState) listen(s *legacySession, key, caller string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.shut || s.listener != nil || s.noStream || st.heard == nil {
@@ -32,7 +36,7 @@ func (st *upstreamState) listen(s *legacySession, caller string) {
 	s.listener = l
 	st.listeners.Go(func() {
 		defer st.unlisten(s, l)
-		st.listening(ctx, s, caller)
+		st.listening(ctx, s, key, caller)
 	})
 }
 
@@ -53,10 +57,10 @@ func (st *upstreamState) unlisten(s *legacySession, l *listener) {
 // listenable's next check, then another at once; a GET that fails or ends before it, another after a
 // backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row. A GET that held for
 // RetryMax was no failure in a row.
-func (st *upstreamState) listening(ctx context.Context, s *legacySession, caller string) {
+func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, caller string) {
 	wait := st.retryFirst
 	for {
-		id, until, ok := st.listenable(s, caller)
+		id, until, ok := st.listenable(s, key)
 		if !ok {
 			return
 		}
@@ -95,19 +99,19 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, caller
 }
 
 // listenable reports whether s's listener goes on, with the identity its next GET carries and when
-// it checks again: not once s is no longer caller's session, nor once s is idle past idleFor, which
+// it checks again: not once s is no longer st's session under key, nor once s is idle past idleFor, which
 // ends s, nor once the newest identity of its caller has expired or is revoked, as a retry ends
 // (retry.go). Revocation is asked before each GET: a GET held open meanwhile ends at the next check.
-func (st *upstreamState) listenable(s *legacySession, caller string) (*resource.Identity, time.Time, bool) {
+func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Identity, time.Time, bool) {
 	st.mu.Lock()
 	now := st.now()
-	if st.sessions[caller] != s {
+	if st.sessions[key] != s {
 		st.mu.Unlock()
 		return nil, time.Time{}, false
 	}
 	idleAt := s.used.Add(st.idleFor)
 	if s.inUse == 0 && !now.Before(idleAt) {
-		delete(st.sessions, caller)
+		delete(st.sessions, key)
 		st.mu.Unlock()
 		st.closeLater([]*legacySession{s})
 		return nil, time.Time{}, false
