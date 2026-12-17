@@ -732,10 +732,12 @@ func serveModern() {
 				}
 				result(id, map[string]string{"tag": p.Tag})
 			case "progresshold": // one progress notification, then held until a "release": a first answer in time, the last one late
-				write(message{Method: "notifications/progress", Params: json.RawMessage(fmt.Sprintf(`{"progressToken":%s,"progress":1}`, p.Meta.ProgressToken))})
+				// Held before the notification is written: a client that sends "release" once it has
+				// read the notification always finds it held (#1054).
 				cmu.Lock()
 				held = append(held, id)
 				cmu.Unlock()
+				write(message{Method: "notifications/progress", Params: json.RawMessage(fmt.Sprintf(`{"progressToken":%s,"progress":1}`, p.Meta.ProgressToken))})
 			case "log":
 				if p.Meta.LogLevel != "" {
 					write(message{Method: "notifications/message", Params: json.RawMessage(fmt.Sprintf(`{"level":"info","data":%q}`, p.Tag))})
