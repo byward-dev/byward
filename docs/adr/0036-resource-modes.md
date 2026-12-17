@@ -777,7 +777,7 @@ summarised where it decides something.
            new, and the message says to re-save it.
          - _Amended 2026-12-17 (#1045, decided by the coordinating session at triage):_ an `oidc`
            IdP's subject claim and audience are part of the IdP, as its issuer and client are, so
-           changing either (set, changed or unset) is new access. A subject claim re-keys every user,
+           changing the subject claim, or setting, changing or unsetting the audience, is new access. A subject claim re-keys every user,
            and two people may collide on one key, so stored sessions, grants and `revoke-user` could
            apply to someone else. The audience shapes the sign-in token byward exchanges for
            downstream tokens, so it can change what the IdP's exchange policy grants, which an

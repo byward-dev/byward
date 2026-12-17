@@ -110,9 +110,10 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   and the check says to re-save the baseline.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
   standard error. Narrowing a list, a name or a caller set never fails it; another IdP, tenant,
-  client, claim roles and groups are read from, subject claim or audience (set, changed or unset), or
-  ID-JAG redemption turned on or off, does. The added lines' `idp` condition names the setting, such
-  as `oidc-subject-claim=email` or `oidc-audience=https://api.example.com`. Run it in CI
+  client, claim roles and groups are read from, a changed subject claim, an audience set, changed or
+  unset, or ID-JAG redemption turned on or off, does. The added lines' `idp` condition names the
+  setting, such as `oidc-subject-claim=email` or `oidc-audience=https://api.example.com`, or the
+  removed lines' for an audience unset. Run it in CI
   against the report of the configuration you last approved:
 
   ```sh

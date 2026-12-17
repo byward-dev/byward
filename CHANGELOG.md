@@ -93,7 +93,7 @@ What changed in each byward release, for the operators who run it. The format fo
     `--print-config` points to it for each resource. See
     [commands](docs/reference/commands.md#effective-access) ([#974](https://github.com/byward-dev/byward/issues/974)).
     Changing an `oidc` IdP's subject claim or audience counts as new access too, so
-    `--no-new-access` fails and names the setting ([#1045](https://github.com/byward-dev/byward/issues/1045)).
+    `--no-new-access` fails, and `--diff` names the setting ([#1045](https://github.com/byward-dev/byward/issues/1045)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it
