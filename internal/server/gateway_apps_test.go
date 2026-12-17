@@ -24,7 +24,8 @@ import (
 //   - gateway resource g admits caller set ci (app role Builder, from one client ID): upstream files,
 //     whose rules allow ci its read tool only, and upstream graph, which needs On-Behalf-Of and
 //     speaks 2025-11-25;
-//   - gateway resource h admits caller set bots (app role Robot), over upstream other;
+//   - gateway resource h admits caller sets ops (app role Operator, which no app has) and bots (app
+//     role Robot), so bot passes its gate by the second set it names, over upstream other;
 //   - direct resource d admits no app.
 //
 // The fake Entra tenant has four apps: ci (Builder), bot (Robot), plain (no role) and stranger
@@ -74,13 +75,14 @@ func newAppGateway(t *testing.T) *appGateway {
 		"callers": map[string]any{
 			"ci":   map[string]any{"app-roles": []string{"Builder"}, "app-client-ids": []string{g.ci.ID}},
 			"bots": map[string]any{"app-roles": []string{"Robot"}},
+			"ops":  map[string]any{"app-roles": []string{"Operator"}},
 		},
 		"resources": []any{
 			map[string]any{"name": "g", "path": "/g", "scope": "tools", "gate-app-callers": []string{"ci"}, "upstreams": []any{
 				upstream("files", g.files, map[string]any{"tools": []any{map[string]any{"callers": []string{"ci"}, "allow": []string{"read"}}}}),
 				upstream("graph", g.graph, map[string]any{"obo-scopes": []string{"api://graph/.default"}}),
 			}},
-			map[string]any{"name": "h", "path": "/h", "scope": "bots", "gate-app-callers": []string{"bots"}, "upstreams": []any{upstream("other", g.othr, nil)}},
+			map[string]any{"name": "h", "path": "/h", "scope": "bots", "gate-app-callers": []string{"ops", "bots"}, "upstreams": []any{upstream("other", g.othr, nil)}},
 			map[string]any{"name": "d", "path": "/d", "scope": "direct", "upstream-url": g.othr.URL + "/mcp"},
 		},
 	})
@@ -208,12 +210,13 @@ func TestCheckOfflineNamesTheUpstreamsAppCallersNeverReach(t *testing.T) {
 	if !slices.Equal(report.AppUnreachable, want) {
 		t.Errorf("app unreachable %q, want %q", report.AppUnreachable, want)
 	}
-	// doctor checks the app roles of the sets the gates name, each once (Builder of ci, Robot of bots).
+	// doctor checks the app roles of the sets the gates name, each once (Builder of ci, Operator of
+	// ops, Robot of bots).
 	_, d, _, err := entraClientAuth(g.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(d.AppRoles, []string{"Builder", "Robot"}) {
-		t.Errorf("doctor's app roles %v, want Builder and Robot", d.AppRoles)
+	if !slices.Equal(d.AppRoles, []string{"Builder", "Operator", "Robot"}) {
+		t.Errorf("doctor's app roles %v, want Builder, Operator and Robot", d.AppRoles)
 	}
 }
