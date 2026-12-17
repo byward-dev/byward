@@ -328,35 +328,35 @@ func (n noRefresh) AllowsGrantType(g string) bool {
 
 type badAssertion struct{ registration.Client }
 
-func (badAssertion) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
-	return fmt.Errorf("%w: bad signature", registration.ErrInvalidClient)
+func (badAssertion) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) (registration.AudForm, error) {
+	return "", fmt.Errorf("%w: bad signature", registration.ErrInvalidClient)
 }
 
 type replayCheckDown struct{ registration.Client }
 
-func (replayCheckDown) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
-	return fmt.Errorf("%w: store down", registration.ErrReplayCheckUnavailable)
+func (replayCheckDown) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) (registration.AudForm, error) {
+	return "", fmt.Errorf("%w: store down", registration.ErrReplayCheckUnavailable)
 }
 
 type keysBad struct{ registration.Client }
 
-func (keysBad) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
-	return fmt.Errorf("%w: jwks_uri answered 404", registration.ErrKeysRefused)
+func (keysBad) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) (registration.AudForm, error) {
+	return "", fmt.Errorf("%w: jwks_uri answered 404", registration.ErrKeysRefused)
 }
 
 // keysWait's key fetch waits until its request ends, then fails as a jwks_uri fetch whose context
 // ended does: idp.KeySet returns the context's error, which keysTransient takes for transient.
 type keysWait struct{ registration.Client }
 
-func (keysWait) Authenticate(ctx context.Context, _ url.Values, _ http.Header, _ registration.Audience, _ time.Time) error {
+func (keysWait) Authenticate(ctx context.Context, _ url.Values, _ http.Header, _ registration.Audience, _ time.Time) (registration.AudForm, error) {
 	<-ctx.Done()
-	return fmt.Errorf("%w: client assertion keys: %v", registration.ErrUnavailable, ctx.Err())
+	return "", fmt.Errorf("%w: client assertion keys: %v", registration.ErrUnavailable, ctx.Err())
 }
 
 type keysDown struct{ registration.Client }
 
-func (keysDown) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
-	return fmt.Errorf("%w: client assertion keys: jwks_uri answered 503", registration.ErrUnavailable)
+func (keysDown) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) (registration.AudForm, error) {
+	return "", fmt.Errorf("%w: client assertion keys: jwks_uri answered 503", registration.ErrUnavailable)
 }
 
 // The consent answer looks the client up again; a transient failure then is a 503, not a 500.

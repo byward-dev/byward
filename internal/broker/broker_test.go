@@ -95,20 +95,20 @@ func (c staticClient) RedirectAllowed(u string) error {
 	}
 	return nil
 }
-func (c staticClient) Authenticate(_ context.Context, f url.Values, h http.Header, _ registration.Audience, _ time.Time) error {
+func (c staticClient) Authenticate(_ context.Context, f url.Values, h http.Header, _ registration.Audience, _ time.Time) (registration.AudForm, error) {
 	if user, _, ok := (&http.Request{Header: h}).BasicAuth(); ok {
 		if u, err := url.QueryUnescape(user); err != nil || u != c.id {
-			return errors.New("Basic client ID mismatch")
+			return "", errors.New("Basic client ID mismatch")
 		}
 	}
 	if id := f.Get("client_id"); id != "" && id != c.id {
-		return errors.New("client_id mismatch")
+		return "", errors.New("client_id mismatch")
 	}
 	// Mirrors registration's private_key_jwt rule: the assertion's sub (and iss) must be the client.
 	if as := f.Get("client_assertion"); as != "" && assertionSubject(as) != c.id {
-		return errors.New("assertion subject mismatch")
+		return "", errors.New("assertion subject mismatch")
 	}
-	return nil
+	return "", nil
 }
 
 // registry knows clientID and otherClientID (loopback) and webClientID (https). A test can remove
@@ -1118,7 +1118,8 @@ func TestSignInAndRedemptionAreAudited(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(login["user_key"]), ":") {
 		t.Errorf("login.user_key = %v, want the tid:oid form", login["user_key"])
 	}
-	e.oneAuditEvent(t, "token_issued", map[string]any{"outcome": "success", "client_id": clientID, "grant_id": grant, "user_key": login["user_key"]})
+	e.oneAuditEvent(t, "token_issued", map[string]any{"outcome": "success", "client_id": clientID, "grant_id": grant, "user_key": login["user_key"],
+		"client_assertion_aud": nil}) // no client assertion, no form
 	e.noAuditEvent(t, "authorization_refused")
 	if strings.Contains(e.audit.String(), code) || strings.Contains(e.audit.String(), token.CodePrefix) {
 		t.Fatal("the authorization code reached the audit stream")

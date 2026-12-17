@@ -120,6 +120,9 @@ type Config struct {
 	// ObserveConsent is told each consent outcome (shown, granted, denied, remembered) with the
 	// client's trust level, for metrics (ADR-0010 §12); nil ignores them.
 	ObserveConsent func(trust, outcome string)
+	// ObserveAssertionAud is told the aud form of each accepted client assertion, at /token and
+	// /revoke (registration.AudForm, #1061); nil ignores them.
+	ObserveAssertionAud func(form string)
 	// Gate is the access gate of a resource that has none of its own (Resource.Gate); nil allows
 	// every signed-in user.
 	Gate Gate
@@ -180,6 +183,9 @@ type Broker struct {
 	// refreshing serializes refreshes per grant on this replica, so two concurrent refreshes do not
 	// both spend the IdP's refresh token. Sharded: memory stays fixed.
 	refreshing [64]sync.Mutex
+	// audWarned holds the clients this replica warned about for their client assertion's aud form
+	// (observeAssertionAud): bounded.
+	audWarned *logging.Limiter
 }
 
 // New checks cfg.
@@ -206,13 +212,16 @@ func New(cfg Config) (*Broker, error) {
 	if cfg.ObserveRegistration == nil {
 		cfg.ObserveRegistration = func(string) {}
 	}
+	if cfg.ObserveAssertionAud == nil {
+		cfg.ObserveAssertionAud = func(string) {}
+	}
 	if cfg.RefreshGrace < 0 || cfg.RefreshGrace > MaxRefreshGrace {
 		return nil, errors.New("broker: the refresh grace window must be between 0 and 60 s")
 	}
 	if err := withLifetimes(&cfg); err != nil {
 		return nil, err
 	}
-	return &Broker{cfg: cfg, deny: denylist.New(cfg.Store, cfg.Now)}, nil
+	return &Broker{cfg: cfg, deny: denylist.New(cfg.Store, cfg.Now), audWarned: newAudWarnings(cfg.Now)}, nil
 }
 
 // Paths the broker serves.

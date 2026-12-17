@@ -45,7 +45,7 @@ func (b *Broker) revokeEndpoint(w http.ResponseWriter, r *http.Request) {
 	// client's lookup is part of it: a DCR client's is a store read (#693).
 	ctx, cancel := detached(r.Context())
 	defer cancel()
-	client, ok := b.authenticateClient(ctx, w, r, now, b.revokeForRefusedRevocation)
+	client, _, ok := b.authenticateClient(ctx, w, r, now, b.revokeForRefusedRevocation)
 	if !ok {
 		return
 	}

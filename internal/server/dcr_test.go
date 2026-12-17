@@ -138,7 +138,7 @@ func TestARegisteredClientsKeysAreFetchedThroughTheGuard(t *testing.T) {
 	assertion, _ := jws.CompactSerialize()
 	form := map[string][]string{"client_id": {id}, "client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"},
 		"client_assertion": {assertion}}
-	err = c.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: "https://m.example/token"}, time.Now())
+	_, err = c.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: "https://m.example/token"}, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "is not a permitted destination") {
 		t.Fatalf("authenticating with keys at a loopback jwks_uri: %v, want the SSRF guard's refusal", err)
 	}

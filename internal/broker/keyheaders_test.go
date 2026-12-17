@@ -1,13 +1,8 @@
 package broker
 
 import (
-	"encoding/json"
 	"net/http"
-	"net/url"
 	"testing"
-	"time"
-
-	"github.com/go-jose/go-jose/v4"
 
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
@@ -17,28 +12,14 @@ import (
 // fetched (ASVS 9.1.3, #813).
 func TestClientAssertionAtTokenAndRevokeIgnoresKeysTheAssertionOffers(t *testing.T) {
 	cert := fakeidp.NewCertificate(t)
-	// The client's registered key, as registration's publicJWKS (static_test.go) writes it.
-	jwks, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &cert.Key.PublicKey, KeyID: "k0", Use: "sig", Algorithm: "PS256"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reg := staticRegistry(t, `{"clients":[{"client_id":"jwt","token_endpoint_auth_method":"private_key_jwt","redirect_uris":["https://a.example/cb"],"jwks":`+string(jwks)+`}]}`, nil)
+	reg := staticRegistry(t, `{"clients":[`+jwtClient(t, cert, "jwt")+`]}`, nil)
 	e := newEnv(t, func(c *Config) { c.Clients = reg })
-	// As registration's authEnv.assertion (clientauth_test.go) signs one.
-	assertion := func(t *testing.T) string {
-		t.Helper()
-		s, err := cert.SignJWT("PS256", map[string]any{"kid": "k0"}, map[string]any{"iss": "jwt", "sub": "jwt", "aud": issuer + "/token",
-			"jti": fakeidp.NewGUID(), "iat": e.now.Unix(), "exp": e.now.Add(2 * time.Minute).Unix()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
+	assertion := func(t *testing.T) string { return e.signedAssertion(t, cert, "jwt", issuer+"/token") }
 	for endpoint, tc := range clientAuthEndpoints {
 		t.Run(endpoint, func(t *testing.T) {
 			post := func(t *testing.T, assertion string) int {
 				t.Helper()
-				f := url.Values{"client_id": {"jwt"}, "client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}, "client_assertion": {assertion}}
+				f := assertionForm("jwt", assertion)
 				for k, v := range tc.form {
 					f[k] = v
 				}

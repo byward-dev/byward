@@ -83,10 +83,14 @@ type Event struct {
 	// GrantOrigin is where a token_issued record's grant came from when not a sign-in: id-jag
 	// (ADR-0034 §6).
 	GrantOrigin string
-	KeyID       string
-	IdP         string // the IdP adapter name, e.g. "entra"
-	Host        string
-	Origin      string
+	// ClientAssertionAud is the aud form of the client assertion a token_issued record's client
+	// authenticated with (registration.AudForm, #1061): issuer, token_endpoint or
+	// issuer_and_token_endpoint; "" for any other client authentication.
+	ClientAssertionAud string
+	KeyID              string
+	IdP                string // the IdP adapter name, e.g. "entra"
+	Host               string
+	Origin             string
 	// DenylistEntry is the operator's BYWARD_CLIENT_DENYLIST entry that refused a client, as the
 	// operator wrote it: the denylist matches a client ID up to spelling, so the ID sent is not it.
 	DenylistEntry string
@@ -179,7 +183,7 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 	}
 	attrs := []slog.Attr{slog.String("log.type", "audit"), slog.Int("schema_version", SchemaVersion),
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
-	for _, f := range []struct{ k, v string }{{"resource", cmp.Or(e.Resource, logging.Resource(ctx))}, {"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
+	for _, f := range []struct{ k, v string }{{"resource", cmp.Or(e.Resource, logging.Resource(ctx))}, {"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"client_assertion_aud", e.ClientAssertionAud}, {"user_key", e.UserKey},
 		{"grant_id", e.GrantID}, {"grant_origin", e.GrantOrigin}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
 		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"upstream", e.Upstream}, {"mcp_tool", e.MCPTool}, {"mcp_prompt", e.MCPPrompt}, {"mcp_resource", e.MCPResource}, {"permission_rule", e.PermissionRule}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {

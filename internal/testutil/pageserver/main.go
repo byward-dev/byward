@@ -143,6 +143,6 @@ func (c client) RedirectAllowed(u string) error {
 	}
 	return nil
 }
-func (client) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) error {
-	return errors.New("stub client: no token endpoint")
+func (client) Authenticate(context.Context, url.Values, http.Header, registration.Audience, time.Time) (registration.AudForm, error) {
+	return "", errors.New("stub client: no token endpoint")
 }

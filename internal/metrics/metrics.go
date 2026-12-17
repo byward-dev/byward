@@ -33,6 +33,7 @@ type Metrics struct {
 	cimdFetches *prometheus.CounterVec
 	dcr         *prometheus.CounterVec
 	consent     *prometheus.CounterVec
+	assertAud   *prometheus.CounterVec
 	appTokens   *prometheus.CounterVec
 	downstream  *prometheus.CounterVec
 	idpAlerts   *prometheus.CounterVec
@@ -112,6 +113,9 @@ func New(upstreams ...Upstream) *Metrics {
 		consent: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_consent_total",
 			Help: "Consent decisions by client trust level (verified, domain, not-verified; empty for a prompt=none refusal after the IdP) and outcome (shown, granted, denied, remembered, silent_refused)."},
 			[]string{"trust", "outcome"}),
+		assertAud: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_client_assertion_aud_total",
+			Help: "Accepted private_key_jwt client assertions at /token and /revoke by the form of their aud (issuer; token_endpoint and issuer_and_token_endpoint, accepted until RFC 10070 is enforced)."},
+			[]string{"form"}),
 		appTokens: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_app_tokens_total",
 			Help: "App-only tokens at the MCP endpoint by outcome (accepted, expired, invalid, delegated, keys_unavailable, revoked, deny_list_stale, denied_role, denied_client, denied_tenant)."},
 			[]string{"outcome"}),
@@ -135,7 +139,7 @@ func New(upstreams ...Upstream) *Metrics {
 		m.refusals.WithLabelValues(m.of(u, "401")...)
 		m.refusals.WithLabelValues(m.of(u, "403")...)
 	}
-	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.consent, m.appTokens, m.downstream, m.idpAlerts, build,
+	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.consent, m.assertAud, m.appTokens, m.downstream, m.idpAlerts, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -314,6 +318,15 @@ func (m *Metrics) DCRRegistration(outcome string) {
 		return
 	}
 	m.dcr.WithLabelValues(outcome).Inc()
+}
+
+// ClientAssertionAud counts an accepted client assertion by the form of its aud (#1061); it has the
+// signature of broker.Config.ObserveAssertionAud.
+func (m *Metrics) ClientAssertionAud(form string) {
+	if m == nil {
+		return
+	}
+	m.assertAud.WithLabelValues(form).Inc()
 }
 
 // AppToken counts an app-only token's outcome at the MCP endpoint (ADR-0022 §7), every request.

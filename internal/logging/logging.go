@@ -61,6 +61,9 @@ var allowed = map[string]bool{
 	"client_trust": true, "grant_id": true, "key_id": true, "idp": true,
 	// Where a token_issued record's grant came from when not a sign-in: id-jag, a fixed word (ADR-0034 §6).
 	"grant_origin": true,
+	// The aud form of an accepted client assertion (#1061): issuer, token_endpoint or
+	// issuer_and_token_endpoint, never the assertion or its aud.
+	"client_assertion_aud": true,
 	// An MCP request Guard admitted (mcp_request_handled, #773): who sent it, the Mcp-Name header
 	// decoded (client-supplied text, so redacted and escaped as every value is), and the identity
 	// assertion's jti, an identifier, never the assertion. In a gateway resource, mcp_tool is the

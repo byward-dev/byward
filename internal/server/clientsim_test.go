@@ -15,6 +15,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/testutil/clientdocs"
 	"github.com/byward-dev/byward/internal/testutil/clientsim"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -27,7 +28,7 @@ import (
 func TestClosedClientsSignInAndWorkAsTheirProfilesSay(t *testing.T) {
 	for _, p := range clientsim.All {
 		t.Run(p.Cell, func(t *testing.T) {
-			e, c := newSimProxy(t, p)
+			e, c, m := newSimProxy(t, p)
 			s := clientsim.SignIn(t, e, p, c)
 			if p.Registration == clientsim.DCR { // every callback the redirect policy keeps signs in; the dropped ones are gone
 				reg := clientdocs.LoadRegistration(t, p.Document)
@@ -51,6 +52,11 @@ func TestClosedClientsSignInAndWorkAsTheirProfilesSay(t *testing.T) {
 			}
 			if p.PrivateKeyJWT && s.AuthMethod != "private_key_jwt" { // the cell promises it; the fallback to none would hide a regression
 				t.Fatalf("%s authenticated at /token with %q, want private_key_jwt", p.Client, s.AuthMethod)
+			}
+			if p.PrivateKeyJWT { // the simulator signs the token endpoint as aud (clientsim.ChatGPT); #1061 counts its form
+				if want := `byward_client_assertion_aud_total{form="token_endpoint"} 1`; !strings.Contains(scrapeMetrics(t, m), want) {
+					t.Errorf("the metrics lack %s", want)
+				}
 			}
 
 			res := clientsim.Call(t, e, p, s, "")
@@ -81,7 +87,7 @@ func TestClosedClientsSignInAndWorkAsTheirProfilesSay(t *testing.T) {
 
 // newSimProxy wires the proxy with the fake Entra, the clients' published CIMD documents, a static
 // client for profiles that use one, and an upstream that refuses tools/call with 403.
-func newSimProxy(t *testing.T, p clientsim.Profile) (clientsim.Env, clientsim.Credentials) {
+func newSimProxy(t *testing.T, p clientsim.Profile) (clientsim.Env, clientsim.Credentials, *metrics.Metrics) {
 	t.Helper()
 	const public = "https://mcp.example.com"
 	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/entra"}}
@@ -144,7 +150,8 @@ func newSimProxy(t *testing.T, p clientsim.Profile) (clientsim.Env, clientsim.Cr
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
+	m := metrics.New()
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{Metrics: m})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,5 +167,5 @@ func newSimProxy(t *testing.T, p clientsim.Profile) (clientsim.Env, clientsim.Cr
 			return http.DefaultTransport.RoundTrip(r)
 		},
 		Browser: func(location string) (*http.Response, error) { return fake.HTTPClient().Get(location) },
-	}, creds
+	}, creds, m
 }
