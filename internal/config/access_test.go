@@ -264,44 +264,79 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 	stdio := readContext{env: without("BYWARD_UPSTREAM_URL")(slices.Clone(base)), files: baseFiles}
 	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
 	for name, tc := range map[string]struct {
-		idp      readContext
+		idp readContext
+		// from and to are settings, one per line.
 		from, to string
 		isNew    bool
+		// names, when set, is the setting --diff names: in an added grant's IdP condition, or in a
+		// removed one's when the setting was unset.
+		names string
 	}{
 		// Entra signs users in at its one tenant, so the gate's tenants only ever narrow it.
-		"a tenant added to the gate, beside the IdP's": {entra, "BYWARD_GATE_TENANTS=" + t1, "BYWARD_GATE_TENANTS=" + t1 + "," + t2, false},
-		"the gate's tenants emptied, from another":     {entra, "BYWARD_GATE_TENANTS=" + t2, "BYWARD_GATE_TENANTS=", true},
-		"a tenant removed from the gate":               {entra, "BYWARD_GATE_TENANTS=" + t1 + "," + t2, "BYWARD_GATE_TENANTS=" + t1, false},
-		"another Entra app registration":               {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_ENTRA_CLIENT_ID=" + t2, true},
-		"an email domain added to the gate":            {oidc, "BYWARD_GATE_EMAIL_DOMAINS=a.example", "BYWARD_GATE_EMAIL_DOMAINS=a.example,b.example", true},
-		"an email domain removed from the gate":        {oidc, "BYWARD_GATE_EMAIL_DOMAINS=a.example,b.example", "BYWARD_GATE_EMAIL_DOMAINS=a.example", false},
-		"another OIDC client":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_CLIENT_ID=other", true},
-		"another OIDC issuer":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ISSUER=https://other.example.com/realms/acme", true},
-		"ID-JAG redemption turned on":                  {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_ID_JAG=true", true},
-		"the upstream at another server":               {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_UPSTREAM_URL=http://other:9000/mcp", true},
-		"another stdio program":                        {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/b"]`, true},
+		"a tenant added to the gate, beside the IdP's": {entra, "BYWARD_GATE_TENANTS=" + t1, "BYWARD_GATE_TENANTS=" + t1 + "," + t2, false, ""},
+		"the gate's tenants emptied, from another":     {entra, "BYWARD_GATE_TENANTS=" + t2, "BYWARD_GATE_TENANTS=", true, ""},
+		"a tenant removed from the gate":               {entra, "BYWARD_GATE_TENANTS=" + t1 + "," + t2, "BYWARD_GATE_TENANTS=" + t1, false, ""},
+		"another Entra app registration":               {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_ENTRA_CLIENT_ID=" + t2, true, ""},
+		"an email domain added to the gate":            {oidc, "BYWARD_GATE_EMAIL_DOMAINS=a.example", "BYWARD_GATE_EMAIL_DOMAINS=a.example,b.example", true, ""},
+		"an email domain removed from the gate":        {oidc, "BYWARD_GATE_EMAIL_DOMAINS=a.example,b.example", "BYWARD_GATE_EMAIL_DOMAINS=a.example", false, ""},
+		"another OIDC client":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_CLIENT_ID=other", true, ""},
+		"another OIDC issuer":                          {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ISSUER=https://other.example.com/realms/acme", true, ""},
+		"ID-JAG redemption turned on":                  {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_ID_JAG=true", true, ""},
+		"ID-JAG redemption turned off":                 {oidc, "BYWARD_ID_JAG=true", "BYWARD_ID_JAG=false", true, ""},
+		// #1045: a subject claim re-keys every user; an audience changes the token byward exchanges.
+		"the subject claim changed": {idp: oidc, from: "BYWARD_GATE_ROLES=Admin", to: "BYWARD_OIDC_SUBJECT_CLAIM=email", isNew: true, names: `oidc-subject-claim="email"`},
+		"the subject claim back to sub": {idp: oidc, from: "BYWARD_OIDC_SUBJECT_CLAIM=email", to: "BYWARD_OIDC_SUBJECT_CLAIM=sub", isNew: true,
+			names: `oidc-subject-claim="sub"`},
+		// The subject claim's default is sub, so writing it out changes nothing.
+		"the subject claim's default written out": {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_SUBJECT_CLAIM=sub", false, ""},
+		"an audience set": {idp: oidc, from: "BYWARD_GATE_ROLES=Admin", to: "BYWARD_OIDC_AUDIENCE=https://api.a.example", isNew: true,
+			names: `oidc-audience="https://api.a.example"`},
+		"the audience changed": {idp: oidc, from: "BYWARD_OIDC_AUDIENCE=https://api.a.example", to: "BYWARD_OIDC_AUDIENCE=https://api.b.example", isNew: true,
+			names: `oidc-audience="https://api.b.example"`},
+		"the audience unset": {idp: oidc, from: "BYWARD_OIDC_AUDIENCE=https://api.a.example", to: "BYWARD_OIDC_AUDIENCE=", isNew: true,
+			names: `oidc-audience="https://api.a.example"`},
+		// A claim name may hold spaces, so each field is quoted: a crafted name never reads as
+		// another field, and the change it hides is still new.
+		"the audience unset, behind a crafted subject claim": {oidc, "BYWARD_OIDC_AUDIENCE=https://api.a.example",
+			"BYWARD_OIDC_AUDIENCE=\nBYWARD_OIDC_SUBJECT_CLAIM=sub oidc-audience=https://api.a.example", true, ""},
+		"another groups claim, behind a crafted roles claim": {oidc, "BYWARD_OIDC_ROLES_CLAIM=r groups=g\nBYWARD_OIDC_GROUPS_CLAIM=h",
+			"BYWARD_OIDC_ROLES_CLAIM=r\nBYWARD_OIDC_GROUPS_CLAIM=g groups=h", true, ""},
+		// A claim name may hold a quote too, so quoting must escape: "%s" would not.
+		"another groups claim, behind a quote in the roles claim": {oidc, "BYWARD_OIDC_ROLES_CLAIM=r\" groups=\"g\nBYWARD_OIDC_GROUPS_CLAIM=h",
+			"BYWARD_OIDC_ROLES_CLAIM=r\nBYWARD_OIDC_GROUPS_CLAIM=g\" groups=\"h", true, ""},
+		"the upstream at another server": {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_UPSTREAM_URL=http://other:9000/mcp", true, ""},
+		"another stdio program":          {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/b"]`, true, ""},
 		// A stdio command shows as its program and how many arguments, so other arguments are unseen.
-		"the stdio program's arguments changed":  {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "x"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "y"]`, false},
-		"roles read from another OIDC claim":     {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ROLES_CLAIM=other_roles", true},
-		"groups read from another OIDC claim":    {oidc, "BYWARD_GATE_GROUPS=staff", "BYWARD_OIDC_GROUPS_CLAIM=other_groups", true},
-		"a group added to the gate":              {entra, "BYWARD_GATE_GROUPS=" + t1, "BYWARD_GATE_GROUPS=" + t1 + "," + t2, true},
-		"an app role added to the app gate":      {apps, "BYWARD_APP_ROLES=Reader", "BYWARD_APP_ROLES=Reader,Writer", true},
-		"a hosted domain added to the gate":      {google, "BYWARD_GATE_HOSTED_DOMAINS=a.example", "BYWARD_GATE_HOSTED_DOMAINS=a.example,b.example", true},
-		"an app client ID added to the gate":     {apps, "BYWARD_APP_CLIENT_IDS=" + t1, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, true},
-		"an app client ID removed from the gate": {apps, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, "BYWARD_APP_CLIENT_IDS=" + t1, false},
+		"the stdio program's arguments changed":  {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "x"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/a", "y"]`, false, ""},
+		"roles read from another OIDC claim":     {oidc, "BYWARD_GATE_ROLES=Admin", "BYWARD_OIDC_ROLES_CLAIM=other_roles", true, ""},
+		"groups read from another OIDC claim":    {oidc, "BYWARD_GATE_GROUPS=staff", "BYWARD_OIDC_GROUPS_CLAIM=other_groups", true, ""},
+		"a group added to the gate":              {entra, "BYWARD_GATE_GROUPS=" + t1, "BYWARD_GATE_GROUPS=" + t1 + "," + t2, true, ""},
+		"an app role added to the app gate":      {apps, "BYWARD_APP_ROLES=Reader", "BYWARD_APP_ROLES=Reader,Writer", true, ""},
+		"a hosted domain added to the gate":      {google, "BYWARD_GATE_HOSTED_DOMAINS=a.example", "BYWARD_GATE_HOSTED_DOMAINS=a.example,b.example", true, ""},
+		"an app client ID added to the gate":     {apps, "BYWARD_APP_CLIENT_IDS=" + t1, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, true, ""},
+		"an app client ID removed from the gate": {apps, "BYWARD_APP_CLIENT_IDS=" + t1 + "," + t2, "BYWARD_APP_CLIENT_IDS=" + t1, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			before, _, err := Load(nil, append(slices.Clone(tc.idp.env), tc.from), tc.idp.files)
+			from, to := strings.Split(tc.from, "\n"), strings.Split(tc.to, "\n")
+			before, _, err := Load(nil, append(slices.Clone(tc.idp.env), from...), tc.idp.files)
 			if err != nil {
 				t.Fatal(err)
 			}
-			after, _, err := Load(nil, append(slices.Clone(tc.idp.env), tc.from, tc.to), tc.idp.files)
+			after, _, err := Load(nil, append(append(slices.Clone(tc.idp.env), from...), to...), tc.idp.files)
 			if err != nil {
 				t.Fatal(err)
 			}
 			added := permission.Added(before.Access(), after.Access())
 			if got := len(added) > 0; got != tc.isNew {
 				t.Errorf("new access %v, want %v: %+v", got, tc.isNew, added)
+			}
+			names := func(g permission.Grant) bool {
+				return slices.ContainsFunc(g.Conditions, func(c permission.Condition) bool {
+					return c.Kind == permission.CondIdP && slices.ContainsFunc(c.Values, func(v string) bool { return strings.Contains(v, tc.names) })
+				})
+			}
+			if tc.names != "" && !slices.ContainsFunc(added, names) && !slices.ContainsFunc(permission.Removed(before.Access(), after.Access()), names) {
+				t.Errorf("no added or removed grant's IdP condition names %q: %+v", tc.names, added)
 			}
 		})
 	}

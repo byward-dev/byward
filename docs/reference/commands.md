@@ -98,7 +98,8 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   anyone, and each list of the baseline grant met by every caller of the new one. A role or group
   added to a list, a list removed, a name, a caller set or an upstream given access count as new
   when they let in a caller, or reach a name, that the baseline did not. Another IdP, tenant, client,
-  claim roles and groups are read from, or ID-JAG redemption turned on, always counts as new. A rule
+  claim roles and groups are read from, subject claim (`BYWARD_OIDC_SUBJECT_CLAIM`) or audience
+  (`BYWARD_OIDC_AUDIENCE`), or ID-JAG redemption turned on or off, always counts as new. A rule
   that only repeats access the baseline gives does not. Two grants that only together cover a
   new one leave it new, so the check fails closed.
 
@@ -109,9 +110,12 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   and the check says to re-save the baseline.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
   standard error. Narrowing a list, a name or a caller set never fails it; another IdP, tenant,
-  client or claim roles and groups are read from, or ID-JAG redemption turned on or off, does.
-  Other IdP settings, such as the audience or the subject claim, are not compared. Run it in CI
-  against the report of the configuration you last approved:
+  client, claim roles and groups are read from, a changed subject claim, an audience set, changed or
+  unset, or ID-JAG redemption turned on or off, does. The added lines' `idp` condition names the
+  setting, such as `oidc-subject-claim="email"` or `oidc-audience="https://api.example.com"`, or the
+  removed lines' for an audience unset. Each field of the `idp` condition is labelled and quoted, so
+  a claim name that holds spaces never reads as another field. Run it in CI against the report of
+  the configuration you last approved:
 
   ```sh
   byward check --offline --json > approved-access.json   # once, after review
