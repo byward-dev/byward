@@ -29,6 +29,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
+- **A FIPS 140-3 variant of each release:** the `ghcr.io/byward-dev/byward:vX.Y.Z-fips` image and
+  `byward-fips_<version>_linux_<arch>.tar.gz` archives, built with `GOFIPS140=v1.26.0`. They use the
+  FIPS 140-3 validated Go Cryptographic Module (CMVP certificate #5581) and run in FIPS 140-3 mode,
+  which drops TLS 1.0 and 1.1, ChaCha20-Poly1305 and plain X25519. `byward doctor` has a new
+  **FIPS 140-3 mode** check. The standard build is unchanged. See
+  [run the FIPS 140-3 variant](docs/how-to/fips.md) ([#988](https://github.com/byward-dev/byward/pull/988), [#190](https://github.com/byward-dev/byward/issues/190)).
 - **A Helm chart** ([#946](https://github.com/byward-dev/byward/issues/946)): `oci://ghcr.io/byward-dev/charts/byward`,
   published, signed and attested with each release, its image pinned by digest. One replica on SQLite or
   several on PostgreSQL, secrets only from Secrets mounted as files; HTTP upstreams only. See
@@ -113,6 +119,11 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Changed
 
+- **An app-only caller's assertion follows `BYWARD_ASSERTION_CLAIMS`:** without `roles` in it, the
+  identity assertion and the plain identity headers leave out an app-only caller's app roles, as
+  they already did a user's. Before, they always carried them. With `roles` in the setting, the
+  default, nothing changes. Each upstream's minter now keeps only the claims its own setting opts
+  in to, which gateway mode needs ([#962](https://github.com/byward-dev/byward/pull/962), [#956](https://github.com/byward-dev/byward/issues/956)).
 - **Each sealing purpose has a key of its own, and the upgrade signs every user out once:** each key
   in `BYWARD_KEYS_DIR` derives one AES-256 key per purpose: access tokens, codes, IdP tokens, login
   cookies, consent flows, the consent hint cookie and MCP session IDs. Each artifact is sealed and
@@ -176,12 +187,6 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
-- **A FIPS 140-3 variant of each release:** the `ghcr.io/byward-dev/byward:vX.Y.Z-fips` image and
-  `byward-fips_<version>_linux_<arch>.tar.gz` archives, built with `GOFIPS140=v1.26.0`. They use the
-  FIPS 140-3 validated Go Cryptographic Module (CMVP certificate #5581) and run in FIPS 140-3 mode,
-  which drops TLS 1.0 and 1.1, ChaCha20-Poly1305 and plain X25519. `byward doctor` has a new
-  **FIPS 140-3 mode** check. The standard build is unchanged. See
-  [run the FIPS 140-3 variant](docs/how-to/fips.md) ([#988](https://github.com/byward-dev/byward/pull/988), [#190](https://github.com/byward-dev/byward/issues/190)).
 - **The identity assertion can be signed with ML-DSA, as a preview** ([#947](https://github.com/byward-dev/byward/pull/947), [#817](https://github.com/byward-dev/byward/issues/817)).
   There is no setting: when the newest key in `BYWARD_ASSERTION_KEYS_DIR` is a seed-only ML-DSA key,
   it signs with ML-DSA-44, -65 or -87. Its keys are served apart, at `/.well-known/jwks-ml-dsa.json`
@@ -218,11 +223,6 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Changed
 
-- **An app-only caller's assertion follows `BYWARD_ASSERTION_CLAIMS`:** without `roles` in it, the
-  identity assertion and the plain identity headers leave out an app-only caller's app roles, as
-  they already did a user's. Before, they always carried them. With `roles` in the setting, the
-  default, nothing changes. Each upstream's minter now keeps only the claims its own setting opts
-  in to, which gateway mode needs ([#962](https://github.com/byward-dev/byward/pull/962), [#956](https://github.com/byward-dev/byward/issues/956)).
 - **The metadata lists the secret methods when a static client uses one:** when the static clients
   file has a client with `client_secret_basic` or `client_secret_post`, the token and revocation
   endpoints' `*_auth_methods_supported` add both after `none` and `private_key_jwt`. The MCP
