@@ -72,8 +72,8 @@ MCP_GRAFANA_SERVER_TOKEN=<token>          # byward sends it as Authorization: Be
   `tool=user_info grafana_user=<the user's Keycloak ID> org_id=1 result=ok`. It logs no arguments
   and no credentials.
 - **The image** (`grafana/mcp-grafana:2.5.0`; the tags have no `v`) starts with `--transport sse`
-  in its entrypoint. Replace the entrypoint to get streamable HTTP:
-  `docker run --entrypoint /app/mcp-grafana grafana/mcp-grafana:2.5.0 -t streamable-http …`.
+  in its entrypoint, and a trailing `-t streamable-http` takes precedence, so no entrypoint override
+  is needed: `docker run grafana/mcp-grafana:2.5.0 -t streamable-http …`.
 - `--allowed-hosts` must list the Host byward sends: the host and port of `BYWARD_UPSTREAM_URL`.
 - `MCP_GRAFANA_SERVER_TOKEN` makes mcp-grafana refuse anything that does not come through byward.
   It must not be combined with `GRAFANA_FORWARD_HEADERS=Authorization`, which mcp-grafana refuses
