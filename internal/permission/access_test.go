@@ -152,14 +152,9 @@ func TestEveryUserKindOfACallerSetIsAConditionOfItsGrants(t *testing.T) {
 // Every grant carries what its own upstream is sent, from a rule as from an upstream without rules,
 // so that telling an upstream more is new access whichever way it is reached (#1059).
 func TestEveryGrantCarriesWhatItsUpstreamIsSent(t *testing.T) {
-	rules, err := New(Config{Callers: map[string]CallerSet{"s": {Roles: []string{"Admin"}}},
-		Upstreams: map[string]Upstream{"a": {Rules: map[Kind][]Rule{Tools: {{Callers: []string{"s"}, Allow: []string{"x"}}}}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sends := map[string]string{"a": `assertion claims="roles"`, "b": `assertion claims="email"`}
-	grants := Access([]Resource{{Name: "g", Upstreams: []string{"a", "b"}, Targets: map[string]string{"a": "http://a:9000/mcp", "b": "http://b:9000/mcp"},
-		Sends: sends, Rules: rules, Callers: Callers{Users: true}}})
+	sends := map[string]string{"files": `assertion claims="roles"`, "open": `assertion claims="email"`}
+	grants := Access([]Resource{{Name: "g", Upstreams: []string{"files", "open"}, Targets: map[string]string{"files": "http://f:9000/mcp", "open": "http://o:9000/mcp"},
+		Sends: sends, Rules: sample(t, false), Callers: Callers{Users: true}}})
 	ruled, open := 0, 0
 	for _, g := range grants {
 		if g.Sends != sends[g.Upstream] {

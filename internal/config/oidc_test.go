@@ -80,9 +80,7 @@ func googleEnv() []string {
 
 // Google needs no issuer: the preset knows it. Every other IdP needs one.
 func TestGoogleDefaultsItsIssuer(t *testing.T) {
-	c, err := loadOIDC(t, func(env []string) []string {
-		return with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(env))
-	})
+	c, _, err := Load(nil, googleEnv(), oidcFiles)
 	if err != nil {
 		t.Fatal(err)
 	}

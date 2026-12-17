@@ -153,7 +153,7 @@ func assertedClaims(u *config.Upstream) resource.Asserted {
 		case "groups":
 			a.Groups = true
 		case "email":
-			a.Email, a.UnverifiedEmail = true, u.AssertionUnverifiedEmail
+			a.Email, a.UnverifiedEmail = true, u.AssertsUnverifiedEmail()
 		case "name":
 			a.Name = true
 		default: // config.AssertionClaimNames and this switch must list the same names
@@ -182,7 +182,7 @@ func emailWarnings(cfg *config.Config, u *config.Upstream, entra bool) []Warning
 	switch email := slices.Contains(u.AssertionClaims, "email"); {
 	case !email && u.AssertionUnverifiedEmail:
 		return []Warning{{Message: setting + " has no effect", Setting: cfg.ValuesOfUpstream(u).Named("assertion-claims"), Fix: "add email to it, or remove " + setting}}
-	case email && u.AssertionUnverifiedEmail:
+	case u.AssertsUnverifiedEmail():
 		return []Warning{{Message: "the identity assertion carries emails the IdP has not verified, marked email_verified false", Setting: setting,
 			Fix: "the upstream must never authorize on email; use sub"}}
 	case email && entra:

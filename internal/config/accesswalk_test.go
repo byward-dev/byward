@@ -73,7 +73,7 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 		"oidc-name":                      {reason: "the IdP's name on the consent page", to: "BYWARD_OIDC_NAME=Acme SSO"},
 		"id-jag":                         {access: true, reason: "another way in, whose token may come from another issuer (ADR-0034 §2)", ctx: oidc, to: "BYWARD_ID_JAG=true"},
 		"insecure-no-auth": {access: true, reason: "every grant goes to anyone; config refuses an IdP beside it, so no sample loads both " +
-			"(permission's TestAccess row to anyone, and TestCheckWithoutAuthenticationGivesEveryNameToAnyone)"},
+			"(TestAWidenedGrantIsAlwaysNewAndANarrowedOneNever's row \"to anyone, authentication off\", and TestCheckWithoutAuthenticationGivesEveryNameToAnyone)"},
 		"dev": {reason: "relaxes how other settings may be written (a loopback http issuer, an inline secret, a plaintext store); what they say is compared by their own entries",
 			to: "BYWARD_DEV=true"},
 
@@ -178,9 +178,14 @@ func inAccessScope(s Setting) bool {
 // before its settings can change access unclassified (#1059).
 func TestEverySettingsGroupIsInOrOutOfTheAccessWalk(t *testing.T) {
 	for _, g := range groups {
-		_, out := outOfAccessScope[g]
-		if in := slices.Contains(accessGroups, g); in == out {
+		reason, out := outOfAccessScope[g]
+		if in := slices.Contains(accessGroups, g); in == out || (out && reason == "") {
 			t.Errorf("group %q: put it in accessGroups, or in outOfAccessScope with why its settings never change access", g)
+		}
+	}
+	for _, s := range registry { // the reason outOfAccessScope gives the HTTP upstream's group
+		if s.Group == GroupHTTPUpstream && !s.PerResource {
+			t.Errorf("setting %s is an HTTP upstream's but not per resource, so the walk skips it: classify its group's settings again", s.Name)
 		}
 	}
 	if len(accessGroups)+len(outOfAccessScope) != len(groups) {

@@ -58,7 +58,7 @@ func (c *Config) sends(u *Upstream) string {
 	var out []string
 	if u.URL != nil { // a stdio upstream gets the user in its environment, never an assertion (ADR-0016 §6)
 		a := fmt.Sprintf("assertion claims=%q", sorted(u.AssertionClaims, ","))
-		if u.AssertionUnverifiedEmail && slices.Contains(u.AssertionClaims, "email") { // only beside email, as assertedClaims (internal/server) reads it
+		if u.AssertsUnverifiedEmail() {
 			a += " unverified-email"
 		}
 		out = append(out, a)
