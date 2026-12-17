@@ -152,6 +152,27 @@ func TestAListenerBacksOffBetweenFailedGets(t *testing.T) {
 	}
 }
 
+// A GET that held for RetryMax was no failure in a row: after it ends, the listener asks again after
+// RetryFirst, however long the backoff had grown before it.
+func TestAListenerAsksSoonAgainAfterAGetThatHeldLong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &legacyUpstream{notices: make(chan string), script: []int{500, 500, http.StatusOK}, noGet: 500}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, time.Hour, NewHub(), time.Second, 4*time.Second
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}) // GETs at 0 and 1 s fail; the one at 3 s holds
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		l.notices <- "" // ends it at 10 s, after 7 s
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		if _, tries, _ := getState(l); tries != 4 {
+			t.Errorf("%d GETs by 11.5 s, want the 4th 1 s after the held one ended", tries)
+		}
+	})
+}
+
 // A listener whose own GET ended at a check asks again at once; an upstream that has not freed that
 // GET yet refuses the new one with 409 (as the go-sdk does until it sees the request end), which is
 // asked again after RetryFirst and not counted as another replica's.

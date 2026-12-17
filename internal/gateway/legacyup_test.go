@@ -36,6 +36,7 @@ type legacyUpstream struct {
 	held    map[string]bool // the sessions with a GET stream open
 	release time.Duration   // how long after its sender gives up a GET stream is freed: an upstream sees the end late
 	noGet   int             // when set, the status every GET gets (404: as from a server with no GET route)
+	script  []int           // when set, the status of each next GET in turn, before noGet; 200 for a stream
 	probe   func(http.ResponseWriter)
 	ask     string        // a method the upstream asks during a call
 	version string        // what initialize answers; LegacyVersion when ""
@@ -71,6 +72,12 @@ func (f *legacyUpstream) get(w http.ResponseWriter, r *http.Request, id resource
 	notices, live, held := f.notices, f.live[session], f.held[session]
 	f.tries++
 	noGet := f.noGet
+	if len(f.script) > 0 {
+		noGet, f.script = f.script[0], f.script[1:]
+		if noGet == http.StatusOK {
+			noGet = 0
+		}
+	}
 	switch {
 	case noGet != 0:
 	case notices != nil && live && held:

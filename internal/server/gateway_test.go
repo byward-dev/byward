@@ -844,6 +844,26 @@ func legacyHTTPUpstream() http.HandlerFunc {
 	}
 }
 
+// A 2025-11-25 upstream whose session's GET another replica holds answers byward's GET with 409:
+// the operator sees it counted for that resource and upstream (ADR-0036 §3 as amended 2026-12-17).
+func TestAGetAnotherReplicaHoldsIsCountedForItsResourceAndUpstream(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	legacy := legacyHTTPUpstream()
+	e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.Error(w, "stream ID conflicts with ongoing stream", http.StatusConflict) // as the go-sdk answers
+			return
+		}
+		legacy(w, r)
+	}
+	access, _ := e.tokenFor(gatewayResource)
+	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
+		t.Fatalf("tools %v, want a_x and b_y", got)
+	}
+	const want = `byward_gateway_listener_contended_total{resource="g",upstream="b"} 1`
+	eventually(t, want, func() bool { return strings.Contains(internalMetrics(t, e.internal), want) })
+}
+
 // A 2025-11-25 upstream behind a gateway resource, through the real relay: its request during a
 // call reaches the gateway as it streams and gets -32602, its session's GET listener and, at
 // shutdown, its DELETE each carry the upstream's own credential and an identity assertion, as its
