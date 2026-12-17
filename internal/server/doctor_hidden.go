@@ -54,11 +54,11 @@ func hiddenNamesResults(ctx context.Context, cfg *config.Config, client *http.Cl
 	}
 	var out []doctor.Result
 	for _, n := range doc.Names {
-		what := fmt.Sprintf("%s %q", n.Kind, shownTool(n.Name))
+		shown := shownName(n.Kind, n.Name)
+		what := fmt.Sprintf("%s %q", n.Kind, shown)
 		fix := "rename it in upstream " + n.Upstream + " so that, with the prefix " + n.Upstream + "_, it is at most 128 characters of A-Z a-z 0-9 _ . -; until then no caller sees it"
 		if n.Kind == gateway.Resources.Noun {
-			what = fmt.Sprintf("resource %q", shownURI(n.Name))
-			if shownURI(n.Name) == logging.Hidden {
+			if shown == logging.Hidden {
 				what = "a resource whose URI holds @ (not shown: it may hold a password)"
 			}
 			fix = "give it an absolute URI in upstream " + n.Upstream + "; until then no caller sees it"
@@ -78,7 +78,7 @@ func hiddenNamesResults(ctx context.Context, cfg *config.Config, client *http.Cl
 // in a gateway resource and upstream of cfg. Any other name is never printed.
 func gatewayNames(cfg *config.Config, doc hiddenNamesDoc) error {
 	for _, n := range doc.Names {
-		if !slices.Contains([]string{gateway.Tools.Noun, gateway.Prompts.Noun, gateway.Resources.Noun}, n.Kind) || !hasGatewayUpstream(cfg, n.Resource, n.Upstream) {
+		if !isGatewayKind(n.Kind) || !hasGatewayUpstream(cfg, n.Resource, n.Upstream) {
 			return errors.New("its answer names a kind, resource or upstream this configuration has not")
 		}
 	}

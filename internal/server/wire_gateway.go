@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -105,16 +104,15 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		},
 		Hidden: func(k *gateway.Kind, upstream, name string) {
 			e := audit.Event{Outcome: audit.Success, Resource: r.Name, Upstream: upstream}
-			why, field := whyHidden(k.Noun), ""
+			why, field, shown := whyHidden(k.Noun), "", shownName(k.Noun, name)
 			switch k {
 			case gateway.Tools:
-				e.Name, e.MCPTool, field = audit.ToolHidden, shownTool(name), "mcp_tool"
+				e.Name, e.MCPTool, field = audit.ToolHidden, shown, "mcp_tool"
 			case gateway.Prompts:
-				e.Name, e.MCPPrompt, field = audit.PromptHidden, shownTool(name), "mcp_prompt"
+				e.Name, e.MCPPrompt, field = audit.PromptHidden, shown, "mcp_prompt"
 			case gateway.Resources:
-				e.Name, e.MCPResource, field = audit.ResourceHidden, shownURI(name), "mcp_resource"
+				e.Name, e.MCPResource, field = audit.ResourceHidden, shown, "mcp_resource"
 			}
-			shown := cmp.Or(e.MCPTool, e.MCPPrompt, e.MCPResource)
 			log.Warn("a "+k.Noun+" is hidden: "+why, "resource", r.Name, "upstream", upstream, field, shown)
 			o.Audit.Record(nil, e)
 			o.Hidden.add(hiddenName{Kind: k.Noun, Resource: r.Name, Upstream: upstream, Name: shown})
@@ -176,6 +174,32 @@ func urlOf(u *config.Upstream) string {
 	return u.URL.String()
 }
 
+// gatewayKinds are the gateway's kinds, each with the name its permission rules give it: permit
+// decides by them, allowedNamesOf tracks them, and doctor prints a name only of one of them.
+var gatewayKinds = []struct {
+	k  *gateway.Kind
+	pk permission.Kind
+}{{gateway.Tools, permission.Tools}, {gateway.Prompts, permission.Prompts}, {gateway.Resources, permission.Resources}}
+
+// isGatewayKind reports whether noun is one of gatewayKinds'.
+func isGatewayKind(noun string) bool {
+	for _, gk := range gatewayKinds {
+		if gk.k.Noun == noun {
+			return true
+		}
+	}
+	return false
+}
+
+// shownName is name, of the kind noun names, as the log shows it: a resource's URI by shownURI,
+// anything else by shownTool.
+func shownName(noun, name string) string {
+	if noun == gateway.Resources.Noun {
+		return shownURI(name)
+	}
+	return shownTool(name)
+}
+
 // permit is the gateway's tool-permission check over rules (ADR-0036 §4, §11): the caller is the
 // identity the request's proxy token carries, decided anew on every request; nil when no upstream has
 // a rule.
@@ -183,7 +207,10 @@ func permit(rules *permission.Rules) func(*http.Request, *gateway.Kind, string, 
 	if rules.Empty() {
 		return nil
 	}
-	kinds := map[*gateway.Kind]permission.Kind{gateway.Tools: permission.Tools, gateway.Prompts: permission.Prompts, gateway.Resources: permission.Resources}
+	kinds := map[*gateway.Kind]permission.Kind{}
+	for _, gk := range gatewayKinds {
+		kinds[gk.k] = gk.pk
+	}
 	return func(req *http.Request, k *gateway.Kind, upstream, name string) (string, bool) {
 		pk, ok := kinds[k]
 		if !ok { // a kind with no rule list: never fail open (§4)

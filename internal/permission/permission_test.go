@@ -212,4 +212,17 @@ func TestExactIsEachUpstreamsExactlyAllowedNamesByKind(t *testing.T) {
 	if got := (*Rules)(nil).Exact("files", Tools); got != nil {
 		t.Errorf("nil rules: %q, want none", got)
 	}
+	twice, err := New(Config{Callers: map[string]CallerSet{"a": {Roles: []string{"R"}}}, Upstreams: map[string]Upstream{"u": {Rules: map[Kind][]Rule{
+		Tools:   {{Callers: []string{"a"}, Allow: []string{"y", "x"}}, {Callers: []string{"a"}, Allow: []string{"x"}}},
+		Prompts: {{Callers: []string{"a"}, Allow: []string{Wildcard}}},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := twice.Exact("u", Tools); !reflect.DeepEqual(got, []string{"x", "y"}) {
+		t.Errorf("a name two rules allow: %q, want it once", got)
+	}
+	if got := twice.Exact("u", Prompts); got != nil {
+		t.Errorf("a kind only the wildcard allows: %q, want none", got)
+	}
 }

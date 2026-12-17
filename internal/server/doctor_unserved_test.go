@@ -119,7 +119,6 @@ func TestDoctorTellsWhatItCannotSayOfTheAllowedNames(t *testing.T) {
 		b, _ := json.Marshal(unservedNamesDoc{Upstreams: edit(entries)})
 		return string(b)
 	}
-	same := func(es []allowedEntry) []allowedEntry { return es }
 	for name, tc := range map[string]struct {
 		cfg    func(*testing.T) *config.Config
 		client *http.Client
@@ -129,12 +128,18 @@ func TestDoctorTellsWhatItCannotSayOfTheAllowedNames(t *testing.T) {
 		"no rule":               {func(t *testing.T) *config.Config { return severalServerWith(t, severalOptions{gateway: true}).cfg }, nil, "", nil},
 		"internal listener off": {func(t *testing.T) *config.Config { return ruled(t, "BYWARD_INTERNAL_LISTEN=") }, nil, doctor.Skip, []string{"the internal listener is off (BYWARD_INTERNAL_LISTEN)"}},
 		"not the document":      {func(t *testing.T) *config.Config { return ruled(t) }, answer("null"), doctor.Skip, []string{"its answer is not the unserved names document"}},
-		"a missing list":        {func(t *testing.T) *config.Config { return ruled(t) }, answer(`{"upstreams":[{"resource":"g","upstream":"a","kind":"tool","listed":true,"allowed":["x"]}]}`), doctor.Skip, []string{"its answer is not the unserved names document"}},
+		"no unserved field":     {func(t *testing.T) *config.Config { return ruled(t) }, answer(`{"upstreams":[{"resource":"g","upstream":"a","kind":"tool","listed":true,"allowed":["x"]}]}`), doctor.Skip, []string{"its answer is not the unserved names document"}},
 		"an unknown upstream": {func(t *testing.T) *config.Config { return ruled(t) }, answer(doc(func(es []allowedEntry) []allowedEntry { es[0].Upstream = "c\x1b[2J"; return es })),
+			doctor.Skip, []string{"its answer names a kind, resource or upstream this configuration has not"}},
+		"an unknown kind": {func(t *testing.T) *config.Config { return ruled(t) }, answer(doc(func(es []allowedEntry) []allowedEntry { es[0].Kind = "w\x1b[2J"; return es })),
 			doctor.Skip, []string{"its answer names a kind, resource or upstream this configuration has not"}},
 		"an unserved name it does not allow": {func(t *testing.T) *config.Config { return ruled(t) }, answer(doc(func(es []allowedEntry) []allowedEntry { es[0].Unserved = []string{"SECRET"}; return es })),
 			doctor.Skip, []string{"its answer names an unserved name it does not allow"}},
-		"as configured": {func(t *testing.T) *config.Config { return ruled(t) }, answer(doc(same)), doctor.Warn, []string{`tool "gone" is allowed by a rule, but no list of upstream a has held it`}},
+		"as configured": {func(t *testing.T) *config.Config { return ruled(t) }, answer(`{"upstreams":[` +
+			`{"resource":"g","upstream":"a","kind":"tool","listed":true,"allowed":["gone","x"],"unserved":["gone"]},` +
+			`{"resource":"g","upstream":"a","kind":"prompt","listed":true,"allowed":["summary"],"unserved":[]},` +
+			`{"resource":"g","upstream":"a","kind":"resource","listed":true,"allowed":["file:///r","` + logging.Hidden + `"],"unserved":[]}]}`),
+			doctor.Warn, []string{`tool "gone" is allowed by a rule, but no list of upstream a has held it`}},
 		"the proxy allows a name this configuration does not": {func(t *testing.T) *config.Config { return ruled(t) },
 			answer(doc(func(es []allowedEntry) []allowedEntry { es[0].Allowed = []string{"extra", "gone", "x"}; return es })), doctor.Warn,
 			[]string{"the running proxy's rules for upstream a's tools differ from this configuration"}},
@@ -147,13 +152,13 @@ func TestDoctorTellsWhatItCannotSayOfTheAllowedNames(t *testing.T) {
 		"the proxy has no rule of a kind this configuration has": {func(t *testing.T) *config.Config { return ruled(t) },
 			answer(doc(func(es []allowedEntry) []allowedEntry { return es[1:] })), doctor.Warn,
 			[]string{"the running proxy's rules for upstream a's tools differ from this configuration"}},
-		"the proxy has a rule of a kind this configuration has not": {func(t *testing.T) *config.Config { return ruled(t) },
+		"the proxy has rules for an upstream this configuration has none for": {func(t *testing.T) *config.Config { return ruled(t) },
 			answer(doc(func(es []allowedEntry) []allowedEntry {
 				return append(es, allowedEntry{Resource: "g", Upstream: "b", Kind: "tool", Listed: true, Allowed: []string{"y"}, Unserved: []string{}})
 			})), doctor.Warn,
 			[]string{`tool "gone" is allowed by a rule`, "the running proxy's rules for upstream b's tools differ from this configuration"}},
 		"every name held": {func(t *testing.T) *config.Config { return ruled(t) }, answer(doc(func(es []allowedEntry) []allowedEntry { es[0].Unserved = []string{}; return es })),
-			doctor.Pass, []string{"every name a rule allows exactly is held by a list of its upstream; " + unservedNamesScope}},
+			doctor.Pass, []string{"every name a rule allows exactly is held by a list of its upstream; doctor sees only the lists some caller made on the replica it reaches, since that replica started"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rows := unservedNamesResults(context.Background(), tc.cfg(t), tc.client)

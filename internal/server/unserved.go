@@ -8,7 +8,6 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
-	"github.com/byward-dev/byward/internal/permission"
 )
 
 // allowedNamesOf is, for each upstream of each gateway resource of cfg and each kind, the names its
@@ -16,11 +15,6 @@ import (
 // what doctor compares the running proxy's answer with (ADR-0036 §24 point 6 as amended 2026-12-17).
 // An upstream and kind with none is left out.
 func allowedNamesOf(cfg *config.Config) []*allowedNames {
-	// The kinds as the rules name them; permit maps them alike (the second copy).
-	kinds := []struct {
-		k  *gateway.Kind
-		pk permission.Kind
-	}{{gateway.Tools, permission.Tools}, {gateway.Prompts, permission.Prompts}, {gateway.Resources, permission.Resources}}
 	var out []*allowedNames
 	for i := range cfg.Resources {
 		r := &cfg.Resources[i]
@@ -28,7 +22,7 @@ func allowedNamesOf(cfg *config.Config) []*allowedNames {
 			continue
 		}
 		for _, u := range r.Gateway {
-			for _, kk := range kinds {
+			for _, kk := range gatewayKinds {
 				names := r.Permissions.Exact(u.Name, kk.pk)
 				if len(names) == 0 {
 					continue
@@ -57,7 +51,7 @@ type allowedNames struct {
 func (a *allowedNames) entry() allowedEntry {
 	e := allowedEntry{Resource: a.resource, Upstream: a.upstream, Kind: a.kind.Noun, Listed: a.listed, Allowed: []string{}, Unserved: []string{}}
 	for n, held := range a.held {
-		shown := shownAllowed(a.kind, n)
+		shown := shownName(a.kind.Noun, n)
 		if !slices.Contains(e.Allowed, shown) {
 			e.Allowed = append(e.Allowed, shown)
 		}
@@ -68,15 +62,6 @@ func (a *allowedNames) entry() allowedEntry {
 	slices.Sort(e.Allowed)
 	slices.Sort(e.Unserved)
 	return e
-}
-
-// shownAllowed is an allowed name of kind k as the log shows a name of the kind: a resource's URI as
-// a hidden one's (shownURI), anything else cut (shownTool), as #1004's hidden names are.
-func shownAllowed(k *gateway.Kind, name string) string {
-	if k == gateway.Resources {
-		return shownURI(name)
-	}
-	return shownTool(name)
 }
 
 // allowedEntry is one upstream's exactly allowed names of a kind, as GET /doctor/unserved-names

@@ -9,7 +9,6 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
-	"github.com/byward-dev/byward/internal/gateway"
 )
 
 // unservedNamesScope is what doctor can know of the names an upstream serves, stated with every
@@ -93,7 +92,7 @@ func unservedNamesResults(ctx context.Context, cfg *config.Config, client *http.
 // and upstream of cfg, its unserved names among its allowed ones. Any other name is never printed.
 func knownUpstreams(cfg *config.Config, doc unservedNamesDoc) error {
 	for _, e := range doc.Upstreams {
-		if !slices.Contains([]string{gateway.Tools.Noun, gateway.Prompts.Noun, gateway.Resources.Noun}, e.Kind) || !hasGatewayUpstream(cfg, e.Resource, e.Upstream) {
+		if !isGatewayKind(e.Kind) || !hasGatewayUpstream(cfg, e.Resource, e.Upstream) {
 			return errors.New("its answer names a kind, resource or upstream this configuration has not")
 		}
 		for _, n := range e.Unserved {
