@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -178,18 +179,13 @@ func permit(rules *permission.Rules) func(*http.Request, *gateway.Kind, string, 
 // such an upstream is left out of its lists and calls, and no downstream token is asked for it
 // (invariant 22).
 func servesApps(r *config.Resource) func(*http.Request, string) bool {
-	obo := map[string]bool{}
-	for _, u := range r.Gateway {
-		if u.DownstreamTokens() {
-			obo[u.Name] = true
-		}
-	}
+	obo := r.UsersOnly()
 	if len(obo) == 0 {
 		return nil
 	}
 	return func(req *http.Request, upstream string) bool {
 		id, _ := resource.IdentityFrom(req.Context())
-		return id.PrincipalType != resource.PrincipalClient || !obo[upstream]
+		return id.PrincipalType != resource.PrincipalClient || !slices.Contains(obo, upstream)
 	}
 }
 

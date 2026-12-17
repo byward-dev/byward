@@ -99,7 +99,8 @@ func TestAccessIsExactlyWhatTheGateAndDecideAllow(t *testing.T) {
 }
 
 // walkNames checks, for one caller, every name of every kind at each upstream of r, and a name no
-// rule lists: the gate and Decide allow it exactly when a grant to principal with these claims does.
+// rule lists: the gate and Decide allow it exactly when a grant to principal with these claims does,
+// and an app-only caller never at an upstream that needs On-Behalf-Of.
 func walkNames(t *testing.T, c *Config, r *Resource, grants []permission.Grant, principal string, roles, groups []string, admitted bool, id resource.Identity) {
 	t.Helper()
 	ups := []string{""}
@@ -150,9 +151,10 @@ func metBy(g permission.Grant, roles, groups []string, clientID string, entra bo
 	return true
 }
 
-// resourceAppGate is r's app gate as the server builds it, and the app roles it names: the flat
-// settings' (wire_parts.go), or beside a resources file one of the caller sets r's gate-app-callers
-// names, within the proxy's and r's tenants (wire_apptokens.go resourceAppValidator).
+// resourceAppGate is r's app gate as the server builds it: the flat settings' (wire_parts.go), or
+// beside a resources file one of the caller sets r's gate-app-callers names, within the proxy's and
+// r's tenants (wire_apptokens.go resourceAppValidator); and the app roles to walk: the flat ones,
+// or every app role any caller set names, so a role only a rule's set gives is walked too.
 func resourceAppGate(t *testing.T, c *Config, r *Resource) (*gate.AppGate, []string) {
 	t.Helper()
 	if c.ResourcesFile == "" {
@@ -258,7 +260,8 @@ func loadAccess(t *testing.T, file string, env []string) (*Config, error) {
 // Every change to a configuration that lets someone reach more is new access, and one that lets
 // nobody reach more is not (ADR-0036 §24 point 6): --diff --no-new-access compares Access, so each
 // resources-file key that widens access is a row here, from a caller set to a toolset; the gate's
-// lists and the IdP's app are TestWideningAGateListOrChangingTheIdPAppIsNewAccess's.
+// lists and the IdP's app are TestWideningAGateListOrChangingTheIdPAppIsNewAccess's, and app caller
+// keys TestWideningAppCallersIsNewAccess's.
 func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 	gateRoles := "BYWARD_GATE_ROLES=Admin,User"
 	baseline, err := loadAccess(t, permissionsFile(okCallers, okRules), []string{gateRoles})
@@ -301,7 +304,8 @@ func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 }
 
 // App-only callers beside a resources file are in the effective access too: a set a gate newly
-// names, or an upstream that stops needing On-Behalf-Of, lets apps reach more (ADR-0036 §7).
+// names, a set a rule newly names, a wider app rule or client ID list, or an upstream that stops
+// needing On-Behalf-Of, lets apps reach more (ADR-0036 §7); a narrower one does not.
 func TestWideningAppCallersIsNewAccess(t *testing.T) {
 	apps := accessFiles["app caller sets at two gateway resources, beside a direct one"]
 	baseline, err := loadAccess(t, apps.file, apps.env)
@@ -315,6 +319,9 @@ func TestWideningAppCallersIsNewAccess(t *testing.T) {
 		"a set added to a gate's gate-app-callers":     {`"gate-app-callers": ["bots"],`, `"gate-app-callers": ["bots", "ci"],`, true},
 		"On-Behalf-Of removed from an upstream":        {`, "obo-scopes": ["https://graph.microsoft.com/User.Read"]`, ``, true},
 		"a set removed from a gate's gate-app-callers": {`"gate-app-callers": ["ci", "bots"],`, `"gate-app-callers": ["ci"],`, false},
+		"a set the gate names added to a rule":         {`{"callers": ["bots"], "allow": ["x"]}`, `{"callers": ["bots", "ci"], "allow": ["x"]}`, true},
+		"an app rule opened to *":                      {`{"callers": ["bots"], "allow": ["x"]}`, `{"callers": ["bots"], "allow": ["*"]}`, true},
+		"a client ID removed from a set":               {`, "app-client-ids": ["` + accessApp + `"]`, ``, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.Contains(apps.file, tc.from) {

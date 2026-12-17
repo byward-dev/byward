@@ -95,19 +95,17 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 }
 
 // appUnreachable is OfflineReport.AppUnreachable: for each resource whose gate-app-callers names a
-// set, the upstreams servesApps hides from app-only callers (its rule, a second copy), in the file's
-// order.
+// set, the upstreams servesApps hides from app-only callers (Resource.UsersOnly), in the file's order.
 func appUnreachable(cfg *config.Config) []string {
 	var out []string
-	for _, r := range cfg.Resources {
+	for i := range cfg.Resources {
+		r := &cfg.Resources[i]
 		if len(r.AppCallers) == 0 {
 			continue
 		}
-		for _, u := range r.Gateway {
-			if u.DownstreamTokens() {
-				out = append(out, fmt.Sprintf("resource %s: app-only callers (%s) never reach upstream %s, which needs On-Behalf-Of, which acts for a user (ADR-0036 §7)",
-					r.Name, strings.Join(r.AppCallers, ", "), u.Name))
-			}
+		for _, u := range r.UsersOnly() {
+			out = append(out, fmt.Sprintf("resource %s: app-only callers (%s) never reach upstream %s, which needs On-Behalf-Of, which acts for a user (ADR-0036 §7)",
+				r.Name, strings.Join(r.AppCallers, ", "), u))
 		}
 	}
 	return out

@@ -78,8 +78,9 @@ every resource. With the file set:
   resource sets it for itself: give it as the key upstream-url of a resource in the file, or of an
   upstream in a gateway resource, and remove it here`. A resource's own key, such as `scope`, and a
   stdio key are given on a resource only.
-- **`BYWARD_APP_TOKENS` other than `off` is refused:** app-only callers are not served beside a
-  resources file in v0.7 (ADR-0035 §8).
+- **`BYWARD_APP_ROLES` and `BYWARD_APP_CLIENT_IDS` are refused:** beside a resources file, app-only
+  callers are named per gateway resource, by a caller set its `gate-app-callers` names
+  ([app-only tokens](app-tokens.md#beside-a-resources-file), ADR-0036 §7).
 
 In a container, mount the file and its secret files read-only into one directory, for example
 `-v "$PWD/byward-resources:/etc/byward:ro"`.

@@ -20,12 +20,14 @@ func (c *Config) Access() []permission.Grant {
 			continue
 		}
 		rs[i].Upstreams = make([]string, len(r.Gateway))
-		rs[i].UsersOnly = map[string]bool{}
 		for j := range r.Gateway {
 			u := &r.Gateway[j]
 			rs[i].Upstreams[j] = u.Name
 			rs[i].Targets[u.Name] = c.shownTarget(u)
-			rs[i].UsersOnly[u.Name] = u.DownstreamTokens() // the server's servesApps (a second copy)
+		}
+		rs[i].UsersOnly = map[string]bool{}
+		for _, n := range r.UsersOnly() {
+			rs[i].UsersOnly[n] = true
 		}
 	}
 	return permission.Access(rs)

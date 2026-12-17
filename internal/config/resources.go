@@ -145,6 +145,19 @@ func (u *Upstream) Label() string {
 // (scopes) or an oidc IdP's token exchange (an audience).
 func (u *Upstream) DownstreamTokens() bool { return len(u.OBOScopes) > 0 || u.OBOAudience != "" }
 
+// UsersOnly are the names of r's gateway upstreams an app-only caller never reaches, in the file's
+// order: those that get a downstream token, which acts for a user (ADR-0036 §7). The gateway hides
+// them (servesApps), check --offline names them, and the effective access gives apps nothing there.
+func (r *Resource) UsersOnly() []string {
+	var out []string
+	for i := range r.Gateway {
+		if r.Gateway[i].DownstreamTokens() {
+			out = append(out, r.Gateway[i].Name)
+		}
+	}
+	return out
+}
+
 // Upstreams yields each upstream with the resource it serves, in the resources' order: a direct
 // resource's one (ADR-0035 §11), then each of a gateway resource's in its order (ADR-0036 §1).
 func (c *Config) Upstreams() iter.Seq2[*Resource, *Upstream] {
