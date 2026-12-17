@@ -141,6 +141,12 @@ func (u *Upstream) Label() string {
 	return strings.Join(parts, ", ")
 }
 
+// AssertsUnverifiedEmail reports whether the upstream's identity assertion carries an email the IdP
+// has not verified: BYWARD_ASSERTION_UNVERIFIED_EMAIL counts only beside the email claim.
+func (u *Upstream) AssertsUnverifiedEmail() bool {
+	return u.AssertionUnverifiedEmail && slices.Contains(u.AssertionClaims, "email")
+}
+
 // DownstreamTokens reports whether the upstream gets a downstream token: Entra's On-Behalf-Of
 // (scopes) or an oidc IdP's token exchange (an audience).
 func (u *Upstream) DownstreamTokens() bool { return len(u.OBOScopes) > 0 || u.OBOAudience != "" }

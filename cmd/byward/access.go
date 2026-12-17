@@ -147,7 +147,8 @@ func diffAccess(f checkFlags, grants []permission.Grant, stdout, stderr io.Write
 }
 
 // writeGrants prints grants as lines labelled label: one per resource, upstream, kind, caller and
-// rule, its names together; with explain, each line's conditions too.
+// rule, its names together; with explain, what its upstream is sent about each caller, and its
+// conditions, too.
 func writeGrants(w io.Writer, label string, grants []permission.Grant, explain bool) {
 	for i := 0; i < len(grants); {
 		j := i + 1
@@ -164,6 +165,9 @@ func writeGrants(w io.Writer, label string, grants []permission.Grant, explain b
 		}
 		_, _ = fmt.Fprintf(w, "%-6s resource %s, %s: %s ← %s\n", label, place, g.Kind, names(grants[i:j]), who(g))
 		if explain {
+			if g.Sends != "" {
+				_, _ = fmt.Fprintf(w, "         sends %s\n", g.Sends)
+			}
 			for _, c := range g.Conditions {
 				_, _ = fmt.Fprintf(w, "         if %s in %s (%s)\n", c.Kind, strings.Join(c.Values, ", "), c.From)
 			}

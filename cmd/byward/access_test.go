@@ -42,6 +42,7 @@ func TestCheckPrintsTheEffectiveAccessByUpstreamAndCallerSet(t *testing.T) {
 	}
 	for _, line := range []string{
 		"access resource g, upstream a at http://a:9000/mcp, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])\n",
+		"         sends assertion claims=\"roles\"\n",
 		"         if groups in 00000000-0000-0000-0000-0000000000ab (caller set staff)\n",
 		"access resource g, upstream a at http://a:9000/mcp, tools: every one ← users in caller set admins (rule a.tools[1])\n",
 		"access resource g, upstream b at http://b:9000/mcp, prompts: every one ← every user the gate admits (no rules here)\n",
@@ -68,7 +69,7 @@ func TestCheckJSONIsTheReportAloneOnStdout(t *testing.T) {
 	// The report's keys are a contract: CI keeps reports as baselines, so a renamed key needs a new
 	// version.
 	for _, key := range []string{`"version": 1`, `"access": [`, `"resource": "g"`, `"upstream": "a"`, `"kind": "tools"`, `"name": "list"`,
-		`"target": "http://a:9000/mcp"`, `"principal": "user"`, `"conditions": [`, `"kind": "roles"`, `"values": [`, `"from": "caller set staff"`, `"caller_set": "staff"`,
+		`"target": "http://a:9000/mcp"`, `"sends": "assertion claims=\"roles\""`, `"principal": "user"`, `"conditions": [`, `"kind": "roles"`, `"values": [`, `"from": "caller set staff"`, `"caller_set": "staff"`,
 		`"rule": "a.tools[0]"`, `"toolset": "read"`} {
 		if !strings.Contains(stdout, key) {
 			t.Errorf("the report lacks %s:\n%s", key, stdout)
@@ -80,11 +81,13 @@ func TestCheckJSONIsTheReportAloneOnStdout(t *testing.T) {
 	}
 }
 
+// With authentication off, every name goes to anyone, and the upstream is sent nothing about a
+// caller, as no caller is known.
 func TestCheckWithoutAuthenticationGivesEveryNameToAnyone(t *testing.T) {
 	env := []string{"BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp", "BYWARD_UPSTREAM_URL=http://u/mcp", "BYWARD_INSECURE_NO_AUTH=true"}
-	code, stdout, stderr := runWith([]string{"check", "--offline"}, env...)
-	if code != exitOK {
-		t.Fatalf("code %d stderr %q", code, stderr)
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--explain"}, env...)
+	if code != exitOK || strings.Contains(stdout, "sends") {
+		t.Fatalf("code %d stderr %q stdout %q", code, stderr, stdout)
 	}
 	for _, k := range []string{"tools", "prompts", "resources"} {
 		if want := k + ": every one ← anyone (authentication is off)"; !strings.Contains(stdout, want) {
@@ -160,6 +163,18 @@ func TestCheckDiffNamesTheServersOfARepointedUpstream(t *testing.T) {
 	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, append(env, "BYWARD_UPSTREAM_URL=http://v:9000/mcp")...)
 	if code != exitNewAccess || !strings.Contains(stdout, "added  resource at http://v:9000/mcp, tools: every one") ||
 		!strings.Contains(stdout, "removed resource at http://u:9000/mcp, tools: every one") {
+		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+// Telling an upstream more about each caller is new disclosure to the upstream, so new access, and
+// the added lines say what it is now sent (#1059).
+func TestCheckDiffShowsWhatAnUpstreamIsNewlySent(t *testing.T) {
+	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u:9000/mcp")
+	path := saveBaseline(t, env, nil)
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--diff", path, "--no-new-access"}, append(env, "BYWARD_IDENTITY_HEADERS=true")...)
+	if code != exitNewAccess || !strings.Contains(stdout, "added  resource at http://u:9000/mcp, tools: every one ← every user the gate admits (no rules here)\n         sends assertion claims=\"roles\"; identity-headers\n") ||
+		!strings.Contains(stdout, "removed resource at http://u:9000/mcp, tools: every one ← every user the gate admits (no rules here)\n         sends assertion claims=\"roles\"\n") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }

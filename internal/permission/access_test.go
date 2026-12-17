@@ -95,7 +95,7 @@ func TestABaselineReportIsReadStrictlyWithoutQuotingIt(t *testing.T) {
 // only in another field is. A field added later must be set down here, so that --no-new-access
 // cannot fail open on it.
 func TestCoversReadsEveryFieldThatSaysWhereWhatOrToWhom(t *testing.T) {
-	base := Grant{Resource: "g", Upstream: "a", Target: "http://a:9000/mcp", Kind: Tools, Name: "x", Principal: PrincipalUser,
+	base := Grant{Resource: "g", Upstream: "a", Target: "http://a:9000/mcp", Sends: `assertion claims="roles"`, Kind: Tools, Name: "x", Principal: PrincipalUser,
 		Conditions: []Condition{cond(CondRoles, "Admin")}, CallerSet: "s", Rule: "a.tools[0]", Toolset: "t"}
 	other := func(v reflect.Value) {
 		switch v.Kind() {
@@ -105,7 +105,7 @@ func TestCoversReadsEveryFieldThatSaysWhereWhatOrToWhom(t *testing.T) {
 			v.Set(reflect.Zero(v.Type()))
 		}
 	}
-	grantFields := map[string]bool{"Resource": true, "Upstream": true, "Target": true, "Kind": true, "Name": true, "Principal": true,
+	grantFields := map[string]bool{"Resource": true, "Upstream": true, "Target": true, "Sends": true, "Kind": true, "Name": true, "Principal": true,
 		"Conditions": true, "CallerSet": false, "Rule": false, "Toolset": false}
 	condFields := map[string]bool{"Kind": true, "Values": true, "From": false}
 	for typ, fields := range map[reflect.Type]map[string]bool{reflect.TypeFor[Grant](): grantFields, reflect.TypeFor[Condition](): condFields} {
@@ -146,5 +146,30 @@ func TestEveryUserKindOfACallerSetIsAConditionOfItsGrants(t *testing.T) {
 		if _, ok := kinds[typ.Field(i).Name]; !ok {
 			t.Errorf("CallerSet.%s: say which condition its grants carry, and make ruleGrants add it", typ.Field(i).Name)
 		}
+	}
+}
+
+// Every grant carries what its own upstream is sent, from a rule as from an upstream without rules,
+// to an app-only caller as to a user, so that telling an upstream more is new access whichever way it is reached (#1059).
+func TestEveryGrantCarriesWhatItsUpstreamIsSent(t *testing.T) {
+	sends := map[string]string{"files": `assertion claims="roles"`, "open": `assertion claims="email"`}
+	grants := Access([]Resource{{Name: "g", Upstreams: []string{"files", "open"}, Targets: map[string]string{"files": "http://f:9000/mcp", "open": "http://o:9000/mcp"},
+		Sends: sends, Rules: sample(t, false), Callers: Callers{Users: true, Apps: []AppGate{{}}}}})
+	ruled, open, apps := 0, 0, 0
+	for _, g := range grants {
+		if g.Principal == PrincipalApp && g.Rule != "" {
+			apps++
+		}
+		if g.Sends != sends[g.Upstream] {
+			t.Errorf("a grant of upstream %s (rule %q) sends %q, want %q", g.Upstream, g.Rule, g.Sends, sends[g.Upstream])
+		}
+		if g.Rule != "" {
+			ruled++
+		} else {
+			open++
+		}
+	}
+	if ruled == 0 || open == 0 || apps == 0 {
+		t.Fatalf("%d grants from rules, %d without and %d to apps from rules: want all three", ruled, open, apps)
 	}
 }
