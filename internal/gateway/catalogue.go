@@ -125,7 +125,11 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 				g.lists.put(key, l)
 				if err == nil {
 					if g.answered(k, u.Name, l.at) { // this caller has the new list; the others whose list left it out are told, while it is served
-						go g.recovered("", u.Name, k)
+						g.retries.mu.Lock()
+						if !g.retries.shut { // Close waits for it, as for a retry loop (leftOut); once shut, the other replicas fetch anew within CacheFor
+							g.retries.loops.Go(func() { g.recovered("", u.Name, k) })
+						}
+						g.retries.mu.Unlock()
 					}
 				} else {
 					g.leftOut(req, k, u, l.at)

@@ -152,30 +152,42 @@ func (s slowEvents) PublishEvent(ctx context.Context, e store.Event) (int64, err
 	return s.Events.PublishEvent(ctx, e)
 }
 
-// Close waits for a background retry still publishing an upstream's recovery to the store, so no
-// write reaches the store once the server has closed it, at shutdown.
-func TestCloseWaitsForARetryStillPublishingARecovery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		events := slowEvents{Events: memstore.New(), entered: make(chan struct{}), release: make(chan struct{})}
-		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1 << 30}
-		g, end := recoveryGateway(t, b, events)
-		postAs(g, "user", "alice", "tools/list", "", time.Time{})
-		b.failNext(0)
-		<-events.entered // the retry, 1 s on, finds b back and publishes alice's change
-		end()            // the server's lifetime ends, as at shutdown
-		closed := make(chan error, 1)
-		go func() { closed <- g.Close(context.Background()) }()
-		synctest.Wait()
-		select {
-		case err := <-closed:
-			t.Fatalf("Close returned (%v) while a retry was still publishing", err)
-		default:
-		}
-		close(events.release)
-		if err := <-closed; err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-	})
+// Close waits for a recovery notice still publishing to the store, whether a background retry or
+// another caller's list saw the upstream answer, so no write reaches the store once the server has
+// closed it, at shutdown.
+func TestCloseWaitsForARecoveryNoticeStillPublishing(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		seen func(g *Gateway)
+	}{
+		{"by a retry", func(*Gateway) {}}, // 1 s on
+		{"by another caller's list", func(g *Gateway) { postAs(g, "user", "carol", "tools/list", "", time.Time{}) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				events := slowEvents{Events: memstore.New(), entered: make(chan struct{}), release: make(chan struct{})}
+				b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1 << 30}
+				g, end := recoveryGateway(t, b, events)
+				postAs(g, "user", "alice", "tools/list", "", time.Time{})
+				b.failNext(0)
+				c.seen(g)
+				<-events.entered // alice's change, on its way to the store
+				end()            // the server's lifetime ends, as at shutdown
+				closed := make(chan error, 1)
+				go func() { closed <- g.Close(context.Background()) }()
+				synctest.Wait()
+				select {
+				case err := <-closed:
+					t.Fatalf("Close returned (%v) while a recovery notice was still publishing", err)
+				default:
+				}
+				close(events.release)
+				if err := <-closed; err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+			})
+		})
+	}
 }
 
 // A change the store does not take still reaches this replica's streams, and is logged.

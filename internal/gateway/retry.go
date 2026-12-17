@@ -21,8 +21,8 @@ type retries struct {
 	pending   map[retryKey]*retrying
 	recovered map[retryKey]time.Time // when the upstream last answered a list of the kind
 	down      map[retryKey]bool      // left out since it last answered a list of the kind
-	loops     sync.WaitGroup         // the running retry loops, which Close waits for: one may still announce to the store
-	shut      bool                   // Close began: no loop starts
+	loops     sync.WaitGroup         // the running retry loops and recovery notices, which Close waits for: each may still publish to the store
+	shut      bool                   // Close began: neither starts
 }
 
 // retryKey is one upstream's list of one kind: a list that fails for one kind says nothing of another.
@@ -61,8 +61,8 @@ func (g *Gateway) leftOut(req request, k *Kind, u Upstream, now time.Time) {
 	g.retries.loops.Go(func() { g.retry(k, u, p) })
 }
 
-// stopRetries stops new retry loops and waits for those running, which end with the gateway's
-// lifetime, so none writes to the store once it closes.
+// stopRetries stops new retry loops and recovery notices and waits for those running, which end
+// with the gateway's lifetime, so none writes to the store once it closes.
 func (g *Gateway) stopRetries() {
 	g.retries.mu.Lock()
 	g.retries.shut = true
