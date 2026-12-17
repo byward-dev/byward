@@ -233,13 +233,30 @@ func gateRoles(cfg *config.Config) []string {
 	return roles
 }
 
+// appRoles are the app roles app-only callers need, without duplicates, for doctor: the flat
+// settings', or beside a resources file those of every caller set a resource's gate-app-callers
+// names (ADR-0036 §7 as amended).
+func appRoles(cfg *config.Config) []string {
+	roles := slices.Clone(cfg.AppRoles)
+	for _, r := range cfg.Resources {
+		for _, n := range r.AppCallers {
+			for _, role := range cfg.Callers[n].AppRoles {
+				if !slices.Contains(roles, role) {
+					roles = append(roles, role)
+				}
+			}
+		}
+	}
+	return roles
+}
+
 // entraClientAuth is the Entra app's credential (ADR-0012 §5), the one config allowed: the client
 // secret, the federated token file or the certificate, which is loaded here; the certificate's end
 // date (zero for the other kinds), for its expiry checks, so the key stays inside the ClientAuth;
 // and the settings doctor names in its fixes for it.
 func entraClientAuth(cfg *config.Config) (idp.ClientAuth, entra.Diagnosis, time.Time, error) {
 	d := entra.Diagnosis{TenantSetting: config.Setting{Name: "entra-tenant"}.Env(), ClientIDSetting: config.Setting{Name: "entra-client-id"}.Env(),
-		GateRoles: gateRoles(cfg), AppRoles: cfg.AppRoles}
+		GateRoles: gateRoles(cfg), AppRoles: appRoles(cfg)}
 	switch {
 	case cfg.EntraFederatedTokenFile != "": // re-read on every request, never cached
 		d.CredentialKind, d.CredentialSetting = entra.CredentialFederated, cfg.Values.NameAsGiven("entra-federated-token-file")

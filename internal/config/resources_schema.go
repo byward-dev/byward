@@ -62,6 +62,7 @@ func resourcesSchema() string {
 			"description": "tool permissions for this upstream's " + k + " (ADR-0036 §4): once any rule list is given, every tool, prompt and resource no rule allows is hidden",
 			"items":       map[string]any{"type": "object", "required": []string{"callers"}, "additionalProperties": false, "properties": props}}
 	}
+	gateway[appCallersKey] = withDescription(values, "the caller sets of app-only callers this resource admits, each defined in callers with app-roles (ADR-0036 §7); without it every app-only token gets 403 here")
 	gateway["tools-view"] = map[string]any{"enum": []string{"merged"}, "description": "how tools/list shows the upstreams' tools: merged, under prefixed names (the search view is not built yet)"}
 	gateway["upstreams"] = map[string]any{"type": "array", "minItems": 1, "maxItems": MaxGatewayUpstreams,
 		"description": "a gateway resource's upstreams (ADR-0036): HTTP only for now",
@@ -79,10 +80,10 @@ func resourcesSchema() string {
 		"additionalProperties": false,
 		"properties": map[string]any{"resources": map[string]any{"type": "array", "minItems": 1, "maxItems": maxResources, "items": resource},
 			"callers": map[string]any{"type": "object", "minProperties": 1, "propertyNames": gname("admins"),
-				"description": "caller sets by name, which gateway upstreams' tool permissions name (ADR-0036 §4): each gives roles and groups, or app-roles and app-client-ids, never both",
-				"additionalProperties": map[string]any{"type": "object", "minProperties": 1, "additionalProperties": false, "properties": map[string]any{
+				"description": "caller sets by name, which gateway upstreams' tool permissions and gateway resources' gate-app-callers name (ADR-0036 §4, §7): each gives roles and groups, or app-roles and app-client-ids, never both",
+				"additionalProperties": map[string]any{"type": "object", "minProperties": 1, "additionalProperties": false, "dependentRequired": map[string]any{"app-client-ids": []string{"app-roles"}}, "properties": map[string]any{
 					"roles": withDescription(values, "app roles, any one of which matches"), "groups": withDescription(values, "groups, any one of which matches; every kind a set gives must match"),
-					"app-roles": withDescription(values, "an app-only caller's app roles (not served in gateway mode yet)"), "app-client-ids": withDescription(values, "app-only callers' client IDs (not served in gateway mode yet)")}}},
+					"app-roles": withDescription(values, "app roles on byward's app, any one of which an app-only caller needs; required in a set of app-only callers"), "app-client-ids": withDescription(values, "app-only callers' application (client) IDs, any one of which matches; they narrow a set's app-roles")}}},
 			"$schema": map[string]any{"type": "string", "minLength": 1, "description": "the URL of this schema, for an editor; byward does not read it"}},
 	}
 	out, err := json.MarshalIndent(schema, "", "  ")
@@ -150,6 +151,11 @@ func resourcesReference() string {
 	b.WriteString("no rule allows the caller is hidden: missing from lists, and a call to it answers as an unknown name. The rules need\n")
 	b.WriteString("authentication. Access tokens carry the roles and groups the caller sets name, so a change at the IdP, an addition or a\n")
 	b.WriteString("removal, takes effect at the user's next refresh, within one access-token lifetime; `byward revoke-user` ends it at once.\n\n")
+	b.WriteString("App-only callers (ADR-0036 §7, with the `app-tokens` setting `entra`): a caller set of `app-roles`, narrowed by\n")
+	b.WriteString("`app-client-ids` if given, names app-only callers; `app-roles` is required. A gateway resource admits the sets its\n")
+	b.WriteString("`gate-app-callers` names, and its rules may name them too; every other resource answers an app-only token 403. An\n")
+	b.WriteString("upstream with On-Behalf-Of is hidden from app-only callers. The `app-roles` and `app-client-ids` settings are\n")
+	b.WriteString("refused beside the file.\n\n")
 	b.WriteString("```json\n{\"callers\": {\"admins\": {\"roles\": [\"Tools.Admin\"]}, \"staff\": {\"groups\": [\"00000000-0000-0000-0000-000000000001\"]}},\n \"resources\": [\n  {\"name\": \"tools\", \"path\": \"/mcp\", \"upstreams\": [\n    {\"name\": \"files\", \"upstream-url\": \"http://files:9000/mcp\",\n     \"toolsets\": {\"read\": [\"list\", \"get\"]},\n     \"tools\": [{\"callers\": [\"staff\"], \"toolsets\": [\"read\"]}, {\"callers\": [\"admins\"], \"allow\": [\"*\"]}],\n     \"resources\": [{\"callers\": [\"admins\", \"staff\"], \"allow\": [\"*\"]}]}\n  ]}\n]}\n```\n\n")
 	b.WriteString("```json\n{\"resources\": [\n  {\"name\": \"tools\", \"path\": \"/mcp\", \"upstreams\": [\n    {\"name\": \"weather\", \"upstream-url\": \"http://weather:9000/mcp\"},\n    {\"name\": \"files\", \"upstream-url\": \"http://files:9000/mcp\", \"assertion-claims\": [\"email\"]}\n  ]}\n]}\n```\n\n")
 	b.WriteString("| Key | Setting | Level | Default |\n|---|---|---|---|\n")
@@ -157,6 +163,7 @@ func resourcesReference() string {
 	b.WriteString("| `path` | — | resource | required: absolute, no trailing slash, unique, not under " + strings.Join(ReservedPaths, ", ") + " |\n")
 	b.WriteString("| `upstreams` | — | resource | a gateway resource's upstreams |\n")
 	b.WriteString("| `tools-view` | — | resource | `merged`, in a gateway resource |\n")
+	b.WriteString("| `gate-app-callers` | — | resource | none: a gateway resource's app-only caller sets, above |\n")
 	b.WriteString("| `toolsets`, `tools`, `prompts`, `resources` | — | upstream | a gateway upstream's tool permissions, below |\n")
 	for _, s := range registry {
 		if !s.resourceKey() {

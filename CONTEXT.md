@@ -91,7 +91,7 @@ The opt-in `X-Byward-*` headers that repeat the **identity assertion**'s values,
 _Avoid_: identity header (alone), trusted headers, forwarded user
 
 **App-only token**:
-An **IdP token** that a headless caller (CI job, managed identity, agent) got with its own credential, with no **user** behind it, and sends the MCP endpoint instead of a **proxy token**; accepted only from Entra, opt-in, with a required app role (ADR-0022). Its caller is a client principal (see **principal type**).
+An **IdP token** that a headless caller (CI job, managed identity, agent) got with its own credential, with no **user** behind it, and sends the MCP endpoint instead of a **proxy token**; accepted only from Entra, opt-in, with a required app role (ADR-0022), and beside a **resources file** only at a resource in **gateway mode** whose gate names its **caller set** (ADR-0036 §7). Its caller is a client principal (see **principal type**).
 _Avoid_: service token, machine token, M2M token (alone)
 
 **ID-JAG**:

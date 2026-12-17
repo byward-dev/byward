@@ -28,27 +28,55 @@ const (
 	FieldAppClientIDs = "app client IDs"
 )
 
+// AppSet is one set of app-only callers a gateway resource admits (ADR-0036 §7 as amended): Roles is
+// required, as AppRules.Roles is; ClientIDs, when set, narrow it.
+type AppSet struct {
+	Roles, ClientIDs []string
+}
+
 // AppGate admits app-only callers. Unlike the user gate it runs on every MCP request, since an
 // app-only caller has no grant to check it once for.
 type AppGate struct {
-	roles, clients, tenants map[string]bool
+	sets    []appSet
+	tenants []map[string]bool // each list given must hold the caller's tenant
 }
 
-// NewApp validates r; an empty role list is an error, so the proxy does not start.
+type appSet struct{ roles, clients map[string]bool }
+
+// NewApp validates r, the flat settings' one set; an empty role list is an error, so the proxy does
+// not start.
 func NewApp(r AppRules) (*AppGate, error) {
+	return NewAppSets([]AppSet{{Roles: r.Roles, ClientIDs: r.ClientIDs}}, r.Tenants)
+}
+
+// NewAppSets validates a gateway resource's app gate: a caller passes every tenant list given (the
+// proxy's, then the resource's narrowing, invariant 25) and any one of sets. With no set it admits
+// nobody, so every app-only token gets 403 at the resource. A set with no role is an error.
+func NewAppSets(sets []AppSet, tenants ...[]string) (*AppGate, error) {
 	g := &AppGate{}
 	var errs []error
-	var err error
-	if len(r.Roles) == 0 {
-		errs = append(errs, fieldErr(FieldAppRoles, "at least one is required for app-only callers, or every service principal in the tenant could call (ADR-0022 §4)"))
-	} else if g.roles, err = names(FieldAppRoles, r.Roles); err != nil {
-		errs = append(errs, err)
+	for _, s := range sets {
+		var as appSet
+		var err error
+		if len(s.Roles) == 0 {
+			errs = append(errs, fieldErr(FieldAppRoles, "at least one is required for app-only callers, or every service principal in the tenant could call (ADR-0022 §4)"))
+		} else if as.roles, err = names(FieldAppRoles, s.Roles); err != nil {
+			errs = append(errs, err)
+		}
+		if as.clients, err = guids(FieldAppClientIDs, s.ClientIDs); err != nil {
+			errs = append(errs, err)
+		}
+		g.sets = append(g.sets, as)
 	}
-	if g.clients, err = guids(FieldAppClientIDs, r.ClientIDs); err != nil {
-		errs = append(errs, err)
-	}
-	if g.tenants, err = guids(FieldTenants, r.Tenants); err != nil {
-		errs = append(errs, err)
+	for _, t := range tenants {
+		if len(t) == 0 {
+			continue
+		}
+		m, err := guids(FieldTenants, t)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		g.tenants = append(g.tenants, m)
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
@@ -56,16 +84,34 @@ func NewApp(r AppRules) (*AppGate, error) {
 	return g, nil
 }
 
-// Allow checks one app-only caller. A refusal is a *Denied naming the rule only.
+// Allow checks one app-only caller. A refusal is a *Denied naming the rule only: the tenant, else the
+// first set's own refusal (its client, then its role), or role when there is no set.
 func (g *AppGate) Allow(a idp.App) error {
-	if len(g.tenants) > 0 && !g.tenants[strings.ToLower(a.Tenant)] {
-		return &Denied{Rule: RuleTenant}
+	for _, t := range g.tenants {
+		if !t[strings.ToLower(a.Tenant)] {
+			return &Denied{Rule: RuleTenant}
+		}
 	}
-	if len(g.clients) > 0 && !g.clients[strings.ToLower(a.ClientID)] {
-		return &Denied{Rule: RuleClient}
+	refused := RuleRole
+	for i, s := range g.sets {
+		rule := s.refuses(a)
+		if rule == "" {
+			return nil
+		}
+		if i == 0 {
+			refused = rule
+		}
 	}
-	if !anyIn(g.roles, a.Roles) {
-		return &Denied{Rule: RuleRole}
+	return &Denied{Rule: refused}
+}
+
+// refuses is the rule s refuses a by, or "" when s admits it.
+func (s appSet) refuses(a idp.App) string {
+	switch {
+	case len(s.clients) > 0 && !s.clients[strings.ToLower(a.ClientID)]:
+		return RuleClient
+	case !anyIn(s.roles, a.Roles):
+		return RuleRole
 	}
-	return nil
+	return ""
 }

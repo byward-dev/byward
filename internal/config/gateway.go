@@ -22,8 +22,12 @@ const (
 )
 
 // gatewayOwnKeys are a gateway resource's keys that are not settings, beside name and path: its
-// upstreams and its tools view (ADR-0036 §§1, 18).
-var gatewayOwnKeys = map[string]bool{"upstreams": true, "tools-view": true}
+// upstreams, its tools view and the app caller sets its gate admits (ADR-0036 §§1, 7, 18).
+var gatewayOwnKeys = map[string]bool{"upstreams": true, "tools-view": true, appCallersKey: true}
+
+// appCallersKey names the caller sets of app-only callers a gateway resource's gate admits (ADR-0036
+// §7 as amended): with none, every app-only token gets 403 there.
+const appCallersKey = "gate-app-callers"
 
 // gatewayResource reads a resource in gateway mode (ADR-0036 §1): entry, at label, holds the resource's
 // own keys (levelResource) and upstreams, an array of 1 to MaxGatewayUpstreams upstreams, each an
@@ -48,6 +52,8 @@ func (c *Config) gatewayResource(v *Values, path, label, name, mount string, ord
 		}
 	}
 	errs = append(errs, toolsView(label, entry)...)
+	appCallers, acErrs := c.appCallers(v, label, entry)
+	errs = append(errs, acErrs...)
 	ups, upErrs := upstreamEntries(label, entry["upstreams"])
 	errs = append(errs, upErrs...)
 	if len(errs) > 0 {
@@ -66,7 +72,7 @@ func (c *Config) gatewayResource(v *Values, path, label, name, mount string, ord
 	if errs = parseSecretKinds(rv); len(errs) > 0 {
 		return &Resource{Name: name, Path: mount}, errs
 	}
-	r := &Resource{Name: name, Path: mount, values: rv, settings: rv.resourceKeys(levelResource.is)}
+	r := &Resource{Name: name, Path: mount, values: rv, settings: rv.resourceKeys(levelResource.is), AppCallers: appCallers}
 	errs = append(c.resourceOwnSettings(r, rv), c.refusedWithoutAuth(rv, nil)...)
 	seen := map[string]bool{}
 	for j, up := range ups {
@@ -119,6 +125,35 @@ func settingOrEnvKey(settings map[string]Setting, k string) (Setting, bool) {
 	}
 	s, ok := resourceEnvSettings()[k]
 	return s, ok
+}
+
+// appCallers reads a gateway resource's gate-app-callers, at label: the names of caller sets defined
+// in callers, each of app-only callers (ADR-0036 §7 as amended). app-tokens must be on, as the flat
+// app settings need it (ADR-0022 §4). Every app set holds app-roles (callerSet), so a set named here
+// always requires an app role (invariant 19).
+func (c *Config) appCallers(v *Values, label string, entry map[string]json.RawMessage) ([]string, []error) {
+	raw, ok := entry[appCallersKey]
+	if !ok {
+		return nil, nil
+	}
+	at := label + ": " + appCallersKey
+	sets, err := valueList(at, raw, names("caller set names"))
+	if err != nil {
+		return nil, []error{err}
+	}
+	var errs []error
+	if c.AppTokens != "entra" {
+		errs = append(errs, errorf("%s: app-only callers are off: set %s=entra, or remove %s (ADR-0022)", at, v.NameAsGiven("app-tokens"), appCallersKey))
+	}
+	for _, n := range sets {
+		switch set, ok := c.Callers[n]; {
+		case !ok:
+			errs = append(errs, errorf("%s: want caller sets defined in callers; got %s, which is not", at, n))
+		case !set.App():
+			errs = append(errs, errorf("%s: want sets of app-only callers (app-roles, app-client-ids); got %s, a set of users: a resource admits users with its gate-roles and gate-groups (ADR-0035 §6)", at, n))
+		}
+	}
+	return sets, errs
 }
 
 // toolsView checks a gateway resource's tools-view (ADR-0036 §18): merged, the default, is the one

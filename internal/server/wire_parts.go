@@ -209,8 +209,10 @@ func loadAuthParts(cfg *config.Config, idpHTTP *http.Client) (*authParts, error)
 		if p.idp.appTokens == nil {
 			return nil, fmt.Errorf("%s=entra needs %s=entra", cfg.Values.NameAsGiven("app-tokens"), cfg.Values.NameAsGiven("idp")) // defensive: config refuses it first
 		}
-		if p.appGate, err = gate.NewApp(gate.AppRules{Roles: cfg.AppRoles, ClientIDs: cfg.AppClientIDs, Tenants: cfg.GateTenants}); err != nil {
-			return nil, gateError(cfg, err)
+		if cfg.ResourcesFile == "" { // beside a resources file each resource has its own (resourceAppValidator)
+			if p.appGate, err = gate.NewApp(gate.AppRules{Roles: cfg.AppRoles, ClientIDs: cfg.AppClientIDs, Tenants: cfg.GateTenants}); err != nil {
+				return nil, gateError(cfg, err)
+			}
 		}
 	}
 	return p, nil

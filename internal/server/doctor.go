@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/byward-dev/byward/internal/config"
@@ -37,6 +38,9 @@ func expiryWarning(cfg *config.Config, now time.Time) (Warning, bool) {
 type OfflineReport struct {
 	Warnings             []Warning
 	ClientCredentialDesc string
+	// AppUnreachable says, per gateway resource that admits app-only callers, which of its upstreams
+	// they never reach (ADR-0036 §7): those that need On-Behalf-Of.
+	AppUnreachable []string
 }
 
 // CheckOfflineReport is `byward check --offline` (ADR-0020 §7): everything the proxy validates at
@@ -86,7 +90,27 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 		authOff := Warning{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}
 		return OfflineReport{Warnings: append(append([]Warning{authOff}, common...), cfgWarnings...)}, nil
 	}
-	return OfflineReport{Warnings: append(append(cfgWarnings, parts.idp.startWarningsAt(now)...), common...), ClientCredentialDesc: parts.idp.credentialDesc}, nil
+	return OfflineReport{Warnings: append(append(cfgWarnings, parts.idp.startWarningsAt(now)...), common...), ClientCredentialDesc: parts.idp.credentialDesc,
+		AppUnreachable: appUnreachable(cfg)}, nil
+}
+
+// appUnreachable is OfflineReport.AppUnreachable: for each resource whose gate-app-callers names a
+// set, the upstreams servesApps hides from app-only callers (its rule, a second copy), in the file's
+// order.
+func appUnreachable(cfg *config.Config) []string {
+	var out []string
+	for _, r := range cfg.Resources {
+		if len(r.AppCallers) == 0 {
+			continue
+		}
+		for _, u := range r.Gateway {
+			if u.DownstreamTokens() {
+				out = append(out, fmt.Sprintf("resource %s: app-only callers (%s) never reach upstream %s, which needs On-Behalf-Of, which acts for a user (ADR-0036 §7)",
+					r.Name, strings.Join(r.AppCallers, ", "), u.Name))
+			}
+		}
+	}
+	return out
 }
 
 // upstreamWarnings are each resource's upstream warnings without the network: the plain-http hop and

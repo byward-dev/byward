@@ -59,6 +59,9 @@ func checkOffline(ctx context.Context, args, environ []string, stdout, stderr io
 	for _, w := range report.Warnings {
 		_, _ = fmt.Fprintf(human, "warn  %s\n", w)
 	}
+	for _, s := range report.AppUnreachable {
+		_, _ = fmt.Fprintf(stdout, "info  %s\n", s)
+	}
 	if report.ClientCredentialDesc != "" {
 		_, _ = fmt.Fprintf(human, "info  client credential: %s\n", report.ClientCredentialDesc)
 	}

@@ -107,8 +107,14 @@ func callerSet(label string, raw json.RawMessage, entra bool) (permission.Caller
 		}
 		*kind.dst = vals
 	}
-	if len(errs) == 0 && s.User() && s.App() {
+	switch {
+	case len(errs) > 0:
+	case s.User() && s.App():
 		errs = append(errs, errorf("%s: want user kinds (roles, groups) or app kinds (app-roles, app-client-ids); got both: rules combine caller sets as a union, so split it into two sets, one for users and one for apps (ADR-0036 §24)", label))
+	case s.App() && len(s.AppRoles) == 0:
+		// An app-only token says only that a service principal of the tenant got it; a client ID
+		// alone names an app no admin assigned a role (ADR-0022 §4, invariant 19).
+		errs = append(errs, errorf("%s: want app-roles in a set of app-only callers; got only app-client-ids, which narrow a set and never make one: add the app role an admin assigns (ADR-0022 §4, invariant 19)", label))
 	}
 	return s, errs
 }
@@ -253,8 +259,7 @@ func ruleList(label string, k permission.Kind, raw json.RawMessage) ([]permissio
 
 // resolvePermissions checks every gateway upstream's rules against the file's caller sets and the
 // upstream's toolsets, then compiles each gateway resource's (Resource.Permissions). A rule that
-// names a set or a toolset that is not defined refuses startup, as does one naming an app caller set,
-// until app-only callers reach a gateway resource (#975).
+// names a set or a toolset that is not defined refuses startup.
 func (c *Config) resolvePermissions(v *Values, fileName string) []error {
 	var errs []error
 	for i := range c.Resources {
@@ -277,12 +282,8 @@ func (c *Config) resolvePermissions(v *Values, fileName string) []error {
 				for n, rule := range u.Permissions.Rules[k] {
 					at := fmt.Sprintf("%s: upstream %s: %s: rule %d of %d", resourceLabel(fileName, r.Name), u.Name, k, n+1, len(u.Permissions.Rules[k]))
 					for _, s := range rule.Callers {
-						set, ok := c.Callers[s]
-						switch {
-						case !ok:
+						if _, ok := c.Callers[s]; !ok {
 							errs = append(errs, errorf("%s: callers: want caller sets defined in %s: callers; got %s, which is not", at, fileName, s))
-						case set.App():
-							errs = append(errs, errorf("%s: callers: %s names app-only callers, which a gateway resource does not serve yet (ADR-0036 §7, #975); name a set of roles or groups", at, s))
 						}
 					}
 					for _, t := range rule.Toolsets {
@@ -307,11 +308,14 @@ func (c *Config) resolvePermissions(v *Values, fileName string) []error {
 	return errs
 }
 
-// UnusedCallerSets are the file's caller sets that no rule names, sorted: a warning, not a refusal
-// (ADR-0036 §4).
+// UnusedCallerSets are the file's caller sets that no rule and no gate-app-callers names, sorted: a
+// warning, not a refusal (ADR-0036 §4).
 func (c *Config) UnusedCallerSets() []string {
 	used := map[string]bool{}
 	for i := range c.Resources {
+		for _, s := range c.Resources[i].AppCallers {
+			used[s] = true
+		}
 		for _, u := range c.Resources[i].Gateway {
 			for _, rules := range u.Permissions.Rules {
 				for _, rule := range rules {

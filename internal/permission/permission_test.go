@@ -13,9 +13,18 @@ func user(roles, groups []string) resource.Identity {
 	return resource.Identity{Subject: "tid:oid", PrincipalType: resource.PrincipalUser, Claims: resource.Claims{Roles: roles, Groups: groups}}
 }
 
+// pinnedApp is the one client ID the pinned app set admits.
+const pinnedApp = "11111111-2222-3333-4444-555555555555"
+
+// app is an app-only caller with client ID clientID and app roles.
+func app(clientID string, roles ...string) resource.Identity {
+	return resource.Identity{Subject: "tid:" + clientID, ClientID: clientID, PrincipalType: resource.PrincipalClient, Claims: resource.Claims{Roles: roles}}
+}
+
 // sample is a resource with two upstreams under rules and one without: files allows staff its read
 // toolset and admins everything, and its prompts and resources to admins only; mail allows staff
-// one tool, and has no prompt or resource rule, so it hides them all.
+// one tool, and has no prompt or resource rule, so it hides them all. Apps of the app role Robot get
+// files' resource; pinned, one client ID with Robot or Builder, also files' list tool.
 func sample(t *testing.T, guids bool) *Rules {
 	t.Helper()
 	r, err := New(Config{
@@ -24,12 +33,13 @@ func sample(t *testing.T, guids bool) *Rules {
 			"staff":   {Groups: []string{"AB-CD"}},
 			"leads":   {Roles: []string{"Lead"}, Groups: []string{"AB-CD"}},
 			"apps":    {AppRoles: []string{"Robot"}},
+			"pinned":  {AppRoles: []string{"Robot", "Builder"}, AppClientIDs: []string{pinnedApp}},
 			"unnamed": {Roles: []string{"Unused"}},
 		},
 		Upstreams: map[string]Upstream{
 			"files": {Toolsets: map[string][]string{"read": {"list", "get"}},
 				Rules: map[Kind][]Rule{
-					Tools:     {{Callers: []string{"staff"}, Toolsets: []string{"read"}}, {Callers: []string{"admins"}, Allow: []string{Wildcard}}, {Callers: []string{"leads"}, Allow: []string{"delete"}}},
+					Tools:     {{Callers: []string{"staff"}, Toolsets: []string{"read"}}, {Callers: []string{"admins"}, Allow: []string{Wildcard}}, {Callers: []string{"leads"}, Allow: []string{"delete"}}, {Callers: []string{"pinned"}, Allow: []string{"list"}}},
 					Prompts:   {{Callers: []string{"admins"}, Allow: []string{"summary"}}},
 					Resources: {{Callers: []string{"apps", "admins"}, Allow: []string{"file:///a"}}},
 				}},
@@ -46,12 +56,12 @@ func sample(t *testing.T, guids bool) *Rules {
 
 // Deny by default once an upstream has any rule, for all three kinds together; AND across a set's
 // kinds, OR within one, the union across rules and sets; an upstream without rules exposes all; no
-// identity, an app, or a set's kind left unmatched is denied (ADR-0036 §4, §24).
+// identity, or a set's kind left unmatched is denied; the principal type is checked first, so a user
+// set never matches an app nor an app set a user (ADR-0036 §4, §7, §24).
 func TestDecideAllowsOnlyWhatARuleNamesForTheCallersSet(t *testing.T) {
 	r := sample(t, false)
 	admin, staff := user([]string{"Admin"}, nil), user(nil, []string{"AB-CD"})
 	lead, leadNoGroup := user([]string{"Lead"}, []string{"AB-CD"}), user([]string{"Lead"}, nil)
-	app := resource.Identity{Subject: "app", PrincipalType: resource.PrincipalClient, Claims: resource.Claims{Roles: []string{"Admin"}}}
 	for _, tc := range []struct {
 		name     string
 		id       resource.Identity
@@ -80,8 +90,13 @@ func TestDecideAllowsOnlyWhatARuleNamesForTheCallersSet(t *testing.T) {
 		{"no identity", resource.Identity{}, false, "files", Tools, "get", Denied, false},
 		{"a user's claims without an identity", staff, false, "files", Tools, "get", Denied, false},
 		{"an app set never matches a user", user([]string{"Robot"}, nil), true, "files", Resources, "file:///a", Denied, false},
-		{"an app with a user's role", app, true, "files", Tools, "get", Denied, false},
-		{"an app set never matches yet", resource.Identity{PrincipalType: resource.PrincipalClient, Claims: resource.Claims{Roles: []string{"Robot"}}}, true, "files", Resources, "file:///a", Denied, false},
+		{"an app with a user's role", app(pinnedApp, "Admin"), true, "files", Tools, "get", Denied, false},
+		{"an app set by its app role", app("99999999-2222-3333-4444-555555555555", "Robot"), true, "files", Resources, "file:///a", "files.resources[0]", true},
+		{"an app without the set's app role", app(pinnedApp, "Reader"), true, "files", Resources, "file:///a", Denied, false},
+		{"an app set's role and client ID", app(pinnedApp, "Builder"), true, "files", Tools, "list", "files.tools[3]", true},
+		{"an app set's client ID in another case", app(strings.ToUpper(pinnedApp), "Builder"), true, "files", Tools, "list", "files.tools[3]", true},
+		{"an app set's role from another client ID", app("99999999-2222-3333-4444-555555555555", "Builder"), true, "files", Tools, "list", Denied, false},
+		{"an app set's client ID without its role", app(pinnedApp, "Reader"), true, "files", Tools, "list", Denied, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rule, ok := r.Decide(tc.id, tc.have, tc.upstream, tc.k, tc.item)

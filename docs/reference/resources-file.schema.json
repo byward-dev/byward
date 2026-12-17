@@ -11,10 +11,15 @@
     "callers": {
       "additionalProperties": {
         "additionalProperties": false,
+        "dependentRequired": {
+          "app-client-ids": [
+            "app-roles"
+          ]
+        },
         "minProperties": 1,
         "properties": {
           "app-client-ids": {
-            "description": "app-only callers' client IDs (not served in gateway mode yet)",
+            "description": "app-only callers' application (client) IDs, any one of which matches; they narrow a set's app-roles",
             "items": {
               "minLength": 1,
               "type": "string"
@@ -23,7 +28,7 @@
             "type": "array"
           },
           "app-roles": {
-            "description": "an app-only caller's app roles (not served in gateway mode yet)",
+            "description": "app roles on byward's app, any one of which an app-only caller needs; required in a set of app-only callers",
             "items": {
               "minLength": 1,
               "type": "string"
@@ -52,7 +57,7 @@
         },
         "type": "object"
       },
-      "description": "caller sets by name, which gateway upstreams' tool permissions name (ADR-0036 §4): each gives roles and groups, or app-roles and app-client-ids, never both",
+      "description": "caller sets by name, which gateway upstreams' tool permissions and gateway resources' gate-app-callers name (ADR-0036 §4, §7): each gives roles and groups, or app-roles and app-client-ids, never both",
       "minProperties": 1,
       "propertyNames": {
         "description": "a name of 1 to 64 characters a to z, 0 to 9 and single hyphens, none first or last, such as admins",
@@ -287,6 +292,15 @@
           {
             "additionalProperties": false,
             "properties": {
+              "gate-app-callers": {
+                "description": "the caller sets of app-only callers this resource admits, each defined in callers with app-roles (ADR-0036 §7); without it every app-only token gets 403 here",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "gate-email-domains": {
                 "description": "access gate: comma-separated domains of a verified email; oidc IdPs only, never Entra (docs/how-to/access-gate.md)",
                 "items": {
