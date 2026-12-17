@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+
 	"github.com/byward-dev/byward/internal/permission"
 )
 
@@ -82,8 +84,10 @@ func (c *Config) callers(r *Resource) permission.Callers {
 // client, so --diff never reads a role of one as the role of another. So is a changed subject claim,
 // which re-keys every user so that one user's sessions, grants and revoke-user may apply to another,
 // and a changed audience, which changes the subject token byward exchanges for downstream tokens and
-// so what the IdP's exchange policy grants, which no offline check can see (#1045). Each is named as
-// its setting, so --diff shows which one changed. ID-JAG redemption is another
+// so what the IdP's exchange policy grants, which no offline check can see (#1045). Each field is
+// labelled, the two settings by their names, so --diff shows which one changed, and quoted (%q), so
+// that no field's text can stand for another's: a claim name may hold spaces, and a subject claim
+// of `sub oidc-audience=x` must not read as the audience x. ID-JAG redemption is another
 // way in, whose token may come from another issuer (the okta preset's org server, ADR-0034 §2), so
 // turning it on or off is a new IdP too.
 func (c *Config) idpConditions(entra bool) []permission.Condition {
@@ -92,13 +96,13 @@ func (c *Config) idpConditions(entra bool) []permission.Condition {
 		jag = " id-jag"
 	}
 	if entra {
-		return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{"entra client=" + c.EntraClientID + jag}, true),
+		return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{fmt.Sprintf("idp=%q client=%q", "entra", c.EntraClientID) + jag}, true),
 			permission.NewCondition(permission.CondTenants, "idp", []string{c.EntraTenant}, true)}
 	}
-	id := c.IdP + " " + c.OIDCIssuer + " client=" + c.OIDCClientID + " roles=" + c.OIDCRolesClaim + " groups=" + c.OIDCGroupsClaim +
-		" oidc-subject-claim=" + c.OIDCSubjectClaim
+	id := fmt.Sprintf("idp=%q issuer=%q client=%q roles=%q groups=%q oidc-subject-claim=%q",
+		c.IdP, c.OIDCIssuer, c.OIDCClientID, c.OIDCRolesClaim, c.OIDCGroupsClaim, c.OIDCSubjectClaim)
 	if c.OIDCAudience != "" {
-		id += " oidc-audience=" + c.OIDCAudience
+		id += fmt.Sprintf(" oidc-audience=%q", c.OIDCAudience)
 	}
 	id += jag
 	return []permission.Condition{permission.NewCondition(permission.CondIdP, "idp", []string{id}, false)}

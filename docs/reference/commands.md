@@ -112,9 +112,10 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   standard error. Narrowing a list, a name or a caller set never fails it; another IdP, tenant,
   client, claim roles and groups are read from, a changed subject claim, an audience set, changed or
   unset, or ID-JAG redemption turned on or off, does. The added lines' `idp` condition names the
-  setting, such as `oidc-subject-claim=email` or `oidc-audience=https://api.example.com`, or the
-  removed lines' for an audience unset. Run it in CI
-  against the report of the configuration you last approved:
+  setting, such as `oidc-subject-claim="email"` or `oidc-audience="https://api.example.com"`, or the
+  removed lines' for an audience unset. Each field of the `idp` condition is labelled and quoted, so
+  a claim name that holds spaces never reads as another field. Run it in CI against the report of
+  the configuration you last approved:
 
   ```sh
   byward check --offline --json > approved-access.json   # once, after review
