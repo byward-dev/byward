@@ -19,6 +19,9 @@ Several agents often work on this repo at once. These rules keep their work from
 - **The merge slot.** When the sweeps are clean, report READY. The coordinating session gives
   the merge slot to one PR at a time. Holding it: rebase onto `origin/main`, keep both sides of
   any conflict, re-run the check and any sweep a code conflict touched, push, and report again.
+  Also re-run the runtime angle when `main` changed, since the merge-base, a Go package the PR
+  also changes (`git diff --name-only` on both sides, compared by directory), even without a text
+  conflict. The v0.9 fix review found three bugs that appeared only after such a rebase.
   The PR is then merged before the slot moves on.
 - **Generated files are never hand-merged.** `docs/reference/settings.md` conflicts are resolved
   by regenerating it: `BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/`.
@@ -44,7 +47,8 @@ Several agents often work on this repo at once. These rules keep their work from
   models.
 - **Weekly triage.** The coordinating session triages `needs-triage` issues at least once a week.
 - **Fix review at each release cut.** Classify the fixes since the last release by cause: a second
-  copy of a rule, complexity, unrequested scope, or a missing lifecycle cell. A new class goes into
+  copy of a rule, complexity, unrequested scope, a missing lifecycle cell, a single-instance
+  assumption (#1078), or drift after a rebase (the merge slot above). A new class goes into
   a class issue, and a new rule into these docs.
 - **A rule that can be checked mechanically becomes a test** (a registry walk, a source scan or a
   golden), not prose.
