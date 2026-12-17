@@ -41,6 +41,9 @@ Gateway mode is being built in slices. What is on `main`:
   time, up to 30 seconds, until it answers, no caller has found it out for a minute, or the caller it
   lists for has an expired or revoked token.
 - **Tools, prompts and resources, merged** under prefixed names, each call routed to its own upstream.
+- **Tool permissions per caller set:** `callers` and an upstream's `tools`, `prompts` and `resources`
+  rules ([settings reference](../reference/settings.md#resources-file)), and `byward check --offline`
+  showing who may reach which tool ([step 6](#6-see-who-can-reach-which-tool)).
 - **Each upstream's own settings:** URL, credential (from a file or a variable), header strips, mTLS,
   identity assertion and its claims, and downstream tokens: the HTTP upstream's keys marked
   *upstream* in the [settings reference](../reference/settings.md#resources-file). The stdio keys
@@ -51,7 +54,6 @@ Gateway mode is being built in slices. What is on `main`:
 | Planned | Issue |
 |---|---|
 | stdio upstreams | [#971](https://github.com/byward-dev/byward/issues/971) |
-| Tool permissions per caller set, and `byward check` showing the effective access | [#973](https://github.com/byward-dev/byward/issues/973), [#974](https://github.com/byward-dev/byward/issues/974) |
 | App-only callers | [#975](https://github.com/byward-dev/byward/issues/975) |
 | Server-to-client requests and `list_changed` | [#976](https://github.com/byward-dev/byward/issues/976) to [#979](https://github.com/byward-dev/byward/issues/979), [#970](https://github.com/byward-dev/byward/issues/970) |
 | The search view (`tools-view: search`), tool groups and add-ons | [#980](https://github.com/byward-dev/byward/issues/980), [#981](https://github.com/byward-dev/byward/issues/981) |
@@ -151,6 +153,39 @@ store staying where they are.
   `mcp_tool`, `mcp_prompt` or `mcp_resource`; a name the caller's list lacks has the reason
   `unknown_tool`, `unknown_prompt` or `unknown_resource`
   ([observability](../reference/observability.md)).
+
+## 6. See who can reach which tool
+
+`byward check --offline` prints the effective access: a line per resource, upstream, kind and caller
+set, before `configuration OK`. With the [settings reference's example](../reference/settings.md#resources-file),
+plus an upstream `weather` with no rules:
+
+```text
+access resource tools, upstream files at http://files:9000/mcp, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule files.tools[0])
+access resource tools, upstream files at http://files:9000/mcp, tools: every one ← users in caller set admins (rule files.tools[1])
+access resource tools, upstream files at http://files:9000/mcp, resources: every one ← users in caller set admins (rule files.resources[0])
+access resource tools, upstream files at http://files:9000/mcp, resources: every one ← users in caller set staff (rule files.resources[0])
+access resource tools, upstream weather at http://weather:9000/mcp, tools: every one ← every user the gate admits (no rules here)
+access resource tools, upstream weather at http://weather:9000/mcp, prompts: every one ← every user the gate admits (no rules here)
+access resource tools, upstream weather at http://weather:9000/mcp, resources: every one ← every user the gate admits (no rules here)
+```
+
+`files` has no prompts line: once an upstream has a rule, a kind no rule allows goes to nobody.
+
+- **`--explain`** adds every condition a caller must meet: the IdP, the gates, and the caller set.
+- **`--as groups=<id>`** (or `roles=`) prints only what a caller with those claims reaches, such as
+  the staff group's `get`, `list` and resources of `files`, and all of `weather`. It is a claim set,
+  not a user: check contacts no IdP.
+- **In CI,** save the report of the configuration you approved, and fail on anything it adds:
+
+  ```sh
+  byward check --offline --json > approved-access.json   # once, after review
+  byward check --offline --diff approved-access.json --no-new-access
+  ```
+
+  Access a rule or caller set newly gives, or a name pointed at another server, fails it; narrowing
+  never does. What counts is in the
+  [commands reference](../reference/commands.md#effective-access).
 
 ## Known gaps
 
