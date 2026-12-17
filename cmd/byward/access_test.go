@@ -273,4 +273,11 @@ func TestCheckPrintsWhatEachAppCallerSetReaches(t *testing.T) {
 	if strings.Contains(stdout, "upstream o at http://o:9000/mcp, tools: every one ← app-only") {
 		t.Errorf("an app-only caller is given the On-Behalf-Of upstream o:\n%s", stdout)
 	}
+	// With --json, the line naming o as unreachable goes with the other notes to standard error, so
+	// stdout stays a report --diff reads back.
+	code, stdout, stderr = runWith([]string{"check", "--offline", "--json"}, append(accessEnv(t, file), "BYWARD_APP_TOKENS=entra")...)
+	if r, err := permission.ReadReport([]byte(stdout)); code != exitOK || err != nil || len(r.Access) == 0 ||
+		!strings.Contains(stderr, "info  resource g: app-only callers (ci) never reach upstream o") {
+		t.Errorf("with --json: code %d, report %v (%v), stderr %q", code, r, err, stderr)
+	}
 }
