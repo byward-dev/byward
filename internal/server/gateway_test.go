@@ -331,7 +331,8 @@ func TestAGatewayResourcesSessionsNameTheResource(t *testing.T) {
 }
 
 // A gateway resource with more than config.WarnGatewayUpstreams upstreams warns at startup, naming
-// the resource's upstreams; one at the limit does not (#963).
+// the resource's upstreams and the header budget its 2025-11-25 sessions near; one at the limit does
+// not (#963, #969).
 func TestAGatewayResourceOverSixteenUpstreamsWarns(t *testing.T) {
 	for _, n := range []int{config.WarnGatewayUpstreams, config.WarnGatewayUpstreams + 1} {
 		ups := make([]map[string]any, n)
@@ -341,7 +342,7 @@ func TestAGatewayResourceOverSixteenUpstreamsWarns(t *testing.T) {
 		cfg := loadResourcesFile(t, authEnv(t), gatewayFile(t, ups...))
 		var got []Warning
 		for _, w := range gatewayWarnings(cfg) {
-			if strings.HasSuffix(w.Setting, ": resource g: upstreams") && strings.Contains(w.Message, fmt.Sprintf("has %d upstreams", n)) {
+			if strings.HasSuffix(w.Setting, ": resource g: upstreams") && strings.Contains(w.Message, fmt.Sprintf("has %d upstreams", n)) && strings.Contains(w.Message, "8 KB header limit") {
 				got = append(got, w)
 			}
 		}

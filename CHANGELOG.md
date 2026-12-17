@@ -67,6 +67,12 @@ What changed in each byward release, for the operators who run it. The format fo
     [upgrade guide](docs/how-to/upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url) the move from one
     server in direct mode to one gateway at the same URL. `docs/examples/shapes/` has an example file
     per deployment shape, each loaded by a test ([#1030](https://github.com/byward-dev/byward/pull/1030), [#966](https://github.com/byward-dev/byward/issues/966)).
+  - A 2025-11-25 client's sessions with its 2025-11-25 upstreams are opened at its `initialize`, all
+    at once within the 10 s list timeout, and sealed into its `Mcp-Session-Id`, so any replica serves
+    them without opening its own. An upstream that has not answered by then is left out, and served in
+    a session of the replica's own. No replica sends such a session a `DELETE`: it lives until the
+    upstream expires it. The startup warning above 16 upstreams now also names the 8 KB header limit
+    such a session ID can pass ([#969](https://github.com/byward-dev/byward/issues/969)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

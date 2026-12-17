@@ -7,7 +7,8 @@
 // It serves 2026-07-28 clients statelessly, and 2025-11-25 clients through the client adapter
 // (legacy.go), whose sessions are sealed in their Mcp-Session-Id (§10). Its upstreams speak 2026-07-28
 // or, over HTTP, 2025-11-25: each upstream's era is probed, and a 2025-11-25 one is spoken to in a
-// session of the caller's own (the upstream adapter, legacyup.go, §3). Each sub-request goes through
+// session of the caller's own (the upstream adapter, legacyup.go, §3), which for a 2025-11-25 client
+// is opened at its initialize and sealed into its session, so any replica adopts it (§10). Each sub-request goes through
 // its upstream's own handler, the relay a direct resource has, which sets the upstream's URL,
 // credential, header strips and identity assertion (invariants 1, 16, 22); the core sets the MCP
 // headers itself and never copies the client's (#917 G1).
@@ -44,7 +45,10 @@ const codeUnsupportedVersion = -32022
 type Upstream struct {
 	Name    string
 	Handler http.Handler
-	st      *upstreamState // its era and legacy sessions, set by New
+	// URL is where its handler sends: a 2025-11-25 session sealed into a client's session names it,
+	// and opens for no other (invariant 21). "" for a stdio upstream.
+	URL string
+	st  *upstreamState // its era and legacy sessions, set by New
 }
 
 // Config is a gateway resource's.
@@ -110,7 +114,8 @@ var ReplicaLocal = map[string]Local{
 	"Gateway.retries": {"the background retries of left-out upstreams' lists, and when each last answered (§5)",
 		"each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
 	"Gateway.states": {"each upstream's era, and the callers' sessions with a 2025-11-25 upstream (§3)",
-		"a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own"},
+		"a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
+			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10)"},
 }
 
 // Gateway is the handler of a gateway resource.
@@ -146,7 +151,8 @@ func New(c Config) *Gateway {
 	states := map[string]*upstreamState{}
 	for i := range c.Upstreams {
 		u := &c.Upstreams[i]
-		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{}}
+		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{},
+			urlHash: hashURL(u.URL)}
 		u.st.c = conn{u: *u, log: c.Log}
 		states[u.Name] = u.st
 	}
@@ -161,6 +167,7 @@ type request struct {
 	method  string
 	params  map[string]json.RawMessage
 	version string
+	sealed  map[string]sealedSession // a 2025-11-25 client's upstream sessions, by upstream name (§10)
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {

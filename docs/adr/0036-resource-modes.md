@@ -205,6 +205,20 @@ decides something):
        `notifications/cancelled`.** Under 2026-07-28 a closed stream is the cancellation; under
        2025-11-25 "Disconnection SHOULD NOT be interpreted as the client cancelling its request", so the
        adapter sends it, as the stdio bridge does (ADR-0018 §7).
+   - _Amended 2026-12-15 (#969, a legacy client with legacy upstreams):_ how a sealed upstream session
+     is used.
+     - **Each sealed session names its upstream and a hash of its URL,** and is sent only to the
+       upstream of that name whose URL matches. A mismatch, after a rename or a new URL, falls back to a
+       session of the replica's own, so a server never gets another server's session ID (invariant 21).
+     - **A replica numbers its requests in an adopted session under a random prefix drawn each time it
+       adopts it,** as JSON-RPC string IDs: replicas share the session, a replica forgets an idle one
+       without ending it, and 2025-11-25 forbids reusing an ID in a session.
+     - **An upstream that ends a sealed session (404)** is served in a session of the replica's own
+       from then on: the client's session ID, and so the sealed one, cannot be replaced.
+     - **No replica sends an adopted session a `DELETE`,** idle or at shutdown: another may be using
+       it. It lives until the upstream expires it (P5-5, a Known gap).
+     - **The opens at `initialize` run at once, within the list timeout;** an upstream that has not
+       answered by then is left out of the session.
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.

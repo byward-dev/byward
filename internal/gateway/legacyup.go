@@ -3,6 +3,8 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +36,11 @@ const (
 // initialized notification, an answer to the upstream's request, and a DELETE.
 const maxControlBytes = 1 << 20
 
+// maxSealedSessionID bounds an upstream's session ID sealed into a 2025-11-25 client's session:
+// past it, or with a character outside visible ASCII, the session is not sealed, so ten upstreams
+// stay well within §10's 8 KB header budget.
+const maxSealedSessionID = 256
+
 // closeTimeout bounds the DELETE of a session that expired or was evicted, which nothing waits for.
 const closeTimeout = 10 * time.Second
 
@@ -58,7 +65,8 @@ type upstreamState struct {
 	mu              sync.Mutex
 	verdict         era
 	verdictAt       time.Time
-	sessions        map[string]*legacySession // by caller (callerOf)
+	sessions        map[string]*legacySession // by caller (callerOf), or adoptKey for an adopted one
+	urlHash         string                    // hashURL of the upstream's URL, which binds its sealed sessions
 	shut            bool                      // Close began: no session opens, and what is sent later goes at once
 	closing         sync.WaitGroup            // what is sent later: DELETEs of sessions that expired or were evicted, cancellations
 }
@@ -75,6 +83,12 @@ type legacySession struct {
 	url      string
 	host     string
 	remote   string
+	// adopted is a session sealed into a 2025-11-25 client's session (§10): any replica may be using
+	// it, so this one never sends it a DELETE, and numbers its requests under a random prefix drawn when
+	// it adopts it: an adoption after this replica forgot the session never reuses an ID. gone is
+	// one the upstream ended: the caller's requests take a session of this replica's own instead.
+	adopted, gone bool
+	idPrefix      string
 }
 
 // isLegacy reports whether the upstream speaks LegacyVersion, probing it when no verdict is kept.
@@ -140,7 +154,27 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 // send sends method with params to the legacy upstream in req's caller's session, opening it first
 // if need be. An upstream that answers 404 has ended the session: it is opened again once, and the
 // request sent again once, never more (2025-11-25 transport: a client starts a new session on 404).
+//
+// A 2025-11-25 client's session may hold a session with this upstream, sealed at its initialize
+// (§10): it is adopted, never opened again, when it names this upstream's URL. One the upstream
+// ended falls back to a session of this replica's own, since the sealed one cannot be replaced.
 func (st *upstreamState) send(c conn, req request, method string, params map[string]json.RawMessage, limit int64) (response, error) {
+	if e, ok := req.sealed[c.u.Name]; ok && e.URLHash == st.urlHash {
+		s, err := st.adopt(req, e.ID)
+		if err != nil {
+			return response{}, err
+		}
+		if s != nil {
+			res, gone, err := st.call(c, req, s, method, params, limit)
+			st.release(s)
+			if !gone {
+				return res, err
+			}
+			st.mu.Lock()
+			s.gone = true
+			st.mu.Unlock()
+		}
+	}
 	for reopened := false; ; reopened = true {
 		s, err := st.session(c, req)
 		if err != nil {
@@ -202,12 +236,90 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 	return s, nil
 }
 
+// adopt is the session id sealed into req's client session, held on this replica for req's caller;
+// nil when the upstream ended it. Nothing is sent to adopt it: it was opened at the client's
+// initialize, maybe at another replica. Its lookup, expiry and eviction are a second copy of
+// session's.
+func (st *upstreamState) adopt(req request, id string) (*legacySession, error) {
+	st.mu.Lock()
+	if st.shut {
+		st.mu.Unlock()
+		return nil, errShut
+	}
+	ended := st.expire()
+	key := adoptKey(req.caller, id)
+	s := st.sessions[key]
+	if s == nil {
+		s = &legacySession{opening: make(chan struct{}, 1), open: true, id: id, adopted: true, idPrefix: randomID() + ".",
+			url: req.r.URL.String(), host: req.r.Host, remote: req.r.RemoteAddr}
+		st.sessions[key] = s
+		if len(st.sessions) > st.maxSessions {
+			ended = append(ended, st.evict(s)...)
+		}
+	}
+	s.used = st.now()
+	if s.gone {
+		s = nil
+	} else {
+		s.inUse++
+	}
+	st.mu.Unlock()
+	st.closeLater(ended)
+	return s, nil
+}
+
+// adoptKey keys an adopted session by its caller and its ID, apart from the caller's own session.
+func adoptKey(caller, id string) string { return "\x01" + caller + "\x00" + id }
+
+// open opens a session with the upstream for req's caller, to be sealed into a 2025-11-25 client's
+// session (§10); nil for an upstream that speaks Version.
+func (st *upstreamState) open(c conn, req request) (*legacySession, error) {
+	if legacy, err := st.isLegacy(c, req); err != nil || !legacy {
+		return nil, err
+	}
+	s := &legacySession{opening: make(chan struct{}, 1)}
+	if err := st.initialize(c, req, s); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// sealable reports whether an upstream's session ID may be sealed into a client's session: none, or
+// 1 to maxSealedSessionID visible ASCII characters (2025-11-25 transport: "MUST only contain visible
+// ASCII characters").
+func sealable(id string) bool {
+	if len(id) > maxSealedSessionID {
+		return false
+	}
+	for i := range len(id) {
+		if id[i] < 0x21 || id[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// hashURL binds a sealed session to its upstream's URL: 8 bytes of its SHA-256, so an upstream
+// renamed or pointed elsewhere is never sent another server's session (invariant 21).
+func hashURL(u string) string {
+	h := sha256.Sum256([]byte(u))
+	return base64.RawURLEncoding.EncodeToString(h[:8])
+}
+
 // errShut is a request after Close began: no session opens for it.
 var errShut = errors.New("the gateway is shutting down")
 
 // nextID is the session's next request ID, never one it used before (2025-11-25 basic: "The request
 // ID MUST NOT have been previously used by the requestor within the same session").
-func (s *legacySession) nextID() string { return strconv.FormatInt(s.ids.Add(1), 10) }
+// In an adopted session, which several replicas share, and this one may forget and adopt again, an
+// ID is a string under the prefix drawn at its adoption.
+func (s *legacySession) nextID() string {
+	n := strconv.FormatInt(s.ids.Add(1), 10)
+	if s.idPrefix == "" {
+		return n
+	}
+	return `"` + s.idPrefix + n + `"`
+}
 
 // expire removes the sessions idle past idleFor that no request is using; st.mu is held.
 func (st *upstreamState) expire() []*legacySession {
@@ -388,9 +500,10 @@ func (st *upstreamState) post(c conn, ctx context.Context, s *legacySession, bod
 
 // end sends s's DELETE, in ctx with the caller's identity, so it carries what the caller's requests
 // carry (§3 as amended: sessions get a DELETE). A session without an ID has nothing to end, and an
-// upstream that does not allow a DELETE (405) is no failure.
+// upstream that does not allow a DELETE (405) is no failure. An adopted session is never ended:
+// another replica may be using it, and the upstream expires it (P5-5).
 func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
-	if s.id == "" {
+	if s.id == "" || s.adopted {
 		return
 	}
 	if s.identity != nil {
