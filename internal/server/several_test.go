@@ -78,6 +78,8 @@ type severalOptions struct {
 	// gatewayResource (ADR-0036), each a 2026-07-28 MCP server with one tool (gatewayUpstream); ups
 	// stay keyed by resourceA and resourceB, and down turns each off.
 	gateway bool
+	// top adds keys to the file's top level, beside resources, such as callers.
+	top map[string]any
 }
 
 // stdioSecret is the value a stdio resource's environment file of severalOptions.stdio sets, as
@@ -188,7 +190,9 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 		entries = []map[string]any{{"name": "g", "path": "/g", "scope": "tools", "upstreams": gatewayUps}}
 	}
 	file := filepath.Join(dir, "resources.json")
-	raw, _ := json.Marshal(map[string]any{"resources": entries})
+	top := map[string]any{"resources": entries}
+	maps.Copy(top, o.top)
+	raw, _ := json.Marshal(top)
 	if err := os.WriteFile(file, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -115,7 +115,7 @@ func (b *Broker) redeemIDJAG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.recordUse(ctx, client, now)
-	b.issue(w, r, res, client.ID(), g.ID, id.Subject, claimsOf(res.Assert, id), time.Time{}, now, g.ExpiresAt, scopes, "", originIDJAG)
+	b.issue(w, r, res, client.ID(), g.ID, id.Subject, claimsOf(res, id), time.Time{}, now, g.ExpiresAt, scopes, "", originIDJAG)
 }
 
 // idJAGResource is the resource an ID-JAG is for, by requestedResource's rule (ADR-0035 §4): the one

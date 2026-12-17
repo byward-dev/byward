@@ -23,6 +23,7 @@ type entry struct {
 	original string          // the upstream's own name or URI
 	def      json.RawMessage // the definition under the prefixed name or URI
 	live     bool            // its upstream answered the list it came from
+	rule     string          // the tool permission that allows it, "" when its upstream has none (§4)
 }
 
 // catalogue is what one caller may see (§20). Hiding happens only where it is built; lists and
@@ -31,6 +32,9 @@ type catalogue struct {
 	listed  []*entry          // of the upstreams that answered, in the upstreams' order
 	byName  map[string]*entry // listed, and a left-out upstream's last good list, for calls (§5 as amended)
 	partial bool              // an upstream was left out
+	// refused are the names a tool permission hides from the caller (§4), for the audit only: a
+	// call to one answers exactly as a missing name does (§11), and is audited as refused (§15).
+	refused map[string]*entry
 }
 
 // lookup finds name by exact lookup, never by splitting it (§6).
@@ -129,7 +133,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 	if fetched && g.c.FannedOut != nil {
 		g.c.FannedOut(req.r)
 	}
-	cat := &catalogue{byName: map[string]*entry{}}
+	cat := &catalogue{byName: map[string]*entry{}, refused: map[string]*entry{}}
 	for i, l := range lists {
 		up := g.c.Upstreams[i].Name
 		cat.partial = cat.partial || !l.ok
@@ -144,6 +148,14 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 			e := &entry{name: prefixed, upstream: up, original: t.name, def: t.renamed(k.key(), prefixed), live: l.ok}
 			if _, dup := cat.byName[prefixed]; dup { // an upstream that lists a name twice: the first stays
 				continue
+			}
+			if g.c.Permit != nil { // decided at every merge, from this request's token (§12); the cache stays whole
+				rule, ok := g.c.Permit(req.r, k, up, t.name)
+				if !ok {
+					cat.refused[prefixed] = e
+					continue
+				}
+				e.rule = rule
 			}
 			cat.byName[prefixed] = e
 			if l.ok {

@@ -220,6 +220,27 @@ A resource with `upstreams` is in gateway mode (ADR-0036): it keeps the keys mar
 upstream, of 1 to 32, has its own `name` and the keys marked *upstream*; a key at the other level is refused.
 Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2026-07-28 or 2025-11-25, and `tools-view` takes only `merged`, the default.
 
+Tool permissions (ADR-0036 §4, §24): the file's top-level `callers` names caller sets, each with `roles` and
+`groups` (any one value of a kind matches; every kind a set gives must match), each value checked as the access
+gate's: with Entra, group object IDs and app role values, so a group's display name is refused. A gateway upstream's `tools`, `prompts`
+and `resources` are rule lists, `[{"callers": [...], "allow": [...]}]`, by the upstream's own names or `*`; a tools
+rule may also allow the upstream's `toolsets`. Once an upstream has any rule, every tool, prompt and resource of it that
+no rule allows the caller is hidden: missing from lists, and a call to it answers as an unknown name. The rules need
+authentication. Access tokens carry the roles and groups the caller sets name, so a change at the IdP, an addition or a
+removal, takes effect at the user's next refresh, within one access-token lifetime; `byward revoke-user` ends it at once.
+
+```json
+{"callers": {"admins": {"roles": ["Tools.Admin"]}, "staff": {"groups": ["00000000-0000-0000-0000-000000000001"]}},
+ "resources": [
+  {"name": "tools", "path": "/mcp", "upstreams": [
+    {"name": "files", "upstream-url": "http://files:9000/mcp",
+     "toolsets": {"read": ["list", "get"]},
+     "tools": [{"callers": ["staff"], "toolsets": ["read"]}, {"callers": ["admins"], "allow": ["*"]}],
+     "resources": [{"callers": ["admins", "staff"], "allow": ["*"]}]}
+  ]}
+]}
+```
+
 ```json
 {"resources": [
   {"name": "tools", "path": "/mcp", "upstreams": [
@@ -235,6 +256,7 @@ Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2
 | `path` | — | resource | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics, /livez, /readyz, /doctor |
 | `upstreams` | — | resource | a gateway resource's upstreams |
 | `tools-view` | — | resource | `merged`, in a gateway resource |
+| `toolsets`, `tools`, `prompts`, `resources` | — | upstream | a gateway upstream's tool permissions, below |
 | `upstream-url` | [`--upstream-url`](#upstream-http) | upstream | — |
 | `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | upstream | 5m |
 | `upstream-credential-file` | [`--upstream-credential`](#upstream-http) | upstream | — |

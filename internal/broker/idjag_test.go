@@ -14,6 +14,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -106,6 +107,23 @@ func TestAnIDJAGIsRedeemedForOneAccessToken(t *testing.T) {
 		t.Fatalf("token_issued records: %v", recs)
 	}
 	wantFields(t, "token_issued", recs[0], map[string]any{"grant_origin": "id-jag", "client_id": clientID, "user_key": "user-1", "grant_id": g.ID})
+}
+
+// An ID-JAG's access token carries the roles and groups its resource's caller sets name, as a sign-in's
+// does, though the resource asserts none (ADR-0036 §11): its tool permissions decide on them.
+func TestAnIDJAGsTokenCarriesTheCallerSetsClaims(t *testing.T) {
+	e := newEnv(t, withIDJAGs(newIDJAGs()), func(c *Config) {
+		c.Resources[0].Assert = resource.Asserted{}
+		c.Resources[0].CallerClaims = func(c resource.Claims) resource.Claims { return resource.Claims{Roles: c.Roles} }
+	})
+	status, body := e.tokenAnswer(t, redeemIDJAGForm(nil))
+	if status != http.StatusOK {
+		t.Fatalf("%d %v", status, body)
+	}
+	claims, err := e.sealer.Open(token.Access, body["access_token"].(string))
+	if err != nil || !slices.Equal(claims.Roles, []string{"reader"}) {
+		t.Errorf("access token %+v, %v; want the caller sets' role reader", claims, err)
+	}
 }
 
 // An ID-JAG's scope with offline_access is granted without it: no refresh token comes of an ID-JAG

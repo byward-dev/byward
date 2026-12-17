@@ -221,7 +221,7 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now t
 	} else if denied {
 		return end("the access gate refused the user on refresh; grant revoked")
 	}
-	asserted := claimsOf(res.Assert, *id)
+	asserted := claimsOf(res, *id)
 	sealed, err := b.sealIdPTokens(ctx, g, fresh, asserted)
 	if err != nil {
 		// The IdP's new tokens are lost: nothing safe is left to store. With an IdP whose refresh

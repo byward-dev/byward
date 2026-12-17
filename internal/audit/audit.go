@@ -108,9 +108,12 @@ type Event struct {
 	// its upstream's prefix, both read from the request's body; MCPPrompt the same for a prompt, and
 	// MCPResource the resource's URI without the prefix, as MCPName shows a URI.
 	Upstream, MCPTool, MCPPrompt, MCPResource string
-	Status                                    int
-	DurationMS                                int64
-	ErrorType                                 string
+	// PermissionRule is the tool permission that decided a gateway call (ADR-0036 §24 point 6): the
+	// rule that allowed it, as <upstream>.<kind>[<i>], or denied; "" when its upstream has none.
+	PermissionRule string
+	Status         int
+	DurationMS     int64
+	ErrorType      string
 }
 
 // Observer is told about every event, including suppressed ones (metrics count them all).
@@ -178,7 +181,7 @@ func (l *Log) write(ctx context.Context, e Event, ip string, suppressed int) {
 		slog.String("event", e.Name), slog.String("outcome", e.Outcome)}
 	for _, f := range []struct{ k, v string }{{"resource", cmp.Or(e.Resource, logging.Resource(ctx))}, {"reason", e.Reason}, {"client_id", e.ClientID}, {"client_trust", e.ClientTrust}, {"user_key", e.UserKey},
 		{"grant_id", e.GrantID}, {"grant_origin", e.GrantOrigin}, {"key_id", e.KeyID}, {"idp", e.IdP}, {"host", e.Host}, {"origin", e.Origin}, {"denylist_entry", e.DenylistEntry}, {"principal_type", e.PrincipalType},
-		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"upstream", e.Upstream}, {"mcp_tool", e.MCPTool}, {"mcp_prompt", e.MCPPrompt}, {"mcp_resource", e.MCPResource}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
+		{"mcp_method", e.MCPMethod}, {"mcp_name", e.MCPName}, {"upstream", e.Upstream}, {"mcp_tool", e.MCPTool}, {"mcp_prompt", e.MCPPrompt}, {"mcp_resource", e.MCPResource}, {"permission_rule", e.PermissionRule}, {"assertion_id", e.AssertionID}, {"error_type", e.ErrorType}, {"remote_ip", ip}} {
 		if f.v != "" {
 			attrs = append(attrs, slog.String(f.k, f.v))
 		}

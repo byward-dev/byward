@@ -66,6 +66,9 @@ var allowed = map[string]bool{
 	// tool's name without its upstream's prefix (ADR-0036 §15), client-supplied text as mcp_name is;
 	// mcp_prompt a prompt's, and mcp_resource a resource's URI, shown as mcp_name shows one.
 	"principal_type": true, "mcp_name": true, "mcp_tool": true, "mcp_prompt": true, "mcp_resource": true, "assertion_id": true,
+	// The tool permission that decided a gateway call (ADR-0036 §24): an upstream's name, a kind and
+	// a rule's index, all from the resources file, or the fixed word denied; never request data.
+	"permission_rule": true,
 	// IdP errors (ADR-0021 §7): the IdP's error code and its own trace and correlation IDs.
 	"idp_error_code": true, "trace_id": true, "correlation_id": true,
 	// IdP alerts (#204): the IdP call and the bounded reason it needs the operator.

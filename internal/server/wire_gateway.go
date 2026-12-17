@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
+	"github.com/byward-dev/byward/internal/permission"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -98,8 +99,16 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		Read: func(req *http.Request, method, name string) {
 			withHandled(req.Context(), func(h *handled) { h.read, h.method, h.name = true, method, name })
 		},
-		Routed: func(req *http.Request, k *gateway.Kind, upstream, name string) { // after any fan-out to refresh the lists: the call's own jti is next
-			withHandled(req.Context(), func(h *handled) { h.kind, h.upstream, h.routed, h.jti, h.fanOut = k, upstream, name, "", false })
+		Routed: func(req *http.Request, k *gateway.Kind, upstream, name, rule string) { // after any fan-out to refresh the lists: the call's own jti is next
+			withHandled(req.Context(), func(h *handled) {
+				h.kind, h.upstream, h.routed, h.rule, h.jti, h.fanOut = k, upstream, name, rule, "", false
+			})
+		},
+		Permit: permit(r.Permissions),
+		Refused: func(req *http.Request, k *gateway.Kind, upstream, name string) {
+			withHandled(req.Context(), func(h *handled) {
+				h.kind, h.upstream, h.routed, h.rule, h.refused = k, upstream, name, permission.Denied, true
+			})
 		},
 		Unknown: func(req *http.Request, k *gateway.Kind) {
 			withHandled(req.Context(), func(h *handled) { h.kind, h.unknown = k, true })
@@ -124,6 +133,24 @@ func urlOf(u *config.Upstream) string {
 		return ""
 	}
 	return u.URL.String()
+}
+
+// permit is the gateway's tool-permission check over rules (ADR-0036 §4, §11): the caller is the
+// identity the request's proxy token carries, decided anew on every request; nil when no upstream has
+// a rule.
+func permit(rules *permission.Rules) func(*http.Request, *gateway.Kind, string, string) (string, bool) {
+	if rules.Empty() {
+		return nil
+	}
+	kinds := map[*gateway.Kind]permission.Kind{gateway.Tools: permission.Tools, gateway.Prompts: permission.Prompts, gateway.Resources: permission.Resources}
+	return func(req *http.Request, k *gateway.Kind, upstream, name string) (string, bool) {
+		pk, ok := kinds[k]
+		if !ok { // a kind with no rule list: never fail open (§4)
+			return permission.Denied, false
+		}
+		id, have := resource.IdentityFrom(req.Context())
+		return rules.Decide(id, have, upstream, pk, name)
+	}
 }
 
 // retryContext is ctx, a request's, for a gateway's background retry made after it: without the
@@ -169,7 +196,8 @@ func shownURI(uri string) string {
 // every list fans out to all of them, and waits for the slowest (ADR-0036 §5), and a 2025-11-25
 // client's session ID holds a session with each 2025-11-25 upstream, which nears the 8 KB header
 // budget of the proxies in front of byward (§10, §17's P5-4). An upstream's era is known only once
-// it is probed, so every upstream counts.
+// it is probed, so every upstream counts. They also warn of each caller set no tool permission
+// names (§4).
 func gatewayWarnings(cfg *config.Config) []Warning {
 	var w []Warning
 	for i := range cfg.Resources {
@@ -180,6 +208,11 @@ func gatewayWarnings(cfg *config.Config) []Warning {
 				Setting: cfg.Values.NameAsGiven("resources-file") + ": resource " + r.Name + ": upstreams",
 				Fix:     fmt.Sprintf("keep a gateway resource to %d upstreams or fewer; split the rest into another resource", config.WarnGatewayUpstreams)})
 		}
+	}
+	for _, name := range cfg.UnusedCallerSets() { // ADR-0036 §4: a warning, not a refusal
+		w = append(w, Warning{Message: "caller set " + name + " is named by no tool permission, so it changes nothing",
+			Setting: cfg.Values.NameAsGiven("resources-file") + ": callers: " + name,
+			Fix:     "name it in an upstream's tools, prompts or resources rule, or remove it"})
 	}
 	return w
 }

@@ -470,8 +470,8 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
 	// An upstream's Name and Resource are the resources file's, and its values and secretFiles a
 	// resource's of the file: the flat settings' Config.Values has those. Gateway mode is the
-	// resources file's only (ADR-0036 §1).
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true}
+	// resources file's only (ADR-0036 §1), and so are tool permissions (§4).
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true, "Permissions": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "https with mTLS": mtls, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {
@@ -677,7 +677,7 @@ func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
 	files := maps.Clone(twoResourcesFiles)
 	files["/etc/byward/weather.key"] = "k3y\n"
 	for name, file := range map[string]string{"two resources, one stdio, with secret files": twoResources, "maxResources resources": `{"resources": [` + strings.Join(most, ", ") + `]}`,
-		"a gateway resource beside a direct one": gatewayFile} {
+		"a gateway resource beside a direct one": gatewayFile, "tool permissions": permissionsFile(okCallers, okRules)} {
 		if _, err := loadResources(t, file, files); err != nil {
 			t.Fatalf("%s: config refuses it: fix the test: %v", name, err)
 		}
