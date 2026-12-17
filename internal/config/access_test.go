@@ -43,7 +43,8 @@ var accessFiles = map[string]struct {
 		 "resources": [{"name": "g", "path": "/mcp", "gate-app-callers": ["ci", "bots"], "upstreams": [
 		  {"name": "a", "upstream-url": "http://a:9000/mcp", "tools": [{"callers": ["bots"], "allow": ["x"]}, {"callers": ["extra", "ops"], "allow": ["x", "y"]}]},
 		  {"name": "b", "upstream-url": "http://b:9000/mcp"},
-		  {"name": "o", "upstream-url": "http://o:9000/mcp", "obo-scopes": ["https://graph.microsoft.com/User.Read"]}]},
+		  {"name": "o", "upstream-url": "http://o:9000/mcp", "obo-scopes": ["https://graph.microsoft.com/User.Read"],
+		   "tools": [{"callers": ["bots", "ops"], "allow": ["x"]}]}]},
 		  {"name": "h", "path": "/h", "gate-app-callers": ["bots"], "gate-tenants": ["00000000-0000-0000-0000-000000000001"],
 		   "upstreams": [{"name": "c", "upstream-url": "http://c:9000/mcp"}]},
 		  {"name": "d", "path": "/direct", "upstream-url": "http://d:9000/mcp"}]}`,

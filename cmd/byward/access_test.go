@@ -281,3 +281,18 @@ func TestCheckPrintsWhatEachAppCallerSetReaches(t *testing.T) {
 		t.Errorf("with --json: code %d, report %v (%v), stderr %q", code, r, err, stderr)
 	}
 }
+
+// Without a resources file, app-only tokens give every name to every app the flat app gate admits.
+func TestCheckGivesEveryNameToTheAppsTheFlatAppGateAdmits(t *testing.T) {
+	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u:9000/mcp", "BYWARD_GATE_ROLES=Admin",
+		"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader")
+	code, stdout, stderr := runWith([]string{"check", "--offline"}, env...)
+	if code != exitOK {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	for _, k := range []string{"tools", "prompts", "resources"} {
+		if want := k + ": every one ← every app-only caller the app gate admits (no rules here)"; !strings.Contains(stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+}
