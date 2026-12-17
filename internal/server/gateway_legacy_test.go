@@ -460,6 +460,38 @@ func TestAGatewayResourcesClientStreamsAreCappedApartFromItsCalls(t *testing.T) 
 	}
 }
 
+// A listen is counted against the stream cap by its Mcp-Method header alone (admit), so a listen whose
+// header is missing or names another method must open no stream: it is refused with -32020 as the
+// header does not match its body (2026-07-28 streamable-http), and answered as JSON, not as events.
+func TestAListenWhoseMcpMethodIsNotItsOwnOpensNoStream(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	access, _ := e.tokenFor(gatewayResource)
+	body := `{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
+		gateway.Version + `"},"notifications":{"toolsListChanged":true}}}`
+	for name, method := range map[string]string{"no Mcp-Method": "", "Mcp-Method tools/list": "tools/list", "Mcp-Method in another case": "Subscriptions/Listen"} {
+		t.Run(name, func(t *testing.T) {
+			h := mcpHeader(access)
+			h.Set("MCP-Protocol-Version", gateway.Version)
+			if method != "" {
+				h.Set("Mcp-Method", method)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // ends a stream opened by mistake
+			defer cancel()
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, gatewayResource, strings.NewReader(body))
+			r.Header = h
+			w := httptest.NewRecorder()
+			e.public.ServeHTTP(w, r)
+			if ct := w.Header().Get("Content-Type"); w.Code != http.StatusBadRequest || strings.HasPrefix(ct, "text/event-stream") {
+				t.Fatalf("%d %s %s, want 400 as JSON", w.Code, ct, w.Body)
+			}
+			var a rpcAnswer // readAnswer takes only a 200
+			if json.Unmarshal(w.Body.Bytes(), &a) != nil || a.Error == nil || a.Error.Code != -32020 {
+				t.Errorf("answer %s, want -32020", w.Body)
+			}
+		})
+	}
+}
+
 // listenOpener is openListen in openStream's shape: a listen needs no session.
 func listenOpener(t *testing.T, client *http.Client, access, _ string) *http.Response {
 	return openListen(t, client, access)
