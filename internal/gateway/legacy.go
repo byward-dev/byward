@@ -179,7 +179,12 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 		s *legacySession
 	}
 	got := make(chan opened, len(g.c.Upstreams))
+	left := 0
 	for _, u := range g.c.Upstreams {
+		if !g.serves(r, u.Name) { // never opened for a caller it does not serve
+			continue
+		}
+		left++
 		go func() {
 			s, err := u.st.open(conn{u: u, log: g.c.Log}, req)
 			if err != nil {
@@ -189,7 +194,7 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 		}()
 	}
 	out := map[string]sealedSession{}
-	for left := len(g.c.Upstreams); left > 0; left-- {
+	for ; left > 0; left-- {
 		select {
 		case o := <-got:
 			switch {

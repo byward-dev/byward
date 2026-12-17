@@ -335,6 +335,41 @@ decides something):
      Upstreams with an identity assertion only, or a static credential, work.
    - `check --offline` lists the upstreams an app caller set cannot reach.
    - This is the later, additive step ADR-0035 §8 leaves room for; its refusal holds until then.
+   - _Amended 2026-12-17 (#975, built):_
+     - **The key.** A gateway resource's gate names the app caller sets it admits in
+       `gate-app-callers`, one key per kind, as §24 point 1 has the rule shape. Its sets must be
+       defined in `callers` and be of the app kind.
+     - **Gateway resources only.** A direct resource with `gate-app-callers` refuses startup, with the
+       hint "run it as a gateway resource with one upstream". An app-only token at a direct resource
+       beside a resources file gets 403. Flat mode relays an app caller to an On-Behalf-Of upstream
+       with no downstream token; gateway mode hides such an upstream instead, and one rule is enough.
+     - **Every app caller set holds `app-roles`; `app-client-ids` only narrows it.** A set without
+       app roles refuses startup, naming the set, whether a gate names it or not: an app-only token
+       says only that a service principal of the tenant got it (ADR-0022 §4, invariant 19).
+     - **`app-tokens` stays the one global switch.** Beside a resources file, startup refuses
+       `app-tokens=entra` when no resource's gate names an app set, since nobody could call. It also
+       refuses `gate-app-callers` while `app-tokens` is off. `BYWARD_APP_ROLES` and
+       `BYWARD_APP_CLIENT_IDS` are refused beside the file, with the hint to move them into a caller
+       set.
+     - **Issuer and audience stay pinned (invariant 19).** In v2.0 tokens the audience "is always the
+       client ID of the API" (Microsoft Learn, "Access token claims reference", `aud`). An app-only
+       token is therefore not bound to one resource, as a proxy token is (invariant 21): every
+       resource shares one audience.
+       - Only each resource's gate separates resources. Every app-only token reaches every
+         resource's app validator, and a resource whose gate does not admit it answers 403.
+       - This is a design fact, not a known gap.
+       - Entra issues an app-only token with no `roles` claim to an app with no role assigned
+         (ADR-0022's runtime check, 2026-11-06). No such token passes, since every set needs an app
+         role.
+     - **The tenant.** An app must be in the proxy's `gate-tenants` and in the resource's own, when
+       each is given, as invariant 25 narrows the gate for users (`gate.NewAppSets`).
+     - **Tool permissions.** An app set matches only an app-only caller: by one of its app roles,
+       compared exactly as the app gate compares them, and by its client ID when the set gives any.
+       The principal type is checked first, both ways.
+     - **`check --offline`** lists, as `info` lines, each resource's upstreams that its app callers
+       never reach. Its effective access (§24 point 6) gives app-only callers a line per set the gate
+       names and per app set a rule names, none at an upstream that needs On-Behalf-Of, so
+       `--no-new-access` sees a set newly named.
    - _Why:_ headless callers are among the uses gateway mode is for, and a caller set describes them the
      same way as users.
    - _Rejected:_ keeping app-only callers refused with a resources file (a permanent gap); per-resource

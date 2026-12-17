@@ -229,6 +229,12 @@ no rule allows the caller is hidden: missing from lists, and a call to it answer
 authentication. Access tokens carry the roles and groups the caller sets name, so a change at the IdP, an addition or a
 removal, takes effect at the user's next refresh, within one access-token lifetime; `byward revoke-user` ends it at once.
 
+App-only callers (ADR-0036 §7, with the `app-tokens` setting `entra`): a caller set of `app-roles`, narrowed by
+`app-client-ids` if given, names app-only callers; `app-roles` is required. A gateway resource admits the sets its
+`gate-app-callers` names, and its rules may name them too; every other resource answers an app-only token 403. An
+upstream with On-Behalf-Of is hidden from app-only callers. The `app-roles` and `app-client-ids` settings are
+refused beside the file.
+
 ```json
 {"callers": {"admins": {"roles": ["Tools.Admin"]}, "staff": {"groups": ["00000000-0000-0000-0000-000000000001"]}},
  "resources": [
@@ -256,6 +262,7 @@ removal, takes effect at the user's next refresh, within one access-token lifeti
 | `path` | — | resource | required: absolute, no trailing slash, unique, not under /.well-known, /authorize, /consent, /assets, /callback, /token, /revoke, /register, /metrics, /livez, /readyz, /doctor |
 | `upstreams` | — | resource | a gateway resource's upstreams |
 | `tools-view` | — | resource | `merged`, in a gateway resource |
+| `gate-app-callers` | — | resource | none: a gateway resource's app-only caller sets, above |
 | `toolsets`, `tools`, `prompts`, `resources` | — | upstream | a gateway upstream's tool permissions, below |
 | `upstream-url` | [`--upstream-url`](#upstream-http) | upstream | — |
 | `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | upstream | 5m |

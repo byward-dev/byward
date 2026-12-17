@@ -194,7 +194,13 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, a.app)}
+	app := a.app
+	if w.cfg.ResourcesFile != "" {
+		if app, err = resourceAppValidator(w, r, a.deny); err != nil {
+			return nil, err
+		}
+	}
+	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, app)}
 	if r.IsGateway() { // its session state is its own, sealed as raw JSON, not inside a binding (§17, P5-4)
 		u.gatewaySessions = gateway.Sessions{Box: w.parts.gatewayBox, Lifetime: w.broker.GrantLifetime(), Rejected: sessionRejected(w.o.Audit)}
 	} else {

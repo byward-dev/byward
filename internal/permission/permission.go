@@ -7,6 +7,7 @@ package permission
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/byward-dev/byward/internal/resource"
 )
@@ -172,13 +173,17 @@ func (r *Rules) Decide(id resource.Identity, have bool, upstream string, k Kind,
 	return Denied, false
 }
 
-// matches reports whether s names id: a user, every kind s gives matched by one value at least. The
-// principal type is checked first, so roles never match an app (§24 point 4 as amended). An app set
-// matches nobody until app-only callers are served in gateway mode (#975), and neither does a set
-// mixing app kinds into user kinds, which config refuses: matches reads only the user kinds, so such
-// a set would match wider than written.
+// matches reports whether s names id, every kind s gives matched by one value at least. The
+// principal type is checked first, so roles never match an app, nor app-roles a user (§24 point 4 as
+// amended). A set mixing app kinds into user kinds, which config refuses, matches nobody: either
+// branch would read only its own kinds, so such a set would match wider than written.
 func (r *Rules) matches(s CallerSet, id resource.Identity) bool {
-	if id.PrincipalType != resource.PrincipalUser || !s.User() || s.App() {
+	switch {
+	case s.User() == s.App():
+		return false
+	case s.App():
+		return id.PrincipalType == resource.PrincipalClient && matchesApp(s, id)
+	case id.PrincipalType != resource.PrincipalUser:
 		return false
 	}
 	if len(s.Roles) > 0 && !slices.ContainsFunc(id.Roles, func(v string) bool { return slices.Contains(s.Roles, v) }) {
@@ -190,6 +195,16 @@ func (r *Rules) matches(s CallerSet, id resource.Identity) bool {
 		return false
 	}
 	return true
+}
+
+// matchesApp reports whether the app-only caller id holds one of s's app roles, and its client ID
+// is one of s's when s gives any (ADR-0036 §7): app-roles are the app roles of the token's roles
+// claim, compared exactly, as the app gate compares them (gate.AppGate); client IDs are GUIDs.
+func matchesApp(s CallerSet, id resource.Identity) bool {
+	if len(s.AppRoles) > 0 && !slices.ContainsFunc(id.Roles, func(v string) bool { return slices.Contains(s.AppRoles, v) }) {
+		return false
+	}
+	return len(s.AppClientIDs) == 0 || slices.ContainsFunc(s.AppClientIDs, func(c string) bool { return strings.EqualFold(c, id.ClientID) })
 }
 
 // Keep is c's roles and groups that some caller set a rule names gives, in c's order: what the broker

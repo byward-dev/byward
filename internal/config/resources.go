@@ -48,6 +48,11 @@ type Resource struct {
 	// the file's caller sets (ADR-0036 §4); nil when no upstream has a rule.
 	Permissions *permission.Rules
 
+	// AppCallers are the caller sets of app-only callers a gateway resource's gate admits (its
+	// gate-app-callers, ADR-0036 §7 as amended), each defined in Config.Callers and holding app-roles;
+	// empty for every other resource, where an app-only token gets 403.
+	AppCallers []string
+
 	// settings are the resource's keys as the resources file gives them, or their defaults, in
 	// registry order, for --print-config and the startup log; empty for the flat settings' resource:
 	// Config.Values has those.
@@ -139,6 +144,19 @@ func (u *Upstream) Label() string {
 // DownstreamTokens reports whether the upstream gets a downstream token: Entra's On-Behalf-Of
 // (scopes) or an oidc IdP's token exchange (an audience).
 func (u *Upstream) DownstreamTokens() bool { return len(u.OBOScopes) > 0 || u.OBOAudience != "" }
+
+// UsersOnly are the names of r's gateway upstreams an app-only caller never reaches, in the file's
+// order: those that get a downstream token, which acts for a user (ADR-0036 §7). The gateway hides
+// them (servesApps), check --offline names them, and the effective access gives apps nothing there.
+func (r *Resource) UsersOnly() []string {
+	var out []string
+	for i := range r.Gateway {
+		if r.Gateway[i].DownstreamTokens() {
+			out = append(out, r.Gateway[i].Name)
+		}
+	}
+	return out
+}
 
 // Upstreams yields each upstream with the resource it serves, in the resources' order: a direct
 // resource's one (ADR-0035 §11), then each of a gateway resource's in its order (ADR-0036 §1).
@@ -305,10 +323,6 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 		errs = append(errs, errorf("the command after -- is set, but with %s each resource sets its own upstream: give it as the key %s of a resource in the file",
 			fileName, lookup(commandSetting).ResourceKey()))
 	}
-	if v.isSet("app-tokens") && parseText(v.value("app-tokens")) != "off" {
-		errs = append(errs, errorf("%s is set, but app-only callers are not served beside %s yet (ADR-0035 §8): leave %s off",
-			v.NameAsGiven("app-tokens"), fileName, v.NameAsGiven("app-tokens")))
-	}
 	path := parseText(v.value("resources-file"))
 	if err := absolute(v, "resources-file", path); err != nil {
 		return append(errs, err)
@@ -348,6 +362,10 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	}
 	if errs = c.resolvePermissions(v, fileName); len(errs) > 0 {
 		return errs
+	}
+	if c.AppTokens == "entra" && !slices.ContainsFunc(c.Resources, func(r Resource) bool { return len(r.AppCallers) > 0 }) {
+		return []error{errorf("%s=entra, but no resource in %s names app-only callers, so none could call: name a caller set with app-roles in a gateway resource's %s, or set %s=off (ADR-0036 §7)",
+			v.NameAsGiven("app-tokens"), fileName, appCallersKey, v.NameAsGiven("app-tokens"))}
 	}
 	anyHTTP, anyAudience := false, false
 	stdioName := "" // the first stdio upstream's resource's
@@ -500,6 +518,8 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 		case known[k]:
 		case permissionKeys[k]:
 			errs = append(errs, errorf("%s: %s: tool permissions are for a resource in gateway mode, per upstream (ADR-0036 §4); give the resource upstreams, or remove it", label, k))
+		case k == appCallersKey:
+			errs = append(errs, errorf("%s: %s: app-only callers are served by a resource in gateway mode (ADR-0036 §7); run it as a gateway resource with one upstream, or remove it", label, k))
 		case slices.ContainsFunc(registry, func(s Setting) bool { return s.Name == k && s.Group == GroupGate }):
 			errs = append(errs, errorf("%s: %s is the proxy's own setting, not a resource's: a resource narrows the gate only with its rule lists (ADR-0035 §6), and one that gives none adds no rules; set %s instead", label, k, v.NameAsGiven(k)))
 		default:

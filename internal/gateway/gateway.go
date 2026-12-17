@@ -114,8 +114,13 @@ type Config struct {
 	Changes *Hub
 	Events  store.Events
 	Replica string
-	Log     *slog.Logger
-	Now     func() time.Time
+	// Serves reports whether upstream serves r's caller at all; nil when every upstream serves every
+	// caller. An upstream it refuses is left out before any request reaches it: no list, no session at
+	// initialize, so its items are unknown to the caller and a call to one answers as a missing name
+	// (ADR-0036 §7: an On-Behalf-Of upstream for an app-only caller, which has no user to act for).
+	Serves func(r *http.Request, upstream string) bool
+	Log    *slog.Logger
+	Now    func() time.Time
 }
 
 // Local declares a replica-local field: what it holds, and how gateway mode stays right on several
@@ -393,6 +398,11 @@ func unknown(id json.RawMessage, k *Kind, name string) []byte {
 // prompt or resource, a JSON-RPC internal error naming the upstream.
 func unavailable(id json.RawMessage, k *Kind, upstream string) []byte {
 	return answer.JSONRPC(k.call, id, "The upstream "+upstream+" is temporarily unavailable; try again later.", nil)
+}
+
+// serves reports whether upstream serves r's caller (Config.Serves).
+func (g *Gateway) serves(r *http.Request, upstream string) bool {
+	return g.c.Serves == nil || g.c.Serves(r, upstream)
 }
 
 // upstream is the named upstream's side of the core; the catalogue never names another.

@@ -61,13 +61,15 @@ Gateway mode is being built in slices. What is on `main`:
   identity assertion and its claims, and downstream tokens: the HTTP upstream's keys marked
   *upstream* in the [settings reference](../reference/settings.md#resources-file). The stdio keys
   (`upstream-command`, `upstream-env-file` and the `stdio-*` keys) are refused on a gateway upstream.
+- **App-only callers** by caller set: a resource's `gate-app-callers` names the sets of apps it
+  admits, and an upstream that needs On-Behalf-Of is left out of their lists and calls
+  ([app-only tokens](app-tokens.md#beside-a-resources-file)).
 
 **Planned, not built:** each item names its issue; none is a promise of behaviour until it merges.
 
 | Planned | Issue |
 |---|---|
 | stdio upstreams | [#971](https://github.com/byward-dev/byward/issues/971) |
-| App-only callers | [#975](https://github.com/byward-dev/byward/issues/975) |
 | Server-to-client requests, and `list_changed` for 2026-07-28 clients and from 2026-07-28 upstreams | [#976](https://github.com/byward-dev/byward/issues/976) to [#979](https://github.com/byward-dev/byward/issues/979) |
 | The search view (`tools-view: search`), tool groups and add-ons | [#980](https://github.com/byward-dev/byward/issues/980), [#981](https://github.com/byward-dev/byward/issues/981) |
 

@@ -15,7 +15,9 @@ import (
 // accessFiles are configurations whose effective access TestAccessIsExactlyWhatTheGateAndDecideAllow
 // walks: rules over role and group sets with a toolset and "*", an upstream without rules, a set of
 // both kinds (AND), the proxy's gate, a resource's own gate, a direct resource beside a gateway
-// resource, and, in the flat settings (file ""), app-only tokens.
+// resource, app-only tokens in the flat settings (file ""), and beside a resources file app caller
+// sets: named by two gates, by a rule of a set the gate names and of one it does not, with a client
+// ID, and an upstream that needs On-Behalf-Of.
 var accessFiles = map[string]struct {
 	file string
 	env  []string
@@ -32,10 +34,26 @@ var accessFiles = map[string]struct {
 		  {"name": "d", "path": "/direct", "upstream-url": "http://d:9000/mcp"}]}`,
 		env: []string{"BYWARD_GATE_ALLOW_EMPTY=true"},
 	},
-	"flat settings with app-only tokens, which a resources file does not take yet": {
+	"flat settings with app-only tokens": {
 		env: []string{"BYWARD_GATE_ROLES=Admin,User", "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Admin,Reader"},
 	},
+	"app caller sets at two gateway resources, beside a direct one": {
+		file: `{"callers": {"ci": {"app-roles": ["Builder"], "app-client-ids": ["` + accessApp + `"]}, "bots": {"app-roles": ["Robot"]},
+		  "extra": {"app-roles": ["Extra"]}, "ops": {"roles": ["Ops"]}},
+		 "resources": [{"name": "g", "path": "/mcp", "gate-app-callers": ["ci", "bots"], "upstreams": [
+		  {"name": "a", "upstream-url": "http://a:9000/mcp", "tools": [{"callers": ["bots"], "allow": ["x"]}, {"callers": ["extra", "ops"], "allow": ["x", "y"]}]},
+		  {"name": "b", "upstream-url": "http://b:9000/mcp"},
+		  {"name": "o", "upstream-url": "http://o:9000/mcp", "obo-scopes": ["https://graph.microsoft.com/User.Read"],
+		   "tools": [{"callers": ["bots", "ops"], "allow": ["x"]}]}]},
+		  {"name": "h", "path": "/h", "gate-app-callers": ["bots"], "gate-tenants": ["00000000-0000-0000-0000-000000000001"],
+		   "upstreams": [{"name": "c", "upstream-url": "http://c:9000/mcp"}]},
+		  {"name": "d", "path": "/direct", "upstream-url": "http://d:9000/mcp"}]}`,
+		env: []string{"BYWARD_GATE_ALLOW_EMPTY=true", "BYWARD_APP_TOKENS=entra"},
+	},
 }
+
+// accessApp is the client ID the app walk's ci set pins; the walk also tries another.
+const accessApp = "aaaaaaaa-2222-3333-4444-bbbbbbbbbbbb"
 
 // The effective access is exactly what the gate and the tool permissions allow (ADR-0036 §24 point
 // 6): for every combination of the configured roles and groups, and one of neither, a user, and an
@@ -68,14 +86,13 @@ func TestAccessIsExactlyWhatTheGateAndDecideAllow(t *testing.T) {
 				if c.AppTokens != "entra" {
 					continue
 				}
-				appGate, err := gate.NewApp(gate.AppRules{Roles: c.AppRoles, ClientIDs: c.AppClientIDs, Tenants: c.GateTenants})
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, R := range subsets(append(slices.Clone(c.AppRoles), "Other")) {
-					admitted := appGate.Allow(idp.App{Tenant: "00000000-0000-0000-0000-000000000001", Roles: R}) == nil
-					rid := resource.Identity{PrincipalType: resource.PrincipalClient, Claims: resource.Claims{Roles: R}}
-					walkNames(t, c, r, grants, permission.PrincipalApp, R, nil, admitted, rid)
+				appGate, appRoles := resourceAppGate(t, c, r)
+				for _, R := range subsets(append(appRoles, "Other")) {
+					for _, client := range []string{accessApp, "00000000-0000-0000-0000-00000000000c"} {
+						admitted := appGate.Allow(idp.App{Tenant: "00000000-0000-0000-0000-000000000001", ClientID: client, Roles: R}) == nil
+						rid := resource.Identity{PrincipalType: resource.PrincipalClient, ClientID: client, Claims: resource.Claims{Roles: R}}
+						walkNames(t, c, r, grants, permission.PrincipalApp, R, nil, admitted, rid)
+					}
 				}
 			}
 		})
@@ -83,26 +100,29 @@ func TestAccessIsExactlyWhatTheGateAndDecideAllow(t *testing.T) {
 }
 
 // walkNames checks, for one caller, every name of every kind at each upstream of r, and a name no
-// rule lists: the gate and Decide allow it exactly when a grant to principal with these claims does.
+// rule lists: the gate and Decide allow it exactly when a grant to principal with these claims does,
+// and an app-only caller never at an upstream that needs On-Behalf-Of.
 func walkNames(t *testing.T, c *Config, r *Resource, grants []permission.Grant, principal string, roles, groups []string, admitted bool, id resource.Identity) {
 	t.Helper()
 	ups := []string{""}
+	usersOnly := map[string]bool{} // an app-only caller is never served there (the server's servesApps)
 	if r.IsGateway() {
 		ups = nil
 		for _, u := range r.Gateway {
 			ups = append(ups, u.Name)
+			usersOnly[u.Name] = u.DownstreamTokens()
 		}
 	}
 	for _, u := range ups {
 		for _, k := range permission.Kinds {
 			for _, n := range append(namesOf(r, u, k), "unlisted") {
-				want := admitted
+				want := admitted && (principal != permission.PrincipalApp || !usersOnly[u])
 				if want && u != "" {
 					_, want = r.Permissions.Decide(id, true, u, k, n)
 				}
 				got := slices.ContainsFunc(grants, func(g permission.Grant) bool {
 					return g.Resource == r.Name && g.Upstream == u && g.Kind == k && (g.Name == permission.Wildcard || g.Name == n) &&
-						g.Principal == principal && metBy(g, roles, groups, c.IdP == "entra")
+						g.Principal == principal && metBy(g, roles, groups, id.ClientID, c.IdP == "entra")
 				})
 				if got != want {
 					t.Errorf("resource %s, upstream %q, %s %q, %s with roles %v groups %v: a grant gives it %v, the gate and Decide %v",
@@ -114,19 +134,53 @@ func walkNames(t *testing.T, c *Config, r *Resource, grants []permission.Grant, 
 }
 
 // metBy reports whether a caller with these roles and groups meets g: for a user, as --as decides
-// (Grant.MetBy), so the walk holds it to the gate and Decide too; for an app, its app roles. The
-// IdP's conditions, and tenants, are the ones the walk's caller signs in with; the gate's other
-// lists are each walked by TestWideningAGateListOrChangingTheIdPAppIsNewAccess.
-func metBy(g permission.Grant, roles, groups []string, entra bool) bool {
+// (Grant.MetBy), so the walk holds it to the gate and Decide too; for an app, its app roles and its
+// client ID, and never a user's claim. The IdP's conditions, and tenants, are the ones the walk's caller signs in with; the
+// gate's other lists are each walked by TestWideningAGateListOrChangingTheIdPAppIsNewAccess.
+func metBy(g permission.Grant, roles, groups []string, clientID string, entra bool) bool {
 	if g.Principal != permission.PrincipalApp {
 		return g.MetBy(roles, groups, entra)
 	}
 	for _, cd := range g.Conditions {
-		if cd.Kind == permission.CondAppRoles && !slices.ContainsFunc(roles, func(v string) bool { return slices.Contains(cd.Values, v) }) {
+		switch {
+		case cd.Kind == permission.CondAppRoles && !slices.ContainsFunc(roles, func(v string) bool { return slices.Contains(cd.Values, v) }):
 			return false
+		case cd.Kind == permission.CondAppClientIDs && !slices.Contains(cd.Values, permission.Fold(cd.Kind, clientID, entra)):
+			return false
+		case cd.Kind != permission.CondIdP && cd.Kind != permission.CondTenants && cd.Kind != permission.CondAppRoles && cd.Kind != permission.CondAppClientIDs:
+			return false // a user's claim, which no app has
 		}
 	}
 	return true
+}
+
+// resourceAppGate is r's app gate as the server builds it: the flat settings' (wire_parts.go), or
+// beside a resources file one of the caller sets r's gate-app-callers names, within the proxy's and
+// r's tenants (wire_apptokens.go resourceAppValidator); and the app roles to walk: the flat ones,
+// or every app role any caller set names, so a role only a rule's set gives is walked too.
+func resourceAppGate(t *testing.T, c *Config, r *Resource) (*gate.AppGate, []string) {
+	t.Helper()
+	if c.ResourcesFile == "" {
+		g, err := gate.NewApp(gate.AppRules{Roles: c.AppRoles, ClientIDs: c.AppClientIDs, Tenants: c.GateTenants})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g, slices.Clone(c.AppRoles)
+	}
+	var sets []gate.AppSet
+	var roles []string
+	for _, s := range c.Callers {
+		roles = append(roles, s.AppRoles...)
+	}
+	for _, n := range r.AppCallers {
+		sets = append(sets, gate.AppSet{Roles: c.Callers[n].AppRoles, ClientIDs: c.Callers[n].AppClientIDs})
+	}
+	g, err := gate.NewAppSets(sets, c.GateTenants, r.Gate.Tenants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(roles)
+	return g, slices.Compact(roles)
 }
 
 // resourceGate is r's user gate as the server builds it (wire_gate.go resourceGates): the proxy's,
@@ -209,7 +263,8 @@ func loadAccess(t *testing.T, file string, env []string) (*Config, error) {
 // Every change to a configuration that lets someone reach more is new access, and one that lets
 // nobody reach more is not (ADR-0036 §24 point 6): --diff --no-new-access compares Access, so each
 // resources-file key that widens access is a row here, from a caller set to a toolset; the gate's
-// lists and the IdP's app are TestWideningAGateListOrChangingTheIdPAppIsNewAccess's.
+// lists and the IdP's app are TestWideningAGateListOrChangingTheIdPAppIsNewAccess's, and app caller
+// keys TestWideningAppCallersIsNewAccess's.
 func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 	gateRoles := "BYWARD_GATE_ROLES=Admin,User"
 	baseline, err := loadAccess(t, permissionsFile(okCallers, okRules), []string{gateRoles})
@@ -240,6 +295,42 @@ func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := loadAccess(t, tc.file, tc.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			added := permission.Added(baseline.Access(), c.Access())
+			if got := len(added) > 0; got != tc.isNew {
+				t.Errorf("new access %v, want %v: %+v", got, tc.isNew, added)
+			}
+		})
+	}
+}
+
+// App-only callers beside a resources file are in the effective access too: a set a gate newly
+// names, a set a rule newly names, a wider app rule or client ID list, or an upstream that stops
+// needing On-Behalf-Of, lets apps reach more (ADR-0036 §7); a narrower one does not.
+func TestWideningAppCallersIsNewAccess(t *testing.T) {
+	apps := accessFiles["app caller sets at two gateway resources, beside a direct one"]
+	baseline, err := loadAccess(t, apps.file, apps.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		from, to string
+		isNew    bool
+	}{
+		"a set added to a gate's gate-app-callers":     {`"gate-app-callers": ["bots"],`, `"gate-app-callers": ["bots", "ci"],`, true},
+		"On-Behalf-Of removed from an upstream":        {`, "obo-scopes": ["https://graph.microsoft.com/User.Read"]`, ``, true},
+		"a set removed from a gate's gate-app-callers": {`"gate-app-callers": ["ci", "bots"],`, `"gate-app-callers": ["ci"],`, false},
+		"a set the gate names added to a rule":         {`{"callers": ["bots"], "allow": ["x"]}`, `{"callers": ["bots", "ci"], "allow": ["x"]}`, true},
+		"an app rule opened to *":                      {`{"callers": ["bots"], "allow": ["x"]}`, `{"callers": ["bots"], "allow": ["*"]}`, true},
+		"a client ID removed from a set":               {`, "app-client-ids": ["` + accessApp + `"]`, ``, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(apps.file, tc.from) {
+				t.Fatalf("the file has no %s", tc.from)
+			}
+			c, err := loadAccess(t, strings.Replace(apps.file, tc.from, tc.to, 1), apps.env)
 			if err != nil {
 				t.Fatal(err)
 			}

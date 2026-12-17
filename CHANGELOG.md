@@ -86,8 +86,7 @@ What changed in each byward release, for the operators who run it. The format fo
     with `permission_rule`. The roles and groups the sets name are sealed into the resource's access
     tokens, but reach an upstream's assertion only if it opts in. The decision follows the caller's
     current token, so a change at the IdP applies at the next refresh; `byward revoke-user` applies
-    it at once. App caller sets are refused for now
-    ([#973](https://github.com/byward-dev/byward/issues/973)).
+    it at once ([#973](https://github.com/byward-dev/byward/issues/973)).
   - The store keeps a gateway resource's list changes for 10 minutes, so one replica can tell the
     others: SQLite schema v11 and PostgreSQL schema v7 add the table `gateway_events`. Each replica
     publishes the list changes it hears or announces there, and every other replica reads them every
@@ -112,6 +111,14 @@ What changed in each byward release, for the operators who run it. The format fo
     out of a caller's list answers again. The clients' `GET` streams count against the resource's
     stream cap of 256, as a direct resource's do. A 2026-07-28 upstream's change reaches clients only
     when their list expires ([#970](https://github.com/byward-dev/byward/issues/970)).
+  - App-only callers at a gateway resource: with `BYWARD_APP_TOKENS=entra`, a caller set of `app-roles`
+    (required), narrowed by `app-client-ids`, names Entra app-only callers. A gateway resource admits
+    the sets its `gate-app-callers` names, and its tool permissions may name them too. Every other
+    resource answers an app-only token 403, since every app-only token has the same audience. An
+    upstream that needs On-Behalf-Of is hidden from app-only callers, and `check --offline` names it;
+    its effective access shows what each app caller set reaches.
+    `BYWARD_APP_ROLES` and `BYWARD_APP_CLIENT_IDS` are refused beside a resources file, where
+    app-only tokens were refused before ([#975](https://github.com/byward-dev/byward/issues/975)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

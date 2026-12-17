@@ -109,9 +109,6 @@ func TestToolPermissionsThatCannotBeDecidedRefuseStartup(t *testing.T) {
 		{"an empty toolset", permissionsFile(okCallers, `, "toolsets": {"read": []}, "tools": [{"callers": ["admins"], "allow": ["*"]}]`), at + "toolsets: read: want at least one value"},
 		{"a wildcard in a toolset", permissionsFile(okCallers, `, "toolsets": {"all": ["*"]}, "tools": [{"callers": ["admins"], "allow": ["*"]}]`), at + "toolsets: all: want exact tool names"},
 		{"toolsets without rules", permissionsFile(okCallers, `, "toolsets": {"read": ["x"]}`), at[:len(at)-2] + ": toolsets: want them used by a tools rule"},
-		{"an app caller set in a rule", permissionsFile(`{"robots": {"app-roles": ["Robot"]}}`, `, "tools": [{"callers": ["robots"], "allow": ["*"]}]`), at + "tools: rule 1 of 1: callers: robots names app-only callers"},
-		{"an app caller set in a prompts rule", permissionsFile(`{"robots": {"app-roles": ["Robot"]}}`, `, "prompts": [{"callers": ["robots"], "allow": ["*"]}]`),
-			at + "prompts: rule 1 of 1: callers: robots names app-only callers"},
 		{"rules on the resource, not an upstream", `{"callers": ` + okCallers + `, "resources": [{"name": "g", "path": "/mcp", "tools": [{"callers": ["admins"], "allow": ["*"]}], "upstreams": [{"name": "a", "upstream-url": "http://a:9000/mcp"}]}]}`,
 			"resource g: tools is an upstream's key"},
 		{"rules on a direct resource", `{"callers": ` + okCallers + `, "resources": [{"name": "d", "path": "/d", "upstream-url": "http://d:9000/mcp", "tools": [{"callers": ["admins"], "allow": ["*"]}]}]}`,
@@ -191,7 +188,11 @@ func TestEveryCallerKindIsRead(t *testing.T) {
 	const guid = "00000000-0000-0000-0000-000000000001" // a value every kind's check takes
 	for k := range callerKinds {
 		for _, entra := range []bool{false, true} {
-			s, errs := callerSet("callers: s", json.RawMessage(`{"`+k+`": ["`+guid+`"]}`), entra)
+			raw := `{"` + k + `": ["` + guid + `"]}`
+			if k == "app-client-ids" { // they only narrow a set of app-roles (invariant 19)
+				raw = `{"` + k + `": ["` + guid + `"], "app-roles": ["Builder"]}`
+			}
+			s, errs := callerSet("callers: s", json.RawMessage(raw), entra)
 			n := 0
 			for _, vals := range [][]string{s.Roles, s.Groups, s.AppRoles, s.AppClientIDs} {
 				if slices.Equal(vals, []string{guid}) {
@@ -256,5 +257,76 @@ func TestOutsideEntraCallerSetsAreNamesComparedExactly(t *testing.T) {
 		if _, err := load(`{"staff": {"` + tc.kind + `": ["` + tc.value + `"]}}`); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s %q: %v, want %q", tc.kind, tc.value, err, tc.want)
 		}
+	}
+}
+
+// appsFile is permissionsFile's resource (a wider second copy): a gateway resource g whose gate gives gateAppCallers (a JSON value, or none when
+// empty), with upstreams a, under rulesOfA, and b; and a direct resource d with directKeys.
+func appsFile(callers, gateAppCallers, rulesOfA, directKeys string) string {
+	gate := ""
+	if gateAppCallers != "" {
+		gate = `, "gate-app-callers": ` + gateAppCallers
+	}
+	return `{"callers": ` + callers + `, "resources": [{"name": "g", "path": "/mcp"` + gate + `, "upstreams": [
+	  {"name": "a", "upstream-url": "http://a:9000/mcp"` + rulesOfA + `},
+	  {"name": "b", "upstream-url": "http://b:9000/mcp"}]},
+	  {"name": "d", "path": "/d", "upstream-url": "http://d:9000/mcp"` + directKeys + `}]}`
+}
+
+const okAppCallers = `{"admins": {"roles": ["Admin"]}, "ci": {"app-roles": ["Builder"], "app-client-ids": ["00000000-0000-0000-0000-0000000000C1"]}, "bots": {"app-roles": ["Robot"]}}`
+
+// A gateway resource's gate names the app caller sets it admits, and a rule may name them too
+// (ADR-0036 §7 as amended): the resource keeps the names, its rules decide for an app of the set,
+// every other resource names none, and a set the gate alone names is not unused.
+func TestAGatewayResourceAdmitsTheAppCallerSetsItsGateNames(t *testing.T) {
+	c, err := loadResources(t, appsFile(okAppCallers, `["ci", "bots"]`, `, "tools": [{"callers": ["ci"], "allow": ["deploy"]}, {"callers": ["admins"], "allow": ["*"]}]`, ""), nil, "BYWARD_APP_TOKENS=entra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, d := c.Resources[0], c.Resources[1]
+	if !slices.Equal(g.AppCallers, []string{"ci", "bots"}) || d.AppCallers != nil {
+		t.Fatalf("app callers: g %v, d %v; want [ci bots] and none", g.AppCallers, d.AppCallers)
+	}
+	ci := resource.Identity{Subject: "t:c", ClientID: "00000000-0000-0000-0000-0000000000c1", PrincipalType: resource.PrincipalClient, Claims: resource.Claims{Roles: []string{"Builder"}}}
+	if rule, ok := g.Permissions.Decide(ci, true, "a", permission.Tools, "deploy"); !ok || rule != "a.tools[0]" {
+		t.Errorf("ci's deploy: %q, %v; want a.tools[0]", rule, ok)
+	}
+	if _, ok := g.Permissions.Decide(ci, true, "a", permission.Tools, "drop"); ok {
+		t.Error("ci may use a tool its rule does not name")
+	}
+	if got := c.UnusedCallerSets(); len(got) != 0 { // bots is named by the gate alone
+		t.Errorf("unused caller sets %v, want none", got)
+	}
+}
+
+// What a gateway resource's gate-app-callers names, and app-only tokens beside a resources file,
+// refuse startup naming the key and the fix (ADR-0036 §7 as amended): every app set needs app-roles,
+// named in the gate or not (invariant 19).
+func TestAppCallerSetsThatCannotAdmitRefuseStartup(t *testing.T) {
+	on := []string{"BYWARD_APP_TOKENS=entra"}
+	const g = "BYWARD_RESOURCES_FILE: resource g: gate-app-callers: "
+	for _, tc := range []struct {
+		name, file string
+		env        []string
+		want       string
+	}{
+		{"a set of client IDs alone", appsFile(`{"ci": {"app-client-ids": ["00000000-0000-0000-0000-0000000000C1"]}, "bots": {"app-roles": ["Robot"]}}`, `["bots"]`, "", ""), on,
+			"BYWARD_RESOURCES_FILE: callers: ci: want app-roles in a set of app-only callers; got only app-client-ids, which narrow a set and never make one: add the app role an admin assigns (ADR-0022 §4, invariant 19)"},
+		{"a set that is not defined", appsFile(okAppCallers, `["robots"]`, "", ""), on, g + "want caller sets defined in callers; got robots, which is not"},
+		{"a set of users", appsFile(okAppCallers, `["admins"]`, "", ""), on, g + "want sets of app-only callers (app-roles, app-client-ids); got admins, a set of users"},
+		{"an empty list", appsFile(okAppCallers, `[]`, "", ""), on, g + "want at least one value"},
+		{"not a list", appsFile(okAppCallers, `"ci"`, "", ""), on, g + "want an array of strings"},
+		{"on a direct resource", appsFile(okAppCallers, `["ci"]`, "", `, "gate-app-callers": ["bots"]`), on,
+			"BYWARD_RESOURCES_FILE: resource d: gate-app-callers: app-only callers are served by a resource in gateway mode (ADR-0036 §7); run it as a gateway resource with one upstream, or remove it"},
+		{"with app-only tokens off", appsFile(okAppCallers, `["ci"]`, "", ""), nil, g + "app-only callers are off: set BYWARD_APP_TOKENS=entra, or remove gate-app-callers (ADR-0022)"},
+		{"app-only tokens that no resource admits", appsFile(okAppCallers, "", "", ""), on,
+			"BYWARD_APP_TOKENS=entra, but no resource in BYWARD_RESOURCES_FILE names app-only callers, so none could call: name a caller set with app-roles in a gateway resource's gate-app-callers, or set BYWARD_APP_TOKENS=off (ADR-0036 §7)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadResources(t, tc.file, nil, tc.env...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

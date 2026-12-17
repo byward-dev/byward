@@ -151,8 +151,10 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"BYWARD_UPSTREAM_CREDENTIAL_FILE is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-credential-file of a resource in the file, or of an upstream in a gateway resource"},
 		{"a public URL with a path", file(ok), []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp"},
 			"BYWARD_PUBLIC_URL: want the origin only, such as https://mcp.example.com, beside a resources file; got a path"},
-		{"app-only callers", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"},
-			"BYWARD_APP_TOKENS is set, but app-only callers are not served beside BYWARD_RESOURCES_FILE yet (ADR-0035 §8)"},
+		{"the flat app roles beside it", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"},
+			"BYWARD_APP_ROLES is set, but with BYWARD_RESOURCES_FILE app-only callers are named per resource: move it into a caller set in callers (as app-roles), and name the set in a gateway resource's gate-app-callers (ADR-0036 §7)"},
+		{"the flat app client IDs beside it", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_CLIENT_IDS=00000000-0000-0000-0000-000000000003"},
+			"BYWARD_APP_CLIENT_IDS is set, but with BYWARD_RESOURCES_FILE app-only callers are named per resource: move it into a caller set in callers (as app-client-ids)"},
 		{"a relative file", file(ok), []string{"BYWARD_RESOURCES_FILE=resources.json"}, "BYWARD_RESOURCES_FILE: want an absolute path"},
 		{"not JSON", `{"resources": [`, nil, "BYWARD_RESOURCES_FILE: want JSON, with comments and trailing commas allowed; got a file that does not parse at line 1, column 16"},
 		{"an array at the top", `[]`, nil, "got a file where a value that is not a JSON object"},
@@ -470,8 +472,9 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
 	// An upstream's Name and Resource are the resources file's, and its values and secretFiles a
 	// resource's of the file: the flat settings' Config.Values has those. Gateway mode is the
-	// resources file's only (ADR-0036 §1), and so are tool permissions (§4).
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true, "Permissions": true}
+	// resources file's only (ADR-0036 §1), and so are tool permissions (§4) and the app caller sets a
+	// gate admits (§7 as amended).
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true, "Permissions": true, "AppCallers": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "https with mTLS": mtls, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {
@@ -684,6 +687,22 @@ func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
 		if err := validates(file); err != nil {
 			t.Errorf("%s: the schema refuses a file config loads: %v", name, err)
 		}
+	}
+	// App caller sets (ADR-0036 §7): a gateway resource's gate-app-callers and app sets loads and
+	// validates; a set of client IDs alone is refused by both.
+	apps := appsFile(okAppCallers, `["ci", "bots"]`, `, "tools": [{"callers": ["ci"], "allow": ["deploy"]}]`, "")
+	if _, err := loadResources(t, apps, nil, "BYWARD_APP_TOKENS=entra"); err != nil {
+		t.Fatalf("app callers: config refuses it: fix the test: %v", err)
+	}
+	if err := validates(apps); err != nil {
+		t.Errorf("app callers: the schema refuses a file config loads: %v", err)
+	}
+	idsOnly := appsFile(`{"ci": {"app-client-ids": ["00000000-0000-0000-0000-0000000000C1"]}, "bots": {"app-roles": ["Robot"]}}`, `["bots"]`, "", "")
+	if _, err := loadResources(t, idsOnly, nil, "BYWARD_APP_TOKENS=entra"); err == nil {
+		t.Fatal("config accepts a set of client IDs alone: fix the test")
+	}
+	if validates(idsOnly) == nil {
+		t.Error("the schema accepts a set of client IDs alone, which config refuses")
 	}
 }
 

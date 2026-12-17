@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -108,6 +109,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 			})
 		},
 		Permit: permit(r.Permissions),
+		Serves: servesApps(r),
 		Refused: func(req *http.Request, k *gateway.Kind, upstream, name string) {
 			withHandled(req.Context(), func(h *handled) {
 				h.kind, h.upstream, h.routed, h.rule, h.refused = k, upstream, name, permission.Denied, true
@@ -172,6 +174,21 @@ func permit(rules *permission.Rules) func(*http.Request, *gateway.Kind, string, 
 	}
 }
 
+// servesApps is resource r's gateway's Serves: nil when no upstream of r needs On-Behalf-Of; else an
+// app-only caller is never served by one that does (ADR-0036 §7): it has no user to act for, so
+// such an upstream is left out of its lists and calls, and no downstream token is asked for it
+// (invariant 22).
+func servesApps(r *config.Resource) func(*http.Request, string) bool {
+	obo := r.UsersOnly()
+	if len(obo) == 0 {
+		return nil
+	}
+	return func(req *http.Request, upstream string) bool {
+		id, _ := resource.IdentityFrom(req.Context())
+		return id.PrincipalType != resource.PrincipalClient || !slices.Contains(obo, upstream)
+	}
+}
+
 // retryContext is ctx, a request's, for a gateway's background retry made after it: without the
 // request's audit record, which an identity assertion minted for the retry would otherwise mark with
 // its jti, maybe while the request's own call is still under way.
@@ -229,9 +246,9 @@ func gatewayWarnings(cfg *config.Config) []Warning {
 		}
 	}
 	for _, name := range cfg.UnusedCallerSets() { // ADR-0036 §4: a warning, not a refusal
-		w = append(w, Warning{Message: "caller set " + name + " is named by no tool permission, so it changes nothing",
+		w = append(w, Warning{Message: "caller set " + name + " is named by no tool permission and no gate-app-callers, so it changes nothing",
 			Setting: cfg.Values.NameAsGiven("resources-file") + ": callers: " + name,
-			Fix:     "name it in an upstream's tools, prompts or resources rule, or remove it"})
+			Fix:     "name it in an upstream's tools, prompts or resources rule, or a set of app-only callers in a gateway resource's gate-app-callers; or remove it"})
 	}
 	return w
 }

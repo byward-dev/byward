@@ -96,6 +96,10 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 	fetched := false
 	var wg sync.WaitGroup
 	for i, u := range g.c.Upstreams {
+		if !g.serves(req.r, u.Name) { // not the caller's: an empty list it answered, never fetched nor cached
+			lists[i] = &upstreamList{at: g.c.Now(), ok: true}
+			continue
+		}
 		key := listKey{req.caller, u.Name, k}
 		cached := g.lists.get(key)
 		// A failed list is cached too, with its last good tools: else every call, to any upstream,

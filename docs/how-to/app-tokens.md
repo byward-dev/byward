@@ -40,6 +40,40 @@ byward refuses to start with app-only tokens on and no app role, since a token p
 service principal of the tenant got it. The startup log says that app-only tokens are accepted and
 for which roles.
 
+### Beside a resources file
+
+With [`BYWARD_RESOURCES_FILE`](../reference/settings.md#resources-file), app-only callers are named per
+gateway resource ([ADR-0036](../adr/0036-resource-modes.md) §7), not by `BYWARD_APP_ROLES` and
+`BYWARD_APP_CLIENT_IDS`, which are refused there. `BYWARD_APP_TOKENS=entra` still turns them on.
+
+1. Define a caller set of app-only callers in the file's `callers`. `app-roles` is required, and
+   `app-client-ids` only narrows it.
+2. Name the set in a gateway resource's `gate-app-callers`.
+3. The resource's tool permissions may name the set too.
+
+```json
+{"callers": {"ci": {"app-roles": ["byward.app"], "app-client-ids": ["<caller's application ID>"]}},
+ "resources": [
+  {"name": "tools", "path": "/mcp", "gate-app-callers": ["ci"], "upstreams": [
+    {"name": "files", "upstream-url": "http://files:9000/mcp",
+     "tools": [{"callers": ["ci"], "allow": ["list", "get"]}]}
+  ]}
+]}
+```
+
+- **Only that resource admits the set.** Every app-only token has the same audience, the proxy's app
+  ID, at every resource. Microsoft documents that a v2.0 token's `aud` is "always the client ID of the
+  API". The gate is therefore what keeps an app out of other resources. A resource whose
+  `gate-app-callers` does not name the app's set answers 403, and so does a direct resource.
+- **Tenants.** `gate-tenants` applies to app-only callers too: the proxy's, and the resource's own when
+  it gives one.
+- **On-Behalf-Of upstreams are hidden.** An upstream with `obo-scopes` or `obo-audience` acts for a
+  user, so it is hidden from app-only callers: missing from their lists, and unknown when called.
+  `byward check --offline` names each such upstream.
+- **No roles claim, no entry.** Entra can issue an app-only token without a `roles` claim, to an app
+  with no role assigned ([ADR-0022](../adr/0022-machine-to-machine.md)). No such
+  token passes, since every set needs an app role.
+
 ## 3. Get a fresh token on every run
 
 The caller asks Entra for a token for the scope `api://<proxy's client ID>/.default` and sends it to

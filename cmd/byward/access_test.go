@@ -245,3 +245,54 @@ func TestPrintConfigPointsToCheckForEachResourcesAccess(t *testing.T) {
 		t.Fatalf("code %d stdout %q", code, stdout)
 	}
 }
+
+// Beside a resources file, the effective access gives app-only callers a line per caller set the
+// gate names, and one per set a rule names, but nothing at an upstream that needs On-Behalf-Of
+// (ADR-0036 §7).
+func TestCheckPrintsWhatEachAppCallerSetReaches(t *testing.T) {
+	body := `{"callers": {"ci": {"app-roles": ["Builder"]}, "bots": {"app-roles": ["Robot"]}},
+	 "resources": [{"name": "g", "path": "/mcp", "gate-app-callers": ["ci"], "upstreams": [
+	  {"name": "a", "upstream-url": "http://a:9000/mcp", "tools": [{"callers": ["bots"], "allow": ["x"]}]},
+	  {"name": "b", "upstream-url": "http://b:9000/mcp"},
+	  {"name": "o", "upstream-url": "http://o:9000/mcp", "obo-scopes": ["https://graph.microsoft.com/User.Read"]}]}]}`
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), body, 0o600)
+	code, stdout, stderr := runWith([]string{"check", "--offline", "--explain"}, append(accessEnv(t, file), "BYWARD_APP_TOKENS=entra")...)
+	if code != exitOK {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	for _, line := range []string{
+		"access resource g, upstream a at http://a:9000/mcp, tools: x ← app-only callers in caller set bots, through the gate by caller set ci (rule a.tools[0])\n",
+		"access resource g, upstream b at http://b:9000/mcp, tools: every one ← app-only callers in caller set ci, which the gate names (no rules here)\n",
+		"         if app-roles in Builder (caller set ci)\n",
+		"         if app-roles in Robot (caller set bots)\n",
+	} {
+		if !strings.Contains(stdout, line) {
+			t.Errorf("stdout lacks %q:\n%s", line, stdout)
+		}
+	}
+	if strings.Contains(stdout, "upstream o at http://o:9000/mcp, tools: every one ← app-only") {
+		t.Errorf("an app-only caller is given the On-Behalf-Of upstream o:\n%s", stdout)
+	}
+	// With --json, the line naming o as unreachable goes with the other notes to standard error, so
+	// stdout stays a report --diff reads back.
+	code, stdout, stderr = runWith([]string{"check", "--offline", "--json"}, append(accessEnv(t, file), "BYWARD_APP_TOKENS=entra")...)
+	if r, err := permission.ReadReport([]byte(stdout)); code != exitOK || err != nil || len(r.Access) == 0 ||
+		!strings.Contains(stderr, "info  resource g: app-only callers (ci) never reach upstream o") {
+		t.Errorf("with --json: code %d, report %v (%v), stderr %q", code, r, err, stderr)
+	}
+}
+
+// Without a resources file, app-only tokens give every name to every app the flat app gate admits.
+func TestCheckGivesEveryNameToTheAppsTheFlatAppGateAdmits(t *testing.T) {
+	env := append(authEnv(t), "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://u:9000/mcp", "BYWARD_GATE_ROLES=Admin",
+		"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader")
+	code, stdout, stderr := runWith([]string{"check", "--offline"}, env...)
+	if code != exitOK {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+	for _, k := range []string{"tools", "prompts", "resources"} {
+		if want := k + ": every one ← every app-only caller the app gate admits (no rules here)"; !strings.Contains(stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+}

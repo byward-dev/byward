@@ -72,3 +72,50 @@ func TestAnAppGateWithoutRolesOrWithBadListsRefusesToStart(t *testing.T) {
 		})
 	}
 }
+
+// A gateway resource's app gate admits a caller any one of its sets admits, each set as the flat
+// gate judges one, within every tenant list given (the proxy's and the resource's, invariant 25); with
+// no set it admits nobody, so the resource answers 403. A refusal names the tenant, else the first
+// set's rule (ADR-0036 §7 as amended).
+func TestAnAppGateOfSetsAdmitsByAnySetWithinEveryTenantList(t *testing.T) {
+	const third = "eeeeeeee-5555-4555-8555-555555555555"
+	ci := AppSet{Roles: []string{"Builder"}, ClientIDs: []string{caller}}
+	bots := AppSet{Roles: []string{"Robot"}}
+	app := func(clientID, tenantID string, roles ...string) idp.App {
+		return idp.App{Tenant: tenantID, ObjectID: other, ClientID: clientID, Roles: roles}
+	}
+	for name, tc := range map[string]struct {
+		sets    []AppSet
+		tenants [][]string
+		app     idp.App
+		rule    string // "" admits
+	}{
+		"the first set":                        {[]AppSet{ci, bots}, nil, app(caller, tenant, "Builder"), ""},
+		"the second set":                       {[]AppSet{ci, bots}, nil, app(other, tenant, "Robot"), ""},
+		"the first set's role, another app":    {[]AppSet{ci, bots}, nil, app(other, tenant, "Builder"), RuleClient},
+		"no set's role":                        {[]AppSet{ci, bots}, nil, app(caller, tenant, "Reader"), RuleRole},
+		"a refusal names the first set's rule": {[]AppSet{bots, ci}, nil, app(other, tenant, "Builder"), RuleRole},
+		"no set":                               {nil, nil, app(caller, tenant, "Builder"), RuleRole},
+		"in both tenant lists":                 {[]AppSet{bots}, [][]string{{tenant, third}, {tenant}}, app(other, tenant, "Robot"), ""},
+		"in the proxy's list, not the other":   {[]AppSet{bots}, [][]string{{tenant, third}, {third}}, app(other, tenant, "Robot"), RuleTenant},
+		"an empty list narrows nothing":        {[]AppSet{bots}, [][]string{nil, {tenant}}, app(other, tenant, "Robot"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, err := NewAppSets(tc.sets, tc.tenants...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = g.Allow(tc.app)
+			var d *Denied
+			switch {
+			case tc.rule == "" && err != nil:
+				t.Fatalf("denied: %v", err)
+			case tc.rule != "" && (!errors.As(err, &d) || d.Rule != tc.rule):
+				t.Fatalf("err = %v, want denied by the %s rule", err, tc.rule)
+			}
+		})
+	}
+	if _, err := NewAppSets([]AppSet{bots, {ClientIDs: []string{caller}}}); err == nil || !strings.Contains(err.Error(), FieldAppRoles) {
+		t.Errorf("a set without roles: %v, want a %s error", err, FieldAppRoles)
+	}
+}
