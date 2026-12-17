@@ -34,7 +34,7 @@ const registrationNever = "which clients may register is out of scope; every cli
 func accessWalk() (settings, keys map[string]accessEntry) {
 	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
 	oidc := &readContext{env: slices.Clone(oidcBase), files: oidcFiles}
-	google := &readContext{env: with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), files: oidcFiles}
+	google := &readContext{env: googleEnv(), files: oidcFiles}
 	exchange := &readContext{env: append(slices.Clone(oidcBase), "BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_AUDIENCE=downstream"), files: oidcFiles}
 	const obo = "BYWARD_OBO_SCOPES=api://00000000-0000-0000-0000-000000000003/read"
 	file := func(access bool, reason, from, to string) accessEntry {
@@ -73,7 +73,7 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 		"oidc-name":                      {reason: "the IdP's name on the consent page", to: "BYWARD_OIDC_NAME=Acme SSO"},
 		"id-jag":                         {access: true, reason: "another way in, whose token may come from another issuer (ADR-0034 §2)", ctx: oidc, to: "BYWARD_ID_JAG=true"},
 		"insecure-no-auth": {access: true, reason: "every grant goes to anyone; config refuses an IdP beside it, so no sample loads both " +
-			"(TestEffectiveAccessIsWhatTheConfigurationGives's authentication-off row)"},
+			"(permission's TestAccess row to anyone, and TestCheckWithoutAuthenticationGivesEveryNameToAnyone)"},
 		"dev": {reason: "relaxes how other settings may be written (a loopback http issuer, an inline secret, a plaintext store); what they say is compared by their own entries",
 			to: "BYWARD_DEV=true"},
 
@@ -133,10 +133,11 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 		"scope-description":                {reason: "the consent page's wording", to: "BYWARD_SCOPE_DESCRIPTION=Acme tools"},
 	}
 	keys = map[string]accessEntry{
-		"$schema":        file(false, "an editor's, which byward does not read", rules, `{"$schema": "https://example.com/s.json", `+strings.TrimPrefix(rules, "{")),
-		"name":           file(true, "the resource, or the upstream, a grant is of", rules, edit(`"name": "b"`, `"name": "c"`)),
-		"path":           file(false, "where the resource is served, not who reaches it", rules, edit(`"path": "/mcp"`, `"path": "/tools"`)),
-		"upstreams":      file(true, "the upstreams a resource reaches", rules, edit(`{"name": "b", "upstream-url": "http://b:9000/mcp"}`, `{"name": "b", "upstream-url": "http://b:9000/mcp"}, {"name": "c", "upstream-url": "http://c:9000/mcp"}`)),
+		"$schema":   file(false, "an editor's, which byward does not read", rules, `{"$schema": "https://example.com/s.json", `+strings.TrimPrefix(rules, "{")),
+		"name":      file(true, "the resource, or the upstream, a grant is of", rules, edit(`"name": "b"`, `"name": "c"`)),
+		"path":      file(false, "where the resource is served, not who reaches it", rules, edit(`"path": "/mcp"`, `"path": "/tools"`)),
+		"upstreams": file(true, "the upstreams a resource reaches", rules, edit(`{"name": "b", "upstream-url": "http://b:9000/mcp"}`, `{"name": "b", "upstream-url": "http://b:9000/mcp"}, {"name": "c", "upstream-url": "http://c:9000/mcp"}`)),
+		// merged is the only view yet: when the search view is built, the sample must turn it on.
 		"tools-view":     file(false, "how tools/list names the tools, not which", rules, edit(`"path": "/mcp",`, `"path": "/mcp", "tools-view": "merged",`)),
 		"callers":        file(true, "the caller sets a rule allows", rules, edit(`"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`)),
 		"roles":          file(true, "a caller set's roles", rules, edit(`"admins": {"roles": ["Admin"]}`, `"admins": {"roles": ["Admin", "User"]}`)),
@@ -152,15 +153,39 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 	return settings, keys
 }
 
-// inAccessScope are the settings accessWalk must classify: the groups that say who signs in, what
-// the gate and the app gate admit, which clients register, and what an upstream is told, the
-// development switches, and every per-resource setting.
-func inAccessScope(s Setting) bool {
-	switch s.Group {
-	case GroupIdP, GroupEntra, GroupOIDC, GroupGate, GroupAppOnly, GroupClientRegistration, GroupIdentity, GroupDownstreamTokens, GroupDevelopment:
-		return true
+// accessGroups are the groups whose every setting accessWalk classifies: who signs in, what the gate
+// and the app gate admit, which clients register, what an upstream is told, and the development
+// switches. outOfAccessScope are the others, with why their settings that are not per resource
+// never change who reaches a tool; every per-resource setting is classified wherever its group is.
+var (
+	accessGroups     = []Group{GroupIdP, GroupEntra, GroupOIDC, GroupGate, GroupAppOnly, GroupClientRegistration, GroupIdentity, GroupDownstreamTokens, GroupDevelopment}
+	outOfAccessScope = map[Group]string{
+		GroupEndpoint:      "where byward listens and how clients reach it",
+		GroupHTTPUpstream:  "all per resource",
+		GroupStdioUpstream: "process caps across resources",
+		GroupKeysAndStore:  "where byward keeps its keys and state",
+		GroupOperations:    "logs, listeners, rate limits and how long tokens last, not who holds them",
+		GroupConsent:       "the consent page's wording",
 	}
-	return s.PerResource
+)
+
+// inAccessScope reports whether accessWalk must classify s.
+func inAccessScope(s Setting) bool {
+	return s.PerResource || slices.Contains(accessGroups, s.Group)
+}
+
+// Every settings group is in the walk's scope or out of it with a reason, so a new group is decided
+// before its settings can change access unclassified (#1059).
+func TestEverySettingsGroupIsInOrOutOfTheAccessWalk(t *testing.T) {
+	for _, g := range groups {
+		_, out := outOfAccessScope[g]
+		if in := slices.Contains(accessGroups, g); in == out {
+			t.Errorf("group %q: put it in accessGroups, or in outOfAccessScope with why its settings never change access", g)
+		}
+	}
+	if len(accessGroups)+len(outOfAccessScope) != len(groups) {
+		t.Errorf("%d groups in scope and %d out, of %d", len(accessGroups), len(outOfAccessScope), len(groups))
+	}
 }
 
 // resourcesFileKeys are every key the resources file's schema names, at any depth, but those that
@@ -229,7 +254,7 @@ func TestEverySettingAndResourcesFileKeyIsClassifiedForAccess(t *testing.T) {
 		}
 		for name, e := range table.entries {
 			if !slices.Contains(table.names, name) {
-				t.Errorf("accessWalk's %s %s is none in scope", table.of, name)
+				t.Errorf("accessWalk's %s %s names no %s in scope: remove it", table.of, name, table.of)
 			}
 			if e.reason == "" {
 				t.Errorf("accessWalk's %s %s gives no reason", table.of, name)

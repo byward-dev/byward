@@ -26,7 +26,7 @@ func TestEachGateAndAppListEntryIsRefusedByItsOwnRule(t *testing.T) {
 	appOn := idpContext{append(slices.Clone(base), "BYWARD_APP_TOKENS=entra"), baseFiles}
 	appWithRole := idpContext{append(slices.Clone(appOn.env), "BYWARD_APP_ROLES=r"), baseFiles}
 	oidc := idpContext{oidcBase, oidcFiles}
-	google := idpContext{with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), oidcFiles}
+	google := idpContext{googleEnv(), oidcFiles}
 	role := "app role values, each at most 120 letters, digits or ASCII punctuation (no space, \" or \\), not starting with ."
 	cases := []entryCase{
 		{"an Entra gate role of 120 characters", entra, "BYWARD_GATE_ROLES=" + strings.Repeat("r", 120), ""},

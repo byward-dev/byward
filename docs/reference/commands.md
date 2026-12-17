@@ -132,12 +132,14 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   claims arrive, and it shapes the token byward exchanges. Whether it does is unverified per IdP, so
   any change fails closed.
 
-  Every other setting never changes the access. Which clients may register (`BYWARD_DCR`,
+  The other settings never change the access. Which clients may register (`BYWARD_DCR`,
   `BYWARD_CIMD` and its host lists, `BYWARD_CLIENT_DENYLIST`, `BYWARD_STATIC_CLIENTS_FILE`) is out of
   scope; every client still needs a user who passes the gate and consents. Credentials, header
-  names, timeouts and consent wording don't change it either. A test lists every setting and
-  resources-file key with its reason (`internal/config/accesswalk_test.go`), and a new one fails it
-  until it is classified.
+  names, timeouts and consent wording don't change it either. A test lists every sign-in, gate,
+  app gate, client registration, identity, downstream-token and development setting, every
+  per-resource setting and every resources-file key, with its reason
+  (`internal/config/accesswalk_test.go`). A new one, or a new group of settings, fails it until it
+  is classified.
 - **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
   standard error. Narrowing a list, a name or a caller set never fails it; another IdP, tenant,
   client, claim roles and groups are read from, a changed subject claim, an audience set, changed or

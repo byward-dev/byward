@@ -44,7 +44,8 @@ func (c *Config) shownTarget(u *Upstream) string {
 	return c.ValuesOfUpstream(u).display("upstream-command")
 }
 
-// sends is what byward sends u about each caller besides the request (permission.Grant.Sends):
+// sends is what byward sends u about its callers besides the request (permission.Grant.Sends), the
+// same on every grant of u, an app-only caller's too, which gets no downstream token:
 // an HTTP upstream's identity assertion with the claims it opted into, and the identity headers; and a
 // downstream token, by what decides what it grants: its scopes and, from an oidc IdP's token
 // exchange, its audience and the client that asks for it (#1059). Lists are sorted, so a reordering
@@ -57,7 +58,7 @@ func (c *Config) sends(u *Upstream) string {
 	var out []string
 	if u.URL != nil { // a stdio upstream gets the user in its environment, never an assertion (ADR-0016 §6)
 		a := fmt.Sprintf("assertion claims=%q", sorted(u.AssertionClaims, ","))
-		if u.AssertionUnverifiedEmail {
+		if u.AssertionUnverifiedEmail && slices.Contains(u.AssertionClaims, "email") { // only beside email, as assertedClaims (internal/server) reads it
 			a += " unverified-email"
 		}
 		out = append(out, a)
@@ -71,7 +72,7 @@ func (c *Config) sends(u *Upstream) string {
 		out = append(out, fmt.Sprintf("downstream-token scopes=%q", sorted(u.OBOScopes, " ")))
 	default:
 		client := c.OBOClientID
-		if client == "" {
+		if client == "" { // the sign-in client exchanges, as the oidc adapter does (internal/idp/oidc/exchange.go)
 			client = c.OIDCClientID
 		}
 		out = append(out, fmt.Sprintf("downstream-token audience=%q scopes=%q client=%q", u.OBOAudience, sorted(u.OBOScopes, " "), client))

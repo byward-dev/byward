@@ -74,8 +74,8 @@ func Fold(kind, v string, entra bool) string {
 // Upstream is "" for a resource in direct mode. Target is the server that upstream reaches, as
 // --print-config shows it (a URL's path parameters, query and fragment hidden; a stdio command is its program and
 // how many arguments), so a name repointed at another server is new access; a report written before
-// it has none, so all of its grants are. Sends is what byward sends that upstream about each caller
-// besides the request (the identity assertion's claims, the identity headers, a downstream token's
+// it has none, so all of its grants are. Sends is what byward sends that upstream about its callers
+// besides the request, the same on each of its grants (the identity assertion's claims, the identity headers, a downstream token's
 // audience, scopes and client), so new disclosure to the upstream is new access too; "" for nothing.
 // CallerSet, Rule and Toolset say which caller set, rule ("<upstream>.<kind>[<i>]", as Decide and the
 // audit name it) and toolset give it; all three are "" where the upstream has no rules, but for an

@@ -351,7 +351,7 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 	entra := readContext{env: base, files: baseFiles}
 	apps := readContext{env: append(slices.Clone(base), "BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=Reader"), files: baseFiles}
 	oidc := readContext{env: oidcBase, files: oidcFiles}
-	google := readContext{env: with("BYWARD_IDP=google")(without("BYWARD_IDP", "BYWARD_OIDC_ISSUER")(slices.Clone(oidcBase))), files: oidcFiles}
+	google := readContext{env: googleEnv(), files: oidcFiles}
 	stdio := readContext{env: without("BYWARD_UPSTREAM_URL")(slices.Clone(base)), files: baseFiles}
 	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
 	const oboRead, oboWrite = "api://00000000-0000-0000-0000-000000000003/read", "api://00000000-0000-0000-0000-000000000003/write"
@@ -416,19 +416,13 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 		"the exchange's scopes widened":              {oidc, "BYWARD_OBO_AUDIENCE=downstream\nBYWARD_OBO_SCOPES=read", "BYWARD_OBO_SCOPES=read write", true, ""},
 		"the exchange's scopes reordered":            {oidc, "BYWARD_OBO_AUDIENCE=downstream\nBYWARD_OBO_SCOPES=read write", "BYWARD_OBO_SCOPES=write read", false, ""},
 		"the assertion's claims reordered":           {entra, "BYWARD_ASSERTION_CLAIMS=roles,email", "BYWARD_ASSERTION_CLAIMS=email,roles", false, ""},
+		// Unverified emails are asserted only beside email, so without it the setting sends nothing.
+		"unverified emails allowed, without email": {entra, "BYWARD_ASSERTION_CLAIMS=roles", "BYWARD_ASSERTION_UNVERIFIED_EMAIL=true", false, ""},
 		// Narrowing what the upstream is sent fails closed too: an upstream may read a claim's absence.
 		"a claim taken out of the assertion": {entra, "BYWARD_ASSERTION_CLAIMS=roles,email", "BYWARD_ASSERTION_CLAIMS=roles", true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			from, to := strings.Split(tc.from, "\n"), strings.Split(tc.to, "\n")
-			before, _, err := Load(nil, append(slices.Clone(tc.idp.env), from...), tc.idp.files)
-			if err != nil {
-				t.Fatal(err)
-			}
-			after, _, err := Load(nil, append(append(slices.Clone(tc.idp.env), from...), to...), tc.idp.files)
-			if err != nil {
-				t.Fatal(err)
-			}
+			before, after := loadSample(t, accessEntry{ctx: &tc.idp, from: tc.from, to: tc.to}, Setting{})
 			added := permission.Added(before.Access(), after.Access())
 			if got := len(added) > 0; got != tc.isNew {
 				t.Errorf("new access %v, want %v: %+v", got, tc.isNew, added)
