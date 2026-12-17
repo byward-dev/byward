@@ -301,6 +301,9 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 			"BYWARD_OIDC_AUDIENCE=\nBYWARD_OIDC_SUBJECT_CLAIM=sub oidc-audience=https://api.a.example", true, ""},
 		"another groups claim, behind a crafted roles claim": {oidc, "BYWARD_OIDC_ROLES_CLAIM=r groups=g\nBYWARD_OIDC_GROUPS_CLAIM=h",
 			"BYWARD_OIDC_ROLES_CLAIM=r\nBYWARD_OIDC_GROUPS_CLAIM=g groups=h", true, ""},
+		// A claim name may hold a quote too, so quoting must escape: "%s" would not.
+		"another groups claim, behind a quote in the roles claim": {oidc, "BYWARD_OIDC_ROLES_CLAIM=r\" groups=\"g\nBYWARD_OIDC_GROUPS_CLAIM=h",
+			"BYWARD_OIDC_ROLES_CLAIM=r\nBYWARD_OIDC_GROUPS_CLAIM=g\" groups=\"h", true, ""},
 		"the upstream at another server": {entra, "BYWARD_GATE_ROLES=Admin", "BYWARD_UPSTREAM_URL=http://other:9000/mcp", true, ""},
 		"another stdio program":          {stdio, `BYWARD_UPSTREAM_COMMAND=["/bin/a"]`, `BYWARD_UPSTREAM_COMMAND=["/bin/b"]`, true, ""},
 		// A stdio command shows as its program and how many arguments, so other arguments are unseen.
