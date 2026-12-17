@@ -432,6 +432,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			{"DELETE FROM spent_logins WHERE expires_at <= $1", n},
 			{"DELETE FROM spent_assertions WHERE expires_at <= $1", n},
 			{"DELETE FROM consent_answers WHERE expires_at <= $1", n},
+			{"DELETE FROM gateway_events WHERE at <= $1", ts(now.Add(-store.EventRetention))},
 			{"DELETE FROM clients WHERE expires_at <= $1", n},
 			{"DELETE FROM clients WHERE used_at IS NULL AND created_at <= $1", ts(now.Add(-store.UnusedClientLifetime))},
 		} {
@@ -494,6 +495,45 @@ func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now tim
 		return false, false, fmt.Errorf("postgres store: read consent answer: %w", err)
 	}
 	return allow, true, nil
+}
+
+// PublishEvent implements store.Events.
+func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) {
+	if err := e.CheckNew(); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := s.write(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO gateway_events (resource, caller, upstream, kind, replica, at)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, e.Resource, e.Caller, e.Upstream, e.Kind, e.Replica, ts(e.At)).Scan(&id)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("postgres store: publish event: %w", err)
+	}
+	return id, nil
+}
+
+// EventsSince implements store.Events.
+func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]store.Event, int64, error) {
+	var newest int64
+	if err := s.pool.QueryRow(ctx, "SELECT coalesce(max(id), 0) FROM gateway_events").Scan(&newest); err != nil {
+		return nil, 0, fmt.Errorf("postgres store: read events: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, resource, caller, upstream, kind, replica, at FROM gateway_events
+		WHERE id > $1 ORDER BY id LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("postgres store: read events: %w", err)
+	}
+	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (store.Event, error) {
+		var e store.Event
+		err := row.Scan(&e.ID, &e.Resource, &e.Caller, &e.Upstream, &e.Kind, &e.Replica, &e.At)
+		e.At = e.At.UTC()
+		return e, err
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("postgres store: read events: %w", err)
+	}
+	return nilIfEmpty(events), newest, nil
 }
 
 // AnswerFlow implements store.ConsentAnswers.

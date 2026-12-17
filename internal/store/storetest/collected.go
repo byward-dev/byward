@@ -15,6 +15,7 @@ var collectedBy = map[string]string{
 	"revocations":    "CollectRemovesOldRevocations",
 	"clients":        "CollectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay",
 	"consents":       "CollectRemovesExpiredConsentsAndAnExpiredGrantForgetsNothing",
+	"gateway_events": "CollectDropsOldEventsAndNumbersNeverGoBack",
 }
 
 // bounded names the tables Collect leaves alone, each with why it cannot grow without bound.

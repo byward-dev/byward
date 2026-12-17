@@ -149,6 +149,21 @@ var migrations = []string{
 		full_at timestamptz NOT NULL
 	);
 	CREATE INDEX rate_limits_full ON rate_limits (full_at);`,
+
+	// v7: gateway events (ADR-0036 §10, #970): a list change one replica heard, for the others to
+	// read. The identity gives the number at the insert, so events commit out of number order
+	// (store.EventCursor reads them anyway); caller is empty for a public list. Logged, unlike
+	// rate_limits: a crash loses no event. A row lives EventRetention.
+	`CREATE TABLE gateway_events (
+		id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+		resource text NOT NULL,
+		caller   text NOT NULL,
+		upstream text NOT NULL,
+		kind     text NOT NULL,
+		replica  text NOT NULL,
+		at       timestamptz NOT NULL
+	);
+	CREATE INDEX gateway_events_at ON gateway_events (at);`,
 }
 
 // schemaVersion is the schema this binary writes.

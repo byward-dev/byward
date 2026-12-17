@@ -127,6 +127,19 @@ var migrations = []string{
 		expires_at INTEGER NOT NULL
 	) STRICT;
 	CREATE INDEX consent_answers_expires ON consent_answers (expires_at);`,
+	// v11: gateway events (ADR-0036 §10, #970): a list change one replica heard, for the others to
+	// read. AUTOINCREMENT, so a number is never given twice, even once Collect has dropped the
+	// highest; caller is empty for a public list. A row lives EventRetention.
+	`CREATE TABLE gateway_events (
+		id       INTEGER PRIMARY KEY AUTOINCREMENT,
+		resource TEXT NOT NULL,
+		caller   TEXT NOT NULL,
+		upstream TEXT NOT NULL,
+		kind     TEXT NOT NULL,
+		replica  TEXT NOT NULL,
+		at       INTEGER NOT NULL
+	) STRICT;
+	CREATE INDEX gateway_events_at ON gateway_events (at);`,
 }
 
 // schemaVersion is the schema this binary writes.

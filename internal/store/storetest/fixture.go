@@ -57,6 +57,7 @@ type FixtureSince struct {
 	MarkedConsents int // a consent marked under the lifetime rule (#363), and one re-approved after it
 	ShownLifetimes int // a consent that recorded its page's lifetime (#727), and one re-approved after it
 	ConsentAnswer  int // an Allow recorded for a consent flow (#903)
+	Event          int // gateway event 7 (#970)
 }
 
 // CheckFixture checks that s, migrated from the fixture of schema version v, holds that fixture's
@@ -115,6 +116,15 @@ func CheckFixture(t *testing.T, s store.Store, v int, since FixtureSince) {
 		}
 		if answer, first, err := s.AnswerFlow(ctx, flow, false, FixtureCreated, FixtureExpires); err != nil || !answer || first {
 			t.Fatalf("Deny of the fixture flow = %v, %v, %v; want the recorded Allow kept", answer, first, err)
+		}
+	}
+	if v >= since.Event { // event 7 reads back, and the next event is numbered above it
+		want := store.Event{ID: 7, Resource: "g", Caller: "tid:fixture", Upstream: "a", Kind: "tools", Replica: "fixture-replica", At: FixtureCreated}
+		if events, newest := eventsSince(t, s, 0, 10); !eventsEqual(events, []store.Event{want}) || newest != 7 {
+			t.Fatalf("the fixture's events = %+v, newest %d; want %+v, newest 7", events, newest, want)
+		}
+		if next := publish(t, s, event("g", "tid:fixture", FixtureCreated)); next.ID <= 7 {
+			t.Fatalf("the next event is numbered %d, not above the fixture's 7", next.ID)
 		}
 	}
 }

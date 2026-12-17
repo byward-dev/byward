@@ -78,6 +78,8 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"TheSweepDeletesInBatchesAndSkipsWhileAnotherSweeps", theSweepDeletesInBatchesAndSkipsWhileAnotherSweeps},
 		{"EachEndpointHasItsOwnBucket", eachEndpointHasItsOwnBucket},
 		{"TheSweepTakesNoStoreWrite", theSweepTakesNoStoreWrite},
+		{"AnEventCommittedOutOfOrderIsStillRead", anEventCommittedOutOfOrderIsStillRead},
+		{"ACursorReadsEveryEventARestoreHoldsThenTheNewOnes", aCursorReadsEveryEventARestoreHoldsThenTheNewOnes},
 	}
 	// A swept table's case must run, or the walk would pass on a sweep nothing tests.
 	ours := map[string]bool{}
@@ -330,7 +332,7 @@ func anOperatorOpenFindsTheSchemaOrCreatesNothing(t *testing.T, srv *server) {
 }
 
 // The schema version that first holds each part of the migration fixture.
-var fixtureSince = storetest.FixtureSince{RevokeAll: 1, RotatedToken: 1, Client: 1, Consent: 1, SpentLogin: 1, SpentAssertion: 2, MarkedConsents: 3, ShownLifetimes: 4, ConsentAnswer: 5}
+var fixtureSince = storetest.FixtureSince{RevokeAll: 1, RotatedToken: 1, Client: 1, Consent: 1, SpentLogin: 1, SpentAssertion: 2, MarkedConsents: 3, ShownLifetimes: 4, ConsentAnswer: 5, Event: 7}
 
 // Migration fixtures (ADR-0024 §11): each released schema version, with data, migrated to the
 // current schema and read back through the store, in UTC.
@@ -826,5 +828,93 @@ func aReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.T, s
 	}
 	if _, err := s.Consent(ctx, consent.Key); err != nil {
 		t.Fatalf("consent after the failed reuse: %v, want it kept", err)
+	}
+}
+
+// gatewayEvent is a tools list change of resource g for caller, heard by replica r; as event in
+// internal/store/storetest/events.go.
+func gatewayEvent(caller, r string) store.Event {
+	return store.Event{Resource: "g", Caller: caller, Upstream: "a", Kind: "tools", Replica: r, At: time.Now()}
+}
+
+// nextIDs is the numbers c.Next returns; as next in internal/store/events_test.go.
+func nextIDs(t *testing.T, c *store.EventCursor) []int64 {
+	t.Helper()
+	events, err := c.Next(ctx)
+	must(t, err)
+	var ids []int64
+	for _, e := range events {
+		ids = append(ids, e.ID)
+	}
+	return ids
+}
+
+// An event whose insert took its number first but committed after a later-numbered one is still
+// read, once (ADR-0036 §10, P5-7): replica A's insert is held uncommitted while replica B's commits.
+func anEventCommittedOutOfOrderIsStillRead(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	cursor := store.NewEventCursor(s)
+	if got := nextIDs(t, cursor); len(got) != 0 {
+		t.Fatalf("the first read: %v, want nothing", got)
+	}
+	held := srv.conn(t, db)
+	tx, err := held.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	var first int64
+	must(t, tx.QueryRow(ctx, `INSERT INTO gateway_events (resource, caller, upstream, kind, replica, at)
+		VALUES ('g', 'tid:alice', 'a', 'tools', 'A', now()) RETURNING id`).Scan(&first))
+	second, err := s.PublishEvent(ctx, gatewayEvent("tid:bob", "B"))
+	must(t, err)
+	if second <= first {
+		t.Fatalf("B's event is numbered %d, not after A's %d", second, first)
+	}
+	if got := nextIDs(t, cursor); !slices.Equal(got, []int64{second}) {
+		t.Fatalf("while A's insert is uncommitted: %v, want B's %d alone", got, second)
+	}
+	must(t, tx.Commit(ctx))
+	if got := nextIDs(t, cursor); !slices.Equal(got, []int64{first}) {
+		t.Fatalf("once A's insert committed: %v, want A's %d", got, first)
+	}
+	if got := nextIDs(t, cursor); len(got) != 0 {
+		t.Fatalf("read again: %v, want nothing", got)
+	}
+}
+
+// pg_dump keeps the events and their identity's value, so a restore takes the numbers back to the
+// copy's: the next events published are numbered as ones the cursor read before the restore. With
+// one, the cursor sees its highest read above the store's newest; with as many as it read after the
+// copy, the newest is back at its highest read, and a number holding another event tells it. Either
+// way it reads every event the store holds, then the new ones (ADR-0036 §10, the events cursor).
+func aCursorReadsEveryEventARestoreHoldsThenTheNewOnes(t *testing.T, srv *server) {
+	for _, published := range []int{1, 3} {
+		t.Run(fmt.Sprint(published, " published after the restore"), func(t *testing.T) {
+			s, db := srv.open(t)
+			cursor := store.NewEventCursor(s)
+			nextIDs(t, cursor)
+			copied, err := s.PublishEvent(ctx, gatewayEvent("tid:alice", "A"))
+			must(t, err)
+			dump := copyOf(t, srv, db)
+			for range 3 {
+				_, err := s.PublishEvent(ctx, gatewayEvent("tid:bob", "A"))
+				must(t, err)
+			}
+			if got := nextIDs(t, cursor); !slices.Equal(got, []int64{copied, copied + 1, copied + 2, copied + 3}) {
+				t.Fatalf("before the restore: %v, want %d to %d", got, copied, copied+3)
+			}
+			restoreCopy(t, srv, db, dump)
+			want := []int64{copied}
+			for range published {
+				after, err := s.PublishEvent(ctx, gatewayEvent("tid:carol", "B"))
+				must(t, err)
+				want = append(want, after)
+			}
+			if want[1] != copied+1 {
+				t.Fatalf("the first event after the restore is numbered %d, want %d: the copy's identity value", want[1], copied+1)
+			}
+			if got := nextIDs(t, cursor); !slices.Equal(got, want) {
+				t.Fatalf("after the restore: %v, want the copy's %d and the new ones, %v", got, copied, want)
+			}
+		})
 	}
 }
