@@ -66,7 +66,8 @@ OpenID Connect IdP ([OIDC how-to](how-to/oidc.md)), one per proxy.
   itself. An upstream reachable other than through the proxy, that skips this, trusts whoever
   calls it.
 - **Rate-limit MCP traffic.** Only the OAuth endpoints are rate-limited. MCP requests are only
-  [capped in flight](reference/rate-limits.md#mcp-in-flight-caps).
+  [capped in flight](reference/rate-limits.md#mcp-in-flight-caps), a gateway resource's clients' GET
+  streams included.
 - **Choose where TLS ends.** At your ingress or reverse proxy, or at byward with your certificate
   (`BYWARD_TLS_CERT_FILE`, see the threat model below; [ADR-0019](adr/0019-packaging.md) §9 as
   amended). byward never obtains a certificate itself.

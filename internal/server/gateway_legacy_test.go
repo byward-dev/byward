@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -363,5 +365,105 @@ func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T)
 				t.Errorf("b got sessions %v: the one sealed for a", atB)
 			}
 		})
+	}
+}
+
+// openStream opens the GET stream of 2025-11-25 session sid at the gateway resource over client, as
+// sseData in gateway_replicas_integration_test.go does; the caller closes the response's body.
+func openStream(t *testing.T, client *http.Client, bearer, sid string) *http.Response {
+	t.Helper()
+	r, _ := http.NewRequest(http.MethodGet, gatewayResource, nil)
+	r.Header = mcpHeader(bearer)
+	r.Header.Set("Accept", "text/event-stream")
+	r.Header.Set(mcpsession.Header, sid)
+	r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
+	res, err := client.Do(r)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	return res
+}
+
+// A gateway resource's clients' GET streams are capped at MaxStreams for the resource, as a direct
+// resource's are (ADR-0018 §7, ADR-0036 §10): one more is answered 503 with Retry-After and counted,
+// another opens once a stream ends, and a call beside the full cap is answered: the streams take no
+// upstream's request slots.
+func TestAGatewayResourcesClientStreamsAreCappedApartFromItsCalls(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	srv := httptest.NewTLSServer(e.public)
+	t.Cleanup(srv.Close)
+	access, _ := e.tokenFor(gatewayResource)
+	sid := legacySession(t, e.public, gatewayResource, access)
+	client := &http.Client{Transport: &bearerOver{bearer: access, srv: srv}}
+	var held []*http.Response
+	t.Cleanup(func() {
+		for _, res := range held {
+			_ = res.Body.Close()
+		}
+	})
+	for i := range MaxStreams {
+		res := openStream(t, client, access, sid)
+		held = append(held, res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("stream %d of %d: %d, want 200", i+1, MaxStreams, res.StatusCode)
+		}
+	}
+	over := openStream(t, client, access, sid)
+	_ = over.Body.Close()
+	if over.StatusCode != http.StatusServiceUnavailable || over.Header.Get("Retry-After") == "" {
+		t.Fatalf("a stream over the cap: %d, Retry-After %q; want 503 with Retry-After", over.StatusCode, over.Header.Get("Retry-After"))
+	}
+	if got := internalMetrics(t, e.internal); !strings.Contains(got, `byward_upstream_busy_total{kind="stream",resource="g",upstream=""} 1`) {
+		t.Errorf("metrics lack the refused stream for resource g:\n%s", got)
+	}
+	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); call.Result.IsError || len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called x" {
+		t.Errorf("a call beside the full stream cap: %+v, want a's answer", call)
+	}
+	_ = held[0].Body.Close()
+	eventually(t, "a stream once one ended", func() bool {
+		res := openStream(t, client, access, sid)
+		if res.StatusCode != http.StatusOK {
+			_ = res.Body.Close()
+			return false
+		}
+		held = append(held, res)
+		return true
+	})
+}
+
+// An upstream whose request slots are all taken leaves a gateway resource's clients' streams their
+// own cap: a GET stream still opens (ADR-0036 §10, §15).
+func TestAGatewayUpstreamsFullRequestSlotsLeaveTheClientsStreamsOpen(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	release, held := make(chan struct{}), make(chan struct{}, MaxInFlight)
+	a := gatewayUpstream(e.down[resourceA], "x")
+	e.ups[resourceA].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"tools/call"`) {
+			held <- struct{}{}
+			<-release
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		a(w, r)
+	})
+	srv := httptest.NewTLSServer(e.public)
+	t.Cleanup(srv.Close)
+	access, _ := e.tokenFor(gatewayResource)
+	sid := legacySession(t, e.public, gatewayResource, access)
+	var wg sync.WaitGroup
+	for range MaxInFlight {
+		wg.Go(func() { e.modern(access, "tools/call", "a_x") })
+	}
+	t.Cleanup(func() { close(release); wg.Wait() })
+	for range MaxInFlight {
+		<-held
+	}
+	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); !call.Result.IsError {
+		t.Fatalf("a's call with its slots taken: %+v, want the proxy's isError answer", call)
+	}
+	res := openStream(t, &http.Client{Transport: &bearerOver{bearer: access, srv: srv}}, access, sid)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("a stream beside a's full request slots: %d, want 200", res.StatusCode)
 	}
 }

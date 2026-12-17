@@ -60,6 +60,10 @@ have their own cap, so open streams never use up the slots for tool calls. The c
   is ([metrics](observability.md#metrics)). What to do when they fill up:
   [respond to alerts](../how-to/respond-to-alerts.md#upstream-busy).
 - The caps count per process. For a request-rate limit on MCP traffic, use your ingress.
+- A [gateway resource](../how-to/gateway.md) has both caps for each of its upstreams. Its clients' own `GET`
+  streams, on which 2025-11-25 clients hear list changes, count against a stream cap of 256 for the resource,
+  apart from its upstreams' caps, and are counted with an empty `upstream` label
+  ([ADR-0036](../adr/0036-resource-modes.md) §10).
 
 ## Several replicas
 

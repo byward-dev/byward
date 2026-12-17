@@ -399,7 +399,9 @@ decides something):
         call crosses replicas through the store relay (§3 as amended).
     - **Open streams stay replica-local:** a legacy client's GET stream, through whichever replica
       serves it, and the core's GET listeners to legacy upstreams, one per session at a time, held by
-      a replica that opened or adopted it (P5-2, §3 as amended 2026-12-17).
+      a replica that opened or adopted it (P5-2, §3 as amended 2026-12-17). A legacy client's GET
+      streams count against the resource's own stream cap, 256 per replica as a direct resource's
+      (ADR-0018 §7), and take none of its upstreams' slots (2026-12-17, #970).
     - **`list_changed` reaches every replica.** A legacy upstream sends a message on one of a session's
       streams only, so the replica that hears it drops its list, tells its own sessions and publishes
       an event through the relay; every other replica drops its list and tells its own sessions.

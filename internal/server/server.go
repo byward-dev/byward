@@ -151,11 +151,13 @@ func steps(cfg *config.Config, m mount, origins []string, o Observability) []fun
 		},
 		func(next http.Handler) http.Handler { return limitBody(MaxMCPBody, next) },
 	}
-	if !m.resource.IsGateway() { // a gateway resource admits per upstream (gatewayHandler)
-		s = append(s, func(next http.Handler) http.Handler {
-			return admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: m.resource.Name}, next)
-		})
+	requests := MaxInFlight
+	if m.resource.IsGateway() { // a gateway resource admits its requests per upstream (gatewayHandler), its clients' streams here (ADR-0036 §10)
+		requests = 0
 	}
+	s = append(s, func(next http.Handler) http.Handler {
+		return admit(requests, MaxStreams, o.Metrics, metrics.Upstream{Resource: m.resource.Name}, next)
+	})
 	if m.sessions != nil {
 		s = append(s, m.sessions)
 	}
@@ -407,15 +409,23 @@ func mcpMethods(next http.Handler) http.Handler {
 }
 
 // admit caps concurrent requests to upstream u: GET streams against maxStreams, everything else
-// against maxRequests; over a cap the answer is 503 with Retry-After.
+// against maxRequests, which 0 leaves uncapped; over a cap the answer is 503 with Retry-After.
 func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, next http.Handler) http.Handler {
-	requests, streams := make(chan struct{}, maxRequests), make(chan struct{}, maxStreams)
+	var requests chan struct{} // nil: uncapped
+	if maxRequests > 0 {
+		requests = make(chan struct{}, maxRequests)
+	}
+	streams := make(chan struct{}, maxStreams)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sem, kind := requests, "request"
 		// A legacy GET stream and a modern subscriptions/listen are both long-lived: neither may use
 		// up tool-call slots. A mislabelled request only moves itself to the stream cap.
 		if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == "subscriptions/listen" {
 			sem, kind = streams, "stream"
+		}
+		if sem == nil {
+			next.ServeHTTP(w, r)
+			return
 		}
 		select {
 		case sem <- struct{}{}:
