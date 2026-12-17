@@ -152,6 +152,7 @@ type events struct {
 	mu                      sync.Mutex
 	omitted, routed, hidden []string
 	omittedFrom             []string // the list method each omission was of
+	refused                 []string // each request of an upstream's byward refused: "<upstream> <method> <reason>"
 	fannedOut               int
 }
 
@@ -176,7 +177,10 @@ func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gate
 		},
 		Routed:    func(_ *http.Request, _ *Kind, u, name, _ string) { ev.add(&ev.routed, u+"/"+name) },
 		Hidden:    func(k *Kind, u, name string) { ev.add(&ev.hidden, k.Noun+" "+u+"/"+name) },
-		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() }}
+		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() },
+		AskRefused: func(_ *http.Request, u, method, reason string) {
+			ev.add(&ev.refused, u+" "+method+" "+reason)
+		}}
 	for _, u := range ups {
 		c.Upstreams = append(c.Upstreams, Upstream{Name: u.name, Handler: u})
 	}
@@ -974,4 +978,11 @@ func TestAnUpstreamWithoutAKindIsNotLeftOutButOneThatFailsIs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refusals is what AskRefused was told so far.
+func (e *events) refusals() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.refused)
 }

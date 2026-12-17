@@ -51,11 +51,27 @@ func heardWithin(t *testing.T, ch <-chan ListChange) ListChange {
 // ADR-0036 §3, §10: the core holds a GET listener in each caller's session with a legacy upstream, as
 // byward's own request with the caller's identity. A list_changed the upstream sends on it reaches
 // that caller's streams on this replica and the store, never another caller's; any other message on
-// it is passed over.
+// it is passed over. A session of a client that elicits, which parked calls key apart (#976), is
+// listened in as well.
 func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit []func(*http.Request)
+	}{
+		{"a client that cannot elicit", nil},
+		{"a client that elicits", []func(*http.Request){elicits(`{}`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { aListChangeReachesItsCallersStreamsOnly(t, tc.edit) })
+	}
+}
+
+func aListChangeReachesItsCallersStreamsOnly(t *testing.T, edit []func(*http.Request)) {
 	l := &legacyUpstream{notices: make(chan string)}
 	events := memstore.New()
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+	clock := fakeclock.New(time.Now())
+	parks := withParks(t, clock, false)
+	g := legacyUpGateway(t, clock, l, func(c *Config) {
+		parks(c)
 		c.Resource, c.Changes, c.Events, c.Replica = "g", NewHub(), events, "r1"
 	})
 	t.Cleanup(func() { _ = g.Close(context.Background()) })
@@ -63,7 +79,7 @@ func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.
 	defer cancel()
 	bob, cancel2 := g.c.Changes.Subscribe("g", "user\x00u2")
 	defer cancel2()
-	postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+	postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}, edit...)
 	waitFor(t, func() bool { gets, _, _ := getState(l); return len(gets) == 1 })
 	if gets, _, _ := getState(l); gets[0] != "s1/u1 own=true" {
 		t.Errorf("GET %s, want byward's own in u1's session s1", gets[0])

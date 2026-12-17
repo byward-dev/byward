@@ -98,8 +98,8 @@ func catalogUpstream(down *atomic.Bool, tools, prompts, uris []string) http.Hand
 
 // modern sends method to the gateway resource as a 2026-07-28 client does, with the bearer token, the
 // mirrored headers and the protocol version in _meta; name is a tools/call's tool, a prompts/get's
-// prompt or a resources/read's URI, else "".
-func (e *severalEnv) modern(bearer, method, name string) *httptest.ResponseRecorder {
+// prompt or a resources/read's URI, else "". Each edit then changes the params.
+func (e *severalEnv) modern(bearer, method, name string, edit ...func(params map[string]any)) *httptest.ResponseRecorder {
 	e.t.Helper()
 	params := map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": gateway.Version}}
 	h := mcpHeader(bearer)
@@ -111,6 +111,9 @@ func (e *severalEnv) modern(bearer, method, name string) *httptest.ResponseRecor
 			params["arguments"] = map[string]any{}
 		}
 		h.Set("Mcp-Name", mcpheader.HeaderValue(name))
+	}
+	for _, ed := range edit {
+		ed(params)
 	}
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": method, "params": params})
 	return e.rpcWith(gatewayResource, h, string(body))
@@ -835,6 +838,8 @@ func legacyHTTPUpstream() http.HandlerFunc {
 			var got string
 			select {
 			case got = <-answered:
+			case <-r.Context().Done(): // the gateway cancelled the call
+				return
 			case <-time.After(5 * time.Second):
 				got = "no answer"
 			}
@@ -865,12 +870,12 @@ func TestAGetAnotherReplicaHoldsIsCountedForItsResourceAndUpstream(t *testing.T)
 }
 
 // A 2025-11-25 upstream behind a gateway resource, through the real relay: its request during a
-// call reaches the gateway as it streams and gets -32602, its session's GET listener and, at
+// call reaches the gateway as it streams and gets -32602, audited and counted, its session's GET listener and, at
 // shutdown, its DELETE each carry the upstream's own credential and an identity assertion, as its
 // calls did, and never the client's token (ADR-0036 §3, invariants 1, 16). The call's audit record keeps the call's own
 // assertion, not that of byward's answer to the upstream's request (§15).
 func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *testing.T) {
-	e := severalServerWith(t, severalOptions{gateway: true})
+	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
 	set := jwks(t, e.public, "mcp.example.com")
 	e.ups[resourceB].Handler = legacyHTTPUpstream()
 	access, _ := e.tokenFor(gatewayResource)
@@ -880,6 +885,13 @@ func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *
 	call := readAnswer(t, e.modern(access, "tools/call", "b_y"))
 	if len(call.Result.Content) != 1 || !strings.Contains(call.Result.Content[0].Text, `"code":-32602`) || !strings.Contains(call.Result.Content[0].Text, `"id":9`) {
 		t.Fatalf("b_y answered %+v; want it to end after the upstream got -32602 for its elicitation", call)
+	}
+	refused := auditRecords(t, e.logs.String(), audit.UpstreamRequestRefused) // the client declared no elicitation
+	if len(refused) != 1 || refused[0]["reason"] != "not_declared" || refused[0]["upstream"] != "b" || refused[0]["mcp_method"] != "elicitation/create" || refused[0]["user_key"] == nil {
+		t.Errorf("upstream_request_refused records %v, want one for b's elicitation, not_declared, with the caller", refused)
+	}
+	if want := `byward_gateway_upstream_request_refused_total{reason="not_declared",resource="g",upstream="b"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
+		t.Errorf("/metrics has no %s", want)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

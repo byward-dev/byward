@@ -146,6 +146,10 @@ _Avoid_: group (alone; it means an IdP group in the **access gate** and **caller
 A named list of an **upstream**'s exact tool names, defined per upstream and used by its **tool permissions**. Unlike a **tool group**, it decides access.
 _Avoid_: tool group, bundle
 
+**Parked call** (ADR-0036 §3):
+A call to a 2025-11-25 **upstream** in **gateway mode** that waits for its 2026-07-28 client's answer to the upstream's elicitation: the client gets `input_required` with a sealed `requestState`, and its retry carries the answer back to the waiting call, round after round, for at most the park time.
+_Avoid_: suspended call, pending call, held request
+
 **Consent**:
 The **user**'s explicit, per-**MCP client** approval recorded by the **broker** before it forwards an authorization request to the **IdP** (required by the MCP security best practices against the confused-deputy problem).
 _Avoid_: approval, authorization (alone)

@@ -83,6 +83,14 @@ type Config struct {
 	// takes a default.
 	EraFor, SessionIdle time.Duration
 	MaxSessions         int
+	// Parks configures parked calls (park.go); ParkFor is how long a call waits parked, ParkTime when
+	// zero.
+	Parks   Parks
+	ParkFor time.Duration
+	// AskRefused is told each request an upstream sent during a call that byward refused, by method
+	// (one of the spec's, or "" for another) and reason (AskNotDeclared, AskParkCap, AskUnsupported):
+	// audited and counted. r is the request the call is bound to.
+	AskRefused func(r *http.Request, upstream, method, reason string)
 	// Omitted is told each upstream left out of a list of k, and why (§5: audited and counted).
 	Omitted func(r *http.Request, k *Kind, upstream, reason string)
 	// Contended is told each GET listener's GET that upstream refused because another replica holds
@@ -104,7 +112,7 @@ type Config struct {
 	// Permit decides whether r's caller may see and use name, an item of kind k of upstream as the
 	// upstream names it, and by which rule (§4, §11); nil when no upstream has tool permissions, so
 	// every item is the caller's. It is asked where the caller's catalogue is built, so a list and a
-	// call decide alike. A refused name answers as a missing one; Refused is told of a call to it,
+	// call decide alike, and again at each resume of a parked call (§3 as amended). A refused name answers as a missing one; Refused is told of a call to it,
 	// with the upstream and its own name (§15: audited as refused).
 	Permit  func(r *http.Request, k *Kind, upstream, name string) (rule string, ok bool)
 	Refused func(r *http.Request, k *Kind, upstream, name string)
@@ -135,6 +143,10 @@ var ReplicaLocal = map[string]Local{
 	"Gateway.hidden": {"the tools, prompts and resources already warned about for their names (§6)", "a warning once per replica"},
 	"Gateway.retries": {"the background retries of left-out upstreams' lists, and when each last answered (§5)",
 		"each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
+	"Gateway.parks": {"the calls parked on a legacy upstream's elicitation, waiting for their clients' answers (§3)",
+		"until the store relay (#977), no upstream is told of elicitation on a shared store (Parks.Shared), so no call parks there"},
+	"Gateway.replica": {"this replica's random ID, which each requestState it seals names (§3 as amended)",
+		"a state naming another replica's ID resumes no call here; the store relay (#977) will carry its answer there"},
 	"Gateway.states": {"each upstream's era, and the callers' sessions with a 2025-11-25 upstream (§3)",
 		"a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
 			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10)"},
@@ -147,6 +159,8 @@ type Gateway struct {
 	hidden  *onceSet
 	retries *retries
 	states  map[string]*upstreamState // by upstream name
+	parks   *parkTable
+	replica string // this replica's random ID, which a requestState names (§3 as amended)
 }
 
 // New is the handler of a gateway resource configured by c.
@@ -169,16 +183,23 @@ func New(c Config) *Gateway {
 	c.EraFor = cmp.Or(c.EraFor, defaultEraFor)
 	c.SessionIdle = cmp.Or(c.SessionIdle, defaultSessionIdle)
 	c.MaxSessions = cmp.Or(c.MaxSessions, defaultMaxSessions)
+	c.ParkFor = cmp.Or(c.ParkFor, ParkTime)
 	c.Upstreams = slices.Clone(c.Upstreams)
 	states := map[string]*upstreamState{}
 	for i := range c.Upstreams {
 		u := &c.Upstreams[i]
 		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{},
-			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime, revoked: c.Revoked, contended: c.Contended}
+			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime, revoked: c.Revoked, contended: c.Contended,
+			elicit: c.Parks.Box != nil && !c.Parks.Shared, perCaller: max(c.Parks.PerCaller, 1), parked: map[string]int{}}
+		if c.AskRefused != nil {
+			name := u.Name
+			u.st.refused = func(r *http.Request, method, reason string) { c.AskRefused(r, name, method, reason) }
+		}
 		u.st.c = conn{u: *u, log: c.Log}
 		states[u.Name] = u.st
 	}
-	g := &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries(), states: states}
+	g := &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries(), states: states,
+		parks: &parkTable{m: map[string]*parked{}}, replica: randomID()}
 	for _, u := range c.Upstreams {
 		u.st.heard = func(caller string, k *Kind) { g.announce(caller, u.Name, k) }
 	}
@@ -354,6 +375,12 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: a "+k.Noun+" "+k.key()+" is required"))
 		return
 	}
+	// A resume stays off the catalogue path, so no upstream is asked for a list, but it is a request:
+	// resume asks Permit again from the caller's current token (§11, invariant 26).
+	if sealed, ok := stateOf(req.params); ok { // the client's answer to a parked call: no upstream is asked for a list
+		g.resume(w, req, k, name, sealed)
+		return
+	}
 	cat := g.catalogue(req, k, false)
 	e, ok := cat.lookup(name)
 	if !ok { // the only "unknown" path: a hidden name answers as a missing one (§11, §20)
@@ -378,6 +405,10 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 	if err != nil {
 		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", e.upstream, "error", err)
 		writeJSON(w, http.StatusOK, unavailable(req.id, k, e.upstream))
+		return
+	}
+	if res.asked != nil {
+		g.park(w, req, k, e, name, res.asked, res.ask)
 		return
 	}
 	writeJSON(w, http.StatusOK, res.withID(req.id))

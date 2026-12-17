@@ -49,10 +49,11 @@ type auth struct {
 type unit struct {
 	validator resource.Validator
 	// sessions binds legacy-era MCP sessions to the user (ADR-0004 §2, invariant 13); nil for a gateway
-	// resource, which seals its own (gatewaySessions).
+	// resource, which seals its own (gateway).
 	sessions func(http.Handler) http.Handler
-	// gatewaySessions seals a gateway resource's 2025-11-25 client sessions (ADR-0036 §10).
-	gatewaySessions gateway.Sessions
+	// gateway seals a gateway resource's 2025-11-25 client sessions (ADR-0036 §10) and its parked
+	// calls' requestState (§3 as amended).
+	gateway gatewaySeals
 	// upstreams are what each of the resource's upstreams presents, in Resource.Upstreams' order.
 	upstreams []upstreamUnit
 	// revoked reports whether an identity's token is revoked by now, by the deny list's own check
@@ -202,7 +203,8 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	}
 	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, app)}
 	if r.IsGateway() { // its session state is its own, sealed as raw JSON, not inside a binding (§17, P5-4)
-		u.gatewaySessions = gateway.Sessions{Box: w.parts.gatewayBox, Lifetime: w.broker.GrantLifetime(), Rejected: sessionRejected(w.o.Audit)}
+		u.gateway = gatewaySeals{sessions: gateway.Sessions{Box: w.parts.gatewayBox, Lifetime: w.broker.GrantLifetime(), Rejected: sessionRejected(w.o.Audit)},
+			parks: gateway.Parks{Box: w.parts.requestStateBox, Shared: w.cfg.StorePostgresDSN != "", PerCaller: MaxParkedPerCaller}}
 	} else {
 		u.sessions = func(next http.Handler) http.Handler {
 			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: resourceUpstreamID(r), User: signedInUser,

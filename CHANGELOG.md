@@ -124,6 +124,17 @@ What changed in each byward release, for the operators who run it. The format fo
     its effective access shows what each app caller set reaches.
     `BYWARD_APP_ROLES` and `BYWARD_APP_CLIENT_IDS` are refused beside a resources file, where
     app-only tokens were refused before ([#975](https://github.com/byward-dev/byward/issues/975)).
+  - A 2025-11-25 upstream's tool may ask the user a question: when the client declares form
+    elicitation, byward declares it to the upstream too, answers the client `input_required`
+    with the upstream's question and a sealed `requestState`, and sends the client's answer back to
+    the upstream, over as many rounds as it asks. The call waits up to 10 minutes for each answer,
+    holding its in-flight slot, and is then cancelled at the upstream. A caller parks at most 16
+    calls on one upstream; past that, and for a question in URL mode, the upstream gets `-32602`.
+    Each request of an upstream's that byward refuses is logged in the `upstream_request_refused`
+    audit event and counted in `byward_gateway_upstream_request_refused_total`. A `requestState` of
+    another caller or tool, or one already used, gets `-32602` and reaches no upstream. Each answer is decided again by the tool permissions: one withdrawn while the call waited ends the call. With the
+    PostgreSQL store calls are not parked yet: the upstream still gets `-32602` for its question
+    ([#976](https://github.com/byward-dev/byward/issues/976); several replicas: [#977](https://github.com/byward-dev/byward/issues/977)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

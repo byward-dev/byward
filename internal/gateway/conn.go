@@ -29,6 +29,10 @@ type conn struct {
 type response struct {
 	Result json.RawMessage
 	Error  json.RawMessage
+	// asked is a legacy upstream's call parked on its elicitation/create, ask (park.go): the call
+	// waits for its client's answer, and has neither a result nor an error yet.
+	asked *exchange
+	ask   []byte
 }
 
 // withID is r as the answer to the client's request id.

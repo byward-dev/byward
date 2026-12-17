@@ -1,0 +1,556 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
+	"github.com/byward-dev/byward/internal/token"
+)
+
+// elicits is a request edit: its client declares that it answers elicitation, with caps the value of
+// clientCapabilities.elicitation. It rewrites the body as the edit in
+// TestARequestWaitsForAnotherOpeningOnlyWithinItsOwnTime does (a second copy).
+func elicits(caps string) func(*http.Request) {
+	return func(r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		body = bytes.Replace(body, []byte(`/clientCapabilities":{}`), []byte(`/clientCapabilities":{"elicitation":`+caps+`}`), 1)
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	}
+}
+
+// withParks is a Config edit: calls park, their requestState sealed by a key of its own, up to 16 per
+// caller, as MaxParkedPerCaller has it in internal/server.
+func withParks(t *testing.T, clock *fakeclock.Clock, shared bool) func(*Config) {
+	t.Helper()
+	box, err := token.NewBox(legacyRing(t), token.PurposeRequestState, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(c *Config) { c.Parks = Parks{Box: box, Shared: shared, PerCaller: 16} }
+}
+
+// inputRequired is the requestState of an input_required answer asking for one elicitation, or
+// fails t.
+func inputRequired(t *testing.T, out map[string]any) string {
+	t.Helper()
+	res, _ := out["result"].(map[string]any)
+	reqs, _ := res["inputRequests"].(map[string]any)
+	ask, _ := reqs["elicitation"].(map[string]any)
+	state, _ := res["requestState"].(string)
+	if res["resultType"] != "input_required" || ask["method"] != "elicitation/create" || len(reqs) != 1 || !strings.HasPrefix(state, "byw_rs_") {
+		t.Fatalf("answered %v, want input_required asking for one elicitation, with a byw_rs_ requestState", out)
+	}
+	return state
+}
+
+// served is postAs as net/http serves a request: its context ends once its answer is written, so a
+// parked call must outlive the request that parked it.
+func served(g http.Handler, subject, method, params string, edit ...func(*http.Request)) map[string]any {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, out := postAs(g, "user", subject, method, params, time.Time{}, append([]func(*http.Request){func(r *http.Request) { *r = *r.WithContext(ctx) }}, edit...)...)
+	return out
+}
+
+// park calls l_x as caller subject, whose client answers elicitation, and is its requestState.
+func park(t *testing.T, g http.Handler, subject string) string {
+	t.Helper()
+	return inputRequired(t, served(g, subject, "tools/call", `"name":"l_x"`, elicits(`{}`)))
+}
+
+// resumeParams are the params of a call l_x that answers state with an accepted elicitation.
+func resumeParams(state, n string) string {
+	return `"name":"l_x","requestState":"` + state + `","inputResponses":{"elicitation":{"action":"accept","content":{"n":` + n + `}}}`
+}
+
+// A call whose upstream asks for an elicitation is parked: its client, which declared elicitation,
+// gets input_required with byward's requestState, and its answer goes to the upstream as the answer
+// to the upstream's own request, on the call's own in-flight slot (WithinCall), round after round,
+// until the call's result (§3 as amended, design D). The call outlives each request that carries it.
+// Each state is spent once: a replay, of a round already answered while the next is parked or of a
+// call that ended, resumes nothing and reaches no upstream.
+func TestACallParksOnTheUpstreamsElicitationAndTheClientsAnswersResumeIt(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{ask: "elicitation/create", rounds: 2}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) { c.Parks.PerCaller = 1 }) // each round's answer frees its place
+	out := served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`))
+	first := inputRequired(t, out)
+	ask := out["result"].(map[string]any)["inputRequests"].(map[string]any)["elicitation"].(map[string]any)
+	if msg, _ := ask["params"].(map[string]any)["message"].(string); msg != "round 1" {
+		t.Errorf("the input request asks %v, want the upstream's own params", ask)
+	}
+	second := inputRequired(t, served(g, "tid:oid", "tools/call", resumeParams(first, "1"), elicits(`{}`)))
+	if second == first {
+		t.Error("the second round's requestState is the first's")
+	}
+	sent := len(l.sentFrom(0))
+	if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(first, "9"), elicits(`{}`))); reason != StateExpired || len(l.sentFrom(sent)) != 0 {
+		t.Errorf("round 1's state, replayed while round 2 is parked: reason %q and %d upstream requests, want %s and none", reason, len(l.sentFrom(sent)), StateExpired)
+	}
+	text := answerText(served(g, "tid:oid", "tools/call", resumeParams(second, "2"), elicits(`{}`)))
+	for _, w := range []string{`s1:x:`, `{"id":"up-1","jsonrpc":"2.0","result":{"action":"accept","content":{"n":1}}}`, `{"id":"up-2","jsonrpc":"2.0","result":{"action":"accept","content":{"n":2}}}`} {
+		if !strings.Contains(text, w) {
+			t.Errorf("the call answered %s, want it to hold %s", text, w)
+		}
+	}
+	l.mu.Lock()
+	caps, outside := slices.Clone(l.caps), l.outside
+	l.mu.Unlock()
+	if len(caps) != 1 || caps[0] != `{"elicitation":{}}` || outside != 0 {
+		t.Errorf("sessions declared %v, %d answers outside their call's slot; want one declaring elicitation, none outside", caps, outside)
+	}
+	sent = len(l.sentFrom(0))
+	for _, state := range []string{first, second} {
+		if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(state, "3"), elicits(`{}`))); reason != StateExpired {
+			t.Errorf("a state replayed after its call ended: reason %q, want %s", reason, StateExpired)
+		}
+	}
+	if len(l.sentFrom(sent)) != 0 {
+		t.Errorf("replays sent the upstream %d requests, want none", len(l.sentFrom(sent)))
+	}
+}
+
+// Only tools/call, prompts/get and resources/read may answer input_required (2026-07-28), so only
+// their calls park.
+func TestOnlyACallThatMayAnswerInputRequiredParks(t *testing.T) {
+	for method, want := range map[string]bool{Tools.call: true, Prompts.call: true, Resources.call: true,
+		Tools.list: false, Prompts.list: false, Resources.list: false, "resources/templates/list": false, "completion/complete": false} {
+		if got := parkable(method); got != want {
+			t.Errorf("%s parks: %v, want %v", method, got, want)
+		}
+	}
+}
+
+// An elicitation the upstream sends during a list, which its client cannot answer with input_required,
+// is refused with -32602 and the list goes on, though the client can answer elicitation.
+func TestAnElicitationDuringAListIsRefusedNotParked(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{ask: "elicitation/create", listAsk: true}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+	_, out := post(g, "tools/list", "", time.Time{}, elicits(`{}`))
+	if got := listed(t, Tools, out); !slices.Contains(got, "l_x") {
+		t.Errorf("tools %v, want l_x listed", got)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.answers) != 1 || !strings.Contains(l.answers[0], `"code":-32602`) {
+		t.Errorf("byward answered the upstream %v, want its elicitation refused with -32602", l.answers)
+	}
+}
+
+// refusedState is the data.reason of a -32602 "Invalid or expired requestState", or "" for any other
+// answer.
+func refusedState(out map[string]any) string {
+	e, _ := out["error"].(map[string]any)
+	data, _ := e["data"].(map[string]any)
+	if e["code"] != float64(-32602) || e["message"] != "Invalid or expired requestState" || data["hint"] == nil {
+		return ""
+	}
+	reason, _ := data["reason"].(string)
+	return reason
+}
+
+// A requestState of byward's resumes only the call it names, for the caller it was given to: another
+// caller's, another tool's or another method's, a tampered one, or one a gateway without parks gets,
+// is -32602 with its reason over HTTP 200, and no upstream is asked anything. The parked call still
+// waits for its own client.
+func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{ask: "elicitation/create"}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+	state := park(t, g, "tid:oid")
+	tampered := state[:len(state)-2] + map[bool]string{true: "AA", false: "AB"}[strings.HasSuffix(state, "AB")]
+	noParks := legacyUpGateway(t, clock, l)
+	for _, c := range []struct {
+		name    string
+		g       http.Handler
+		subject string
+		method  string
+		params  string
+		reason  string
+	}{
+		{"another caller", g, "tid:other", "tools/call", resumeParams(state, "1"), StateOtherCaller},
+		{"another tool", g, "tid:oid", "tools/call", strings.Replace(resumeParams(state, "1"), "l_x", "a_x", 1), StateOtherCall},
+		{"another method", g, "tid:oid", "prompts/get", resumeParams(state, "1"), StateOtherCall},
+		{"a tampered state", g, "tid:oid", "tools/call", resumeParams(tampered, "1"), StateUnreadable},
+		{"a state that is not one", g, "tid:oid", "tools/call", resumeParams("byw_rs_x", "1"), StateUnreadable},
+		{"a gateway without parks", noParks, "tid:oid", "tools/call", resumeParams(state, "1"), StateUnreadable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sent := len(l.sentFrom(0))
+			code, out := postAs(c.g, "user", c.subject, c.method, c.params, time.Time{}, elicits(`{}`))
+			if reason := refusedState(out); code != http.StatusOK || reason != c.reason {
+				t.Errorf("answered %d %v, want 200 and -32602 with reason %s", code, out, c.reason)
+			}
+			if len(l.sentFrom(sent)) != 0 {
+				t.Errorf("the upstream was sent %d requests, want none", len(l.sentFrom(sent)))
+			}
+		})
+	}
+	for _, responses := range []string{`{"other":{}}`, `{"elicitation":null}`, `{"elicitation":"yes"}`} { // none spends the state
+		sent := len(l.sentFrom(0))
+		out := served(g, "tid:oid", "tools/call", `"name":"l_x","requestState":"`+state+`","inputResponses":`+responses, elicits(`{}`))
+		if e, _ := out["error"].(map[string]any); e["code"] != float64(-32602) || refusedState(out) != "" || len(l.sentFrom(sent)) != 0 {
+			t.Errorf("inputResponses %s answered %v, want -32602 invalid params, with no upstream request", responses, out)
+		}
+	}
+	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"n":1`) {
+		t.Errorf("the caller's own answer, after the refusals, answered %s; want the call's result", text)
+	}
+}
+
+// A requestState without byward's prefix is the upstream's own: it passes through untouched, and the
+// call is routed as any other.
+func TestAStateWithoutBywardsPrefixPassesThrough(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+	_, out := post(g, "tools/call", `"name":"l_x","requestState":"theirs","inputResponses":{"q":{}}`, time.Time{}, elicits(`{}`))
+	if text := answerText(out); text != "s1:x" {
+		t.Errorf("answered %s, want the upstream's s1:x", text)
+	}
+	l.mu.Lock()
+	body := l.bodies[len(l.bodies)-1]
+	l.mu.Unlock()
+	if !strings.Contains(body, `"requestState":"theirs"`) {
+		t.Errorf("the upstream was sent %s, want the state untouched", body)
+	}
+}
+
+// A client that cannot answer an elicitation never gets input_required (Q1 of #976): its session
+// declares no elicitation, and an elicitation/create the upstream sends anyway gets -32602, as
+// 2025-11-25 tells a client to answer. So does every client while parks are off, or on a store shared
+// by several replicas, until the store relay (#977, interim E); and an elicitation in URL mode, which
+// the session did not declare (it declares form). Each refusal is told to AskRefused.
+func TestAClientThatCannotAnswerIsNeverAskedAndItsSessionDeclaresNoElicitation(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		parks    bool
+		shared   bool
+		caps     string // the client's elicitation capability; none when ""
+		mode     string // the upstream's ask's mode
+		declared string // what the session declared
+	}{
+		{"a client without the capability", true, false, "", "", `{}`},
+		{"a client that answers only URL elicitations", true, false, `{"url":{}}`, "", `{}`},
+		{"parks off", false, false, `{}`, "", `{}`},
+		{"a shared store", true, true, `{}`, "", `{}`},
+		{"an upstream asking in URL mode", true, false, `{"form":{},"url":{}}`, "url", `{"elicitation":{}}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &legacyUpstream{ask: "elicitation/create", mode: c.mode}
+			var edit []func(*Config)
+			if c.parks {
+				edit = append(edit, withParks(t, clock, c.shared))
+			}
+			g, ev := legacyUpGatewayEvents(t, clock, l, edit...)
+			var req []func(*http.Request)
+			if c.caps != "" {
+				req = append(req, elicits(c.caps))
+			}
+			text := answerText(served(g, "tid:oid", "tools/call", `"name":"l_x"`, req...))
+			if !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"code":-32602`) {
+				t.Errorf("the call answered %s; want the upstream's result, its elicitation refused with -32602", text)
+			}
+			if len(l.caps) != 1 || l.caps[0] != c.declared {
+				t.Errorf("sessions declared %v, want one declaring %s", l.caps, c.declared)
+			}
+			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create not_declared"}) {
+				t.Errorf("refusals told %v, want the one elicitation, not declared", got)
+			}
+		})
+	}
+}
+
+// One caller's parked calls on an upstream are capped (Parks.PerCaller): the ask past the cap gets
+// -32602, its call goes on to the upstream's result, and the refusal is told to AskRefused (audited,
+// counted and logged). Another caller still calls and parks on that upstream, and the first caller's
+// parked call still resumes, which frees its place.
+func TestACallersParkedCallsAreCappedAndAnotherCallerStillParks(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		t.Run(fmt.Sprint("cap ", n), func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &legacyUpstream{ask: "elicitation/create"}
+			g, ev := legacyUpGatewayEvents(t, clock, l, withParks(t, clock, false), func(c *Config) { c.Parks.PerCaller = n })
+			t.Cleanup(func() { _ = g.Close(context.Background()) }) // its parked calls end with it: readers() counts no leftover
+			var states []string
+			for range n {
+				states = append(states, park(t, g, "tid:a"))
+			}
+			text := answerText(served(g, "tid:a", "tools/call", `"name":"l_x"`, elicits(`{}`)))
+			if !strings.Contains(text, `"code":-32602`) || !strings.Contains(text, "too many calls waiting") {
+				t.Errorf("a's call past its cap answered %s; want the upstream's result, its elicitation refused with -32602", text)
+			}
+			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create park_cap"}) {
+				t.Errorf("refusals told %v, want one park_cap", got)
+			}
+			l.mu.Lock()
+			outside := l.outside
+			l.mu.Unlock()
+			if outside != 0 {
+				t.Errorf("%d answers outside their call's slot, want none", outside)
+			}
+			park(t, g, "tid:b")
+			if text := answerText(served(g, "tid:a", "tools/call", resumeParams(states[0], "1"), elicits(`{}`))); !strings.Contains(text, `"n":1`) {
+				t.Errorf("a's parked call, resumed, answered %s; want its result", text)
+			}
+			park(t, g, "tid:a") // its parked call resumed: a parks again
+		})
+	}
+}
+
+// An upstream's elicitation in form mode parks, its mode given or not (2025-11-25: none is form, and an
+// SDK may send form); one in a mode the session did not declare is refused with -32602.
+func TestAFormElicitationParksWhateverItsModeField(t *testing.T) {
+	for _, c := range []struct {
+		mode  string
+		parks bool
+	}{{"", true}, {"form", true}, {"url", false}, {"other", false}} {
+		t.Run(c.mode, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &legacyUpstream{ask: "elicitation/create", mode: c.mode}
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+			t.Cleanup(func() { _ = g.Close(context.Background()) })
+			out := served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`))
+			res, _ := out["result"].(map[string]any)
+			if parked := res["resultType"] == "input_required"; parked != c.parks {
+				t.Errorf("the call answered %s; want parked %v", answerText(out), c.parks)
+			}
+		})
+	}
+}
+
+// One caller's clients that can and cannot answer get a session each, and only the session of the one
+// that can declares elicitation: at most two per caller. A client answers a form elicitation when its
+// clientCapabilities hold elicitation empty (form, as 2025-11-25 reads it) or with form, URL mode
+// beside it or not.
+func TestACallerHasASessionThatDeclaresElicitationAndOneThatDoesNot(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+	var texts []string
+	for _, req := range [][]func(*http.Request){{elicits(`{}`)}, nil, {elicits(`{"form":{}}`)}, {elicits(`{"form":{},"url":{}}`)},
+		{elicits(`{"url":{}}`)}, {elicits(`null`)}, {elicits(`true`)}} {
+		_, out := post(g, "tools/call", `"name":"l_x"`, time.Time{}, req...)
+		texts = append(texts, answerText(out))
+	}
+	if want := []string{"s1:x", "s2:x", "s1:x", "s1:x", "s2:x", "s2:x", "s2:x"}; strings.Join(texts, " ") != strings.Join(want, " ") {
+		t.Errorf("calls answered %v, want %v", texts, want)
+	}
+	if want := []string{`{"elicitation":{}}`, `{}`}; strings.Join(l.caps, " ") != strings.Join(want, " ") {
+		t.Errorf("sessions declared %v, want %v", l.caps, want)
+	}
+}
+
+// readers is how many goroutines read a call's stream from an upstream now (exchange.read).
+//
+// Like tracing's ending_test.go, it reads every goroutine's stack.
+func readers() int {
+	buf := make([]byte, 1<<22)
+	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "gateway.(*exchange).read(")
+}
+
+// endedAtUpstream waits until l has been told call 3 is cancelled (1 is initialize, 2 tools/list) and
+// every call's handler returned, which frees its in-flight slot, or fails t.
+func endedAtUpstream(t *testing.T, l *legacyUpstream) {
+	t.Helper()
+	waitFor(t, func() bool { // the upstream told the call is cancelled
+		cancels, done := l.cancelled()
+		return slices.Equal(cancels, []string{"3"}) && done
+	})
+}
+
+// freed checks that the session of caller tid:oid, s, is free: once idle, another caller's request
+// ends it.
+func freed(t *testing.T, g *Gateway, clock *fakeclock.Clock, l *legacyUpstream, s string) {
+	t.Helper()
+	clock.Advance(g.c.SessionIdle)
+	postAs(g, "user", "u9", "tools/list", "", time.Time{})
+	g.states["l"].closing.Wait()
+	if _, deletes, _ := l.record(); !slices.Contains(deletes, s+"/tid:oid") {
+		t.Errorf("DELETEs %v, want the idle %s ended: no request holds it", deletes, s)
+	}
+}
+
+// A parked call ends past its park time, or when the gateway closes: it is cancelled at the upstream,
+// whose handler returns (so the in-flight slot it held is free), its session is free for the next
+// call, its stream's reader is gone, even with a second ask of the upstream's still unread, and its
+// state then resumes nothing.
+func TestAParkedCallEndsPastItsParkTimeOrAtClose(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		parkFor time.Duration
+		closes  bool
+	}{
+		{"its park time", 1100 * time.Millisecond, false}, // a state is sealed to the second; its seal expires too
+		{"Close", time.Hour, true},                        // its seal still opens: the call is gone
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &legacyUpstream{ask: "elicitation/create", burst: true}
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(cfg *Config) { cfg.ParkFor, cfg.Parks.PerCaller = c.parkFor, 1 })
+			t.Cleanup(func() { _ = g.Close(context.Background()) })
+			before := readers()
+			state := park(t, g, "tid:oid")
+			if readers() <= before { // else a renamed reader would pass the check below unseen
+				t.Fatalf("%d stream readers while parked, want more than %d", readers(), before)
+			}
+			if c.closes {
+				_ = g.Close(context.Background())
+			}
+			endedAtUpstream(t, l)
+			waitFor(t, func() bool { return readers() == before }) // the call's stream reader gone
+			if !c.closes {
+				clock.Advance(c.parkFor + time.Second)
+			}
+			sent := len(l.sentFrom(0))
+			if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired || len(l.sentFrom(sent)) != 0 {
+				t.Errorf("the state: reason %q and %d upstream requests, want %s and none", reason, len(l.sentFrom(sent)), StateExpired)
+			}
+			if !c.closes { // Close ends every session itself
+				freed(t, g, clock, l, "s1")
+				l.mu.Lock()
+				l.burst = false
+				l.mu.Unlock()
+				park(t, g, "tid:oid") // its place under the cap of 1 is free
+			}
+		})
+	}
+}
+
+// A client that gives up on its resumed call cancels it at the upstream, as any call its client gives
+// up on, and its session is free.
+func TestAResumedCallItsClientGivesUpOnIsCancelled(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{ask: "elicitation/create", stall: true}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+	state := park(t, g, "tid:oid")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		post(g, "tools/call", resumeParams(state, "1"), time.Time{}, elicits(`{}`), func(r *http.Request) { *r = *r.WithContext(ctx) })
+	}()
+	waitFor(t, func() bool { // the upstream holds the answer
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return len(l.answers) == 1
+	})
+	cancel() // the client gives up
+	<-done
+	endedAtUpstream(t, l)
+	freed(t, g, clock, l, "s1")
+}
+
+// A parked call whose answer the upstream does not acknowledge ends: its client gets unavailable, and
+// the call is cancelled at the upstream.
+func TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{ask: "elicitation/create"}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+	state := park(t, g, "tid:oid")
+	l.mu.Lock()
+	l.failAck = http.StatusInternalServerError
+	l.mu.Unlock()
+	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.Contains(text, "temporarily unavailable") {
+		t.Errorf("the resumed call answered %s, want the upstream unavailable", text)
+	}
+	endedAtUpstream(t, l)
+}
+
+// A resume is a request, so the tool permissions decide it again from the caller's current token
+// (§11, invariant 26), carried here by each request's own header: still allowed, it is routed under
+// the rule that allows it now; withdrawn while the call was parked, the resume is answered as a
+// hidden name is, told to Refused, and the call is cancelled at the upstream, which never gets the
+// answer. With no tool permissions, each resume is routed under no rule.
+func TestAResumeIsDecidedAgainByTheToolPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		noRules bool   // Config.Permit is nil: no upstream has tool permissions
+		atPark  string // the rule that allows the call when it parks
+		atRetry string // the rule that allows it at the resume; withdrawn when ""
+		routed  []string
+		refused []string
+	}{
+		{"still allowed", false, "rule-1", "rule-2", []string{"l/x rule-1", "l/x rule-2"}, nil},
+		{"withdrawn", false, "rule-1", "", []string{"l/x rule-1"}, []string{"l/x "}},
+		{"no tool permissions", true, "", "any", []string{"l/x ", "l/x "}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &legacyUpstream{ask: "elicitation/create"}
+			// token is a request whose caller's token grants rule; none when "".
+			token := func(rule string) func(*http.Request) {
+				return func(r *http.Request) {
+					if rule != "" {
+						r.Header.Set("X-Test-Rule", rule)
+					}
+				}
+			}
+			var routed, refused []string // as TestARefusedNameIsMissingFromListsAndAnsweredAsOneNoUpstreamServes records it
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) {
+				if !tc.noRules {
+					c.Permit = func(r *http.Request, _ *Kind, u, name string) (string, bool) { // the upstream's own name, as route asks it
+						rule := r.Header.Get("X-Test-Rule")
+						return rule, rule != "" && u == "l" && name == "x"
+					}
+				}
+				c.Refused = func(r *http.Request, _ *Kind, u, name string) { // with the token of the request refused
+					refused = append(refused, u+"/"+name+" "+r.Header.Get("X-Test-Rule"))
+				}
+				c.Routed = func(_ *http.Request, _ *Kind, u, name, rule string) { routed = append(routed, u+"/"+name+" "+rule) }
+			})
+			first := inputRequired(t, served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`), token(tc.atPark)))
+			out := served(g, "tid:oid", "tools/call", resumeParams(first, "1"), elicits(`{}`), token(tc.atRetry))
+			if !slices.Equal(routed, tc.routed) || !slices.Equal(refused, tc.refused) {
+				t.Errorf("routed %v and refused %v, want %v and %v", routed, refused, tc.routed, tc.refused)
+			}
+			if tc.atRetry != "" {
+				if res, _ := out["result"].(map[string]any); res["resultType"] != "complete" {
+					t.Errorf("the resume got %v, want the call's result", out)
+				}
+				return
+			}
+			if hidden := served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`)); !reflect.DeepEqual(out, hidden) {
+				t.Errorf("the withdrawn resume got %v, want what a hidden name gets, %v", out, hidden)
+			}
+			endedAtUpstream(t, l)
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if len(l.answers) != 0 {
+				t.Errorf("the upstream got the withdrawn resume's answer: %v, want none", l.answers)
+			}
+		})
+	}
+}
+
+// A parked call's session is in use until the call ends: neither the least recently used past
+// MaxSessions nor idle past SessionIdle, it is never ended under the call, and the answer reaches it
+// (as TestASessionInUseIsNeverEnded has it for a call that has not parked).
+func TestAParkedCallsSessionIsNeverEndedUnderIt(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &legacyUpstream{ask: "elicitation/create"}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) { c.SessionIdle, c.MaxSessions = time.Minute, 1 })
+	state := inputRequired(t, served(g, "u1", "tools/call", `"name":"l_x"`, elicits(`{}`)))
+	clock.Advance(2 * time.Minute)
+	served(g, "u2", "tools/call", `"name":"l_x"`) // past MaxSessions, and u1's is idle
+	g.states["l"].closing.Wait()
+	if _, deletes, _ := l.record(); slices.Contains(deletes, "s1/u1") {
+		t.Errorf("DELETEs %v: u1's session was ended while its call was parked", deletes)
+	}
+	if res, _ := served(g, "u1", "tools/call", resumeParams(state, "1"), elicits(`{}`))["result"].(map[string]any); res["resultType"] != "complete" {
+		t.Errorf("u1's resume got %v, want the call's result", res)
+	}
+}

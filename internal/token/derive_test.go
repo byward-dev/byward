@@ -60,6 +60,7 @@ var derivedKeys = map[Purpose]string{
 	PurposeConsentHint:    "2a2001e85ee25c1c46654fefc39572031813eee7ad1a183fb9aac191668556d4",
 	PurposeMCPSession:     "a06d2ca1eac5e0adbc699957003997a090e32708a236cf402ffcc8b4112e300f",
 	PurposeGatewaySession: "4444187082d58048bfb5c2f7027b8b8861b9cd8289361a8dc3f81d66e8419839",
+	PurposeRequestState:   "9a220c554dadd80540fc218bcc9755a02b94cb42ebe6427b5c992c6260094d29",
 	PurposeAccessToken:    "70fd197fd5fc7dafc15b1094e0e53f0497439b8c4edbd9784e055d9967c75dbb",
 	PurposeCode:           "501bab7b6593a7cfd297cbd3d07bf93bb2d5f93bb072cc9ddd29c3ce16026a9c",
 }
@@ -167,7 +168,7 @@ func sealedArtifacts(t *testing.T) []sealedArtifact {
 		return raw
 	}
 	var as []sealedArtifact
-	for _, p := range []Purpose{"login", "idp-tokens", "consent", "consent-hint", "mcp-session", "gateway-session"} {
+	for _, p := range []Purpose{"login", "idp-tokens", "consent", "consent-hint", "mcp-session", "gateway-session", "request-state"} {
 		b, err := NewBox(ring, p, func() time.Time { return now })
 		if err != nil {
 			t.Fatal(err)
