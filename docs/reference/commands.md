@@ -123,7 +123,7 @@ access resource g, upstream b at http://b:9000/mcp, tools: every one ← every u
   ```
 
   It lists the identity assertion's claims (`BYWARD_ASSERTION_CLAIMS`), with `unverified-email` under
-  `BYWARD_ASSERTION_UNVERIFIED_EMAIL`, and `identity-headers` (`BYWARD_IDENTITY_HEADERS`), for an
+  `BYWARD_ASSERTION_UNVERIFIED_EMAIL` beside `email`, and `identity-headers` (`BYWARD_IDENTITY_HEADERS`), for an
   HTTP upstream. It also lists a downstream token's scopes (`BYWARD_OBO_SCOPES`); with the token
   exchange, its audience (`BYWARD_OBO_AUDIENCE`) and the client that asks for it
   (`BYWARD_OBO_CLIENT_ID`, or the sign-in client). Any change to it is new access, narrowing

@@ -834,9 +834,10 @@ summarised where it decides something.
            may hold spaces, and `--no-new-access` reviews configurations others write, so no field's
            text may stand for another's.
          - _Amended 2026-12-17 (#1059, decided by the coordinating session on the plan):_ a test
-           walks the registry and the resources file's schema, and classifies every setting and key
-           that could change access as part of it, or as never changing it, with a reason; a new
-           one fails the test until it is classified. The sign-in scopes join the IdP value: a scope
+           walks the registry and the resources file's schema, and classifies the settings of every
+           group that can change access, every per-resource setting and every resources-file key as
+           part of it, or as never changing it, with a reason; every other group is out of scope
+           with a reason. A new setting, key or group fails the test until it is classified. The sign-in scopes join the IdP value: a scope
            can decide which claims arrive and shapes the token byward exchanges, which is unverified
            per IdP, so any change fails closed. Each grant also carries what its upstream is sent
            about each caller (`sends`): the identity assertion's claims, the identity headers, and a
