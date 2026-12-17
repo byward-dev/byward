@@ -811,6 +811,11 @@ func legacyHTTPUpstream() http.HandlerFunc {
 		}
 		switch {
 		case r.Method == http.MethodDelete:
+		case r.Method == http.MethodGet: // the session's stream, held until byward lets it go
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
 		case m.Method == "server/discover":
 			http.Error(w, "Bad Request: Missing session ID", http.StatusBadRequest)
 		case m.Method == "initialize":
@@ -840,9 +845,9 @@ func legacyHTTPUpstream() http.HandlerFunc {
 }
 
 // A 2025-11-25 upstream behind a gateway resource, through the real relay: its request during a
-// call reaches the gateway as it streams and gets -32602, and at shutdown its session gets a DELETE
-// that carries the upstream's own credential and an identity assertion, as its calls did, and never
-// the client's token (ADR-0036 §3, invariants 1, 16). The call's audit record keeps the call's own
+// call reaches the gateway as it streams and gets -32602, its session's GET listener and, at
+// shutdown, its DELETE each carry the upstream's own credential and an identity assertion, as its
+// calls did, and never the client's token (ADR-0036 §3, invariants 1, 16). The call's audit record keeps the call's own
 // assertion, not that of byward's answer to the upstream's request (§15).
 func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
@@ -861,17 +866,19 @@ func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *
 	if err := e.srv.closeUpstream(ctx); err != nil {
 		t.Fatalf("closeUpstream: %v", err)
 	}
-	var callReq, del *fakeupstream.Request
+	var callReq, del, get *fakeupstream.Request
 	for _, r := range e.ups[resourceB].Requests() {
 		switch {
 		case r.Method == http.MethodDelete:
 			del = &r
+		case r.Method == http.MethodGet:
+			get = &r
 		case strings.Contains(string(r.Body), `"tools/call"`):
 			callReq = &r
 		}
 	}
-	if del == nil || callReq == nil {
-		t.Fatalf("no DELETE, or no call, among b's requests")
+	if del == nil || callReq == nil || get == nil {
+		t.Fatalf("no DELETE, call or GET among b's requests")
 	}
 	raw, _ := strings.CutPrefix(callReq.Header.Get("X-Byward-Identity"), "Bearer ")
 	jti := verified(t, set, raw, e.ups[resourceB].URL+"/mcp")["jti"]
@@ -884,13 +891,15 @@ func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *
 	if record == nil || record["assertion_id"] != jti {
 		t.Errorf("the call's record %v, want assertion_id %v, the call's own", record, jti)
 	}
-	if key := del.Header.Get("X-Api-Key"); key == "" || key != callReq.Header.Get("X-Api-Key") {
-		t.Errorf("the DELETE's credential is %q, want b's own, as its call had", key)
-	}
-	if del.Header.Get("X-Byward-Identity") == "" {
-		t.Errorf("the DELETE carries no identity assertion")
-	}
-	if del.Header.Get("Mcp-Session-Id") != "session-b" || del.Header.Get("Authorization") != "" {
-		t.Errorf("the DELETE: session %q, Authorization %q; want session-b and no client token", del.Header.Get("Mcp-Session-Id"), del.Header.Get("Authorization"))
+	for name, r := range map[string]*fakeupstream.Request{"DELETE": del, "GET": get} {
+		if key := r.Header.Get("X-Api-Key"); key == "" || key != callReq.Header.Get("X-Api-Key") {
+			t.Errorf("the %s's credential is %q, want b's own, as its call had", name, key)
+		}
+		if r.Header.Get("X-Byward-Identity") == "" {
+			t.Errorf("the %s carries no identity assertion", name)
+		}
+		if r.Header.Get("Mcp-Session-Id") != "session-b" || r.Header.Get("Authorization") != "" {
+			t.Errorf("the %s: session %q, Authorization %q; want session-b and no client token", name, r.Header.Get("Mcp-Session-Id"), r.Header.Get("Authorization"))
+		}
 	}
 }

@@ -34,6 +34,8 @@ type auth struct {
 	background func(ctx context.Context)
 	// closeStore releases the store; Run calls it after the background work has stopped.
 	closeStore func() error
+	// events carries the gateway resources' list changes between replicas (ADR-0036 §10).
+	events store.Events
 	// jwks are the identity assertion's JWKS documents; nil when no resource's upstream is HTTP.
 	jwks []jwksDoc
 	w    *wiring
@@ -158,7 +160,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	w.broker = b
 	a := &auth{register: b.Register, checks: readiness(ring, st), background: func(ctx context.Context) {
 		runBackground(ctx, st, deny, log, restoreWatch(cfg, st, log, o.Audit), rateLimitSweep(st, log))
-	}, closeStore: st.Close,
+	}, closeStore: st.Close, events: st,
 		w: w, deny: deny, app: app}
 	a.jwks = jwksDocs(parts.assertionKeys)
 	return a, nil

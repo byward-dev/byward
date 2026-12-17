@@ -3,6 +3,8 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/permission"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -67,7 +70,7 @@ func sessionRejected(a *audit.Log) func(*http.Request, string) {
 // retries of left-out upstreams end with ctx, the server's lifetime, or once revoked says their
 // caller was revoked (nil without authentication), and never write a request's audit record
 // (retryContext). sessions seals its 2025-11-25 clients'.
-func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, sessions gateway.Sessions, log *slog.Logger, o Observability) *gateway.Gateway {
+func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, sessions gateway.Sessions, changes listChanges, log *slog.Logger, o Observability) *gateway.Gateway {
 	ups := make([]gateway.Upstream, len(handlers))
 	for j, h := range handlers { // r.Gateway's order
 		u := &r.Gateway[j]
@@ -75,7 +78,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 	}
 	return gateway.New(gateway.Config{Upstreams: ups, Resource: r.Name, Sessions: sessions, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
-		Lifetime: ctx, Detach: retryContext, Revoked: revoked,
+		Lifetime: ctx, Detach: retryContext, Revoked: revoked, Changes: changes.hub, Events: changes.events, Replica: changes.replica,
 		Omitted: func(req *http.Request, k *gateway.Kind, upstream, reason string) {
 			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream, MCPMethod: k.List()})
 			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
@@ -115,6 +118,26 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		},
 		FannedOut: func(req *http.Request) { withHandled(req.Context(), func(h *handled) { h.fanOut = true }) },
 	})
+}
+
+// listChanges is what this replica's gateway resources share for list changes (ADR-0036 §10): one
+// hub for their streams, the store's events to the other replicas (nil without authentication: one
+// replica), and this replica's ID on them, random per process.
+type listChanges struct {
+	hub     *gateway.Hub
+	events  store.Events
+	replica string
+}
+
+// gatewayEventsEvery is how often a replica reads the list changes of the others: "every few seconds"
+// (ADR-0036 §10).
+const gatewayEventsEvery = 2 * time.Second
+
+// replicaID is a random ID for this process among the replicas.
+func replicaID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // whyHidden says why a gateway resource hides a tool, prompt or resource, by its noun, in the log and

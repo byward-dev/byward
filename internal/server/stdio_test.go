@@ -600,7 +600,7 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen = built{}
-		_, up, err := buildMounts(context.Background(), cfg, make([]*unit, 1), slog.New(slog.DiscardHandler), Observability{})
+		_, up, _, err := buildMounts(context.Background(), cfg, make([]*unit, 1), nil, slog.New(slog.DiscardHandler), Observability{})
 		if err != nil {
 			t.Fatal(err)
 		}

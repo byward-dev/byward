@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ type retries struct {
 	mu        sync.Mutex
 	pending   map[retryKey]*retrying
 	recovered map[retryKey]time.Time // when the upstream last answered a list of the kind
+	down      map[retryKey]bool      // left out since it last answered a list of the kind
 }
 
 // retryKey is one upstream's list of one kind: a list that fails for one kind says nothing of another.
@@ -36,7 +38,7 @@ type retrying struct {
 }
 
 func newRetries() *retries {
-	return &retries{pending: map[retryKey]*retrying{}, recovered: map[retryKey]time.Time{}}
+	return &retries{pending: map[retryKey]*retrying{}, recovered: map[retryKey]time.Time{}, down: map[retryKey]bool{}}
 }
 
 // leftOut records that req's caller found u out of a list of k, at now, and starts that list's retry
@@ -45,6 +47,7 @@ func (g *Gateway) leftOut(req request, k *Kind, u Upstream, now time.Time) {
 	key := retryKey{u.Name, k}
 	g.retries.mu.Lock()
 	defer g.retries.mu.Unlock()
+	g.retries.down[key] = true
 	if p, ok := g.retries.pending[key]; ok {
 		p.req, p.asked = req, now // the newest caller, whose identity is the freshest
 		return
@@ -55,13 +58,17 @@ func (g *Gateway) leftOut(req request, k *Kind, u Upstream, now time.Time) {
 }
 
 // answered records that u answered a list of k at now: that list's retry loop, if any, ends, and the
-// lists of k left out before now are stale.
-func (g *Gateway) answered(k *Kind, u string, now time.Time) {
+// lists of k left out before now are stale. It reports whether u had been left out since it last
+// answered one, so its recovery is announced once, by whichever list saw it first.
+func (g *Gateway) answered(k *Kind, u string, now time.Time) (recovered bool) {
 	key := retryKey{u, k}
 	g.retries.mu.Lock()
 	defer g.retries.mu.Unlock()
 	delete(g.retries.pending, key)
 	g.retries.recovered[key] = now
+	recovered = g.retries.down[key]
+	delete(g.retries.down, key)
+	return recovered
 }
 
 // stale reports whether l, a list of k from u, failed before u last answered one, so it is fetched
@@ -96,9 +103,11 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		items, err := g.listDetached(req, k, u)
 		now := g.c.Now()
 		if err == nil {
+			if g.answered(k, u.Name, now) { // else a client's list saw it answer first, and announced it
+				g.recovered(req.caller, u.Name, k)
+			}
 			g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
 			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
-			g.answered(k, u.Name, now)
 			return
 		}
 		reason := OmittedUnavailable // as catalogue maps it; this is the 2nd copy
@@ -107,6 +116,21 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		}
 		g.c.Log.Info("a background retry of a left-out upstream's list failed", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
 		wait = min(2*wait, g.c.RetryMax)
+	}
+}
+
+// recovered announces that upstream answered a list of k again (§5: byward sends list_changed when
+// the upstream recovers) to every caller whose list of it failed on this replica, and to retried, the
+// caller whose retry it answered ("" for none). Each caller is told of its own list only (§10,
+// invariant 13); a caller whose list failed on another replica is told by that replica, when it sees
+// the upstream answer.
+func (g *Gateway) recovered(retried, upstream string, k *Kind) {
+	callers := g.lists.failed(upstream, k)
+	if retried != "" && !slices.Contains(callers, retried) {
+		callers = append(callers, retried)
+	}
+	for _, c := range callers {
+		g.announce(c, upstream, k)
 	}
 }
 

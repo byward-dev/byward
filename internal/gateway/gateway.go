@@ -30,6 +30,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -104,6 +105,12 @@ type Config struct {
 	// with the upstream and its own name (§15: audited as refused).
 	Permit  func(r *http.Request, k *Kind, upstream, name string) (rule string, ok bool)
 	Refused func(r *http.Request, k *Kind, upstream, name string)
+	// Changes hands list changes to this replica's open streams; Events carries them to the other
+	// replicas, which Follow applies, and Replica is this replica's ID on them (§10). Nil Changes: no
+	// stream hears a change. Nil Events: one replica, as without authentication, where no store is.
+	Changes *Hub
+	Events  store.Events
+	Replica string
 	Log     *slog.Logger
 	Now     func() time.Time
 }
@@ -159,11 +166,15 @@ func New(c Config) *Gateway {
 	for i := range c.Upstreams {
 		u := &c.Upstreams[i]
 		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{},
-			urlHash: hashURL(u.URL)}
+			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime}
 		u.st.c = conn{u: *u, log: c.Log}
 		states[u.Name] = u.st
 	}
-	return &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries(), states: states}
+	g := &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries(), states: states}
+	for _, u := range c.Upstreams {
+		u.st.heard = func(caller string, k *Kind) { g.announce(caller, u.Name, k) }
+	}
+	return g
 }
 
 // request is one client request as the core reads it.
@@ -178,7 +189,10 @@ type request struct {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost { // no 2025-11-25 GET stream yet, and a sealed session cannot be DELETEd (legacy.go)
+	if r.Method == http.MethodGet && g.serveStream(w, r) { // a 2025-11-25 session's list changes (stream.go)
+		return
+	}
+	if r.Method != http.MethodPost { // a GET without a session, and a DELETE: a sealed session cannot be ended early (legacy.go)
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
