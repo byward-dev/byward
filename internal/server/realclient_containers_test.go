@@ -95,8 +95,18 @@ var containerClients = map[string]containerClient{
 		},
 		env:   []string{"PYTHONPATH=/w/site"},
 		sends: map[string]string{"none": "none", "client_secret_basic": "client_secret_basic", "client_secret_post": "client_secret_post"},
+		// mcp 2.3.0 has no private_key_jwt for authorization_code (#1063):
+		// - PrivateKeyJWTOAuthProvider only builds a client_credentials request
+		//   (src/mcp/client/auth/extensions/client_credentials.py L378-380, L396-401), which byward
+		//   refuses (ADR-0022).
+		// - OAuthClientProvider, the authorization_code flow, "holds no key to sign a
+		//   private_key_jwt assertion" and refuses a registration that assigns it
+		//   (src/mcp/client/auth/oauth2.py L64-L107).
+		// The assertion's aud would be the metadata's issuer as published: OAuthMetadata keeps an
+		// empty path (url_preserve_empty_path, src/mcp/shared/auth.py L206), so no "/" is added.
 		skips: map[string]string{"private_key_jwt": "Python SDK mcp 2.3.0 signs a private_key_jwt assertion only for the client_credentials grant " +
-			"(PrivateKeyJWTOAuthProvider), which byward does not serve"},
+			"(PrivateKeyJWTOAuthProvider), which byward refuses; its authorization_code flow (OAuthClientProvider) signs none " +
+			"(modelcontextprotocol/python-sdk#4145)"},
 		refreshes: true},
 	// @modelcontextprotocol/inspector 2.12.0 (package-lock.json), its CLI's own OAuth sign-in. Its
 	// OAuth runs on the v2 SDK (@modelcontextprotocol/client 2.3.1), a second client code path.
