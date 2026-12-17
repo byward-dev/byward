@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -66,7 +67,7 @@ func TestTheWiredServerSignsInThroughAnOIDCIdP(t *testing.T) {
 	send := b.send
 	q := authorizeQuery(url.Values{"redirect_uri": {"http://127.0.0.1:5555/callback"}})
 	page := send(http.MethodGet, "/authorize?"+q.Encode(), nil, nil)
-	body := readAll(t, page)
+	body := answerbody.Read(t, page)
 	host := strings.TrimPrefix(fake.Issuer(), "http://")
 	// The technical details list the scopes asked of the IdP, the extra one included.
 	if page.StatusCode != http.StatusOK || !strings.Contains(body, "sign in with "+host+" next") || !strings.Contains(body, "<code>groups</code>") {

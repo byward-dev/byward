@@ -19,6 +19,7 @@ import (
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -234,7 +235,7 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 					{atB, "B", tc.first, tc.firstStatus},
 				} {
 					res := step.on.answer(flow, step.action, page.Cookies())
-					if body := readAll(t, res); res.StatusCode != step.want {
+					if body := answerbody.Read(t, res); res.StatusCode != step.want {
 						t.Fatalf("%s at %s: %d, want %d: %.300s", step.action, step.where, res.StatusCode, step.want, body)
 					}
 				}
@@ -264,7 +265,7 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 			t.Fatalf("callback at B: %d to %q, want the client's code", res.StatusCode, res.Header.Get("Location"))
 		}
 		res = atA.send(http.MethodGet, res.Request.URL.RequestURI(), nil, toIdP.Cookies())
-		if body := readAll(t, res); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "This sign-in has expired.") ||
+		if body := answerbody.Read(t, res); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "This sign-in has expired.") ||
 			!strings.Contains(logs(), `"reason":"sign-in state missing, invalid or expired"`) {
 			t.Fatalf("the same callback at A: %d, want 400 \"This sign-in has expired.\" and a refused login recorded: %.300s", res.StatusCode, body)
 		}

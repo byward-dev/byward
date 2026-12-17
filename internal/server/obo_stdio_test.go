@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -98,7 +99,7 @@ func TestOfflineChecksRefuseATempDirTooLongForTheTokenSocketOnlyWithOnBehalfOf(t
 func (e *oboEnv) initialize(t *testing.T, access string) string {
 	t.Helper()
 	res := e.send(t, http.DefaultClient, "POST", "/mcp", strings.NewReader(initializeBody), mcpHeader(access))
-	body := readAll(t, res)
+	body := answerbody.Read(t, res)
 	if res.StatusCode != http.StatusOK || res.Header.Get(mcpsession.Header) == "" {
 		t.Fatalf("initialize: %d %s", res.StatusCode, body)
 	}

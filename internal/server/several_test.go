@@ -19,6 +19,7 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
@@ -408,7 +409,7 @@ func TestARefreshOrCodeStaysOnItsGrantsResource(t *testing.T) {
 func TestOneResourcesConsentDoesNotCoverAnother(t *testing.T) {
 	e := severalServer(t)
 	page := e.authorize(url.Values{"resource": {resourceA}}, nil)
-	if body := readAll(t, page); !strings.Contains(body, "Files") || strings.Contains(body, "mcp.example.com/b/mcp") {
+	if body := answerbody.Read(t, page); !strings.Contains(body, "Files") || strings.Contains(body, "mcp.example.com/b/mcp") {
 		t.Errorf("A's consent page does not name A alone: %.600s", body)
 	}
 	_, hint := e.signIn(url.Values{"resource": {resourceA}})
@@ -419,7 +420,7 @@ func TestOneResourcesConsentDoesNotCoverAnother(t *testing.T) {
 		t.Fatalf("A again: %d, want straight to the IdP", again.StatusCode)
 	}
 	other := e.authorize(url.Values{"resource": {resourceB}}, hint)
-	body := readAll(t, other)
+	body := answerbody.Read(t, other)
 	if other.StatusCode != http.StatusOK || !consentFlow.MatchString(body) {
 		t.Fatalf("B after A's consent: %d, want B's consent page", other.StatusCode)
 	}
@@ -492,7 +493,7 @@ func TestAMissingResourceAtAuthorizeIsInferredFromTheScopeOrRefused(t *testing.T
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := e.authorize(tc.extra, nil)
-			body := readAll(t, res)
+			body := answerbody.Read(t, res)
 			if tc.page != nil {
 				for _, want := range tc.page {
 					if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {

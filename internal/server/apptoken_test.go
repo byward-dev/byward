@@ -19,6 +19,7 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -298,7 +299,7 @@ func TestAnAppTokenIsRefusedAtEveryOAuthEndpoint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body := readAll(t, res)
+		body := answerbody.Read(t, res)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, "Allow") || res.Header.Get("Location") != "" {
 			t.Fatalf("authorize with an app token: %d to %q, want the consent page", res.StatusCode, res.Header.Get("Location"))
 		}

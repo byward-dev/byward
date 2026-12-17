@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
@@ -166,7 +166,7 @@ func TestAListenWithAFilterThatIsNotOneIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g, srv := listenGateway(t, time.Hour)
 			resp := listen(t, srv, "alice", filter)
-			body := readAll(t, resp) // a listen held open would block here: the test's timeout names it
+			body := answerbody.Read(t, resp) // a listen held open would block here: the test's timeout names it
 			if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" || !strings.Contains(body, `"code":-32602`) {
 				t.Fatalf("%d %s, want -32602", resp.StatusCode, body)
 			}
@@ -182,7 +182,7 @@ func TestAGatewayWithoutAHubServesNoListen(t *testing.T) {
 	g, srv := listenGateway(t, time.Hour)
 	g.c.Changes = nil
 	resp := listen(t, srv, "alice", allLists)
-	if body := readAll(t, resp); !strings.Contains(body, `"code":-32601`) {
+	if body := answerbody.Read(t, resp); !strings.Contains(body, `"code":-32601`) {
 		t.Fatalf("%d %s, want -32601", resp.StatusCode, body)
 	}
 }
@@ -279,16 +279,6 @@ func observed(h http.Handler, cut chan<- logging.CutOff) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logging.Observe(w, r, h, func(_ int, c logging.CutOff) { cut <- c })
 	})
-}
-
-// readAll is resp's whole body, as internal/server's readAll (cimd_session_test.go) reads it.
-func readAll(t *testing.T, resp *http.Response) string {
-	t.Helper()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }
 
 // A gateway's streams get a keep-alive, and their caller's token a deny-list check, every 15 s unless

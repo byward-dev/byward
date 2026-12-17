@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/assertionkey"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
@@ -123,7 +124,7 @@ func TestIntegrationTheReleaseImageServes(t *testing.T) {
 	b := newTestBrowser(t, base, public)
 	q := authorizeQuery(url.Values{"scope": {"mcp"}})
 	page := b.send(http.MethodGet, "/authorize?"+q.Encode(), nil, nil)
-	allow := b.allow(page, readAll(t, page))
+	allow := b.allow(page, answerbody.Read(t, page))
 	// The proxy reaches the IdP here (discovery, over https), so a trust failure fails b.allow; the
 	// redirect it returns must go to this IdP.
 	if !strings.HasPrefix(allow.Header.Get("Location"), idp.Issuer()) {

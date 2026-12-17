@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 )
@@ -187,7 +188,7 @@ func keycloakSignIn(t *testing.T, public, user string, want int, verifier string
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := readAll(t, page)
+	body := answerbody.Read(t, page)
 	if page.StatusCode != http.StatusOK || !strings.Contains(body, "sign in with Keycloak next") {
 		t.Fatalf("consent page: %d, want the page naming Keycloak: %s", page.StatusCode, body)
 	}
@@ -199,7 +200,7 @@ func keycloakSignIn(t *testing.T, public, user string, want int, verifier string
 	if err != nil {
 		t.Fatal(err)
 	}
-	form := keycloakLoginForm.FindStringSubmatch(readAll(t, login))
+	form := keycloakLoginForm.FindStringSubmatch(answerbody.Read(t, login))
 	if login.StatusCode != http.StatusOK || form == nil {
 		t.Fatalf("Keycloak login page: %d, no form", login.StatusCode)
 	}
