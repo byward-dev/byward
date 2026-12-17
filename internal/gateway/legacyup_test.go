@@ -35,7 +35,7 @@ type legacyUpstream struct {
 	open    int             // GET streams open now
 	held    map[string]bool // the sessions with a GET stream open
 	refused int             // GETs refused with 409: their session's GET stream was open
-	noGet   int             // when set, the status every GET gets, as from a server with no GET route
+	noGet   int             // when set, the status every GET gets (404: as from a server with no GET route)
 	probe   func(http.ResponseWriter)
 	ask     string        // a method the upstream asks during a call
 	version string        // what initialize answers; LegacyVersion when ""

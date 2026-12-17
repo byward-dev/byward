@@ -108,6 +108,35 @@ func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {
 	}
 }
 
+// A listener whose GET fails asks again after a backoff from RetryFirst, doubling up to RetryMax; one
+// whose GET another replica holds (409) asks again each RetryMax.
+func TestAListenerBacksOffBetweenFailedGets(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status int
+		want   int // GETs within 12.5 s, RetryFirst 1 s and RetryMax 4 s
+	}{
+		{"failed: at 0, 1, 3, 7 and 11 s", http.StatusInternalServerError, 5},
+		{"held elsewhere: at 0, 4, 8 and 12 s", http.StatusConflict, 4},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &legacyUpstream{noGet: c.status}
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+					cf.Now, cf.SessionIdle, cf.Changes, cf.RetryFirst, cf.RetryMax = time.Now, time.Hour, NewHub(), time.Second, 4*time.Second
+				})
+				defer func() { _ = g.Close(context.Background()) }()
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+				time.Sleep(12500 * time.Millisecond)
+				synctest.Wait()
+				if _, tries, _ := getState(l); tries != c.want {
+					t.Errorf("%d GETs, want %d", tries, c.want)
+				}
+			})
+		})
+	}
+}
+
 // A listener ends with its session: at Close, and once the session is idle, which ends it with a
 // DELETE. It also ends once its caller's token has expired, which leaves the session for its next
 // request, whose newer token starts it again.
