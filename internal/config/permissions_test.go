@@ -260,7 +260,7 @@ func TestOutsideEntraCallerSetsAreNamesComparedExactly(t *testing.T) {
 	}
 }
 
-// appsFile is a gateway resource g whose gate gives gateAppCallers (a JSON value, or none when
+// appsFile is permissionsFile's resource (a wider second copy): a gateway resource g whose gate gives gateAppCallers (a JSON value, or none when
 // empty), with upstreams a, under rulesOfA, and b; and a direct resource d with directKeys.
 func appsFile(callers, gateAppCallers, rulesOfA, directKeys string) string {
 	gate := ""

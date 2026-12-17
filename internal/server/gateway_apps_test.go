@@ -27,15 +27,19 @@ import (
 //   - gateway resource h admits caller set bots (app role Robot), over upstream other;
 //   - direct resource d admits no app.
 //
-// The fake Entra tenant has three apps: ci (Builder), bot (Robot) and plain (no role).
+// The fake Entra tenant has four apps: ci (Builder), bot (Robot), plain (no role) and stranger
+// (Builder, but not ci's client ID).
 type appGateway struct {
 	public             http.Handler
 	cfg                *config.Config
 	fake               *fakeidp.IdP
 	files, graph, othr *fakeupstream.Server
 	ci, bot, plain     fakeidp.Client
+	stranger           fakeidp.Client // ci's app role, another client ID
 }
 
+// newAppGateway builds it; its fake Entra tenant of app callers is newAppProxy's (a second copy, for a
+// resources file).
 func newAppGateway(t *testing.T) *appGateway {
 	t.Helper()
 	g := &appGateway{}
@@ -43,9 +47,10 @@ func newAppGateway(t *testing.T) *appGateway {
 	g.ci = fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{callerSecret}, AppRoles: role("Builder")}
 	g.bot = fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{callerSecret}, AppRoles: role("Robot")}
 	g.plain = fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{callerSecret}}
+	g.stranger = fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{callerSecret}, AppRoles: role("Builder")}
 	g.fake = fakeidp.New(t, fakeidp.Entra, fakeidp.WithTenantID(fixtureTenant),
 		fakeidp.WithClient(fakeidp.Client{ID: fixtureClientID, Secrets: []string{fixtureSecret}, RedirectURIs: []string{severalPublic + "/callback/entra"}}),
-		fakeidp.WithClient(g.ci), fakeidp.WithClient(g.bot), fakeidp.WithClient(g.plain))
+		fakeidp.WithClient(g.ci), fakeidp.WithClient(g.bot), fakeidp.WithClient(g.plain), fakeidp.WithClient(g.stranger))
 	orig := idpHTTPClient
 	idpHTTPClient = g.fake.HTTPClient()
 	t.Cleanup(func() { idpHTTPClient = orig })
@@ -157,8 +162,11 @@ func TestAnAppCallerSeesOnlyWhatItsSetIsAllowedAndNeverAnOnBehalfOfUpstream(t *t
 // An app-only token gets 403 at every resource whose gate does not admit it: every app's audience
 // is the proxy's app, so each resource's gate is the only boundary (ADR-0036 §7 as amended). An app
 // named at g is refused at h, which names another set, and at the direct resource d, which names
-// none (the tenant lists are gate.AppGate's, TestAnAppGateOfSetsAdmitsByAnySetWithinEveryTenantList); an app no gate names, and one without a role, are refused at
-// g; none of them reaches an upstream.
+// none; an app another gate names
+// (bots), one without a role, and one with ci's role but another client ID, are refused at g; none of them reaches an upstream. No row has
+// an app outside a tenant list: an app token's tid must be the configured tenant (entra checkIssuer),
+// and every gate-tenants list must hold it, so no configuration that starts can show the tenant
+// rule refuse one here; it is gate.AppGate's (TestAnAppGateOfSetsAdmitsByAnySetWithinEveryTenantList).
 func TestAnAppOnlyTokenIsRefusedAtEveryResourceWhoseGateDoesNotAdmitIt(t *testing.T) {
 	g := newAppGateway(t)
 	for _, tc := range []struct {
@@ -169,6 +177,7 @@ func TestAnAppOnlyTokenIsRefusedAtEveryResourceWhoseGateDoesNotAdmitIt(t *testin
 		{"ci at the direct resource", "/d", g.ci},
 		{"bots at g", "/g", g.bot},
 		{"an app without a role at g", "/g", g.plain},
+		{"an app with ci's role but not its client ID at g", "/g", g.stranger},
 		{"an app without a role at h", "/h", g.plain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,7 +195,8 @@ func TestAnAppOnlyTokenIsRefusedAtEveryResourceWhoseGateDoesNotAdmitIt(t *testin
 }
 
 // check --offline names, per resource that admits app-only callers, the upstreams they never reach:
-// g's graph, which needs On-Behalf-Of; h's other serves them (ADR-0036 §7).
+// g's graph, which needs On-Behalf-Of; h's other serves them (ADR-0036 §7). doctor checks the app
+// roles those gates name.
 func TestCheckOfflineNamesTheUpstreamsAppCallersNeverReach(t *testing.T) {
 	g := newAppGateway(t)
 	report, err := CheckOfflineReport(g.cfg)
@@ -196,5 +206,9 @@ func TestCheckOfflineNamesTheUpstreamsAppCallersNeverReach(t *testing.T) {
 	want := []string{"resource g: app-only callers (ci) never reach upstream graph, which needs On-Behalf-Of, which acts for a user (ADR-0036 §7)"}
 	if !slices.Equal(report.AppUnreachable, want) {
 		t.Errorf("app unreachable %q, want %q", report.AppUnreachable, want)
+	}
+	// doctor checks the app roles of the sets the gates name, each once (Builder of ci, Robot of bots).
+	if got := appRoles(g.cfg); !slices.Equal(got, []string{"Builder", "Robot"}) {
+		t.Errorf("doctor's app roles %v, want Builder and Robot", got)
 	}
 }

@@ -235,7 +235,7 @@ func gateRoles(cfg *config.Config) []string {
 
 // appRoles are the app roles app-only callers need, without duplicates, for doctor: the flat
 // settings', or beside a resources file those of every caller set a resource's gate-app-callers
-// names (ADR-0036 §7 as amended).
+// names (ADR-0036 §7 as amended). Each role once, as gateRoles keeps them (a second copy).
 func appRoles(cfg *config.Config) []string {
 	roles := slices.Clone(cfg.AppRoles)
 	for _, r := range cfg.Resources {

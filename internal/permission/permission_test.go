@@ -14,7 +14,7 @@ func user(roles, groups []string) resource.Identity {
 }
 
 // pinnedApp is the one client ID the pinned app set admits.
-const pinnedApp = "11111111-2222-3333-4444-555555555555"
+const pinnedApp = "aaaaaaaa-2222-3333-4444-bbbbbbbbbbbb" // letters, so a case change shows
 
 // app is an app-only caller with client ID clientID and app roles.
 func app(clientID string, roles ...string) resource.Identity {
@@ -34,12 +34,13 @@ func sample(t *testing.T, guids bool) *Rules {
 			"leads":   {Roles: []string{"Lead"}, Groups: []string{"AB-CD"}},
 			"apps":    {AppRoles: []string{"Robot"}},
 			"pinned":  {AppRoles: []string{"Robot", "Builder"}, AppClientIDs: []string{pinnedApp}},
+			"mixed":   {Roles: []string{"Mixer"}, AppRoles: []string{"Robot"}}, // config refuses it (callerSet); Decide must too
 			"unnamed": {Roles: []string{"Unused"}},
 		},
 		Upstreams: map[string]Upstream{
 			"files": {Toolsets: map[string][]string{"read": {"list", "get"}},
 				Rules: map[Kind][]Rule{
-					Tools:     {{Callers: []string{"staff"}, Toolsets: []string{"read"}}, {Callers: []string{"admins"}, Allow: []string{Wildcard}}, {Callers: []string{"leads"}, Allow: []string{"delete"}}, {Callers: []string{"pinned"}, Allow: []string{"list"}}},
+					Tools:     {{Callers: []string{"staff"}, Toolsets: []string{"read"}}, {Callers: []string{"admins"}, Allow: []string{Wildcard}}, {Callers: []string{"leads"}, Allow: []string{"delete"}}, {Callers: []string{"pinned"}, Allow: []string{"list"}}, {Callers: []string{"mixed"}, Allow: []string{"mix"}}},
 					Prompts:   {{Callers: []string{"admins"}, Allow: []string{"summary"}}},
 					Resources: {{Callers: []string{"apps", "admins"}, Allow: []string{"file:///a"}}},
 				}},
@@ -97,6 +98,8 @@ func TestDecideAllowsOnlyWhatARuleNamesForTheCallersSet(t *testing.T) {
 		{"an app set's client ID in another case", app(strings.ToUpper(pinnedApp), "Builder"), true, "files", Tools, "list", "files.tools[3]", true},
 		{"an app set's role from another client ID", app("99999999-2222-3333-4444-555555555555", "Builder"), true, "files", Tools, "list", Denied, false},
 		{"an app set's client ID without its role", app(pinnedApp, "Reader"), true, "files", Tools, "list", Denied, false},
+		{"a set mixing app kinds into user kinds never matches an app", app(pinnedApp, "Robot"), true, "files", Tools, "mix", Denied, false},
+		{"a set mixing app kinds into user kinds never matches a user", user([]string{"Mixer"}, nil), true, "files", Tools, "mix", Denied, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rule, ok := r.Decide(tc.id, tc.have, tc.upstream, tc.k, tc.item)

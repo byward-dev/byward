@@ -688,6 +688,22 @@ func TestTheResourcesSchemaAcceptsWhatConfigAccepts(t *testing.T) {
 			t.Errorf("%s: the schema refuses a file config loads: %v", name, err)
 		}
 	}
+	// App caller sets (ADR-0036 §7): a gateway resource's gate-app-callers and app sets loads and
+	// validates; a set of client IDs alone is refused by both.
+	apps := appsFile(okAppCallers, `["ci", "bots"]`, `, "tools": [{"callers": ["ci"], "allow": ["deploy"]}]`, "")
+	if _, err := loadResources(t, apps, nil, "BYWARD_APP_TOKENS=entra"); err != nil {
+		t.Fatalf("app callers: config refuses it: fix the test: %v", err)
+	}
+	if err := validates(apps); err != nil {
+		t.Errorf("app callers: the schema refuses a file config loads: %v", err)
+	}
+	idsOnly := appsFile(`{"ci": {"app-client-ids": ["00000000-0000-0000-0000-0000000000C1"]}, "bots": {"app-roles": ["Robot"]}}`, `["bots"]`, "", "")
+	if _, err := loadResources(t, idsOnly, nil, "BYWARD_APP_TOKENS=entra"); err == nil {
+		t.Fatal("config accepts a set of client IDs alone: fix the test")
+	}
+	if validates(idsOnly) == nil {
+		t.Error("the schema accepts a set of client IDs alone, which config refuses")
+	}
 }
 
 // obj is a resource entry holding key: value.

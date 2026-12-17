@@ -90,15 +90,15 @@ func TestAnAppGateOfSetsAdmitsByAnySetWithinEveryTenantList(t *testing.T) {
 		app     idp.App
 		rule    string // "" admits
 	}{
-		"the first set":                      {[]AppSet{ci, bots}, nil, app(caller, tenant, "Builder"), ""},
-		"the second set":                     {[]AppSet{ci, bots}, nil, app(other, tenant, "Robot"), ""},
-		"the first set's role, another app":  {[]AppSet{ci, bots}, nil, app(other, tenant, "Builder"), RuleClient},
-		"no set's role":                      {[]AppSet{ci, bots}, nil, app(caller, tenant, "Reader"), RuleRole},
-		"the second set's refusal unnamed":   {[]AppSet{bots, ci}, nil, app(other, tenant, "Builder"), RuleRole},
-		"no set":                             {nil, nil, app(caller, tenant, "Builder"), RuleRole},
-		"in both tenant lists":               {[]AppSet{bots}, [][]string{{tenant, third}, {tenant}}, app(other, tenant, "Robot"), ""},
-		"in the proxy's list, not the other": {[]AppSet{bots}, [][]string{{tenant, third}, {third}}, app(other, tenant, "Robot"), RuleTenant},
-		"an empty list narrows nothing":      {[]AppSet{bots}, [][]string{nil, {tenant}}, app(other, tenant, "Robot"), ""},
+		"the first set":                        {[]AppSet{ci, bots}, nil, app(caller, tenant, "Builder"), ""},
+		"the second set":                       {[]AppSet{ci, bots}, nil, app(other, tenant, "Robot"), ""},
+		"the first set's role, another app":    {[]AppSet{ci, bots}, nil, app(other, tenant, "Builder"), RuleClient},
+		"no set's role":                        {[]AppSet{ci, bots}, nil, app(caller, tenant, "Reader"), RuleRole},
+		"a refusal names the first set's rule": {[]AppSet{bots, ci}, nil, app(other, tenant, "Builder"), RuleRole},
+		"no set":                               {nil, nil, app(caller, tenant, "Builder"), RuleRole},
+		"in both tenant lists":                 {[]AppSet{bots}, [][]string{{tenant, third}, {tenant}}, app(other, tenant, "Robot"), ""},
+		"in the proxy's list, not the other":   {[]AppSet{bots}, [][]string{{tenant, third}, {third}}, app(other, tenant, "Robot"), RuleTenant},
+		"an empty list narrows nothing":        {[]AppSet{bots}, [][]string{nil, {tenant}}, app(other, tenant, "Robot"), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, err := NewAppSets(tc.sets, tc.tenants...)

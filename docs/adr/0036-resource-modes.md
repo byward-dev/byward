@@ -358,10 +358,11 @@ decides something):
        - Only each resource's gate separates resources. Every app-only token reaches every
          resource's app validator, and a resource whose gate does not admit it answers 403.
        - This is a design fact, not a known gap.
-       - The same page says app-only tokens "can be issued without a `roles` claim". No such token
-         passes, since every set needs an app role.
+       - Entra issues an app-only token with no `roles` claim to an app with no role assigned
+         (ADR-0022's runtime check, 2026-11-06). No such token passes, since every set needs an app
+         role.
      - **The tenant.** An app must be in the proxy's `gate-tenants` and in the resource's own, when
-       each is given (invariant 25).
+       each is given, as invariant 25 narrows the gate for users (`gate.NewAppSets`).
      - **Tool permissions.** An app set matches only an app-only caller: by one of its app roles,
        compared exactly as the app gate compares them, and by its client ID when the set gives any.
        The principal type is checked first, both ways.

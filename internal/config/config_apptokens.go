@@ -29,7 +29,7 @@ func (c *Config) appTokens(v *Values) []error {
 		errs = append(errs, errorf("%s=entra cannot be used with %s=%s: app-only tokens are Entra's (ADR-0022 §1); remove it, or set %s=entra", named("app-tokens"), named("idp"), c.IdP, named("idp")))
 	}
 	if v.isSet("resources-file") { // each gateway resource names its app callers (ADR-0036 §7 as amended)
-		for _, n := range []string{"app-roles", "app-client-ids"} {
+		for _, n := range v.familyOf("app-tokens") { // a new flat app setting is refused here too, with no edit (#658)
 			if v.isSet(n) {
 				errs = append(errs, errorf("%s is set, but with %s app-only callers are named per resource: move it into a caller set in callers (as %s), and name the set in a gateway resource's %s (ADR-0036 §7)",
 					named(n), named("resources-file"), n, appCallersKey))

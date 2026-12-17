@@ -91,3 +91,21 @@ func TestAResourcesFileOfStdioResourcesNeedsNoAssertionKeys(t *testing.T) {
 		t.Errorf("check --offline: exit %d:\n%s%s", code, stdout, stderr)
 	}
 }
+
+// check --offline prints, as an info line, each upstream a gateway resource's app-only callers never
+// reach: one that needs On-Behalf-Of (ADR-0036 §7); an upstream that serves them gets no line.
+func TestCheckOfflinePrintsTheUpstreamsAppOnlyCallersNeverReach(t *testing.T) {
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"callers":{"ci":{"app-roles":["Builder"]}},
+		"resources":[{"name":"g","path":"/g","gate-app-callers":["ci"],"upstreams":[
+		{"name":"files","upstream-url":"http://127.0.0.1:9/mcp"},
+		{"name":"graph","upstream-url":"http://127.0.0.1:10/mcp","obo-scopes":["api://graph/.default"]}]}]}`, 0o600)
+	env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file, "BYWARD_APP_TOKENS=entra")
+	code, stdout, stderr := runDone([]string{"check", "--offline"}, env...)
+	if code != exitOK {
+		t.Fatalf("check --offline: exit %d:\n%s%s", code, stdout, stderr)
+	}
+	const want = "info  resource g: app-only callers (ci) never reach upstream graph, which needs On-Behalf-Of, which acts for a user (ADR-0036 §7)\n"
+	if !strings.Contains(stdout, want) || strings.Contains(stdout, "upstream files,") {
+		t.Errorf("check --offline: want the line %q, and none for files:\n%s", want, stdout)
+	}
+}
