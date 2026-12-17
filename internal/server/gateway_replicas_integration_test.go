@@ -248,31 +248,34 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	if len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called y" {
 		t.Fatalf("tools/call: %+v, want b's answer", call)
 	}
-	upB.send(t, "s1", `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`)
+	notice := func(kind string) string {
+		return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
+	}
+	next := func(s stream) string {
+		select {
+		case d := <-s.data:
+			return d
+		case <-time.After(10 * time.Second):
+			return "nothing"
+		}
+	}
+	// alice's change reaches her streams on both replicas; once it has, both have handed it to every
+	// stream it reaches, so a leak to bob is the first thing his streams hold.
+	upB.send(t, "s1", notice("tools"))
+	for _, s := range streams {
+		if s.who == "alice" {
+			if got := next(s); got != notice("tools") {
+				t.Errorf("alice's stream at replica %s: %s, want her tools change", s.at, got)
+			}
+		}
+	}
 	events := one.wired.Store.(store.Events)
 	if _, err := events.PublishEvent(context.Background(), store.Event{Resource: "g", Upstream: "a", Kind: "resources", Replica: "elsewhere", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	notice := func(kind string) string {
-		return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
-	}
-	for _, s := range streams {
-		want := []string{notice("resources")}
-		if s.who == "alice" {
-			want = []string{notice("tools"), notice("resources")}
-		}
-		var got []string
-		for range want {
-			select {
-			case d := <-s.data:
-				got = append(got, d)
-			case <-time.After(10 * time.Second):
-			}
-		}
-		slices.Sort(got)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s's stream at replica %s: %q, want %q", s.who, s.at, got, want)
+	for _, s := range streams { // a public list's change reaches every stream; bob's held nothing before it
+		if got := next(s); got != notice("resources") {
+			t.Errorf("%s's stream at replica %s: %s, want the public resources change", s.who, s.at, got)
 		}
 	}
 	if t.Failed() {
@@ -291,9 +294,7 @@ func sseData(t *testing.T, h http.Handler, target, bearer, sid string) <-chan st
 	r.Header.Set("Accept", "text/event-stream")
 	r.Header.Set(mcpsession.Header, sid)
 	r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
-	r.Host = r.URL.Host
-	r.URL.Host = strings.TrimPrefix(srv.URL, "https://")
-	resp, err := srv.Client().Do(r)
+	resp, err := (&http.Client{Transport: &bearerOver{bearer: bearer, srv: srv}}).Do(r)
 	if err != nil {
 		t.Fatal(err)
 	}

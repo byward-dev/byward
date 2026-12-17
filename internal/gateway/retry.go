@@ -132,6 +132,13 @@ func (g *Gateway) recovered(retried, upstream string, k *Kind) {
 	}
 }
 
+// ended reports whether byward no longer acts for id at now: its token has expired, or revoked says
+// it is revoked. A retry (retryFor), a GET listener (listenable) and a client's GET stream
+// (serveStream) each end on it.
+func ended(id resource.Identity, now time.Time, revoked func(resource.Identity) bool) bool {
+	return !id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt) || revoked != nil && revoked(id)
+}
+
 // retryFor is the request the next retry of loop p lists for, or false when p ends: its upstream
 // answered meanwhile, no caller has found it out for CacheFor, or that caller's token has expired
 // or is revoked by now, so byward no longer acts for it.
@@ -143,8 +150,7 @@ func (g *Gateway) retryFor(key retryKey, p *retrying) (request, bool) {
 	}
 	now := g.c.Now()
 	id, authed := resource.IdentityFrom(p.req.r.Context())
-	expired := authed && !id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt)
-	if now.Sub(p.asked) >= g.c.CacheFor || expired || authed && g.c.Revoked != nil && g.c.Revoked(id) {
+	if now.Sub(p.asked) >= g.c.CacheFor || authed && ended(id, now, g.c.Revoked) {
 		delete(g.retries.pending, key)
 		return request{}, false
 	}

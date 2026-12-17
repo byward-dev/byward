@@ -63,8 +63,10 @@ type upstreamState struct {
 	maxSessions     int
 	now             func() time.Time
 	// Of the sessions' GET listeners (listener.go): what they hear goes to heard; they back off from
-	// retryFirst up to retryMax, end with lifetime, and stop for a caller revoked by now.
+	// retryFirst up to retryMax, end with lifetime, and stop for a caller revoked by now; contended is
+	// told each GET the upstream refused because another replica holds it.
 	heard                func(caller string, k *Kind)
+	contended            func(upstream string)
 	retryFirst, retryMax time.Duration
 	lifetime             context.Context
 	revoked              func(resource.Identity) bool

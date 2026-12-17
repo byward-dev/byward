@@ -26,12 +26,16 @@ import (
 // call's stream when it is set, and waiting for the answer. listPad and callPad pad those answers;
 // trail writes that many bytes of SSE comment after the call's answer, in its write. It records what it was
 // sent, and which requests were byward's own (Own). A GET is answered 405, as by a server that offers
-// no GET stream, unless notices is set (get).
+// no GET stream, unless notices is set (get); a second GET stream in a session gets 409, as the
+// go-sdk answers it (mcp/streamable.go, v1.9.0).
 type legacyUpstream struct {
-	notices chan string // when set, a GET in a live session is a stream of what it is sent; "" ends it
-	gets    []string    // "<session>/<subject> own=<Own>" of each GET stream opened
-	tries   int         // GETs, streams or not
-	open    int         // GET streams open now
+	notices chan string     // when set, a GET in a live session is a stream of what it is sent; "" ends it
+	gets    []string        // "<session>/<subject> own=<Own>" of each GET stream opened
+	tries   int             // GETs, streams or not
+	open    int             // GET streams open now
+	held    map[string]bool // the sessions with a GET stream open
+	refused int             // GETs refused with 409: their session's GET stream was open
+	noGet   int             // when set, the status every GET gets, as from a server with no GET route
 	probe   func(http.ResponseWriter)
 	ask     string        // a method the upstream asks during a call
 	version string        // what initialize answers; LegacyVersion when ""
@@ -60,24 +64,39 @@ type legacyUpstream struct {
 }
 
 // get answers a GET: 405 without notices; else, in a live session, an event stream of each message
-// notices is sent, until the GET's sender gives up.
+// notices is sent, until the GET's sender gives up, or 409 while the session's stream is open.
 func (f *legacyUpstream) get(w http.ResponseWriter, r *http.Request, id resource.Identity) {
 	f.mu.Lock()
 	session := r.Header.Get("Mcp-Session-Id")
-	notices, live := f.notices, f.live[session]
+	notices, live, held := f.notices, f.live[session], f.held[session]
 	f.tries++
-	if notices != nil && live {
+	noGet := f.noGet
+	switch {
+	case noGet != 0:
+	case notices != nil && live && held:
+		f.refused++
+	case notices != nil && live:
 		f.gets = append(f.gets, fmt.Sprintf("%s/%s own=%v", session, id.Subject, Own(r.Context())))
 		f.open++
-		defer func() { f.mu.Lock(); f.open--; f.mu.Unlock() }()
+		if f.held == nil {
+			f.held = map[string]bool{}
+		}
+		f.held[session] = true
+		defer func() { f.mu.Lock(); f.open--; delete(f.held, session); f.mu.Unlock() }()
 	}
 	f.mu.Unlock()
 	switch {
+	case noGet != 0:
+		http.Error(w, http.StatusText(noGet), noGet)
+		return
 	case notices == nil:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	case !live:
 		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	case held:
+		http.Error(w, "stream ID conflicts with ongoing stream", http.StatusConflict)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

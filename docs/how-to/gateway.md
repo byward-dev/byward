@@ -38,9 +38,11 @@ Gateway mode is being built in slices. What is on `main`:
   upstream), when it is the least recently used of 1000, and at shutdown. Such an upstream is
   offered no roots, sampling or elicitation: an `elicitation/create` it sends anyway gets `-32602`,
   and a `ping` its empty result. Each replica that holds or adopts a session with a 2025-11-25
-  upstream holds a `GET` stream in it, as the caller, to hear its `list_changed`, unless the upstream
-  answers the `GET` with `405`; the stream ends when the session goes unused for 10 minutes, at
-  shutdown, or once the caller's token has expired or is revoked.
+  upstream tries to hold a `GET` stream in it, as the caller, to hear its `list_changed`, unless the
+  upstream answers the `GET` with `405` or `404`. The upstream lets one replica at a time hold it: the
+  others get `409`, counted in `byward_gateway_listener_contended_total`, and ask again every 30 s,
+  so one of them takes over when the holder stops. The stream ends when the session goes unused for
+  10 minutes, at shutdown, or once the caller's token has expired or is revoked.
   A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
   a left-out upstream that answers again, reaches the caller's 2025-11-25 sessions on every replica

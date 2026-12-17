@@ -44,6 +44,7 @@ func exercise(m *Metrics) {
 	m.AppToken("accepted")
 	m.UpstreamRefused(Upstream{}, 403)
 	m.UpstreamOmitted(Upstream{}, "timeout")
+	m.ListenerContended(Upstream{})
 }
 
 // Every family except the Go runtime's own collectors: a metric with the wrong prefix must reach the

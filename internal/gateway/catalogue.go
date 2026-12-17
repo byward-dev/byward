@@ -73,6 +73,9 @@ var (
 	Resources = &Kind{Noun: "resource", list: "resources/list", call: "resources/read", field: "resources", sep: "+"}
 )
 
+// kinds are the three kinds a gateway resource lists and routes.
+var kinds = []*Kind{Tools, Prompts, Resources}
+
 // shown reports whether an item of k named original by its upstream is shown as prefixed: a tool's
 // or prompt's prefixed name is the spec's tool name (§6); a resource's own URI is an absolute URI,
 // which the spec has servers validate. Anything else is hidden.

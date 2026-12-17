@@ -50,7 +50,7 @@ func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, st.Caller)
 	defer cancel()
 	id, authed := resource.IdentityFrom(r.Context())
-	var expired <-chan time.Time // the caller's token ends the stream when it expires, as a retry for it ends (retry.go)
+	var expired <-chan time.Time // wakes the stream when the caller's token expires (ended)
 	if authed && !id.ExpiresAt.IsZero() {
 		t := time.NewTimer(id.ExpiresAt.Sub(g.c.Now()))
 		defer t.Stop()
@@ -79,7 +79,7 @@ func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
 		case <-quiet.C:
 			out = [][]byte{comment}
 		}
-		if authed && g.c.Revoked != nil && g.c.Revoked(id) {
+		if authed && ended(id, g.c.Now(), g.c.Revoked) {
 			return true
 		}
 		if err := write(w, rc, out); err != nil {
@@ -93,7 +93,7 @@ func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
 // a change that stands for every list (Hub's coalescing).
 func notices(c ListChange) [][]byte {
 	var out [][]byte
-	for _, k := range []*Kind{Tools, Prompts, Resources} {
+	for _, k := range kinds {
 		if c.Kind == "" || c.Kind == k.field {
 			msg := answer.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/" + k.field + "/list_changed"})
 			out = append(out, append(append(append([]byte{}, eventPrefix...), msg...), eventEnd...))

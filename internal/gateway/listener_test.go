@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -68,7 +69,7 @@ func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.
 			t.Errorf("u1 heard %+v, want %+v", got, want)
 		}
 	}
-	if got := pending(bob); len(got) != 0 {
+	if got := received(bob); len(got) != 0 {
 		t.Errorf("u2 heard %v, want nothing", got)
 	}
 	var es []store.Event
@@ -82,17 +83,28 @@ func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.
 	}
 }
 
-// An upstream that answers the GET 405 offers no GET stream: it is not asked again in that session.
+// An upstream that answers a session's GET with 405 (2025-11-25: it offers no GET stream) or 404 (it
+// has no GET route) is not asked again in that session, however many requests the session serves.
 func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {
-	l := &legacyUpstream{}
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Changes = NewHub() })
-	for range 3 {
-		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
-	}
-	waitFor(t, func() bool { _, tries, _ := getState(l); return tries == 1 })
-	time.Sleep(50 * time.Millisecond)
-	if _, tries, _ := getState(l); tries != 1 {
-		t.Errorf("%d GETs, want 1", tries)
+	for _, c := range []struct {
+		name  string
+		noGet int // the fake's GET status; 0 for its 405
+	}{
+		{"405", 0},
+		{"404", http.StatusNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := &legacyUpstream{noGet: c.noGet}
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Changes, c.RetryFirst = NewHub(), time.Millisecond })
+			for range 3 {
+				postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+			}
+			waitFor(t, func() bool { _, tries, _ := getState(l); return tries == 1 })
+			time.Sleep(50 * time.Millisecond)
+			if _, tries, _ := getState(l); tries != 1 {
+				t.Errorf("%d GETs, want 1", tries)
+			}
+		})
 	}
 }
 
@@ -170,18 +182,26 @@ func TestAListenerOpensNoGetForARevokedCaller(t *testing.T) {
 	}
 }
 
-// ADR-0036 §3 as amended (P5-2), §10: a 2025-11-25 client's session with a 2025-11-25 upstream,
-// sealed at its initialize, is listened in by the replica that opened it from then on, and by each
-// replica that adopts it, each with a GET of its own as the caller. What the upstream sends on either
-// GET is the caller's change; no replica sends the session a DELETE.
-func TestEachReplicaHoldingASealedSessionListensInIt(t *testing.T) {
+// ADR-0036 §3 as amended (P5-2, 2026-12-17), §10: a 2025-11-25 client's session with a 2025-11-25
+// upstream, sealed at its initialize, is listened in by the replica that opened it from then on. Each
+// replica that adopts it tries too, as the caller; the upstream lets one GET stream be open per
+// session and refuses the others with 409, which are counted and asked again each RetryMax, so another
+// replica takes over once the holder's GET ends. What the upstream sends on the GET is the caller's
+// change; no replica sends the session a DELETE.
+func TestEachReplicaHoldingASealedSessionListensInItInTurn(t *testing.T) {
 	ring := legacyRing(t)
 	clock := fakeclock.New(time.Now())
 	l := &legacyUpstream{notices: make(chan string)}
 	events := memstore.New()
 	hubs := []*Hub{NewHub(), NewHub()}
+	var mu sync.Mutex
+	contended := map[string]int{}
 	replica := func(i int) func(*Config) {
-		return func(c *Config) { c.Changes, c.Events, c.Replica = hubs[i], events, []string{"r1", "r2"}[i] }
+		return func(c *Config) {
+			c.Changes, c.Events, c.Replica = hubs[i], events, []string{"r1", "r2"}[i]
+			c.RetryFirst, c.RetryMax = time.Millisecond, 20*time.Millisecond
+			c.Contended = func(upstream string) { mu.Lock(); contended[c.Replica+"/"+upstream]++; mu.Unlock() }
+		}
 	}
 	g1, g2 := sealingGateway(t, ring, clock, l, replica(0)), sealingGateway(t, ring, clock, l, replica(1))
 	sid := initialized(t, g1, "tid:oid")
@@ -189,23 +209,31 @@ func TestEachReplicaHoldingASealedSessionListensInIt(t *testing.T) {
 	if got := legacyCall(t, g2, "tid:oid", sid, "l_x"); got != "s1:x" {
 		t.Fatalf("a call at g2: %q, want s1:x", got)
 	}
-	waitFor(t, func() bool { _, _, open := getState(l); return open == 2 })
-	if gets, _, _ := getState(l); !slices.Equal(gets, []string{"s1/tid:oid own=true", "s1/tid:oid own=true"}) {
-		t.Errorf("GETs %v, want one per replica in the sealed s1, each byward's own as the caller", gets)
+	waitFor(t, func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.refused >= 2 }) // g2 asks again
+	mu.Lock()
+	if contended["r2/l"] < 2 || contended["r1/l"] != 0 {
+		t.Errorf("refused GETs counted %v, want r2's of l only", contended)
+	}
+	mu.Unlock()
+	if gets, _, open := getState(l); open != 1 || !slices.Equal(gets, []string{"s1/tid:oid own=true"}) {
+		t.Errorf("GET streams %v, %d open; want g1's alone, byward's own as the caller", gets, open)
 	}
 	l.notices <- notice("tools")
+	waitFor(t, func() bool { es, _, _ := events.EventsSince(context.Background(), 0, 10); return len(es) == 1 })
+	if err := g1.Close(context.Background()); err != nil { // ends g1's GET: g2 takes over
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { gets, _, open := getState(l); return open == 1 && len(gets) == 2 })
 	l.notices <- notice("prompts")
 	var es []store.Event
 	waitFor(t, func() bool { es, _, _ = events.EventsSince(context.Background(), 0, 10); return len(es) == 2 })
-	for _, e := range es {
-		if e.Resource != "g" || e.Caller != "user\x00tid:oid" || e.Upstream != "l" {
-			t.Errorf("event %+v, want the caller's change of l", e)
+	for i, e := range es {
+		if want := []string{"r1", "r2"}[i]; e.Resource != "g" || e.Caller != "user\x00tid:oid" || e.Upstream != "l" || e.Replica != want {
+			t.Errorf("event %+v, want the caller's change of l, from %s", e, want)
 		}
 	}
-	for _, g := range []*Gateway{g1, g2} {
-		if err := g.Close(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+	if err := g2.Close(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	if _, deletes, _ := l.record(); len(deletes) != 0 {
 		t.Errorf("DELETEs %v, want none of the sealed session", deletes)

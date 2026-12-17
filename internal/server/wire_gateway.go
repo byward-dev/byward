@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -83,6 +82,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream, MCPMethod: k.List()})
 			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
 		},
+		Contended: func(upstream string) { o.Metrics.ListenerContended(metrics.Upstream{Resource: r.Name, Name: upstream}) },
 		Hidden: func(k *gateway.Kind, upstream, name string) {
 			e := audit.Event{Outcome: audit.Success, Resource: r.Name, Upstream: upstream}
 			why, field := whyHidden(k.Noun), ""
@@ -134,11 +134,7 @@ type listChanges struct {
 const gatewayEventsEvery = 2 * time.Second
 
 // replicaID is a random ID for this process among the replicas.
-func replicaID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
+func replicaID() string { return rand.Text() }
 
 // whyHidden says why a gateway resource hides a tool, prompt or resource, by its noun, in the log and
 // in doctor's report (ADR-0036 §6).

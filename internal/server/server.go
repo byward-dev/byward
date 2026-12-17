@@ -249,10 +249,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 			}
 		}
 		checks = a.checks
-		background, closeStore = a.background, a.closeStore
-		if follow != nil {
-			background = alongside(background, follow)
-		}
+		background = func(ctx context.Context) { a.background(ctx, follow) } // follow is nil without a gateway resource
+		closeStore = a.closeStore
 	}
 	h := Handler(cfg, log, mounts, register, o)
 	s := &Servers{Public: hardened(cfg.Listen, h, log), Health: health.New(log, checks...), background: background,
@@ -344,16 +342,6 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events 
 		}
 	}
 	return mounts, allUpstreams(append(ups, gateways...)), follow, nil
-}
-
-// alongside runs a and b at once, until both have returned.
-func alongside(a, b func(context.Context)) func(context.Context) {
-	return func(ctx context.Context) {
-		var wg sync.WaitGroup
-		wg.Go(func() { a(ctx) })
-		b(ctx)
-		wg.Wait()
-	}
 }
 
 // allUpstreams is the lifecycle of every stdio upstream and gateway of ups as one: each drained, each stopped at

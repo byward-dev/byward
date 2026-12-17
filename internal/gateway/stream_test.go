@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // tokenSubject validates a bearer token as the identity of the user it names, expiring after ttl.
@@ -85,11 +87,7 @@ func next(t *testing.T, data <-chan string) string {
 // waitFor waits until cond holds, for at most a few seconds.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out")
-		}
-	}
+	poll.Until(t, "the condition", 5*time.Second, time.Millisecond, cond)
 }
 
 func notice(kind string) string {
@@ -162,14 +160,12 @@ func TestAGetWithoutAValidSessionOpensNoStream(t *testing.T) {
 			if n := g.c.Changes.subscribers(); n != 0 {
 				t.Errorf("%d subscriptions, want none", n)
 			}
-			if want := []string{c.rejected}; c.rejected != "" && !equalStrings(*rejected, want) || c.rejected == "" && len(*rejected) > 0 {
+			if want := []string{c.rejected}; c.rejected != "" && !slices.Equal(*rejected, want) || c.rejected == "" && len(*rejected) > 0 {
 				t.Errorf("rejected %q, want %q", *rejected, c.rejected)
 			}
 		})
 	}
 }
-
-func equalStrings(a, b []string) bool { return strings.Join(a, "\x00") == strings.Join(b, "\x00") }
 
 // A replica without a hub opens no stream: a valid session's GET gets 405.
 func TestAGatewayWithoutAHubOpensNoStream(t *testing.T) {
@@ -187,7 +183,7 @@ func TestAStreamEndsWhenItsCallersTokenExpires(t *testing.T) {
 	g.c.Changes = NewHub()
 	srv := streamServer(t, g, 200*time.Millisecond)
 	data := openStream(t, srv, "alice", initialized(t, g, "alice"))
-	if d, open := <-data; open {
+	if d := next(t, data); d != "" {
 		t.Fatalf("event %s, want the stream to end", d)
 	}
 	waitFor(t, func() bool { return g.c.Changes.subscribers() == 0 })
@@ -208,32 +204,33 @@ func TestAStreamEndsOnceItsCallersTokenIsRevoked(t *testing.T) {
 	}
 	revoked.Store(true)
 	g.changed("user\x00alice", "a", Prompts)
-	if d, open := <-data; open {
+	if d := next(t, data); d != "" {
 		t.Fatalf("event %s after revocation, want the stream to end", d)
 	}
 }
 
-// A change that stands for every list (the hub's coalescing) tells the client of each kind; any
-// other, of its own kind only.
+// A change that stands for every list (the hub's coalescing, when a stream falls behind) tells the
+// client of each kind; any other, of its own kind only.
 func TestAChangeOfEveryListIsANoticeOfEachKind(t *testing.T) {
+	g, _ := legacyGateway(t, legacyRing(t), time.Now)
+	g.c.Changes = NewHub()
+	srv := streamServer(t, g, time.Hour)
+	data := openStream(t, srv, "alice", initialized(t, g, "alice"))
+	waitFor(t, func() bool { return g.c.Changes.subscribers() == 1 })
 	for _, c := range []struct {
 		kind string
 		want []string
 	}{
 		{"", []string{notice("tools"), notice("prompts"), notice("resources")}},
 		{"tools", []string{notice("tools")}},
+		{"prompts", []string{notice("prompts")}},
 		{"resources", []string{notice("resources")}},
 	} {
-		var got []string
-		for _, b := range notices(ListChange{Kind: c.kind}) {
-			s, ok := strings.CutPrefix(string(b), "event: message\ndata: ")
-			if !ok || !strings.HasSuffix(s, "\n\n") {
-				t.Fatalf("%q is not one SSE event", b)
+		g.c.Changes.Publish(ListChange{Resource: g.c.Resource, Caller: "user\x00alice", Kind: c.kind})
+		for _, want := range c.want {
+			if got := next(t, data); got != want {
+				t.Errorf("kind %q: %s, want %s", c.kind, got, want)
 			}
-			got = append(got, strings.TrimSuffix(s, "\n\n"))
-		}
-		if !equalStrings(got, c.want) {
-			t.Errorf("kind %q: %q, want %q", c.kind, got, c.want)
 		}
 	}
 }

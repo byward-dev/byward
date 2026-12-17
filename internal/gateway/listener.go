@@ -23,8 +23,9 @@ const maxListenBytes = 1 << 20
 // starts it again.
 //
 // key is s's key among st's sessions: caller for a session of this replica's own, adoptKey for one
-// adopted from a 2025-11-25 client's session, which each replica that adopts it listens in (§3 as
-// amended, P5-2).
+// adopted from a 2025-11-25 client's session. Each replica that adopts it tries to listen in it; the
+// upstream lets one GET be open per session, and the others ask again until it ends (§3 as amended,
+// P5-2, 2026-12-17).
 func (st *upstreamState) listen(s *legacySession, key, caller string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -55,8 +56,9 @@ func (st *upstreamState) unlisten(s *legacySession, l *listener) {
 
 // listening runs s's GET listener until ctx ends or listenable says it ends: each GET until
 // listenable's next check, then another at once; a GET that fails or ends before it, another after a
-// backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row. A GET that held for
-// RetryMax was no failure in a row.
+// backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row, as a retry backs off
+// (retry.go; this is the 2nd copy). A GET that held for RetryMax was no failure in a row; one another
+// replica holds is asked again after RetryMax.
 func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, caller string) {
 	wait := st.retryFirst
 	for {
@@ -72,36 +74,49 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 		if time.Since(began) >= st.retryMax {
 			wait = st.retryFirst
 		}
+		next := wait
 		switch {
 		case ctx.Err() != nil:
 			return
-		case status == http.StatusMethodNotAllowed: // 2025-11-25: a server that offers no GET stream
+		case status == http.StatusMethodNotAllowed, status == http.StatusNotFound:
+			// 405: 2025-11-25, a server that offers no GET stream. 404: one with no GET route, or one
+			// that ended s, whose next request's 404 opens another session (call), with a listener of
+			// its own. Either way s is not asked again.
 			st.mu.Lock()
 			s.noStream = true
 			st.mu.Unlock()
 			return
-		case status == http.StatusNotFound && s.id != "": // it ended s: the session's next request opens another (send)
-			return
+		case status == http.StatusConflict:
+			// Another replica holds s's GET: a server lets one GET stream be open per session (the
+			// go-sdk answers a second with 409, mcp/streamable.go). This one asks again each RetryMax,
+			// and so takes over once that GET ends (ADR-0036 §3 as amended, 2026-12-17).
+			st.c.log.Debug("a gateway upstream session's GET is held by another replica", "upstream", st.c.u.Name)
+			if st.contended != nil {
+				st.contended(st.c.u.Name)
+			}
+			next = st.retryMax
 		case checked:
 			wait = st.retryFirst
 			continue
+		default:
+			st.c.log.Info("a gateway upstream session's GET listener failed", "upstream", st.c.u.Name, "status", status, "error", fmt.Sprint(err))
+			wait = min(2*wait, st.retryMax)
 		}
-		st.c.log.Info("a gateway upstream session's GET listener failed", "upstream", st.c.u.Name, "status", status, "error", fmt.Sprint(err))
-		t := time.NewTimer(wait)
+		t := time.NewTimer(next)
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return
 		case <-t.C:
 		}
-		wait = min(2*wait, st.retryMax)
 	}
 }
 
 // listenable reports whether s's listener goes on, with the identity its next GET carries and when
-// it checks again: not once s is no longer st's session under key, nor once s is idle past idleFor, which
-// ends s, nor once the newest identity of its caller has expired or is revoked, as a retry ends
-// (retry.go). Revocation is asked before each GET: a GET held open meanwhile ends at the next check.
+// it checks again: not once s is no longer st's session under key, nor once s is idle past idleFor,
+// which ends s (as expire ends an idle session, legacyup.go; this is the 2nd copy), nor once the
+// newest identity of its caller has ended (ended). Revocation is asked before each GET: a GET held
+// open meanwhile ends at the next check.
 func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Identity, time.Time, bool) {
 	st.mu.Lock()
 	now := st.now()
@@ -118,7 +133,7 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 	}
 	id := s.identity
 	st.mu.Unlock()
-	if id != nil && (!id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt) || st.revoked != nil && st.revoked(*id)) {
+	if id != nil && ended(*id, now, st.revoked) {
 		return nil, time.Time{}, false
 	}
 	next := idleAt
@@ -139,7 +154,7 @@ func (st *upstreamState) hear(ctx context.Context, s *legacySession, id *resourc
 	if id != nil {
 		ctx = resource.WithIdentity(ctx, *id)
 	}
-	sub, err := legacyRequest(ctx, s, http.MethodGet, nil)
+	sub, err := legacyRequest(ctx, s, http.MethodGet, nil) // the stream scaffold is call's (legacyup.go); this is the 2nd copy
 	if err != nil {
 		return 0, err
 	}

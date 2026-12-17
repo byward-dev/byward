@@ -22,29 +22,16 @@ func toolLists(f *fakeUpstream) int {
 	return len(slices.DeleteFunc(bodies, func(b string) bool { return !strings.Contains(b, `"tools/list"`) }))
 }
 
-// pending is what changes holds now, without waiting.
-func pending(changes <-chan ListChange) []ListChange {
-	var out []ListChange
-	for {
-		select {
-		case c := <-changes:
-			out = append(out, c)
-		default:
-			return out
-		}
-	}
-}
-
 // ADR-0036 §10: a change to a caller's list makes that caller's cached list be fetched anew at its
 // next call, and no other caller's; a change to a public list, every caller's.
 func TestAListChangeFetchesTheListsItConcernsAnew(t *testing.T) {
 	for _, c := range []struct {
-		name, caller string
-		want         int // tools/list requests after the change, alice's call and bob's
+		name, caller, upstream string
+		want                   int // tools/list requests after the change, alice's call and bob's
 	}{
-		{"alice's list", "user\x00alice", 3},
-		{"a public list", "", 4},
-		{"another upstream's list", "user\x00alice", 2},
+		{"alice's list", "user\x00alice", "a", 3},
+		{"a public list", "", "a", 4},
+		{"another upstream's list", "user\x00alice", "b", 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: []string{"x"}}
@@ -52,11 +39,7 @@ func TestAListChangeFetchesTheListsItConcernsAnew(t *testing.T) {
 			for _, who := range []string{"alice", "bob"} {
 				callResult(g, who, "a_x", time.Time{})
 			}
-			upstream := "a"
-			if c.name == "another upstream's list" {
-				upstream = "b"
-			}
-			g.changed(c.caller, upstream, Tools)
+			g.changed(c.caller, c.upstream, Tools)
 			for _, who := range []string{"alice", "bob"} {
 				if res := callResult(g, who, "a_x", time.Time{}); callText(res) != "a:x:" {
 					t.Fatalf("%s's call: %v", who, res)
@@ -135,7 +118,7 @@ func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T)
 				postAs(g, "user", "alice", "tools/list", "", time.Time{})
 				synctest.Wait()
 				for who, want := range map[string]int{"alice": 1, "bob": 1, "carol": 0} {
-					got := pending(subs[who])
+					got := received(subs[who])
 					if len(got) != want || want == 1 && got[0] != (ListChange{Resource: "g", Caller: "user\x00" + who, Upstream: "b", Kind: "tools"}) {
 						t.Errorf("%s heard %v, want %d change of b's tools", who, got, want)
 					}
@@ -168,7 +151,7 @@ func TestAChangeTheStoreRefusesStillReachesThisReplica(t *testing.T) {
 	ch, cancel := g.c.Changes.Subscribe("g", "user\x00alice")
 	defer cancel()
 	g.announce("user\x00alice", "a", Prompts)
-	if got := pending(ch); len(got) != 1 || got[0].Kind != "prompts" {
+	if got := received(ch); len(got) != 1 || got[0].Kind != "prompts" {
 		t.Errorf("heard %v, want the prompts change", got)
 	}
 	if !strings.Contains(logs.String(), "a list change was not published to the other replicas") {
@@ -244,7 +227,7 @@ func TestAChangeReachesTheOtherReplicaThroughTheStore(t *testing.T) {
 			if s.who == "alice" {
 				want = []ListChange{alice, public}
 			}
-			if got := pending(s.ch); !slices.Equal(got, want) {
+			if got := received(s.ch); !slices.Equal(got, want) {
 				t.Errorf("%s at %s heard %v, want %v", s.who, s.at.g.c.Replica, got, want)
 			}
 		}
@@ -256,8 +239,9 @@ func TestAChangeReachesTheOtherReplicaThroughTheStore(t *testing.T) {
 	})
 }
 
-// A follower that fails to read the events reports it, and reads them at its next turn.
-func TestAFollowerThatFailsToReadReportsItAndGoesOn(t *testing.T) {
+// A follower that fails to read the events reports it once until a read succeeds again, and reads
+// them at its next turn.
+func TestAFollowerThatFailsToReadReportsItOnceAndGoesOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, stop := context.WithCancel(context.Background())
 		defer stop()
@@ -271,19 +255,27 @@ func TestAFollowerThatFailsToReadReportsItAndGoesOn(t *testing.T) {
 		if _, err := events.PublishEvent(ctx, store.Event{Resource: "g", Caller: "user\x00alice", Upstream: "a", Kind: "tools", Replica: "r1", At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Second)
+		reported := func() []error {
+			two.mu.Lock()
+			defer two.mu.Unlock()
+			return slices.Clone(two.errs)
+		}
+		time.Sleep(3 * time.Second) // three failed reads
 		synctest.Wait()
-		two.mu.Lock()
-		errs := slices.Clone(two.errs)
-		two.mu.Unlock()
-		if len(errs) != 1 || !errors.Is(errs[0], down) || len(pending(ch)) != 0 {
-			t.Fatalf("errors %v, want the failed read and nothing heard", errs)
+		if errs := reported(); len(errs) != 1 || !errors.Is(errs[0], down) || len(received(ch)) != 0 {
+			t.Fatalf("errors %v, want the failed reads reported once and nothing heard", errs)
 		}
 		events.Fail(nil, "EventsSince")
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if got := pending(ch); len(got) != 1 {
+		if got := received(ch); len(got) != 1 {
 			t.Errorf("heard %v after the store came back, want the change", got)
+		}
+		events.Fail(down, "EventsSince")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if errs := reported(); len(errs) != 2 {
+			t.Errorf("errors %v, want a failure after a read succeeded reported again", errs)
 		}
 	})
 }

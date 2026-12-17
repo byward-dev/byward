@@ -85,6 +85,9 @@ type Config struct {
 	MaxSessions         int
 	// Omitted is told each upstream left out of a list of k, and why (§5: audited and counted).
 	Omitted func(r *http.Request, k *Kind, upstream, reason string)
+	// Contended is told each GET listener's GET that upstream refused because another replica holds
+	// its session's GET (§3 as amended: counted, and logged only at debug).
+	Contended func(upstream string)
 	// Hidden is told, once per kind, upstream and name, of a tool or prompt hidden for its prefixed
 	// name, or a resource for its URI (§6).
 	Hidden func(k *Kind, upstream, name string)
@@ -166,7 +169,7 @@ func New(c Config) *Gateway {
 	for i := range c.Upstreams {
 		u := &c.Upstreams[i]
 		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{},
-			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime, revoked: c.Revoked}
+			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime, revoked: c.Revoked, contended: c.Contended}
 		u.st.c = conn{u: *u, log: c.Log}
 		states[u.Name] = u.st
 	}

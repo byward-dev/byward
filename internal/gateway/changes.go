@@ -13,7 +13,7 @@ const publishTimeout = 5 * time.Second
 // kindNamed is the kind whose list result's array is name ("tools", "prompts" or "resources"), the
 // name a list change carries; nil for any other.
 func kindNamed(name string) *Kind {
-	for _, k := range []*Kind{Tools, Prompts, Resources} {
+	for _, k := range kinds {
 		if k.field == name {
 			return k
 		}
@@ -59,15 +59,21 @@ func (g *Gateway) tell(caller, upstream string, k *Kind) {
 // Follow applies, on this replica, the list changes the other replicas publish to events (ADR-0036
 // §10): it reads them every interval until ctx ends. replica is this replica's own ID, whose events it
 // has applied already; gateways are this replica's gateway resources, by name. An event of a resource
-// or kind this replica does not serve is passed over: another configuration published it.
+// or kind this replica does not serve is passed over: another configuration published it. log is
+// told a failed read once until a read succeeds again.
 func Follow(ctx context.Context, events store.Events, replica string, gateways map[string]*Gateway, interval time.Duration, log func(err error)) {
 	cursor := store.NewEventCursor(events)
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	failing := false // a failure is told once until a read succeeds again, as the server's restore watch logs it
 	for {
 		es, err := cursor.Next(ctx)
-		if err != nil && ctx.Err() == nil {
+		switch {
+		case err != nil && ctx.Err() == nil && !failing:
+			failing = true
 			log(err)
+		case err == nil:
+			failing = false
 		}
 		for _, e := range es {
 			g, k := gateways[e.Resource], kindNamed(e.Kind)
