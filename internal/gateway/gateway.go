@@ -28,6 +28,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/replica"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
@@ -134,6 +135,9 @@ type Config struct {
 	Serves func(r *http.Request, upstream string) bool
 	Log    *slog.Logger
 	Now    func() time.Time
+	// keepAlive is the period of a stream's keep-alives, at each of which the caller's token is
+	// checked against the deny list: mcpstream.KeepAliveInterval, shorter in a test.
+	keepAlive time.Duration
 }
 
 // ReplicaLocal declares the gateway's state that lives on one replica only, by the field that holds
@@ -186,6 +190,7 @@ func New(c Config) *Gateway {
 	c.SessionIdle = cmp.Or(c.SessionIdle, defaultSessionIdle)
 	c.MaxSessions = cmp.Or(c.MaxSessions, defaultMaxSessions)
 	c.ParkFor = cmp.Or(c.ParkFor, ParkTime)
+	c.keepAlive = cmp.Or(c.keepAlive, mcpstream.KeepAliveInterval)
 	c.Upstreams = slices.Clone(c.Upstreams)
 	states := map[string]*upstreamState{}
 	for i := range c.Upstreams {
@@ -301,6 +306,8 @@ func (g *Gateway) dispatch(w http.ResponseWriter, req request) {
 		g.route(w, req, Prompts)
 	case Resources.call:
 		g.route(w, req, Resources)
+	case mcpmessage.MethodListen:
+		g.serveListen(w, req)
 	case "resources/templates/list": // a template is not a URI, so no exact lookup could route it (§6)
 		writeResult(w, req.id, json.RawMessage(`{"resultType":"complete","resourceTemplates":[],"cacheScope":"private","ttlMs":0}`))
 	default:
@@ -308,9 +315,11 @@ func (g *Gateway) dispatch(w http.ResponseWriter, req request) {
 	}
 }
 
-// discoverResult is the gateway's own (2026-07-28 server/discover). It advertises no listChanged,
-// nor resource subscriptions: subscriptions/listen is not served in this slice.
-var discoverResult = json.RawMessage(`{"resultType":"complete","ttlMs":0,"cacheScope":"private","supportedVersions":["` + Version + `"],"capabilities":{"tools":{},"prompts":{},"resources":{}}}`)
+// discoverResult is the gateway's own (2026-07-28 server/discover). It always advertises listChanged,
+// whatever its upstreams advertise (ADR-0036 §5), heard through subscriptions/listen (listen.go); it
+// advertises no resource subscriptions, which no listen honours.
+var discoverResult = json.RawMessage(`{"resultType":"complete","ttlMs":0,"cacheScope":"private","supportedVersions":["` + Version +
+	`"],"capabilities":{"tools":{"listChanged":true},"prompts":{"listChanged":true},"resources":{"listChanged":true}}}`)
 
 // bodyName is the name or URI the body of a method gives (mcpheader.MirroredName); "" for any other
 // method, or when it is not a string.

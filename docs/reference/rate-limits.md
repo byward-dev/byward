@@ -54,6 +54,9 @@ Raise a budget with `BYWARD_OAUTH_RATE_LIMITS`, for example `authorize=120,callb
 Each proxy process lets at most **64 requests** and **256 long-lived streams** (a `GET` stream, or a request with
 `Mcp-Method: subscriptions/listen`) reach the upstream at once ([ADR-0018](../adr/0018-hardening.md) §7). Streams
 have their own cap, so open streams never use up the slots for tool calls. The caps are fixed, not settings.
+A [gateway resource](../how-to/gateway.md) applies both caps to each of its upstreams, and the stream cap also to its
+own streams, which reach no upstream: a 2025-11-25 session's `GET` stream and a `subscriptions/listen`, 256 at once
+per gateway resource.
 
 - Over a cap, the request is refused with `503`, `Retry-After: 1` and the body `upstream busy`, and counted in
   `byward_upstream_busy_total` by `kind` (`request` or `stream`). `byward_upstream_in_flight` shows how full each cap

@@ -507,8 +507,15 @@ func TestDiscoverAndPingAnswerWithoutAnUpstream(t *testing.T) {
 	_, out := post(g, "server/discover", "", time.Time{})
 	res, _ := out["result"].(map[string]any)
 	caps, _ := res["capabilities"].(map[string]any)
-	if v, _ := res["supportedVersions"].([]any); len(v) != 1 || v[0] != Version || caps["tools"] == nil || caps["prompts"] == nil || caps["resources"] == nil {
+	if v, _ := res["supportedVersions"].([]any); len(v) != 1 || v[0] != Version {
 		t.Errorf("discover: %v", out)
+	}
+	// §5: listChanged always, heard through subscriptions/listen; no resource subscriptions, which no
+	// listen honours.
+	for _, k := range []string{"tools", "prompts", "resources"} {
+		if c, _ := caps[k].(map[string]any); len(c) != 1 || c["listChanged"] != true {
+			t.Errorf("discover's %s capability %v, want listChanged only", k, caps[k])
+		}
 	}
 	if _, out := post(g, "ping", "", time.Time{}); out["result"] == nil {
 		t.Errorf("ping: %v", out)

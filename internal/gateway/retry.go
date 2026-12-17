@@ -147,8 +147,8 @@ func (g *Gateway) recovered(retried, upstream string, k *Kind) {
 }
 
 // ended reports whether byward no longer acts for id at now: its token has expired, or revoked says
-// it is revoked. A retry (retryFor), a GET listener (listenable) and a client's GET stream
-// (serveStream) each end on it.
+// it is revoked. A retry (retryFor), a GET listener (listenable) and a client's stream or listen
+// (streamChanges) each end on it.
 func ended(id resource.Identity, now time.Time, revoked func(resource.Identity) bool) bool {
 	return !id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt) || revoked != nil && revoked(id)
 }

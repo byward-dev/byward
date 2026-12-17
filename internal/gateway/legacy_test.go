@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -271,6 +272,9 @@ func TestASessionThisResourceDoesNotHoldGets404AndReachesNoUpstream(t *testing.T
 func TestWhatALegacyClientCannotSendIsRefused(t *testing.T) {
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
 	g, _ := legacyGateway(t, legacyRing(t), time.Now, a)
+	g.c.Changes = NewHub() // a listen the guard let through would be served and held, so bounded below; its -32601 shows it refused
+	bounded, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	sid := initialized(t, g, "tid:oid")
 	big := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"` + strings.Repeat("n", maxSessionState) + `","version":"1"}}}`
 	for _, tc := range []struct {
@@ -284,6 +288,8 @@ func TestWhatALegacyClientCannotSendIsRefused(t *testing.T) {
 		{"initialize as a notification", "", `{"jsonrpc":"2.0","method":"initialize","params":{}}`, nil, http.StatusBadRequest, "initialize is a request"},
 		{"another protocol version", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, func(r *http.Request) { r.Header.Set("MCP-Protocol-Version", Version) }, http.StatusBadRequest, "this session speaks 2025-11-25"},
 		{"a 2026-07-28 method", sid, `{"jsonrpc":"2.0","id":1,"method":"server/discover"}`, nil, http.StatusOK, `"code":-32601`},
+		{"a 2026-07-28 listen: this client's GET stream listens", sid, `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true}}}`,
+			func(r *http.Request) { *r = *r.WithContext(bounded) }, http.StatusOK, `"code":-32601`},
 		{"a response", sid, `{"jsonrpc":"2.0","id":1,"result":{}}`, nil, http.StatusBadRequest, "sent no request to answer"},
 		{"client info over the bound", "", big, nil, http.StatusOK, "too large"},
 		{"an unknown method", sid, `{"jsonrpc":"2.0","id":1,"method":"completion/complete"}`, nil, http.StatusOK, `"code":-32601`},

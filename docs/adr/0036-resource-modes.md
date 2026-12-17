@@ -479,7 +479,7 @@ decides something):
         caller (§20); for a list its upstream marks `cacheScope: "public"`, every session of the
         resource (finding P2, phase 2).
       - A modern client hears `list_changed` through `subscriptions/listen`, which the prototype does
-        not serve.
+        not serve. (Status: served since #979.)
       - **The events cursor** (the structure review at acceptance): events are read so that one
         committed out of order is not missed (§17's requirements, P5-7), and a replica whose events
         went back (its cursor above the newest event's number, or a number it read now holding

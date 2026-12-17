@@ -35,6 +35,20 @@ func sdkUpstream(t *testing.T, name, tool string) http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
 
+// sdkServer serves g to a go-sdk client over HTTP, every request as the user tid:oid, whose token
+// lives an hour.
+func sdkServer(t *testing.T, g http.Handler) *httptest.Server {
+	t.Helper()
+	h := resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
+		fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, g)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer client-token") // fixedIdentity admits any token
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // A real 2026-07-28 client, go-sdk's, discovers the gateway, lists the merged tools, prompts and
 // resources and calls, gets and reads each, in front of two go-sdk servers: the wire shapes the
 // gateway writes and reads are the SDK's. Each is spoken to as 2026-07-28, in no session (ADR-0036
@@ -42,13 +56,7 @@ func sdkUpstream(t *testing.T, name, tool string) http.Handler {
 func TestTheGoSDKClientListsAndReachesEveryKindThroughTheGateway(t *testing.T) {
 	g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkUpstream(t, "a", "x")}, {Name: "b", Handler: sdkUpstream(t, "b", "y")}},
 		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
-	guarded := resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
-		fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, g)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("Authorization", "Bearer client-token") // fixedIdentity admits any token
-		guarded.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
+	srv := sdkServer(t, g)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
@@ -161,13 +169,7 @@ func TestTheGoSDKClientReachesA2025UpstreamThroughTheGateway(t *testing.T) {
 	var methods []string
 	g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkUpstream(t, "a", "x")}, {Name: "b", Handler: sdkLegacyUpstream(t, "b", "y", &mu, &methods)}},
 		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
-	guarded := resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
-		fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, g)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("Authorization", "Bearer client-token") // fixedIdentity admits any token
-		guarded.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
+	srv := sdkServer(t, g)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
@@ -287,4 +289,45 @@ func TestALegacyClientReachesALegacyUpstreamsToolsPromptsAndResources(t *testing
 	if n := len(posts); n != 3 { // its probe, its own tools/list to resolve the call, the call: no initialize
 		t.Errorf("the second replica sent %d requests besides its GET listener's, want 3: its probe, then its list and the call in the sealed session: %v", n, methods[before:])
 	}
+}
+
+// #979: a real 2026-07-28 client, go-sdk's, opens a subscriptions/listen of its own accord once the
+// gateway's server/discover declares listChanged, and its handlers hear its caller's list changes of
+// each kind, and not another caller's; closing the client closes its listen. The wire shapes of the
+// acknowledgement and the notices are the SDK's.
+func TestTheGoSDKClientHearsItsCallersListChangesThroughAListen(t *testing.T) {
+	g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkUpstream(t, "a", "x")}},
+		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
+	g.c.Resource, g.c.Changes = "g", NewHub()
+	srv := sdkServer(t, g)
+	heard := make(chan string, 8)
+	client := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, &mcp.ClientOptions{
+		ToolListChangedHandler:     func(context.Context, *mcp.ToolListChangedRequest) { heard <- "tools" },
+		PromptListChangedHandler:   func(context.Context, *mcp.PromptListChangedRequest) { heard <- "prompts" },
+		ResourceListChangedHandler: func(context.Context, *mcp.ResourceListChangedRequest) { heard <- "resources" },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	waitFor(t, func() bool { return g.c.Changes.subscribers() == 1 }) // the SDK's own listen
+	g.changed("user\x00someone else", "a", Tools)
+	for _, k := range []*Kind{Tools, Prompts, Resources} {
+		g.changed("user\x00tid:oid", "a", k)
+	}
+	for _, want := range []string{"tools", "prompts", "resources"} {
+		select {
+		case got := <-heard:
+			if got != want {
+				t.Fatalf("heard %s, want %s: another caller's change first?", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("heard nothing of the %s change", want)
+		}
+	}
+	_ = cs.Close()
+	waitFor(t, func() bool { return g.c.Changes.subscribers() == 0 }) // closing the client closes its listen
 }

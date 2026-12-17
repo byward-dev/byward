@@ -142,7 +142,8 @@ With a [resources file](../adr/0035-several-protected-resources.md), `byward_htt
 resource's MCP endpoint), and both refusal series of every resource are exported at 0 from the start. The flat
 settings define no `resource` label, so their series stay as they were. When the resources file has a
 [gateway resource](../adr/0036-resource-modes.md), the four upstream metrics, `byward_gateway_upstream_omitted_total` and `byward_gateway_upstream_request_refused_total` also carry `upstream`, the upstream's
-`name` in its gateway resource (empty for a resource in direct mode), and both refusal series of every upstream
+`name` in its gateway resource (empty for a resource in direct mode, and for a gateway resource's own streams in
+`byward_upstream_in_flight` and `byward_upstream_busy_total`), and both refusal series of every upstream
 are exported at 0 from the start.
 
 | Metric | Type | Labels |
@@ -344,4 +345,5 @@ connection is then closed, so a client still there sees the stream break off rat
 A stream from a stdio upstream process is recorded the same way when it ends without its answer: `client_closed` when
 its client went away or stopped reading, so that a write failed, and `shutdown` when the proxy's shutdown ended it. A
 `subscriptions/listen` that the proxy ends at shutdown with its completion result has completed, so it has no
-`error_type`.
+`error_type`. So has a [gateway resource](../how-to/gateway.md)'s listen that it ends with its completion result at
+shutdown, or once the caller's token has expired or is revoked; one its client closes is `client_closed`.

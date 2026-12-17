@@ -147,6 +147,12 @@ What changed in each byward release, for the operators who run it. The format fo
     from eviction for `stdio-stream-idle-timeout`. See
     [several resources](docs/how-to/several-resources.md#stdio-upstreams-in-a-gateway-resource)
     ([#1044](https://github.com/byward-dev/byward/pull/1044), [#971](https://github.com/byward-dev/byward/issues/971)).
+  - A 2026-07-28 client hears the same changes through `subscriptions/listen`, which used to get
+    `-32601`; its `server/discover` answer now declares `listChanged`. The listen is acknowledged
+    with the list kinds it asked for, never resource subscriptions, and ends with its completion
+    result when the caller's token expires or is revoked, or at shutdown. Its listens count against
+    the resource's stream cap with its sessions' `GET` streams
+    ([#979](https://github.com/byward-dev/byward/issues/979)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

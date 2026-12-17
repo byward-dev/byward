@@ -375,7 +375,7 @@ const (
 	no1xx            = "the bridge never writes an interim (1xx) response"
 	noTrailer        = "the bridge never sets a trailer"
 	noUpgrade        = "the bridge reads no Upgrade and hijacks nothing, so such a request is an ordinary one, whose endings are the other columns'"
-	noWriteBound     = "the only bound on a started stream is writeTimeout, 30 s of real time through SetWriteDeadline (sse.go), which the fake clock does not reach; a write that fails is the client-gone cell (TestAStdioStreamEndedByItsRequestIsRecordedAsCutOff, keep-alive row), and sse_test.go pins the deadline"
+	noWriteBound     = "the only bound on a started stream is mcpstream.WriteTimeout, 30 s of real time through SetWriteDeadline (internal/mcpstream), which the fake clock does not reach; a write that fails is the client-gone cell (TestAStdioStreamEndedByItsRequestIsRecordedAsCutOff, keep-alive row), and mcpstream_test.go pins the deadline"
 	noAnswerBound    = "nothing bounds the wait for the process's answer: a held lease stops the idle timer (Process.hold), and a request lease is never evicted; the client leaving or a shutdown ends the wait"
 	noBodyBound      = "the bridge sets no bound on reading or sending a request: Send waits on its request alone; the server's ReadTimeout bounds a stalled body, and a shutdown ends it (shutdown.CutsBodyReads)"
 )

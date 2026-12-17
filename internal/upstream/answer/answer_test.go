@@ -22,3 +22,22 @@ func TestARefusalAnswersTheRequestsOwnIDWithTheCodeAndMessage(t *testing.T) {
 		})
 	}
 }
+
+// A listen's completion names its subscription by the listen's own id, byte for byte, in both places.
+func TestAListenCompletionNamesItsSubscriptionByTheListensOwnID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   json.RawMessage
+		want string
+	}{
+		{"an integer id", json.RawMessage(`7`), `{"id":7,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/subscriptionId":7},"resultType":"complete"}}`},
+		{"a string id comes back byte for byte", json.RawMessage(`"a<b>&é"`),
+			`{"id":"a<b>&é","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/subscriptionId":"a<b>&é"},"resultType":"complete"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := string(ListenComplete(tc.id)); got != tc.want {
+				t.Errorf("ListenComplete = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

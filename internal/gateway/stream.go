@@ -7,24 +7,10 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
-)
-
-// The server-sent events of a 2025-11-25 client's GET stream, as the stdio bridge writes them
-// (internal/upstream/stdio/sse.go; this is the 2nd copy).
-var (
-	eventPrefix = []byte("event: message\ndata: ")
-	eventEnd    = []byte("\n\n")
-	comment     = []byte(":\r\n") // an SSE comment line: clients ignore it (WHATWG HTML, server-sent events)
-)
-
-// keepAliveInterval is how long a GET stream may stay quiet before a comment line goes out, under the
-// idle cut-offs of common intermediaries (internal/upstream/stdio/sse.go), and writeTimeout bounds one
-// write, as the stdio bridge's.
-const (
-	keepAliveInterval = 15 * time.Second
-	writeTimeout      = 30 * time.Second
 )
 
 // serveStream opens a 2025-11-25 client's GET stream, which carries the list changes of its caller's
@@ -49,6 +35,16 @@ func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
 	}
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, st.Caller)
 	defer cancel()
+	g.streamChanges(r, mcpstream.Start(r.Context(), w), changes, func(c ListChange) [][]byte { return notices(c, kinds, nil) })
+	return true
+}
+
+// streamChanges writes the events of each change on changes to s, and a keep-alive every keepAlive, until the
+// stream ends; the caller's token is checked against the deny list at each. It reports whether byward
+// ended it (the caller's token expired or was revoked, or byward is shutting down) rather than its
+// client, who went away, or whose stream could not be written: a write that fails records the stream
+// as cut off (#533).
+func (g *Gateway) streamChanges(r *http.Request, s mcpstream.Writer, changes <-chan ListChange, events func(ListChange) [][]byte) bool {
 	id, authed := resource.IdentityFrom(r.Context())
 	var expired <-chan time.Time // wakes the stream when the caller's token expires (ended)
 	if authed && !id.ExpiresAt.IsZero() {
@@ -56,59 +52,54 @@ func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
 		defer t.Stop()
 		expired = t.C
 	}
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream") // Cache-Control is the MCP endpoint's: no-store (internal/server/nostore.go, #811)
-	h.Set("X-Accel-Buffering", "no")           // reverse proxies must not buffer a stream (2026-07-28 streamable-http)
-	w.WriteHeader(http.StatusOK)
-	rc := http.NewResponseController(w)
-	_ = rc.Flush()
-	quiet := time.NewTicker(keepAliveInterval)
+	quiet := time.NewTicker(g.c.keepAlive)
 	defer quiet.Stop()
 	for {
 		var out [][]byte
 		select {
 		case <-r.Context().Done():
-			return true
-		case <-expired:
-			return true
-		case c, ok := <-changes:
-			if !ok {
+			if shutdown.ShuttingDown(r.Context()) {
 				return true
 			}
-			out = notices(c)
+			logging.StreamEnded(r.Context())
+			return false
+		case <-expired:
+			return true
+		case c := <-changes: // the hub never closes it: only cancel does (hub.go)
+			out = events(c)
 		case <-quiet.C:
-			out = [][]byte{comment}
+			out = nil
 		}
 		if authed && ended(id, g.c.Now(), g.c.Revoked) {
-			return true
+			return true // a change ready at the same moment as the expiry is not told: the token has ended
 		}
-		if err := write(w, rc, out); err != nil {
-			logging.StreamEnded(r.Context())
-			return true
+		if len(out) == 0 {
+			if s.KeepAlive() != nil {
+				return false
+			}
+			continue
+		}
+		for _, msg := range out {
+			if s.Write(msg) != nil {
+				return false
+			}
 		}
 	}
 }
 
-// notices are the events that tell a client of c: one list_changed of its kind, or of every kind for
-// a change that stands for every list (Hub's coalescing).
-func notices(c ListChange) [][]byte {
+// notices are the messages that tell a client of c, for each of kinds: one list_changed of its kind, or
+// of every one of kinds for a change that stands for every list (Hub's coalescing). A listen's carry its
+// subscription in params._meta (2026-07-28 subscriptions); meta nil: none, as a 2025-11-25 stream's.
+func notices(c ListChange, kinds []*Kind, meta map[string]any) [][]byte {
 	var out [][]byte
 	for _, k := range kinds {
 		if c.Kind == "" || c.Kind == k.field {
-			msg := answer.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/" + k.field + "/list_changed"})
-			out = append(out, append(append(append([]byte{}, eventPrefix...), msg...), eventEnd...))
+			msg := map[string]any{"jsonrpc": "2.0", "method": "notifications/" + k.field + "/list_changed"}
+			if meta != nil {
+				msg["params"] = map[string]any{"_meta": meta}
+			}
+			out = append(out, answer.Encode(msg))
 		}
 	}
 	return out
-}
-
-// write writes each of out, then flushes, within writeTimeout.
-func write(w http.ResponseWriter, rc *http.ResponseController, out [][]byte) error {
-	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-	for _, b := range out {
-		if _, err := w.Write(b); err != nil {
-			return err
-		}
-	}
-	return rc.Flush()
 }

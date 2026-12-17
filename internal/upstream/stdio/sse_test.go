@@ -7,54 +7,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpstream"
 )
-
-func TestAKeepAliveIsAnSSECommentLine(t *testing.T) {
-	rec := httptest.NewRecorder()
-	if err := startSSE(context.Background(), rec).keepAlive(); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.Body.String(); got != ":\r\n" {
-		t.Fatalf("keep-alive wrote %q, want %q", got, ":\r\n")
-	}
-}
-
-// An event or a keep-alive that cannot be written, at its write or at its flush, records its stream
-// as cut off with client_closed: its MCP client is gone (#533). One that is written records nothing.
-func TestAnSSEWriteThatFailsRecordsItsStreamAsClientClosed(t *testing.T) {
-	for op, do := range map[string]func(sse) error{
-		"an event":     func(s sse) error { return s.write([]byte(`{}`)) },
-		"a keep-alive": sse.keepAlive,
-	} {
-		for _, broken := range append([]string{""}, failures...) {
-			name, want := op+", written", logging.CutOff("")
-			if broken != "" {
-				name, want = op+", its "+broken+" failing", logging.ClientClosed
-			}
-			t.Run(name, func(t *testing.T) {
-				w := &brokenWriter{header: http.Header{}}
-				var got logging.CutOff
-				logging.Observe(w, httptest.NewRequest(http.MethodGet, "/mcp", nil), http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-					s := startSSE(r.Context(), rw)
-					w.breakIn(broken)
-					if err := do(s); (err != nil) != (broken != "") {
-						t.Errorf("error %v; want one only when the writer fails", err)
-					}
-				}), func(_ int, c logging.CutOff) { got = c })
-				if got != want {
-					t.Errorf("recorded as cut off %q; want %q", got, want)
-				}
-			})
-		}
-	}
-}
 
 func TestQuietSignalsAfterTheIntervalAndAWriteDropsADueSignal(t *testing.T) {
 	ready := func(q *quiet) bool {
@@ -67,7 +26,7 @@ func TestQuietSignalsAfterTheIntervalAndAWriteDropsADueSignal(t *testing.T) {
 	}
 	clk := newFakeClock()
 	q := newQuiet(clk)
-	clk.Advance(keepAliveInterval - time.Nanosecond)
+	clk.Advance(mcpstream.KeepAliveInterval - time.Nanosecond)
 	if ready(q) {
 		t.Fatal("signalled before the interval")
 	}
@@ -75,28 +34,28 @@ func TestQuietSignalsAfterTheIntervalAndAWriteDropsADueSignal(t *testing.T) {
 	if !ready(q) {
 		t.Fatal("no signal after the interval")
 	}
-	clk.Advance(keepAliveInterval) // that signal was taken: nothing re-arms the timer until a write
+	clk.Advance(mcpstream.KeepAliveInterval) // that signal was taken: nothing re-arms the timer until a write
 	if ready(q) {
 		t.Fatal("re-armed itself without a write")
 	}
 	q.writing()
-	clk.Advance(keepAliveInterval - time.Nanosecond)
+	clk.Advance(mcpstream.KeepAliveInterval - time.Nanosecond)
 	q.writing()
 	if ready(q) {
 		t.Fatal("signalled while writes came within the interval")
 	}
-	clk.Advance(keepAliveInterval)
+	clk.Advance(mcpstream.KeepAliveInterval)
 	q.writing() // a signal already due is dropped by a write
 	if ready(q) {
 		t.Fatal("a signal already due survived a write")
 	}
-	clk.Advance(keepAliveInterval)
+	clk.Advance(mcpstream.KeepAliveInterval)
 	if !ready(q) {
 		t.Fatal("no signal a full interval after the write")
 	}
 	q.writing() // armed again
 	q.stop()
-	clk.Advance(keepAliveInterval)
+	clk.Advance(mcpstream.KeepAliveInterval)
 	if ready(q) {
 		t.Fatal("signalled after stop")
 	}
@@ -169,7 +128,7 @@ func TestAModernRequestThatIsNotAListenGetsNoKeepAlive(t *testing.T) {
 	defer cancel()
 	// The headers arrive once the stream has started, after any quiet timer is armed.
 	ev := eventsOf(t, b.modernCtx(t, ctx, "alice", modernBody(`1`, "hold", "", "")))
-	b.clk.Advance(2 * keepAliveInterval)
+	b.clk.Advance(2 * mcpstream.KeepAliveInterval)
 	time.Sleep(100 * time.Millisecond) // a keep-alive would be written within this; none may come
 	if n := ev.comments.Load(); n != 0 {
 		t.Fatalf("%d keep-alives on a tools-style request stream; only a listen is long-lived", n)
@@ -263,7 +222,7 @@ func TestAKeepAliveThatCannotBeWrittenCancelsTheListen(t *testing.T) {
 			go func() { defer close(done); b.bridge.ServeHTTP(w, req) }()
 			eventually(t, "the acknowledgement", w.acknowledged)
 			w.breakIn(what)
-			b.clk.Advance(keepAliveInterval)
+			b.clk.Advance(mcpstream.KeepAliveInterval)
 			select {
 			case <-done:
 			case <-time.After(guard):
@@ -287,7 +246,7 @@ func TestAKeepAliveThatCannotBeWrittenEndsTheLegacyGETStream(t *testing.T) {
 			done := make(chan struct{})
 			go func() { defer close(done); b.bridge.ServeHTTP(w, req) }()
 			eventually(t, "the GET stream to start", w.hasStarted) // its quiet period starts before it
-			b.clk.Advance(keepAliveInterval)
+			b.clk.Advance(mcpstream.KeepAliveInterval)
 			select {
 			case <-done:
 			case <-time.After(guard):
@@ -392,7 +351,7 @@ func TestTheQuietPeriodStartsBeforeTheStreamAndBeforeEachWrite(t *testing.T) {
 				case <-time.After(guard):
 					t.Fatal("the stream never reached the flush")
 				}
-				b.clk.Advance(keepAliveInterval)
+				b.clk.Advance(mcpstream.KeepAliveInterval)
 				w.open()
 				eventually(t, "the keep-alive the period was due", func() bool { return strings.Contains(w.written(), ":\r\n") })
 			})
