@@ -71,7 +71,7 @@ gateway resource ([ADR-0036](../adr/0036-resource-modes.md) §7), not by `BYWARD
   user, so it is hidden from app-only callers: missing from their lists, and unknown when called.
   `byward check --offline` names each such upstream.
 - **No roles claim, no entry.** Entra can issue an app-only token without a `roles` claim, to an app
-  with no role assigned ([ADR-0022](../adr/0022-app-only-tokens.md)). No such
+  with no role assigned ([ADR-0022](../adr/0022-machine-to-machine.md)). No such
   token passes, since every set needs an app role.
 
 ## 3. Get a fresh token on every run

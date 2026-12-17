@@ -162,11 +162,12 @@ func TestAnAppCallerSeesOnlyWhatItsSetIsAllowedAndNeverAnOnBehalfOfUpstream(t *t
 // An app-only token gets 403 at every resource whose gate does not admit it: every app's audience
 // is the proxy's app, so each resource's gate is the only boundary (ADR-0036 §7 as amended). An app
 // named at g is refused at h, which names another set, and at the direct resource d, which names
-// none; an app another gate names
-// (bots), one without a role, and one with ci's role but another client ID, are refused at g; none of them reaches an upstream. No row has
-// an app outside a tenant list: an app token's tid must be the configured tenant (entra checkIssuer),
-// and every gate-tenants list must hold it, so no configuration that starts can show the tenant
-// rule refuse one here; it is gate.AppGate's (TestAnAppGateOfSetsAdmitsByAnySetWithinEveryTenantList).
+// none; an app another gate names (bots), one without a role, and one with ci's role but another
+// client ID are refused at g; none of them reaches an upstream. No row has an app outside a tenant
+// list: config takes only a GUID tenant (parseTenant), an app token's tid must be that tenant (entra
+// checkIssuer), and every gate-tenants list must hold it, so no configuration that starts can show
+// the tenant rule refuse one here; it is gate.AppGate's
+// (TestAnAppGateOfSetsAdmitsByAnySetWithinEveryTenantList).
 func TestAnAppOnlyTokenIsRefusedAtEveryResourceWhoseGateDoesNotAdmitIt(t *testing.T) {
 	g := newAppGateway(t)
 	for _, tc := range []struct {
@@ -208,7 +209,11 @@ func TestCheckOfflineNamesTheUpstreamsAppCallersNeverReach(t *testing.T) {
 		t.Errorf("app unreachable %q, want %q", report.AppUnreachable, want)
 	}
 	// doctor checks the app roles of the sets the gates name, each once (Builder of ci, Robot of bots).
-	if got := appRoles(g.cfg); !slices.Equal(got, []string{"Builder", "Robot"}) {
-		t.Errorf("doctor's app roles %v, want Builder and Robot", got)
+	_, d, _, err := entraClientAuth(g.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.AppRoles, []string{"Builder", "Robot"}) {
+		t.Errorf("doctor's app roles %v, want Builder and Robot", d.AppRoles)
 	}
 }

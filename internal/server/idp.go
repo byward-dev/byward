@@ -237,14 +237,18 @@ func gateRoles(cfg *config.Config) []string {
 // settings', or beside a resources file those of every caller set a resource's gate-app-callers
 // names (ADR-0036 §7 as amended). Each role once, as gateRoles keeps them (a second copy).
 func appRoles(cfg *config.Config) []string {
-	roles := slices.Clone(cfg.AppRoles)
+	var roles []string
+	add := func(rs []string) {
+		for _, role := range rs {
+			if !slices.Contains(roles, role) {
+				roles = append(roles, role)
+			}
+		}
+	}
+	add(cfg.AppRoles)
 	for _, r := range cfg.Resources {
 		for _, n := range r.AppCallers {
-			for _, role := range cfg.Callers[n].AppRoles {
-				if !slices.Contains(roles, role) {
-					roles = append(roles, role)
-				}
-			}
+			add(cfg.Callers[n].AppRoles)
 		}
 	}
 	return roles
