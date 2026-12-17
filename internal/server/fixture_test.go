@@ -260,11 +260,15 @@ const (
 type refreshingIdP struct{ broker.IdP }
 
 func (refreshingIdP) Refresh(_ context.Context, rt string) (*idp.Identity, idp.Tokens, error) {
-	if rt != seededIdPToken {
-		return nil, idp.Tokens{}, fmt.Errorf("unexpected IdP refresh token %q", rt)
+	subject, other := strings.CutPrefix(rt, seededIdPToken+"|") // seedSignedInUserAs's
+	if !other {
+		if rt != seededIdPToken {
+			return nil, idp.Tokens{}, fmt.Errorf("unexpected IdP refresh token %q", rt)
+		}
+		subject = signedInSubject
 	}
-	return &idp.Identity{Subject: signedInSubject, Issuer: signedInIssuer, Claims: map[string]any{"tid": fixtureTenant}},
-		idp.Tokens{RefreshToken: seededIdPToken}, nil
+	return &idp.Identity{Subject: subject, Issuer: signedInIssuer, Claims: map[string]any{"tid": fixtureTenant}},
+		idp.Tokens{RefreshToken: rt}, nil
 }
 
 // signedInServer starts the proxy on cfg's store with refreshingIdP, logging to the returned
@@ -294,11 +298,22 @@ func signedInServer(t *testing.T, cfg *config.Config) (s *Servers, wired *broker
 // server's own box, and its current refresh token, which it returns.
 func seedSignedInUser(t *testing.T, wired *broker.Config, id string, now time.Time) string {
 	t.Helper()
-	sealed, err := wired.IdPTokenBox.Seal([]byte(`{"RefreshToken":"`+seededIdPToken+`"}`), now.Add(time.Hour))
+	return seedSignedInUserAs(t, wired, id, signedInSubject, now)
+}
+
+// seedSignedInUserAs is seedSignedInUser for subject, whom refreshingIdP signs in again from the
+// seeded IdP refresh token.
+func seedSignedInUserAs(t *testing.T, wired *broker.Config, id, subject string, now time.Time) string {
+	t.Helper()
+	idpToken := seededIdPToken
+	if subject != signedInSubject {
+		idpToken += "|" + subject
+	}
+	sealed, err := wired.IdPTokenBox.Seal([]byte(`{"RefreshToken":"`+idpToken+`"}`), now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := store.Grant{ID: id, ClientID: "test-app", Subject: signedInSubject, Issuer: signedInIssuer,
+	g := store.Grant{ID: id, ClientID: "test-app", Subject: subject, Issuer: signedInIssuer,
 		Resource: "https://mcp.example.com/mcp", CreatedAt: now, ExpiresAt: now.Add(time.Hour), IdPTokens: []byte(sealed)}
 	if _, err := wired.Store.CreateGrant(context.Background(), g); err != nil {
 		t.Fatal(err)

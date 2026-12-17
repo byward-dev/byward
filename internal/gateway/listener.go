@@ -19,8 +19,8 @@ const maxListenBytes = 1 << 20
 // listen starts s's GET listener, for caller, unless one runs, the upstream offers no GET stream, or
 // Close began (ADR-0036 §3 as amended: the core holds one GET listener per legacy upstream session,
 // to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle, its
-// caller's token has expired, or the upstream ended s, and the session's next request starts it
-// again. A revoked caller's sends no request, so its session is idle within idleFor.
+// caller's token has expired or is revoked, or the upstream ended s, and the session's next request
+// starts it again.
 func (st *upstreamState) listen(s *legacySession, caller string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -96,7 +96,8 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, caller
 
 // listenable reports whether s's listener goes on, with the identity its next GET carries and when
 // it checks again: not once s is no longer caller's session, nor once s is idle past idleFor, which
-// ends s, nor once the newest identity of its caller has expired, as a retry ends (retry.go).
+// ends s, nor once the newest identity of its caller has expired or is revoked, as a retry ends
+// (retry.go). Revocation is asked before each GET: a GET held open meanwhile ends at the next check.
 func (st *upstreamState) listenable(s *legacySession, caller string) (*resource.Identity, time.Time, bool) {
 	st.mu.Lock()
 	now := st.now()
@@ -113,7 +114,7 @@ func (st *upstreamState) listenable(s *legacySession, caller string) (*resource.
 	}
 	id := s.identity
 	st.mu.Unlock()
-	if id != nil && !id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt) {
+	if id != nil && (!id.ExpiresAt.IsZero() && !now.Before(id.ExpiresAt) || st.revoked != nil && st.revoked(*id)) {
 		return nil, time.Time{}, false
 	}
 	next := idleAt

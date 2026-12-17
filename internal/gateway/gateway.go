@@ -166,7 +166,7 @@ func New(c Config) *Gateway {
 	for i := range c.Upstreams {
 		u := &c.Upstreams[i]
 		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{},
-			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime}
+			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime, revoked: c.Revoked}
 		u.st.c = conn{u: *u, log: c.Log}
 		states[u.Name] = u.st
 	}

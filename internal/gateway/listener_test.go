@@ -4,10 +4,13 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
@@ -68,8 +71,13 @@ func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.
 	if got := pending(bob); len(got) != 0 {
 		t.Errorf("u2 heard %v, want nothing", got)
 	}
-	es, _, err := events.EventsSince(context.Background(), 0, 10)
-	if err != nil || len(es) != 2 || es[0].Caller != "user\x00u1" || es[0].Kind != "prompts" || es[1].Kind != "tools" {
+	var es []store.Event
+	var err error
+	waitFor(t, func() bool {
+		es, _, err = events.EventsSince(context.Background(), 0, 10)
+		return err != nil || len(es) >= 2
+	}) // published after the hub
+	if err != nil || len(es) != 2 || es[0].Caller != "dXNlcgB1MQ" || es[1].Caller != "dXNlcgB1MQ" || es[0].Kind != "prompts" || es[1].Kind != "tools" {
 		t.Errorf("events %+v (%v), want u1's prompts and tools", es, err)
 	}
 }
@@ -133,6 +141,32 @@ func TestAListenerEndsWithItsSessionOrItsCallersToken(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A listener asks before each GET whether its caller is revoked, as a retry does: once the caller
+// is, a GET that ends is not opened again, and the session is left for its next request.
+func TestAListenerOpensNoGetForARevokedCaller(t *testing.T) {
+	l := &legacyUpstream{notices: make(chan string)}
+	var revoked atomic.Bool
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) {
+		c.Changes, c.RetryFirst = NewHub(), time.Millisecond
+		c.Revoked = func(resource.Identity) bool { return revoked.Load() }
+	})
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+	l.notices <- "" // the upstream ends the GET: the listener opens another
+	waitFor(t, func() bool { gets, _, open := getState(l); return len(gets) == 2 && open == 1 })
+	revoked.Store(true)
+	l.notices <- ""
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 0 })
+	time.Sleep(50 * time.Millisecond)
+	if gets, _, open := getState(l); len(gets) != 2 || open != 0 {
+		t.Errorf("GETs %v, %d open; want none after the revocation", gets, open)
+	}
+	if _, deletes, _ := l.record(); len(deletes) != 0 {
+		t.Errorf("DELETEs %v, want the session left for its next request", deletes)
 	}
 }
 

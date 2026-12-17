@@ -13,9 +13,10 @@ import (
 // identityAttachers are the only files that may use WithIdentity. An identity in a request's
 // context becomes the upstream's identity assertion and, through its grant, the user's IdP token
 // (On-Behalf-Of): Guard attaches the one it admitted, and a gateway replays one Guard admitted for a
-// legacy upstream session's DELETE after the caller's request (ADR-0036 §3). A new caller is a
+// legacy upstream session's DELETE after the caller's request, and for its GET listener while the
+// session lives and that identity is neither expired nor revoked (ADR-0036 §3). A new caller is a
 // security review first, then a row here.
-var identityAttachers = map[string]bool{"internal/resource/resource.go": true, "internal/gateway/legacyup.go": true}
+var identityAttachers = map[string]bool{"internal/resource/resource.go": true, "internal/gateway/legacyup.go": true, "internal/gateway/listener.go": true}
 
 // usesWithIdentity reports whether f names WithIdentity anywhere: as a selector's name, chained or
 // nested in any expression, or bare. A name of another thing that is also WithIdentity fails loudly

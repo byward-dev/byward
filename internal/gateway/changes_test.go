@@ -149,8 +149,9 @@ func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T)
 					callers = append(callers, e.Caller)
 				}
 				slices.Sort(callers)
-				if err != nil || !slices.Equal(callers, []string{"user\x00alice", "user\x00bob"}) {
-					t.Errorf("events for %q (%v), want one each for alice and bob", callers, err)
+				// base64url of "user\x00alice" and "user\x00bob": PostgreSQL's text takes no NUL
+				if err != nil || !slices.Equal(callers, []string{"dXNlcgBhbGljZQ", "dXNlcgBib2I"}) {
+					t.Errorf("events for %q (%v), want one each for alice and bob, base64url", callers, err)
 				}
 			})
 		})
@@ -199,7 +200,8 @@ func newReplica(t *testing.T, ctx context.Context, id string, events store.Event
 
 // ADR-0036 §10: a change one replica announces reaches the other's streams of the same caller, and
 // expires that caller's list there; a public change reaches every stream of the resource. A replica
-// applies its own change once, and passes over another resource's and an unknown kind's.
+// applies its own change once, and passes over another resource's, an unknown kind's, and one whose
+// caller is not base64url, as the gateway writes it.
 func TestAChangeReachesTheOtherReplicaThroughTheStore(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, stop := context.WithCancel(context.Background())
@@ -226,8 +228,9 @@ func TestAChangeReachesTheOtherReplicaThroughTheStore(t *testing.T) {
 		one.g.announce("user\x00alice", "a", Tools)
 		for _, e := range []store.Event{
 			{Resource: "g", Upstream: "a", Kind: "resources", Replica: "r3"},
-			{Resource: "other", Caller: "user\x00bob", Upstream: "a", Kind: "tools", Replica: "r3"},
-			{Resource: "g", Caller: "user\x00bob", Upstream: "a", Kind: "widgets", Replica: "r3"},
+			{Resource: "other", Caller: "dXNlcgBib2I", Upstream: "a", Kind: "tools", Replica: "r3"},
+			{Resource: "g", Caller: "dXNlcgBib2I", Upstream: "a", Kind: "widgets", Replica: "r3"},
+			{Resource: "g", Caller: "user\x00bob", Upstream: "a", Kind: "tools", Replica: "r3"}, // not base64url
 		} {
 			e.At = time.Now()
 			if _, err := events.PublishEvent(ctx, e); err != nil {
@@ -268,7 +271,7 @@ func TestAFollowerThatFailsToReadReportsItAndGoesOn(t *testing.T) {
 		defer cancel()
 		down := errors.New("down")
 		events.Fail(down, "EventsSince")
-		if _, err := events.PublishEvent(ctx, store.Event{Resource: "g", Caller: "user\x00alice", Upstream: "a", Kind: "tools", Replica: "r1", At: time.Now()}); err != nil {
+		if _, err := events.PublishEvent(ctx, store.Event{Resource: "g", Caller: "dXNlcgBhbGljZQ", Upstream: "a", Kind: "tools", Replica: "r1", At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Second)

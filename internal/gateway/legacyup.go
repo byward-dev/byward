@@ -63,10 +63,11 @@ type upstreamState struct {
 	maxSessions     int
 	now             func() time.Time
 	// Of the sessions' GET listeners (listener.go): what they hear goes to heard; they back off from
-	// retryFirst up to retryMax, and end with lifetime.
+	// retryFirst up to retryMax, end with lifetime, and stop for a caller revoked by now.
 	heard                func(caller string, k *Kind)
 	retryFirst, retryMax time.Duration
 	lifetime             context.Context
+	revoked              func(resource.Identity) bool
 	mu                   sync.Mutex
 	verdict              era
 	verdictAt            time.Time

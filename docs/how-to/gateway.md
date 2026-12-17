@@ -15,9 +15,11 @@ Gateway mode is being built in slices. What is on `main`:
   lasts as long as a grant (`BYWARD_REFRESH_TOKEN_LIFETIME`), or 24 hours without authentication. An
   expired session, one of another caller or of another resource, or one tampered with gets `404`, and
   the client initializes again. For a 2025-11-25 client:
-  - its `initialize` answer declares tools, prompts and resources, without `listChanged` or resource
-    subscriptions;
-  - a `GET` stream or a `DELETE` gets `405`;
+  - its `initialize` answer declares tools, prompts and resources, each with `listChanged`, and no
+    resource subscriptions;
+  - its session's `GET` stream carries `notifications/tools/list_changed`, and its prompts and
+    resources counterparts, for its caller's lists, at whichever replica it opens; a `GET` without a
+    valid session, and a `DELETE`, get `405`;
   - an upstream's answer that asks the client for input becomes a tool result with `isError`, or
     `-32603` for a prompt or resource.
 - **2026-07-28 and 2025-11-25 HTTP upstreams,** to clients of either version. byward asks each
@@ -35,8 +37,17 @@ Gateway mode is being built in slices. What is on `main`:
   ended with a `DELETE` once it has gone unused for 10 minutes (at the next request to that
   upstream), when it is the least recently used of 1000, and at shutdown. Such an upstream is
   offered no roots, sampling or elicitation: an `elicitation/create` it sends anyway gets `-32602`,
-  and a `ping` its empty result.
+  and a `ping` its empty result. Each replica that holds or adopts a session with a 2025-11-25
+  upstream holds a `GET` stream in it, as the caller, to hear its `list_changed`, unless the upstream
+  answers the `GET` with `405`; the stream ends when the session goes unused for 10 minutes, at
+  shutdown, or once the caller's token has expired or is revoked.
   A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
+- **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
+  a left-out upstream that answers again, reaches the caller's 2025-11-25 sessions on every replica
+  within a few seconds, through the store. Without authentication there is no store, so a change
+  reaches only the replica that heard it. A 2026-07-28 upstream's change is not heard: a client's
+  list of it is fetched anew when it expires (see the known gaps in the
+  [security posture](../security-posture.md#known-gaps)).
 - **A left-out upstream's list retried in the background,** after 1 second, then twice as long each
   time, up to 30 seconds, until it answers, no caller has found it out for a minute, or the caller it
   lists for has an expired or revoked token.
@@ -55,7 +66,7 @@ Gateway mode is being built in slices. What is on `main`:
 |---|---|
 | stdio upstreams | [#971](https://github.com/byward-dev/byward/issues/971) |
 | App-only callers | [#975](https://github.com/byward-dev/byward/issues/975) |
-| Server-to-client requests and `list_changed` | [#976](https://github.com/byward-dev/byward/issues/976) to [#979](https://github.com/byward-dev/byward/issues/979), [#970](https://github.com/byward-dev/byward/issues/970) |
+| Server-to-client requests, and `list_changed` for 2026-07-28 clients and from 2026-07-28 upstreams | [#976](https://github.com/byward-dev/byward/issues/976) to [#979](https://github.com/byward-dev/byward/issues/979) |
 | The search view (`tools-view: search`), tool groups and add-ons | [#980](https://github.com/byward-dev/byward/issues/980), [#981](https://github.com/byward-dev/byward/issues/981) |
 
 ## 1. Write the resources file

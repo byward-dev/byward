@@ -28,7 +28,7 @@ import (
 // sent, and which requests were byward's own (Own). A GET is answered 405, as by a server that offers
 // no GET stream, unless notices is set (get).
 type legacyUpstream struct {
-	notices chan string // when set, a GET in a live session is a stream of what it is sent
+	notices chan string // when set, a GET in a live session is a stream of what it is sent; "" ends it
 	gets    []string    // "<session>/<subject> own=<Own>" of each GET stream opened
 	tries   int         // GETs, streams or not
 	open    int         // GET streams open now
@@ -89,6 +89,9 @@ func (f *legacyUpstream) get(w http.ResponseWriter, r *http.Request, id resource
 		case <-r.Context().Done():
 			return
 		case msg := <-notices:
+			if msg == "" {
+				return
+			}
 			if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", msg); err != nil {
 				return
 			}

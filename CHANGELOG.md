@@ -95,6 +95,13 @@ What changed in each byward release, for the operators who run it. The format fo
     Changing an `oidc` IdP's subject claim or audience counts as new access too, so
     `--no-new-access` fails, and `--diff` names the setting. Each field of the `idp` condition is
     quoted, so a claim name that holds spaces cannot hide a change ([#1045](https://github.com/byward-dev/byward/issues/1045)).
+  - A 2025-11-25 client hears `notifications/tools/list_changed`, and its prompts and resources
+    counterparts, on its session's `GET` stream, which used to get `405`; its `initialize` answer now
+    declares `listChanged`. A change reaches the caller's sessions on every replica, through the store,
+    never another caller's. It is sent when a 2025-11-25 upstream sends one, which byward hears on a
+    `GET` it holds in each upstream session, and when an upstream left out of a caller's list answers
+    again. A 2026-07-28 upstream's change reaches clients only when their list expires
+    ([#970](https://github.com/byward-dev/byward/issues/970)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

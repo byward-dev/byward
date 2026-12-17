@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"time"
 
@@ -103,11 +102,11 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		items, err := g.listDetached(req, k, u)
 		now := g.c.Now()
 		if err == nil {
+			g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
+			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
 			if g.answered(k, u.Name, now) { // else a client's list saw it answer first, and announced it
 				g.recovered(req.caller, u.Name, k)
 			}
-			g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
-			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
 			return
 		}
 		reason := OmittedUnavailable // as catalogue maps it; this is the 2nd copy
@@ -121,16 +120,15 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 
 // recovered announces that upstream answered a list of k again (§5: byward sends list_changed when
 // the upstream recovers) to every caller whose list of it failed on this replica, and to retried, the
-// caller whose retry it answered ("" for none). Each caller is told of its own list only (§10,
-// invariant 13); a caller whose list failed on another replica is told by that replica, when it sees
-// the upstream answer.
+// caller whose retry it answered and cached ("" for none), whose new list stays. Each caller is told
+// of its own list only (§10, invariant 13); a caller whose list failed on another replica is told by
+// that replica, when it sees the upstream answer.
 func (g *Gateway) recovered(retried, upstream string, k *Kind) {
-	callers := g.lists.failed(upstream, k)
-	if retried != "" && !slices.Contains(callers, retried) {
-		callers = append(callers, retried)
-	}
-	for _, c := range callers {
+	for _, c := range g.lists.failed(upstream, k) {
 		g.announce(c, upstream, k)
+	}
+	if retried != "" {
+		g.tell(retried, upstream, k)
 	}
 }
 
