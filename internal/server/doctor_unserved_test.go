@@ -15,17 +15,6 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
-// unservedRows are rep's unserved names results.
-func unservedRows(rep doctor.Report) []doctor.Result {
-	var out []doctor.Result
-	for _, r := range rep.Checks {
-		if r.Name == doctor.CheckUnservedNames.Name() {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 // unservedOptions put rules on upstream a for caller set readers: tools x and gone, prompt summary,
 // and two resources, one whose URI holds a password; b has no rules.
 func unservedOptions() severalOptions {
@@ -62,7 +51,7 @@ func TestDoctorWarnsOfEachAllowedNameNoListHeld(t *testing.T) {
 		return rep, text.String()
 	}
 	rep, text := run()
-	rows := unservedRows(rep)
+	rows := checkRows(rep.Checks, doctor.CheckUnservedNames)
 	for _, r := range rows {
 		if r.Status != doctor.Skip {
 			t.Errorf("before any list: %+v, want a skip", r)
@@ -88,7 +77,7 @@ func TestDoctorWarnsOfEachAllowedNameNoListHeld(t *testing.T) {
 		`unserved names (resource g, upstream a): resource "` + logging.Hidden + `" is allowed by a rule, but no list of upstream a has held it`,
 		`unserved names (resource g, upstream b): tool "x" is allowed by a rule, but no list of upstream b has held it`,
 	}
-	rows = unservedRows(rep)
+	rows = checkRows(rep.Checks, doctor.CheckUnservedNames)
 	if len(rows) != len(want) {
 		t.Fatalf("%d unserved names results, want %d:\n%s", len(rows), len(want), text)
 	}

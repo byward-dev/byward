@@ -16,11 +16,11 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/rawanswer"
 )
 
-// hiddenRows are rep's hidden names results.
-func hiddenRows(rep doctor.Report) []doctor.Result {
+// checkRows are those of results that check c gave.
+func checkRows(results []doctor.Result, c doctor.Check) []doctor.Result {
 	var out []doctor.Result
-	for _, r := range rep.Checks {
-		if r.Name == doctor.CheckHiddenNames.Name() {
+	for _, r := range results {
+		if r.Name == c.Name() {
 			out = append(out, r)
 		}
 	}
@@ -42,7 +42,7 @@ func TestDoctorReportsEachNameTheRunningGatewayHid(t *testing.T) {
 		}
 		return rep
 	}
-	if rows := hiddenRows(run()); len(rows) != 1 || rows[0].Status != doctor.Pass || !strings.Contains(rows[0].Message, hiddenNamesScope) {
+	if rows := checkRows(run().Checks, doctor.CheckHiddenNames); len(rows) != 1 || rows[0].Status != doctor.Pass || !strings.Contains(rows[0].Message, hiddenNamesScope) {
 		t.Fatalf("before any list: %+v, want one pass stating the scope", rows)
 	}
 	access, _ := e.tokenFor(gatewayResource)
@@ -58,7 +58,7 @@ func TestDoctorReportsEachNameTheRunningGatewayHid(t *testing.T) {
 		`hidden names (resource g, upstream a): resource "relative/p" is hidden: its URI is not an absolute URI`,
 		`hidden names (resource g, upstream a): a resource whose URI holds @ (not shown: it may hold a password) is hidden`,
 	}
-	rows := hiddenRows(rep)
+	rows := checkRows(rep.Checks, doctor.CheckHiddenNames)
 	if len(rows) != len(want) {
 		t.Fatalf("%d hidden names results, want %d:\n%s", len(rows), len(want), text.String())
 	}
@@ -161,7 +161,7 @@ func TestDoctorReadsTheHiddenNamesThroughItsOwnDial(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `cannot read the hidden names at http://127.0.0.1:9090/doctor/hidden-names: Get "http://127.0.0.1:9090/doctor/hidden-names": the tests read no internal listener of their own: 127.0.0.1:9090`
-	if rows := hiddenRows(rep); len(rows) != 1 || rows[0].Status != doctor.Skip || rows[0].Message != want {
+	if rows := checkRows(rep.Checks, doctor.CheckHiddenNames); len(rows) != 1 || rows[0].Status != doctor.Skip || rows[0].Message != want {
 		t.Fatalf("%+v, want one skip: %s", rows, want)
 	}
 }
@@ -284,7 +284,7 @@ func TestTheNoAuthDoctorReportsTheHiddenNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows := hiddenRows(rep); len(rows) != 1 || rows[0].Status != doctor.Warn || !strings.HasPrefix(rows[0].Message, `tool "has space" is hidden`) {
+	if rows := checkRows(rep.Checks, doctor.CheckHiddenNames); len(rows) != 1 || rows[0].Status != doctor.Warn || !strings.HasPrefix(rows[0].Message, `tool "has space" is hidden`) {
 		t.Fatalf("%+v, want one warning for the hidden tool", rows)
 	}
 }
