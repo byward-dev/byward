@@ -83,8 +83,10 @@ What changed in each byward release, for the operators who run it. The format fo
     it at once. App caller sets are refused for now
     ([#973](https://github.com/byward-dev/byward/issues/973)).
   - The store keeps a gateway resource's list changes for 10 minutes, so one replica can tell the
-    others: SQLite schema v11 and PostgreSQL schema v7 add the table `gateway_events`. Nothing
-    publishes to it yet; see [upgrading](docs/how-to/upgrade.md#v09-schema-migration)
+    others: SQLite schema v11 and PostgreSQL schema v7 add the table `gateway_events`. Each replica
+    publishes the list changes it hears or announces there, and every other replica reads them every
+    2 s and tells its own clients (below); see
+    [upgrading](docs/how-to/upgrade.md#v09-schema-migration)
     ([#970](https://github.com/byward-dev/byward/issues/970)).
   - `byward check --offline` prints the effective access: who may reach each tool, prompt and
     resource, by resource, upstream and caller set. `--explain` adds every condition, `--as roles=…`

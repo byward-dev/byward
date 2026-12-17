@@ -619,7 +619,8 @@ func (st *upstreamState) close(ctx context.Context) {
 }
 
 // Close ends every legacy upstream session the gateway holds with a DELETE, at shutdown, once no
-// request needs them (§3 as amended). It returns ctx's error when ctx ends first.
+// request needs them (§3 as amended), and waits for the background retries, which end with the
+// gateway's lifetime. It returns ctx's error when ctx ends first.
 func (g *Gateway) Close(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
@@ -628,6 +629,7 @@ func (g *Gateway) Close(ctx context.Context) error {
 		for _, st := range g.states {
 			wg.Go(func() { st.close(ctx) })
 		}
+		wg.Go(g.stopRetries)
 		wg.Wait()
 	}()
 	select {

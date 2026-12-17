@@ -140,6 +140,44 @@ func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T)
 	}
 }
 
+// slowEvents is a store whose PublishEvent waits for release once it has entered: a write under way.
+type slowEvents struct {
+	store.Events
+	entered, release chan struct{}
+}
+
+func (s slowEvents) PublishEvent(ctx context.Context, e store.Event) (int64, error) {
+	s.entered <- struct{}{}
+	<-s.release
+	return s.Events.PublishEvent(ctx, e)
+}
+
+// Close waits for a background retry still publishing an upstream's recovery to the store, so no
+// write reaches the store once the server has closed it, at shutdown.
+func TestCloseWaitsForARetryStillPublishingARecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		events := slowEvents{Events: memstore.New(), entered: make(chan struct{}), release: make(chan struct{})}
+		b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1 << 30}
+		g, end := recoveryGateway(t, b, events)
+		postAs(g, "user", "alice", "tools/list", "", time.Time{})
+		b.failNext(0)
+		<-events.entered // the retry, 1 s on, finds b back and publishes alice's change
+		end()            // the server's lifetime ends, as at shutdown
+		closed := make(chan error, 1)
+		go func() { closed <- g.Close(context.Background()) }()
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Fatalf("Close returned (%v) while a retry was still publishing", err)
+		default:
+		}
+		close(events.release)
+		if err := <-closed; err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	})
+}
+
 // A change the store does not take still reaches this replica's streams, and is logged.
 func TestAChangeTheStoreRefusesStillReachesThisReplica(t *testing.T) {
 	events := memstore.New()
