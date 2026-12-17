@@ -43,10 +43,14 @@ func unservedOptions() severalOptions {
 // #1042, ADR-0036 §24 point 6 as amended: doctor warns of each name a rule allows exactly that no
 // list of its upstream has held on the running proxy, as the log shows it, with its resource and
 // upstream; an upstream and kind of which no list was seen yet is a skip, never a warning per name.
-// What the internal listener serves holds only the configuration's names, never one an upstream sent.
+// A list marks only its own upstream's names of its own kind. What the internal listener serves holds
+// only the configuration's names, never one an upstream sent.
 func TestDoctorWarnsOfEachAllowedNameNoListHeld(t *testing.T) {
-	e := severalServerWith(t, unservedOptions())
+	o := unservedOptions()
+	o.keys["b"] = map[string]any{"tools": []any{map[string]any{"callers": []string{"readers"}, "allow": []string{"x"}}}} // a serves x; b does not
+	e := severalServerWith(t, o)
 	e.ups[resourceA].Handler = catalogUpstream(e.down[resourceA], []string{"x", "z-not-allowed"}, []string{"summary"}, []string{"file:///other"})
+	e.ups[resourceB].Handler = catalogUpstream(e.down[resourceB], []string{"y"}, nil, nil)
 	run := func() (doctor.Report, string) {
 		rep, err := Doctor(context.Background(), e.cfg, DoctorOptions{IdP: e.fake.HTTPClient(), Proxy: &http.Client{Transport: viaHandler{e.public}},
 			Internal: &http.Client{Transport: viaHandler{e.internal}}})
@@ -58,12 +62,23 @@ func TestDoctorWarnsOfEachAllowedNameNoListHeld(t *testing.T) {
 		return rep, text.String()
 	}
 	rep, text := run()
-	if rows := unservedRows(rep); len(rows) != 3 || rows[0].Status != doctor.Skip || !strings.Contains(text, "no list of upstream a's tools is seen yet, so whether it serves the 2 names its rules allow is not known") ||
-		!strings.Contains(text, "no list of upstream a's prompts is seen yet, so whether it serves the 1 name its rules allow is not known") {
-		t.Fatalf("before any list: %+v, want a skip for each of a's kinds:\n%s", rows, text)
+	rows := unservedRows(rep)
+	for _, r := range rows {
+		if r.Status != doctor.Skip {
+			t.Errorf("before any list: %+v, want a skip", r)
+		}
+	}
+	if len(rows) != 4 || !strings.Contains(text, "no list of upstream a's tools is seen yet, so whether it serves the 2 names its rules allow is not known") ||
+		!strings.Contains(text, "no list of upstream a's prompts is seen yet, so whether it serves the 1 name its rules allow is not known") ||
+		!strings.Contains(text, "no list of upstream b's tools is seen yet, so whether it serves the 1 name its rules allow is not known") {
+		t.Fatalf("before any list: %+v, want a skip for each of a's kinds and b's tools:\n%s", rows, text)
 	}
 	access, _ := e.tokenFor(gatewayResource)
-	for _, method := range []string{"tools/list", "prompts/list", "resources/list"} {
+	e.modern(access, "tools/list", "")
+	if _, text = run(); !strings.Contains(text, "no list of upstream a's prompts is seen yet") || !strings.Contains(text, `upstream b): tool "x" is allowed by a rule, but no list of upstream b has held it`) {
+		t.Fatalf("after tools/list alone, want a's prompts still a skip, and b's x unserved though a serves an x:\n%s", text)
+	}
+	for _, method := range []string{"prompts/list", "resources/list"} {
 		e.modern(access, method, "")
 	}
 	rep, text = run()
@@ -71,8 +86,9 @@ func TestDoctorWarnsOfEachAllowedNameNoListHeld(t *testing.T) {
 		`unserved names (resource g, upstream a): tool "gone" is allowed by a rule, but no list of upstream a has held it`,
 		`unserved names (resource g, upstream a): resource "file:///r" is allowed by a rule, but no list of upstream a has held it`,
 		`unserved names (resource g, upstream a): resource "` + logging.Hidden + `" is allowed by a rule, but no list of upstream a has held it`,
+		`unserved names (resource g, upstream b): tool "x" is allowed by a rule, but no list of upstream b has held it`,
 	}
-	rows := unservedRows(rep)
+	rows = unservedRows(rep)
 	if len(rows) != len(want) {
 		t.Fatalf("%d unserved names results, want %d:\n%s", len(rows), len(want), text)
 	}
