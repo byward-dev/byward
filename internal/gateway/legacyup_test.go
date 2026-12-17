@@ -34,7 +34,7 @@ type legacyUpstream struct {
 	tries   int             // GETs, streams or not
 	open    int             // GET streams open now
 	held    map[string]bool // the sessions with a GET stream open
-	refused int             // GETs refused with 409: their session's GET stream was open
+	release time.Duration   // how long after its sender gives up a GET stream is freed: an upstream sees the end late
 	noGet   int             // when set, the status every GET gets (404: as from a server with no GET route)
 	probe   func(http.ResponseWriter)
 	ask     string        // a method the upstream asks during a call
@@ -74,7 +74,6 @@ func (f *legacyUpstream) get(w http.ResponseWriter, r *http.Request, id resource
 	switch {
 	case noGet != 0:
 	case notices != nil && live && held:
-		f.refused++
 	case notices != nil && live:
 		f.gets = append(f.gets, fmt.Sprintf("%s/%s own=%v", session, id.Subject, Own(r.Context())))
 		f.open++
@@ -82,7 +81,14 @@ func (f *legacyUpstream) get(w http.ResponseWriter, r *http.Request, id resource
 			f.held = map[string]bool{}
 		}
 		f.held[session] = true
-		defer func() { f.mu.Lock(); f.open--; delete(f.held, session); f.mu.Unlock() }()
+		free := func() { f.mu.Lock(); f.open--; delete(f.held, session); f.mu.Unlock() }
+		defer func() {
+			if f.release > 0 {
+				time.AfterFunc(f.release, free)
+				return
+			}
+			free()
+		}()
 	}
 	f.mu.Unlock()
 	switch {

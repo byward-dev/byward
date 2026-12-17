@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 )
 
@@ -65,15 +66,14 @@ func Follow(ctx context.Context, events store.Events, replica string, gateways m
 	cursor := store.NewEventCursor(events)
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	failing := false // a failure is told once until a read succeeds again, as the server's restore watch logs it
+	var failing logging.Failing
 	for {
 		es, err := cursor.Next(ctx)
 		switch {
-		case err != nil && ctx.Err() == nil && !failing:
-			failing = true
+		case err != nil && ctx.Err() == nil && failing.First():
 			log(err)
 		case err == nil:
-			failing = false
+			failing.Recovered()
 		}
 		for _, e := range es {
 			g, k := gateways[e.Resource], kindNamed(e.Kind)

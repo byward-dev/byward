@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,6 +24,8 @@ import (
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
+	"github.com/byward-dev/byward/internal/testutil/poll"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
 // #967, ADR-0036 §10 (a 2025-11-25 client with 2026-07-28 upstreams): two replicas on one PostgreSQL
@@ -252,12 +253,8 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 		return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
 	}
 	next := func(s stream) string {
-		select {
-		case d := <-s.data:
-			return d
-		case <-time.After(10 * time.Second):
-			return "nothing"
-		}
+		d, _ := ssedata.Next(t, s.data, "event on "+s.who+"'s stream at replica "+s.at, 10*time.Second)
+		return d
 	}
 	// alice's change reaches her streams on both replicas; once it has, both have handed it to every
 	// stream it reaches, so a leak to bob is the first thing his streams hold.
@@ -302,20 +299,13 @@ func sseData(t *testing.T, h http.Handler, target, bearer, sid string) <-chan st
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET: %d", resp.StatusCode)
 	}
-	data := make(chan string, 16)
-	go func() {
-		sc := bufio.NewScanner(resp.Body)
-		for sc.Scan() {
-			if v, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
-				data <- v
-			}
-		}
-	}()
-	return data
+	return ssedata.Read(resp.Body)
 }
 
 // notifyingUpstream is a 2025-11-25 upstream with a tool y whose sessions each hold a GET stream, on
-// which send writes a message. Its sessions are s1, s2, ... in the order they open.
+// which send writes a message. Its sessions are s1, s2, ... in the order they open. It is the third
+// 2025-11-25 fake, after the gateway's legacyUpstream (internal/gateway/legacyup_test.go) and
+// legacyHTTPUpstream (gateway_test.go); one shared fake in internal/testutil is Ref #1051.
 type notifyingUpstream struct {
 	mu      sync.Mutex
 	n       int
@@ -372,16 +362,12 @@ func (f *notifyingUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // send writes msg on session's GET stream, once it is open.
 func (f *notifyingUpstream) send(t *testing.T, session, msg string) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	var ch chan string
+	poll.Until(t, "a GET stream in session "+session, 10*time.Second, 10*time.Millisecond, func() bool {
 		f.mu.Lock()
-		ch := f.streams[session]
-		f.mu.Unlock()
-		if ch != nil {
-			ch <- msg
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no GET stream in session %s", session)
-		}
-	}
+		defer f.mu.Unlock()
+		ch = f.streams[session]
+		return ch != nil
+	})
+	ch <- msg
 }

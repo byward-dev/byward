@@ -99,7 +99,7 @@ type legacySession struct {
 	adopted, gone bool
 	idPrefix      string
 	listener      *listener // its GET listener, while one runs
-	noStream      bool      // the upstream answered its GET 405: it offers no GET stream
+	noStream      bool      // the upstream answered its GET 405 or 404: it offers no GET stream
 }
 
 // isLegacy reports whether the upstream speaks LegacyVersion, probing it when no verdict is kept.

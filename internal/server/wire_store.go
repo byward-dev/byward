@@ -11,6 +11,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/denylist"
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/postgres"
 	"github.com/byward-dev/byward/internal/store/sqlite"
@@ -63,7 +64,7 @@ const restoreCheckEvery = 5 * time.Second
 func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec *audit.Log, setting, value string) {
 	t := time.NewTicker(restoreCheckEvery)
 	defer t.Stop()
-	failing := false
+	var failing logging.Failing
 	for {
 		select {
 		case <-ctx.Done():
@@ -72,11 +73,10 @@ func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec 
 		}
 		restored, epoch, err := rc.CheckRestore(ctx)
 		switch {
-		case err != nil && ctx.Err() == nil && !failing:
-			failing = true
+		case err != nil && ctx.Err() == nil && failing.First():
 			log.ErrorContext(ctx, "checking the store for a restore failed", "error", err.Error())
 		case err == nil:
-			failing = false
+			failing.Recovered()
 			if restored {
 				logRestore(log, rec, epoch, setting, value, "restored from an older copy, found while running")
 			}

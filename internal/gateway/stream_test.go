@@ -1,13 +1,11 @@
 package gateway
 
 import (
-	"bufio"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +13,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/poll"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
 // tokenSubject validates a bearer token as the identity of the user it names, expiring after ttl.
@@ -59,29 +58,14 @@ func openStream(t *testing.T, srv *httptest.Server, subject, sid string) <-chan 
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("GET: %d %v", resp.StatusCode, resp.Header)
 	}
-	data := make(chan string, 16)
-	go func() {
-		defer close(data)
-		sc := bufio.NewScanner(resp.Body)
-		for sc.Scan() {
-			if v, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
-				data <- v
-			}
-		}
-	}()
-	return data
+	return ssedata.Read(resp.Body)
 }
 
 // next is the next event of data, "" when the stream ended; the test fails after 5 s without one.
 func next(t *testing.T, data <-chan string) string {
 	t.Helper()
-	select {
-	case d := <-data:
-		return d
-	case <-time.After(5 * time.Second):
-		t.Fatal("no event")
-		return ""
-	}
+	d, _ := ssedata.Next(t, data, "event", 5*time.Second)
+	return d
 }
 
 // waitFor waits until cond holds, for at most a few seconds.
@@ -221,8 +205,8 @@ func TestAChangeOfEveryListIsANoticeOfEachKind(t *testing.T) {
 		kind string
 		want []string
 	}{
+		{"tools", []string{notice("tools")}}, // before the every-list row: a notice of another kind would be read there
 		{"", []string{notice("tools"), notice("prompts"), notice("resources")}},
-		{"tools", []string{notice("tools")}},
 		{"prompts", []string{notice("prompts")}},
 		{"resources", []string{notice("resources")}},
 	} {

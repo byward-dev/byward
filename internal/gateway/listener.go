@@ -58,9 +58,11 @@ func (st *upstreamState) unlisten(s *legacySession, l *listener) {
 // listenable's next check, then another at once; a GET that fails or ends before it, another after a
 // backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row, as a retry backs off
 // (retry.go; this is the 2nd copy). A GET that held for RetryMax was no failure in a row; one another
-// replica holds is asked again after RetryMax.
+// replica holds is asked again after RetryMax, but one refused just after this listener's own GET
+// ended at a check, after RetryFirst.
 func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, caller string) {
 	wait := st.retryFirst
+	own := false // the last GET was this listener's own, held until the check: the upstream may not have freed it yet
 	for {
 		id, until, ok := st.listenable(s, key)
 		if !ok {
@@ -74,7 +76,8 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 		if time.Since(began) >= st.retryMax {
 			wait = st.retryFirst
 		}
-		next := wait
+		next, ownBefore := wait, own
+		own = false
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -86,6 +89,11 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 			s.noStream = true
 			st.mu.Unlock()
 			return
+		case status == http.StatusConflict && ownBefore:
+			// Most likely this listener's own GET, ended at the check just now: an upstream frees a GET
+			// once it sees the request end, which may be after the next GET arrives. Asked again after
+			// RetryFirst, and not counted; a 409 then is another replica's.
+			next = st.retryFirst
 		case status == http.StatusConflict:
 			// Another replica holds s's GET: a server lets one GET stream be open per session (the
 			// go-sdk answers a second with 409, mcp/streamable.go). This one asks again each RetryMax,
@@ -96,7 +104,7 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 			}
 			next = st.retryMax
 		case checked:
-			wait = st.retryFirst
+			wait, own = st.retryFirst, true
 			continue
 		default:
 			st.c.log.Info("a gateway upstream session's GET listener failed", "upstream", st.c.u.Name, "status", status, "error", fmt.Sprint(err))
