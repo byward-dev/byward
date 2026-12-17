@@ -326,7 +326,9 @@ func startReplica(t *testing.T, cfg *config.Config) *replica {
 		*r.wired = c
 		return orig(c)
 	}
-	s, err := New(context.Background(), cfg, logging.New(r.logs, "json"))
+	// t.Context ends before the cleanups, as Run's context ends before its shutdown closes the
+	// upstreams: a gateway's background retries end with it, and Close waits for them.
+	s, err := New(t.Context(), cfg, logging.New(r.logs, "json"))
 	newBroker = orig
 	if err != nil {
 		t.Fatal(err)

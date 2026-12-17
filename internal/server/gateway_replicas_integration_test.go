@@ -258,6 +258,12 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	listenNotice := func(kind string) string { // a listen's names its subscription
 		return strings.TrimSuffix(notice(kind), "}") + `,"params":{"_meta":{"io.modelcontextprotocol/subscriptionId":7}}}`
 	}
+	noticeOn := func(s stream, kind string) string {
+		if strings.HasSuffix(s.at, "listen") {
+			return listenNotice(kind)
+		}
+		return notice(kind)
+	}
 	next := func(s stream) string {
 		d, _ := ssedata.Next(t, s.data, "event on "+s.who+"'s stream at replica "+s.at, 10*time.Second)
 		return d
@@ -267,7 +273,7 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	upB.send(t, "s1", notice("tools"))
 	for _, s := range streams {
 		if s.who == "alice" {
-			if got := next(s); got != notice("tools") {
+			if got := next(s); got != noticeOn(s, "tools") {
 				t.Errorf("alice's stream at replica %s: %s, want her tools change", s.at, got)
 			}
 		}
@@ -276,27 +282,9 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	if _, err := events.PublishEvent(context.Background(), store.Event{Resource: "g", Upstream: "a", Kind: "resources", Replica: "elsewhere", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range streams {
-		noticeOn := notice
-		if strings.HasSuffix(s.at, "listen") {
-			noticeOn = listenNotice
-		}
-		want := []string{noticeOn("resources")}
-		if s.who == "alice" {
-			want = []string{noticeOn("tools"), noticeOn("resources")}
-		}
-		var got []string
-		for range want {
-			select {
-			case d := <-s.data:
-				got = append(got, d)
-			case <-time.After(10 * time.Second):
-			}
-		}
-		slices.Sort(got)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s's stream at replica %s: %q, want %q", s.who, s.at, got, want)
+	for _, s := range streams { // a public list's change reaches every stream; bob's held nothing before it
+		if got := next(s); got != noticeOn(s, "resources") {
+			t.Errorf("%s's stream at replica %s: %s, want the public resources change", s.who, s.at, got)
 		}
 	}
 	// #979's acceptance: a modern upstream left out of alice's prompts at replica one recovers, and
