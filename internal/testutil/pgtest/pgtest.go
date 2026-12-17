@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -67,6 +68,16 @@ var Images = []struct{ Name, Image string }{
 // startup bounds the image pull, initdb and the first connection.
 const startup = 3 * time.Minute
 
+// Label marks every container Start runs, so an operator can list them, leftovers included:
+// docker ps --filter label=dev.byward.test=pgtest. Nothing removes containers by it: a running
+// test's container is its own.
+const Label = "dev.byward.test=pgtest"
+
+// lifetime is how long a container runs at most. It ends one whose test binary was killed before its
+// cleanups ran (a -timeout panic, kill -9, a crashed runner), and is longer than any test timeout
+// (test:integration's 11 minutes); the container is started with --rm, so it is then removed too.
+const lifetime = time.Hour
+
 // Server is one PostgreSQL container. Its certificate names 127.0.0.1 only.
 type Server struct {
 	Host, Port, Password string
@@ -87,8 +98,16 @@ func Require(t testing.TB) {
 }
 
 // Start runs image with TLS on and returns once it accepts a verify-full connection. The container
-// is removed when the test ends.
+// is removed when the test ends, and ends on its own after lifetime if the test never does (#1056).
 func Start(t testing.TB, image string) *Server {
+	t.Helper()
+	return start(t, image, lifetime)
+}
+
+// start is Start with the container's lifetime: GNU timeout (coreutils, in the pinned images) runs
+// the entrypoint and sends PostgreSQL SIGINT, its fast shutdown, at the end, and SIGKILL a minute
+// later if it is still running.
+func start(t testing.TB, image string, lifetime time.Duration) *Server {
 	t.Helper()
 	dir := t.TempDir()
 	// The container's root reads the files and copies them for the postgres user: world-readable
@@ -108,9 +127,10 @@ func Start(t testing.TB, image string) *Server {
 	// postgres user before starting the server. Docker picks the host port.
 	setup := "install -d -o postgres -m 0700 /run/byward-tls && " +
 		"install -o postgres -m 0600 /tls/server.crt /tls/server.key /run/byward-tls/ && " +
-		"exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/byward-tls/server.crt " +
+		fmt.Sprintf("exec timeout -s INT -k 60 %d ", int(lifetime.Seconds())) +
+		"docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/byward-tls/server.crt " +
 		"-c ssl_key_file=/run/byward-tls/server.key -c fsync=off"
-	run := exec.Command("docker", "run", "-d", "--name", s.container, "-p", "127.0.0.1::5432", //nolint:gosec // G204: a pinned image and our own arguments
+	run := exec.Command("docker", "run", "-d", "--rm", "--label", Label, "--name", s.container, "-p", "127.0.0.1::5432", //nolint:gosec // G204: a pinned image and our own arguments
 		"-e", "POSTGRES_PASSWORD="+s.Password, "-v", dir+":/tls:ro", "--tmpfs", "/var/lib/postgresql",
 		"--entrypoint", "sh", image, "-c", setup)
 	if out, err := run.CombinedOutput(); err != nil {
