@@ -22,13 +22,18 @@ import (
 // online check never changes what an existing script does.
 func checkOffline(ctx context.Context, args, environ []string, stdout, stderr io.Writer) int {
 	flags, upstream := splitAtDashes(args)
-	if !slices.Equal(flags, []string{"--offline"}) {
-		_, _ = fmt.Fprintln(stderr, "byward: usage: byward check --offline [-- stdio-upstream-command [args...]] (for the network checks, run byward doctor)")
+	f, ok := parseCheckFlags(flags)
+	if !ok {
+		_, _ = fmt.Fprintln(stderr, checkUsage)
 		return exitConfig
 	}
 	cfg, ok := operatorLoad(upstream, environ, stderr)
 	if !ok {
 		return exitConfig
+	}
+	human := stdout
+	if f.json { // stdout is the report alone, so a script can read it; the rest goes to stderr
+		human = stderr
 	}
 	// The trace exporter, as startup builds it and in startup's order, before the rest (L157): a
 	// setting startup refuses fails check too. It connects to nothing, and is shut down at once.
@@ -46,18 +51,21 @@ func checkOffline(ctx context.Context, args, environ []string, stdout, stderr io
 	// As the startup log has them (security invariant 12), labelled neutrally: --insecure-no-auth's
 	// are not development mode.
 	for _, r := range cfg.Relaxations {
-		_, _ = fmt.Fprintf(stdout, "warn  relaxation: %s\n", r)
+		_, _ = fmt.Fprintf(human, "warn  relaxation: %s\n", r)
 	}
 	for _, s := range cfg.SecretsFromEnvironment() {
-		_, _ = fmt.Fprintf(stdout, "warn  secret read from the environment: %s; the file form %s is preferred\n", s, s.FileForm)
+		_, _ = fmt.Fprintf(human, "warn  secret read from the environment: %s; the file form %s is preferred\n", s, s.FileForm)
 	}
 	for _, w := range report.Warnings {
-		_, _ = fmt.Fprintf(stdout, "warn  %s\n", w)
+		_, _ = fmt.Fprintf(human, "warn  %s\n", w)
 	}
 	if report.ClientCredentialDesc != "" {
-		_, _ = fmt.Fprintf(stdout, "info  client credential: %s\n", report.ClientCredentialDesc)
+		_, _ = fmt.Fprintf(human, "info  client credential: %s\n", report.ClientCredentialDesc)
 	}
-	_, _ = fmt.Fprintln(stdout, "configuration OK (offline: the IdP and the running proxy were not contacted; run byward doctor for those)")
+	if code := writeAccess(cfg, f, stdout, human, stderr); code != exitOK {
+		return code
+	}
+	_, _ = fmt.Fprintln(human, "configuration OK (offline: the IdP and the running proxy were not contacted; run byward doctor for those)")
 	return exitOK
 }
 

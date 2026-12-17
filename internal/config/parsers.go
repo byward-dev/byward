@@ -233,8 +233,8 @@ var domainNames = entryCheck{"domain names such as example.com, without @ or wil
 }}
 
 // validDomain is gate's domain rule: a host name of at least two labels, each of letters, digits
-// and hyphens, no hyphen at either end. config keeps its own copy, as it keeps isGUID's: importing
-// gate would bring idp and go-jose into config, and internal/host holds a different rule (ADR-0032's
+// and hyphens, no hyphen at either end. config keeps its own copy, as it keeps isGUID's (config
+// already reaches idp and go-jose through registration), and internal/host holds a different rule (ADR-0032's
 // WHATWG host, which allows what a claim's domain does not). TestConfigsGateRulesAreGates, not
 // review, keeps the two copies in step.
 func validDomain(d string) bool {

@@ -273,7 +273,7 @@ func parseSecretExpiry(val Value) (time.Time, error) {
 	return time.Time{}, refusedForm(val, whole, raw, "a date such as 2027-11-06 or an RFC 3339 time", "it is neither")
 }
 
-// isGUID is idp.IsGUID; config keeps its own copy so it does not import idp (and go-jose).
+// isGUID is idp.IsGUID's rule, a second copy (as validDomain is of gate's).
 func isGUID(s string) bool {
 	if len(s) != 36 {
 		return false

@@ -755,6 +755,28 @@ summarised where it decides something.
     6. **Tooling:** `check --explain`, `--as <user>`, `--diff --no-new-access` and JSON output; a
        `permission_rule` field on `mcp_request_handled`; `doctor` warns about allowed names the upstream
        does not serve.
+       - _Amended 2026-12-15 (#974, decided by the coordinating session on the issue's plan):_
+         - `--as` takes a claim set, not a user: `--as roles=<a,b>` and `--as groups=<a,b>`, offline,
+           with no IdP lookup, since the decision reads only the roles and groups in the proxy token
+           (§11). The output names the claims the decision read, and says that the IdP and the gate's
+           other lists are taken as met.
+         - `--print-config` prints one line per resource that points to `check --offline`, so the
+           effective access has one printer.
+         - `--diff` reads a baseline saved from `check --offline --json`. With `--no-new-access` it
+           fails on any grant that no single baseline grant covers. A grant is covered when the
+           place, the callers (or the baseline gives anyone) and the name match (or the baseline gives
+           every name), and every list of the
+           baseline grant is met by every caller of the new one. Two grants that only together cover
+           a new one leave it new, so the check fails closed.
+         - _Amended 2026-12-15 (#974, decided by the coordinating session after the round-2 runtime
+           sweep):_ the place includes the upstream's target, the server it reaches, as
+           `--print-config` shows it (a URL's path parameters, query and fragment hidden; a stdio command is its
+           program and how many arguments). A name repointed at another server is new access, since
+           a gate called `--no-new-access` must catch exactly that change. A change the redaction
+           hides is not seen. A baseline written before targets covers nothing, so every grant is
+           new, and the message says to re-save it.
+         - The `doctor` warning moved out of S12 to #1042, since doctor never lists an upstream and
+           lists are per caller (§20).
     7. **Later kinds:** `tenants` (it needs the tenant ID sealed in the proxy token), `users`, `clients`,
        a scope condition (§11); and a log-only shadow mode.
     8. _Rejected:_ a `trusted` upstream flag that turns annotations into grants; customer plans in

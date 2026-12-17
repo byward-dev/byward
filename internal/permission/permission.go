@@ -7,7 +7,6 @@ package permission
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/byward-dev/byward/internal/resource"
 )
@@ -79,10 +78,13 @@ type Rules struct {
 	roles, groups map[string]bool
 }
 
-// compiled is one rule: the sets it names and the names it allows, its toolsets expanded.
+// compiled is one rule: the sets it names and the names it allows, its toolsets expanded. setNames
+// are the sets' names, in sets' order, and toolsetOf names the toolset a name came from, for Access.
 type compiled struct {
-	sets  []CallerSet
-	names map[string]bool
+	sets      []CallerSet
+	setNames  []string
+	names     map[string]bool
+	toolsetOf map[string]string
 }
 
 // New compiles c. A rule that names a caller set or a toolset c does not define is an error, as is a
@@ -100,13 +102,14 @@ func New(c Config) (*Rules, error) {
 				return nil, fmt.Errorf("permission: upstream %s: unknown kind %q", name, k)
 			}
 			for i, rule := range rules {
-				cr := compiled{names: map[string]bool{}}
+				cr := compiled{names: map[string]bool{}, toolsetOf: map[string]string{}}
 				for _, n := range rule.Callers {
 					s, ok := c.Callers[n]
 					if !ok {
 						return nil, fmt.Errorf("permission: upstream %s: %s rule %d: no caller set %s", name, k, i+1, n)
 					}
 					cr.sets = append(cr.sets, s)
+					cr.setNames = append(cr.setNames, n)
 					for _, v := range s.Roles {
 						r.roles[v] = true
 					}
@@ -123,6 +126,9 @@ func New(c Config) (*Rules, error) {
 						return nil, fmt.Errorf("permission: upstream %s: %s rule %d: no toolset %s here", name, k, i+1, t)
 					}
 					for _, n := range names {
+						if !cr.names[n] {
+							cr.toolsetOf[n] = t
+						}
 						cr.names[n] = true
 					}
 				}
@@ -136,10 +142,7 @@ func New(c Config) (*Rules, error) {
 
 // group is v as compared: lower case for Entra's group object IDs.
 func (r *Rules) group(v string) string {
-	if r.groupGUIDs {
-		return strings.ToLower(v)
-	}
-	return v
+	return Fold(CondGroups, v, r.groupGUIDs)
 }
 
 // Empty reports whether no upstream has a rule: everything is exposed, and nothing is sealed for it.

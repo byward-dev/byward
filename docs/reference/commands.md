@@ -12,7 +12,7 @@ them.
 
 | Command | What it does | Network | Exit codes |
 |---|---|---|---|
-| `byward check --offline [-- <command>]` | validates the configuration as the proxy does at startup | none | 0, 2 |
+| `byward check --offline [--json] [--explain] [--as …] [--diff <baseline> [--no-new-access]] [-- <command>]` | validates the configuration as the proxy does at startup, and prints the effective access ([below](#effective-access)) | none | 0, 1, 2 |
 | `byward doctor [--json] [-- <command>]` | probes the running proxy as MCP clients do, and the IdP app | the public URL and the IdP | 0, 2, 4, 8, 12 |
 | `byward init entra --tenant <id>` | prints the `az` commands for the Entra app registration and a minimal env file | none | 0, 2 |
 | `byward init resources [--upstream <name>=<url>]...` | prints a starting resources file: one gateway resource, at `BYWARD_PUBLIC_URL`'s path or `/mcp` ([below](#byward-init-resources)) | none | 0, 2 |
@@ -62,6 +62,65 @@ names the credential: a client secret, or `private_key_jwt` with its signing alg
 if set. A problem is a
 configuration error on standard error, exit code 2. `check` without `--offline` is refused, so that a
 script written today keeps meaning the same thing.
+
+### Effective access
+
+Check also prints the effective access before `configuration OK`: who may reach each
+tool, prompt and resource ([ADR-0036](../adr/0036-resource-modes.md) §4, §24). There is a line per resource, upstream,
+kind and who gets the names (the caller set and its rule, users, apps or anyone):
+
+```text
+access resource g, upstream a at http://a:9000/mcp, tools: get (toolset read), list (toolset read) ← users in caller set staff (rule a.tools[0])
+access resource g, upstream b at http://b:9000/mcp, tools: every one ← every user the gate admits (no rules here)
+```
+
+- **An upstream with rules** ([tool permissions](settings.md#resources-file)) gives each
+  name only to the users of the caller sets its rules name, after the gate. The rule is named as the
+  `permission_rule` audit field names it. A kind no rule of that upstream allows is not printed:
+  nobody gets it.
+- **An upstream without rules**, and a resource in direct mode, give every name of each kind to every
+  user the gate admits. With app-only tokens (`BYWARD_APP_TOKENS`), they also give it to every app
+  the app gate admits. Without authentication, they give it to anyone.
+- **`--explain`** adds, under each line, every condition a caller must meet, and where it comes from:
+  the IdP (`idp`), the proxy's gate, the resource's own gate, the app gate, or the caller set.
+- **`--json`** prints the access as a report on standard output, and nothing else. The warnings, the `--as`
+  line and `configuration OK` go to standard error. The report has a `version` (1) and one entry per grant
+  (`access`). It is the baseline `--diff` reads.
+- **`--as roles=<a,b>` and `--as groups=<a,b>`** print only what a caller with those claims reaches.
+  `--as` is a claim set, not a user: check contacts no IdP, and the decision reads only the roles
+  and groups in the proxy token. A line before the access names the claims it read. The IdP and the gate's
+  other lists (tenants, email and hosted domains) are taken as met. A value shaped like a secret is
+  refused.
+- **`--diff <baseline.json>`** compares the access with a report saved earlier from
+  `check --offline --json`. It prints the grants added (`added`) and removed (`removed`), each with
+  its conditions, and a count. A grant is new unless one baseline grant alone covers it: the same
+  resource, upstream, target and kind, the same name or every name, the same callers (users or apps) or
+  anyone, and each list of the baseline grant met by every caller of the new one. A role or group
+  added to a list, a list removed, a name, a caller set or an upstream given access count as new
+  when they let in a caller, or reach a name, that the baseline did not. Another IdP, tenant, client,
+  claim roles and groups are read from, or ID-JAG redemption turned on, always counts as new. A rule
+  that only repeats access the baseline gives does not. Two grants that only together cover a
+  new one leave it new, so the check fails closed.
+
+  The target is the server an upstream reaches, as `--print-config` shows it: a URL with its path
+  parameters, query and fragment hidden, or a stdio command as its program and how many arguments. Each line names it
+  (`upstream a at http://a:9000/mcp`). A name pointed at another server is new access; a change the
+  display hides, such as in a URL's query or a stdio argument, is not seen. A baseline saved by a byward without targets makes every grant new,
+  and the check says to re-save the baseline.
+- **`--no-new-access`**, with `--diff`, exits 1 when anything is added, and names the count on
+  standard error. Narrowing a list, a name or a caller set never fails it; another IdP, tenant,
+  client or claim roles and groups are read from, or ID-JAG redemption turned on or off, does.
+  Other IdP settings, such as the audience or the subject claim, are not compared. Run it in CI
+  against the report of the configuration you last approved:
+
+  ```sh
+  byward check --offline --json > approved-access.json   # once, after review
+  byward check --offline --diff approved-access.json --no-new-access
+  ```
+
+`--diff` takes neither `--json` nor `--as`. A baseline of another report version, or one that does
+not read as a report, is a configuration error (exit 2) that never quotes the file. `--print-config`
+prints one line per resource that points here, so there is one printer of the access.
 
 ## `byward doctor`
 
