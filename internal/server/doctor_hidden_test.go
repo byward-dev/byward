@@ -198,6 +198,8 @@ func TestDoctorShowsAHiddenNameAsTheLogDoes(t *testing.T) {
 		{Kind: "prompt", Resource: "g", Upstream: "a", Name: "a\x1b[2Jb"},
 		{Kind: "resource", Resource: "g", Upstream: "a", Name: "relative/p?key=hunter2"},
 		{Kind: "resource", Resource: "g", Upstream: "a", Name: "//alice:hunter3@host/x"},
+		{Kind: "tool", Resource: "g", Upstream: "a", Name: "mail@team?v=2;x"}, // a tool or prompt name is no URI: shown whole
+		{Kind: "prompt", Resource: "g", Upstream: "a", Name: "p@q#r"},
 	}})
 	var asked atomic.Value
 	client := &http.Client{Transport: viaHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +215,8 @@ func TestDoctorShowsAHiddenNameAsTheLogDoes(t *testing.T) {
 		`prompt "a\x1b[2Jb" is hidden`,
 		`resource "relative/p" is hidden`,
 		"a resource whose URI holds @ (not shown: it may hold a password) is hidden",
+		`tool "mail@team?v=2;x" is hidden`,
+		`prompt "p@q#r" is hidden`,
 		"3 more are hidden, past the 1000 names a replica keeps for doctor",
 	}
 	if len(rows) != len(want) {
@@ -222,7 +226,7 @@ func TestDoctorShowsAHiddenNameAsTheLogDoes(t *testing.T) {
 		if r.Status != doctor.Warn || !strings.HasPrefix(r.Message, want[i]) {
 			t.Errorf("result %d: %v %q, want a warning starting %q", i, r.Status, r.Message, want[i])
 		}
-		if i < 4 && (r.Resource != "g" || r.Upstream != "a") {
+		if i < 6 && (r.Resource != "g" || r.Upstream != "a") {
 			t.Errorf("result %d names resource %q, upstream %q, want g and a", i, r.Resource, r.Upstream)
 		}
 	}
