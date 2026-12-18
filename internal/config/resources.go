@@ -40,6 +40,11 @@ type Resource struct {
 	// with a name; empty in direct mode.
 	Gateway []Upstream
 
+	// StdioMaxProcessesPerResource caps the live processes of the resource's stdio upstreams, all of a
+	// gateway's together (ADR-0036 §14), below the proxy's Config.StdioMaxProcesses; 0 sets no cap of
+	// its own.
+	StdioMaxProcessesPerResource int
+
 	// Gate is the resource's own gate rule lists (ADR-0035 §6), which a user must pass as well as the
 	// proxy's gate; empty for the flat settings' resource, and for one that adds no rules.
 	Gate GateRules
@@ -88,9 +93,6 @@ type Upstream struct {
 	// written).
 	Command []string
 	Env     map[string]string
-	// StdioMaxProcessesPerResource caps the stdio upstream's own live processes, below the proxy's
-	// Config.StdioMaxProcesses; 0 sets no cap of its own.
-	StdioMaxProcessesPerResource int
 	// StdioStreamIdleTimeout lets the stdio caps evict a process held only by quiet streams; 0 never.
 	StdioStreamIdleTimeout time.Duration
 	// StdioRequestTimeout bounds the wait for a stdio upstream's first answer to a request.
@@ -318,7 +320,7 @@ func (c *Config) resources(v *Values, readFile readFileFunc) []error {
 	for _, val := range v.Effective() {
 		if val.Setting.PerResource && val.Source != SourceDefault && (v.command == nil || val.Setting.Name != commandSetting) { // a command after -- is refused below, in its own terms
 			where := "of a resource in the file"
-			if val.Setting.level() == levelUpstream && val.Setting.Group != GroupStdioUpstream { // a gateway upstream takes no stdio key yet (ADR-0036 §14, #971), as gateway.go refuses one
+			if val.Setting.level() == levelUpstream {
 				where = "of a resource in the file, or of an upstream in a gateway resource"
 			}
 			errs = append(errs, errorf("%s is set, but with %s each resource sets it for itself: give it as the key %s %s, and remove it here",
@@ -627,6 +629,7 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 		return errs
 	}
 	errs = append(c.resourceOwnSettings(r, v), c.upstreamSettings(&r.Upstream, v)...)
+	errs = append(errs, c.resourceProcessCap(r, v)...)
 	return append(errs, c.refusedWithoutAuth(v, nil)...)
 }
 

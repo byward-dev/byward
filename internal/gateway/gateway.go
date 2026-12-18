@@ -28,6 +28,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/replica"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
@@ -47,10 +48,14 @@ type Upstream struct {
 	Name    string
 	Handler http.Handler
 	// URL is where its handler sends: a 2025-11-25 session sealed into a client's session names it,
-	// and opens for no other (invariant 21). "" for a stdio upstream.
+	// and opens for no other (invariant 21). "" for a stdio upstream, whose sessions are never sealed:
+	// no URL binds them, and its processes live on one replica (ADR-0036 §14).
 	URL string
 	st  *upstreamState // its era and legacy sessions, set by New
 }
+
+// stdio reports whether u is a stdio upstream, which has no URL (ADR-0036 §14).
+func (u Upstream) stdio() bool { return u.URL == "" }
 
 // Config is a gateway resource's.
 type Config struct {
@@ -131,25 +136,22 @@ type Config struct {
 	Now    func() time.Time
 }
 
-// Local declares a replica-local field: what it holds, and how gateway mode stays right on several
-// replicas regardless (ADR-0036 §10).
-type Local struct{ Holds, Across string }
-
 // ReplicaLocal declares the gateway's state that lives on one replica only, by the field that holds
-// it: a walk checks that every field of Gateway is declared or holds configuration only.
-var ReplicaLocal = map[string]Local{
-	"Gateway.lists": {"each caller's last list of each upstream, to resolve calls (§20)",
-		"a cache: another replica fetches its own, and a call to a name an upstream no longer has is refused by that upstream"},
-	"Gateway.hidden": {"the tools, prompts and resources already warned about for their names (§6)", "a warning once per replica"},
-	"Gateway.retries": {"the background retries of left-out upstreams' lists, and when each last answered (§5)",
-		"each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
-	"Gateway.parks": {"the calls parked on a legacy upstream's elicitation, waiting for their clients' answers (§3)",
-		"until the store relay (#977), no upstream is told of elicitation on a shared store (Parks.Shared), so no call parks there"},
-	"Gateway.replica": {"this replica's random ID, which each requestState it seals names (§3 as amended)",
-		"a state naming another replica's ID resumes no call here; the store relay (#977) will carry its answer there"},
-	"Gateway.states": {"each upstream's era, and the callers' sessions with a 2025-11-25 upstream (§3)",
-		"a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
-			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10)"},
+// it (ADR-0036 §10): a walk (internal/server) checks that every field of Gateway is declared or holds
+// configuration only.
+var ReplicaLocal = map[string]replica.Local{
+	"Gateway.lists": {Holds: "each caller's last list of each upstream, to resolve calls (§20)",
+		Across: "a cache: another replica fetches its own, and a call to a name an upstream no longer has is refused by that upstream"},
+	"Gateway.hidden": {Holds: "the tools, prompts and resources already warned about for their names (§6)", Across: "a warning once per replica"},
+	"Gateway.retries": {Holds: "the background retries of left-out upstreams' lists, and when each last answered (§5)",
+		Across: "each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
+	"Gateway.parks": {Holds: "the calls parked on a legacy upstream's elicitation, waiting for their clients' answers (§3)",
+		Across: "until the store relay (#977), no upstream is told of elicitation on a shared store (Parks.Shared), so no call parks there"},
+	"Gateway.replica": {Holds: "this replica's random ID, which each requestState it seals names (§3 as amended)",
+		Across: "a state naming another replica's ID resumes no call here; the store relay (#977) will carry its answer there"},
+	"Gateway.states": {Holds: "each upstream's era, and the callers' sessions with a 2025-11-25 upstream (§3)",
+		Across: "a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
+			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10); a stdio upstream's never are (§14)"},
 }
 
 // Gateway is the handler of a gateway resource.

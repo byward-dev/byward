@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,6 +97,9 @@ func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 		return map[string]any{"name": name, "upstream-url": "https://127.0.0.1:1/mcp", "identity-headers": true,
 			"upstream-tls-client-cert-file": cert.WriteOne(t, t.TempDir()), "upstream-tls-ca-file": pemFile(t, cert.RootPEM, 0o644)}
 	}
+	stdioUpstream := func(name string) map[string]any { // for the stdio isolation row (ADR-0036 §14)
+		return map[string]any{"name": name, "upstream-command": []string{"/bin/cat"}}
+	}
 	plainUpstream := func(name string) map[string]any { // plain HTTP, for the upstream hop row
 		return map[string]any{"name": name, "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true}
 	}
@@ -108,13 +112,12 @@ func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 				raw, _ := json.Marshal(map[string]any{"resources": []any{
 					map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": []any{tlsUpstream("a"), tlsUpstream("b")}},
 					map[string]any{"name": "h", "path": "/h", "scope": "tools", "upstreams": []any{plainUpstream("a"), plainUpstream("b")}},
+					map[string]any{"name": "s", "path": "/s", "scope": "tools", "upstreams": []any{stdioUpstream("a"), stdioUpstream("b")}},
 					map[string]any{"name": "d", "path": "/d", "scope": "tools", "upstream-url": "http://mcp.internal:8080/mcp", "identity-headers": true},
 				}})
 				return loadResourcesFile(t, authEnv(t), fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)), fakeEntra(t)
 			},
-			// stdio isolation is not one yet: a stdio upstream in a gateway resource is not built
-			// (config/gateway.go; ADR-0036 §14 plans it).
-			reached: []string{"upstream", "upstream TLS client certificate", "upstream TLS CA bundle", "upstream hop", "identity headers"},
+			reached: []string{"upstream", "upstream TLS client certificate", "upstream TLS CA bundle", "upstream hop", "identity headers", "stdio isolation"},
 		},
 		// Gateway resource g, whose upstreams a and b both get the user's IdP token, so g refuses ID-JAGs.
 		"keycloak, ID-JAG on": {
@@ -159,10 +162,16 @@ func TestEachPerUpstreamDoctorRowOfAGatewayNamesItsUpstream(t *testing.T) {
 					}
 				case len(ups) > 1:
 					perUpstream[k.name] = true
-					if slices.Sort(ups); !slices.Equal(ups, []string{"a", "b"}) {
-						t.Errorf("%s of resource %s: rows name upstreams %q, want a and b", k.name, k.resource, ups)
-					}
+					// A check may give an upstream several rows (on Linux, stdio isolation has one per
+					// finding), but every upstream the same number.
+					each := map[string]int{}
 					for _, u := range ups {
+						each[u]++
+					}
+					if set := slices.Sorted(maps.Keys(each)); !slices.Equal(set, []string{"a", "b"}) || each["a"] != each["b"] {
+						t.Errorf("%s of resource %s: rows name upstreams %q, want a and b, as often each", k.name, k.resource, ups)
+					}
+					for u := range each {
 						if line := k.name + " (resource " + k.resource + ", upstream " + u + "): "; !strings.Contains(text.String(), line) {
 							t.Errorf("no text line %q", line)
 						}

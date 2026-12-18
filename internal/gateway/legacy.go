@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,8 +170,10 @@ func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.Raw
 // openUpstreams opens a session with each 2025-11-25 upstream for the client initializing st, to be
 // sealed into its session (§3 as amended, P5-1): all at once, within ListTimeout. An upstream that
 // fails, speaks Version, or has not answered in time is left out, and served in a session of the
-// replica's own; a session opened that cannot be sealed, or past the bound, is ended.
+// replica's own; a session opened that cannot be sealed, or past the bound, is ended. One without a
+// URL (stdio) is never opened here: its session would start a process no other replica can end.
 func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sealedSession {
+	ups := slices.DeleteFunc(slices.Clone(g.c.Upstreams), Upstream.stdio)
 	ctx, cancel := context.WithTimeout(r.Context(), g.c.ListTimeout)
 	defer cancel()
 	req := request{r: coreRequest(r).WithContext(ctx), caller: st.Caller, params: modernParams(nil, st), version: Version}
@@ -178,9 +181,9 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 		u Upstream
 		s *legacySession
 	}
-	got := make(chan opened, len(g.c.Upstreams))
+	got := make(chan opened, len(ups))
 	left := 0
-	for _, u := range g.c.Upstreams {
+	for _, u := range ups {
 		if !g.serves(r, u.Name) { // never opened for a caller it does not serve
 			continue
 		}

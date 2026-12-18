@@ -65,7 +65,7 @@ func resourcesSchema() string {
 	gateway[appCallersKey] = withDescription(values, "the caller sets of app-only callers this resource admits, each defined in callers with app-roles (ADR-0036 §7); without it every app-only token gets 403 here")
 	gateway["tools-view"] = map[string]any{"enum": []string{"merged"}, "description": "how tools/list shows the upstreams' tools: merged, under prefixed names (the search view is not built yet)"}
 	gateway["upstreams"] = map[string]any{"type": "array", "minItems": 1, "maxItems": MaxGatewayUpstreams,
-		"description": "a gateway resource's upstreams (ADR-0036): HTTP only for now",
+		"description": "a gateway resource's upstreams (ADR-0036), each HTTP or stdio",
 		"items":       map[string]any{"type": "object", "required": []string{"name"}, "additionalProperties": false, "properties": upstream}}
 	resource := map[string]any{"oneOf": []any{
 		map[string]any{"title": "a resource in direct mode", "type": "object", "required": []string{"name", "path"}, "additionalProperties": false, "properties": direct},
@@ -142,7 +142,9 @@ func resourcesReference() string {
 	b.WriteString("```json\n{\"resources\": [\n  {\"name\": \"graph\", \"path\": \"/graph/mcp\", \"upstream-url\": \"http://graph:9000/mcp\", \"upstream-credential-file\": \"graph.key\"},\n  {\"name\": \"tools\", \"path\": \"/tools\", \"upstream-command\": [\"/usr/local/bin/tools\", \"--stdio\"]}\n]}\n```\n\n")
 	b.WriteString("A resource with `upstreams` is in gateway mode (ADR-0036): it keeps the keys marked *resource* below, and each\n")
 	fmt.Fprintf(&b, "upstream, of 1 to %d, has its own `name` and the keys marked *upstream*; a key at the other level is refused.\n", MaxGatewayUpstreams)
-	b.WriteString("Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2026-07-28 or 2025-11-25, and `tools-view` takes only `merged`, the default.\n\n")
+	b.WriteString("An upstream is HTTP or stdio, and speaks MCP 2026-07-28 or 2025-11-25; `tools-view` takes only `merged`, the default.\n")
+	b.WriteString("`stdio-max-processes-per-resource` caps the processes of all the resource's stdio upstreams together, and a gateway's\n")
+	b.WriteString("stdio upstreams may not outnumber `--stdio-max-processes-per-user`, nor the resource's `stdio-max-processes-per-resource`, as a user holds a process for each (ADR-0036 §14).\n\n")
 	b.WriteString("Tool permissions (ADR-0036 §4, §24): the file's top-level `callers` names caller sets, each with `roles` and\n")
 	b.WriteString("`groups` (any one value of a kind matches; every kind a set gives must match), each value checked as the access\n")
 	b.WriteString("gate's: with Entra, group object IDs and app role values, so a group's display name is refused. A gateway upstream's `tools`, `prompts`\n")

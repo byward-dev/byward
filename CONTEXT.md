@@ -182,6 +182,10 @@ _Avoid_: base URL, external URL
 The **broker**'s persistent state: **grants**, codes, refresh-token hashes, revocations, **client registrations**, remembered **consents**, consent answers, spent logins, client assertions and ID-JAGs; and the gateway's events, the list changes its replicas tell each other (ADR-0036 §10). SQLite by default, PostgreSQL for several replicas; keys never live in it (ADR-0007).
 _Avoid_: database (alone), cache
 
+**Replica** (ADR-0036 §10):
+One byward process among several that run the same configuration and share one PostgreSQL **store**. What a replica holds only for itself is replica-local: open streams, cached tool lists, **upstream processes**, and parked calls on SQLite. byward stays right whichever replica a request reaches, or, where it cannot, as with stdio **upstream processes**, refuses the PostgreSQL store (ADR-0007 §4).
+_Avoid_: instance, node, pod
+
 **Store epoch**:
 A number in the **store** that a restore from an older copy moves on; refresh tokens of **grants** from an older epoch are refused, so their **users** sign in again (ADR-0007 §9).
 _Avoid_: generation, version

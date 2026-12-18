@@ -16,11 +16,13 @@ import (
 // maxListenBytes bounds what one GET of a listener reads; past it, the listener opens another.
 const maxListenBytes = 1 << 20
 
-// listen starts s's GET listener, for caller, unless one runs, the upstream offers no GET stream, or
-// Close began (ADR-0036 §3 as amended: the core holds one GET listener per legacy upstream session,
+// listen starts s's GET listener, for caller, unless one runs, the upstream offers no GET stream, is
+// stdio, or Close began (ADR-0036 §3 as amended: the core holds one GET listener per legacy upstream session,
 // to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle, its
 // caller's token has expired or is revoked, or the upstream ended s, and the session's next request
-// starts it again.
+// starts it again. A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
+// which the process caps could not evict while the session lasts (§14), so its list changes reach
+// clients when their lists expire.
 //
 // key is s's key among st's sessions: caller for a session of this replica's own, adoptKey for one
 // adopted from a 2025-11-25 client's session. Each replica that adopts it tries to listen in it; the
@@ -29,7 +31,7 @@ const maxListenBytes = 1 << 20
 func (st *upstreamState) listen(s *legacySession, key, caller string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.shut || s.listener != nil || s.noStream || st.heard == nil {
+	if st.shut || s.listener != nil || s.noStream || st.heard == nil || st.c.u.stdio() {
 		return
 	}
 	ctx, cancel := context.WithCancel(own(st.lifetime))

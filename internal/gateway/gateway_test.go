@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -500,24 +499,6 @@ func TestConcurrentFanOutsAndCallsRunWithoutARace(t *testing.T) {
 		})
 	}
 	wg.Wait()
-}
-
-// Each field of Gateway holds configuration, or replica-local state that ReplicaLocal declares
-// (ADR-0036 §10): a field added without a declaration fails here by name.
-func TestEveryReplicaLocalFieldOfTheGatewayIsDeclared(t *testing.T) {
-	config := map[string]bool{"c": true}
-	typ := reflect.TypeFor[Gateway]()
-	for i := range typ.NumField() {
-		f := typ.Field(i).Name
-		if _, ok := ReplicaLocal["Gateway."+f]; !ok && !config[f] {
-			t.Errorf("Gateway.%s is neither configuration nor declared in ReplicaLocal", f)
-		}
-	}
-	for k, l := range ReplicaLocal {
-		if _, ok := typ.FieldByName(strings.TrimPrefix(k, "Gateway.")); !ok || l.Holds == "" || l.Across == "" {
-			t.Errorf("ReplicaLocal declares %s, which Gateway has no field for or does not explain", k)
-		}
-	}
 }
 
 func TestDiscoverAndPingAnswerWithoutAnUpstream(t *testing.T) {

@@ -113,8 +113,9 @@ type Event struct {
 	// of the identity assertion sent with it, the status sent, how long it took in milliseconds,
 	// and why a response was cut off after its headers (logging.CutOff).
 	MCPMethod, MCPName, AssertionID string
-	// In a gateway resource (ADR-0036 §15): the upstream's name, and MCPTool, the tool's name without
-	// its upstream's prefix, both read from the request's body; MCPPrompt the same for a prompt, and
+	// In a gateway resource (ADR-0036 §15): the upstream's configured name, the one a request's body
+	// names (on process_evicted, the evicted process's), and MCPTool, the tool's name without its
+	// upstream's prefix, read from the request's body; MCPPrompt the same for a prompt, and
 	// MCPResource the resource's URI without the prefix, as MCPName shows a URI.
 	Upstream, MCPTool, MCPPrompt, MCPResource string
 	// PermissionRule is the tool permission that decided a gateway call (ADR-0036 §24 point 6): the

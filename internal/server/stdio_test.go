@@ -195,25 +195,8 @@ func TestEvictionAtTheUserCapIsAuditedAndEndsTheEvictedMCPSession(t *testing.T) 
 	if second, _ := mcpPost(t, srv, "tok-alice", "", initializeBody); second.StatusCode != http.StatusOK {
 		t.Fatalf("second session: %d, want 200 after evicting the idle first one", second.StatusCode)
 	}
-	var rec struct {
-		Reason  string
-		UserKey string `json:"user_key"`
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if line, ok := auditRecord(t, logs.String(), "process_evicted"); ok {
-			if err := json.Unmarshal([]byte(line), &rec); err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no process_evicted audit record")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if rec.Reason != "user_cap" || rec.UserKey != "tid:alice" {
-		t.Fatalf("eviction record has reason %q, user %q; want user_cap and tid:alice", rec.Reason, rec.UserKey)
+	if rec := awaitAuditRecord(t, logs.String, "process_evicted"); rec["reason"] != "user_cap" || rec["user_key"] != "tid:alice" {
+		t.Fatalf("eviction record has reason %v, user %v; want user_cap and tid:alice", rec["reason"], rec["user_key"])
 	}
 	if res, _ := mcpPost(t, srv, "tok-alice", first.Header.Get(mcpsession.Header), `{"jsonrpc":"2.0","id":1,"method":"env"}`); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("the evicted session: %d, want 404", res.StatusCode)
@@ -563,7 +546,7 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 		"upstream-env":                     {envFile, func(u built) any { return u.c.Env["WALK"] }, "732"},
 		"stdio-max-processes":              {"99", func(u built) any { n, _ := u.c.Pool.Caps(); return n }, 99},
 		"stdio-max-processes-per-user":     {"5", func(u built) any { _, n := u.c.Pool.Caps(); return n }, 5},
-		"stdio-max-processes-per-resource": {"3", func(u built) any { return u.c.MaxForUpstream }, 3},
+		"stdio-max-processes-per-resource": {"3", func(u built) any { return u.c.Pool.ResourceCap(u.c.Resource) }, 3},
 		"stdio-stream-idle-timeout":        {"15m", func(u built) any { return u.c.StreamIdleTimeout }, 15 * time.Minute},
 		"stdio-request-timeout":            {"2m", func(u built) any { return u.b.RequestTimeout }, 2 * time.Minute},
 	}
@@ -614,31 +597,42 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 	}
 }
 
+// A stdio eviction is audited with the evicted process's user and open streams, and, for a gateway
+// upstream's process, its resource and upstream by their configured names; a direct resource's names
+// no upstream (observability.md).
 func TestEachStdioEvictionIsAuditedWithItsOpenStreams(t *testing.T) {
 	cfg, _, err := config.Load([]string{"--", "/bin/server"}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp"), os.ReadFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	logs := &logsink.Buffer{}
-	log := logging.New(logs, "json") // the production logger: it drops any field it does not allow
-	sc := stdioConfig(&cfg.Resources[0].Upstream, testPool(cfg), "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
-	sc.Evicted(stdio.Eviction{ID: stdio.Identity{Subject: "tid:alice"}, Reason: "upstream_cap", OpenStreams: 2})
-	line, ok := auditRecord(t, logs.String(), "process_evicted")
-	var rec struct {
-		Reason      string
-		UserKey     string `json:"user_key"`
-		OpenStreams int    `json:"open_streams"`
-	}
-	if !ok || json.Unmarshal([]byte(line), &rec) != nil {
-		t.Fatalf("no process_evicted audit record in %q", logs.String())
-	}
-	if rec.Reason != "upstream_cap" || rec.UserKey != "tid:alice" || rec.OpenStreams != 2 {
-		t.Fatalf("record %+v, want upstream_cap for tid:alice with 2 open streams", rec)
+	gatewayUp := cfg.Resources[0].Upstream
+	gatewayUp.Resource, gatewayUp.Name = "g", "files"
+	for _, tc := range []struct {
+		name               string
+		u                  config.Upstream
+		resource, upstream any
+	}{
+		{"the flat settings' upstream", cfg.Resources[0].Upstream, nil, nil},
+		{"a gateway upstream", gatewayUp, "g", "files"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &logsink.Buffer{}
+			log := logging.New(logs, "json") // the production logger: it drops any field it does not allow
+			sc := stdioConfig(&tc.u, testPool(cfg), "server", log, Observability{Audit: audit.New(log, nil, time.Now)})
+			sc.Evicted(stdio.Eviction{ID: stdio.Identity{Subject: "tid:alice"}, Reason: "upstream_cap", OpenStreams: 2})
+			recs := auditRecords(t, logs.String(), "process_evicted")
+			if len(recs) != 1 {
+				t.Fatalf("process_evicted records %v, want one", recs)
+			}
+			if rec := recs[0]; rec["reason"] != "upstream_cap" || rec["user_key"] != "tid:alice" || rec["open_streams"] != 2.0 || rec["resource"] != tc.resource || rec["upstream"] != tc.upstream {
+				t.Errorf("record %v, want upstream_cap for tid:alice with 2 open streams, resource %v and upstream %v", rec, tc.resource, tc.upstream)
+			}
+		})
 	}
 }
 
 // testPool is the process pool buildMounts makes from cfg's caps, for a test that builds one
 // upstream itself.
 func testPool(cfg *config.Config) *stdio.Pool {
-	return stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
+	return newPool(cfg)
 }

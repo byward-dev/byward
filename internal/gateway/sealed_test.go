@@ -143,6 +143,36 @@ func TestASealedSessionIsSentOnlyToTheUpstreamItWasOpenedWith(t *testing.T) {
 	}
 }
 
+// ADR-0036 §14, #971: a stdio upstream (no URL) is never in a 2025-11-25 client's sealed session. It
+// is not opened at the client's initialize, where a session would start a process no other replica
+// can end, and a state that holds it anyway, under the hash every URL-less upstream shares, is not
+// adopted: the client is served in a session of the replica's own.
+func TestAStdioUpstreamsSessionIsNeverSealed(t *testing.T) {
+	ring := legacyRing(t)
+	clock := fakeclock.New(time.Now())
+	l, s := &legacyUpstream{}, &legacyUpstream{prefix: "s"}
+	g := sealingGateway(t, ring, clock, l, func(c *Config) { c.Upstreams = append(c.Upstreams, Upstream{Name: "s", Handler: s}) })
+	sid := initialized(t, g, "tid:oid")
+	if inits, _, _ := s.record(); len(inits) != 0 {
+		t.Fatalf("%d sessions opened with the stdio upstream at initialize, want none", len(inits))
+	}
+	st := sealedState(t, g, sid)
+	if got, want := st.Up, map[string]sealedSession{"l": {ID: "s1", URLHash: hashURL(lURL)}}; !maps.Equal(got, want) {
+		t.Fatalf("sealed upstream sessions %v, want %v: l's alone", got, want)
+	}
+	st.Up["s"] = sealedSession{ID: "forged", URLHash: hashURL("")}
+	forged, err := g.c.Sessions.Box.SealJSON(st, clock.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := legacyCall(t, g, "tid:oid", mcpsession.Prefix+forged, "s_x"); !strings.HasPrefix(got, "ss") || !strings.HasSuffix(got, ":x") {
+		t.Errorf("s_x answered %q, want an answer in a session of the replica's own", got)
+	}
+	if sent := s.sentFrom(0); slices.Contains(sent, "forged") {
+		t.Errorf("the stdio upstream got sessions %v: the sealed one", sent)
+	}
+}
+
 // #969: an upstream that ended a sealed session (404) serves the client in a session of the replica's
 // own from then on: the sealed ID cannot be replaced, so it is not sent again.
 func TestAnUpstreamThatEndedASealedSessionServesItInTheReplicasOwn(t *testing.T) {

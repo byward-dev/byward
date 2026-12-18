@@ -251,22 +251,8 @@ func TestTheStdioCapsCountEveryResourcesProcesses(t *testing.T) {
 				}
 				return
 			}
-			var rec struct{ Reason, Resource string }
-			deadline := time.Now().Add(10 * time.Second) // as TestEvictionAtTheUserCapIsAuditedAndEndsTheEvictedMCPSession waits
-			for {
-				if line, ok := auditRecord(t, e.logs.String(), "process_evicted"); ok {
-					if err := json.Unmarshal([]byte(line), &rec); err != nil {
-						t.Fatal(err)
-					}
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("no process_evicted audit record")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			if rec.Reason != tc.reason || rec.Resource != "a" {
-				t.Errorf("eviction audited with reason %q and resource %q, want %q and a, the evicted process's", rec.Reason, rec.Resource, tc.reason)
+			if rec := awaitAuditRecord(t, e.logs.String, "process_evicted"); rec["reason"] != tc.reason || rec["resource"] != "a" {
+				t.Errorf("eviction audited with reason %v and resource %v, want %s and a, the evicted process's", rec["reason"], rec["resource"], tc.reason)
 			}
 			if w := e.rpcWith(resourceA, h, `{"jsonrpc":"2.0","id":1,"method":"env"}`); w.Code != http.StatusNotFound {
 				t.Fatalf("the evicted session at a: %d, want 404", w.Code)

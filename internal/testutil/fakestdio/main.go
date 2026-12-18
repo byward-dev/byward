@@ -103,6 +103,8 @@ func main() {
 			signal.Notify(holdDiscover, syscall.SIGUSR1)
 		case "-invaliddiscover":
 			invalidDiscover = true
+		case "-tools":
+			probeTools = true
 		}
 	}
 	if mcp {
@@ -291,6 +293,12 @@ type message struct {
 	Error   json.RawMessage `json:"error,omitempty"`
 }
 
+// probeTools (flag -tools, with -mcp) adds tools/list, listing the tools env, open and tokenat, and
+// answers a tools/call of one of them with what the method of the same name returns, as its one
+// text content (env's lines joined by newlines), so a gateway, which calls only tools, can probe.
+// It lists elicit too, so a gateway, which calls only listed tools, can park on its question.
+var probeTools bool
+
 // serveMCP answers JSON-RPC requests on stdin by method:
 //
 //	initialize   a 2025-11-25 InitializeResult
@@ -302,9 +310,11 @@ type message struct {
 //	             written as given, as its progressToken (none when params.token is absent), then the
 //	             result "ok"
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
+//	tools/list   with -tools, the tools env, open, tokenat and elicit (probeTools); without, method not found
 //	tools/call   of the tool "elicit": an elicitation/create request to the client with
-//	             params.arguments as its params; the result is the client's answer. Any other tool
-//	             is held like "hold", silently
+//	             params.arguments as its params; the result is the client's answer. With -tools,
+//	             of env, open or tokenat: what probeTools says. Any other tool is held like "hold",
+//	             silently
 //	hold         no answer until a later "release" request
 //	release      answers itself and every held request
 //	announce     the result, then a notifications/message after 50 ms (outside any request)
@@ -477,12 +487,25 @@ func serveMCP() {
 		case "hold":
 			held = append(held, m.ID)
 			fmt.Fprintln(os.Stderr, "holding")
+		case "tools/list":
+			if !probeTools {
+				write(message{ID: m.ID, Error: methodNotFound})
+				break
+			}
+			tool := func(name string) map[string]any {
+				return map[string]any{"name": name, "inputSchema": map[string]any{"type": "object"}}
+			}
+			result(m.ID, map[string]any{"tools": []any{tool("env"), tool("open"), tool("tokenat"), tool("elicit")}})
 		case "tools/call":
 			var call struct {
 				Name      string          `json:"name"`
 				Arguments json.RawMessage `json:"arguments"`
 			}
 			_ = json.Unmarshal(m.Params, &call)
+			if text, ok := probeTool(call.Name, call.Arguments); ok && probeTools {
+				result(m.ID, map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}})
+				break
+			}
 			if call.Name != "elicit" {
 				held = append(held, m.ID)
 				break
@@ -541,17 +564,8 @@ func serveMCP() {
 		case "closestdout":
 			_ = os.Stdout.Close()
 		case "open", "tokenat":
-			var p struct{ Path string }
-			_ = json.Unmarshal(m.Params, &p)
-			if m.Method == "tokenat" {
-				result(m.ID, askTokenAt(p.Path))
-				continue
-			}
-			f, err := os.Open(p.Path) //nolint:gosec // G304: the test names the path it probes; as the line mode's open
-			if err == nil {
-				_ = f.Close()
-			}
-			result(m.ID, outcome(err))
+			text, _ := probeTool(m.Method, m.Params)
+			result(m.ID, text)
 		default:
 			write(message{ID: m.ID, Error: methodNotFound})
 		}
@@ -916,6 +930,26 @@ func tokenFromChild() string {
 		return "error " + err.Error()
 	}
 	return strings.TrimSuffix(string(out), "\n")
+}
+
+// probeTool is what the probe tool name (-tools) answers with args: env, open or tokenat, as the
+// methods of the same names; ok is false for any other tool.
+func probeTool(name string, args json.RawMessage) (text string, ok bool) {
+	var p struct{ Path string }
+	_ = json.Unmarshal(args, &p)
+	switch name {
+	case "env":
+		return strings.Join(os.Environ(), "\n"), true
+	case "open":
+		f, err := os.Open(p.Path) //nolint:gosec // G304: the test names the path it probes; as the open method
+		if err == nil {
+			_ = f.Close()
+		}
+		return outcome(err), true
+	case "tokenat":
+		return askTokenAt(p.Path), true
+	}
+	return "", false
 }
 
 // outcome is "ok", or "error" and why.

@@ -283,6 +283,7 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 	}
 	if !withFile {
 		errs = append(errs, c.upstream(&flat.Upstream, v, dashes)...)
+		errs = append(errs, c.resourceProcessCap(flat, v)...)
 	}
 	errs = append(errs, c.tls(v)...)
 

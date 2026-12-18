@@ -39,7 +39,8 @@ Gateway mode is being built in slices. What is on `main`:
   offered no roots, sampling or elicitation: an `elicitation/create` it sends anyway gets `-32602`,
   and a `ping` its empty result. Each replica that holds or adopts a session with a 2025-11-25
   upstream tries to hold a `GET` stream in it, as the caller, to hear its `list_changed`, unless the
-  upstream answers the `GET` with `405` or `404`. The upstream lets one replica at a time hold it: the
+  upstream answers the `GET` with `405` or `404`, or is stdio: there the `GET` would keep the
+  process from eviction while the session lasts (ADR-0036 §14 as amended). The upstream lets one replica at a time hold it: the
   others get `409`, counted in `byward_gateway_listener_contended_total`, and ask again every 30 s,
   so one of them takes over when the holder stops. The stream ends when the session goes unused for
   10 minutes, at shutdown, or once the caller's token has expired or is revoked.
@@ -47,8 +48,8 @@ Gateway mode is being built in slices. What is on `main`:
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
   a left-out upstream that answers again, reaches the caller's 2025-11-25 sessions on every replica
   within a few seconds, through the store. Without authentication there is no store, so a change
-  reaches only the replica that heard it. A 2026-07-28 upstream's change is not heard: a client's
-  list of it is fetched anew when it expires (see the known gaps in the
+  reaches only the replica that heard it. A 2026-07-28 upstream's change is not heard, nor a stdio
+  upstream's: a client's list of it is fetched anew when it expires (see the known gaps in the
   [security posture](../security-posture.md#known-gaps)).
 - **A left-out upstream's list retried in the background,** after 1 second, then twice as long each
   time, up to 30 seconds, until it answers, no caller has found it out for a minute, or the caller it
@@ -59,17 +60,24 @@ Gateway mode is being built in slices. What is on `main`:
   showing who may reach which tool ([step 6](#6-see-who-can-reach-which-tool)).
 - **Each upstream's own settings:** URL, credential (from a file or a variable), header strips, mTLS,
   identity assertion and its claims, and downstream tokens: the HTTP upstream's keys marked
-  *upstream* in the [settings reference](../reference/settings.md#resources-file). The stdio keys
-  (`upstream-command`, `upstream-env-file` and the `stdio-*` keys) are refused on a gateway upstream.
+  *upstream* in the [settings reference](../reference/settings.md#resources-file).
 - **App-only callers** by caller set: a resource's `gate-app-callers` names the sets of apps it
   admits, and an upstream that needs On-Behalf-Of is left out of their lists and calls
   ([app-only tokens](app-tokens.md#beside-a-resources-file)).
+- **stdio upstreams,** each with its own `upstream-command`, environment file, timeouts and
+  isolation; `stdio-max-processes-per-resource` is the resource's key and caps the processes of all
+  its stdio upstreams together. A user's list starts a process of each, so a resource's stdio
+  upstreams may not outnumber `BYWARD_STDIO_MAX_PROCESSES_PER_USER` or that cap. A 2025-11-25
+  client's sessions with stdio upstreams are never sealed into its own, as a stdio upstream's
+  processes live on the replica that started them. A stdio upstream's `list_changed` is not heard,
+  since a `GET` in its session would keep the process from eviction; it reaches clients when their
+  list expires
+  ([stdio upstreams in a gateway resource](several-resources.md#stdio-upstreams-in-a-gateway-resource)).
 
 **Planned, not built:** each item names its issue; none is a promise of behaviour until it merges.
 
 | Planned | Issue |
 |---|---|
-| stdio upstreams | [#971](https://github.com/byward-dev/byward/issues/971) |
 | Server-to-client requests, and `list_changed` for 2026-07-28 clients and from 2026-07-28 upstreams | [#976](https://github.com/byward-dev/byward/issues/976) to [#979](https://github.com/byward-dev/byward/issues/979) |
 | The search view (`tools-view: search`), tool groups and add-ons | [#980](https://github.com/byward-dev/byward/issues/980), [#981](https://github.com/byward-dev/byward/issues/981) |
 
@@ -98,8 +106,8 @@ A resource with `upstreams` is in gateway mode. Start from `byward init resource
   level is refused at startup, and names the level it belongs to.
 - **An upstream's `name`** is 1 to 64 characters `a`–`z`, `0`–`9` and single hyphens, none first or
   last, not shaped like a secret, and unique in its resource. It is the prefix of everything the upstream serves.
-- **1 to 32 upstreams** per gateway resource, each with `upstream-url`. An upstream with
-  `upstream-command` is refused: stdio upstreams in a gateway are planned (#971).
+- **1 to 32 upstreams** per gateway resource, each with `upstream-url` (HTTP) or `upstream-command`
+  (stdio).
 - **Secrets come from a file or a variable,** exactly one per secret, never the secret itself:
   `upstream-credential-file`, a path relative to the resources file's directory or absolute, or
   `upstream-credential-env`, the name of a variable byward reads.

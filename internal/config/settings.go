@@ -54,7 +54,7 @@ var registry = []Setting{
 	{Name: "upstream-env", PerResource: true, shape: secretShape, Group: GroupStdioUpstream, Auth: NotForAuth, Help: "stdio upstream: KEY=VALUE lines set in the environment of each upstream process, besides the inherited PATH, HOME, USER, LOGNAME, TMPDIR, TZ, LANG, LC_ALL, LC_CTYPE and LC_MESSAGES (ADR-0016 §6); values are never logged"},
 	{Name: "stdio-max-processes", shape: asGivenShape, Group: GroupStdioUpstream, Auth: NotForAuth, Default: "64", Help: "stdio upstream: most upstream processes alive at once; when full, the least recently used idle one is stopped (ADR-0003 §5)"},
 	{Name: "stdio-max-processes-per-user", shape: asGivenShape, Group: GroupStdioUpstream, Auth: NotForAuth, Default: "8", Help: "stdio upstream: most upstream processes one user has alive at once; when full, that user's least recently used idle one is stopped"},
-	{Name: "stdio-max-processes-per-resource", PerResource: true, shape: asGivenShape, Group: GroupStdioUpstream, Auth: NotForAuth, Help: "stdio upstream: most upstream processes of this protected resource alive at once, at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7)"},
+	{Name: "stdio-max-processes-per-resource", PerResource: true, AtResource: true, shape: asGivenShape, Group: GroupStdioUpstream, Auth: NotForAuth, Help: "stdio upstream: most upstream processes of this protected resource alive at once, all its upstreams' together in a gateway resource, where it is the resource's key; at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7, ADR-0036 §14)"},
 	{Name: "stdio-stream-idle-timeout", PerResource: true, shape: asGivenShape, Group: GroupStdioUpstream, Auth: NotForAuth, Default: "10m", Help: "stdio upstream: a process kept busy only by open streams (a legacy GET stream, a subscriptions/listen) that has had no traffic for this long can be stopped when a process cap is full; 0 keeps such processes however long they are quiet, otherwise at least 1m"},
 	{Name: "stdio-request-timeout", PerResource: true, shape: asGivenShape, Group: GroupStdioUpstream, Auth: NotForAuth, Default: "5m", Help: "stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)"},
 	{Name: "stdio-isolation", PerResource: true, shape: asGivenShape, Group: GroupStdioUpstream, Auth: NotForAuth, Default: "auto", Help: "stdio upstream: confine each upstream process with Landlock, so it reaches only its own session directory, the system's read-only paths and BYWARD_STDIO_ISOLATION_PATHS, never another user's process or byward's keys, store and secrets: auto isolates where the kernel has Landlock and warns on every start where it has not; on refuses to start without it; off does not isolate (ADR-0003, docs/how-to/stdio-upstream.md)"},
@@ -226,8 +226,12 @@ const (
 )
 
 // level is s's level as a resource's key, by its group: the upstream modes', the identity's to the
-// upstream and the downstream tokens' are the upstream's; any other is the resource's.
+// upstream and the downstream tokens' are the upstream's, but for an AtResource one; any other is
+// the resource's.
 func (s Setting) level() level {
+	if s.AtResource {
+		return levelResource
+	}
 	switch s.Group {
 	case GroupHTTPUpstream, GroupStdioUpstream, GroupIdentity, GroupDownstreamTokens:
 		return levelUpstream
@@ -265,6 +269,8 @@ func checkPerResource(reg []Setting) {
 		switch {
 		case s.NarrowedPerResource && (s.PerResource || s.Group != GroupGate || s.shape != listShape):
 			panic("config: setting " + s.Name + " is NarrowedPerResource, which only the access gate's rule lists may be (ADR-0035 §6)")
+		case s.AtResource && (!s.PerResource || s.Group != GroupStdioUpstream):
+			panic("config: setting " + s.Name + " is AtResource, which only a stdio upstream's per-resource setting may be (ADR-0036 §14)")
 		case !s.PerResource:
 		case !slices.Contains(perResourceGroups, s.Group):
 			panic("config: setting " + s.Name + " is in group " + string(s.Group) + ", which is the proxy's own: drop PerResource")

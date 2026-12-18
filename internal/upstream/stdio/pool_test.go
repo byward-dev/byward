@@ -10,7 +10,8 @@ import (
 )
 
 // pooled is two upstreams, a and b, of one Pool with these caps (ADR-0035 §7), on one fake clock,
-// each with its own Evicted record; a has maxA processes of its own at most (0: no cap of its own).
+// each with its own Evicted record. newPooled puts each in a resource of its own, a's capped at maxA
+// processes (0: no cap of its own).
 type pooled struct {
 	a, b     *harness
 	evA, evB *evictions
@@ -18,7 +19,9 @@ type pooled struct {
 
 func newPooled(t *testing.T, maxProcesses, maxPerUser, maxA int) pooled {
 	t.Helper()
-	return newPooledWith(t, maxProcesses, maxPerUser, func(c *Config) { c.MaxForUpstream = maxA }, nil)
+	p := newPooledWith(t, maxProcesses, maxPerUser, func(c *Config) { c.Resource = "a" }, func(c *Config) { c.Resource = "b" })
+	p.a.m.pool.CapResource("a", maxA)
+	return p
 }
 
 // newPooledWith is newPooled with each upstream's Config edited by editA and editB (either may be nil).
@@ -112,9 +115,9 @@ func TestTheUserCapCountsTheUsersProcessesOfEveryUpstream(t *testing.T) {
 	}
 }
 
-// At an upstream's own cap (stdio-max-processes-per-resource) only its own processes are
-// candidates: a's least recently used is evicted for resource_cap, though b's is older.
-func TestAnUpstreamAtItsOwnCapEvictsOnlyItsOwnProcesses(t *testing.T) {
+// At a resource's cap (stdio-max-processes-per-resource) only its own processes are candidates:
+// a's least recently used is evicted for resource_cap, though b's, of another resource, is older.
+func TestAResourceAtItsCapEvictsOnlyItsOwnProcesses(t *testing.T) {
 	p := newPooled(t, 10, 8, 2)
 	bob1 := p.b.getAt(t, "b1", bob) // the least recently used of all, but b's
 	alice1 := p.a.getAt(t, "a1", alice)
@@ -135,6 +138,27 @@ func TestAnUpstreamAtItsOwnCapEvictsOnlyItsOwnProcesses(t *testing.T) {
 	// b has no cap of its own: it starts its second process beside a's two, evicting nobody.
 	p.b.get(t, "b3", bob)
 	noEviction(t, "b", p.evB)
+}
+
+// A gateway resource's cap counts all its upstreams' processes together (ADR-0036 §14): with a and
+// b of one resource capped at 2, a start in a evicts b's process, the resource's least recently
+// used, which b's own Manager stops and reports for resource_cap.
+func TestAResourcesCapCountsTheProcessesOfAllItsUpstreams(t *testing.T) {
+	inR := func(c *Config) { c.Resource = "r" }
+	p := newPooledWith(t, 10, 8, inR, inR)
+	p.a.m.pool.CapResource("r", 2)
+	bob1 := p.b.getAt(t, "b1", bob)
+	alice1 := p.a.getAt(t, "a1", alice)
+
+	p.a.get(t, "a2", alice)
+	waitDone(t, bob1)
+	if got := p.evB.wait(t, 1); got[0] != bob.Subject || p.evB.reasons[0] != "resource_cap" {
+		t.Fatalf("b evicted %v for %v, want bob's process for resource_cap", got, p.evB.reasons)
+	}
+	noEviction(t, "a", p.evA)
+	if isDone(alice1) || p.a.m.pool.Len() != 2 {
+		t.Fatalf("the pool has %d processes, alice1 done = %v; want 2 and false", p.a.m.pool.Len(), isDone(alice1))
+	}
 }
 
 // Shutdown and Kill each end their own upstream's processes and only those: the pool's other

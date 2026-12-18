@@ -92,11 +92,11 @@ func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *
 
 // stdioConfig is stdio upstream u's settings, in pool, with each eviction audited.
 func stdioConfig(u *config.Upstream, pool *stdio.Pool, name string, log *slog.Logger, o Observability) stdio.Config {
-	return stdio.Config{Name: name, Command: u.Command, Env: u.Env, Pool: pool, MaxForUpstream: u.StdioMaxProcessesPerResource,
+	return stdio.Config{Name: name, Command: u.Command, Env: u.Env, Pool: pool, Resource: u.Resource,
 		StreamIdleTimeout: u.StdioStreamIdleTimeout, Log: log,
 		Evicted: func(ev stdio.Eviction) {
 			o.Audit.Record(nil, audit.Event{Name: audit.ProcessEvicted, Outcome: audit.Success, Reason: ev.Reason, UserKey: ev.ID.Subject,
-				OpenStreams: ev.OpenStreams, Resource: u.Resource}) // the evicted process's resource: Evicted is the victim's own
+				OpenStreams: ev.OpenStreams, Resource: u.Resource, Upstream: u.Name}) // the evicted process's resource and gateway upstream: Evicted is the victim's own
 		}}
 }
 
@@ -302,8 +302,14 @@ func resourceUpstreamID(r *config.Resource) string {
 	return upstreamID(&r.Upstream)
 }
 
-// stdioName names a stdio upstream in logs: its program's file name.
-func stdioName(u *config.Upstream) string { return filepath.Base(u.Command[0]) }
+// stdioName names a stdio upstream in logs: a gateway upstream's own name, so two of one resource
+// that run the same program are told apart (ADR-0036 §14); else its program's file name.
+func stdioName(u *config.Upstream) string {
+	if u.Name != "" {
+		return u.Name
+	}
+	return filepath.Base(u.Command[0])
+}
 
 // httpUpstream is the relay to the HTTP upstream. The assertion's header and the plain identity
 // headers are stripped from every inbound request even when nothing is asserted, so a client can

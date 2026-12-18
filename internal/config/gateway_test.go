@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // gatewayFile is a resources file with one gateway resource of two HTTP upstreams, each with its own
@@ -141,7 +142,6 @@ func TestAGatewayResourceRefusesWhatItCannotServe(t *testing.T) {
 		{"two hyphens in a row", gateway(up("a--b")), "it has two hyphens in a row"},
 		{"a name over 64 characters", gateway(up(long)), "it is 65 characters long"},
 		{"two upstreams of one name", gateway(up("a"), up("a")), "upstream a: name: want a name no other upstream of the resource has; got a again"},
-		{"a stdio upstream", gateway(`{"name": "a", "upstream-command": ["/bin/x"]}`), "a stdio upstream in a gateway resource is not built yet"},
 		{"an upstream with no upstream", gateway(`{"name": "a"}`), "upstream a"},
 		{"an unknown key on an upstream", gateway(`{"name": "a", "upstream-url": "http://a/mcp", "upstream-urls": "x"}`), "upstream a: want keys it takes; got an unknown key"},
 		{"the path on an upstream", gateway(`{"name": "a", "upstream-url": "http://a/mcp", "path": "/a"}`), "upstream a: path is the resource's key, not an upstream's"},
@@ -197,5 +197,67 @@ func TestAGatewayResourceRefusesAuthenticationKeysWithoutAuthentication(t *testi
 	}
 	if _, _, err := Load(nil, noAuth, read(`{"resources": [{"name": "g", "path": "/g", "upstreams": [{"name": "a", "upstream-url": "http://a/mcp"}]}]}`)); err != nil {
 		t.Errorf("a gateway resource without authentication keys: %v", err)
+	}
+}
+
+// A gateway resource serves stdio upstreams beside HTTP ones (ADR-0036 §14). Its process cap is the
+// resource's key, read once for all its upstreams, never an upstream's; it needs a stdio upstream to
+// cap; and a user's list holds a process of each stdio upstream, so they may outnumber neither the
+// per-user cap nor the resource's.
+func TestAGatewayResourcesStdioUpstreams(t *testing.T) {
+	stdio := func(name string) string {
+		return fmt.Sprintf(`{"name": %q, "upstream-command": ["/bin/%s"]}`, name, name)
+	}
+	http := `{"name": "web", "upstream-url": "http://web/mcp"}`
+	gateway := func(keys string, ups ...string) string {
+		return `{"resources": [{"name": "g", "path": "/g", ` + keys + `"upstreams": [` + strings.Join(ups, ", ") + `]}]}`
+	}
+	for _, tc := range []struct {
+		name, file string
+		env        []string
+		want       string
+	}{
+		{"the cap on an upstream", gateway("", `{"name": "a", "upstream-command": ["/bin/a"], "stdio-max-processes-per-resource": "2"}`), nil,
+			"resource g: upstream a: stdio-max-processes-per-resource is the resource's key, not an upstream's: give it once, on the resource"},
+		{"the cap with no stdio upstream", gateway(`"stdio-max-processes-per-resource": "2", `, http), nil,
+			"resource g: stdio-max-processes-per-resource is set, but no upstream of the resource is stdio"},
+		{"the cap above the proxy's", gateway(`"stdio-max-processes-per-resource": "5", `, stdio("a")), []string{"BYWARD_STDIO_MAX_PROCESSES=4"},
+			"resource g: stdio-max-processes-per-resource (5) must not exceed BYWARD_STDIO_MAX_PROCESSES (4)"},
+		{"the cap of 0", gateway(`"stdio-max-processes-per-resource": "0", `, stdio("a")), nil,
+			"resource g: stdio-max-processes-per-resource: want a whole number from 1 to 10000; got 0"},
+		{"more stdio upstreams than the user's cap", gateway("", stdio("a"), stdio("b"), stdio("c"), http), []string{"BYWARD_STDIO_MAX_PROCESSES_PER_USER=2"},
+			"resource g: 3 stdio upstreams, more than BYWARD_STDIO_MAX_PROCESSES_PER_USER (2)"},
+		{"more stdio upstreams than the resource's cap", gateway(`"stdio-max-processes-per-resource": "1", `, stdio("a"), stdio("b"), http), nil,
+			"resource g: 2 stdio upstreams, more than stdio-max-processes-per-resource (1)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadResources(t, tc.file, nil, tc.env...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	// At the limits it loads: as many stdio upstreams as the user's cap and the resource's, which equals
+	// the proxy's, beside an HTTP one that the resource's stdio cap is not refused for, the cap on the
+	// resource and on no upstream, and an upstream's own stdio key on that upstream only.
+	a := `{"name": "a", "upstream-command": ["/bin/a"], "stdio-request-timeout": "7s"}`
+	c, err := loadResources(t, gateway(`"stdio-max-processes-per-resource": "2", `, a, http, stdio("b")), nil,
+		"BYWARD_STDIO_MAX_PROCESSES_PER_USER=2", "BYWARD_STDIO_MAX_PROCESSES=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Resources[0]
+	if r.StdioMaxProcessesPerResource != 2 || len(r.Gateway) != 3 {
+		t.Fatalf("the resource's cap = %d with %d upstreams, want 2 and 3", r.StdioMaxProcessesPerResource, len(r.Gateway))
+	}
+	for _, want := range []struct {
+		name    string
+		command []string
+		timeout time.Duration
+	}{{"a", []string{"/bin/a"}, 7 * time.Second}, {"web", nil, 0}, {"b", []string{"/bin/b"}, 5 * time.Minute}} { // b keeps the default
+		u := r.Gateway[slices.IndexFunc(r.Gateway, func(u Upstream) bool { return u.Name == want.name })]
+		if !slices.Equal(u.Command, want.command) || u.StdioRequestTimeout != want.timeout {
+			t.Errorf("upstream %s's command = %v, request timeout %v; want %v and %v", want.name, u.Command, u.StdioRequestTimeout, want.command, want.timeout)
+		}
 	}
 }

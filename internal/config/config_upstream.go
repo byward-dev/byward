@@ -68,18 +68,6 @@ func (c *Config) upstream(u *Upstream, v *Values, dashes bool) []error {
 		}
 		*l.dst = n
 	}
-	if !v.empty("stdio-max-processes-per-resource") {
-		n, err := parseWholeNumber(v.value("stdio-max-processes-per-resource"), 1, 10000)
-		switch {
-		case err != nil:
-			errs = append(errs, err)
-		case c.StdioMaxProcesses > 0 && n > c.StdioMaxProcesses:
-			errs = append(errs, errorf("%s (%d) must not exceed %s (%d)", v.NameAsGiven("stdio-max-processes-per-resource"), n,
-				v.NameAsGiven("stdio-max-processes"), c.StdioMaxProcesses))
-		default:
-			u.StdioMaxProcessesPerResource = n
-		}
-	}
 	d, err := parseStreamIdleTimeout(v.value("stdio-stream-idle-timeout"))
 	if err != nil {
 		errs = append(errs, err)
@@ -180,6 +168,25 @@ func (v *Values) refusedOffMode(name string) bool {
 		return s.Group == GroupHTTPUpstream || s.StdioHint != ""
 	}
 	return false
+}
+
+// resourceProcessCap reads r's stdio-max-processes-per-resource from v (levelResource), at most
+// stdio-max-processes, which the resource's stdio upstreams have read before it (Config.upstream).
+// Beside an HTTP upstream it is refused (offModeSettings) and so reads as unset.
+func (c *Config) resourceProcessCap(r *Resource, v *Values) []error {
+	const name = "stdio-max-processes-per-resource"
+	if v.empty(name) {
+		return nil
+	}
+	n, err := parseWholeNumber(v.value(name), 1, 10000)
+	switch {
+	case err != nil:
+		return []error{err}
+	case c.StdioMaxProcesses > 0 && n > c.StdioMaxProcesses:
+		return []error{errorf("%s (%d) must not exceed %s (%d)", v.NameAsGiven(name), n, v.NameAsGiven("stdio-max-processes"), c.StdioMaxProcesses)}
+	}
+	r.StdioMaxProcessesPerResource = n
+	return nil
 }
 
 // offModeSettings refuses each setting given for the upstream mode that is off (refusedOffMode),

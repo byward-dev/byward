@@ -35,6 +35,15 @@ func auditRecords(t testing.TB, log, event string) []map[string]any {
 	return out
 }
 
+// awaitAuditRecord waits until log holds an audit record of event, such as one a background eviction
+// writes, and returns the first.
+func awaitAuditRecord(t *testing.T, log func() string, event string) map[string]any {
+	t.Helper()
+	var recs []map[string]any
+	eventually(t, "a "+event+" audit record", func() bool { recs = auditRecords(t, log(), event); return len(recs) > 0 })
+	return recs[0]
+}
+
 // auditedCall is one MCP request through a, by the user tid:oid with client claude-code: its
 // status, the proxy's log for it, and the jti of the assertion the upstream got ("" when it got
 // none).
