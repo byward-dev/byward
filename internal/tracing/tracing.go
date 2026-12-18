@@ -157,13 +157,14 @@ func provider(exp sdktrace.SpanExporter, version string) (*sdktrace.TracerProvid
 // settingErrors is the error handler while the SDK reads its settings: it logs a fixed text naming
 // the setting OpenTelemetry rejected (one it cannot parse, or a sampler ratio out of range), since
 // OTel's error quotes the value (part of it for a bad escape), which can be a credential pasted by
-// mistake. Resource detection's errors are told apart by type; any other is the sampler's, the only
-// other setting read then.
+// mistake. Resource detection's errors are told apart by type, or for a bad escape by OTel's fixed
+// text (since v1.48 it reports one as a plain error); any other is the sampler's, the only other
+// setting read then.
 func settingErrors(log *slog.Logger) otel.ErrorHandlerFunc {
 	return func(err error) {
 		setting := "OTEL_TRACES_SAMPLER or OTEL_TRACES_SAMPLER_ARG"
 		var escape url.EscapeError
-		if errors.Is(err, resource.ErrPartialResource) || errors.As(err, &escape) {
+		if errors.Is(err, resource.ErrPartialResource) || errors.As(err, &escape) || strings.Contains(err.Error(), "resource attribute") {
 			setting = "OTEL_RESOURCE_ATTRIBUTES"
 		}
 		log.Warn(tracingError, "error", "invalid "+setting)
