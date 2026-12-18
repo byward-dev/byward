@@ -600,10 +600,11 @@ func TestAuthorizeErrors(t *testing.T) {
 		return "/authorize?" + q.Encode()
 	}
 	// Bad client or redirect: an error page, never a redirect (no open redirector).
-	for p, title := range map[string]string{
-		with("client_id", "nope"):                       "This app is not registered with the proxy.",
-		with("redirect_uri", "https://evil.example/cb"): "This app asked to return to an address the proxy does not allow.",
+	for name, title := range map[string]string{
+		"unknown client":            "This app is not registered with the proxy.",
+		"unregistered redirect URI": "This app asked to return to an address the proxy does not allow.",
 	} {
+		p := "/authorize?" + authorizeQuery(unverifiedAuthorize[name]).Encode()
 		res := e.do(t, "GET", p, nil, nil)
 		if res.StatusCode != 400 || res.Header.Get("Location") != "" || !strings.Contains(res.Header.Get("Content-Type"), "text/html") {
 			t.Fatalf("%s: %d location=%q", p, res.StatusCode, res.Header.Get("Location"))
@@ -1260,13 +1261,17 @@ func TestThrottledAuthorizeRedirectsTemporarilyUnavailableToAValidClient(t *test
 	e.oneAuditEvent(t, "rate_limited", map[string]any{"outcome": "failure", "reason": "authorize", "remote_ip": "*"})
 }
 
+// unverifiedAuthorize are the overrides of authorizeQuery that /authorize cannot trust a redirect for:
+// whatever else is wrong with such a request, it gets a page, never a redirect (no open redirector).
+var unverifiedAuthorize = map[string]url.Values{
+	"unknown client":            {"client_id": {"nobody"}},
+	"unregistered redirect URI": {"redirect_uri": {"https://evil.example/cb"}},
+}
+
 // Without a client and redirect URI we trust there is nowhere safe to send the error: a throttled
 // /authorize must never become an open redirect.
 func TestThrottledAuthorizeWithoutATrustedRedirectShowsThe429Page(t *testing.T) {
-	for name, override := range map[string]url.Values{
-		"unknown client":            {"client_id": {"nobody"}},
-		"unregistered redirect URI": {"redirect_uri": {"https://evil.example/cb"}},
-	} {
+	for name, override := range unverifiedAuthorize {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
 			e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"authorize": true}}
