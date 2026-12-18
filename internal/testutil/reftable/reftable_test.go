@@ -90,27 +90,23 @@ func TestKeysReadsTheKeyColumnOfTheTableUnderTheHeading(t *testing.T) {
 }
 
 // Row reads the cells of the first table's row under the heading whose key matches without
-// backticks, only from that table; no such row is nil, a missing table an error.
+// backticks, only from that table and never its header; no such row is nil, a missing table an error.
 func TestRowReadsTheCellsOfTheKeysRowInTheTableUnderTheHeading(t *testing.T) {
 	for _, tc := range []struct {
-		heading, key string
-		want         []string
+		key  string
+		want []string
 	}{
-		{"## Things", "a", []string{"`a`", "old", "written for a"}},
-		{"## Things", "short", []string{"short"}},
-		{"## Things", "missing", nil},
-		{"# Page", "a", nil},
+		{"a", []string{"`a`", "old", "written for a"}},
+		{"short", []string{"short"}},
+		{"Thing", nil},
+		{"missing", nil},
 	} {
-		got, err := findRow(page, tc.heading, 0, tc.key)
-		if tc.heading == "# Page" {
-			if err == nil {
-				t.Errorf("%s under %q: no error for a heading with no table", tc.key, tc.heading)
-			}
-			continue
+		if got, err := findRow(page, "## Things", 0, tc.key); err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, %v; want %q", tc.key, got, err, tc.want)
 		}
-		if err != nil || !slices.Equal(got, tc.want) {
-			t.Errorf("%s under %q: %q, %v; want %q", tc.key, tc.heading, got, err, tc.want)
-		}
+	}
+	if _, err := findRow(page, "# Page", 0, "a"); err == nil {
+		t.Error("a heading with no table: no error")
 	}
 	path := filepath.Join(t.TempDir(), "page.md")
 	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {

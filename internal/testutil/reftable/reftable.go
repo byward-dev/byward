@@ -6,7 +6,9 @@ package reftable
 
 import (
 	"fmt"
+	"iter"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,12 +92,24 @@ func findRow(doc, heading string, keyCol int, key string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, line := range lines[start+2 : end] {
-		if c := cells(line); keyCol < len(c) && strings.Trim(c[keyCol], "`") == key {
+	for k, c := range rows(lines[start+2:end], keyCol) {
+		if k == key {
 			return c, nil
 		}
 	}
 	return nil, nil
+}
+
+// rows is each of lines, the rows of a table, that has a keyCol cell: that cell without backticks,
+// and the row's cells.
+func rows(lines []string, keyCol int) iter.Seq2[string, []string] {
+	return func(yield func(string, []string) bool) {
+		for _, line := range lines {
+			if c := cells(line); keyCol < len(c) && !yield(strings.Trim(c[keyCol], "`"), c) {
+				return
+			}
+		}
+	}
 }
 
 // keys is the key column of the table under heading in doc, each cell without backticks.
@@ -106,10 +120,8 @@ func keys(doc, heading string, keyCol int) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, line := range lines[start+2 : end] {
-		if c := cells(line); keyCol < len(c) {
-			out = append(out, strings.Trim(c[keyCol], "`"))
-		}
+	for k := range rows(lines[start+2:end], keyCol) {
+		out = append(out, k)
 	}
 	return out, nil
 }
@@ -123,10 +135,8 @@ func render(doc, heading string, keyCol int, keys []string, row func(key string,
 		return "", err
 	}
 	old := map[string][]string{}
-	for _, line := range lines[start+2 : end] {
-		if c := cells(line); keyCol < len(c) {
-			old[strings.Trim(c[keyCol], "`")] = c
-		}
+	for k, c := range rows(lines[start+2:end], keyCol) {
+		old[k] = c
 	}
 	out := append([]string{}, lines[:start+2]...)
 	for _, k := range keys {
@@ -143,9 +153,9 @@ func undescribed(doc, heading string, keyCol int) []string {
 		return nil
 	}
 	var keys []string
-	for _, line := range lines[start+2 : end] {
-		if c := cells(line); strings.Contains(line, Todo) && keyCol < len(c) {
-			keys = append(keys, strings.Trim(c[keyCol], "`"))
+	for k, c := range rows(lines[start+2:end], keyCol) {
+		if slices.ContainsFunc(c, func(cell string) bool { return strings.Contains(cell, Todo) }) {
+			keys = append(keys, k)
 		}
 	}
 	return keys

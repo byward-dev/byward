@@ -23,7 +23,7 @@ type reasonSet struct {
 	byEvent    bool     // the metric's row names the event's reasons rather than each value but notEvent
 	event      string   // its audit event, whose observability.md row names every value but notEvent
 	notEvent   []string // values only the metric counts (successes, outcomes the event never records)
-	skip       []string // constants of the block that are no reason
+	skip       []string // values of the block that are no reason
 }
 
 // reasonSets are the reason sets walked. A new reason-labelled metric or a reason event with a closed
@@ -42,7 +42,7 @@ var reasonSets = []reasonSet{
 	{dir: "internal/gate", first: "RuleTenant", event: "access_denied"},
 }
 
-// reasonExempt are the events that record a reason with no closed set of constants to walk, and what
+// reasonExempt are the events that record a reason the walk does not check against its row, and what
 // that reason holds.
 var reasonExempt = map[string]string{
 	"login":                 "prose: why the sign-in failed, with the IdP's error class",
@@ -137,8 +137,9 @@ func parse(t *testing.T, path string) *ast.File {
 	return f
 }
 
-// metricHelp is the Help of each metric metrics.go declares, by name: each composite literal with a
-// Name and a Help, as declaredMetrics in internal/metrics/reference_test.go reads the names.
+// metricHelp is the Help of each metric the metrics package declares, by name: each composite literal
+// with a string literal Name and Help (declaredMetrics in internal/metrics/reference_test.go reads
+// the names of metrics.go's prometheus Opts the same way).
 func metricHelp(t *testing.T) map[string]string {
 	t.Helper()
 	help := map[string]string{}
