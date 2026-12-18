@@ -60,6 +60,17 @@ Use the org's own domain in the issuer (`https://<org>.okta.com/...`), not the a
   the user has confirmed it, so users created by an admin or the API may not pass this gate, and their
   email is left out of the identity assertion.
 
+A user Okta itself refuses, for example one not assigned to the app, reads as a user who declined:
+the client gets `access_denied` and the audit records a failed `login` with `reason` "the user
+declined to sign in". Okta documents one `access_denied` on the redirect for both ("The resource
+owner or authorization server denied the request.",
+[Okta error codes](https://developer.okta.com/docs/reference/error-codes/), OpenID Connect
+examples), so byward cannot tell them apart (#1034). When a user reports being turned away, check
+the user's assignment to the app (directly or through a group) and the authorization server's access
+policy rules: Okta's
+[OpenID Connect reference](https://developer.okta.com/docs/reference/api/oidc/) says a user must
+be assigned to the client, and a request no rule allows fails.
+
 ## 5. A key instead of the secret (`private_key_jwt`)
 
 **Use an EC P-256 key, or an RSA key with RS256.** byward signs EC keys with ES256, which Okta accepts.

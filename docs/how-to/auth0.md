@@ -101,6 +101,14 @@ An empty access gate refuses to start with an OIDC IdP, so set at least one of:
 `BYWARD_OIDC_GROUPS_CLAIM` does the same for a groups claim an Action sets; that was not tested with
 Auth0. The gate lists are explained in [the access gate](access-gate.md).
 
+A user an Action refuses with `api.access.deny(reason)` reads as a user who declined: the client gets
+`access_denied` and the audit records a failed `login` with `reason` "the user declined to sign in".
+Auth0 sends the Action's refusal as `access_denied` with the Action's reason as the description
+([Troubleshooting the access_denied error](https://support.auth0.com/center/s/article/troubleshooting-the-access-denied-error)),
+the same error as a user's decline, so byward cannot tell them apart (#1034). When a user reports
+being turned away, check the tenant's logs and the Post Login Actions that call
+`api.access.deny`; byward's own gate refuses with "You don't have access to this server." instead.
+
 ## 5. A key instead of the secret (`private_key_jwt`)
 
 Not tested with Auth0. Auth0 offers Private Key JWT on its Enterprise plan only, and accepts RS256,
