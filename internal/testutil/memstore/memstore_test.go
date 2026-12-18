@@ -89,7 +89,7 @@ func TestTheEmbeddedStoreBypassesFailuresAndHooksSeeGrants(t *testing.T) {
 	var hooked []string
 	s.OnCreateGrant(func(g *store.Grant) { hooked = append(hooked, g.ID); g.Subject = "rewritten" })
 	now := time.Now()
-	if _, err := s.CreateGrant(ctx, store.Grant{ID: "g1", ClientID: "c", Subject: "s", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+	if _, _, err := s.CreateGrant(ctx, store.Grant{ID: "g1", ClientID: "c", Subject: "s", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}, 0); err != nil {
 		t.Fatal(err)
 	}
 	s.Down(errBoom)

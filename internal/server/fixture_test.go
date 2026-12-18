@@ -315,7 +315,7 @@ func seedSignedInUserAs(t *testing.T, wired *broker.Config, id, subject string, 
 	}
 	g := store.Grant{ID: id, ClientID: "test-app", Subject: subject, Issuer: signedInIssuer,
 		Resource: "https://mcp.example.com/mcp", CreatedAt: now, ExpiresAt: now.Add(time.Hour), IdPTokens: []byte(sealed)}
-	if _, err := wired.Store.CreateGrant(context.Background(), g); err != nil {
+	if _, _, err := wired.Store.CreateGrant(context.Background(), g, 0); err != nil {
 		t.Fatal(err)
 	}
 	rt, hash := token.NewRefreshToken()

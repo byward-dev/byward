@@ -108,8 +108,11 @@ func (b *Broker) redeemIDJAG(w http.ResponseWriter, r *http.Request) {
 		b.unavailable(w, r, "spending an ID-JAG failed", err)
 		return
 	}
-	g, err := b.cfg.Store.CreateGrant(ctx, store.Grant{ID: randomID(), ClientID: client.ID(), Subject: id.Subject, Issuer: id.Issuer,
-		Resource: res.URL.String(), Scopes: scopes, CreatedAt: now, ExpiresAt: now.Add(b.cfg.AccessLifetime)})
+	// No cap: the grant holds no IdP tokens and lives one access lifetime, so the /token rate and
+	// Collect bound it, and it never counts against or evicts the user's sign-ins (ADR-0006,
+	// amendment 2026-12-18).
+	g, _, err := b.cfg.Store.CreateGrant(ctx, store.Grant{ID: randomID(), ClientID: client.ID(), Subject: id.Subject, Issuer: id.Issuer,
+		Resource: res.URL.String(), Scopes: scopes, CreatedAt: now, ExpiresAt: now.Add(b.cfg.AccessLifetime)}, 0)
 	if err != nil {
 		b.storeFailed(w, r, "creating a grant for an ID-JAG failed", err, cannotIssue)
 		return

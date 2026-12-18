@@ -74,7 +74,7 @@ func TestServerUsesTheSQLiteStoreInTheStateDirectory(t *testing.T) {
 	now := time.Now()
 	withStore(t, cfg, func(st *sqlite.Store) {
 		for _, id := range []string{"revoked", "live"} {
-			if _, err := st.CreateGrant(context.Background(), grantFor(id, now)); err != nil {
+			if _, _, err := st.CreateGrant(context.Background(), grantFor(id, now), 0); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -99,7 +99,7 @@ func TestRestoredStoreIsReportedAtStartup(t *testing.T) {
 	_, cfg := storeEnv(t)
 	db := filepath.Join(cfg.StoreDir, "byward.db")
 	withStore(t, cfg, func(st *sqlite.Store) {
-		if _, err := st.CreateGrant(context.Background(), grantFor("before-backup", time.Now())); err != nil {
+		if _, _, err := st.CreateGrant(context.Background(), grantFor("before-backup", time.Now()), 0); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -108,7 +108,7 @@ func TestRestoredStoreIsReportedAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	withStore(t, cfg, func(st *sqlite.Store) {
-		if _, err := st.CreateGrant(context.Background(), grantFor("after-backup", time.Now())); err != nil {
+		if _, _, err := st.CreateGrant(context.Background(), grantFor("after-backup", time.Now()), 0); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -160,7 +160,7 @@ func TestRestoredStoreIsReportedAtStartup(t *testing.T) {
 func TestMissingCounterFileIsReportedAtStartup(t *testing.T) {
 	_, cfg := storeEnv(t)
 	withStore(t, cfg, func(st *sqlite.Store) {
-		if _, err := st.CreateGrant(context.Background(), grantFor("g", time.Now())); err != nil {
+		if _, _, err := st.CreateGrant(context.Background(), grantFor("g", time.Now()), 0); err != nil {
 			t.Fatal(err)
 		}
 	})

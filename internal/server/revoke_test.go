@@ -39,7 +39,7 @@ func revokeEnv(t *testing.T) (cfg *config.Config, tokens map[string]string) {
 		for id, subject := range map[string]string{"alice": aliceKey, "bob": bobKey} {
 			g := grantFor(id, created)
 			g.Subject = subject
-			if _, err := st.CreateGrant(context.Background(), g); err != nil {
+			if _, _, err := st.CreateGrant(context.Background(), g, 0); err != nil {
 				t.Fatal(err)
 			}
 			tokens[id] = sealAccessFor(t, cfg, id, subject, created)
@@ -250,7 +250,7 @@ func TestRevokeUserTakesAnOIDCSubjectAsItIs(t *testing.T) {
 		for id, subject := range map[string]string{"alice": "f3a1-Alice", "other": "F3A1-alice"} {
 			g := grantFor(id, created)
 			g.Subject = subject
-			if _, err := st.CreateGrant(context.Background(), g); err != nil {
+			if _, _, err := st.CreateGrant(context.Background(), g, 0); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -281,7 +281,7 @@ func TestRevokeUserTakesATokenAsAnOIDCSubRevokesNobodyAndAuditsItRedacted(t *tes
 	withStore(t, cfg, func(st *sqlite.Store) {
 		g := grantFor("held", time.Now().Add(-time.Minute))
 		g.Subject = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
-		if _, err := st.CreateGrant(context.Background(), g); err != nil {
+		if _, _, err := st.CreateGrant(context.Background(), g, 0); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -322,7 +322,7 @@ func TestRevokeUserRevokesAKeyUnderAnySubjectClaimAndAuditsACredentialShapedOneR
 			withStore(t, cfg, func(st *sqlite.Store) {
 				g := grantFor("held", time.Now().Add(-time.Minute))
 				g.Subject = tc.key
-				if _, err := st.CreateGrant(context.Background(), g); err != nil {
+				if _, _, err := st.CreateGrant(context.Background(), g, 0); err != nil {
 					t.Fatal(err)
 				}
 			})

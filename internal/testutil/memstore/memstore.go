@@ -137,9 +137,9 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 	return s.Store.Collect(ctx, now)
 }
 
-func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, error) {
+func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (store.Grant, []string, error) {
 	if err := s.err("CreateGrant"); err != nil {
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
 	s.mu.Lock()
 	hook := s.onCreateGrant
@@ -148,13 +148,13 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, er
 		hook(&g)
 	}
 	defer s.ran("CreateGrant", ctx)
-	got, err := s.Store.CreateGrant(ctx, g)
+	got, evicted, err := s.Store.CreateGrant(ctx, g, limit)
 	if err == nil {
 		s.mu.Lock()
 		s.grantIDs = append(s.grantIDs, g.ID)
 		s.mu.Unlock()
 	}
-	return got, err
+	return got, evicted, err
 }
 
 func (s *Store) Grant(ctx context.Context, id string) (store.Grant, error) {

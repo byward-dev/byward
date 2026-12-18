@@ -251,6 +251,12 @@ in `internal/broker/broker.go`.
   user is an explicit marker (`scope = 'all'`, checked by the database); a revocation naming
   nothing revokes nobody.
 - No revocation request is sent to Entra; the IdP tokens are deleted and expire there.
+- A user holds at most 100 live sign-in grants. A sign-in past the cap ends the user's oldest, never
+  the sign-in, in the same store write: concurrent sign-ins on any replica never leave more. The
+  evicted grant is revoked as above, but its user's consent stays; it is audited as `grant_revoked`
+  with `reason` `grant_cap`. An ID-JAG exchange's grant holds no IdP tokens, lives at most 1 h and is
+  not capped; the `/token` budget bounds it ([ADR-0006](adr/0006-token-model.md), amendment
+  2026-12-18).
 
 **Dynamic client registration** ([DCR how-to](how-to/dcr.md), [ADR-0008](adr/0008-client-registration.md) §2–3, §8–10):
 
@@ -401,11 +407,12 @@ own policy still applies at every refresh. A deployment that needs AAL2's timeou
 `BYWARD_REFRESH_TOKEN_LIFETIME=24h` and `BYWARD_REFRESH_TOKEN_IDLE_LIFETIME=1h`, with the access
 token at its default of 1 h ([settings](reference/settings.md)).
 
-**How many grants a user may hold** (ASVS 7.1.2). Any number: every sign-in, in every MCP client,
-creates a new grant (`CreateGrant` in `internal/broker/authorize.go`), and nothing limits them per
-user or per client, so nothing happens at a maximum. `byward revoke-user` ends all of one user's
-grants at once ([revoke access](how-to/revoke-access.md)). A maximum, and what to do on reaching it,
-is a design decision not yet taken.
+**How many grants a user may hold** (ASVS 7.1.2). At most 100 live sign-in grants: every sign-in,
+in every MCP client, creates a new grant, and one past the cap ends the user's oldest, never the new
+one, audited as `grant_revoked` with `reason` `grant_cap` ([ADR-0006](adr/0006-token-model.md),
+amendment 2026-12-18). An ID-JAG exchange's grant is not counted and has no per-user maximum; the
+`/token` budget per client address bounds it. `byward revoke-user` ends all of one user's grants at
+once ([revoke access](how-to/revoke-access.md)).
 
 ## Data classification
 

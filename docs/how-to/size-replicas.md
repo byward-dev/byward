@@ -19,6 +19,7 @@ order of magnitude, and measure on your own hardware before you set tight limits
 | The deny list's rebuild, every 5 s | 9.6 ms of CPU for 11,000 revocations: 0.2 % of a core | revocations in the last 61 minutes |
 | The OAuth endpoints' rate limit | 49–53 ns a request; a 1.3 ms sweep of a full table at most once a second per endpoint | addresses seen |
 | The in-flight cap | 64 MCP requests at once per replica: the ceiling when the upstream is slow ([below](#the-in-flight-cap)) | the upstream's latency |
+| The PostgreSQL database | About 115 KiB per active user, with three clients each refreshing 8 times a day ([below](#postgresql-size)) | users, clients and refreshes |
 
 **A starting point:** for an HTTP upstream, give each replica one core per 2,000 MCP requests a
 second at peak and a memory limit of 128 MiB, which leaves a wide margin over what was measured.
@@ -146,6 +147,58 @@ revocations of the last hour, not with traffic. Checking a token against the lis
 (`BenchmarkDenied`, in the [benchmarks' baseline](../maintainers/benchmarks.md#baseline) of
 2026-12-05).
 
+## PostgreSQL size
+
+The PostgreSQL store doesn't grow with time: `Collect` runs every 5 minutes on one replica and
+deletes every expired row, so the database follows the number of active users. These are the bytes
+each row takes, table and indexes together (`pg_total_relation_size`), measured on PostgreSQL 15 and
+18, which gave the same figures:
+
+| Table | Bytes per row | Rows | Kept until |
+|---|---|---|---|
+| `grants` | 6,164 for a sign-in, with a 4 KiB sealed IdP token set; 614 for an ID-JAG exchange, which holds none | one per sign-in, at most 100 live per user; one per ID-JAG exchange | the refresh-token lifetime (30 days by default) for a sign-in; one access lifetime (1 h) for an ID-JAG exchange |
+| `refresh_tokens` | 286 | one per refresh, rotated ones included | their idle expiry (14 days by default), kept to detect reuse |
+| `consents` | 876 | one per user, client, redirect and resource | 30 days after the Allow |
+| `clients` | 434 | one per registered client | 90 days after its last use; at most 10,000 |
+| `revocations` | 159 | one per revoked grant | 61 minutes |
+| `gateway_events` | 221 | one per list change at a gateway resource | 10 minutes |
+
+A sign-in's grant holds its user's IdP tokens, sealed. Their size depends on your IdP and its
+tokens, so the table measures a 4 KiB set; ciphertext doesn't compress. Read your own average with
+`SELECT avg(octet_length(idp_tokens)) FROM grants WHERE idp_tokens IS NOT NULL;` and add about 1.35
+bytes per byte above 4 KiB.
+
+An [ID-JAG](../adr/0034-enterprise-managed-authorization-id-jag.md) exchange's grant holds no IdP tokens and is not
+capped: the `/token` budget, 60 a minute per client address by default, bounds it at about 3,600 live per
+address, about 2.2 MB, which `Collect` removes within 5 minutes of their expiry.
+
+**Estimate the size** from the two tables that dominate:
+
+- grants ≈ users × clients per user × sign-ins per refresh-token lifetime;
+- refresh-token rows ≈ grants × refreshes a day × the idle lifetime in days. A client in use refreshes
+  about once per access-token lifetime (1 h by default).
+
+For example, with three clients per user, each signed in once a month and refreshing 8 times a day
+(8 hours of use), a user holds 3 grants, 336 refresh-token rows and 3 consents: about 18.5 KB +
+96 KB + 2.6 KB, 115 KiB in all.
+
+| Active users | Grants | Refresh-token rows | Database size |
+|---|---|---|---|
+| 100 | 300 | 33,600 | 11 MiB |
+| 1,000 | 3,000 | 336,000 | 112 MiB |
+| 10,000 | 30,000 | 3,360,000 | 1.1 GiB |
+
+Add up to 4.1 MiB for 10,000 registered clients. A user who refreshes all day, 24 times, triples
+their refresh-token rows. A user who scripts sign-ins holds at most 100 sign-in grants, about 600 KB.
+
+**Keep autovacuum on.** `Collect` deletes rows; PostgreSQL reclaims their space only when it
+vacuums. `refresh_tokens` and `gateway_events` see the most inserts and deletes, so without
+autovacuum they grow past the figures above. It is on by default; check with `SHOW autovacuum;`.
+
+`SizeOfEachRow` in `internal/store/postgres/size_integration_test.go` measures these figures with
+`mise run test:postgres` (needs Docker), and fails when one moves more than a quarter from this
+page.
+
 ## The machine
 
 Measured on 2026-12-13 on `main` at 81c95efa (after #942) plus this page's harness, with
@@ -155,7 +208,7 @@ when the sizing run started and 3 when it ended, and 7 and 11 around the benchma
 rounds; the figures are their medians. `BenchmarkMint`, `BenchmarkOpen` and `BenchmarkDenied` are
 the benchmarks' baseline of 2026-12-05.
 
-Not measured: the PostgreSQL store, TLS at the proxy (`BYWARD_TLS_CERT_FILE`), a full sign-in, and
+Not measured: the PostgreSQL store's CPU and latency (its [size](#postgresql-size) is), TLS at the proxy (`BYWARD_TLS_CERT_FILE`), a full sign-in, and
 Linux. Expect TLS at the proxy to add the cost of each TLS handshake and of encrypting the
 responses.
 
