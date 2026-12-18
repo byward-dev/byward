@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -228,18 +227,16 @@ func TestALegacyClientAnswersALegacyUpstreamsElicitationThroughTheServer(t *test
 	if w.Code != http.StatusOK || sid == "" {
 		t.Fatalf("initialize: %d %s", w.Code, w.Body)
 	}
-	// A real listener, as the call streams while the answer is posted; each request as viaHandler sends it.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Host, r.TLS = "mcp.example.com", &tls.ConnectionState{HandshakeComplete: true}
-		e.public.ServeHTTP(w, r)
-	}))
+	// A real TLS listener, as the call streams while the answer is posted.
+	srv := httptest.NewTLSServer(e.public)
 	t.Cleanup(srv.Close)
+	client := &http.Client{Transport: &bearerOver{bearer: access, srv: srv}}
 	post := func(body string) *http.Response {
-		r, _ := http.NewRequest(http.MethodPost, srv.URL+"/g", strings.NewReader(body))
+		r, _ := http.NewRequest(http.MethodPost, gatewayResource, strings.NewReader(body))
 		r.Header = mcpHeader(access)
 		r.Header.Set(mcpsession.Header, sid)
 		r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
-		res, err := srv.Client().Do(r)
+		res, err := client.Do(r)
 		if err != nil {
 			t.Fatal(err)
 		}

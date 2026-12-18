@@ -52,7 +52,7 @@ type Upstream struct {
 	Burst   bool                      // its first ask comes with a second one in the same write, which it never waits for
 	ListAsk bool                      // tools/list asks Ask too, once, before it lists
 	FailAck int                       // when set, the status the proxy's answers to its requests get, unread by the call
-	AskID   string                    // its first ask's ID, raw JSON; up-1 when ""
+	AskID   string                    // its first ask's ID, raw JSON; up-1 when "". Set, an answer that comes before its ask is held for it
 	Version string                    // what initialize answers; Version when ""
 	Prefix  string                    // of the session IDs it gives: "<Prefix>s<n>"
 	Always  bool                      // answer 404 to every request in a session but the initialized notification

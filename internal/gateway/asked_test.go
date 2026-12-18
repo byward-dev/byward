@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,20 +19,19 @@ import (
 
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
 // sseEvents are the JSON messages of an event stream's data lines, in order.
 func sseEvents(t *testing.T, w *httptest.ResponseRecorder) []map[string]any {
 	t.Helper()
 	var out []map[string]any
-	for _, line := range strings.Split(w.Body.String(), "\n") {
-		if v, ok := strings.CutPrefix(line, "data: "); ok {
-			var m map[string]any
-			if err := json.Unmarshal([]byte(v), &m); err != nil {
-				t.Fatalf("event %q: %v", v, err)
-			}
-			out = append(out, m)
+	for v := range ssedata.Read(w.Body) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(v), &m); err != nil {
+			t.Fatalf("event %q: %v", v, err)
 		}
+		out = append(out, m)
 	}
 	return out
 }
@@ -50,21 +50,23 @@ func askedCall(g http.Handler, subject, sid string, edit ...func(*http.Request))
 // session during a 2025-11-25 client's call reaches the client on its POST stream, its ID namespaced
 // by the upstream's name: "<upstream>.<the upstream's ID, base64url>". The client's answer, posted to
 // another replica, gets 202 there and reaches the upstream with the upstream's own ID, byte for
-// byte, a number still a number; the call then ends, as the stream's last event.
+// byte, a number still a number; the call then ends, as the stream's last event. An ask in URL mode
+// passes on too, to a client that declared it.
 func TestAnElicitationReachesTheClientsStreamAndItsAnswerTheUpstreamAtAnyReplica(t *testing.T) {
-	for _, c := range []struct{ askID, seen string }{
-		{`"up-1"`, "l.InVwLTEi"},
-		{`7`, "l.Nw"},
-		{`-15`, "l.LTE1"},
+	for _, c := range []struct{ name, askID, seen, mode, caps string }{
+		{"a string ID", `"up-1"`, "l.InVwLTEi", "", `{"elicitation":{}}`},
+		{"a number ID", `7`, "l.Nw", "", `{"elicitation":{}}`},
+		{"a negative number ID", `-15`, "l.LTE1", "", `{"elicitation":{}}`},
+		{"URL mode, which the client declared", `"up-1"`, "l.InVwLTEi", "url", `{"elicitation":{"form":{},"url":{}}}`},
 	} {
-		t.Run(c.askID, func(t *testing.T) {
-			l := &fakelegacy.Upstream{Ask: "elicitation/create", AskID: c.askID}
+		t.Run(c.name, func(t *testing.T) {
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", AskID: c.askID, Mode: c.mode}
 			g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l)
 			var logs bytes.Buffer // the replica taking the answer logs at DEBUG: nothing of the answer, which may be sensitive (§3)
 			rc := g.c
 			rc.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			replica := New(rc)
-			sid := legacyPost(g, "tid:oid", "", initializeBody).Header().Get("Mcp-Session-Id")
+			sid := legacyPost(g, "tid:oid", "", initializeDeclaring(c.caps)).Header().Get("Mcp-Session-Id")
 			call := askedCall(g, "tid:oid", sid)
 			answer := `{"jsonrpc":"2.0","id":"` + c.seen + `","result":{"action":"accept","content":{"name":"ada-canary-51c3"}}}`
 			if w := legacyPost(replica, "tid:oid", sid, answer); w.Code != http.StatusAccepted {
@@ -77,6 +79,9 @@ func TestAnElicitationReachesTheClientsStreamAndItsAnswerTheUpstreamAtAnyReplica
 			events := sseEvents(t, w)
 			if len(events) != 2 || events[0]["method"] != "elicitation/create" || events[0]["id"] != c.seen {
 				t.Fatalf("events %v; want the upstream's request with ID %s, then the call's answer", events, c.seen)
+			}
+			if params, _ := events[0]["params"].(map[string]any); c.mode != "" && params["mode"] != c.mode {
+				t.Errorf("the request passed on has params %v, want mode %s", params, c.mode)
 			}
 			if text := answerText(events[1]); !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"id":`+c.askID+`,`) || !strings.Contains(text, `"name":"ada-canary-51c3"`) {
 				t.Errorf("the call ended with %s; want it to end once the upstream got the client's answer to %s", text, c.askID)
@@ -117,7 +122,7 @@ func TestARelayedRequestsIDNamesItsUpstream(t *testing.T) {
 // elicitation/create reaches the client: the upstream's ping gets its empty result from byward, and
 // sampling or roots, which byward never offers, get -32601, as in a session of the replica's own (§3).
 func TestOnlyAnElicitationIsRelayedToTheClient(t *testing.T) {
-	const declared = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{},"sampling":{},"roots":{}},"clientInfo":{"name":"c","version":"1"}}}`
+	declared := initializeDeclaring(`{"elicitation":{},"sampling":{},"roots":{}}`)
 	for _, c := range []struct{ ask, want string }{
 		{"ping", `"result":{}`},
 		{"sampling/createMessage", `"code":-32601`},
@@ -171,7 +176,7 @@ func TestASealedSessionDeclaresOnlyTheClientsElicitation(t *testing.T) {
 	} {
 		l := &fakelegacy.Upstream{}
 		g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l)
-		legacyPost(g, "tid:oid", "", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":`+c.client+`,"clientInfo":{"name":"c","version":"1"}}}`)
+		legacyPost(g, "tid:oid", "", initializeDeclaring(c.client))
 		l.Lock()
 		got := slices.Clone(l.Caps)
 		l.Unlock()
@@ -193,7 +198,7 @@ func TestEachSessionsKeyCarriesWhatItDeclares(t *testing.T) {
 	served(g, "tid:oid", "tools/call", `"name":"l_x"`)
 	served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`))
 	served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{"form":{},"url":{}}`))
-	legacyPost(g, "tid:oid", "", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"c","version":"1"}}}`)
+	legacyPost(g, "tid:oid", "", initializeDeclaring(`{"elicitation":{"form":{},"url":{}}}`))
 	st := g.c.Upstreams[0].st
 	l.Lock()
 	caps := slices.Clone(l.Caps)
@@ -226,8 +231,7 @@ func TestAPassedOnElicitationCountsTowardItsCallersCap(t *testing.T) {
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"} // asks up-1, up-2, up-3 in turn
 	clock := fakeclock.New(time.Now())
 	g, ev := sealingGatewayEvents(t, legacyRing(t), clock, l, func(c *Config) { c.Parks.PerCaller = 1 })
-	initialize := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"c","version":"1"}}}`
-	sidA, sidB := legacyPost(g, "a", "", initialize).Header().Get("Mcp-Session-Id"), legacyPost(g, "b", "", initialize).Header().Get("Mcp-Session-Id")
+	sidA, sidB := legacyPost(g, "a", "", initializeBody).Header().Get("Mcp-Session-Id"), legacyPost(g, "b", "", initializeBody).Header().Get("Mcp-Session-Id")
 	st := g.c.Upstreams[0].st
 	waiting := func(caller string) func() bool {
 		return func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.parked["user\x00"+caller] == 1 }
@@ -264,22 +268,27 @@ func TestAPassedOnElicitationCountsTowardItsCallersCap(t *testing.T) {
 // with the upstream's own answer, as JSON. Nothing carries it for a client that declared no
 // elicitation, for one that cannot read an event stream, or in a session of the replica's own (here,
 // one whose ID could not be sealed), whose ID the client's answer could not name at another replica;
-// that session declares no capability.
+// that session declares no capability. Nor for an ask in a mode the client did not declare, which
+// an upstream that keeps to its session's capabilities never sends: as a session of the replica's own
+// refuses it. Each refusal is told to AskRefused.
 func TestAnElicitationNothingCarriesIsRefusedNotDropped(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		caps   string
+		mode   string
 		prefix string
 		edit   func(*http.Request)
 	}{
-		{"no elicitation declared", `{}`, "", nil},
-		{"no event stream accepted", `{"elicitation":{}}`, "", func(r *http.Request) { r.Header.Set("Accept", "application/json") }},
-		{"a session of the replica's own", `{"elicitation":{}}`, strings.Repeat("x", maxSealedSessionID), nil},
+		{"no elicitation declared", `{}`, "", "", nil},
+		{"no event stream accepted", `{"elicitation":{}}`, "", "", func(r *http.Request) { r.Header.Set("Accept", "application/json") }},
+		{"a session of the replica's own", `{"elicitation":{}}`, "", strings.Repeat("x", maxSealedSessionID), nil},
+		{"URL mode, which a form-only client did not declare", `{"elicitation":{}}`, "url", "", nil},
+		{"form mode, which a URL-only client did not declare", `{"elicitation":{"url":{}}}`, "form", "", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			l := &fakelegacy.Upstream{Ask: "elicitation/create", Prefix: c.prefix}
-			g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l)
-			sid := legacyPost(g, "tid:oid", "", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":`+c.caps+`,"clientInfo":{"name":"c","version":"1"}}}`).Header().Get("Mcp-Session-Id")
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", Mode: c.mode, Prefix: c.prefix}
+			g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), l)
+			sid := legacyPost(g, "tid:oid", "", initializeDeclaring(c.caps)).Header().Get("Mcp-Session-Id")
 			var edit []func(*http.Request)
 			if c.edit != nil {
 				edit = append(edit, c.edit)
@@ -298,6 +307,9 @@ func TestAnElicitationNothingCarriesIsRefusedNotDropped(t *testing.T) {
 				if caps[len(caps)-1] != `{}` {
 					t.Errorf("the replica's own session declared %s, want {}", caps[len(caps)-1])
 				}
+			}
+			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create not_declared"}) {
+				t.Errorf("refusals told %v, want the one elicitation, not declared", got)
 			}
 		})
 	}
@@ -452,7 +464,7 @@ func TestNothingIsRelayedOnceTheClientsAnswerHasBegun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			cs := &clientStream{w: w, id: json.RawMessage(`1`)}
+			cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`1`)}
 			begin(cs)
 			if err := cs.relay("l", []byte(`{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}`)); err == nil {
 				t.Error("relayed after the answer began")

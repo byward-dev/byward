@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
@@ -57,16 +59,20 @@ func acceptsStream(r *http.Request) bool {
 }
 
 // clientStream is a 2025-11-25 client's answer to one POST: JSON, as before, until an upstream's
-// request is relayed on it; an event stream from then on, the answer its last event.
+// request is relayed on it; an event stream from then on (mcpstream), the answer its last event.
 type clientStream struct {
-	w       http.ResponseWriter
-	id      json.RawMessage // the client's request, for an answer the stream cannot carry as it is
-	mu      sync.Mutex
-	started bool // the answer is an event stream
-	ended   bool // the answer is written: a later relay is refused
+	w     http.ResponseWriter
+	ctx   context.Context // the POST's: a stream cut off is recorded in its request's record (mcpstream)
+	id    json.RawMessage // the client's request, for an answer the stream cannot carry as it is
+	mu    sync.Mutex
+	out   *mcpstream.Writer // the event stream, once a relay started it
+	ended bool              // the answer is written: a later relay is refused
 }
 
-var errAnswered = errors.New("gateway: the client's answer is written")
+var (
+	errAnswered    = errors.New("gateway: the client's answer is written")
+	errNotDeclared = errors.New("gateway: the client declared no elicitation in this mode")
+)
 
 // relay writes the request msg from upstream on the stream, its ID namespaced.
 func (cs *clientStream) relay(upstream string, msg []byte) error {
@@ -80,16 +86,11 @@ func (cs *clientStream) relay(upstream string, msg []byte) error {
 	if cs.ended {
 		return errAnswered
 	}
-	if !cs.started {
-		cs.w.Header().Set("Content-Type", "text/event-stream") // Cache-Control is the MCP endpoint's: no-store (internal/server/nostore.go, #811)
-		cs.w.Header().Set("X-Accel-Buffering", "no")           // reverse proxies must not buffer a stream, as internal/upstream/stdio/sse.go
-		cs.w.WriteHeader(http.StatusOK)
-		cs.started = true
+	if cs.out == nil {
+		out := mcpstream.Start(cs.ctx, cs.w)
+		cs.out = &out
 	}
-	if err := writeEvent(cs.w, answer.Encode(m)); err != nil {
-		return err
-	}
-	return http.NewResponseController(cs.w).Flush()
+	return cs.out.Write(answer.Encode(m))
 }
 
 // end stops relaying: the client's request is answered.
@@ -104,7 +105,7 @@ func (cs *clientStream) end() {
 func (cs *clientStream) Header() http.Header {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if cs.started {
+	if cs.out != nil {
 		return http.Header{}
 	}
 	cs.ended = true
@@ -115,38 +116,55 @@ func (cs *clientStream) Header() http.Header {
 func (cs *clientStream) WriteHeader(status int) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if !cs.started {
+	if cs.out == nil {
 		cs.ended = true // the answer's header is sent: a relay now would put events in it
 		cs.w.WriteHeader(status)
 	}
 }
 
-// Write writes the answer, b: as it is, or as the stream's last event. On a stream, an answer that is
-// not a JSON message (an HTTP error's text) becomes -32603.
+// Write writes the answer, b: as it is, or as the stream's last event, on one data line. On a stream,
+// an answer that is not a JSON message (an HTTP error's text) becomes -32603.
 func (cs *clientStream) Write(b []byte) (int, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	cs.ended = true
-	if !cs.started {
+	if cs.out == nil {
 		return cs.w.Write(b)
 	}
-	if !json.Valid(b) {
-		b = answer.Error(cs.id, mcpmessage.CodeInternalError, "Internal error")
+	var one bytes.Buffer
+	if json.Compact(&one, b) != nil { // not JSON; compacted, a JSON answer holds no line break
+		one.Reset()
+		one.Write(answer.Error(cs.id, mcpmessage.CodeInternalError, "Internal error"))
 	}
-	if err := writeEvent(cs.w, b); err != nil {
+	if err := cs.out.Write(one.Bytes()); err != nil {
 		return 0, err
 	}
 	return len(b), nil
 }
 
-// writeEvent writes msg as one event of an event stream, on one data line.
-func writeEvent(w http.ResponseWriter, msg []byte) error {
-	var one bytes.Buffer
-	if err := json.Compact(&one, msg); err != nil {
-		return err
+// declares wraps relay, the client's stream, so it passes on only an elicitation in a mode the client
+// declared, modes upstreamCaps' elicitation (2025-11-25: none given is form, and an empty object
+// declares form only); any other is refused, as an upstream that sends a mode its session never
+// declared is answered in a session of the replica's own (refuse).
+func declares(modes json.RawMessage, relay func(string, []byte) error) func(string, []byte) error {
+	var declared map[string]json.RawMessage
+	_ = json.Unmarshal(modes, &declared)
+	return func(upstream string, msg []byte) error {
+		var m struct {
+			Params struct {
+				Mode string `json:"mode"`
+			} `json:"params"`
+		}
+		_ = json.Unmarshal(msg, &m)
+		mode := m.Params.Mode
+		if mode == "" {
+			mode = "form"
+		}
+		if _, ok := declared[mode]; !ok && (len(declared) > 0 || mode != "form") {
+			return errNotDeclared
+		}
+		return relay(upstream, msg)
 	}
-	_, err := w.Write([]byte("event: message\ndata: " + one.String() + "\n\n"))
-	return err
 }
 
 // relayID is the ID the client sees for an upstream's request: a string naming the upstream, then the
@@ -188,7 +206,7 @@ func (g *Gateway) answerUpstream(w http.ResponseWriter, r *http.Request, st sess
 		}
 	}
 	e, sealed := st.Up[name]
-	if !ok || u.st == nil || !sealed || e.URLHash != u.st.urlHash {
+	if !ok || u.st == nil || !sealed || e.URLHash != u.st.urlHash { // the sealed entry's check, as upstreamState.send's
 		writeJSON(w, http.StatusBadRequest, answer.Error(nil, mcpmessage.CodeInvalidRequest, "Invalid Request: this server sent no request to answer"))
 		return
 	}

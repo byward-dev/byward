@@ -173,8 +173,8 @@ What changed in each byward release, for the operators who run it. The format fo
     byward offers the upstream elicitation as the client declared it, passes its `elicitation/create`
     to the client on the call's event stream under an ID that names the upstream, and posts the
     client's answer, at any replica, into that session: `202` once the upstream takes it, `502` when
-    it does not. In a session of the replica's own, or when the client declared no elicitation, the
-    upstream still gets `-32602`. A call waiting on such an answer counts toward the caller's 16
+    it does not. In a session of the replica's own, or when the client declared no elicitation or
+    not the request's mode, the upstream still gets `-32602`. A call waiting on such an answer counts toward the caller's 16
     waiting calls on the upstream, as a parked call does; past that, the upstream gets `-32602` and
     the call goes on ([#978](https://github.com/byward-dev/byward/issues/978)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or

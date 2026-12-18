@@ -130,11 +130,11 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 		return
 	}
 	held := &capture{header: http.Header{}, limit: math.MaxInt64}
-	out := &clientStream{w: w, id: env.ID}
+	out := &clientStream{w: w, ctx: r.Context(), id: env.ID}
 	defer out.end() // a retry after the answer relays nothing
 	var relay func(string, []byte) error
-	if upstreamCaps(st.Caps) != nil && acceptsStream(r) {
-		relay = out.relay
+	if caps := upstreamCaps(st.Caps); caps != nil && acceptsStream(r) {
+		relay = declares(caps["elicitation"], out.relay)
 	}
 	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up, relay: relay})
 	legacyAnswer(out, held, env.Method, env.ID)

@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -371,17 +370,14 @@ func TestIntegrationAnElicitationsAnswerReachesTheUpstreamThroughAnotherReplica(
 	if w.Code != http.StatusOK || sid == "" {
 		t.Fatalf("initialize: %d %s", w.Code, w.Body)
 	}
-	// A real listener in front of a, as in TestALegacyClientAnswersALegacyUpstreamsElicitationThroughTheServer.
-	atA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Host, r.TLS = "mcp.example.com", &tls.ConnectionState{HandshakeComplete: true}
-		a.s.Public.Handler.ServeHTTP(w, r)
-	}))
+	// A real TLS listener in front of a, as in TestALegacyClientAnswersALegacyUpstreamsElicitationThroughTheServer.
+	atA := httptest.NewTLSServer(a.s.Public.Handler)
 	t.Cleanup(atA.Close)
-	req, _ := http.NewRequest(http.MethodPost, atA.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"l_y","arguments":{}}}`))
+	req, _ := http.NewRequest(http.MethodPost, target, strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"l_y","arguments":{}}}`))
 	req.Header = mcpHeader(access)
 	req.Header.Set(mcpsession.Header, sid)
 	req.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
-	call, err := atA.Client().Do(req)
+	call, err := (&http.Client{Transport: &bearerOver{bearer: access, srv: atA}}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

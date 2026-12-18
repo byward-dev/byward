@@ -70,6 +70,11 @@ func legacyPostID(g http.Handler, id resource.Identity, sid, body string, edit .
 
 const initializeBody = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{}},"clientInfo":{"name":"legacy-client","version":"1.2"}}}`
 
+// initializeDeclaring is initializeBody from a client whose capabilities are caps.
+func initializeDeclaring(caps string) string {
+	return strings.Replace(initializeBody, `"capabilities":{"elicitation":{}}`, `"capabilities":`+caps, 1)
+}
+
 // initialized opens a session for subject and returns its ID.
 func initialized(t *testing.T, g http.Handler, subject string) string {
 	t.Helper()
