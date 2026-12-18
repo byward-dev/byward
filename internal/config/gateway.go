@@ -22,12 +22,16 @@ const (
 )
 
 // gatewayOwnKeys are a gateway resource's keys that are not settings, beside name and path: its
-// upstreams, its tools view and the app caller sets its gate admits (ADR-0036 §§1, 7, 18).
-var gatewayOwnKeys = map[string]bool{"upstreams": true, "tools-view": true, appCallersKey: true}
+// upstreams, its tools view, the app caller sets its gate admits and its merged view's add-ons
+// (ADR-0036 §§1, 7, 18, 22).
+var gatewayOwnKeys = map[string]bool{"upstreams": true, "tools-view": true, appCallersKey: true, "merged-addons": true}
 
 // appCallersKey names the caller sets of app-only callers a gateway resource's gate admits (ADR-0036
 // §7 as amended): with none, every app-only token gets 403 there.
 const appCallersKey = "gate-app-callers"
+
+// AddOnGroups is the merged-view add-on that serves tool groups (ADR-0036 §23), the one add-on built.
+const AddOnGroups = "groups"
 
 // gatewayResource reads a resource in gateway mode (ADR-0036 §1): entry, at label, holds the resource's
 // own keys (levelResource) and upstreams, an array of 1 to MaxGatewayUpstreams upstreams, each an
@@ -54,6 +58,8 @@ func (c *Config) gatewayResource(v *Values, path, label, name, mount string, ord
 	errs = append(errs, toolsView(label, entry)...)
 	appCallers, acErrs := c.appCallers(v, label, entry)
 	errs = append(errs, acErrs...)
+	addOns, addOnErrs := mergedAddOns(label, entry)
+	errs = append(errs, addOnErrs...)
 	ups, upErrs := upstreamEntries(label, entry["upstreams"])
 	errs = append(errs, upErrs...)
 	if len(errs) > 0 {
@@ -72,7 +78,7 @@ func (c *Config) gatewayResource(v *Values, path, label, name, mount string, ord
 	if errs = parseSecretKinds(rv); len(errs) > 0 {
 		return &Resource{Name: name, Path: mount}, errs
 	}
-	r := &Resource{Name: name, Path: mount, values: rv, settings: rv.resourceKeys(levelResource.is), AppCallers: appCallers}
+	r := &Resource{Name: name, Path: mount, values: rv, settings: rv.resourceKeys(levelResource.is), AppCallers: appCallers, AddOns: addOns}
 	errs = append(c.resourceOwnSettings(r, rv), c.refusedWithoutAuth(rv, nil)...)
 	seen := map[string]bool{}
 	for j, up := range ups {
@@ -205,6 +211,31 @@ func toolsView(label string, entry map[string]json.RawMessage) []error {
 		return []error{errorf("%s: tools-view: the search view is not built yet (ADR-0036 §18); use merged, the default", label)}
 	}
 	return []error{errorf("%s: tools-view: want merged or search; got %s", label, jsonKind(raw))}
+}
+
+// mergedAddOns reads a gateway resource's merged-addons (ADR-0036 §22): the merged view's add-ons, in
+// order, each named once. groups is the one built; none is the default.
+func mergedAddOns(label string, entry map[string]json.RawMessage) ([]string, []error) {
+	raw, ok := entry["merged-addons"]
+	if !ok {
+		return nil, nil
+	}
+	var names []string
+	if json.Unmarshal(raw, &names) != nil || names == nil {
+		return nil, []error{errorf("%s: merged-addons: want an array of add-on names, such as [%q]; got %s", label, AddOnGroups, jsonKind(raw))}
+	}
+	var errs []error
+	seen := map[string]bool{}
+	for _, n := range names {
+		switch {
+		case n != AddOnGroups:
+			errs = append(errs, errorf("%s: merged-addons: want %q, the one add-on built (ADR-0036 §23); got %s", label, AddOnGroups, notShown(n)))
+		case seen[n]:
+			errs = append(errs, errorf("%s: merged-addons: want each add-on once; got %s again", label, n))
+		}
+		seen[n] = true
+	}
+	return names, errs
 }
 
 // upstreamEntries reads a gateway resource's upstreams, raw: an array of 1 to MaxGatewayUpstreams

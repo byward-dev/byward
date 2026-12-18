@@ -10,8 +10,9 @@
   amended 2026-12-13 (#907, the prototype's phases 4 and 5: §§3, 5, 9, 10, 14, 17, 22, 23,
   Consequences; §10 rewritten for several replicas); accepted 2026-12-13; amended 2026-12-14 (#968: §3;
   #1004: §6, where `doctor` reads the hidden names); amended 2026-12-15 (#971: §14, the per-resource
-  cap's startup check, and stdio upstream sessions never sealed); amended 2026-12-18 (#971, after
-  #970: §14, no GET listener in a stdio upstream's session)
+  cap's startup check, and stdio upstream sessions never sealed); amended 2026-12-17 (#980: §§22, 23,
+  where tool groups place a tool, the instructions, the name-length warning); amended 2026-12-18
+  (#971, after #970: §14, no GET listener in a stdio upstream's session)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -812,6 +813,19 @@ summarised where it decides something.
       that handed it the whole catalogue showed tools that `tools/list` hides.
     - _Why:_ a discovery feature then changes how the catalogue is presented, never what a caller may see
       or call.
+    - _Amended 2026-12-17 (#980):_ the groups draft (modelcontextprotocol/progressive-disclosure-wg
+      PR #19, unmerged, last changed 2026-11-07) gives every tool one placement in a view: top-level, in
+      `tools/list`, or scoped, in groups, never both. byward follows it.
+      - For a request whose client declares an add-on's extension (`_meta`'s
+        `io.modelcontextprotocol/clientCapabilities.extensions`, read per request, with an object as its
+        settings), the tools that add-on scopes leave `tools/list` for its own methods. Every other
+        request, and every 2025-11-25 client, whose version has no extensions, gets the flat list.
+      - The rule this section pins becomes: every add-on's output is a subset of the caller's flat
+        list (the listed catalogue), with identical definitions; and the scoped and top-level tools
+        together are the flat list exactly, each once. Tests pin both.
+      - `merged-addons` is a gateway resource's key, `["groups"]` its one value; none is the default.
+        A request whose extensions another reader could read otherwise is refused, as an ambiguous
+        version is (§4).
 
 23. **Tool groups: discovery only, never a permission unit.**
     - A **tool group** is a named subset of a caller's catalogue, for discovery. The default is one group
@@ -827,6 +841,22 @@ summarised where it decides something.
       name every caller is refused never warns, which reveals nothing.
     - The resource's `instructions` are built from the upstream list.
     - An upstream byward trusts may feed discovery (instructions, groups), never access.
+    - _Amended 2026-12-17 (#980):_ what is built, a preview of the draft (§22 as amended):
+      - **Groups.** One group per upstream that has a tool in the caller's listed catalogue, named
+        after it, holding those tools; tools only, prompts and resources stay top-level (§21). An
+        unknown group and an upstream the caller sees no tool of get the same answer, byte for byte:
+        the draft's `-32002` for an unknown group. Both methods answer one page, private, never
+        cached.
+      - **Instructions,** in `server/discover` and a 2025-11-25 `initialize`: how names are prefixed,
+        then the upstreams the caller may see anything of, decided from the tool permissions alone (an
+        upstream without rules, or one some rule gives the caller at least one name of), never from a
+        list. So every replica says the same, at the first `initialize` too, and an upstream whose
+        every tool the caller is refused is never named. An upstream's own instructions are never
+        relayed: they would be one more place an upstream's text reaches the model's context, an
+        injection surface, with no operator setting to trust them.
+      - **The warning** is a log line and a `tool_name_long` audit record, once per upstream and tool
+        on each replica, after the permission check. `doctor` does not report long names: its
+        `/doctor/hidden-names` holds hidden names, and a long name stays listed.
     - _Why:_ the draft itself says "discovery gating is not access control", and a group that granted
       access would widen it whenever a tool joined the group.
     - _Rejected:_ a group as a permission unit (§24).

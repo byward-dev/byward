@@ -68,6 +68,7 @@ var samples = []Event{
 	{Name: ToolHidden, Outcome: Success, Resource: "tools", Upstream: "weather", MCPTool: "forecast with spaces"},
 	{Name: PromptHidden, Outcome: Success, Resource: "tools", Upstream: "weather", MCPPrompt: "summary with spaces"},
 	{Name: ResourceHidden, Outcome: Success, Resource: "tools", Upstream: "weather", MCPResource: "reports/today"},
+	{Name: ToolNameLong, Outcome: Success, Resource: "tools", Upstream: "weather", MCPTool: "forecast_for_every_city_of_the_country_by_the_hour"},
 	{Name: MCPRequestHandled, Outcome: Success, ClientID: "client-1", UserKey: "tid:oid", PrincipalType: "user", GrantID: "grant-1", IdP: "entra", Resource: "tools",
 		MCPMethod: "prompts/get", MCPName: "weather_summary", Upstream: "weather", MCPPrompt: "summary", AssertionID: "AAECAwQFBgcICQoLDA0ODw", Status: 200, DurationMS: 9},
 	{Name: MCPRequestHandled, Outcome: Success, ClientID: "client-1", UserKey: "tid:oid", PrincipalType: "user", GrantID: "grant-1", IdP: "entra", Resource: "tools",

@@ -346,6 +346,16 @@
                 "minItems": 1,
                 "type": "array"
               },
+              "merged-addons": {
+                "description": "the merged view's add-ons, in order (ADR-0036 §22): groups serves tool groups, one per upstream, to a client that opts in (preview: tracks an unmerged draft)",
+                "items": {
+                  "enum": [
+                    "groups"
+                  ]
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
               "name": {
                 "description": "the resource's name, unique in the file: 1 to 32 characters a to z, 0 to 9 and -",
                 "pattern": "^[a-z0-9-]{1,32}$",

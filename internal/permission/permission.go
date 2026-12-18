@@ -190,6 +190,25 @@ func (r *Rules) Decide(id resource.Identity, have bool, upstream string, k Kind,
 	return Denied, false
 }
 
+// Reaches reports whether the caller id may see anything of upstream: it has no rules, or some rule
+// of any kind gives one of id's caller sets at least one name. It decides from the rules alone,
+// never from a list, so every replica answers alike before any list (ADR-0036 §23 as amended: which
+// upstreams a resource's instructions name).
+func (r *Rules) Reaches(id resource.Identity, have bool, upstream string) bool {
+	kinds, governed := r.governed(upstream) // an upstream without rules exposes all
+	if !governed {
+		return true
+	}
+	for _, k := range Kinds {
+		for _, cr := range kinds[k] {
+			if len(cr.names) > 0 && have && slices.ContainsFunc(cr.sets, func(s CallerSet) bool { return r.matches(s, id) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // matches reports whether s names id, every kind s gives matched by one value at least. The
 // principal type is checked first, so roles never match an app, nor app-roles a user (§24 point 4 as
 // amended). A set mixing app kinds into user kinds, which config refuses, matches nobody: either
