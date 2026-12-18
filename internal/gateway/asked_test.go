@@ -10,6 +10,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/ssedata"
@@ -465,7 +469,7 @@ func TestNothingIsRelayedOnceTheClientsAnswerHasBegun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`1`)}
+			cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`1`), every: time.Hour}
 			begin(cs)
 			if err := cs.relay("l", []byte(`{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}`)); err == nil {
 				t.Error("relayed after the answer began")
@@ -518,5 +522,107 @@ func TestAStreamWaitingOnTheClientsAnswerIsKeptAlive(t *testing.T) {
 	time.Sleep(20 * time.Millisecond) // twenty periods: a keep-alive still running would write
 	if got := w.String(); got != answered || !strings.HasSuffix(got, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n") {
 		t.Errorf("the stream after its answer: %q; want it to end with the answer, nothing after", got)
+	}
+}
+
+// A passed-on call the upstream asks twice counts once toward its caller's cap: with a cap of one,
+// both asks reach the client, and the call ends with the upstream's answer, nothing refused.
+func TestACallAskedTwiceCountsOnceTowardItsCallersCap(t *testing.T) {
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2, AskID: `"up-1"`}
+	g, ev := sealingGatewayEvents(t, legacyRing(t), fakeclock.New(time.Now()), l, func(c *Config) { c.Parks.PerCaller = 1 })
+	sid := legacyPost(g, "a", "", initializeBody).Header().Get("Mcp-Session-Id")
+	st := g.c.Upstreams[0].st
+	call := askedCall(g, "a", sid)
+	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.parked["user\x00a"] == 1 })
+	for _, id := range []string{`"up-1"`, `"up-2"`} {
+		answer := `{"jsonrpc":"2.0","id":` + string(relayID("l", json.RawMessage(id))) + `,"result":{"action":"decline"}}`
+		if w := legacyPost(g, "a", sid, answer); w.Code != http.StatusAccepted {
+			t.Fatalf("the answer to %s: %d %s, want 202", id, w.Code, w.Body)
+		}
+	}
+	if events := sseEvents(t, <-call); len(events) != 3 || events[0]["method"] != "elicitation/create" || events[1]["method"] != "elicitation/create" {
+		t.Errorf("events %v; want both asks, then the call's answer", events)
+	}
+	if got := ev.refusals(); len(got) != 0 {
+		t.Errorf("refusals told %v, want none", got)
+	}
+}
+
+// The gateway's own period (Config.keepAlive) reaches a client's stream: a call waiting on the client's
+// answer, read as it is written, gets keep-alives before the answer.
+func TestTheGatewaysKeepAlivePeriodReachesAClientsStream(t *testing.T) {
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
+	sid := legacyPost(g, "tid:oid", "", initializeBody).Header().Get("Mcp-Session-Id")
+	meta := resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}
+	srv := httptest.NewServer(resource.Guard(meta, fixedIdentity(caller("tid:oid")), nil, g))
+	t.Cleanup(srv.Close)
+	r, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"l_x","arguments":{}}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Authorization", "Bearer client-token") // as legacyPostID: fixedIdentity stands for the token's check
+	r.Header.Set(mcpsession.Header, sid)
+	r.Header.Set("MCP-Protocol-Version", LegacyVersion)
+	resp, err := srv.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("the call: %d %s", resp.StatusCode, b)
+	}
+	buf := make([]byte, 0, 1024)
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(string(buf), ":\r\n"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("no keep-alive in %q", buf)
+		}
+		p := make([]byte, 256)
+		n, err := resp.Body.Read(p)
+		if err != nil {
+			t.Fatalf("%v after %q", err, buf)
+		}
+		buf = append(buf, p[:n]...)
+	}
+	if w := legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":"l.InVwLTEi","result":{"action":"decline"}}`); w.Code != http.StatusAccepted {
+		t.Fatalf("the answer: %d %s, want 202", w.Code, w.Body)
+	}
+	rest, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(rest), `"id":9`) {
+		t.Errorf("the stream after the keep-alives: %q; want the call's answer", rest)
+	}
+}
+
+// Once the call's answer is written, the stream's keep-alives end: their goroutine is gone, not left
+// ticking for each elicitation ever passed on.
+func TestAStreamsKeepAlivesEndWithItsAnswer(t *testing.T) {
+	w := &lockedRecorder{header: http.Header{}}
+	cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`1`), every: time.Hour}
+	if err := cs.relay("l", []byte(`{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cs.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		buf := make([]byte, 1<<20)
+		return !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*clientStream).keepAlive")
+	})
+}
+
+// On a stream, an answer that is not a JSON message (an HTTP error's text, which the core writes as
+// such) becomes the client request's -32603, its stream's last event: the client always gets a
+// JSON-RPC answer.
+func TestAnAnswerThatIsNotJSONOnAStreamIsAnInternalError(t *testing.T) {
+	w := &lockedRecorder{header: http.Header{}}
+	cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`1`), every: time.Hour}
+	if err := cs.relay("l", []byte(`{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cs.Write([]byte("Bad Gateway\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.String(); !strings.HasSuffix(got, "data: {\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"id\":1,\"jsonrpc\":\"2.0\"}\n\n") {
+		t.Errorf("the stream %q; want it to end with -32603 for request 1", got)
 	}
 }
