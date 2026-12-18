@@ -94,9 +94,10 @@ type Config struct {
 	// zero.
 	Parks   Parks
 	ParkFor time.Duration
-	// AskRefused is told each request an upstream sent during a call that byward refused, by method
-	// (one of the spec's, or "" for another) and reason (AskNotDeclared, AskParkCap, AskUnsupported):
-	// audited and counted. r is the request the call is bound to.
+	// AskRefused is told each request an upstream sent during a call, or on a session's GET stream,
+	// that byward refused, by method (one of the spec's, or "" for another) and reason (AskNotDeclared,
+	// AskParkCap, AskNoCall, AskUnsupported): audited and counted. r is the request the call is bound
+	// to, or the GET, which carries the caller's identity.
 	AskRefused func(r *http.Request, upstream, method, reason string)
 	// Omitted is told each upstream left out of a list of k, and why (§5: audited and counted).
 	Omitted func(r *http.Request, k *Kind, upstream, reason string)

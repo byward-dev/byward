@@ -99,7 +99,11 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		Contended: func(upstream string) { o.Metrics.ListenerContended(metrics.Upstream{Resource: r.Name, Name: upstream}) },
 		AskRefused: func(req *http.Request, upstream, method, reason string) {
 			user, _ := signedInUser(req)
-			o.Audit.Record(req, audit.Event{Name: audit.UpstreamRequestRefused, Outcome: audit.Failure, Reason: reason, UserKey: user, Resource: r.Name, Upstream: upstream, MCPMethod: method})
+			from := req
+			if gateway.Own(req.Context()) { // heard on a session's GET stream: no client request, so no remote_ip of one (#1089)
+				from = nil
+			}
+			o.Audit.Record(from, audit.Event{Name: audit.UpstreamRequestRefused, Outcome: audit.Failure, Reason: reason, UserKey: user, Resource: r.Name, Upstream: upstream, MCPMethod: method})
 			o.Metrics.UpstreamRequestRefused(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
 		},
 		Hidden: func(k *gateway.Kind, upstream, name string) {

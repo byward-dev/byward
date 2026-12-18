@@ -55,7 +55,10 @@ Gateway mode is being built in slices. What is on `main`:
   process from eviction while the session lasts (ADR-0036 §14 as amended). The upstream lets one replica at a time hold it: the
   others get `409`, counted in `byward_gateway_listener_contended_total`, and ask again every 30 s,
   so one of them takes over when the holder stops. The stream ends when the session goes unused for
-  10 minutes, at shutdown, or once the caller's token has expired or is revoked.
+  10 minutes, at shutdown, or once the caller's token has expired or is revoked. A request the
+  upstream sends on that stream is answered in the session: a `ping` with its empty result, an
+  `elicitation/create` with `-32602`, since no call waits on that stream to route it to, and any other
+  request with `-32601`.
   A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
   a left-out upstream that answers again, reaches the caller's 2025-11-25 sessions and 2026-07-28

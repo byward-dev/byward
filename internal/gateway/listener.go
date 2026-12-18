@@ -159,7 +159,10 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 var errGETEnded = errors.New("its GET stream ended")
 
 // hear holds one GET in s, with id's identity, and hands heard the kind of each list_changed the
-// upstream sends on it, until the GET ends. It returns the GET's status, 0 for none.
+// upstream sends on it, until the GET ends. It returns the GET's status, 0 for none. A request the
+// upstream sends on it is answered in s (refuse): a ping with its result, anything else refused, an
+// elicitation too, since no call waits on this stream to route it to. The answer travels on the
+// GET's stream slot (withinCall), one at a time, so it needs no in-flight slot parked calls may hold.
 func (st *upstreamState) hear(ctx context.Context, s *legacySession, id *resource.Identity, heard func(*Kind)) (int, error) {
 	if id != nil {
 		ctx = resource.WithIdentity(ctx, *id)
@@ -190,8 +193,12 @@ func (st *upstreamState) hear(ctx context.Context, s *legacySession, id *resourc
 	}
 	err = eachEvent(sw, func(msg []byte) bool {
 		e, err := mcpmessage.ParseEnvelope(msg)
+		if err == nil && e.Kind() == mcpmessage.KindRequest { // answered, so the upstream does not wait for its timeout (#1089)
+			st.refuse(st.c, withinCall(gctx), s, sub, msg, AskNoCall)
+			return true
+		}
 		if err != nil || e.Kind() != mcpmessage.KindNotification {
-			return true // a request on this stream is never answered: byward declared no capability (§3)
+			return true
 		}
 		noun, ok := strings.CutPrefix(e.Method, "notifications/")
 		noun, ok2 := strings.CutSuffix(noun, "/list_changed")

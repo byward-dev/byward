@@ -98,7 +98,7 @@ func New(upstreams ...Upstream) *Metrics {
 		contended: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_gateway_listener_contended_total",
 			Help: "GETs a gateway resource's 2025-11-25 upstream refused with 409 because another replica holds the session's GET stream (ADR-0036 §3)."}, upstreamLabels()),
 		askRefused: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_gateway_upstream_request_refused_total",
-			Help: "Requests a 2025-11-25 upstream sent during a call that a gateway resource refused (ADR-0036 §3), by reason (not_declared, park_cap, unsupported)."}, upstreamLabels("reason")),
+			Help: "Requests a 2025-11-25 upstream sent during a call or on a session's GET stream that a gateway resource refused (ADR-0036 §3), by reason (not_declared, park_cap, no_call, unsupported)."}, upstreamLabels("reason")),
 		auditEvents: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_audit_events_total",
 			Help: "Audit events by event name and outcome, including rate-limited ones that were not logged."},
 			[]string{"event", "outcome"}),

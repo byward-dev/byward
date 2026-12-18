@@ -220,6 +220,10 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
+- **A request a 2025-11-25 upstream sends on its session's `GET` stream is answered** behind a gateway
+  resource ([#1095](https://github.com/byward-dev/byward/pull/1095), [#1089](https://github.com/byward-dev/byward/issues/1089)): a `ping` with its empty result,
+  an `elicitation/create` with `-32602`, audited and counted with the reason `no_call`, and any other
+  request with `-32601`. Before, byward passed it over, and the upstream waited for its own timeout.
 - **A wrongly typed optional member of the IdP's discovery document no longer fails discovery and every
   sign-in** ([#1038](https://github.com/byward-dev/byward/pull/1038), [#1024](https://github.com/byward-dev/byward/issues/1024)): `grant_types_supported` or
   `token_endpoint_auth_methods_supported` that is not a list of strings lists nothing, and
