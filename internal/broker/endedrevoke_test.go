@@ -2,10 +2,12 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -235,5 +237,90 @@ func TestARevocationWhoseClientAuthenticationIsAStoreCallStillEndsItsGrant(t *te
 				t.Errorf("grant %s is still in the store", grantID)
 			}
 		})
+	}
+}
+
+// An operator's revoke-all or revoke-user that lands during a sign-in, after the IdP answered, ends
+// it (#1117): CreateGrant refuses the grant (store.ErrRevoked), or the grant is gone before its code
+// is stored (store.ErrNotFound). The client gets access_denied at its redirect URI, interactive or
+// prompt=none, with no code; no grant is left, and the operator's own action is logged at WARN,
+// never as an ERROR or a 500.
+func TestARevocationDuringASignInEndsIt(t *testing.T) {
+	revokeAll := func(e *env, _ context.Context) error {
+		now := e.b.cfg.Now()
+		return e.st.RevokeAll(context.Background(), now.Add(time.Second), now)
+	}
+	revokeUser := func(e *env, _ context.Context) error { // the subject of the grant just created
+		ids := e.st.GrantIDs()
+		g, err := e.st.Grant(context.Background(), ids[len(ids)-1])
+		if err != nil {
+			return err
+		}
+		now := e.b.cfg.Now()
+		return e.st.RevokeSubject(context.Background(), g.Subject, now.Add(time.Second), now)
+	}
+	// after is the store call the revocation lands after, by flow: the last before CreateGrant, or
+	// CreateGrant itself. A prompt=none sign-in reads its remembered consent just before CreateGrant,
+	// and a revocation before that read is its own refusal (consent_required).
+	for _, point := range []struct {
+		name, warn string
+		after      map[string]string
+		revoke     func(*env, context.Context) error
+	}{
+		{"revoke-all before the grant", "creating a grant failed: the sign-in was revoked meanwhile",
+			map[string]string{"interactive": "SpendLogin", "prompt=none": "Consent"}, revokeAll},
+		{"revoke-user after the grant, before its code", "storing a code failed: the sign-in was revoked meanwhile",
+			map[string]string{"interactive": "CreateGrant", "prompt=none": "CreateGrant"}, revokeUser},
+	} {
+		for _, flow := range []string{"interactive", "prompt=none"} {
+			t.Run(point.name+", "+flow, func(t *testing.T) {
+				var e *env
+				var callback func() *http.Response
+				if flow == "prompt=none" {
+					var res *http.Response
+					e, res = silentLogin(t, nil)
+					callback = func() *http.Response { return e.finish(t, res) }
+				} else {
+					e = newEnv(t)
+					c, cb := e.startLogin(t, nil)
+					callback = func() *http.Response { return e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}) }
+				}
+				var once atomic.Bool
+				revoked := errors.New("the revocation never ran")
+				e.st.AfterCall(point.after[flow], func(ctx context.Context) {
+					if once.CompareAndSwap(false, true) {
+						revoked = point.revoke(e, ctx)
+					}
+				})
+				logins, silents := len(e.auditEvents(t, "login")), len(e.auditEvents(t, "consent_silent"))
+				got := answerOf(t, callback())
+				if revoked != nil {
+					t.Fatal(revoked)
+				}
+				if got != refused(e, "access_denied") {
+					t.Fatalf("answer %+v, want access_denied with state and iss, and no code", got)
+				}
+				for _, id := range e.st.GrantIDs() {
+					if !e.grantGone(t, id) {
+						t.Errorf("grant %s outlived the revocation", id)
+					}
+				}
+				if logs := e.logs.String(); strings.Contains(logs, `"level":"ERROR"`) {
+					t.Errorf("an ERROR was logged:\n%s", logs)
+				}
+				if recs := e.logRecords(t, point.warn); len(recs) != 1 || recs[0]["level"] != "WARN" {
+					t.Errorf("want one WARN %q, got %v", point.warn, recs)
+				}
+				// audited as the sign-in's own end: an interactive one's failed login, a silent one's refusal
+				name, reason := "login", "the sign-in was revoked meanwhile"
+				recs := e.auditEvents(t, name)[logins:]
+				if flow == "prompt=none" {
+					name, reason, recs = "consent_silent", "access_denied", e.auditEvents(t, "consent_silent")[silents:]
+				}
+				if len(recs) != 1 || recs[0]["outcome"] != "failure" || recs[0]["reason"] != reason {
+					t.Errorf("audited %s %v, want one failure with reason %q", name, recs, reason)
+				}
+			})
+		}
 	}
 }

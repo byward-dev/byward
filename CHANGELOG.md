@@ -243,6 +243,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
+- **A `revoke-user` or `revoke-all` that lands during a sign-in ends it with `access_denied`**
+  ([#1117](https://github.com/byward-dev/byward/issues/1117)): a revocation that lands after the IdP
+  answered, before the sign-in's code is issued, now sends the client `access_denied` at its redirect
+  URI, interactive or `prompt=none`, with a WARN log. Before, the user saw the proxy's error page (or
+  the client got `server_error`), and an ERROR was logged. Either way, no code was issued and the
+  revocation held.
 - **`byward doctor` no longer passes a wrong Entra secret or certificate when the app requires
   assignment** ([#1112](https://github.com/byward-dev/byward/pull/1112), [#1105](https://github.com/byward-dev/byward/issues/1105)): Entra answers AADSTS501051
   before it checks a secret or a certificate, so `entra app and credential` is now a skip, with the
