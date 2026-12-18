@@ -24,6 +24,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
@@ -796,71 +797,19 @@ func methodRequests(up *fakeupstream.Server, method string) []fakeupstream.Reque
 	return got
 }
 
-// legacyHTTPUpstream answers as a 2025-11-25 MCP server with session session-b and the one tool y,
-// as gateway.legacyUpstream in the gateway's own tests (a second copy: that one is in another
-// package). Its tools/call first sends an elicitation/create, then answers with byward's answer to it.
-func legacyHTTPUpstream() http.HandlerFunc {
-	answered := make(chan string, 1)
-	return func(w http.ResponseWriter, r *http.Request) {
-		var m struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-		}
-		body, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(body, &m)
-		result := func(v any) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": v})
-		}
-		switch {
-		case r.Method == http.MethodDelete:
-		case r.Method == http.MethodGet: // the session's stream, held until byward lets it go
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(http.StatusOK)
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		case m.Method == "server/discover":
-			http.Error(w, "Bad Request: Missing session ID", http.StatusBadRequest)
-		case m.Method == "initialize":
-			w.Header().Set("Mcp-Session-Id", "session-b")
-			result(map[string]any{"protocolVersion": gateway.LegacyVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "b", "version": "1"}})
-		case m.Method == "notifications/initialized":
-			w.WriteHeader(http.StatusAccepted)
-		case m.Method == "": // the gateway's answer to the elicitation below
-			answered <- string(body)
-			w.WriteHeader(http.StatusAccepted)
-		case m.Method == "tools/list":
-			result(map[string]any{"tools": []any{map[string]any{"name": "y", "inputSchema": map[string]any{"type": "object"}}}})
-		case m.Method == "tools/call":
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"elicitation/create\",\"params\":{}}\n\n")
-			w.(http.Flusher).Flush()
-			var got string
-			select {
-			case got = <-answered:
-			case <-r.Context().Done(): // the gateway cancelled the call
-				return
-			case <-time.After(5 * time.Second):
-				got = "no answer"
-			}
-			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"content": []any{map[string]any{"type": "text", "text": got}}}})
-			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
-		}
-	}
+// legacyUpstream is a 2025-11-25 upstream with the one tool y, whose sessions each hold a GET stream
+// and whose calls first ask an elicitation/create, then answer "<session>:y:<byward's answer>".
+func legacyUpstream() *fakelegacy.Upstream {
+	return &fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create", Notices: make(chan string)}
 }
 
 // A 2025-11-25 upstream whose session's GET another replica holds answers byward's GET with 409:
 // the operator sees it counted for that resource and upstream (ADR-0036 §3 as amended 2026-12-17).
 func TestAGetAnotherReplicaHoldsIsCountedForItsResourceAndUpstream(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
-	legacy := legacyHTTPUpstream()
-	e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			http.Error(w, "stream ID conflicts with ongoing stream", http.StatusConflict) // as the go-sdk answers
-			return
-		}
-		legacy(w, r)
-	}
+	legacy := legacyUpstream()
+	legacy.NoGet = http.StatusConflict
+	e.ups[resourceB].Handler = legacy.ServeHTTP
 	access, _ := e.tokenFor(gatewayResource)
 	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
 		t.Fatalf("tools %v, want a_x and b_y", got)
@@ -877,13 +826,13 @@ func TestAGetAnotherReplicaHoldsIsCountedForItsResourceAndUpstream(t *testing.T)
 func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
 	set := jwks(t, e.public, "mcp.example.com")
-	e.ups[resourceB].Handler = legacyHTTPUpstream()
+	e.ups[resourceB].Handler = legacyUpstream().ServeHTTP
 	access, _ := e.tokenFor(gatewayResource)
 	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
 		t.Fatalf("tools %v, want a_x and b_y", got)
 	}
 	call := readAnswer(t, e.modern(access, "tools/call", "b_y"))
-	if len(call.Result.Content) != 1 || !strings.Contains(call.Result.Content[0].Text, `"code":-32602`) || !strings.Contains(call.Result.Content[0].Text, `"id":9`) {
+	if len(call.Result.Content) != 1 || !strings.Contains(call.Result.Content[0].Text, `"code":-32602`) || !strings.Contains(call.Result.Content[0].Text, `"id":"up-1"`) {
 		t.Fatalf("b_y answered %+v; want it to end after the upstream got -32602 for its elicitation", call)
 	}
 	refused := auditRecords(t, e.logs.String(), audit.UpstreamRequestRefused) // the client declared no elicitation
@@ -930,8 +879,8 @@ func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *
 		if r.Header.Get("X-Byward-Identity") == "" {
 			t.Errorf("the %s carries no identity assertion", name)
 		}
-		if r.Header.Get("Mcp-Session-Id") != "session-b" || r.Header.Get("Authorization") != "" {
-			t.Errorf("the %s: session %q, Authorization %q; want session-b and no client token", name, r.Header.Get("Mcp-Session-Id"), r.Header.Get("Authorization"))
+		if r.Header.Get("Mcp-Session-Id") != "s1" || r.Header.Get("Authorization") != "" {
+			t.Errorf("the %s: session %q, Authorization %q; want s1, the call's, and no client token", name, r.Header.Get("Mcp-Session-Id"), r.Header.Get("Authorization"))
 		}
 	}
 }

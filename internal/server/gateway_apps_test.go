@@ -63,7 +63,7 @@ func newAppGateway(t *testing.T) *appGateway {
 		return s
 	}
 	g.files = up(catalogUpstream(&atomic.Bool{}, []string{"read", "write"}, nil, nil))
-	g.graph = up(legacyHTTPUpstream())
+	g.graph = up(legacyUpstream().ServeHTTP)
 	g.othr = up(gatewayUpstream(&atomic.Bool{}, "z"))
 	upstream := func(name string, s *fakeupstream.Server, keys map[string]any) map[string]any {
 		e := map[string]any{"name": name, "upstream-url": s.URL + "/mcp", "assertion-header": "X-Byward-Identity"}

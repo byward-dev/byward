@@ -23,7 +23,7 @@ import (
 // when it ends: by its answer, or at shutdown, which cancels it at the upstream.
 func TestAGatewayCallParkedOnAnElicitationHoldsItsSlotUntilItEnds(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
-	e.ups[resourceB].Handler = legacyHTTPUpstream()
+	e.ups[resourceB].Handler = legacyUpstream().ServeHTTP
 	access, _ := e.tokenFor(gatewayResource)
 	readAnswer(t, e.modern(access, "tools/list", ""))
 	call := func(extra map[string]any) map[string]any {
@@ -56,8 +56,8 @@ func TestAGatewayCallParkedOnAnElicitationHoldsItsSlotUntilItEnds(t *testing.T) 
 	state := park()
 	inFlight("1")
 	out := call(map[string]any{"requestState": state, "inputResponses": map[string]any{"elicitation": map[string]any{"action": "decline"}}})
-	if b, _ := json.Marshal(out); !strings.Contains(string(b), `\"action\":\"decline\"`) || !strings.Contains(string(b), `\"id\":9`) {
-		t.Errorf("the resumed call answered %s, want the upstream's result holding the client's answer to its request 9", b)
+	if b, _ := json.Marshal(out); !strings.Contains(string(b), `\"action\":\"decline\"`) || !strings.Contains(string(b), `\"id\":\"up-1\"`) {
+		t.Errorf("the resumed call answered %s, want the upstream's result holding the client's answer to its request up-1", b)
 	}
 	inFlight("0")
 	park()
@@ -120,7 +120,7 @@ func TestAParkedCallsAnswerNeedsNoInFlightSlotOfItsOwn(t *testing.T) {
 	}
 	lifetime, end := context.WithCancel(context.Background())
 	t.Cleanup(end)
-	g := gateway.New(gateway.Config{Upstreams: []gateway.Upstream{{Name: "b", Handler: admit(1, 1, nil, metrics.Upstream{}, legacyHTTPUpstream())}}, // one slot
+	g := gateway.New(gateway.Config{Upstreams: []gateway.Upstream{{Name: "b", Handler: admit(1, 1, nil, metrics.Upstream{}, legacyUpstream())}}, // one slot
 		Parks: gateway.Parks{Box: box, PerCaller: 1}, ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100,
 		MaxCallBytes: 1 << 20, Lifetime: lifetime})
 	t.Cleanup(func() { _ = g.Close(context.Background()) })
