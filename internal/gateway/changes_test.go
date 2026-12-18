@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -85,15 +86,21 @@ func recoveryGateway(t *testing.T, b *recovering, events store.Events) (*Gateway
 // ADR-0036 §5: when a left-out upstream answers again, every caller whose list left it out on this
 // replica is told its list changed, on this replica's streams and through the store, whether a
 // background retry or another caller's list saw it answer; a caller who never found it out is told
-// nothing (invariant 13). The upstream's recovery is told once.
+// nothing (invariant 13). The upstream's recovery is told once, also when another caller's list sees
+// it answer while the retry is storing its own caller's list (#1096).
 func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		after func(g *Gateway, b *recovering)
+		// listed runs once, in the first Listed of b's tools: the retry's, after it stored its list
+		listed func(g *Gateway)
 	}{
-		{"by a retry", func(*Gateway, *recovering) { time.Sleep(time.Second) }},
+		{"by a retry", func(*Gateway, *recovering) { time.Sleep(time.Second) }, nil},
 		{"by another caller's list", func(g *Gateway, b *recovering) {
 			b.failNext(0)
+			postAs(g, "user", "carol", "tools/list", "", time.Time{})
+		}, nil},
+		{"by another caller's list as a retry answers", func(*Gateway, *recovering) { time.Sleep(time.Second) }, func(g *Gateway) {
 			postAs(g, "user", "carol", "tools/list", "", time.Time{})
 		}},
 	} {
@@ -103,6 +110,12 @@ func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T)
 				b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1 << 30}
 				g, end := recoveryGateway(t, b, events)
 				defer end()
+				var first atomic.Bool // not a sync.Once: the list c.listed makes calls Listed too, inside it
+				g.c.Listed = func(k *Kind, upstream string, _ []string) {
+					if c.listed != nil && k == Tools && upstream == "b" && first.CompareAndSwap(false, true) {
+						c.listed(g)
+					}
+				}
 				subs := map[string]<-chan ListChange{}
 				for _, who := range []string{"alice", "bob", "carol"} {
 					ch, cancel := g.c.Changes.Subscribe("g", "user\x00"+who)
