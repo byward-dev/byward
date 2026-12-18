@@ -350,15 +350,17 @@ func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 // CreateGrant implements store.Grants.
-func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, error) {
+func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (store.Grant, []string, error) {
 	if err := g.CheckNew(); err != nil {
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
 	scopes, err := json.Marshal(nonNil(g.Scopes))
 	if err != nil {
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
+	var evicted []string
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		evicted = nil // a retried attempt starts afresh
 		var n int
 		if err := mustNotExist(ctx, tx, "SELECT count(*) FROM grants WHERE id = ?", g.ID); err != nil {
 			return err
@@ -370,6 +372,19 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, er
 		if n > 0 {
 			return store.ErrRevoked
 		}
+		if limit > 0 && len(g.IdPTokens) > 0 {
+			ids, err := oldestLive(ctx, tx, g, limit)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				// The user's consents stay: an eviction is not a security event (store.Grants.CreateGrant).
+				if err := endGrant(ctx, tx, id, g.CreatedAt); err != nil {
+					return err
+				}
+			}
+			evicted = ids
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO grants
 			(id, client_id, subject, issuer, resource, scopes, idp_tokens, created_at, expires_at, epoch)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -378,10 +393,39 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, er
 		return err
 	})
 	if err != nil {
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
 	g.Epoch = s.epoch
-	return g.Clone(), nil
+	return g.Clone(), evicted, nil
+}
+
+// oldestLive is the IDs of g's subject's oldest live grants holding IdP tokens (by created_at, then id) that must go
+// for g to be within limit, oldest first: none while the subject holds fewer than limit. postgres's
+// oldestLive is its twin.
+func oldestLive(ctx context.Context, tx *sql.Tx, g store.Grant, limit int) ([]string, error) {
+	var n int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM grants WHERE subject = ? AND expires_at > ? AND length(idp_tokens) > 0",
+		g.Subject, micros(g.CreatedAt)).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n < limit {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM grants WHERE subject = ? AND expires_at > ? AND length(idp_tokens) > 0 ORDER BY created_at, id LIMIT ?",
+		g.Subject, micros(g.CreatedAt), n-limit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // Grant implements store.Grants.
@@ -875,6 +919,13 @@ func revokeGrant(ctx context.Context, tx *sql.Tx, id string, at time.Time) error
 	if err := forgetGrant(ctx, tx, id); err != nil {
 		return err
 	}
+	return endGrant(ctx, tx, id, at)
+}
+
+// endGrant deletes grant id with its code and refresh tokens (ON DELETE CASCADE) and refuses every
+// token issued up to at; revokeGrant is endGrant after forgetting the consents, and the grant cap
+// (CreateGrant) is endGrant alone. ErrNotFound when there is no such grant.
+func endGrant(ctx context.Context, tx *sql.Tx, id string, at time.Time) error {
 	res, err := tx.ExecContext(ctx, "DELETE FROM grants WHERE id = ?", id)
 	if err != nil {
 		return err

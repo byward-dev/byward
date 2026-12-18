@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -170,27 +171,47 @@ func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]stor
 }
 
 // CreateGrant implements store.Grants.
-func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, error) {
+func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (store.Grant, []string, error) {
 	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
 	if err := g.CheckNew(); err != nil {
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.grants[g.ID]; ok {
-		return store.Grant{}, store.ErrExists
+		return store.Grant{}, nil, store.ErrExists
 	}
 	for _, r := range s.revs {
 		if (r.All || r.Subject == g.Subject) && r.Before.After(g.CreatedAt) {
-			return store.Grant{}, store.ErrRevoked
+			return store.Grant{}, nil, store.ErrRevoked
+		}
+	}
+	var evicted []string
+	if limit > 0 && len(g.IdPTokens) > 0 {
+		var live []store.Grant
+		for _, o := range s.grants {
+			if o.Subject == g.Subject && o.ExpiresAt.After(g.CreatedAt) && len(o.IdPTokens) > 0 {
+				live = append(live, o)
+			}
+		}
+		slices.SortFunc(live, func(a, b store.Grant) int {
+			if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+				return c
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		for _, o := range live[:max(0, len(live)-limit+1)] {
+			// The user's consents stay: an eviction is not a security event (store.Grants.CreateGrant).
+			s.endGrantLocked(o.ID, g.CreatedAt)
+			evicted = append(evicted, o.ID)
 		}
 	}
 	g = g.Clone()
 	g.Epoch = epoch
 	s.grants[g.ID] = g
-	return g.Clone(), nil
+	return g.Clone(), evicted, nil
 }
 
 // Grant implements store.Grants.
@@ -588,9 +609,16 @@ func (s *Store) forgetGrantLocked(g store.Grant) {
 // grant goes with its code and refresh tokens, its user's consents to its client are forgotten, and
 // every token issued up to at is refused. Callers hold s.mu.
 func (s *Store) revokeGrantLocked(g store.Grant, at time.Time) {
-	s.deleteGrantLocked(g.ID)
 	s.forgetGrantLocked(g)
-	s.revs = append(s.revs, store.Revocation{GrantID: g.ID, Before: at, At: at})
+	s.endGrantLocked(g.ID, at)
+}
+
+// endGrantLocked removes grant id with its code and refresh tokens and refuses every token issued up
+// to at; revokeGrantLocked is endGrantLocked after forgetting the consents, and the grant cap
+// (CreateGrant) is endGrantLocked alone, as the SQL stores' endGrant. Callers hold s.mu.
+func (s *Store) endGrantLocked(id string, at time.Time) {
+	s.deleteGrantLocked(id)
+	s.revs = append(s.revs, store.Revocation{GrantID: id, Before: at, At: at})
 }
 
 // deleteGrantLocked removes a grant with its code and refresh tokens. Callers hold s.mu.

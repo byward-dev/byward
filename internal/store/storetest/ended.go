@@ -32,7 +32,7 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
 	calls := map[string]func() error{
-		"CreateGrant":    func() error { _, err := s.CreateGrant(ended, grant("g3", "tid:carol")); return err },
+		"CreateGrant":    func() error { _, _, err := s.CreateGrant(ended, grant("g3", "tid:carol"), 0); return err },
 		"Grant":          func() error { _, err := s.Grant(ended, g.ID); return err },
 		"RevokeGrant":    func() error { return s.RevokeGrant(ended, g.ID, at) },
 		"UpdateGrant":    func() error { return s.UpdateGrant(ended, g.ID, later) },

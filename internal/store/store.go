@@ -138,7 +138,16 @@ type Grants interface {
 	// hashtext(subject)) and pg_advisory_xact_lock_shared(<revoke-all key>), RevokeAll takes
 	// pg_advisory_xact_lock(<revoke-all key>); or run all three SERIALIZABLE and retry on 40001.
 	// SQLite: one writer, and all three start with BEGIN IMMEDIATE.
-	CreateGrant(ctx context.Context, g Grant) (Grant, error)
+	//
+	// With max > 0 and g holding IdP tokens (a sign-in's grant), it caps g's subject at max live
+	// grants that hold IdP tokens (ExpiresAt after g.CreatedAt, IdPTokens not empty), g included: in
+	// the same atomic step, while the subject holds max or more, it ends the oldest (by CreatedAt,
+	// then ID) as RevokeGrant would, as of g.CreatedAt, except that the user's consents stay: an
+	// eviction is not a security event, and the consent is often the one just given for g's
+	// sign-in. A grant without IdP tokens (an ID-JAG's) is neither counted nor ended, nor is one
+	// capped. It returns the IDs of the grants it ended, oldest first, and never refuses g for the
+	// cap. max <= 0 is no cap. Concurrent calls for one subject never leave more than max live.
+	CreateGrant(ctx context.Context, g Grant, max int) (Grant, []string, error)
 	// Grant returns the grant, or ErrNotFound. It does not check ExpiresAt.
 	Grant(ctx context.Context, id string) (Grant, error)
 	// RevokeGrant deletes the grant with its code and refresh tokens, and records

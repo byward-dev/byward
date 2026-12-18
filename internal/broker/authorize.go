@@ -519,14 +519,15 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 	if gone() {
 		return
 	}
-	g, err := b.cfg.Store.CreateGrant(ctx, store.Grant{ID: randomID(), ClientID: l.ClientID, Subject: id.Subject, Issuer: id.Issuer,
+	g, evicted, err := b.cfg.Store.CreateGrant(ctx, store.Grant{ID: randomID(), ClientID: l.ClientID, Subject: id.Subject, Issuer: id.Issuer,
 		// Short-lived until the code is redeemed (token.go extends it), so an abandoned login does
 		// not leave a 30-day grant holding IdP tokens.
-		Resource: res.URL.String(), Scopes: grantScopes, IdPTokens: []byte(sealedTokens), CreatedAt: now, ExpiresAt: now.Add(LoginLifetime)})
+		Resource: res.URL.String(), Scopes: grantScopes, IdPTokens: []byte(sealedTokens), CreatedAt: now, ExpiresAt: now.Add(LoginLifetime)}, MaxGrantsPerSubject)
 	if err != nil {
 		failed(err)
 		return
 	}
+	b.evicted(r, id.Subject, evicted)
 	if err := b.cfg.Store.PutCode(ctx, store.PendingCode{GrantID: g.ID, ClientID: l.ClientID, RedirectURI: l.RedirectURI,
 		CodeChallenge: l.Challenge, Scopes: grantScopes, ExpiresAt: now.Add(CodeLifetime)}); err != nil {
 		failed(err)

@@ -411,11 +411,25 @@ func (b *Broker) revoke(r *http.Request, clientID, grantID string, now time.Time
 	b.cfg.Log.WarnContext(ctx, why, attrs...)
 }
 
-// revoked is the end of every grant revocation, once the store has revoked the grant (or failed to,
-// by the caller's policy): the deny list stops its access tokens now, and the audit stream records why.
+// revoked is the end of every revocation of one grant the broker names, once the store has revoked
+// the grant (or failed to, by the caller's policy): the deny list stops its access tokens now, and the
+// audit stream records why. Grants the cap ends go through evicted instead.
 func (b *Broker) revoked(r *http.Request, clientID, grantID, why string) {
 	b.deny.Add(grantID)
 	b.cfg.Audit.Record(r, audit.Event{Name: audit.GrantRevoked, Outcome: audit.Success, Reason: why, ClientID: clientID, GrantID: grantID})
+}
+
+// evicted ends, on this replica, the grants CreateGrant ended for user's new grant under
+// MaxGrantsPerSubject (the store has revoked them): the deny list stops their access tokens now, the
+// audit stream records each, and the metric counts it. Other replicas stop them at their next sync.
+// It is revoked's second copy: the store names no client for an evicted grant, so the record keys
+// the user instead.
+func (b *Broker) evicted(r *http.Request, user string, grantIDs []string) {
+	for _, id := range grantIDs {
+		b.deny.Add(id)
+		b.cfg.Audit.Record(r, audit.Event{Name: audit.GrantRevoked, Outcome: audit.Success, Reason: ReasonGrantCap, UserKey: user, GrantID: id})
+		b.cfg.ObserveEviction()
+	}
 }
 
 // pkceMatches checks S256 (RFC 7636 §4.6) in constant time; verifiers are 43–128 characters.

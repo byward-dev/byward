@@ -29,7 +29,7 @@ func TestARevocationOnARequestThatEndedStillEndsTheGrantInTheSQLiteStore(t *test
 			now := time.Now()
 			rt, hash := token.NewRefreshToken()
 			withStore(t, cfg, func(st *sqlite.Store) {
-				if _, err := st.CreateGrant(context.Background(), grantFor("g", now)); err != nil {
+				if _, _, err := st.CreateGrant(context.Background(), grantFor("g", now), 0); err != nil {
 					t.Fatal(err)
 				}
 				if err := st.PutRefreshToken(context.Background(), store.RefreshToken{Hash: hash, GrantID: "g", ClientID: "test-app",

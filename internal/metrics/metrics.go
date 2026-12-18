@@ -32,6 +32,7 @@ type Metrics struct {
 	degraded    *prometheus.CounterVec
 	cimdFetches *prometheus.CounterVec
 	dcr         *prometheus.CounterVec
+	evicted     prometheus.Counter
 	consent     *prometheus.CounterVec
 	assertAud   *prometheus.CounterVec
 	appTokens   *prometheus.CounterVec
@@ -110,6 +111,8 @@ func New(upstreams ...Upstream) *Metrics {
 		cimdFetches: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_cimd_fetches_total",
 			Help: "Client ID Metadata Document fetches by outcome (ok, invalid, refused, unavailable, rate_limited, busy)."},
 			[]string{"outcome"}),
+		evicted: prometheus.NewCounter(prometheus.CounterOpts{Name: "byward_grants_evicted_total",
+			Help: "Sign-in grants ended because their user signed in past the cap of live sign-in grants per user (ADR-0006, amendment 2026-12-18); each is a grant_revoked event with reason grant_cap."}),
 		dcr: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_dcr_registrations_total",
 			Help: "Dynamic client registrations at /register by outcome (registered, invalid_redirect_uri, invalid_client_metadata, full, unavailable, rate_limited)."},
 			[]string{"outcome"}),
@@ -142,7 +145,7 @@ func New(upstreams ...Upstream) *Metrics {
 		m.refusals.WithLabelValues(m.of(u, "401")...)
 		m.refusals.WithLabelValues(m.of(u, "403")...)
 	}
-	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.askRefused, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.consent, m.assertAud, m.appTokens, m.downstream, m.idpAlerts, build,
+	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.askRefused, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.evicted, m.consent, m.assertAud, m.appTokens, m.downstream, m.idpAlerts, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -339,6 +342,15 @@ func (m *Metrics) ClientAssertionAud(form string) {
 		return
 	}
 	m.assertAud.WithLabelValues(form).Inc()
+}
+
+// GrantEvicted counts a grant ended by the cap of live sign-in grants per user; it has the signature of
+// broker.Config.ObserveEviction.
+func (m *Metrics) GrantEvicted() {
+	if m == nil {
+		return
+	}
+	m.evicted.Inc()
 }
 
 // AppToken counts an app-only token's outcome at the MCP endpoint (ADR-0022 §7), every request.

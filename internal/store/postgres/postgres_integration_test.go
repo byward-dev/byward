@@ -47,6 +47,8 @@ func TestIntegrationPostgres(t *testing.T) {
 		fn   func(*testing.T, *server)
 	}{
 		{"RevocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant", revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant},
+		{"CreateGrantsRacingAtTheCapAcrossReplicasNeverExceedIt", createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt},
+		{"SizeOfEachRow", sizeOfEachRow},
 		{"AConcurrentInsertOfTheSameIDIsErrExists", aConcurrentInsertOfTheSameIDIsErrExists},
 		{"MigrationsRunOneAtATime", migrationsRunOneAtATime},
 		{"NewerSchemaIsRefused", newerSchemaIsRefused},
@@ -145,7 +147,7 @@ func revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant(t *testing.T,
 
 			done := make(chan error, 1)
 			go func() {
-				_, err := a.CreateGrant(ctx, grant("g", "tid:alice"))
+				_, _, err := a.CreateGrant(ctx, grant("g", "tid:alice"), 0)
 				done <- err
 			}()
 			waitFor(t, watch, "A's insert to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -160,6 +162,65 @@ func revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant(t *testing.T,
 				t.Fatalf("a grant the cut-off covers was stored: %v", err)
 			}
 		})
+	}
+}
+
+// Write skew at the grant cap, made to happen: replica A's CreateGrant has counted alice's live
+// grants, one below the cap, and waits to insert (an uncommitted grant with the same ID holds it)
+// while replica B stores alice's grant that reaches the cap. Under READ COMMITTED, A would then insert
+// one past the cap. SERIALIZABLE aborts A with 40001, and A's retry counts B's grant and evicts
+// alice's oldest (store.Grants.CreateGrant).
+func createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt(t *testing.T, srv *server) {
+	const limit = 3
+	at := func(id string, n int) store.Grant {
+		g := grant(id, "tid:alice")
+		g.CreatedAt = t0.Add(time.Duration(n) * time.Second)
+		g.IdPTokens = []byte("sealed") // a sign-in's grant: the cap counts only these
+		return g
+	}
+	a, db := srv.open(t)
+	b := srv.openOn(t, db)
+	for i, id := range []string{"old-0", "old-1"} {
+		_, _, err := a.CreateGrant(ctx, at(id, i), limit)
+		must(t, err)
+	}
+	holder, watch := srv.conn(t, db), srv.conn(t, db)
+	tx, err := holder.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `INSERT INTO grants (id, client_id, subject, issuer, resource, scopes, created_at, expires_at, epoch)
+		VALUES ('g', 'c', 'tid:other', '', '', '{}', $1, $2, 1)`, t0, t0.Add(time.Hour))
+	must(t, err)
+
+	type result struct {
+		evicted []string
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		_, evicted, err := a.CreateGrant(ctx, at("g", 10), limit)
+		done <- result{evicted, err}
+	}()
+	waitFor(t, watch, "A's insert to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO grants%')`)
+	if _, evicted, err := b.CreateGrant(ctx, at("b", 5), limit); err != nil || evicted != nil {
+		t.Fatalf("B's grant, the third: evicted %v, err %v; want neither", evicted, err)
+	}
+	must(t, tx.Rollback(ctx))
+
+	r := <-done
+	must(t, r.err)
+	if !slices.Equal(r.evicted, []string{"old-0"}) {
+		t.Fatalf("A evicted %v, want [old-0]: its retry counts B's grant", r.evicted)
+	}
+	live := 0
+	for _, id := range []string{"old-0", "old-1", "b", "g"} {
+		if _, err := b.Grant(ctx, id); err == nil {
+			live++
+		}
+	}
+	if live != limit {
+		t.Fatalf("%d of alice's grants live, want %d", live, limit)
 	}
 }
 
@@ -179,7 +240,7 @@ func aConcurrentInsertOfTheSameIDIsErrExists(t *testing.T, srv *server) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.CreateGrant(ctx, grant("g", "tid:alice"))
+		_, _, err := s.CreateGrant(ctx, grant("g", "tid:alice"), 0)
 		done <- err
 	}()
 	waitFor(t, watch, "the insert to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -389,7 +450,7 @@ func failedMigrationChangesNothing(t *testing.T, srv *server) {
 // reopen, for refresh tokens of older grants and for new grants.
 func anEpochBumpCountsAtOnceWithoutAReopen(t *testing.T, srv *server) {
 	s, db := srv.open(t)
-	if g, err := s.CreateGrant(ctx, grant("old", "tid:a")); err != nil || g.Epoch != 1 {
+	if g, _, err := s.CreateGrant(ctx, grant("old", "tid:a"), 0); err != nil || g.Epoch != 1 {
 		t.Fatalf("CreateGrant = %+v, %v; want epoch 1", g, err)
 	}
 	old := store.RefreshToken{Hash: sha256.Sum256([]byte("old")), GrantID: "old", ClientID: "c", CreatedAt: t0, IdleExpiresAt: t0.Add(time.Hour)}
@@ -405,7 +466,7 @@ func anEpochBumpCountsAtOnceWithoutAReopen(t *testing.T, srv *server) {
 	if err := s.RotateRefreshToken(ctx, store.RotateRequest{Old: old.Hash, Next: next, Now: t0}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("rotating a refresh token from the older epoch: %v, want ErrNotFound", err)
 	}
-	if g, err := s.CreateGrant(ctx, grant("new", "tid:a")); err != nil || g.Epoch != 2 {
+	if g, _, err := s.CreateGrant(ctx, grant("new", "tid:a"), 0); err != nil || g.Epoch != 2 {
 		t.Fatalf("CreateGrant after the bump = %+v, %v; want epoch 2", g, err)
 	}
 	if g, err := s.Grant(ctx, "new"); err != nil || g.Epoch != 2 {
@@ -423,13 +484,13 @@ func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 		return n
 	}
 	start := writes()
-	_, err := s.CreateGrant(ctx, grant("g", "tid:a"))
+	_, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0)
 	must(t, err)
 	must(t, s.Collect(ctx, t0))
 	if got := writes(); got != start+2 {
 		t.Fatalf("store_writes = %d after a grant and a collection, want %d", got, start+2)
 	}
-	if _, err := s.CreateGrant(ctx, grant("g", "tid:a")); !errors.Is(err, store.ErrExists) {
+	if _, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0); !errors.Is(err, store.ErrExists) {
 		t.Fatalf("second CreateGrant: %v, want ErrExists", err)
 	}
 	if got := writes(); got != start+2 {
@@ -568,7 +629,7 @@ func emptyIdPTokensReadBackAsNone(t *testing.T, srv *server) {
 	s, _ := srv.open(t)
 	g := grant("g", "tid:a")
 	g.IdPTokens = []byte{}
-	_, err := s.CreateGrant(ctx, g)
+	_, _, err := s.CreateGrant(ctx, g, 0)
 	must(t, err)
 	if got, err := s.Grant(ctx, "g"); err != nil || got.IdPTokens != nil {
 		t.Fatalf("after CreateGrant: IdP tokens %#v, %v; want nil", got.IdPTokens, err)
@@ -607,9 +668,9 @@ func aRestoreStartsOneEpochAcrossReplicas(t *testing.T, srv *server) {
 	b := srv.openOn(t, db)
 	must(t, b.RememberConsent(ctx, aConsent))
 	dump := copyOf(t, srv, db)
-	_, err := a.CreateGrant(ctx, grant("ga", "tid:a"))
+	_, _, err := a.CreateGrant(ctx, grant("ga", "tid:a"), 0)
 	must(t, err)
-	_, err = b.CreateGrant(ctx, grant("gb", "tid:b"))
+	_, _, err = b.CreateGrant(ctx, grant("gb", "tid:b"), 0)
 	must(t, err)
 	for name, s := range map[string]*Store{"A": a, "B": b} {
 		if restored, epoch, err := s.CheckRestore(ctx); err != nil || restored || epoch != 1 {
@@ -634,7 +695,7 @@ func aRestoreStartsOneEpochAcrossReplicas(t *testing.T, srv *server) {
 			t.Fatalf("%s after the restore: restored=%v epoch=%d, %v; want epoch 2 and no second restore", name, restored, epoch, err)
 		}
 	}
-	if g, err := a.CreateGrant(ctx, grant("after", "tid:a")); err != nil || g.Epoch != 2 {
+	if g, _, err := a.CreateGrant(ctx, grant("after", "tid:a"), 0); err != nil || g.Epoch != 2 {
 		t.Fatalf("a grant after the restore: %+v, %v; want epoch 2", g, err)
 	}
 }
@@ -644,7 +705,7 @@ func aRestoreStartsOneEpochAcrossReplicas(t *testing.T, srv *server) {
 func aReplicasFirstCheckFindsARestore(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	dump := copyOf(t, srv, db)
-	_, err := s.CreateGrant(ctx, grant("g", "tid:a"))
+	_, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0)
 	must(t, err)
 	restoreCopy(t, srv, db, dump)
 	if restored, epoch, err := s.CheckRestore(ctx); err != nil || !restored || epoch != 2 {
@@ -657,7 +718,7 @@ func aReplicasFirstCheckFindsARestore(t *testing.T, srv *server) {
 // loses a sequence value, so setval stands in for the crash.
 func aValueLostInACrashIsNoRestore(t *testing.T, s0 *server) {
 	s, db := s0.open(t)
-	_, err := s.CreateGrant(ctx, grant("g", "tid:a"))
+	_, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0)
 	must(t, err)
 	c := s0.conn(t, db)
 	var committed int64
@@ -711,7 +772,7 @@ func concurrentWritesAreNoRestore(t *testing.T, srv *server) {
 // adopts it at its next check without reporting a restore of its own.
 func newEpochStartsAnEpochEachTimeThatRunningReplicasAdopt(t *testing.T, srv *server) {
 	running, db := srv.open(t)
-	_, err := running.CreateGrant(ctx, grant("g", "tid:a"))
+	_, _, err := running.CreateGrant(ctx, grant("g", "tid:a"), 0)
 	must(t, err)
 	must(t, running.RememberConsent(ctx, aConsent))
 	if _, _, err := running.CheckRestore(ctx); err != nil {
@@ -803,7 +864,7 @@ func schemaOf(t *testing.T, c *pgx.Conn) []string {
 // happen.
 func aReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.T, srv *server) {
 	s, db := srv.open(t)
-	if _, err := s.CreateGrant(ctx, grant("g", "tid:alice")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("g", "tid:alice"), 0); err != nil {
 		t.Fatal(err)
 	}
 	tok := func(n byte) store.RefreshToken {

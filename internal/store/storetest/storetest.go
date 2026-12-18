@@ -84,6 +84,10 @@ var runCases = []struct {
 	{"ClientIDsAreUniqueAndIncompleteClientsInvalid", clientIDsAreUniqueAndIncompleteClientsInvalid},
 	{"CreateClientEnforcesTheCapOnLiveClients", createClientEnforcesTheCapOnLiveClients},
 	{"ConcurrentCreateClientNeverExceedsTheCap", concurrentCreateClientNeverExceedsTheCap},
+	{"CreateGrantEvictsTheSubjectsOldestGrantPastTheCap", createGrantEvictsTheSubjectsOldestGrantPastTheCap},
+	{"CreateGrantCountsLiveGrantsAndEvictsOldestFirst", createGrantCountsLiveGrantsAndEvictsOldestFirst},
+	{"AGrantWithoutIdPTokensIsNeitherCappedNorCounted", aGrantWithoutIdPTokensIsNeitherCappedNorCounted},
+	{"ConcurrentCreateGrantNeverLeavesMoreThanTheCap", concurrentCreateGrantNeverLeavesMoreThanTheCap},
 	{"UseClientMarksUseAndExtendsWithoutShortening", useClientMarksUseAndExtendsWithoutShortening},
 	{"CollectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay", collectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay},
 	{"ConsentRoundTripsAsACopyAndIsReplaced", consentRoundTripsAsACopyAndIsReplaced},
@@ -131,7 +135,7 @@ func refresh(grantID string, n int) store.RefreshToken {
 
 func mustCreate(t *testing.T, s store.Store, g store.Grant) store.Grant {
 	t.Helper()
-	got, err := s.CreateGrant(ctx, g)
+	got, _, err := s.CreateGrant(ctx, g, 0)
 	if err != nil {
 		t.Fatalf("CreateGrant(%s): %v", g.ID, err)
 	}
@@ -198,7 +202,7 @@ func grantIgnoresExpiry(t *testing.T, s store.Store) {
 
 func grantIDsAreUnique(t *testing.T, s store.Store) {
 	mustCreate(t, s, grant("g1", "tid:alice"))
-	_, err := s.CreateGrant(ctx, grant("g1", "tid:bob"))
+	_, _, err := s.CreateGrant(ctx, grant("g1", "tid:bob"), 0)
 	wantErr(t, "second CreateGrant with the same ID", err, store.ErrExists)
 	if got, _ := s.Grant(ctx, "g1"); got.Subject != "tid:alice" {
 		t.Fatalf("existing grant overwritten: subject %q", got.Subject)
@@ -221,7 +225,7 @@ func incompleteGrantsAndCutOffsAreInvalid(t *testing.T, s store.Store) {
 		t.Run(name, func(t *testing.T) {
 			g := grant("g-"+name, "tid:alice")
 			edit(&g)
-			_, err := s.CreateGrant(ctx, g)
+			_, _, err := s.CreateGrant(ctx, g, 0)
 			wantErr(t, "CreateGrant", err, store.ErrInvalid)
 			if g.ID != "" {
 				_, err := s.Grant(ctx, g.ID)
@@ -537,7 +541,7 @@ func cutOffRefusesLaterCreatedEarlierGrants(t *testing.T, s store.Store) {
 	must(t, s.RevokeSubject(ctx, "tid:alice", before.In(otherZone), before))
 	inFlight := grant("in-flight", "tid:alice")
 	inFlight.CreatedAt = before.Add(-tick) // the login started just before revoke-user
-	_, err := s.CreateGrant(ctx, inFlight)
+	_, _, err := s.CreateGrant(ctx, inFlight, 0)
 	wantErr(t, "CreateGrant covered by a cut-off", err, store.ErrRevoked)
 	if _, err := s.Grant(ctx, "in-flight"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("refused grant was stored: %v", err)
@@ -567,7 +571,7 @@ func revokeSubjectAndCreateGrantNeverLeaveACoveredGrant(t *testing.T, s store.St
 		start := make(chan struct{})
 		wg.Go(func() {
 			<-start
-			_, err := s.CreateGrant(ctx, grant(subject, subject)) // CreatedAt t0, before the cut-off
+			_, _, err := s.CreateGrant(ctx, grant(subject, subject), 0) // CreatedAt t0, before the cut-off
 			if err != nil && !errors.Is(err, store.ErrRevoked) {
 				t.Errorf("CreateGrant %s: %v", subject, err)
 			}
@@ -624,7 +628,7 @@ func revokeAllRefusesLaterCreatedEarlierGrantsOfAnySubject(t *testing.T, s store
 	for _, subject := range []string{"tid:alice", "tid:someone-new"} {
 		inFlight := grant("in-flight-"+subject, subject)
 		inFlight.CreatedAt = before.Add(-tick) // a login that started just before revoke-all
-		_, err := s.CreateGrant(ctx, inFlight)
+		_, _, err := s.CreateGrant(ctx, inFlight, 0)
 		wantErr(t, "CreateGrant for "+subject+" covered by revoke-all", err, store.ErrRevoked)
 	}
 	after := grant("after", "tid:alice")
@@ -643,7 +647,7 @@ func revokeAllAndCreateGrantNeverLeaveACoveredGrant(t *testing.T, s store.Store)
 		id := fmt.Sprintf("tid:user-%d", i)
 		wg.Go(func() {
 			<-start
-			_, err := s.CreateGrant(ctx, grant(id, id)) // CreatedAt t0, before the cut-off
+			_, _, err := s.CreateGrant(ctx, grant(id, id), 0) // CreatedAt t0, before the cut-off
 			if err != nil && !errors.Is(err, store.ErrRevoked) {
 				t.Errorf("CreateGrant %s: %v", id, err)
 			}
@@ -746,7 +750,7 @@ func concurrentUseIsSafe(t *testing.T, s store.Store) {
 	for i := range 16 {
 		wg.Go(func() {
 			id := fmt.Sprintf("g%d", i)
-			if _, err := s.CreateGrant(ctx, grant(id, "tid:alice")); err != nil {
+			if _, _, err := s.CreateGrant(ctx, grant(id, "tid:alice"), 0); err != nil {
 				t.Error(err)
 				return
 			}
@@ -1106,6 +1110,162 @@ func concurrentCreateClientNeverExceedsTheCap(t *testing.T, s store.Store) {
 	}
 	if ok != max {
 		t.Fatalf("%d registrations stored, want exactly %d", ok, max)
+	}
+}
+
+// grantAt is grant(id, subject) created n seconds after t0.
+func grantAt(id, subject string, n int) store.Grant {
+	g := grant(id, subject)
+	g.CreatedAt = t0.Add(time.Duration(n) * time.Second)
+	return g
+}
+
+// A new grant past the cap ends its subject's oldest live grant as of the new grant's creation: its
+// code and refresh tokens go and a revocation refuses its access tokens, but the user's consent stays,
+// and another subject's grant, older still, is not touched. Within the cap nothing is evicted.
+func createGrantEvictsTheSubjectsOldestGrantPastTheCap(t *testing.T, s store.Store) {
+	const limit = 3
+	mustCreate(t, s, grantAt("b1", "tid:bob", -1))
+	for i, id := range []string{"g1", "g2", "g3"} {
+		if _, evicted, err := s.CreateGrant(ctx, grantAt(id, "tid:alice", i), limit); err != nil || evicted != nil {
+			t.Fatalf("CreateGrant(%s) within the cap: evicted %v, err %v; want neither", id, evicted, err)
+		}
+	}
+	must(t, s.PutCode(ctx, pendingCode("g1")))
+	must(t, s.PutRefreshToken(ctx, refresh("g1", 1)))
+	c := consent("g1", "tid:alice", "https://app.example/cb")
+	must(t, s.RememberConsent(ctx, c))
+	g4 := grantAt("g4", "tid:alice", 3)
+	_, evicted, err := s.CreateGrant(ctx, g4, limit)
+	must(t, err)
+	if !slices.Equal(evicted, []string{"g1"}) {
+		t.Fatalf("evicted %v, want [g1], alice's oldest", evicted)
+	}
+	_, err = s.Grant(ctx, "g1")
+	wantErr(t, "the evicted grant", err, store.ErrNotFound)
+	_, err = s.ConsumeCode(ctx, "g1", t0)
+	wantErr(t, "the evicted grant's code", err, store.ErrNotFound)
+	_, err = s.RefreshToken(ctx, refresh("g1", 1).Hash, t0)
+	wantErr(t, "the evicted grant's refresh token", err, store.ErrNotFound)
+	for _, id := range []string{"g2", "g3", "g4", "b1"} {
+		if _, err := s.Grant(ctx, id); err != nil {
+			t.Fatalf("grant %s: %v, want it kept", id, err)
+		}
+	}
+	revs, err := s.Revocations(ctx)
+	must(t, err)
+	if want := (store.Revocation{GrantID: "g1", Before: g4.CreatedAt, At: g4.CreatedAt}); len(revs) != 1 || !revEqual(revs[0], want) {
+		t.Fatalf("revocations = %+v, want [%+v]", revs, want)
+	}
+	if !remembered(t, s, c) {
+		t.Fatal("evicting a grant forgot its user's consent")
+	}
+}
+
+// Only live grants count: one that has expired by the new grant's creation neither counts nor is
+// evicted. A tie on CreatedAt evicts the lower ID first, whatever the order of creation. Past the cap
+// (as after a lower one), every grant down to one below it goes, oldest first. A cap of 0 is none.
+func createGrantCountsLiveGrantsAndEvictsOldestFirst(t *testing.T, s store.Store) {
+	expired := grantAt("a0", "tid:alice", 0)
+	expired.ExpiresAt = t0.Add(10 * time.Second) // expired exactly when a4 is created: not live
+	mustCreate(t, s, expired)
+	mustCreate(t, s, grantAt("a2", "tid:alice", 1))
+	mustCreate(t, s, grantAt("a1", "tid:alice", 1))
+	mustCreate(t, s, grantAt("a3", "tid:alice", 2))
+	_, evicted, err := s.CreateGrant(ctx, grantAt("a4", "tid:alice", 10), 2)
+	must(t, err)
+	if !slices.Equal(evicted, []string{"a1", "a2"}) {
+		t.Fatalf("evicted %v, want [a1 a2]: three live grants, a cap of 2, a1 before a2 on the tie", evicted)
+	}
+	for _, id := range []string{"a1", "a2"} {
+		_, err := s.Grant(ctx, id)
+		wantErr(t, "evicted grant "+id, err, store.ErrNotFound)
+	}
+	if _, err := s.Grant(ctx, "a3"); err != nil {
+		t.Fatalf("a3, within the cap: %v, want it kept", err)
+	}
+	if _, err := s.Grant(ctx, "a0"); err != nil {
+		t.Fatalf("the expired grant: %v, want it left for Collect", err)
+	}
+	if _, evicted, err := s.CreateGrant(ctx, grantAt("a5", "tid:alice", 11), 0); err != nil || evicted != nil {
+		t.Fatalf("a cap of 0: evicted %v, err %v; want neither", evicted, err)
+	}
+}
+
+// The cap is on grants that hold IdP tokens (a sign-in's): a grant without them (an ID-JAG's) is not
+// capped, never counts toward the cap of one that holds them, and is never evicted, however old.
+func aGrantWithoutIdPTokensIsNeitherCappedNorCounted(t *testing.T, s store.Store) {
+	tokenless := func(id string, n int) store.Grant {
+		g := grantAt(id, "tid:alice", n)
+		g.IdPTokens = nil
+		return g
+	}
+	mustCreate(t, s, tokenless("j0", 0)) // the oldest of all
+	mustCreate(t, s, grantAt("s1", "tid:alice", 1))
+	mustCreate(t, s, grantAt("s2", "tid:alice", 2))
+	for i, id := range []string{"j1", "j2", "j3"} {
+		if _, evicted, err := s.CreateGrant(ctx, tokenless(id, 3+i), 2); err != nil || evicted != nil {
+			t.Fatalf("a grant without IdP tokens at the cap: evicted %v, err %v; want neither", evicted, err)
+		}
+	}
+	_, evicted, err := s.CreateGrant(ctx, grantAt("s3", "tid:alice", 10), 2)
+	must(t, err)
+	if !slices.Equal(evicted, []string{"s1"}) {
+		t.Fatalf("evicted %v, want [s1]: the oldest sign-in, not the older grants without IdP tokens", evicted)
+	}
+	for _, id := range []string{"j0", "j1", "j2", "j3", "s2", "s3"} {
+		if _, err := s.Grant(ctx, id); err != nil {
+			t.Fatalf("grant %s: %v, want it kept", id, err)
+		}
+	}
+}
+
+// Concurrent sign-ins of one subject at the cap never leave more than the cap live: each counts the
+// grants the others stored, and no grant is evicted twice.
+func concurrentCreateGrantNeverLeavesMoreThanTheCap(t *testing.T, s store.Store) {
+	const n, limit = 32, 5
+	var ids []string
+	for i := range limit - 1 {
+		ids = append(ids, fmt.Sprintf("old-%d", i))
+		mustCreate(t, s, grantAt(ids[i], "tid:alice", i))
+	}
+	evicted := make([][]string, n)
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		ids = append(ids, fmt.Sprintf("new-%d", i))
+		wg.Go(func() {
+			<-start
+			_, evicted[i], errs[i] = s.CreateGrant(ctx, grantAt(fmt.Sprintf("new-%d", i), "tid:alice", 100+i), limit)
+		})
+	}
+	close(start)
+	wg.Wait()
+	gone := map[string]bool{}
+	for i, err := range errs {
+		must(t, err)
+		for _, id := range evicted[i] {
+			if gone[id] {
+				t.Fatalf("grant %s evicted twice", id)
+			}
+			gone[id] = true
+		}
+	}
+	live := 0
+	for _, id := range ids {
+		_, err := s.Grant(ctx, id)
+		switch {
+		case err == nil:
+			live++
+		case !errors.Is(err, store.ErrNotFound):
+			t.Fatal(err)
+		case !gone[id]:
+			t.Fatalf("grant %s is gone but no call evicted it", id)
+		}
+	}
+	if live != limit || len(gone) != len(ids)-limit {
+		t.Fatalf("%d live and %d evicted of %d, want %d live", live, len(gone), len(ids), limit)
 	}
 }
 

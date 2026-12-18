@@ -40,7 +40,7 @@ func TestTheServerRemovesExpiredRowsWhileItRuns(t *testing.T) {
 		for id, expires := range map[string]time.Time{"expired": now.Add(-time.Minute), "expiring": now.Add(collectEvery / 2), "live": now.Add(time.Hour)} {
 			g := store.Grant{ID: id, ClientID: "test-app", Subject: "tid:oid", Issuer: "https://idp.example/v2.0",
 				Resource: cfg.PublicURL.String(), Scopes: []string{"mcp"}, CreatedAt: now.Add(-time.Hour), ExpiresAt: expires}
-			if _, err := st.CreateGrant(ctx, g); err != nil {
+			if _, _, err := st.CreateGrant(ctx, g, 0); err != nil {
 				t.Fatal(err)
 			}
 		}

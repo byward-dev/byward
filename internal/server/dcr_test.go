@@ -152,3 +152,16 @@ func TestADeniedCIMDClientIsRefused(t *testing.T) {
 		t.Fatalf("denied CIMD client: %v, want unknown because of the denylist", err)
 	}
 }
+
+// The broker's eviction hook is the wired server's metric: each grant the cap on sign-in grants ends
+// counts once in byward_grants_evicted_total, exported at 0 before any.
+func TestAGrantTheCapEndsIsCountedOnTheMetricsEndpoint(t *testing.T) {
+	srv, got := newWired(t)
+	if m := internalMetrics(t, srv.Internal.Handler); !strings.Contains(m, "byward_grants_evicted_total 0") {
+		t.Fatal("byward_grants_evicted_total is not exported at 0 before any eviction")
+	}
+	got.ObserveEviction()
+	if m := internalMetrics(t, srv.Internal.Handler); !strings.Contains(m, "byward_grants_evicted_total 1") {
+		t.Fatal("an eviction did not count in byward_grants_evicted_total")
+	}
+}

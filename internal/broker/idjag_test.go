@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -326,5 +327,42 @@ func TestAnIDJAGRedeemedAtOneReplicaIsRefusedAtAnother(t *testing.T) {
 	}
 	if status, body := other.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
 		t.Fatalf("second replica: %d %v, want 400 invalid_grant", status, body)
+	}
+}
+
+// An ID-JAG's grant holds no IdP tokens, so the cap on sign-in grants never applies to it (ADR-0006,
+// amendment 2026-12-18): past MaxGrantsPerSubject exchanges for a signed-in user, and a sign-in
+// after them, end no grant: the user's first sign-in still works, nothing is audited as revoked and
+// nothing is counted.
+func TestIDJAGExchangesNeverCountAgainstOrEvictTheUsersSignIns(t *testing.T) {
+	evictions := 0
+	v := newIDJAGs()
+	e := newEnv(t, withIDJAGs(v), func(c *Config) { c.ObserveEviction = func() { evictions++ } })
+	first := e.offline(t)
+	g, err := e.st.Grant(context.Background(), e.st.GrantIDs()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.id.Subject = g.Subject // the same user key as the sign-in's (ADR-0034 §8)
+	for i := range MaxGrantsPerSubject + 1 {
+		v.j.ID, v.j.Expiry = fmt.Sprintf("jti-%d", i), e.now.Add(5*time.Minute)
+		if status, body := e.tokenAnswer(t, redeemIDJAGForm(nil)); status != http.StatusOK {
+			t.Fatalf("exchange %d: %d %v", i, status, body)
+		}
+	}
+	e.signIn(t, nil)
+	for _, id := range e.st.GrantIDs() {
+		if e.grantGone(t, id) {
+			t.Fatalf("grant %s was ended", id)
+		}
+	}
+	if n := len(e.st.GrantIDs()); n != MaxGrantsPerSubject+3 {
+		t.Fatalf("%d grants created, want %d", n, MaxGrantsPerSubject+3)
+	}
+	if !e.valid(t, first["access_token"].(string)) || evictions != 0 {
+		t.Fatalf("first sign-in's token valid %v, %d evictions; want valid and none", e.valid(t, first["access_token"].(string)), evictions)
+	}
+	if recs := e.auditEvents(t, "grant_revoked"); len(recs) != 0 {
+		t.Fatalf("grant_revoked records %v, want none", recs)
 	}
 }

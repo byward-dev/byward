@@ -246,6 +246,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
+- **A user holds at most 100 live sign-in grants** ([#1079](https://github.com/byward-dev/byward/pull/1079), [#1075](https://github.com/byward-dev/byward/issues/1075)): a sign-in past
+  the cap ends that user's oldest sign-in grant, never the sign-in, so a user who scripts sign-ins can no
+  longer grow the store without a bound. The evicted grant's tokens are refused like a revoked one's;
+  the user's consent stays. Each eviction is a `grant_revoked` audit record with `reason`
+  `grant_cap`, and counts in the new `byward_grants_evicted_total`. The client of an evicted grant
+  signs in again.
 - **An `iss` that differs from the issuer is refused even when discovery doesn't advertise it (RFC 9207)**
   ([#1038](https://github.com/byward-dev/byward/pull/1038), [#1024](https://github.com/byward-dev/byward/issues/1024)): an `iss` the IdP sends on the sign-in callback
   must equal the issuer in its discovery document. Before, byward ignored an `iss` the document did not

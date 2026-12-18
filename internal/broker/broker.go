@@ -44,7 +44,13 @@ const (
 	// MaxRefreshGrace bounds the reuse grace window (ADR-0006 §4); its default is the
 	// refresh-grace setting's.
 	MaxRefreshGrace = 60 * time.Second
+	// MaxGrantsPerSubject caps a user's live sign-in grants, those holding IdP tokens (ADR-0006,
+	// amendment 2026-12-18): a sign-in past it ends the user's oldest, never the sign-in.
+	MaxGrantsPerSubject = 100
 )
+
+// ReasonGrantCap is grant_revoked's reason for a grant ended by MaxGrantsPerSubject.
+const ReasonGrantCap = "grant_cap"
 
 // IdP is what the broker needs from the IdP adapter: sign-in, and refresh on every token refresh
 // so a grant never outlives the IdP session (ADR-0006 §5). Every adapter implements both.
@@ -108,12 +114,14 @@ type Config struct {
 	JWKSAlgs []string
 	// ObserveRegistration is told every /register outcome (one of the Registration*); nil ignores them.
 	ObserveRegistration func(outcome string)
-	IdP                 IdP
-	Clients             registration.Registry
-	Store               store.Store
-	LoginBox            *token.Box // the login-in-progress cookie
-	ConsentBox          *token.Box // the consent flow in the consent page's form
-	IdPTokenBox         *token.Box // IdP tokens at rest
+	// ObserveEviction is told of each grant MaxGrantsPerSubject ended; nil ignores them.
+	ObserveEviction func()
+	IdP             IdP
+	Clients         registration.Registry
+	Store           store.Store
+	LoginBox        *token.Box // the login-in-progress cookie
+	ConsentBox      *token.Box // the consent flow in the consent page's form
+	IdPTokenBox     *token.Box // IdP tokens at rest
 	// ConsentHintBox seals the remembered-consent hint cookie (ADR-0010 §3); nil asks every client
 	// every time.
 	ConsentHintBox *token.Box
@@ -214,6 +222,9 @@ func New(cfg Config) (*Broker, error) {
 	}
 	if cfg.ObserveAssertionAud == nil {
 		cfg.ObserveAssertionAud = func(string) {}
+	}
+	if cfg.ObserveEviction == nil {
+		cfg.ObserveEviction = func() {}
 	}
 	if cfg.RefreshGrace < 0 || cfg.RefreshGrace > MaxRefreshGrace {
 		return nil, errors.New("broker: the refresh grace window must be between 0 and 60 s")

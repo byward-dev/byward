@@ -1420,3 +1420,42 @@ func TestARefreshOfAGrantForAResourceNoLongerServedIsRefused(t *testing.T) {
 		t.Fatalf("refresh of a grant for %s at a server serving only %s: %d %v; want 400 invalid_grant", resourceID, other.URL, res.StatusCode, body["error"])
 	}
 }
+
+// A sign-in past MaxGrantsPerSubject ends the user's oldest grant, never the sign-in: that grant's
+// access token is refused on this replica at once, before the deny list syncs, and its refresh token
+// is refused. The eviction is audited as grant_revoked with reason grant_cap and the user's key, and
+// counted; the new sign-in's code redeems.
+func TestASignInPastTheGrantCapEndsTheUsersOldestGrant(t *testing.T) {
+	evictions := 0
+	e := newEnv(t, func(c *Config) { c.ObserveEviction = func() { evictions++ } })
+	first := e.offline(t)
+	oldest := e.st.GrantIDs()[0]
+	g, err := e.st.Store.Grant(context.Background(), oldest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range MaxGrantsPerSubject - 1 {
+		e.now = e.now.Add(time.Millisecond) // each grant its own CreatedAt, so the oldest is the first
+		e.signIn(t, nil)
+	}
+	if err := e.b.Deny().Sync(context.Background()); err != nil { // fresh, so validNow sees only local adds from here
+		t.Fatal(err)
+	}
+	if evictions != 0 || !e.validNow(t, first["access_token"].(string)) {
+		t.Fatalf("%d evictions at the cap, first token valid %v; want none and valid", evictions, e.validNow(t, first["access_token"].(string)))
+	}
+	e.now = e.now.Add(time.Millisecond)
+	code := e.signIn(t, nil).Query().Get("code")
+	if evictions != 1 || !e.grantGone(t, oldest) {
+		t.Fatalf("%d evictions, oldest grant gone %v; want 1 and gone", evictions, e.grantGone(t, oldest))
+	}
+	if e.validNow(t, first["access_token"].(string)) {
+		t.Fatal("the evicted grant's access token is still valid on this replica")
+	}
+	res, body := e.refresh(t, first["refresh_token"].(string), "")
+	wantOAuthError(t, res, body, http.StatusBadRequest, "invalid_grant")
+	e.oneAuditEvent(t, "grant_revoked", map[string]any{"reason": "grant_cap", "grant_id": oldest, "user_key": g.Subject})
+	if res, body := e.redeem(t, code, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("the new sign-in's code: %d %v", res.StatusCode, body)
+	}
+}

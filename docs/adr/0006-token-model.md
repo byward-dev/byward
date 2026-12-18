@@ -212,3 +212,50 @@ purpose. The 2^32 random-nonce bound of SP 800-38D §8.3 applies per purpose.
 isolation that every replica holding every key undoes. A counter-mode KDF of our own over
 `crypto/hmac`: rejected, it sits outside Go's FIPS module. Sealing with the derived keys in the first
 release: rejected, a replica not yet upgraded, or a rollback, could not open what it sealed.
+
+## Amendment 2026-12-18 (a cap of 100 live sign-in grants per user, #1075)
+
+**Context.** Each sign-in creates a grant that lives for the refresh-token lifetime (30 days by
+default) and can hold sealed IdP tokens. The `/authorize` and `/token` budgets are per client
+address, so a user with a valid IdP account could script sign-ins and grow the store without a bound
+of byward's own. Registered clients are capped (ADR-0008 §3); grants were not.
+
+**Decision.**
+
+1. **At most 100 live sign-in grants per user**, by the user key alone, as revocation keys a user.
+   A sign-in grant is one that holds IdP tokens: every grant of the IdP callback does, and only
+   those. A grant is live until its `ExpiresAt`; a sign-in's grant counts from the callback, before
+   its code is redeemed. The cap is a constant (`MaxGrantsPerSubject` in
+   `internal/broker/broker.go`), not a setting: no legitimate user holds 100 sign-ins at once (one
+   per client and device), and nothing shows an operator needing another value.
+2. **An ID-JAG's grant is not capped** (ADR-0034). It holds no IdP tokens and no refresh token and
+   lives one access lifetime (at most 1 h), and an agent may exchange one per task. Counted, it would
+   evict the user's sign-ins, the oldest grants, without any scripting. It is bounded instead by the
+   `/token` budget, 60 a minute per client address by default: about 3,600 live per address, 614
+   bytes each in PostgreSQL (2.2 MB), which `Collect` removes within 5 minutes of their expiry. It neither
+   counts against the cap nor is evicted by it.
+3. **The oldest goes, never the new sign-in.** A grant past the cap ends the user's oldest live
+   grants (by creation time, then ID) down to one below it, in the store's write that creates the
+   new grant: one SERIALIZABLE transaction on PostgreSQL, retried on 40001 (ADR-0007, amendment
+   2026-11-13), BEGIN IMMEDIATE on SQLite, one lock in memory. Concurrent sign-ins of one user on
+   any replica never leave more than 100.
+4. **An eviction ends the grant as a revocation does, except the consent.** The grant goes with its
+   code and refresh tokens, and its revocation record refuses its access tokens: at once on the
+   replica that evicted it, at their next deny-list sync on the others. The user's consent to the
+   grant's client stays: an eviction is not a security event, and that consent is often the one
+   just given for the new sign-in, which forgetting would drop.
+5. **Audited and counted.** Each eviction is a `grant_revoked` record with `reason` `grant_cap` and
+   the user's key, and counts in `byward_grants_evicted_total` (no labels: a user key is no label).
+
+**Consequences.** The store holds at most 100 sign-in grants per user, whatever their sign-in rate.
+Nothing clears a grant's IdP tokens (`SetIdPTokens` refuses empty ones, and a refresh replaces them
+with new ones), so a sign-in grant counts for its whole life. A user
+with more than 100 live sign-ins loses the oldest without notice: an idle device's client must sign
+in again, and the audit record says why. A scripted user can sign their own oldest devices out,
+nobody else's.
+
+**Considered.** Refusing the new sign-in at the cap (the client cap's way): rejected, it locks the
+user out until a grant expires, up to 30 days, and the sign-in in front of them is the one they
+want. A setting: rejected until an operator shows a need. Counting per user and client: rejected,
+a scripted user can name any number of clients by CIMD. Counting every grant, an ID-JAG's
+included: rejected, an agent exchanging per task would sign the user's devices out.

@@ -332,7 +332,7 @@ func sizeRebuild(t *testing.T) sizingRebuild {
 	now := time.Now()
 	for i := range sizingRevokedGrants {
 		id := fmt.Sprint("revoked-", i)
-		if _, err := wired.Store.CreateGrant(ctx, grantFor(id, now)); err != nil {
+		if _, _, err := wired.Store.CreateGrant(ctx, grantFor(id, now), 0); err != nil {
 			t.Fatal(err)
 		}
 		if err := wired.Store.RevokeGrant(ctx, id, now); err != nil {

@@ -58,7 +58,7 @@ func open(t *testing.T, dir, counter string) *Store {
 func TestRotateRacingAcrossProcessesHasOneWinner(t *testing.T) {
 	dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
 	a, b := open(t, dir, counter), open(t, dir, counter)
-	if _, err := a.CreateGrant(ctx, grant("g1", "tid:a")); err != nil {
+	if _, _, err := a.CreateGrant(ctx, grant("g1", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	t1 := store.RefreshToken{Hash: sha256.Sum256([]byte("t1")), GrantID: "g1", ClientID: "c", CreatedAt: t0, IdleExpiresAt: t0.Add(time.Hour)}
@@ -111,7 +111,7 @@ func TestRevokeSubjectRacingCreateGrantAcrossProcessesLeavesNoCoveredGrant(t *te
 		var wg sync.WaitGroup
 		wg.Go(func() {
 			<-start
-			if _, err := a.CreateGrant(ctx, grant(subject, subject)); err != nil && !errors.Is(err, store.ErrRevoked) {
+			if _, _, err := a.CreateGrant(ctx, grant(subject, subject), 0); err != nil && !errors.Is(err, store.ErrRevoked) {
 				t.Errorf("CreateGrant %s: %v", subject, err)
 			}
 		})
@@ -145,7 +145,7 @@ func TestRevokeAllRacingCreateGrantAcrossProcessesLeavesNoCoveredGrant(t *testin
 		var wg sync.WaitGroup
 		wg.Go(func() {
 			<-start
-			if _, err := proxy.CreateGrant(ctx, g); err != nil && !errors.Is(err, store.ErrRevoked) {
+			if _, _, err := proxy.CreateGrant(ctx, g, 0); err != nil && !errors.Is(err, store.ErrRevoked) {
 				t.Errorf("CreateGrant %s: %v", id, err)
 			}
 		})
@@ -167,7 +167,7 @@ func TestRevokeAllRacingCreateGrantAcrossProcessesLeavesNoCoveredGrant(t *testin
 func TestTheDatabaseFileOperatorsBackUpIsNamedBywardDB(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	s := open(t, dir, filepath.Join(t.TempDir(), "writes"))
-	if _, err := s.CreateGrant(ctx, grant("g1", "tid:a")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "byward.db")); err != nil {
@@ -194,7 +194,7 @@ func TestDatabaseFilesAreOwnerOnly(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "state")
 			tc.setup(t, dir)
 			s := open(t, dir, filepath.Join(t.TempDir(), "writes"))
-			if _, err := s.CreateGrant(ctx, grant("g1", "tid:a")); err != nil {
+			if _, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0); err != nil {
 				t.Fatal(err)
 			}
 			fi, err := os.Stat(dir)
@@ -250,7 +250,7 @@ func TestOpenRefusesBadPaths(t *testing.T) {
 func TestPercentInThePathOpensThatFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "x%2541")
 	s := open(t, dir, filepath.Join(t.TempDir(), "writes"))
-	if _, err := s.CreateGrant(ctx, grant("g1", "tid:a")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(filepath.Join(dir, fileName))
@@ -380,7 +380,7 @@ func TestUnwritableStateDirectoryFailsOpen(t *testing.T) {
 func TestStateSurvivesReopen(t *testing.T) {
 	dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
 	s := open(t, dir, counter)
-	if _, err := s.CreateGrant(ctx, grant("g1", "tid:a")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	must(t, s.Close())
@@ -507,13 +507,13 @@ func TestAnOperatorOpenFindsTheStoreOrCreatesNothing(t *testing.T) {
 func TestAnOperatorOpenFindsARestore(t *testing.T) {
 	dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
 	s := open(t, dir, counter)
-	if _, err := s.CreateGrant(ctx, grant("old", "tid:a")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("old", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	must(t, s.Close())
 	backup := copyDB(t, dir)
 	s = open(t, dir, counter)
-	if _, err := s.CreateGrant(ctx, grant("after-backup", "tid:a")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("after-backup", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	must(t, s.Close())
@@ -570,7 +570,7 @@ func snapshot(t *testing.T, path string) string {
 func TestRestoredDatabaseStartsANewEpochOnce(t *testing.T) {
 	dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
 	s := open(t, dir, counter)
-	if _, err := s.CreateGrant(ctx, grant("old", "tid:a")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("old", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	old := store.RefreshToken{Hash: sha256.Sum256([]byte("old")), GrantID: "old", ClientID: "c", CreatedAt: t0, IdleExpiresAt: t0.Add(time.Hour)}
@@ -584,7 +584,7 @@ func TestRestoredDatabaseStartsANewEpochOnce(t *testing.T) {
 	backup := copyDB(t, dir) // the operator's backup
 
 	s = open(t, dir, counter)
-	if _, err := s.CreateGrant(ctx, grant("after-backup", "tid:a")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("after-backup", "tid:a"), 0); err != nil {
 		t.Fatal(err)
 	}
 	must(t, s.Close())
@@ -605,7 +605,7 @@ func TestRestoredDatabaseStartsANewEpochOnce(t *testing.T) {
 	if _, err := r.Consent(ctx, forgotten.Key); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a remembered consent survived the restore: %v (a revoke-user after the backup would come undone)", err)
 	}
-	g, err := r.CreateGrant(ctx, grant("new", "tid:a"))
+	g, _, err := r.CreateGrant(ctx, grant("new", "tid:a"), 0)
 	if err != nil || g.Epoch != 2 {
 		t.Fatalf("new grant: %+v, %v; want epoch 2", g, err)
 	}
@@ -644,7 +644,7 @@ func TestOnlyACounterMirrorAheadOfTheDatabaseIsARestore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, counter := t.TempDir(), filepath.Join(t.TempDir(), "writes")
 			s := open(t, dir, counter)
-			if _, err := s.CreateGrant(ctx, grant("g1", "tid:a")); err != nil {
+			if _, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0); err != nil {
 				t.Fatal(err)
 			}
 			writes, _, err := readCounter(counter)
@@ -728,7 +728,7 @@ func TestAFailedCounterWriteStoresNothingAndIsNamedWithoutAPath(t *testing.T) {
 			counter := filepath.Join(cdir, "writes")
 			s := open(t, t.TempDir(), counter)
 			tc.breakIt(t, cdir, counter)
-			_, err := s.CreateGrant(ctx, grant("g1", "tid:a"))
+			_, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0)
 			var cause syscall.Errno
 			if !errors.As(err, &cause) || !slices.Contains(tc.causes, cause) || err.Error() != "sqlite store: "+tc.named+": "+cause.Error() || strings.Contains(err.Error(), cdir) {
 				t.Fatalf("CreateGrant = %v, want the %s named and one of %v, alone", err, tc.named, tc.causes)
@@ -771,7 +771,7 @@ func TestACounterFileThatCannotBeSyncedOrClosedIsNamedWithoutItsPath(t *testing.
 			for _, b := range tc.breakIt {
 				b()
 			}
-			_, err := s.CreateGrant(ctx, grant("g1", "tid:a"))
+			_, _, err := s.CreateGrant(ctx, grant("g1", "tid:a"), 0)
 			if err == nil || err.Error() != tc.want || !errors.Is(err, syscall.EIO) {
 				t.Fatalf("CreateGrant = %q, want %q", err, tc.want)
 			}
@@ -1070,7 +1070,7 @@ func TestARenewalTooSmallToMatterIsNotWritten(t *testing.T) {
 // happen.
 func TestAReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.T) {
 	s := openTemp(t)
-	if _, err := s.CreateGrant(ctx, grant("g", "tid:alice")); err != nil {
+	if _, _, err := s.CreateGrant(ctx, grant("g", "tid:alice"), 0); err != nil {
 		t.Fatal(err)
 	}
 	tok := func(n byte) store.RefreshToken {

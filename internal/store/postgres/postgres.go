@@ -113,14 +113,18 @@ func (s *Store) Close() error {
 // epochSQL is the store's current epoch, read in each statement that needs it (ADR-0007 §9).
 const epochSQL = "(SELECT value FROM meta WHERE key = 'epoch')"
 
-// CreateGrant implements store.Grants. SERIALIZABLE makes the cut-off check and the insert one
-// step against a concurrent RevokeSubject or RevokeAll on any replica (store.Grants.CreateGrant).
-func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, error) {
+// CreateGrant implements store.Grants. SERIALIZABLE makes the cut-off check, the grant cap and the
+// insert one step against a concurrent RevokeSubject, RevokeAll or CreateGrant on any replica
+// (store.Grants.CreateGrant): two sign-ins of one subject at the cap each read the other's range,
+// so one fails with 40001 and is retried, and counts the other's grant.
+func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (store.Grant, []string, error) {
 	if err := g.CheckNew(); err != nil {
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
 	var epoch int64
+	var evicted []string
 	err := s.write(ctx, func(tx pgx.Tx) error {
+		evicted = nil // a retried attempt starts afresh
 		if err := mustNotExist(ctx, tx, "SELECT EXISTS (SELECT 1 FROM grants WHERE id = $1)", g.ID); err != nil {
 			return err
 		}
@@ -132,6 +136,19 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, er
 		if revoked {
 			return store.ErrRevoked
 		}
+		if limit > 0 && len(g.IdPTokens) > 0 {
+			ids, err := oldestLive(ctx, tx, g, limit)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				// The user's consents stay: an eviction is not a security event (store.Grants.CreateGrant).
+				if err := endGrant(ctx, tx, id, g.CreatedAt); err != nil {
+					return err
+				}
+			}
+			evicted = ids
+		}
 		return tx.QueryRow(ctx, `INSERT INTO grants
 			(id, client_id, subject, issuer, resource, scopes, idp_tokens, created_at, expires_at, epoch)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+epochSQL+`) RETURNING epoch`,
@@ -139,10 +156,30 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant) (store.Grant, er
 			ts(g.CreatedAt), ts(g.ExpiresAt)).Scan(&epoch)
 	})
 	if err != nil {
-		return store.Grant{}, err
+		return store.Grant{}, nil, err
 	}
 	g.Epoch = epoch
-	return g.Clone(), nil
+	return g.Clone(), evicted, nil
+}
+
+// oldestLive is the IDs of g's subject's oldest live grants holding IdP tokens (by created_at, then id) that must go
+// for g to be within limit, oldest first: none while the subject holds fewer than limit. sqlite's
+// oldestLive is its twin.
+func oldestLive(ctx context.Context, tx pgx.Tx, g store.Grant, limit int) ([]string, error) {
+	var n int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM grants WHERE subject = $1 AND expires_at > $2 AND octet_length(idp_tokens) > 0",
+		g.Subject, ts(g.CreatedAt)).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n < limit {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, "SELECT id FROM grants WHERE subject = $1 AND expires_at > $2 AND octet_length(idp_tokens) > 0 ORDER BY created_at, id LIMIT $3",
+		g.Subject, ts(g.CreatedAt), n-limit+1)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Grant implements store.Grants.
@@ -724,6 +761,13 @@ func revokeGrant(ctx context.Context, tx pgx.Tx, id string, at time.Time) error 
 	if err := forgetGrant(ctx, tx, id); err != nil {
 		return err
 	}
+	return endGrant(ctx, tx, id, at)
+}
+
+// endGrant deletes grant id with its code and refresh tokens (ON DELETE CASCADE) and refuses every
+// token issued up to at; revokeGrant is endGrant after forgetting the consents, and the grant cap
+// (CreateGrant) is endGrant alone. ErrNotFound when there is no such grant.
+func endGrant(ctx context.Context, tx pgx.Tx, id string, at time.Time) error {
 	tag, err := tx.Exec(ctx, "DELETE FROM grants WHERE id = $1", id)
 	if err != nil {
 		return err
