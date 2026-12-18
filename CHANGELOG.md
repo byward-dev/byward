@@ -253,6 +253,11 @@ What changed in each byward release, for the operators who run it. The format fo
   finds its grant revoked by the other's reuse, and is now answered `400 invalid_grant` with a WARN log.
   Before, it answered `500 server_error` and logged an ERROR. Either way, no token left and the grant
   stayed revoked.
+- **Two distinct `resource` parameters are refused with `invalid_target` in either order** at
+  `/authorize`, the code and refresh grants and ID-JAG redemption
+  ([#1118](https://github.com/byward-dev/byward/pull/1118), [#1107](https://github.com/byward-dev/byward/issues/1107)). Before, only the first was read, so
+  `resource=<ours>&resource=<other>` was accepted for ours alone and the reverse order refused (RFC 8707
+  §2). The same value sent twice is still accepted. No MCP client known to us sends two.
 - **A request a 2025-11-25 upstream sends on its session's `GET` stream is answered** behind a gateway
   resource ([#1095](https://github.com/byward-dev/byward/pull/1095), [#1089](https://github.com/byward-dev/byward/issues/1089)): a `ping` with its empty result,
   an `elicitation/create` with `-32602`, audited and counted with the reason `no_call`, and any other

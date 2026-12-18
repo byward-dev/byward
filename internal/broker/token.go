@@ -200,7 +200,12 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if desc, foreign := b.foreignResource(f.Get("resource")); foreign {
+	param, desc, ok := resourceParam(f)
+	if !ok {
+		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
+		return
+	}
+	if desc, foreign := b.foreignResource(param); foreign {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
 		return
 	}
@@ -211,7 +216,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 	}
 	r = forResource(r, res)
 	// Before the code is spent: a client that names another resource may retry with the right one.
-	if desc, other := otherResource(f.Get("resource"), res); other {
+	if desc, other := otherResource(param, res); other {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
 		return
 	}
