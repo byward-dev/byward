@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -184,15 +184,14 @@ func TestALinkToAResourceTheCallerMayNotReadIsLeftUnprefixed(t *testing.T) {
 // link to one of its resources keeps the prefixed form; reading it answers that the upstream is
 // unavailable instead of a name the client could never follow (#1011).
 func TestALinkToALeftOutUpstreamsResourceKeepsItsPrefix(t *testing.T) {
-	var later atomic.Int64
-	now := func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
+	clock := fakeclock.New(time.Now())
 	a, b := linking(map[string]string{"x": `{"resultType":"complete","content":[{"type":"resource_link","uri":"file:///x","name":"n"}]}`})
-	g, _ := newGateway(t, now, a, b)
+	g, _ := newGateway(t, clock.Now, a, b)
 	postAs(g, "user", "alice", "resources/list", "", time.Time{})
 	a.mu.Lock()
 	a.listError = map[string]int{"resources/list": -32603}
 	a.mu.Unlock()
-	later.Store(int64(2 * time.Minute))
+	clock.Advance(2 * g.c.CacheFor)
 	_, out := postAs(g, "user", "alice", "tools/call", `"name":"a_x"`, time.Time{})
 	if got := uris(t, out, []any{"content", 0, "uri"}); !slices.Equal(got, []string{"a+file:///x"}) {
 		t.Errorf("link %q, want a+file:///x from a's last good list", got)
