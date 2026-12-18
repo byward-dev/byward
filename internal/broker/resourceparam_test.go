@@ -1,13 +1,18 @@
 package broker
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/url"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
-// otherResourceID is a resource this server does not serve.
-const otherResourceID = "https://other.example/mcp"
+// foreignResourceID is a resource this server does not serve.
+const foreignResourceID = "https://other.example/mcp"
 
 // resourceOrders are the resource parameters of a request with two values: two distinct ones, in
 // either order, are refused with invalid_target, since a token is for one resource alone and the
@@ -17,8 +22,8 @@ var resourceOrders = []struct {
 	values  []string
 	refused bool
 }{
-	{"ours, then another", []string{resourceID, otherResourceID}, true},
-	{"another, then ours", []string{otherResourceID, resourceID}, true},
+	{"ours, then a foreign one", []string{resourceID, foreignResourceID}, true},
+	{"a foreign one, then ours", []string{foreignResourceID, resourceID}, true},
 	{"ours twice", []string{resourceID, resourceID}, false},
 }
 
@@ -113,5 +118,69 @@ func TestAnIDJAGRedemptionWithTwoResourcesIsRefusedInEitherOrder(t *testing.T) {
 				t.Fatalf("the redemption without a resource: %d %v, want a token: the refusal spent the ID-JAG", status, body)
 			}
 		})
+	}
+}
+
+// resourceParam takes one value, sent once or more, and refuses two distinct ones wherever they sit.
+func TestResourceParam(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		values  []string
+		want    string
+		refused bool
+	}{
+		{"none", nil, "", false},
+		{"one empty", []string{""}, "", false},
+		{"two empty", []string{"", ""}, "", false},
+		{"ours", []string{resourceID}, resourceID, false},
+		{"ours three times", []string{resourceID, resourceID, resourceID}, resourceID, false},
+		{"a foreign one twice", []string{foreignResourceID, foreignResourceID}, foreignResourceID, false},
+		{"ours, then a foreign one", []string{resourceID, foreignResourceID}, "", true},
+		{"a foreign one, then ours", []string{foreignResourceID, resourceID}, "", true},
+		{"a foreign one third", []string{resourceID, resourceID, foreignResourceID}, "", true},
+		{"empty, then ours", []string{"", resourceID}, "", true},
+		{"ours, then empty", []string{resourceID, ""}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			param, desc, ok := resourceParam(url.Values{"resource": tc.values})
+			if ok == tc.refused || param != tc.want {
+				t.Fatalf("resourceParam(%q) = %q, %q, %v; want %q, refused %v", tc.values, param, desc, ok, tc.want, tc.refused)
+			}
+			if tc.refused && desc != "this server issues a token for one resource at a time: send one resource parameter" {
+				t.Fatalf("resourceParam(%q) description %q", tc.values, desc)
+			}
+		})
+	}
+}
+
+// The request's resource parameter is read in resourceParam alone, so no endpoint or later grant reads
+// its first value only (#1107): the literal "resource" appears in no other function of the package.
+func TestOnlyResourceParamReadsTheParameter(t *testing.T) {
+	fset := token.NewFileSet()
+	readers := 0
+	for _, path := range gosource.Package(t, ".") {
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			name := "package level"
+			if fn, ok := d.(*ast.FuncDecl); ok {
+				name = fn.Name.Name
+			}
+			ast.Inspect(d, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && lit.Value == `"resource"` {
+					if name != "resourceParam" {
+						t.Errorf("%s: %s reads the resource parameter; call resourceParam", fset.Position(lit.Pos()), name)
+					} else {
+						readers++
+					}
+				}
+				return true
+			})
+		}
+	}
+	if readers != 1 {
+		t.Errorf("resourceParam reads the resource parameter %d times, want 1", readers)
 	}
 }
