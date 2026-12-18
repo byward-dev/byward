@@ -194,7 +194,7 @@ What changed in each byward release, for the operators who run it. The format fo
   list now does too, at startup and in `byward check --offline`, named by place and never by value.
   A `BYWARD_TRUSTED_PROXIES` range of `0.0.0.0/0` or `::/0` is a warning too: it lets any client choose
   the address it is rate-limited by and the `remote_ip` that is logged
-  ([#1104](https://github.com/byward-dev/byward/issues/1104)).
+  ([#1108](https://github.com/byward-dev/byward/pull/1108), [#1104](https://github.com/byward-dev/byward/issues/1104)).
 
 ### Changed
 
