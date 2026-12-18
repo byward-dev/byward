@@ -219,6 +219,7 @@ func TestToolsAreScopedOnlyForARequestThatOptsIntoAnAddOnTheResourceServes(t *te
 			}
 		})
 	}
+	// one upstream: the instances told apart here are kinds; addOnGateway's two upstreams tell groups apart.
 	withAll, _ := newGateway(t, time.Now, &fakeUpstream{name: "d", tools: []string{"x"}, prompts: []string{"p"}, uris: []string{"file:///r"}})
 	withAll.c.AddOns = []AddOn{Groups{}}
 	for _, k := range []*Kind{Prompts, Resources} { // groups hold tools only: prompts and resources stay listed
@@ -285,6 +286,7 @@ func TestGroupsAnswerAsTheDraftShapesThem(t *testing.T) {
 	if w := postID(g, alice, "groups/list", ""); !strings.Contains(w.Body.String(), `"code":-32601`) {
 		t.Errorf("groups/list without the add-on: %s, want method not found", w.Body)
 	}
+	// one upstream: how many groups one upstream's tools make; addOnGateway's two upstreams tell groups apart.
 	several, _ := newGateway(t, time.Now, &fakeUpstream{name: "d", tools: []string{"x", "y"}})
 	several.c.AddOns = []AddOn{Groups{}}
 	if got := groupNames(t, postID(several, alice, "groups/list", "")); !slices.Equal(got, []string{"d"}) {
