@@ -2,11 +2,14 @@ package broker
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -51,30 +54,64 @@ func TestCookiePolicy(t *testing.T) {
 // the broker sets is named from it: each setCookie call names one of the broker's cookie-name
 // functions (or, to expire a login, the cookie read back under one), each hostPrefixed call begins
 // with one of the list's consts, and each name function's cookie, in both modes, begins with a list
-// entry once its __Host- prefix is gone. So a new cookie that the list misses fails here.
+// entry once its __Host- prefix is gone. The calls are found in the parsed source, however they are
+// spelt, and setCookie is the package's one http.SetCookie call. So a new cookie that the list misses
+// fails here.
 func TestEveryCookieTheBrokerSetsIsNamedInCookieNames(t *testing.T) {
 	if got, want := CookieNames(), []string{"byw_login_", "byw_consent_", "byw_hint_"}; !slices.Equal(got, want) {
 		t.Fatalf("CookieNames() = %q, want %q", got, want)
 	}
-	named := []string{"b.cookieName(", "b.bindingCookie()", "b.hintCookie()", "c.Name"} // c: expireLogin's, read back by cookieName
-	setCookie := regexp.MustCompile(`setCookie\(w, ([^,]+),`)
-	hostPrefixed := regexp.MustCompile(`hostPrefixed\(([^)]*)\)`)
+	named := []string{"b.cookieName(", "b.bindingCookie()", "b.hintCookie()"}
+	consts := []string{"loginPrefix", "consentPrefix", "hintPrefix"}
+	calls := map[string]int{}
+	fset := token.NewFileSet()
 	for _, p := range gosource.Package(t, ".") {
-		src, err := os.ReadFile(p) //nolint:gosec // G304: this package's own sources
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range setCookie.FindAllSubmatch(src, -1) {
-			if !slices.ContainsFunc(named, func(n string) bool { return strings.HasPrefix(string(m[1]), n) }) {
-				t.Errorf("%s sets a cookie named by %s, not by one of the broker's cookie-name functions", p, m[1])
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
 			}
+			ast.Inspect(fd, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				at := fset.Position(call.Pos())
+				switch fn := types.ExprString(sel); {
+				case sel.Sel.Name == "setCookie":
+					calls["setCookie"]++
+					name := types.ExprString(call.Args[1])
+					expiresLogin := fd.Name.Name == "expireLogin" && name == "c.Name" // c: read back by cookieName
+					if !expiresLogin && !slices.ContainsFunc(named, func(n string) bool { return strings.HasPrefix(name, n) }) {
+						t.Errorf("%s sets a cookie named by %s, not by one of the broker's cookie-name functions", at, name)
+					}
+				case sel.Sel.Name == "hostPrefixed":
+					calls["hostPrefixed"]++
+					var first *ast.Ident // of a concatenation
+					if bin, ok := call.Args[0].(*ast.BinaryExpr); ok && bin.Op == token.ADD {
+						first, _ = bin.X.(*ast.Ident)
+					}
+					if first == nil || !slices.Contains(consts, first.Name) {
+						t.Errorf("%s names a cookie %s, which begins with none of CookieNames' consts", at, types.ExprString(call.Args[0]))
+					}
+				case fn == "http.SetCookie":
+					calls[fn]++
+				}
+				return true
+			})
 		}
-		for _, m := range hostPrefixed.FindAllSubmatch(src, -1) {
-			arg := string(m[1])
-			if arg != "name string" && !slices.ContainsFunc([]string{"loginPrefix + ", "consentPrefix + ", "hintPrefix + "}, func(c string) bool { return strings.HasPrefix(arg, c) }) {
-				t.Errorf("%s names a cookie %s, which begins with none of CookieNames' consts", p, arg)
-			}
-		}
+	}
+	// Today 5 setCookie calls and 3 hostPrefixed ones: a scan that finds none checks nothing.
+	if calls["setCookie"] == 0 || calls["hostPrefixed"] == 0 || calls["http.SetCookie"] != 1 {
+		t.Errorf("calls found = %v: want setCookie and hostPrefixed calls, and one http.SetCookie, setCookie's own", calls)
 	}
 	for _, secure := range []bool{true, false} {
 		b := &Broker{cfg: Config{SecureCookies: secure, Issuer: "https://mcp.example.com"}}
