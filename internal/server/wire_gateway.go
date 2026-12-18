@@ -34,24 +34,38 @@ const (
 )
 
 // noAuthSessionLifetime bounds a gateway resource's 2025-11-25 session without authentication, which
-// has no refresh-token-lifetime to take it from. Its key is the process's own (noAuthSessions), so a
+// has no refresh-token-lifetime to take it from. Its key is the process's own (noAuthSeals), so a
 // restart ends every session sooner anyway.
 const noAuthSessionLifetime = 24 * time.Hour
 
-// noAuthSessions seals gateway resources' 2025-11-25 sessions without authentication, which has no
-// key directory: with a key ring made at start (token.NewEphemeralKeyRing), so the session state is
-// still sealed (ADR-0036 §17, P5-6), but opens on this replica only, and not after a restart, where the
-// client gets 404 and initializes again.
-func noAuthSessions(o Observability) (gateway.Sessions, error) {
+// gatewaySeals are what a gateway resource seals: its 2025-11-25 client sessions (ADR-0036 §10) and
+// its parked calls' requestState (§3 as amended), each with a purpose of its own.
+type gatewaySeals struct {
+	sessions gateway.Sessions
+	parks    gateway.Parks
+}
+
+// noAuthSeals seals gateway resources' 2025-11-25 sessions and parked calls without authentication,
+// which has no key directory: with a key ring made at start (token.NewEphemeralKeyRing), so the
+// session state is still sealed (ADR-0036 §17, P5-6), but opens on this replica only, and not after a
+// restart, where the client gets 404 and initializes again (a parked call ends with its process
+// anyway). Its calls park only on a store one replica holds (gateway.Parks.Shared: cfg's PostgreSQL
+// store is shared).
+func noAuthSeals(o Observability, cfg *config.Config) (gatewaySeals, error) {
 	ring, err := token.NewEphemeralKeyRing()
 	if err != nil {
-		return gateway.Sessions{}, err
+		return gatewaySeals{}, err
 	}
 	box, err := token.NewBox(ring, token.PurposeGatewaySession, nil)
 	if err != nil {
-		return gateway.Sessions{}, err
+		return gatewaySeals{}, err
 	}
-	return gateway.Sessions{Box: box, Lifetime: noAuthSessionLifetime, Rejected: sessionRejected(o.Audit)}, nil
+	state, err := token.NewBox(ring, token.PurposeRequestState, nil)
+	if err != nil {
+		return gatewaySeals{}, err
+	}
+	return gatewaySeals{sessions: gateway.Sessions{Box: box, Lifetime: noAuthSessionLifetime, Rejected: sessionRejected(o.Audit)},
+		parks: gateway.Parks{Box: state, Shared: cfg.StorePostgresDSN != "", PerCaller: MaxParkedPerCaller}}, nil // as wire.go's unit
 }
 
 // sessionRejected audits a gateway session ID refused, as mcpsession audits a direct resource's
@@ -69,14 +83,14 @@ func sessionRejected(a *audit.Log) func(*http.Request, string) {
 // resource, and gives the request's audit record what the gateway read from the body and where it sent the request. Its background
 // retries of left-out upstreams end with ctx, the server's lifetime, or once revoked says their
 // caller was revoked (nil without authentication), and never write a request's audit record
-// (retryContext). sessions seals its 2025-11-25 clients'.
-func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, sessions gateway.Sessions, changes listChanges, log *slog.Logger, o Observability) *gateway.Gateway {
+// (retryContext). seals seals its 2025-11-25 clients' sessions and its parked calls.
+func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Handler, revoked func(resource.Identity) bool, seals gatewaySeals, changes listChanges, log *slog.Logger, o Observability) *gateway.Gateway {
 	ups := make([]gateway.Upstream, len(handlers))
 	for j, h := range handlers { // r.Gateway's order
 		u := &r.Gateway[j]
 		ups[j] = gateway.Upstream{Name: u.Name, URL: urlOf(u), Handler: admit(MaxInFlight, MaxStreams, o.Metrics, metrics.Upstream{Resource: r.Name, Name: u.Name}, h)}
 	}
-	return gateway.New(gateway.Config{Upstreams: ups, Resource: r.Name, Sessions: sessions, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
+	return gateway.New(gateway.Config{Upstreams: ups, Resource: r.Name, Sessions: seals.sessions, Parks: seals.parks, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
 		Lifetime: ctx, Detach: retryContext, Revoked: revoked, Changes: changes.hub, Events: changes.events, Replica: changes.replica,
 		Omitted: func(req *http.Request, k *gateway.Kind, upstream, reason string) {
@@ -84,6 +98,11 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
 		},
 		Contended: func(upstream string) { o.Metrics.ListenerContended(metrics.Upstream{Resource: r.Name, Name: upstream}) },
+		AskRefused: func(req *http.Request, upstream, method, reason string) {
+			user, _ := signedInUser(req)
+			o.Audit.Record(req, audit.Event{Name: audit.UpstreamRequestRefused, Outcome: audit.Failure, Reason: reason, UserKey: user, Resource: r.Name, Upstream: upstream, MCPMethod: method})
+			o.Metrics.UpstreamRequestRefused(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)
+		},
 		Hidden: func(k *gateway.Kind, upstream, name string) {
 			e := audit.Event{Outcome: audit.Success, Resource: r.Name, Upstream: upstream}
 			why, field := whyHidden(k.Noun), ""

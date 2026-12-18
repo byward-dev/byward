@@ -21,6 +21,7 @@ func TestNewBoxTakesOnlyTheBoxPurposes(t *testing.T) {
 		{PurposeConsentHint, "consent-hint", true},
 		{PurposeMCPSession, "mcp-session", true},
 		{PurposeGatewaySession, "gateway-session", true},
+		{PurposeRequestState, "request-state", true},
 		{PurposeAccessToken, "access-token", false},
 		{PurposeCode, "code", false},
 		{"logins", "logins", false},

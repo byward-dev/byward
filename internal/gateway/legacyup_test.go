@@ -23,7 +23,8 @@ import (
 // 404 for a session it does not hold, refuses a request ID used before in the session with 400 (as
 // 2025-11-25 requires; go-sdk refuses an in-flight duplicate), and ends one at DELETE. tools/list
 // lists x; tools/call answers "<session>:<tool>", first asking ask (a request of its own) on the
-// call's stream when it is set, and waiting for the answer. listPad and callPad pad those answers;
+// call's stream when it is set, and waiting for the answer (rounds times, each ask with an ID of its
+// own: up-1, up-2, ... across the upstream's calls). listPad and callPad pad those answers;
 // trail writes that many bytes of SSE comment after the call's answer, in its write. It records what it was
 // sent, and which requests were byward's own (Own). A GET is answered 405, as by a server that offers
 // no GET stream, unless notices is set (get); a second GET stream in a session gets 409, as the
@@ -39,6 +40,12 @@ type legacyUpstream struct {
 	script  []int           // when set, the status of each next GET in turn, before noGet; 200 for a stream
 	probe   func(http.ResponseWriter)
 	ask     string        // a method the upstream asks during a call
+	rounds  int           // how many times it asks ask in one call; once when 0
+	stall   bool          // after the last answer, it answers the call never, until byward cancels it
+	mode    string        // the mode of each ask, in its params; none when ""
+	burst   bool          // its first ask comes with a second one in the same write, which it never waits for
+	listAsk bool          // tools/list asks ask too, once, before it lists
+	failAck int           // when set, the status byward's answers to its requests get, unread by the call
 	version string        // what initialize answers; LegacyVersion when ""
 	prefix  string        // of the session IDs it gives: "<prefix>s<n>"
 	always  bool          // answer 404 to every request in a session but the initialized notification
@@ -53,15 +60,19 @@ type legacyUpstream struct {
 	live    map[string]bool
 	ids     map[string]bool // "<session>/<id>" of each request
 	inits   []string        // the subject of each initialize
+	caps    []string        // the capabilities each initialize declared
 	deletes []string        // "<session>/<subject>" of each DELETE
 	probes  int
 	calls   []*http.Request
 	bodies  []string
-	answers []string // what byward answered the upstream's requests
-	answer  chan string
-	owns    []string // the method of each request that was byward's own ("answer" for an answer, DELETE)
-	cancels []string // the requestId of each notifications/cancelled
-	sent    []string // the Mcp-Session-Id of every request it got, as sent, refused ones too
+	answers []string               // what byward answered the upstream's requests
+	outside int                    // answers that were not WithinCall: each would need an in-flight slot of its own
+	asked   int                    // asks sent so far, for their IDs
+	waiting map[string]chan string // by the ID of each ask a call waits on, for byward's answer to it
+	owns    []string               // the method of each request that was byward's own ("answer" for an answer, DELETE)
+	cancels []string               // the requestId of each notifications/cancelled
+	running int                    // calls whose handler has not returned
+	sent    []string               // the Mcp-Session-Id of every request it got, as sent, refused ones too
 }
 
 // get answers a GET: 405 without notices; else, in a live session, an event stream of each message
@@ -139,7 +150,8 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params struct {
-			Name string `json:"name"`
+			Name         string          `json:"name"`
+			Capabilities json.RawMessage `json:"capabilities"`
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &m)
@@ -194,6 +206,7 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s := fmt.Sprint(f.prefix, "s", f.n)
 		f.live[s] = true
 		f.inits = append(f.inits, id.Subject)
+		f.caps = append(f.caps, string(m.Params.Capabilities))
 		version := f.version
 		f.mu.Unlock()
 		if version == "" {
@@ -218,8 +231,15 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls, f.bodies = append(f.calls, r.Clone(context.Background())), append(f.bodies, string(body))
 	if m.Method == "" { // byward's answer to the upstream's request
 		f.answers = append(f.answers, string(body))
-		ch := f.answer
+		if !WithinCall(r.Context()) {
+			f.outside++
+		}
+		ch, fail := f.waiting[strings.Trim(string(m.ID), `"`)], f.failAck
 		f.mu.Unlock()
+		if fail != 0 {
+			w.WriteHeader(fail)
+			return
+		}
 		if ch != nil {
 			ch <- string(body)
 		}
@@ -227,10 +247,6 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ask := f.ask
-	if ask != "" && f.answer == nil {
-		f.answer = make(chan string, 1)
-	}
-	ch := f.answer
 	f.mu.Unlock()
 	switch m.Method {
 	case "notifications/initialized":
@@ -247,7 +263,23 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
-		writeMsg(w, m.ID, map[string]any{"tools": []map[string]any{{"name": "x", "description": strings.Repeat("d", f.listPad), "inputSchema": map[string]any{"type": "object"}}}})
+		tools := map[string]any{"tools": []map[string]any{{"name": "x", "description": strings.Repeat("d", f.listPad), "inputSchema": map[string]any{"type": "object"}}}}
+		if !f.listAsk {
+			writeMsg(w, m.ID, tools)
+			return
+		}
+		id, ch := f.nextAsk()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, f.askEvent(id, ask, 1))
+		w.(http.Flusher).Flush()
+		select {
+		case <-ch:
+		case <-r.Context().Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": tools})
+		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 	case "tools/call":
 		text := session + ":" + m.Params.Name
 		if ask == "" && f.trail == 0 {
@@ -260,18 +292,68 @@ func (f *legacyUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n: %s\n\n", b, strings.Repeat("c", f.trail))
 			return
 		}
+		f.mu.Lock()
+		f.running++
+		rounds := max(f.rounds, 1)
+		f.mu.Unlock()
+		defer func() { f.mu.Lock(); f.running--; f.mu.Unlock() }()
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"up-1\",\"method\":%q,\"params\":{}}\n\n", ask)
-		w.(http.Flusher).Flush()
-		select {
-		case got := <-ch:
-			text += ":" + got
-		case <-time.After(5 * time.Second):
-			text += ":no answer"
+		for i := 1; i <= rounds; i++ {
+			id, ch := f.nextAsk()
+			events := f.askEvent(id, ask, i)
+			if f.burst && i == 1 { // in the same write, so byward has read it before the call ends
+				extra, _ := f.nextAsk()
+				events += f.askEvent(extra, ask, i)
+			}
+			_, _ = io.WriteString(w, events)
+			w.(http.Flusher).Flush()
+			select {
+			case got := <-ch:
+				text += ":" + got
+			case <-r.Context().Done(): // byward cancelled the call
+				return
+			case <-time.After(5 * time.Second):
+				text += ":no answer"
+			}
+		}
+		if f.stall {
+			<-r.Context().Done()
+			return
 		}
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}})
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 	}
+}
+
+// nextAsk is the ID of the upstream's next ask, and where byward's answer to it arrives.
+func (f *legacyUpstream) nextAsk() (string, chan string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	id, ch := fmt.Sprint("up-", f.asked), make(chan string, 1)
+	if f.waiting == nil {
+		f.waiting = map[string]chan string{}
+	}
+	f.waiting[id] = ch
+	return id, ch
+}
+
+// askEvent is the SSE event of ask, request id of round, in f.mode.
+func (f *legacyUpstream) askEvent(id, ask string, round int) string {
+	params := map[string]any{"message": fmt.Sprint("round ", round)}
+	if f.mode != "" {
+		params["mode"] = f.mode
+	}
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": ask, "params": params})
+	return "event: message\ndata: " + string(b) + "\n\n"
+}
+
+// cancelled is the requestId of each notifications/cancelled the upstream got, and whether every
+// call's handler has returned.
+func (f *legacyUpstream) cancelled() ([]string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.cancels), f.running == 0
 }
 
 // wait holds r while f.hold is set, until hold is closed or r's sender gives up; f.mu is held, and
@@ -310,14 +392,21 @@ func (f *legacyUpstream) record() (inits, deletes []string, probes int) {
 // legacyUpGateway is newGateway over one legacy upstream "l", then a 2026-07-28 one "a", on clock.
 func legacyUpGateway(t *testing.T, clock *fakeclock.Clock, l http.Handler, edit ...func(*Config)) *Gateway {
 	t.Helper()
-	g, _ := newGateway(t, clock.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
+	g, _ := legacyUpGatewayEvents(t, clock, l, edit...)
+	return g
+}
+
+// legacyUpGatewayEvents is legacyUpGateway and the events its gateway tells.
+func legacyUpGatewayEvents(t *testing.T, clock *fakeclock.Clock, l http.Handler, edit ...func(*Config)) (*Gateway, *events) {
+	t.Helper()
+	g, ev := newGateway(t, clock.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 	c := g.c
 	c.Upstreams = append([]Upstream{{Name: "l", Handler: l}}, c.Upstreams...)
 	c.ListTimeout = 5 * time.Second
 	for _, e := range edit {
 		e(&c)
 	}
-	return New(c)
+	return New(c), ev
 }
 
 // answerText is callText of a whole JSON-RPC answer, or the whole answer when it is not a tool result
@@ -549,50 +638,72 @@ func TestIdleAndEvictedSessionsGetADelete(t *testing.T) {
 
 // An upstream that answers 404 has ended the session: it is opened again once, and the request
 // sent again once. One that answers 404 to the new session too is unavailable, never opened again
-// in a loop.
+// in a loop. A session that declared elicitation, for a client that answers one, is reopened alike.
 func TestA404ReopensTheSessionOnceNeverInALoop(t *testing.T) {
-	l := &legacyUpstream{}
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
-	post(g, "tools/call", `"name":"l_x"`, time.Time{}) // opens s1 with the list
-	l.mu.Lock()
-	delete(l.live, "s1") // the upstream restarted
-	l.mu.Unlock()
-	if _, out := post(g, "tools/call", `"name":"l_x"`, time.Time{}); answerText(out) != "s2:x" {
-		t.Errorf("after a 404: %s, want s2:x", answerText(out))
-	}
-	l.mu.Lock()
-	l.always = true
-	l.mu.Unlock()
-	_, out := post(g, "tools/call", `"name":"l_x"`, time.Time{})
-	if res, _ := out["result"].(map[string]any); res == nil || res["isError"] != true {
-		t.Errorf("a 404 to every session: %v, want the proxy's isError answer", out)
-	}
-	if inits, _, _ := l.record(); len(inits) != 3 {
-		t.Errorf("%d sessions opened, want 3: s1, s2 after the first 404, and one more after the next", len(inits))
+	for _, tc := range []struct {
+		name   string
+		client []func(*http.Request)
+	}{
+		{"a client that cannot elicit", nil},
+		{"a client that elicits", []func(*http.Request){elicits(`{}`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &legacyUpstream{}
+			clock := fakeclock.New(time.Now())
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+			post(g, "tools/call", `"name":"l_x"`, time.Time{}, tc.client...) // opens s1 with the list
+			l.mu.Lock()
+			delete(l.live, "s1") // the upstream restarted
+			l.mu.Unlock()
+			if _, out := post(g, "tools/call", `"name":"l_x"`, time.Time{}, tc.client...); answerText(out) != "s2:x" {
+				t.Errorf("after a 404: %s, want s2:x", answerText(out))
+			}
+			l.mu.Lock()
+			l.always = true
+			l.mu.Unlock()
+			_, out := post(g, "tools/call", `"name":"l_x"`, time.Time{}, tc.client...)
+			if res, _ := out["result"].(map[string]any); res == nil || res["isError"] != true {
+				t.Errorf("a 404 to every session: %v, want the proxy's isError answer", out)
+			}
+			if inits, _, _ := l.record(); len(inits) != 3 {
+				t.Errorf("%d sessions opened, want 3: s1, s2 after the first 404, and one more after the next", len(inits))
+			}
+		})
 	}
 }
 
 // A ping the upstream sends during a call gets its empty result. byward declared no capability to
 // the upstream: an elicitation/create gets -32602, as 2025-11-25 tells a client to answer, and any
 // other request -32601. Each answer goes back in the session, and the call then ends with the
-// upstream's own answer.
+// upstream's own answer. Each refusal is told to AskRefused with a method of the spec's, never the
+// upstream's own text; a ping is no refusal.
 func TestARequestTheUpstreamSendsDuringACallIsAnsweredOrRefused(t *testing.T) {
 	for _, c := range []struct {
-		ask  string
-		want string
+		ask      string
+		want     string
+		recorded []string
 	}{
-		{"ping", `"result":{}`},
-		{"elicitation/create", `"code":-32602`},
-		{"sampling/createMessage", `"code":-32601`},
-		{"roots/list", `"code":-32601`},
+		{"ping", `"result":{}`, nil},
+		{"elicitation/create", `"code":-32602`, []string{"l elicitation/create not_declared"}},
+		{"sampling/createMessage", `"code":-32601`, []string{"l sampling/createMessage unsupported"}},
+		{"roots/list", `"code":-32601`, []string{"l roots/list unsupported"}},
+		{"x/secret-name", `"code":-32601`, []string{"l  unsupported"}},
 	} {
 		t.Run(c.ask, func(t *testing.T) {
 			l := &legacyUpstream{ask: c.ask}
-			g := legacyUpGateway(t, fakeclock.New(time.Now()), l)
+			g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), l)
 			_, out := post(g, "tools/call", `"name":"l_x"`, time.Time{})
 			text := answerText(out)
 			if !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"id":"up-1"`) || !strings.Contains(text, c.want) {
 				t.Errorf("the call answered %s; want it to end after the upstream got %s for its request up-1", text, c.want)
+			}
+			if got := ev.refusals(); !slices.Equal(got, c.recorded) {
+				t.Errorf("refusals told %q, want %q", got, c.recorded)
+			}
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.outside != 0 { // each travels on its call's own in-flight slot
+				t.Errorf("%d answers outside their call's slot, want none", l.outside)
 			}
 		})
 	}
@@ -678,12 +789,7 @@ func TestARequestWaitsForAnotherOpeningOnlyWithinItsOwnTime(t *testing.T) {
 	}
 	close(hold)
 	<-called
-	clock.Advance(g.c.SessionIdle) // the request that gave up holds the session no more: it expires
-	postAs(g, "user", "u9", "tools/list", "", time.Time{})
-	g.states["l"].closing.Wait()
-	if _, deletes, _ := l.record(); !slices.Contains(deletes, "s2/tid:oid") {
-		t.Errorf("DELETEs %v, want the idle s2 ended", deletes)
-	}
+	freed(t, g, clock, l, "s2") // the request that gave up holds the session no more: it expires
 }
 
 // A session the upstream opened gets a DELETE even when its opening fails because its caller gave
@@ -706,7 +812,7 @@ func TestASessionWhoseOpeningItsCallerGaveUpOnIsEnded(t *testing.T) {
 	if _, list := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, list), []string{"l_x", "a_x"}) {
 		t.Fatalf("the next request: tools %v, want l_x and a_x in a new session", listed(t, Tools, list))
 	}
-	clock.Advance(g.c.SessionIdle)
+	clock.Advance(g.c.SessionIdle) // as freed does, but the DELETEs exactly
 	postAs(g, "user", "u9", "tools/list", "", time.Time{})
 	g.states["l"].closing.Wait()
 	if _, deletes, _ := l.record(); !slices.Equal(deletes, []string{"s1/tid:oid", "s2/tid:oid"}) {

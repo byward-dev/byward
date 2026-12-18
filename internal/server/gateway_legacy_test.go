@@ -327,7 +327,7 @@ func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T)
 	} {
 		lFirst := tc.lFirst
 		t.Run(tc.name, func(t *testing.T) {
-			sessions, err := noAuthSessions(Observability{})
+			seals, err := noAuthSeals(Observability{}, &config.Config{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -352,7 +352,7 @@ func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T)
 					slices.Reverse(hs)
 				}
 				r := &config.Resource{Name: "g", Gateway: ups}
-				return gatewayHandler(context.Background(), r, hs, func(resource.Identity) bool { return false }, sessions, listChanges{}, slog.New(slog.DiscardHandler), Observability{})
+				return gatewayHandler(context.Background(), r, hs, func(resource.Identity) bool { return false }, seals, listChanges{}, slog.New(slog.DiscardHandler), Observability{})
 			}
 			const target = "http://127.0.0.1:8080/g"
 			sid := legacySession(t, at("https://a.example/mcp", a), target, "")

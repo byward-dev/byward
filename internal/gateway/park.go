@@ -1,0 +1,293 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/upstream/answer"
+)
+
+// Parks configures parked calls (ADR-0036 §3 as amended, design D): a 2025-11-25 upstream's
+// elicitation/create during a call is held, the client is asked for its answer, and the client's
+// answer resumes the call.
+type Parks struct {
+	// Box seals the requestState given to the client, under a purpose of its own
+	// (token.PurposeRequestState). Nil: no call is parked, and no upstream is told of elicitation.
+	Box *token.Box
+	// Shared is a store shared by several replicas (PostgreSQL). Until the store relay carries an
+	// answer to the replica holding its call (#977), no upstream is told of elicitation, so none
+	// asks (interim E).
+	Shared bool
+	// PerCaller is the most calls one caller may have parked on one upstream, at least 1: past it the
+	// upstream's elicitation is refused, so one caller who never answers cannot hold every in-flight
+	// slot of an upstream for ParkTime.
+	PerCaller int
+}
+
+// ParkTime is how long a parked call waits for its client's answer. Past it, the call is cancelled
+// at the upstream, its in-flight slot and its session are freed, and its requestState is answered as
+// expired.
+const ParkTime = 10 * time.Minute
+
+// statePrefix starts a requestState byward issued. One without it is an upstream's own, and passes
+// through untouched.
+const statePrefix = "byw_rs_"
+
+// inputKey is the key of the one input request a parked call asks its client for (MRTR: inputRequests
+// keys are the server's own).
+const inputKey = "elicitation"
+
+// Why a requestState of byward's is refused: the data.reason of its -32602.
+const (
+	StateUnreadable  = "unreadable"   // tampered, sealed by another key, or not byward's at all
+	StateOtherCaller = "other_caller" // another caller's
+	StateOtherCall   = "other_tool"   // another tool's, prompt's or resource's, or another method's
+	StateExpired     = "expired"      // spent, past its park time, or held by no call here
+)
+
+// stateClaims are what a requestState binds: the park, its caller, the call's method and the name
+// the client called, the round, and the replica holding the call.
+type stateClaims struct {
+	Park    string `json:"p"`
+	Caller  string `json:"c"`
+	Method  string `json:"m"`
+	Name    string `json:"n"`
+	Round   int    `json:"r"`
+	Replica string `json:"x"`
+}
+
+// parked is a call waiting for its client's answer to the upstream's elicitation.
+type parked struct {
+	x                        *exchange
+	id, caller, method, name string
+	upstream, original       string // for the audit's Routed, on each resume
+	k                        *Kind
+	round                    int
+	elicitID                 json.RawMessage
+	timer                    *time.Timer
+}
+
+// parkTable holds the calls parked on this replica (ReplicaLocal).
+type parkTable struct {
+	mu   sync.Mutex
+	m    map[string]*parked
+	shut bool
+}
+
+// put holds p under its ID; false once Close began.
+func (t *parkTable) put(p *parked) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.shut {
+		return false
+	}
+	t.m[p.id] = p
+	return true
+}
+
+// take removes and returns the call parked as id at round, so an answer is spent once: nil when no
+// call is parked there now.
+func (t *parkTable) take(id string, round int) *parked {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p := t.m[id]
+	if p == nil || p.round != round {
+		return nil
+	}
+	delete(t.m, id)
+	return p
+}
+
+// close takes every parked call: no call parks after it.
+func (t *parkTable) close() []*parked {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.shut = true
+	ps := make([]*parked, 0, len(t.m))
+	for id, p := range t.m {
+		ps = append(ps, p)
+		delete(t.m, id)
+	}
+	return ps
+}
+
+// canElicit reports whether the request's client declared that it answers a form elicitation: its
+// clientCapabilities in _meta (2026-07-28: every request carries them) hold elicitation, empty (form,
+// as 2025-11-25 reads an empty one) or with form.
+func canElicit(params map[string]json.RawMessage) bool {
+	var meta struct {
+		Caps struct {
+			Elicitation map[string]json.RawMessage `json:"elicitation"`
+		} `json:"io.modelcontextprotocol/clientCapabilities"`
+	}
+	if json.Unmarshal(params["_meta"], &meta) != nil || meta.Caps.Elicitation == nil {
+		return false
+	}
+	_, form := meta.Caps.Elicitation["form"]
+	return len(meta.Caps.Elicitation) == 0 || form
+}
+
+// parkable reports whether method may answer with input_required (2026-07-28 MRTR: tools/call,
+// prompts/get and resources/read only), so a call of it may park.
+func parkable(method string) bool {
+	return method == Tools.call || method == Prompts.call || method == Resources.call
+}
+
+// stateOf is the requestState of byward's that req carries, without its prefix; false when it carries
+// none, or one without the prefix, which is an upstream's own.
+func stateOf(params map[string]json.RawMessage) (string, bool) {
+	var s string
+	if json.Unmarshal(params["requestState"], &s) != nil {
+		return "", false
+	}
+	return strings.CutPrefix(s, statePrefix)
+}
+
+// park answers req with the upstream's elicitation ask as an input request, and holds x until the
+// client answers or ParkFor passes. name is the name the client called.
+func (g *Gateway) park(w http.ResponseWriter, req request, k *Kind, e *entry, name string, x *exchange, ask []byte) {
+	p := &parked{x: x, id: randomID(), caller: req.caller, method: k.call, name: name, upstream: e.upstream, original: e.original, k: k}
+	g.hold(w, req, p, ask)
+}
+
+// hold parks p on ask, the upstream's elicitation/create, for its next round.
+func (g *Gateway) hold(w http.ResponseWriter, req request, p *parked, ask []byte) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Params json.RawMessage `json:"params"`
+	}
+	_ = json.Unmarshal(ask, &m) // readAnswer took it for a request
+	p.x.unbind()                // the call outlives this request now
+	p.round++
+	p.elicitID = m.ID
+	claims := stateClaims{Park: p.id, Caller: p.caller, Method: p.method, Name: p.name, Round: p.round, Replica: g.replica}
+	sealed, err := g.c.Parks.Box.SealJSON(claims, g.c.Now().Add(g.c.ParkFor))
+	if err == nil {
+		id, round := p.id, p.round
+		p.timer = time.AfterFunc(g.c.ParkFor, func() { // set before put: whoever takes p stops it
+			if p := g.parks.take(id, round); p != nil {
+				p.x.stop()
+			}
+		})
+		if !g.parks.put(p) {
+			p.timer.Stop()
+			err = errShut
+		}
+	}
+	if err != nil {
+		g.c.Log.WarnContext(req.r.Context(), "gateway call not parked", "upstream", p.upstream, "error", err)
+		p.x.stop()
+		writeJSON(w, http.StatusOK, unavailable(req.id, p.k, p.upstream))
+		return
+	}
+	params := m.Params
+	if params == nil {
+		params = json.RawMessage(`{}`)
+	}
+	writeResult(w, req.id, answer.Encode(map[string]any{
+		"resultType":    "input_required",
+		"inputRequests": map[string]any{inputKey: map[string]any{"method": "elicitation/create", "params": params}},
+		"requestState":  statePrefix + sealed,
+	}))
+}
+
+// resume answers req, a call that carries a requestState of byward's, sealed: the client's answer
+// to the parked call it names, which then goes on to its result or its next round. A state that does
+// not open, names another caller or another call, or names no call parked here, gets -32602 with
+// data.reason and reaches no upstream (§3 as amended, design D).
+func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, sealed string) {
+	var c stateClaims
+	if g.c.Parks.Box == nil {
+		g.refuseState(w, req, StateUnreadable)
+		return
+	}
+	switch err := g.c.Parks.Box.OpenJSON(sealed, &c); {
+	case errors.Is(err, token.ErrBoxExpired):
+		g.refuseState(w, req, StateExpired)
+		return
+	case err != nil:
+		g.refuseState(w, req, StateUnreadable)
+		return
+	case c.Caller != req.caller:
+		g.refuseState(w, req, StateOtherCaller)
+		return
+	case c.Method != k.call || c.Name != name:
+		g.refuseState(w, req, StateOtherCall)
+		return
+	}
+	var responses map[string]json.RawMessage
+	_ = json.Unmarshal(req.params["inputResponses"], &responses)
+	result, ok := responses[inputKey]
+	var obj map[string]json.RawMessage
+	if !ok || json.Unmarshal(result, &obj) != nil || obj == nil { // checked before the answer is spent
+		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: inputResponses lacks the "+inputKey+" answer, as an object"))
+		return
+	}
+	var p *parked
+	if c.Replica == g.replica {
+		p = g.parks.take(c.Park, c.Round)
+	}
+	if p == nil {
+		g.refuseState(w, req, StateExpired)
+		return
+	}
+	p.timer.Stop()
+	x := p.x
+	x.client, x.r, x.unbind = req.r.Context(), req.r, context.AfterFunc(req.r.Context(), x.cancel) // the call is this request's now
+	rule := ""
+	if g.c.Permit != nil { // a resume is a request: decided again from the caller's current token (§11, invariant 26)
+		var allowed bool
+		if rule, allowed = g.c.Permit(req.r, k, p.upstream, p.original); !allowed {
+			x.stop()
+			if g.c.Refused != nil {
+				g.c.Refused(req.r, k, p.upstream, p.original)
+			}
+			writeJSON(w, http.StatusOK, unknown(req.id, k, name)) // as route answers a hidden name
+			return
+		}
+	}
+	if g.c.Routed != nil {
+		g.c.Routed(req.r, k, p.upstream, p.original, rule)
+	}
+	if err := x.answer(p.elicitID, result); err != nil {
+		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", p.upstream, "error", err)
+		x.stop()
+		writeJSON(w, http.StatusOK, unavailable(req.id, k, p.upstream))
+		return
+	}
+	ev := x.next()
+	if ev.ask != nil {
+		g.hold(w, req, p, ev.ask)
+		return
+	}
+	res, err := x.finish(ev)
+	if err != nil {
+		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", p.upstream, "error", err)
+		writeJSON(w, http.StatusOK, unavailable(req.id, k, p.upstream))
+		return
+	}
+	writeJSON(w, http.StatusOK, res.withID(req.id))
+}
+
+// refuseState answers a requestState of byward's that resumes nothing: -32602 with the reason and a
+// hint to call again, over HTTP 200. Never -32020, which makes the SDKs restart the call and ask the
+// user again, nor a 5xx or a 429 (§3 as amended, research Q1).
+func (g *Gateway) refuseState(w http.ResponseWriter, req request, reason string) {
+	writeJSON(w, http.StatusOK, answer.ErrorWithData(req.id, mcpmessage.CodeInvalidParams, "Invalid or expired requestState",
+		map[string]any{"reason": reason, "hint": "call the tool again without requestState"}))
+}
+
+// closeParks ends every parked call, at shutdown: each is cancelled at its upstream.
+func (g *Gateway) closeParks() {
+	for _, p := range g.parks.close() {
+		p.timer.Stop()
+		p.x.stop()
+	}
+}

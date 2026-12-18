@@ -60,6 +60,10 @@ const (
 	// GET streams have their own cap so idle legacy-era streams can never use up tool-call slots.
 	MaxInFlight = 64
 	MaxStreams  = 256
+	// MaxParkedPerCaller caps one caller's calls parked on one gateway upstream (ADR-0036 §3 as
+	// amended, #976): a parked call holds its in-flight slot, so one caller who never answers holds a
+	// quarter of them at most, and the other callers keep the rest.
+	MaxParkedPerCaller = max(1, MaxInFlight/4)
 )
 
 // mount is one protected resource's MCP endpoint, as Handler serves it: the resource, its upstream
@@ -283,7 +287,7 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events 
 	changes := listChanges{hub: gateway.NewHub(), events: events, replica: replicaID()}
 	byName := map[string]*gateway.Gateway{}
 	var ups, gateways []*upstream // gateways end their legacy upstream sessions at shutdown (ADR-0036 §3)
-	var noAuth *gateway.Sessions  // made at the first gateway resource without authentication, shared by all
+	var noAuth *gatewaySeals      // made at the first gateway resource without authentication, shared by all
 	for i, u := range units {     // one per resource
 		r := &cfg.Resources[i]
 		m := mount{resource: r, validator: resource.NoTokens{}}
@@ -306,20 +310,20 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events 
 		}
 		m.up = handlers[0]
 		if r.IsGateway() {
-			var sessions gateway.Sessions
+			var seals gatewaySeals
 			switch {
 			case u != nil:
-				sessions = u.gatewaySessions
+				seals = u.gateway
 			case noAuth != nil:
-				sessions = *noAuth
+				seals = *noAuth
 			default:
-				s, err := noAuthSessions(o)
+				s, err := noAuthSeals(o, cfg)
 				if err != nil {
 					return nil, upstream{}, nil, err
 				}
-				noAuth, sessions = &s, s
+				noAuth, seals = &s, s
 			}
-			g := gatewayHandler(ctx, r, handlers, revoked, sessions, changes, log, o)
+			g := gatewayHandler(ctx, r, handlers, revoked, seals, changes, log, o)
 			byName[r.Name] = g
 			m.up = g
 			gateways = append(gateways, &upstream{drain: func() {}, shutdown: g.Close, kill: func() {}})
@@ -423,7 +427,7 @@ func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, 
 		if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == "subscriptions/listen" {
 			sem, kind = streams, "stream"
 		}
-		if sem == nil {
+		if sem == nil || gateway.WithinCall(r.Context()) { // uncapped, or on the slot of the call it answers within, which holds it
 			next.ServeHTTP(w, r)
 			return
 		}

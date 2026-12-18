@@ -229,6 +229,38 @@ decides something):
      GET gets `200` at once, because the holder's connection is closed with the process. A holder
      whose host or network fails holds the GET until the upstream's connection times out. Changes the
      upstream sends meanwhile are not heard, and reach clients when their lists expire (Known gap).
+   - _Amended 2026-12-15 (#976, parked calls on one replica):_ design D without the store relay.
+     - **Interim E narrows to a shared store:** with the SQLite store, which only one replica uses, a
+       call parks at the replica that holds it, and every answer reaches it there. With the PostgreSQL
+       store, no `elicitation` is declared to legacy upstreams until the store relay is built (#977).
+       E still never ships in a release.
+     - **A caller has up to two sessions with a legacy upstream:** one that declares `elicitation`,
+       for requests whose client declares form elicitation in its `clientCapabilities`, and one that
+       does not. A client that cannot answer is never sent `input_required`. One whose session
+       declares nothing still gets `-32602` for an `elicitation/create` the upstream sends anyway.
+     - **The park time is 10 minutes,** a constant (`gateway.ParkTime`). Past it the call is cancelled
+       at the upstream with `notifications/cancelled`, its in-flight slot and session are freed, and
+       its `requestState` is answered as expired. Shutdown ends every parked call the same way, before
+       the sessions get their `DELETE`.
+     - **The `requestState` is sealed under a purpose of its own** (`request-state`), and expires
+       with the park. A state is spent once: its round is taken when it resumes the call, so a replay
+       gets `-32602` with reason `expired` and reaches no upstream.
+     - **A caller parks at most 16 calls on one upstream** (`max(1, MaxInFlight/4)`, a derived
+       constant, not a setting). A parked call holds its in-flight slot, so without the cap one caller
+       who never answers would hold all 64 for the park time, and lock every other caller out of that
+       upstream. Past the cap, the upstream's ask gets `-32602`, and its call goes on or fails as the
+       upstream decides. The refusal is logged at WARN, audited and counted (`park_cap`).
+     - **A parked call's answer travels on the call's own in-flight slot,** which the call holds while
+       it is parked. Else, with every slot held by parked calls, no answer could reach its upstream.
+     - **Only a form elicitation parks:** the session declares `elicitation` empty, which 2025-11-25
+       reads as form. An ask in URL mode gets `-32602`, as 2025-11-25 tells a client to answer a mode it
+       did not declare.
+     - **A resume is a request:** the tool permissions (§11) decide it again from the caller's current
+       token, though it stays off the catalogue path. Withdrawn while the call was parked, it is
+       answered as a hidden name, audited as refused, and the call is cancelled at the upstream.
+     - **Every request of an upstream's that byward refuses during a call is audited and counted**
+       (`upstream_request_refused`): `not_declared`, `park_cap`, or `unsupported` for sampling, roots
+       and any other method.
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.

@@ -46,6 +46,7 @@ func exercise(m *Metrics) {
 	m.UpstreamRefused(Upstream{}, 403)
 	m.UpstreamOmitted(Upstream{}, "timeout")
 	m.ListenerContended(Upstream{})
+	m.UpstreamRequestRefused(Upstream{}, "park_cap")
 }
 
 // Every family except the Go runtime's own collectors: a metric with the wrong prefix must reach the

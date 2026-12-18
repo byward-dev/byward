@@ -40,6 +40,7 @@ type Metrics struct {
 	refusals    *prometheus.CounterVec
 	omitted     *prometheus.CounterVec
 	contended   *prometheus.CounterVec
+	askRefused  *prometheus.CounterVec
 	// named is set when the protected resources have names (a resources file, ADR-0035 §9): then
 	// the request, admission, upstream refusal and downstream token metrics carry a resource label.
 	// gateway is set when an upstream has a name of its own (a gateway resource, ADR-0036 §15): then
@@ -95,6 +96,8 @@ func New(upstreams ...Upstream) *Metrics {
 			Help: "Upstreams a gateway resource left out of a caller's tools, prompts or resources list (ADR-0036 §5), by reason (timeout, unavailable, error, invalid, over_bound)."}, upstreamLabels("reason")),
 		contended: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_gateway_listener_contended_total",
 			Help: "GETs a gateway resource's 2025-11-25 upstream refused with 409 because another replica holds the session's GET stream (ADR-0036 §3)."}, upstreamLabels()),
+		askRefused: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_gateway_upstream_request_refused_total",
+			Help: "Requests a 2025-11-25 upstream sent during a call that a gateway resource refused (ADR-0036 §3), by reason (not_declared, park_cap, unsupported)."}, upstreamLabels("reason")),
 		auditEvents: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_audit_events_total",
 			Help: "Audit events by event name and outcome, including rate-limited ones that were not logged."},
 			[]string{"event", "outcome"}),
@@ -139,7 +142,7 @@ func New(upstreams ...Upstream) *Metrics {
 		m.refusals.WithLabelValues(m.of(u, "401")...)
 		m.refusals.WithLabelValues(m.of(u, "403")...)
 	}
-	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.consent, m.assertAud, m.appTokens, m.downstream, m.idpAlerts, build,
+	m.reg.MustRegister(m.requests, m.idp, m.inFlight, m.busy, m.refusals, m.omitted, m.contended, m.askRefused, m.auditEvents, m.rateLimited, m.degraded, m.cimdFetches, m.dcr, m.consent, m.assertAud, m.appTokens, m.downstream, m.idpAlerts, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -259,6 +262,15 @@ func (m *Metrics) ListenerContended(u Upstream) {
 		return
 	}
 	m.contended.WithLabelValues(m.of(u)...).Inc()
+}
+
+// UpstreamRequestRefused counts a request gateway upstream u sent during a call that was refused, for
+// reason.
+func (m *Metrics) UpstreamRequestRefused(u Upstream, reason string) {
+	if m == nil {
+		return
+	}
+	m.askRefused.WithLabelValues(m.of(u, reason)...).Inc()
 }
 
 // RateLimited counts a request an OAuth endpoint refused over its budget.
