@@ -52,6 +52,7 @@ type Upstream struct {
 	Burst   bool                      // its first ask comes with a second one in the same write, which it never waits for
 	ListAsk bool                      // tools/list asks Ask too, once, before it lists
 	FailAck int                       // when set, the status the proxy's answers to its requests get, unread by the call
+	AskID   string                    // its first ask's ID, raw JSON; up-1 when ""
 	Version string                    // what initialize answers; Version when ""
 	Prefix  string                    // of the session IDs it gives: "<Prefix>s<n>"
 	Always  bool                      // answer 404 to every request in a session but the initialized notification
@@ -291,6 +292,9 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.Outside++
 		}
 		ch, fail := f.waiting[strings.Trim(string(m.ID), `"`)], f.FailAck
+		if ch == nil && f.AskID != "" { // an answer posted at another replica may come before its ask is registered
+			ch = f.waitOn(string(m.ID))
+		}
 		f.Unlock()
 		if fail != 0 {
 			w.WriteHeader(fail)
@@ -400,21 +404,34 @@ func callResult(method, uri, text string) map[string]any {
 	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
 }
 
-// nextAsk is the ID of the upstream's next ask, and where the proxy's answer to it arrives.
-func (f *Upstream) nextAsk() (string, chan string) {
+// nextAsk is the ID of the upstream's next ask (AskID, raw, for the first when set), and where the
+// proxy's answer to it arrives.
+func (f *Upstream) nextAsk() (any, chan string) {
 	f.Lock()
 	defer f.Unlock()
 	f.asked++
-	id, ch := fmt.Sprint("up-", f.asked), make(chan string, 1)
+	if f.AskID != "" && f.asked == 1 {
+		return json.RawMessage(f.AskID), f.waitOn(f.AskID)
+	}
+	id := fmt.Sprint("up-", f.asked)
+	return id, f.waitOn(id)
+}
+
+// waitOn is where the proxy's answer to the ask raw (a JSON ID, or one without its quotes) arrives;
+// f's lock is held.
+func (f *Upstream) waitOn(raw string) chan string {
 	if f.waiting == nil {
 		f.waiting = map[string]chan string{}
 	}
-	f.waiting[id] = ch
-	return id, ch
+	id := strings.Trim(raw, `"`)
+	if f.waiting[id] == nil {
+		f.waiting[id] = make(chan string, 1)
+	}
+	return f.waiting[id]
 }
 
-// askEvent is the SSE event of ask, request id of round, in f.Mode.
-func (f *Upstream) askEvent(id, ask string, round int) string {
+// askEvent is the SSE event of ask, request id (a string, or raw JSON) of round, in f.Mode.
+func (f *Upstream) askEvent(id any, ask string, round int) string {
 	params := map[string]any{"message": fmt.Sprint("round ", round)}
 	if f.Mode != "" {
 		params["mode"] = f.Mode

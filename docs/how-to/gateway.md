@@ -59,6 +59,18 @@ Gateway mode is being built in slices. What is on `main`:
   upstream sends on that stream is answered in the session: a `ping` with its empty result, an
   `elicitation/create` with `-32602`, since no call waits on that stream to route it to, and any other
   request with `-32601`.
+- **A 2025-11-25 upstream's elicitation, passed to a 2025-11-25 client.** In a sealed session, the
+  upstream is offered elicitation as the client declared it (`form`, `url`), and never roots or
+  sampling. An `elicitation/create` it sends during a call reaches the client on that call's event
+  stream, its ID rewritten as `<upstream>.<the original ID in base64url>`. The client's answer,
+  posted to any replica, goes into the sealed session with the original ID: byward answers `202`
+  once the upstream takes it, and `502` when it does not. An answer whose ID names no upstream of the
+  session gets `400`, and goes nowhere. The upstream's request gets `-32602` instead when the client
+  declared no elicitation, its call did not accept `text/event-stream`, or the session is the
+  replica's own; see [Known gaps](#known-gaps). A call waiting on the client's answer counts toward
+  the caller's cap of waiting calls on the upstream, as a parked call does: past it, the upstream's
+  request gets `-32602` and the call goes on. Notifications the upstream sends during a call are
+  not passed on.
   A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
   a left-out upstream that answers again, reaches the caller's 2025-11-25 sessions and 2026-07-28
@@ -262,6 +274,11 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   `initialize` lives until the upstream expires it. A client that initializes often leaves that
   many sessions open at each 2025-11-25 upstream
   ([security posture](../security-posture.md#known-gaps), [#969](https://github.com/byward-dev/byward/issues/969)).
+- **A 2025-11-25 upstream's elicitation reaches a 2025-11-25 client only in a sealed session.** In
+  a session of the replica's own (the upstream had not answered at `initialize`, its session ID was
+  over 256 characters, or it ended the sealed one), the client's answer could reach another replica,
+  which does not hold that session, so the elicitation gets `-32602`
+  ([security posture](../security-posture.md#known-gaps), [#978](https://github.com/byward-dev/byward/issues/978)).
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
   8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.

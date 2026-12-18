@@ -64,6 +64,7 @@ func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.
 	}{
 		{"a client that cannot elicit", nil},
 		{"a client that elicits", []func(*http.Request){elicits(`{}`)}},
+		{"a client that elicits in form and url", []func(*http.Request){elicits(`{"form":{},"url":{}}`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { aListChangeReachesItsCallersStreamsOnly(t, tc.edit) })
 	}

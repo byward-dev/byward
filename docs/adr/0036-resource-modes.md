@@ -13,7 +13,7 @@
   cap's startup check, and stdio upstream sessions never sealed); amended 2026-12-17 (#980: §§22, 23,
   where tool groups place a tool, the instructions, the name-length warning); amended 2026-12-18
   (#971, after #970: §14, no GET listener in a stdio upstream's session); amended 2026-12-18 (#1011:
-  §6, resource URIs inside results)
+  §6, resource URIs inside results); amended 2026-12-18 (#978: §3, the last build step)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -271,6 +271,38 @@ decides something):
        (`upstream_request_refused`): `not_declared`, `park_cap`, or `unsupported` for sampling, roots
        and any other method. One it sends on a session's GET listener is audited and counted alike,
        with `no_call` for an elicitation (amended 2026-12-18, #1089).
+   - _Amended 2026-12-17 (#978, the last build step: requests of a legacy upstream to a legacy
+     client)._
+     - **In a sealed session, the upstream is offered `elicitation` as the client declared it** (its
+       `form` and `url` keys), and never roots or sampling. This narrows phase 5's rule above, which
+       declared it only for a modern client.
+     - **An `elicitation/create` during a call goes to the client on that call's POST stream,** its ID
+       rewritten as `<upstream>.<base64url of the raw ID>`. Upstream names hold no `.`, so the name is
+       read back exactly, and the raw ID returns with its JSON type.
+     - **The client's answer is posted straight into the sealed session** at whichever replica it
+       reaches, adopted from the caller's own state. There is no store relay, since the session is
+       already in the client's session ID, and no new sealed purpose. byward answers `202` once the
+       upstream takes the answer and `502` when it does not, never `404`, which a 2025-11-25 client
+       reads as its session gone. An answer whose ID names no upstream sealed in the caller's state,
+       or one whose URL has changed, gets `400` and is sent nowhere.
+     - **Refused with `-32602`** when the client declared no elicitation, the call did not accept an
+       event stream, or the session is the replica's own: its answer could reach a replica that does
+       not hold it (a Known gap). The refusal is audited and counted (`not_declared`). The answer's
+       content is never logged or audited.
+     - **One rule for what a session with a legacy upstream declares, and its key carries it,** with
+       #976's amendment above. A session of the replica's own declares `elicitation` empty (form)
+       only with parks on and for a request whose client declares form elicitation, and is keyed by
+       the caller and that variant: none or form. Its asks park; none passes on. A sealed session
+       declares the legacy client's own modes, `form`, `url` or both, and is keyed by the caller and
+       its own sealed ID. Its asks pass on; none parks. So a legacy client's form-and-url session and
+       a modern client's form-only session never share a key, and no URL-mode ask reaches a client
+       that cannot show it.
+     - **A call waiting on a passed-on ask counts toward its caller's cap of parked calls** (16 on
+       one upstream), until the call ends: it holds its in-flight slot, as a parked call does. Past
+       the cap, the upstream's ask gets `-32602` (`park_cap`, logged at WARN, audited and counted),
+       and the call goes on as the upstream decides: byward does not fail it. The client's answer is
+       a POST of its own, which may reach any replica, so it takes an in-flight slot there like any
+       request.
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.

@@ -258,7 +258,7 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 			st.release(s)
 			return nil, errShut
 		}
-		if err := st.initialize(c, req, s); err != nil {
+		if err := st.initialize(c, req, s, nil); err != nil {
 			st.release(s)
 			return nil, err
 		}
@@ -316,14 +316,15 @@ func (s *legacySession) usedBy(req request) {
 func adoptKey(caller, id string) string { return "\x01" + caller + "\x00" + id }
 
 // open opens a session with the upstream for req's caller, to be sealed into a 2025-11-25 client's
-// session (§10); nil for an upstream that speaks Version.
-func (st *upstreamState) open(c conn, req request) (*legacySession, error) {
+// session (§10), declaring caps, the client's own that byward carries (upstreamCaps); nil for an
+// upstream that speaks Version.
+func (st *upstreamState) open(c conn, req request, caps map[string]json.RawMessage) (*legacySession, error) {
 	if legacy, err := st.isLegacy(c, req); err != nil || !legacy {
 		return nil, err
 	}
 	s := &legacySession{opening: make(chan struct{}, 1)}
 	s.usedBy(req) // for its DELETE, should it not be sealed
-	if err := st.initialize(c, req, s); err != nil {
+	if err := st.initialize(c, req, s, caps); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -411,15 +412,18 @@ func (st *upstreamState) forget(s *legacySession) {
 	st.unlisten(s, nil)
 }
 
-// initialize opens s for req's caller: initialize at LegacyVersion, offering no roots or sampling (§3),
-// and elicitation only in a session for a client that answers it, whose calls park on it (§3 as
-// amended), then the initialized notification. An upstream that answers another version is
-// unavailable.
-func (st *upstreamState) initialize(c conn, req request, s *legacySession) error {
+// initialize opens s for req's caller: initialize at LegacyVersion, declaring caps, then the
+// initialized notification. caps are a sealed session's, its 2025-11-25 client's own elicitation
+// (upstreamCaps), whose requests its POST streams carry; nil for a session of the replica's own,
+// which offers no roots or sampling (§3), and elicitation only when its key's client answers one, its
+// calls parking on it (§3 as amended). An upstream that answers another version is unavailable.
+func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps map[string]json.RawMessage) error {
 	s.url, s.host, s.remote = req.r.URL.String(), req.r.Host, req.r.RemoteAddr
-	caps := map[string]any{}
-	if s.elicit {
-		caps["elicitation"] = map[string]any{} // form mode, as 2025-11-25 reads an empty one
+	if caps == nil {
+		caps = map[string]json.RawMessage{}
+		if s.elicit {
+			caps["elicitation"] = json.RawMessage(`{}`) // form mode, as 2025-11-25 reads an empty one
+		}
 	}
 	init := map[string]any{"protocolVersion": LegacyVersion, "capabilities": caps,
 		"clientInfo": map[string]any{"name": "byward-gateway", "version": "1"}}
@@ -458,11 +462,12 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession) error
 	return nil
 }
 
-// call sends one request in s and reads its answer as it streams, answering any request the
-// upstream sends on the way (refuse). gone is a 404 for a session with an ID: the upstream ended it.
-// A routed call in a session that declared elicitation may park: when the upstream asks for an
-// elicitation, res.asked is the exchange, held open for the client's answer, and res.ask the request
-// (park.go).
+// call sends one request in s and reads its answer as it streams, passing on or answering any request
+// the upstream sends on the way (exchange.read). gone is a 404 for a session with an ID: the upstream
+// ended it. A routed call in a session that declared elicitation may park: when the upstream asks for
+// an elicitation, res.asked is the exchange, held open for the client's answer, and res.ask the
+// request (park.go). In a sealed session the upstream's elicitation passes to the client instead
+// (req.relay).
 func (st *upstreamState) call(c conn, req request, s *legacySession, method string, params map[string]json.RawMessage, limit int64) (res response, gone bool, err error) {
 	id := s.nextID()
 	body := answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": legacyParams(params)})
@@ -481,6 +486,9 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		sw: newStream(limit), limit: limit, handled: make(chan struct{}), events: make(chan event, 2), resume: make(chan struct{}, 1)}
 	if mayPark {
 		x.unbind = context.AfterFunc(req.r.Context(), cancel)
+	}
+	if s.adopted {
+		x.relay = req.relay
 	}
 	go func() {
 		defer close(x.handled)
@@ -515,15 +523,16 @@ type exchange struct {
 	st      *upstreamState
 	c       conn
 	s       *legacySession
-	id      string             // the call's request ID in s
-	caller  string             // its caller (callerOf), whose parked calls are capped (Parks.PerCaller)
-	r       *http.Request      // the request bound to it now, for the record of a request of the upstream's refused
-	parked  bool               // it waits for its client's answer, counted in st.parked; under st.mu
-	ctx     context.Context    // the call's: it ends with the request bound to it (unbind), or when the call ends
-	cancel  context.CancelFunc //
-	client  context.Context    // the request bound to it now
-	unbind  func() bool        // unbinds the request: the call is parked
-	held    bool               // the session is held for it (send): freed when it ends
+	id      string                                  // the call's request ID in s
+	caller  string                                  // its caller (callerOf), whose parked calls are capped (Parks.PerCaller)
+	r       *http.Request                           // the request bound to it now, for the record of a request of the upstream's refused
+	relay   func(upstream string, msg []byte) error // passes an elicitation on to the client, in a sealed session (req.relay); nil in one of the replica's own
+	parked  bool                                    // it waits for its client's answer, parked or passed on, counted in st.parked; under st.mu
+	ctx     context.Context                         // the call's: it ends with the request bound to it (unbind), or when the call ends
+	cancel  context.CancelFunc                      //
+	client  context.Context                         // the request bound to it now
+	unbind  func() bool                             // unbinds the request: the call is parked
+	held    bool                                    // the session is held for it (send): freed when it ends
 	sw      *stream
 	limit   int64
 	handled chan struct{} // closed once the upstream's handler returned
@@ -539,9 +548,12 @@ type event struct {
 	err error
 }
 
-// read reads the call's answer, answering the upstream's other requests (refuse). When mayPark, a
-// form elicitation/create (the mode the session declared) is handed to next as an ask, and the
-// reader waits for the client's answer; past its caller's cap of parked calls it is refused.
+// read reads the call's answer, answering the upstream's other requests (refuse). In a sealed
+// session, an elicitation/create passes to the 2025-11-25 client on its POST stream (x.relay), which
+// any replica's answer reaches (§3 as amended): refused, never dropped, when the stream cannot take it.
+// When mayPark, a form elicitation/create (the mode the session declared) is handed to next as an ask,
+// and the reader waits for the client's answer. A call waiting on either counts in its caller's cap
+// of parked calls, past which the elicitation is refused.
 func (x *exchange) read(mayPark bool) {
 	res, err := readAnswer(x.sw.header.Get("Content-Type"), x.sw, x.id, func(msg []byte) {
 		var m struct {
@@ -552,6 +564,14 @@ func (x *exchange) read(mayPark bool) {
 		}
 		_ = json.Unmarshal(msg, &m)
 		form := m.Params.Mode == "" || m.Params.Mode == "form" // 2025-11-25: no mode is form
+		if x.relay != nil && m.Method == "elicitation/create" && x.ctx.Err() == nil {
+			if !x.st.startPark(x) { // counted until the call ends (close): its answer may come at another replica
+				x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, AskParkCap)
+			} else if x.relay(x.c.u.Name, msg) != nil {
+				x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, AskNotDeclared)
+			}
+			return
+		}
 		if !mayPark || m.Method != "elicitation/create" || !form {
 			x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, AskNotDeclared)
 			return
@@ -572,11 +592,15 @@ func (x *exchange) read(mayPark bool) {
 	x.events <- event{res: res, err: err}
 }
 
-// startPark counts x as parked for its caller; false when the caller has PerCaller calls parked on
-// this upstream already, so one caller who never answers cannot hold all of its in-flight slots.
+// startPark counts x as parked for its caller, once however many times it is asked; false when the
+// caller has PerCaller calls parked on this upstream already, so one caller who never answers cannot
+// hold all of its in-flight slots.
 func (st *upstreamState) startPark(x *exchange) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if x.parked {
+		return true
+	}
 	if st.parked[x.caller] >= st.perCaller {
 		return false
 	}

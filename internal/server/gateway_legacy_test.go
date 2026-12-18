@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -207,6 +209,84 @@ func TestTheGoSDKSpeaking20251125UsesAGatewayResource(t *testing.T) {
 	want := []string{"DELETE 405 Method Not Allowed", "GET 200 OK", "POST 200 OK", "POST 200 OK", "POST 200 OK", "POST 200 OK", "POST 202 Accepted"}
 	if seen := transport.requests(); !slices.Equal(seen, want) {
 		t.Errorf("requests: %q, want %q", seen, want)
+	}
+}
+
+// #978, ADR-0036 §3's last build step, through the whole server: a 2025-11-25 client that declared
+// elicitation calls a 2025-11-25 upstream's tool, and the upstream's elicitation/create reaches it on
+// the call's own event stream with its ID namespaced to the upstream. The client's answer, a separate
+// POST, is taken with 202 and reaches the upstream under its own ID, and the call completes. The
+// answer's content is sensitive and is in no log line or audit record (§3).
+func TestALegacyClientAnswersALegacyUpstreamsElicitationThroughTheServer(t *testing.T) {
+	const canary = "canary-4b1d8e"
+	e := severalServerWith(t, severalOptions{gateway: true})
+	e.ups[resourceB].Handler = (&fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create", AskID: "9"}).ServeHTTP
+	access, _ := e.tokenFor(gatewayResource)
+	declared := strings.Replace(legacyInitialize, `"capabilities":{}`, `"capabilities":{"elicitation":{"form":{}}}`, 1)
+	w := legacyRPC(t, e.public, gatewayResource, access, "", declared)
+	sid := w.Header().Get(mcpsession.Header)
+	if w.Code != http.StatusOK || sid == "" {
+		t.Fatalf("initialize: %d %s", w.Code, w.Body)
+	}
+	// A real listener, as the call streams while the answer is posted; each request as viaHandler sends it.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host, r.TLS = "mcp.example.com", &tls.ConnectionState{HandshakeComplete: true}
+		e.public.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	post := func(body string) *http.Response {
+		r, _ := http.NewRequest(http.MethodPost, srv.URL+"/g", strings.NewReader(body))
+		r.Header = mcpHeader(access)
+		r.Header.Set(mcpsession.Header, sid)
+		r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
+		res, err := srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = res.Body.Close() })
+		return res
+	}
+	call := post(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"b_y","arguments":{}}}`)
+	if ct := call.Header.Get("Content-Type"); call.StatusCode != http.StatusOK || ct != "text/event-stream" {
+		t.Fatalf("the call: %d %q, want 200 and an event stream", call.StatusCode, ct)
+	}
+	wantNoStore(t, call) // the stream carries the elicitation and the tool's result (#811)
+	if got := call.Header.Get("X-Accel-Buffering"); got != "no" {
+		t.Errorf("X-Accel-Buffering %q, want no: a buffering proxy would hold the elicitation back", got)
+	}
+	events := eventsOf(t, call.Body)
+	next := func() map[string]json.RawMessage {
+		var m map[string]json.RawMessage
+		if data := events(); json.Unmarshal([]byte(data), &m) != nil {
+			t.Fatalf("event %q is not JSON", data)
+		}
+		return m
+	}
+	asked := next()
+	if string(asked["method"]) != `"elicitation/create"` || string(asked["id"]) != `"b.OQ"` {
+		t.Fatalf("first event %s %s, want elicitation/create with ID b.OQ (upstream b, its ID 9)", asked["method"], asked["id"])
+	}
+	answer := post(`{"jsonrpc":"2.0","id":"b.OQ","result":{"action":"accept","content":{"name":"` + canary + `"}}}`)
+	if answer.StatusCode != http.StatusAccepted {
+		t.Fatalf("the answer: %d, want 202", answer.StatusCode)
+	}
+	var final struct {
+		ID     json.RawMessage `json:"id"`
+		Result struct {
+			Content []struct{ Text string } `json:"content"`
+		} `json:"result"`
+	}
+	raw, _ := json.Marshal(next())
+	if err := json.Unmarshal(raw, &final); err != nil || string(final.ID) != "2" || len(final.Result.Content) != 1 ||
+		!strings.Contains(final.Result.Content[0].Text, `"id":9`) || !strings.Contains(final.Result.Content[0].Text, canary) {
+		t.Fatalf("the call's answer %s; want ID 2 and the upstream's report of the client's answer under ID 9", raw)
+	}
+	_, _ = io.Copy(io.Discard, call.Body) // the stream ends once the handler, and its audit record, is done
+	if strings.Contains(e.logs.String(), canary) {
+		t.Errorf("the answer's content is logged: %s", e.logs)
+	}
+	if len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled)) == 0 {
+		t.Error("no mcp_request_handled record: the log checked above is not the audit's")
 	}
 }
 
