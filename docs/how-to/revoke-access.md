@@ -59,6 +59,7 @@ It runs while the proxy runs: it writes to the same store, SQLite or PostgreSQL.
 | `grant_revoked`, `reason` `operator revoke-user`, `user_key` set | `revoke-user` ran. Written by the command to its standard error, and by each running proxy to its audit stream ([where it is recorded](#where-an-operator-revocation-is-recorded)) |
 | `access_denied` and `grant_revoked` (`the access gate refused the user on refresh; grant revoked`) | a refresh found the user outside the gate |
 | `grant_revoked` (`the IdP ended the session; grant revoked`) | the IdP refused the refresh |
+| `login` failure (`the sign-in was revoked meanwhile`), or `consent_silent` failure (`access_denied`) for a `prompt=none` sign-in | `revoke-user` or `revoke-all` ran while the user was signing in: the sign-in ends, its client gets `access_denied`, and a WARN is logged |
 
 ## Everyone
 
