@@ -17,9 +17,10 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 )
 
-// maxHiddenNamesBytes bounds doctor's read of the hidden names: maxHiddenNames names, each cut to
-// maxShownTool bytes, fit in well under it.
-const maxHiddenNamesBytes = 4 << 20
+// maxDoctorDocBytes bounds doctor's read of a document the internal listener answers: the hidden
+// names (maxHiddenNames names, each cut to maxShownTool bytes) fit in well under it, and the unserved
+// names are bounded by the configuration's exactly allowed names, each shown cut.
+const maxDoctorDocBytes = 4 << 20
 
 // hiddenNamesScope is what doctor can know of hidden names, stated with every result (#1004).
 const hiddenNamesScope = "doctor sees only the names some caller's list has held on the replica it reaches, since that replica started"
@@ -136,7 +137,7 @@ func readHiddenNames(ctx context.Context, client *http.Client, target string) (h
 
 // readDoctorDoc decodes into doc, which what names, the JSON the internal listener answers at target
 // for doctor (readHiddenNames, readUnservedNames), never following a redirect, and at most
-// maxHiddenNamesBytes of it.
+// maxDoctorDocBytes of it.
 func readDoctorDoc(ctx context.Context, client *http.Client, target, what string, doc any) error {
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -152,12 +153,12 @@ func readDoctorDoc(ctx context.Context, client *http.Client, target, what string
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("it answered %d, want 200", resp.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxHiddenNamesBytes+1))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxDoctorDocBytes+1))
 	if err != nil {
 		return logging.BodyError(err)
 	}
-	if len(b) > maxHiddenNamesBytes {
-		return fmt.Errorf("its answer is over %d bytes", maxHiddenNamesBytes)
+	if len(b) > maxDoctorDocBytes {
+		return fmt.Errorf("its answer is over %d bytes", maxDoctorDocBytes)
 	}
 	if err := json.Unmarshal(b, doc); err != nil {
 		return fmt.Errorf("its answer is not %s: %w", what, err)

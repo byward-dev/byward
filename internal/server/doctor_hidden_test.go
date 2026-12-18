@@ -110,7 +110,7 @@ func TestDoctorSkipsTheHiddenNamesItCannotRead(t *testing.T) {
 		"not found":                  {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusNotFound, ""), "it answered 404, want 200"},
 		"a redirect, never followed": {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusFound, ""), "it answered 302, want 200"},
 		"not the document":           {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, "<html>"), "its answer is not the hidden names document"},
-		"too long":                   {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, strings.Repeat(" ", maxHiddenNamesBytes+1)), "its answer is over 4194304 bytes"},
+		"too long":                   {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, strings.Repeat(" ", maxDoctorDocBytes+1)), "its answer is over 4194304 bytes"},
 		// Anything but byward's document, from whatever answers at the address, is never a pass, and
 		// its names are never printed.
 		"null":             {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, "null"), "cannot read the hidden names at http://127.0.0.1:9090/doctor/hidden-names: its answer is not the hidden names document"},

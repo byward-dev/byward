@@ -148,6 +148,12 @@ func TestDoctorTellsWhatItCannotSayOfTheAllowedNames(t *testing.T) {
 		"the proxy allows a name this configuration does not": {func(t *testing.T) *config.Config { return ruled(t) },
 			answer(doc(func(es []allowedEntry) []allowedEntry { es[0].Allowed = []string{"extra", "gone", "x"}; return es })), doctor.Warn,
 			[]string{"the running proxy's rules for upstream a's tools differ from this configuration"}},
+		"the proxy allows as many names, but others": {func(t *testing.T) *config.Config { return ruled(t) },
+			answer(doc(func(es []allowedEntry) []allowedEntry {
+				es[0].Allowed, es[0].Unserved = []string{"other", "x"}, []string{"other"}
+				return es
+			})), doctor.Warn,
+			[]string{"the running proxy's rules for upstream a's tools differ from this configuration"}},
 		"this configuration allows a name the proxy does not": {func(t *testing.T) *config.Config { return ruled(t) },
 			answer(doc(func(es []allowedEntry) []allowedEntry {
 				es[0].Allowed, es[0].Unserved = []string{"gone"}, []string{"gone"}
