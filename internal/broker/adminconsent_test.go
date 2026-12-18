@@ -11,7 +11,7 @@ import (
 // ADR-0017 §5 and its 2026-11-07 amendment: the admin-consent redirect shows a page and logs at
 // info that it is unverified; it records no audit event and never uses the returned tenant.
 func TestAdminConsentRedirectShowsAPageAndTrustsNothing(t *testing.T) {
-	const tenant = "11111111-2222-3333-4444-555555555555"
+	const tenant = "a1111111-2222-3333-4444-555555555555"
 	cases := []struct {
 		name      string
 		query     url.Values

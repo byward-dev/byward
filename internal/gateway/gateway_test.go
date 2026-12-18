@@ -335,18 +335,22 @@ func TestACallReachesOnlyItsOwnUpstreamWithItsOwnNameAndHeadersTheCoreSets(t *te
 	}
 }
 
+// A name no upstream lists under its prefix is unknown, though another upstream lists the bare
+// name: a's y is b's, and b's x is a's.
 func TestAnUnknownNameIsInvalidParamsAndReachesNoUpstream(t *testing.T) {
-	a := &fakeUpstream{name: "a", tools: []string{"x"}}
-	g, ev := newGateway(t, time.Now, a)
-	for _, name := range []string{"a_y", "x", "b_x", "a_", "a"} {
+	a, b := &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}}
+	g, ev := newGateway(t, time.Now, a, b)
+	for _, name := range []string{"a_y", "x", "y", "b_x", "a_", "a", "b"} {
 		status, out := post(g, "tools/call", `"name":"`+name+`"`, time.Time{})
 		e, _ := out["error"].(map[string]any)
 		if status != 200 || e["code"] != float64(-32602) || e["message"] != "Unknown tool: "+name {
 			t.Errorf("%s: status %d, %v", name, status, out)
 		}
 	}
-	if _, bodies := a.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, "tools/call") }) || len(ev.routed) != 0 {
-		t.Errorf("an unknown name was routed: %v", ev.routed)
+	for _, u := range []*fakeUpstream{a, b} {
+		if _, bodies := u.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, "tools/call") }) || len(ev.routed) != 0 {
+			t.Errorf("an unknown name was routed to %s: %v", u.name, ev.routed)
+		}
 	}
 }
 
@@ -381,6 +385,7 @@ func TestADeadUpstreamIsLeftOutOfTheListAndItsCallsGetAProxyAnswer(t *testing.T)
 
 func TestWhatTheGatewayCannotServeIsRefusedBeforeAnyUpstream(t *testing.T) {
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
+	// one upstream: each request is refused before a name is resolved, so no rule picks an upstream.
 	g, _ := newGateway(t, time.Now, a)
 	send := func(body string, h map[string]string) (int, map[string]any) {
 		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
@@ -438,6 +443,7 @@ func TestOneCallersListNeverResolvesAnothersCall(t *testing.T) {
 		for _, other := range []struct{ principal, subject string }{{"user", "tid:bob"}, {"client", "tid:alice"}} {
 			t.Run(k.Noun+" "+other.principal+" "+other.subject, func(t *testing.T) {
 				a := &fakeUpstream{name: "a", tools: []string{"mine"}, prompts: []string{"mine"}, uris: []string{"file:///mine"}}
+				// one upstream: the instances told apart are the two callers.
 				g, _ := newGateway(t, time.Now, a)
 				mine := map[*Kind]string{Tools: "a_mine", Prompts: "a_mine", Resources: "a+file:///mine"}[k]
 				if _, out := postAs(g, "user", "tid:alice", k.list, "", time.Time{}); !slices.Equal(listed(t, k, out), []string{mine}) {
@@ -457,7 +463,7 @@ func TestOneCallersListNeverResolvesAnothersCall(t *testing.T) {
 // upstream read the other.
 func TestAnAmbiguousVersionIsRefused(t *testing.T) {
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
-	g, _ := newGateway(t, time.Now, a)
+	g, _ := newGateway(t, time.Now, a) // one upstream: the version is checked before any upstream is chosen
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18","IO.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`
 	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	r.Header.Set("Mcp-Protocol-Version", "2026-07-28")
@@ -508,7 +514,7 @@ func TestConcurrentFanOutsAndCallsRunWithoutARace(t *testing.T) {
 
 func TestDiscoverAndPingAnswerWithoutAnUpstream(t *testing.T) {
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
-	g, _ := newGateway(t, time.Now, a)
+	g, _ := newGateway(t, time.Now, a) // one upstream: the gateway answers both itself, choosing none
 	_, out := post(g, "server/discover", "", time.Time{})
 	res, _ := out["result"].(map[string]any)
 	caps, _ := res["capabilities"].(map[string]any)
@@ -533,7 +539,7 @@ func TestDiscoverAndPingAnswerWithoutAnUpstream(t *testing.T) {
 // A string id comes back byte for byte, < > & included.
 func TestTheClientsIDComesBackAsSent(t *testing.T) {
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
-	g, _ := newGateway(t, time.Now, a)
+	g, _ := newGateway(t, time.Now, a) // one upstream: the id's round trip, not which upstream answers
 	body := `{"jsonrpc":"2.0","id":"a<b>&c","method":"tools/call","params":{` + meta + `,"name":"a_x"}}`
 	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	r.Header.Set("Mcp-Protocol-Version", "2026-07-28")
@@ -580,7 +586,7 @@ func TestEachFailedListLeavesItsUpstreamOutWithItsReason(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: []string{"x"}}
-			g, ev := newGateway(t, time.Now, a)
+			g, ev := newGateway(t, time.Now, a) // one upstream: b, with its own handler, is set next
 			setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: c.b})
 			g.c.ListTimeout, g.c.MaxListBytes, g.c.MaxListItems = time.Second, 200, 2
 			if c.reason == OmittedTimeout { // short only where it is the point: a paused runner must not time out the others
@@ -609,7 +615,7 @@ func TestAnUpstreamWhoseHandlerPanicsIsLeftOutNotFatal(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: []string{"x"}}
 			b := &fakeUpstream{name: "b", tools: []string{"y"}}
-			g, ev := newGateway(t, time.Now, a)
+			g, ev := newGateway(t, time.Now, a) // one upstream: b, with its own handler, is set below
 			var logs bytes.Buffer
 			g.c.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 			var panics atomic.Bool
@@ -673,6 +679,7 @@ func TestAListItsClientGaveUpOnLeavesNoUpstreamDown(t *testing.T) {
 		}
 		b.ServeHTTP(w, r)
 	})
+	// one upstream: b, with its own handler, is set below.
 	g, _ := newGateway(t, time.Now, a)
 	g.c.ListTimeout = time.Minute // only the client's cancel ends b's list, however late it runs
 	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: slow})
@@ -708,6 +715,7 @@ func TestABodyReadCutByShutdownOrItsClientIsNoFailure(t *testing.T) {
 		{"on a live request", func(ctx context.Context) context.Context { return ctx }, http.StatusBadRequest, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// one upstream: the body read fails before any upstream is chosen.
 			g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 			r := httptest.NewRequest(http.MethodPost, "/mcp", iotest.ErrReader(errors.New("connection cut")))
 			r = r.WithContext(c.end(r.Context()))
@@ -822,7 +830,7 @@ func TestPromptsAndResourcesAreMergedUnderPrefixedNamesAndEachReachesOnlyItsOwnU
 // A tool or prompt whose prefixed name breaks the tool name rule, or a resource whose own URI is
 // not an absolute URI, is hidden, reported once, and never listed or reached: asking for it is
 // unknown, as for a name that never existed (§6, invariant 26). An unknown resource gets the spec's
-// "Resource not found" with its uri.
+// "Resource not found" with its uri. Another upstream that lists a name a is asked for keeps it.
 func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 	long := strings.Repeat("p", 127) // "a_" + 127 is 129 characters
 	for _, tc := range []struct {
@@ -832,16 +840,17 @@ func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 		message       func(name string) string
 		dataURI       bool
 	}{
-		{Tools, []string{"ok", "has space", long}, []string{"a_ok"}, []string{"tool a/has space", "tool a/" + long},
+		{Tools, []string{"ok", "has space", long}, []string{"a_ok", "b_nothing"}, []string{"tool a/has space", "tool a/" + long},
 			[]string{"a_has space", "a_" + long, "a_nothing"}, func(n string) string { return "Unknown tool: " + n }, false},
-		{Prompts, []string{"ok", "has space", long}, []string{"a_ok"}, []string{"prompt a/has space", "prompt a/" + long},
+		{Prompts, []string{"ok", "has space", long}, []string{"a_ok", "b_nothing"}, []string{"prompt a/has space", "prompt a/" + long},
 			[]string{"a_has space", "a_" + long, "a_nothing"}, func(n string) string { return "Unknown prompt: " + n }, false},
-		{Resources, []string{"file:///ok", "relative/path", "%zz:bad"}, []string{"a+file:///ok"}, []string{"resource a/relative/path", "resource a/%zz:bad"},
+		{Resources, []string{"file:///ok", "relative/path", "%zz:bad"}, []string{"a+file:///ok", "b+file:///nothing"}, []string{"resource a/relative/path", "resource a/%zz:bad"},
 			[]string{"a+relative/path", "a+%zz:bad", "a+file:///nothing", "file:///ok"}, func(string) string { return "Resource not found" }, true},
 	} {
 		t.Run(tc.k.Noun, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: tc.items, prompts: tc.items, uris: tc.items}
-			g, ev := newGateway(t, time.Now, a)
+			b := &fakeUpstream{name: "b", tools: []string{"nothing"}, prompts: []string{"nothing"}, uris: []string{"file:///nothing"}}
+			g, ev := newGateway(t, time.Now, a, b)
 			post(g, tc.k.list, "", time.Time{})
 			_, out := post(g, tc.k.list, "", time.Time{})
 			if !slices.Equal(listed(t, tc.k, out), tc.shown) || !slices.Equal(ev.hidden, tc.hidden) {
@@ -855,8 +864,10 @@ func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 					t.Errorf("%s %q: %v", tc.k.call, name, out)
 				}
 			}
-			if _, bodies := a.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, tc.k.call) }) || len(ev.routed) != 0 {
-				t.Errorf("a hidden or unknown %s reached the upstream: %v", tc.k.Noun, ev.routed)
+			for _, u := range []*fakeUpstream{a, b} {
+				if _, bodies := u.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, tc.k.call) }) || len(ev.routed) != 0 {
+					t.Errorf("a hidden or unknown %s reached %s: %v", tc.k.Noun, u.name, ev.routed)
+				}
 			}
 		})
 	}
@@ -867,7 +878,7 @@ func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 // reported (§20).
 func TestOneKindsNameNeverResolvesAnothers(t *testing.T) {
 	a := &fakeUpstream{name: "a", tools: []string{"t", "has space"}, prompts: []string{"p", "has space"}, uris: []string{"file:///r"}}
-	g, ev := newGateway(t, time.Now, a)
+	g, ev := newGateway(t, time.Now, a) // one upstream: the instances told apart are the kinds
 	for _, k := range kinds {
 		post(g, k.list, "", time.Time{})
 	}
@@ -926,7 +937,7 @@ func TestAPromptOrResourceOfALeftOutUpstreamIsUnavailable(t *testing.T) {
 // could route a read made from it (§6).
 func TestResourceTemplatesListIsEmptyAndReachesNoUpstream(t *testing.T) {
 	a := &fakeUpstream{name: "a", uris: []string{"file:///p"}}
-	g, _ := newGateway(t, time.Now, a)
+	g, _ := newGateway(t, time.Now, a) // one upstream: the gateway answers itself, choosing none
 	_, out := post(g, "resources/templates/list", "", time.Time{})
 	res, _ := out["result"].(map[string]any)
 	if tpl, ok := res["resourceTemplates"].([]any); !ok || len(tpl) != 0 || res["cacheScope"] != "private" {

@@ -27,6 +27,7 @@ func legacyUpGateway(t *testing.T, clock *fakeclock.Clock, l http.Handler, edit 
 // legacyUpGatewayEvents is legacyUpGateway and the events its gateway tells.
 func legacyUpGatewayEvents(t *testing.T, clock *fakeclock.Clock, l http.Handler, edit ...func(*Config)) (*Gateway, *events) {
 	t.Helper()
+	// one upstream: the legacy upstream l is put before it, so the gateway has two.
 	g, ev := newGateway(t, clock.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 	c := g.c
 	c.Upstreams = append([]Upstream{{Name: "l", Handler: l, URL: "https://l.example/mcp"}}, c.Upstreams...) // a URL: one without is stdio (§14)

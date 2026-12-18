@@ -126,7 +126,7 @@ func TestAnOIDCIdPWithMissingOrConflictingSettingsRefusesToStart(t *testing.T) {
 // Entra and OIDC settings never mix: either way round, startup names the stray settings and
 // BYWARD_IDP, so the operator sees both sides of the conflict.
 func TestMixingEntraAndOIDCSettingsNamesBothSides(t *testing.T) {
-	_, err := loadOIDC(t, with("BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000001", "BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/oidc",
+	_, err := loadOIDC(t, with("BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-0000000000a1", "BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/oidc",
 		"BYWARD_ENTRA_CLIENT_SECRET_EXPIRES_AT=2027-11-06"))
 	// A secret read from a file is named as the operator set it, with _FILE.
 	if !isConfigError(err) || !strings.Contains(err.Error(), "BYWARD_ENTRA_TENANT, BYWARD_ENTRA_CLIENT_SECRET_FILE, BYWARD_ENTRA_CLIENT_SECRET_EXPIRES_AT cannot be used with BYWARD_IDP=keycloak") ||

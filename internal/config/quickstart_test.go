@@ -147,8 +147,8 @@ func envLines(file string) []string {
 
 // ADR-0020 §8: the Entra quickstart needs at most five settings, and they are enough to load.
 func TestQuickstartEnvFileHasAtMostFiveSettingsThatLoad(t *testing.T) {
-	lines := envLines(Quickstart{PublicURL: "https://mcp.example.com/mcp", UpstreamURL: "http://u/mcp", Tenant: "00000000-0000-0000-0000-000000000001",
-		ClientID: "00000000-0000-0000-0000-000000000002", SecretFile: "/run/secrets/entra"}.EnvFile())
+	lines := envLines(Quickstart{PublicURL: "https://mcp.example.com/mcp", UpstreamURL: "http://u/mcp", Tenant: "00000000-0000-0000-0000-0000000000a1",
+		ClientID: "00000000-0000-0000-0000-0000000000a2", SecretFile: "/run/secrets/entra"}.EnvFile())
 	if len(lines) > 5 {
 		t.Fatalf("the quickstart needs %d settings, ADR-0020 §8 allows five: %q", len(lines), lines)
 	}

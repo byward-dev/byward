@@ -62,14 +62,14 @@ Example (from `internal/assertion/testdata/assertion.golden.json`; `jti` is rand
   "email": "alex@contoso.example",
   "email_verified": true,
   "exp": 1794042060,
-  "groups": ["22222222-2222-2222-2222-222222222222"],
+  "groups": ["b2222222-2222-2222-2222-222222222222"],
   "iat": 1794042000,
   "iss": "https://mcp.example.com",
   "jti": "<random>",
   "name": "Alex",
   "principal_type": "user",
   "roles": ["byward.user"],
-  "sub": "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111"
+  "sub": "00000000-0000-0000-0000-0000000000a1:a1111111-1111-1111-1111-111111111111"
 }
 ```
 

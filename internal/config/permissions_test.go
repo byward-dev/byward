@@ -185,7 +185,7 @@ func TestToolPermissionsAreRefusedWithoutAuthentication(t *testing.T) {
 // Every caller kind config takes is read into the set, with either IdP, never accepted and dropped:
 // kinds are ANDed, so a dropped one would widen the set (ADR-0036 §24 point 3).
 func TestEveryCallerKindIsRead(t *testing.T) {
-	const guid = "00000000-0000-0000-0000-000000000001" // a value every kind's check takes
+	const guid = "00000000-0000-0000-0000-0000000000a1" // a value every kind's check takes
 	for k := range callerKinds {
 		for _, entra := range []bool{false, true} {
 			raw := `{"` + k + `": ["` + guid + `"]}`

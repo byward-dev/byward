@@ -175,8 +175,8 @@ func TestUpstreamCredentialErrorsNameTheSettingAsGiven(t *testing.T) {
 // A stdio upstream gets its credentials in its environment; this setting would do nothing there.
 // The refusal names the setting as the operator gave it.
 func TestTheUpstreamCredentialIsRefusedForAStdioUpstreamNamingTheSettingAsGiven(t *testing.T) {
-	env := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000001",
-		"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000002", "BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra"}
+	env := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-0000000000a1",
+		"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-0000000000a2", "BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra"}
 	files := func(p string) ([]byte, error) {
 		if p == credFile {
 			return []byte("k-123"), nil

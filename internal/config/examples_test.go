@@ -13,8 +13,8 @@ const shapesDir = "../../docs/examples/shapes"
 
 // idpBase is the IdP settings every example leaves to the operator.
 var idpBase = []string{
-	"BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000001",
-	"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000002",
+	"BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-0000000000a1",
+	"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-0000000000a2",
 	"BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra",
 }
 

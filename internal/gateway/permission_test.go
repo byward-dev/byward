@@ -135,6 +135,7 @@ func TestARefusedNameIsMissingFromListsAndAnsweredAsOneNoUpstreamServes(t *testi
 // While an upstream is left out of a list, its last good list still resolves calls (§5), and a name
 // a tool permission refuses is still answered as one no upstream serves, not as unavailable: the
 // answer never tells the caller the name exists (§11), and it is told to Refused for the audit (§15).
+// Another upstream, b, listing the same names and still up, keeps serving them.
 func TestARefusedNameOfALeftOutUpstreamIsAnsweredAsUnknown(t *testing.T) {
 	alice := caller("alice")
 	for _, k := range kinds {
@@ -142,18 +143,18 @@ func TestARefusedNameOfALeftOutUpstreamIsAnsweredAsUnknown(t *testing.T) {
 			x, y := twoItems(k)[0], twoItems(k)[1]
 			p := &permits{allowed: map[string][]string{"alice": {k.Noun + " " + x}}}
 			a := upstreamWith("a", twoItems(k))
-			g, _ := newGateway(t, time.Now, a)
+			g, _ := newGateway(t, time.Now, a, upstreamWith("b", twoItems(k)))
 			g.c.Permit, g.c.Refused = p.permit, p.refuse
-			// The same upstream serving x only, and no rules, left out too: what an unknown name gets.
+			// The same upstreams, a serving x only, and no rules, a left out too: what an unknown name gets.
 			pa := upstreamWith("a", []string{x})
-			plain, _ := newGateway(t, time.Now, pa)
+			plain, _ := newGateway(t, time.Now, pa, upstreamWith("b", twoItems(k)))
 			for _, gw := range []*Gateway{g, plain} {
 				postID(gw, alice, k.list, "") // a's last good list
 			}
 			a.setDown(true)
 			pa.setDown(true)
-			if got := listedRaw(t, k, postID(g, alice, k.list, "")); len(got) != 0 {
-				t.Fatalf("listed %v while a is left out", got)
+			if got, want := listedRaw(t, k, postID(g, alice, k.list, "")), []string{"b" + k.sep + x, "b" + k.sep + y}; !slices.Equal(got, want) {
+				t.Fatalf("listed %v while a is left out, want b's %v", got, want)
 			}
 			refusedName := `"` + k.key() + `":"a` + k.sep + y + `"`
 			got, want := postID(g, alice, k.call, refusedName), postID(plain, alice, k.call, refusedName)
@@ -166,6 +167,9 @@ func TestARefusedNameOfALeftOutUpstreamIsAnsweredAsUnknown(t *testing.T) {
 			if w := postID(g, alice, k.call, `"`+k.key()+`":"a`+k.sep+x+`"`); !strings.Contains(w.Body.String(), "temporarily unavailable") {
 				t.Errorf("an allowed call to the left-out upstream: %d %s", w.Code, w.Body)
 			}
+			if w := postID(g, alice, k.call, `"`+k.key()+`":"b`+k.sep+y+`"`); strings.Contains(w.Body.String(), `"error"`) || strings.Contains(w.Body.String(), "temporarily unavailable") {
+				t.Errorf("b's %s, which a's rule refuses as a's: %d %s", y, w.Code, w.Body)
+			}
 		})
 	}
 }
@@ -173,10 +177,11 @@ func TestARefusedNameOfALeftOutUpstreamIsAnsweredAsUnknown(t *testing.T) {
 // Two callers with different rules share an upstream: each sees only their own view, in either
 // order, and neither's cached list lets the other call what the other may not. A change of a
 // caller's allowances (their next token's claims) applies to their next list and call, from the
-// cached list too: the cache holds the upstream's whole list, and each merge decides anew (§12).
+// cached list too: the cache holds the upstream's whole list, and each merge decides anew (§12). The
+// rules are a's: b, listing the same names, is open to both, and its items never take a's decisions.
 func TestTwoCallersOfOneUpstreamEachSeeOnlyTheirOwnView(t *testing.T) {
-	a := upstreamWith("a", []string{"x", "y"})
-	g, _ := newGateway(t, time.Now, a)
+	a, b := upstreamWith("a", []string{"x", "y"}), upstreamWith("b", []string{"x", "y"})
+	g, _ := newGateway(t, time.Now, a, b)
 	p := &permits{allowed: map[string][]string{"alice": {"tool x"}, "bob": {"tool y"}}}
 	g.c.Permit, g.c.Refused = p.permit, p.refuse
 	alice, bob := caller("alice"), caller("bob")
@@ -184,7 +189,7 @@ func TestTwoCallersOfOneUpstreamEachSeeOnlyTheirOwnView(t *testing.T) {
 		first, second resource.Identity
 	}{{alice, bob}, {bob, alice}} {
 		for _, id := range []resource.Identity{round.first, round.second} {
-			want := map[string][]string{"alice": {"a_x"}, "bob": {"a_y"}}[id.Subject]
+			want := map[string][]string{"alice": {"a_x", "b_x", "b_y"}, "bob": {"a_y", "b_x", "b_y"}}[id.Subject]
 			if got := listedRaw(t, Tools, postID(g, id, "tools/list", "")); !slices.Equal(got, want) {
 				t.Errorf("%s sees %v, want %v", id.Subject, got, want)
 			}
@@ -196,6 +201,11 @@ func TestTwoCallersOfOneUpstreamEachSeeOnlyTheirOwnView(t *testing.T) {
 	if w := postID(g, bob, "tools/call", `"name":"a_x"`); !strings.Contains(w.Body.String(), "Unknown tool: a_x") {
 		t.Errorf("bob called alice's tool: %s", w.Body)
 	}
+	for _, id := range []resource.Identity{alice, bob} {
+		if w := postID(g, id, "tools/call", `"name":"b_y"`); strings.Contains(w.Body.String(), `"error"`) {
+			t.Errorf("%s is refused b's y, which no rule covers: %s", id.Subject, w.Body)
+		}
+	}
 	listsBefore := countCalls(a, "tools/list")
 	p.allow("alice", "tool x", "tool y")
 	if w := postID(g, alice, "tools/call", `"name":"a_y"`); strings.Contains(w.Body.String(), `"error"`) {
@@ -205,8 +215,8 @@ func TestTwoCallersOfOneUpstreamEachSeeOnlyTheirOwnView(t *testing.T) {
 		t.Error("the call fetched the list again: the decision must come from the cached whole list")
 	}
 	p.allow("alice")
-	if got := listedRaw(t, Tools, postID(g, alice, "tools/list", "")); len(got) != 0 {
-		t.Errorf("alice, no longer allowed anything, sees %v", got)
+	if got := listedRaw(t, Tools, postID(g, alice, "tools/list", "")); !slices.Equal(got, []string{"b_x", "b_y"}) {
+		t.Errorf("alice, no longer allowed anything of a's, sees %v, want b's alone", got)
 	}
 	if w := postID(g, alice, "tools/call", `"name":"a_x"`); !strings.Contains(w.Body.String(), "Unknown tool: a_x") {
 		t.Errorf("alice, no longer allowed x, called it: %s", w.Body)

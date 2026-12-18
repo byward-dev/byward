@@ -33,11 +33,11 @@ const registrationNever = "which clients may register is out of scope; every cli
 // settings. TestEverySettingAndResourcesFileKeyIsClassifiedForAccess walks the registry and the
 // schema against them.
 func accessWalk() (settings, keys map[string]accessEntry) {
-	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
+	const t1, t2 = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a9"
 	oidc := &readContext{env: slices.Clone(oidcBase), files: oidcFiles}
 	google := &readContext{env: googleEnv(), files: oidcFiles}
 	exchange := &readContext{env: append(slices.Clone(oidcBase), "BYWARD_OBO_SCOPES=downstream-api", "BYWARD_OBO_AUDIENCE=downstream"), files: oidcFiles}
-	const obo = "BYWARD_OBO_SCOPES=api://00000000-0000-0000-0000-000000000003/read"
+	const obo = "BYWARD_OBO_SCOPES=api://00000000-0000-0000-0000-0000000000a3/read"
 	file := func(access bool, reason, from, to string) accessEntry {
 		return accessEntry{access: access, reason: reason, from: from, to: to, file: true}
 	}

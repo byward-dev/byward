@@ -23,20 +23,21 @@ func toolLists(f *fakeUpstream) int {
 	return len(slices.DeleteFunc(bodies, func(b string) bool { return !strings.Contains(b, `"tools/list"`) }))
 }
 
-// ADR-0036 §10: a change to a caller's list makes that caller's cached list be fetched anew at its
-// next call, and no other caller's; a change to a public list, every caller's.
+// ADR-0036 §10: a change to a caller's list of an upstream makes that caller's cached list of it be
+// fetched anew at its next call, and no other caller's, nor another upstream's that lists the same
+// name; a change to a public list, every caller's.
 func TestAListChangeFetchesTheListsItConcernsAnew(t *testing.T) {
 	for _, c := range []struct {
 		name, caller, upstream string
-		want                   int // tools/list requests after the change, alice's call and bob's
+		wantA, wantB           int // a's and b's tools/list requests after the change, alice's call and bob's
 	}{
-		{"alice's list", "user\x00alice", "a", 3},
-		{"a public list", "", "a", 4},
-		{"another upstream's list", "user\x00alice", "b", 2},
+		{"alice's list", "user\x00alice", "a", 3, 2},
+		{"a public list", "", "a", 4, 2},
+		{"alice's list of another upstream", "user\x00alice", "b", 2, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			a := &fakeUpstream{name: "a", tools: []string{"x"}}
-			g, _ := newGateway(t, time.Now, a)
+			a, b := &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"x"}}
+			g, _ := newGateway(t, time.Now, a, b)
 			for _, who := range []string{"alice", "bob"} {
 				callResult(g, who, "a_x", time.Time{})
 			}
@@ -46,8 +47,8 @@ func TestAListChangeFetchesTheListsItConcernsAnew(t *testing.T) {
 					t.Fatalf("%s's call: %v", who, res)
 				}
 			}
-			if n := toolLists(a); n != c.want {
-				t.Errorf("%d tools/list, want %d", n, c.want)
+			if na, nb := toolLists(a), toolLists(b); na != c.wantA || nb != c.wantB {
+				t.Errorf("a got %d tools/list and b %d, want %d and %d", na, nb, c.wantA, c.wantB)
 			}
 		})
 	}
@@ -256,6 +257,7 @@ type gatewayReplica struct {
 func newReplica(t *testing.T, ctx context.Context, id string, events store.Events) *gatewayReplica {
 	t.Helper()
 	r := &gatewayReplica{a: &fakeUpstream{name: "a", tools: []string{"x"}}}
+	// one upstream: the instances these tests tell apart are replicas, and #977 builds the two-replica fixtures.
 	r.g, _ = newGateway(t, time.Now, r.a)
 	r.g.c.Resource, r.g.c.Changes, r.g.c.Events, r.g.c.Replica = "g", NewHub(), events, id
 	go Follow(ctx, events, id, map[string]*Gateway{"g": r.g}, time.Second, func(err error) {

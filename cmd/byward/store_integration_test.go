@@ -31,7 +31,7 @@ func TestIntegrationOperatorCommandsOnPostgreSQLExit2WithoutTheSchemaAndNameTheD
 		}
 		return append(kept, "BYWARD_STORE_POSTGRES_DSN_FILE="+file, "BYWARD_PUBLIC_URL=https://m.example/mcp", "BYWARD_UPSTREAM_URL=http://127.0.0.1:9/mcp")
 	}
-	const user = "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-11111111111a"
+	const user = "00000000-0000-0000-0000-0000000000a1:11111111-1111-1111-1111-11111111111a"
 	const wayOut = "; run the command with the proxy's settings (see docs/how-to/postgres.md)\n"
 	for _, c := range []struct {
 		name, command string

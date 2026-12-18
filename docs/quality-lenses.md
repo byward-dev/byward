@@ -100,6 +100,7 @@ Sources: [Twelve-Factor](https://12factor.net/) · [K8s probes v1.37](https://ku
 
 - Fits AGENTS.md layout (`internal/`, one adapter package per interface)?
 - Testable without Docker via `internal/testutil` fakes and an injected clock?
+- A per-X rule is tested with two X's that differ in every compared field (name, URL, claims, mixed-case IDs).
 - New dependency: version, maintenance, Apache-2.0-compatible license, govulncheck clean? Builds on the last two Go releases?
 - Concepts and code added versus a solo-maintainer budget?
 - What is the smallest version that meets the acceptance criteria, and what is deferred? No setting or knob without a named need.

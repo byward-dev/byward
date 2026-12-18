@@ -87,7 +87,7 @@ func (r *recovering) listedAt() []time.Duration {
 func retryGateway(t *testing.T, b *recovering) (g *Gateway, ev *events, end context.CancelFunc) {
 	t.Helper()
 	a := &fakeUpstream{name: "a", tools: []string{"x"}}
-	g, ev = newGateway(t, time.Now, a)
+	g, ev = newGateway(t, time.Now, a) // one upstream: b, with its own handler, is set next
 	lifetime, end := context.WithCancel(context.Background())
 	setUpstreams(g, g.c.Upstreams[0], Upstream{Name: "b", Handler: b})
 	g.c.RetryFirst, g.c.RetryMax, g.c.Lifetime = time.Second, 4*time.Second, lifetime

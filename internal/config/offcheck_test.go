@@ -7,7 +7,7 @@ import (
 )
 
 // offCheckGUID stands in for a tenant or client ID: the all-zero form the fixtures use.
-const offCheckGUID = "00000000-0000-0000-0000-000000000009"
+const offCheckGUID = "00000000-0000-0000-0000-0000000000a9"
 
 // Every off check names each setting as the operator gave it: the flag, the file flag, or the
 // environment variable (#607). Before, the app-only, On-Behalf-Of, store, no-auth and mixed-IdP

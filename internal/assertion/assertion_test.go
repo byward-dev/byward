@@ -298,9 +298,9 @@ func TestMintRefusesAnIdentityWithoutSubjectClientOrPrincipalType(t *testing.T) 
 func TestAnAssertionCarriesExactlyTheDocumentedHeaderAndClaims(t *testing.T) {
 	k, _ := keys(t)
 	m, _ := NewMinter(k, issuer, audience, everyClaim, func() time.Time { return t0 })
-	raw, _, err := m.Mint(resource.Identity{Subject: "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111",
+	raw, _, err := m.Mint(resource.Identity{Subject: "00000000-0000-0000-0000-0000000000a1:a1111111-1111-1111-1111-111111111111",
 		ClientID: "https://claude.ai/oauth/claude-code-client-metadata", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"},
-		Groups: []string{"22222222-2222-2222-2222-222222222222"}, Email: "alex@contoso.example", EmailVerified: true, Name: "Alex"})
+		Groups: []string{"b2222222-2222-2222-2222-222222222222"}, Email: "alex@contoso.example", EmailVerified: true, Name: "Alex"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func BenchmarkMint(b *testing.B) {
 		b.Fatal(err)
 	}
 	m, _ := NewMinter(k, issuer, audience, everyClaim, nil)
-	id := resource.Identity{Subject: "00000000-0000-0000-0000-000000000001:11111111-1111-1111-1111-111111111111",
+	id := resource.Identity{Subject: "00000000-0000-0000-0000-0000000000a1:a1111111-1111-1111-1111-111111111111",
 		ClientID: "https://claude.ai/oauth/claude-code-client-metadata", PrincipalType: resource.PrincipalUser, Roles: []string{"byward.user"}}
 	for b.Loop() {
 		if _, _, err := m.Mint(id); err != nil {

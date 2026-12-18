@@ -45,7 +45,7 @@ var accessFiles = map[string]struct {
 		  {"name": "b", "upstream-url": "http://b:9000/mcp"},
 		  {"name": "o", "upstream-url": "http://o:9000/mcp", "obo-scopes": ["https://graph.microsoft.com/User.Read"],
 		   "tools": [{"callers": ["bots", "ops"], "allow": ["x"]}]}]},
-		  {"name": "h", "path": "/h", "gate-app-callers": ["bots"], "gate-tenants": ["00000000-0000-0000-0000-000000000001"],
+		  {"name": "h", "path": "/h", "gate-app-callers": ["bots"], "gate-tenants": ["00000000-0000-0000-0000-0000000000a1"],
 		   "upstreams": [{"name": "c", "upstream-url": "http://c:9000/mcp"}]},
 		  {"name": "d", "path": "/direct", "upstream-url": "http://d:9000/mcp"}]}`,
 		env: []string{"BYWARD_GATE_ALLOW_EMPTY=true", "BYWARD_APP_TOKENS=entra"},
@@ -77,7 +77,7 @@ func TestAccessIsExactlyWhatTheGateAndDecideAllow(t *testing.T) {
 				userGate := resourceGate(t, c, r)
 				for _, R := range subsets(append(roles, "Other")) {
 					for _, G := range subsets(append(groups, "00000000-0000-0000-0000-0000000000EE")) {
-						id := idp.Identity{Roles: R, Groups: G, Claims: map[string]any{"tid": "00000000-0000-0000-0000-000000000001"}}
+						id := idp.Identity{Roles: R, Groups: G, Claims: map[string]any{"tid": "00000000-0000-0000-0000-0000000000a1"}}
 						admitted := userGate.Allow(context.Background(), id) == nil
 						rid := resource.Identity{PrincipalType: resource.PrincipalUser, Claims: resource.Claims{Roles: R, Groups: G}}
 						walkNames(t, c, r, grants, permission.PrincipalUser, R, G, admitted, rid)
@@ -89,7 +89,7 @@ func TestAccessIsExactlyWhatTheGateAndDecideAllow(t *testing.T) {
 				appGate, appRoles := resourceAppGate(t, c, r)
 				for _, R := range subsets(append(appRoles, "Other")) {
 					for _, client := range []string{accessApp, "00000000-0000-0000-0000-00000000000c"} {
-						admitted := appGate.Allow(idp.App{Tenant: "00000000-0000-0000-0000-000000000001", ClientID: client, Roles: R}) == nil
+						admitted := appGate.Allow(idp.App{Tenant: "00000000-0000-0000-0000-0000000000a1", ClientID: client, Roles: R}) == nil
 						rid := resource.Identity{PrincipalType: resource.PrincipalClient, ClientID: client, Claims: resource.Claims{Roles: R}}
 						walkNames(t, c, r, grants, permission.PrincipalApp, R, nil, admitted, rid)
 					}
@@ -280,7 +280,7 @@ func TestEveryWideningOfTheConfigurationIsNewAccess(t *testing.T) {
 		"the same configuration":                {permissionsFile(okCallers, okRules), []string{gateRoles}, false},
 		"a role added to the gate":              {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ROLES=Admin,User,Guest"}, true},
 		"the gate emptied":                      {permissionsFile(okCallers, okRules), []string{"BYWARD_GATE_ALLOW_EMPTY=true"}, true},
-		"another tenant":                        {permissionsFile(okCallers, okRules), []string{gateRoles, "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000009"}, true},
+		"another tenant":                        {permissionsFile(okCallers, okRules), []string{gateRoles, "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-0000000000a9"}, true},
 		"a group added to a caller set":         {permissionsFile(wider(`0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`).Replace(okCallers), okRules), []string{gateRoles}, true},
 		"a name added to a toolset":             {permissionsFile(okCallers, wider(`["list", "get"]`, `["list", "get", "put"]`).Replace(okRules)), []string{gateRoles}, true},
 		"a prompt rule opened to *":             {permissionsFile(okCallers, wider(`"allow": ["summary"]`, `"allow": ["*"]`).Replace(okRules)), []string{gateRoles}, true},
@@ -353,8 +353,8 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 	oidc := readContext{env: oidcBase, files: oidcFiles}
 	google := readContext{env: googleEnv(), files: oidcFiles}
 	stdio := readContext{env: without("BYWARD_UPSTREAM_URL")(slices.Clone(base)), files: baseFiles}
-	const t1, t2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000009"
-	const oboRead, oboWrite = "api://00000000-0000-0000-0000-000000000003/read", "api://00000000-0000-0000-0000-000000000003/write"
+	const t1, t2 = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a9"
+	const oboRead, oboWrite = "api://00000000-0000-0000-0000-0000000000a3/read", "api://00000000-0000-0000-0000-0000000000a3/write"
 	for name, tc := range map[string]struct {
 		idp readContext
 		// from and to are settings, one per line.
