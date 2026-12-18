@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
 
@@ -51,8 +54,8 @@ func heardWithin(t *testing.T, ch <-chan ListChange) ListChange {
 
 // ADR-0036 §3, §10: the core holds a GET listener in each caller's session with a legacy upstream, as
 // byward's own request with the caller's identity. A list_changed the upstream sends on it reaches
-// that caller's streams on this replica and the store, never another caller's; any other message on
-// it is passed over. A session of a client that elicits, which parked calls key apart (#976), is
+// that caller's streams on this replica and the store, never another caller's; any other notification
+// on it is passed over, and a request answered (TestARequestTheUpstreamSendsOnTheGetStreamIsAnswered). A session of a client that elicits, which parked calls key apart (#976), is
 // listened in as well.
 func TestAListChangeALegacyUpstreamSendsReachesItsCallersStreamsOnly(t *testing.T) {
 	for _, tc := range []struct {
@@ -110,6 +113,88 @@ func aListChangeReachesItsCallersStreamsOnly(t *testing.T, edit []func(*http.Req
 	}) // published after the hub
 	if err != nil || len(es) != 2 || es[0].Caller != "user\x00u1" || es[1].Caller != "user\x00u1" || es[0].Kind != "prompts" || es[1].Kind != "tools" {
 		t.Errorf("events %+v (%v), want u1's prompts and tools", es, err)
+	}
+}
+
+// A request the upstream sends on a session's GET stream is answered in the session, so it never
+// waits for its own timeout (#1089): a ping with its empty result, an elicitation/create with -32602
+// even in a session that declared elicitation, as no call waits on that stream to route it to, and any
+// other request with -32601. Each refusal is told to AskRefused with the caller's identity and a
+// method of the spec's, and logged at WARN with that method; the request's params reach no log line. Each answer travels on the GET's
+// stream slot (WithinCall), so none needs an in-flight slot parked calls may hold.
+func TestARequestTheUpstreamSendsOnTheGetStreamIsAnswered(t *testing.T) {
+	const secret = "the-elicitation-message-and-schema"
+	for _, c := range []struct {
+		name, method string
+		edit         []func(*http.Request)
+		want         string
+		recorded     []string
+		warned       []string // the method of each WARN that it was refused on the GET stream
+	}{
+		{"ping", "ping", nil, `"result":{}`, nil, nil},
+		{"elicitation, the session elicits", "elicitation/create", []func(*http.Request){elicits(`{}`)},
+			`"code":-32602,"message":"Invalid params: an elicitation is answered only within the call it belongs to"`, []string{"u1 l elicitation/create no_call"}, []string{"elicitation/create"}},
+		{"elicitation, the session does not", "elicitation/create", nil,
+			`"code":-32602,"message":"Invalid params: an elicitation is answered only within the call it belongs to"`, []string{"u1 l elicitation/create no_call"}, []string{"elicitation/create"}},
+		{"sampling", "sampling/createMessage", nil, `"code":-32601`, []string{"u1 l sampling/createMessage unsupported"}, []string{"sampling/createMessage"}},
+		{"unknown", "x/" + secret, nil, `"code":-32601`, []string{"u1 l  unsupported"}, []string{""}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := &fakelegacy.Upstream{Notices: make(chan string), WithinCall: WithinCall}
+			var logs logsink.Buffer
+			var mu sync.Mutex
+			var recorded []string
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cfg *Config) {
+				cfg.Changes, cfg.Log = NewHub(), slog.New(slog.NewJSONHandler(&logs, nil))
+				cfg.AskRefused = func(r *http.Request, u, method, reason string) {
+					id, _ := resource.IdentityFrom(r.Context())
+					mu.Lock()
+					recorded = append(recorded, id.Subject+" "+u+" "+method+" "+reason)
+					mu.Unlock()
+				}
+			})
+			t.Cleanup(func() { _ = g.Close(context.Background()) })
+			postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{}, c.edit...)
+			waitFor(t, func() bool { gets, _, _ := getState(l); return len(gets) == 1 })
+			l.Notices <- `{"jsonrpc":"2.0","id":"get-1","method":"` + c.method + `","params":{"message":"` + secret + `","requestedSchema":{"title":"` + secret + `"}}}`
+			var got string
+			waitFor(t, func() bool {
+				l.Lock()
+				defer l.Unlock()
+				for _, a := range l.Answers {
+					if strings.Contains(a, `"id":"get-1"`) {
+						got = a
+					}
+				}
+				return got != ""
+			})
+			if !strings.Contains(got, c.want) {
+				t.Errorf("the upstream got %s for its request, want %s", got, c.want)
+			}
+			l.Lock()
+			outside := l.Outside
+			l.Unlock()
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(recorded, c.recorded) {
+				t.Errorf("refusals told %q, want %q", recorded, c.recorded)
+			}
+			if outside != 0 {
+				t.Errorf("%d answers outside a slot held, want none", outside)
+			}
+			if strings.Contains(logs.String(), secret) {
+				t.Errorf("the request's params reached the log: %s", logs.String())
+			}
+			var warned []string
+			for _, r := range logsink.Records[struct{ Msg, Method string }](t, logs.String()) {
+				if r.Msg == "gateway upstream's request on its GET stream refused: no call waits on that stream" {
+					warned = append(warned, r.Method)
+				}
+			}
+			if !slices.Equal(warned, c.warned) {
+				t.Errorf("warned of refusals on the GET stream for methods %q, want %q", warned, c.warned)
+			}
+		})
 	}
 }
 

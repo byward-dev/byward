@@ -13,6 +13,8 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/metrics"
+	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -149,4 +151,70 @@ func TestAParkedCallsAnswerNeedsNoInFlightSlotOfItsOwn(t *testing.T) {
 	if b, _ := json.Marshal(out); !strings.Contains(string(b), `\"action\":\"decline\"`) {
 		t.Errorf("the answer with the upstream's one slot held by its call answered %s, want the call's result holding the answer", b)
 	}
+}
+
+// A request the upstream sends on its session's GET stream is answered there (#1089) on the GET's
+// own stream slot: with the upstream's one in-flight slot held by a parked call, its elicitation on the
+// GET stream still gets -32602, where a request of byward's own would get 503 and never reach it.
+func TestAnAnswerOnTheGetStreamNeedsNoInFlightSlotAParkedCallHolds(t *testing.T) {
+	ring, err := token.NewEphemeralKeyRing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := token.NewBox(ring, token.PurposeRequestState, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := legacyUpstream()
+	lifetime, end := context.WithCancel(context.Background())
+	t.Cleanup(end)
+	g := gateway.New(gateway.Config{Upstreams: []gateway.Upstream{{Name: "b", URL: "https://b.example/mcp", Handler: admit(1, 1, nil, metrics.Upstream{}, up)}}, // one slot, as TestAParkedCallsAnswerNeedsNoInFlightSlotOfItsOwn (a 2nd copy)
+		Parks: gateway.Parks{Box: box, PerCaller: 1}, Changes: gateway.NewHub(), ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20,
+		MaxListItems: 100, MaxCallBytes: 1 << 20, Lifetime: lifetime})
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	body := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
+		gateway.Version + `","io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}}}}`
+	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	r.Header.Set("Mcp-Protocol-Version", gateway.Version)
+	r.Header.Set("Mcp-Method", "tools/call")
+	r.Header.Set("Mcp-Name", "b_y")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `"input_required"`) {
+		t.Fatalf("b_y answered %d %s, want input_required: the call parked on the one slot", w.Code, w.Body)
+	}
+	// the GET opens after the call, in the background
+	got, _ := askOnGetStream(t, up, `{"jsonrpc":"2.0","id":"get-1","method":"elicitation/create","params":{"message":"m","requestedSchema":{"type":"object"}}}`)
+	if !strings.Contains(got, `"code":-32602`) {
+		t.Errorf("the upstream got %s for its request on the GET stream, want -32602", got)
+	}
+}
+
+// askOnGetStream sends msg, a request with ID "get-1", on the first GET stream up holds, and returns
+// byward's answer to it and the headers it came with, failing t without one within 10 s.
+func askOnGetStream(t *testing.T, up *fakelegacy.Upstream, msg string) (string, http.Header) {
+	t.Helper()
+	var session string
+	poll.Until(t, "a GET stream", 10*time.Second, 10*time.Millisecond, func() bool {
+		up.Lock()
+		defer up.Unlock()
+		if len(up.Gets) > 0 {
+			session, _, _ = strings.Cut(up.Gets[0], "/")
+		}
+		return session != ""
+	})
+	up.Notify(t, session, msg)
+	var body string
+	var header http.Header
+	poll.Until(t, "byward's answer to the request on the GET stream", 10*time.Second, 10*time.Millisecond, func() bool {
+		up.Lock()
+		defer up.Unlock()
+		for i, b := range up.Bodies {
+			if strings.Contains(b, `"id":"get-1"`) && !strings.Contains(b, `"method"`) {
+				body, header = b, up.Calls[i].Header
+			}
+		}
+		return body != ""
+	})
+	return body, header
 }

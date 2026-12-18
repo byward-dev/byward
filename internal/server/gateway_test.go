@@ -805,6 +805,40 @@ func TestACallUnderWayKeepsItsOwnAssertionWhileARetryMintsAnother(t *testing.T) 
 	}
 }
 
+// A 2025-11-25 upstream's elicitation on its session's GET stream, through the real relay, gets
+// -32602 there with the upstream's own credential and an identity assertion, never the client's
+// token (invariants 1, 16). It is audited and counted as no_call with the caller, but with no
+// remote_ip, since no client request is behind it, and its params reach no log line (#1089).
+func TestAGatewayResourcesLegacyUpstreamsRequestOnItsGetStreamIsRefusedAndAudited(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
+	up := legacyUpstream()
+	e.ups[resourceB].Handler = up.ServeHTTP
+	access, _ := e.tokenFor(gatewayResource)
+	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
+		t.Fatalf("tools %v, want a_x and b_y", got)
+	}
+	const secret = "the-elicitation-message"
+	// the GET opens after the list, in the background
+	got, header := askOnGetStream(t, up, `{"jsonrpc":"2.0","id":"get-1","method":"elicitation/create","params":{"message":"`+secret+`","requestedSchema":{"type":"object"}}}`)
+	if !strings.Contains(got, `"code":-32602`) || header.Get("X-Byward-Identity") == "" || header.Get("Authorization") != "" {
+		t.Errorf("the upstream got %s with identity %q and Authorization %q; want -32602 with an assertion and no client token",
+			got, header.Get("X-Byward-Identity"), header.Get("Authorization"))
+	}
+	refused := auditRecords(t, e.logs.String(), audit.UpstreamRequestRefused) // told before the answer is posted
+	if len(refused) != 1 || refused[0]["reason"] != "no_call" || refused[0]["upstream"] != "b" || refused[0]["mcp_method"] != "elicitation/create" || refused[0]["user_key"] == nil {
+		t.Errorf("upstream_request_refused records %v, want one for b's elicitation, no_call, with the caller", refused)
+	}
+	if len(refused) == 1 && (refused[0]["remote_ip"] != nil || refused[0]["request_id"] != nil) {
+		t.Errorf("the refusal on the GET stream has remote_ip %v and request_id %v, want neither: no client request is behind it", refused[0]["remote_ip"], refused[0]["request_id"])
+	}
+	if strings.Contains(e.logs.String(), secret) {
+		t.Errorf("the request's params reached the log")
+	}
+	if want := `byward_gateway_upstream_request_refused_total{reason="no_call",resource="g",upstream="b"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
+		t.Errorf("/metrics has no %s", want)
+	}
+}
+
 // methodRequests are the requests up received for MCP method, in order.
 func methodRequests(up *fakeupstream.Server, method string) []fakeupstream.Request {
 	var got []fakeupstream.Request
@@ -858,6 +892,9 @@ func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *
 	refused := auditRecords(t, e.logs.String(), audit.UpstreamRequestRefused) // the client declared no elicitation
 	if len(refused) != 1 || refused[0]["reason"] != "not_declared" || refused[0]["upstream"] != "b" || refused[0]["mcp_method"] != "elicitation/create" || refused[0]["user_key"] == nil {
 		t.Errorf("upstream_request_refused records %v, want one for b's elicitation, not_declared, with the caller", refused)
+	}
+	if len(refused) == 1 && refused[0]["remote_ip"] == nil { // only a refusal on the GET stream has none
+		t.Errorf("the refusal during a call has no remote_ip, want the call's")
 	}
 	if want := `byward_gateway_upstream_request_refused_total{reason="not_declared",resource="g",upstream="b"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
 		t.Errorf("/metrics has no %s", want)

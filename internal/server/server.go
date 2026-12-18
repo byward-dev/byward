@@ -443,7 +443,7 @@ func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, 
 		if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == mcpmessage.MethodListen {
 			sem, kind = streams, "stream"
 		}
-		if sem == nil || gateway.WithinCall(r.Context()) { // uncapped, or on the slot of the call it answers within, which holds it
+		if sem == nil || gateway.WithinCall(r.Context()) { // uncapped, or on the slot of the call or GET it answers within, which holds it
 			next.ServeHTTP(w, r)
 			return
 		}

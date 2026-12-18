@@ -152,7 +152,12 @@ decides something):
        its background retries (§5) then spoke the wrong era to it.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
-       hear its `list_changed` (§10), and each holds one of that upstream's stream slots.
+       hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the
+       upstream sends on that GET is answered in the session (amended 2026-12-18, #1089; before, it was
+       passed over and the upstream waited for its own timeout): a `ping` with its empty result, an
+       `elicitation/create` with `-32602` (`no_call`: no call waits on the GET to route it to, though
+       the session may have declared elicitation), and any other request with `-32601`. The answer
+       travels on the GET's stream slot, so it needs no in-flight slot parked calls may hold.
      - **Parked calls** (P1):
        - the `requestState` given to the client is byward's own, random, and bound to the caller and
          the tool;
@@ -263,7 +268,8 @@ decides something):
        answered as a hidden name, audited as refused, and the call is cancelled at the upstream.
      - **Every request of an upstream's that byward refuses during a call is audited and counted**
        (`upstream_request_refused`): `not_declared`, `park_cap`, or `unsupported` for sampling, roots
-       and any other method.
+       and any other method. One it sends on a session's GET listener is audited and counted alike,
+       with `no_call` for an elicitation (amended 2026-12-18, #1089).
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.

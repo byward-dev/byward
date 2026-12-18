@@ -553,14 +553,14 @@ func (x *exchange) read(mayPark bool) {
 		_ = json.Unmarshal(msg, &m)
 		form := m.Params.Mode == "" || m.Params.Mode == "form" // 2025-11-25: no mode is form
 		if !mayPark || m.Method != "elicitation/create" || !form {
-			x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, false)
+			x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, AskNotDeclared)
 			return
 		}
 		if x.ctx.Err() != nil { // the call ended: a request still in the stream parks nothing
 			return
 		}
 		if !x.st.startPark(x) {
-			x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, true)
+			x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, AskParkCap)
 			return
 		}
 		x.events <- event{ask: msg} // at most this one unread, and the answer below: events holds both
@@ -652,13 +652,15 @@ func (x *exchange) close(err error) {
 	}
 }
 
-// refuse answers a request the upstream sent during a call. A ping gets its empty result
-// (2025-11-25 ping: "The receiver MUST respond promptly with an empty response"). An
-// elicitation/create the session's declared capabilities do not cover (none, or not its mode) gets
-// -32602, as 2025-11-25 tells a client to answer one (§3 as amended), and so does one past its
-// caller's cap of parked calls (capped); any other request gets -32601. Each refusal is told to
-// Config.AskRefused (audited and counted), with r, the request the call is bound to.
-func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r *http.Request, msg []byte, capped bool) {
+// refuse answers a request the upstream sent during a call, or on a session's GET stream (hear). A
+// ping gets its empty result (2025-11-25 ping: "The receiver MUST respond promptly with an empty
+// response"). An elicitation/create byward does not park gets -32602, as 2025-11-25 tells a client to
+// answer one (§3 as amended), for why: one the session's declared capabilities do not cover (none,
+// or not its mode, AskNotDeclared), one past its caller's cap of parked calls (AskParkCap), or one on
+// the GET stream, tied to no call (AskNoCall). Any other request gets -32601. Each refusal is told to
+// Config.AskRefused (audited and counted), with r, the request the call is bound to, or the GET, before
+// the answer is posted. Each refusal on the GET stream is also logged at WARN, by the method recorded.
+func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r *http.Request, msg []byte, why string) {
 	var m struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -668,14 +670,18 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 	method, reason := "", AskUnsupported // the method recorded is one of the spec's, never the upstream's text
 	switch m.Method {
 	case "ping":
-		body, reason = response{Result: json.RawMessage(`{}`)}.withID(m.ID), ""
+		method, reason = m.Method, ""
+		body = response{Result: json.RawMessage(`{}`)}.withID(m.ID)
 	case "elicitation/create":
-		method, reason = m.Method, AskNotDeclared
-		body = answer.Error(m.ID, mcpmessage.CodeInvalidParams, "Invalid params: the client declared no elicitation capability for this request")
-		if capped {
-			reason = AskParkCap
+		method, reason = m.Method, why
+		switch why {
+		case AskParkCap:
 			body = answer.Error(m.ID, mcpmessage.CodeInvalidParams, "Invalid params: the client has too many calls waiting for an answer")
 			c.log.WarnContext(ctx, "gateway upstream's elicitation refused: its caller has the most parked calls allowed", "upstream", c.u.Name, "max", st.perCaller)
+		case AskNoCall:
+			body = answer.Error(m.ID, mcpmessage.CodeInvalidParams, "Invalid params: an elicitation is answered only within the call it belongs to")
+		default: // AskNotDeclared: every elicitation refused gets an answer
+			body = answer.Error(m.ID, mcpmessage.CodeInvalidParams, "Invalid params: the client declared no elicitation capability for this request")
 		}
 	case "sampling/createMessage", "roots/list":
 		method = m.Method
@@ -686,15 +692,19 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 	if reason != "" && st.refused != nil {
 		st.refused(r, method, reason)
 	}
+	if reason != "" && why == AskNoCall {
+		c.log.WarnContext(ctx, "gateway upstream's request on its GET stream refused: no call waits on that stream", "upstream", c.u.Name, "method", method)
+	}
 	if err := st.postAck(c, ctx, s, body); err != nil {
-		c.log.WarnContext(ctx, "gateway upstream refused the answer to its request", "upstream", c.u.Name, "method", m.Method, "error", err)
+		c.log.WarnContext(ctx, "gateway upstream refused the answer to its request", "upstream", c.u.Name, "method", method, "error", err)
 	}
 }
 
-// Why byward refused a request an upstream sent during a call: Config.AskRefused's reason.
+// Why byward refused a request an upstream sent: Config.AskRefused's reason.
 const (
 	AskNotDeclared = "not_declared" // an elicitation the session's declared capabilities do not cover
 	AskParkCap     = "park_cap"     // an elicitation past its caller's cap of parked calls (Parks.PerCaller)
+	AskNoCall      = "no_call"      // an elicitation on a session's GET stream, which no call waits on
 	AskUnsupported = "unsupported"  // sampling, roots, or a method byward does not know
 )
 
@@ -838,17 +848,19 @@ func (g *Gateway) Close(ctx context.Context) error {
 	}
 }
 
-// withinKey marks byward's answer to a request an upstream sent during a call (WithinCall).
+// withinKey marks byward's answer to a request an upstream sent during a call, or on a session's GET
+// stream (WithinCall).
 type withinKey struct{}
 
 func withinCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, withinKey{}, true)
 }
 
-// WithinCall reports whether ctx is byward's answer to a request an upstream sent during a call: it
-// travels on the call's own in-flight slot, which the call holds while its handler runs, so admission
-// lets it through. Else a parked call's answer would wait for a slot the parked calls all hold. There is
-// at most one at a time per call. (An upstream that ends its stream right after it asks frees the slot
+// WithinCall reports whether ctx is byward's answer to a request an upstream sent during a call, or
+// on a session's GET stream (hear): it travels on the call's own in-flight slot, or the GET's stream
+// slot, which the call or the GET holds while its handler runs, so admission lets it through. Else a
+// parked call's answer would wait for a slot the parked calls all hold. There is at most one at a
+// time per call or GET. (An upstream that ends its stream right after it asks frees the slot
 // first: the answer then passes without one, once, and the call ends unavailable.)
 func WithinCall(ctx context.Context) bool {
 	v, _ := ctx.Value(withinKey{}).(bool)

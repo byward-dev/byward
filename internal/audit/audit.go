@@ -57,9 +57,10 @@ const (
 	// reason is the class (timeout, unavailable, error, invalid, over_bound), never the upstream's text.
 	UpstreamOmitted = "upstream_omitted"
 	// UpstreamRequestRefused: a gateway resource refused a request a 2025-11-25 upstream sent during a
-	// call (ADR-0036 §3 as amended); the reason is not_declared (an elicitation the session's
-	// capabilities do not cover), park_cap (an elicitation past its caller's cap of parked calls) or
-	// unsupported (sampling, roots or another method), and mcp_method the spec's method, if it is one.
+	// call, or on a session's GET stream (ADR-0036 §3 as amended); the reason is not_declared (an
+	// elicitation the session's capabilities do not cover), park_cap (an elicitation past its caller's
+	// cap of parked calls), no_call (an elicitation on the GET stream, tied to no call) or unsupported
+	// (sampling, roots or another method), and mcp_method the spec's method, if it is one.
 	UpstreamRequestRefused = "upstream_request_refused"
 	// ToolHidden: a gateway resource hides an upstream's tool, whose prefixed name breaks the spec's
 	// tool name rule (ADR-0036 §6); once per upstream and tool on each replica. PromptHidden is the
