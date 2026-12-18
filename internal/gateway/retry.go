@@ -116,10 +116,16 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		items, err := g.listDetached(req, k, u)
 		now := g.c.Now()
 		if err == nil {
-			g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
+			// req.caller's list is stored only by the list that saw u answer first (#1096). When a
+			// client's list did, its notice runs on its own and may read the failed lists after this
+			// answer: req.caller's must still be among them for it to be told, and is fetched anew.
+			first := g.answered(k, u.Name, now)
+			if first {
+				g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
+			}
 			g.listed(k, u.Name, items)
 			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
-			if g.answered(k, u.Name, now) { // else a client's list saw it answer first, and announced it
+			if first {
 				g.recovered(req.caller, u.Name, k)
 			}
 			return
@@ -139,6 +145,9 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 // of its own list only (§10, invariant 13); a caller whose list failed on another replica is told by
 // that replica, when it sees the upstream answer.
 func (g *Gateway) recovered(retried, upstream string, k *Kind) {
+	if g.c.noticeStarts != nil {
+		g.c.noticeStarts(retried)
+	}
 	for _, c := range g.lists.failed(upstream, k) {
 		g.announce(c, upstream, k)
 	}

@@ -22,10 +22,12 @@ import (
 
 // recovering is an upstream that refuses its first fails lists by method (tools/list when unset)
 // with status, then serves as up does, and records when each of those lists came, since start.
+// during, when set, runs once inside the first of those lists it serves, before it answers.
 type recovering struct {
 	up     *fakeUpstream
 	status int
 	method string
+	during func()
 	mu     sync.Mutex
 	fails  int
 	lists  []time.Duration // since start
@@ -42,14 +44,20 @@ func (r *recovering) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	r.mu.Lock()
 	refuse := false
+	var during func()
 	if m.Method == cmp.Or(r.method, "tools/list") {
 		r.lists = append(r.lists, time.Since(r.start))
 		if r.fails > 0 {
 			r.fails--
 			refuse = true
+		} else {
+			during, r.during = r.during, nil
 		}
 	}
 	r.mu.Unlock()
+	if during != nil {
+		during()
+	}
 	if refuse {
 		if r.status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "1") // as admission answers a busy upstream (§15)

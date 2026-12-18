@@ -153,6 +153,9 @@ type Config struct {
 	// keepAlive is the period of a stream's keep-alives, at each of which the caller's token is
 	// checked against the deny list: mcpstream.KeepAliveInterval, shorter in a test.
 	keepAlive time.Duration
+	// noticeStarts, nil but in a test, is called as a recovery notice starts (recovered), before it
+	// reads which lists failed.
+	noticeStarts func(retried string)
 }
 
 // ReplicaLocal declares the gateway's state that lives on one replica only, by the field that holds
