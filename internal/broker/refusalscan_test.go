@@ -28,7 +28,7 @@ var unrecordedRefusals = map[string]struct {
 	"authorize: redirectError temporarily_unavailable": {1, "over the per-address budget: rate_limited records it"},
 	"consent: redirectError access_denied":             {1, "the user's Deny: consent_denied records it"},
 	"callback: page 400":                               {1, "a sign-in that is bad or expired: the login event's failure records it"},
-	"callback: redirectError access_denied":            {2, "declined at the IdP, or refused by the access gate: login failure and access_denied record them"},
+	"callback: redirectError access_denied":            {3, "declined at the IdP, refused by the access gate, or ended by a revocation (#1117): login failure and access_denied record them"},
 	"callback: page 403":                               {1, "refused by the access gate: access_denied records it"},
 	"askAfterMismatch: loadClient's refusal dropped":   {1, "a remembered consent whose client fails its check again: consent_remembered records it"},
 }
