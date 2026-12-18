@@ -51,7 +51,7 @@ func TestDoctorWarnsOfEachAllowedNameNoListHeld(t *testing.T) {
 		return rep, text.String()
 	}
 	rep, text := run()
-	rows := checkRows(rep.Checks, doctor.CheckUnservedNames)
+	rows := checkRows(rep.Checks, doctor.CheckUnservedNames.Name())
 	for _, r := range rows {
 		if r.Status != doctor.Skip {
 			t.Errorf("before any list: %+v, want a skip", r)
@@ -77,7 +77,7 @@ func TestDoctorWarnsOfEachAllowedNameNoListHeld(t *testing.T) {
 		`unserved names (resource g, upstream a): resource "` + logging.Hidden + `" is allowed by a rule, but no list of upstream a has held it`,
 		`unserved names (resource g, upstream b): tool "x" is allowed by a rule, but no list of upstream b has held it`,
 	}
-	rows = checkRows(rep.Checks, doctor.CheckUnservedNames)
+	rows = checkRows(rep.Checks, doctor.CheckUnservedNames.Name())
 	if len(rows) != len(want) {
 		t.Fatalf("%d unserved names results, want %d:\n%s", len(rows), len(want), text)
 	}
