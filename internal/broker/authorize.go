@@ -172,7 +172,11 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 		fail(refusedInvalidRequest, "invalid_request", "prompt=none cannot be combined with other prompt values (OIDC Core 1.0 §3.1.2.1)")
 		return
 	}
-	res, desc, ok := b.requestedResource(q.Get("resource"), q.Get("scope"))
+	param, desc, ok := resourceParam(q)
+	var res *Resource
+	if ok {
+		res, desc, ok = b.requestedResource(param, q.Get("scope"))
+	}
 	if !ok {
 		fail("invalid_target", "invalid_target", desc)
 		return

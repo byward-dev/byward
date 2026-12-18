@@ -91,6 +91,24 @@ func (b *Broker) defaultResource() (*Resource, bool) {
 	return nil, false
 }
 
+// resourceParam is the RFC 8707 resource parameter of v, an authorization or token request: its one
+// value, "" when it has none. The same value sent twice names one resource and is taken. Several
+// distinct values are refused (ok false, with the invalid_target description): a token is sealed for
+// one resource alone (invariant 6), and RFC 8707 §2 has a server refuse what it cannot issue one token
+// valid for every requested resource for. Reading only the first value let the order decide (#1107).
+func resourceParam(v url.Values) (res, desc string, ok bool) {
+	vals := v["resource"]
+	if len(vals) == 0 {
+		return "", "", true
+	}
+	for _, other := range vals[1:] {
+		if other != vals[0] {
+			return "", "this server issues a token for one resource at a time: send one resource parameter", false
+		}
+	}
+	return vals[0], "", true
+}
+
 // requestedResource is the resource an authorization request is for: the one its resource
 // parameter names, else the default, else the one resource whose scope it asks for (ADR-0035 §4).
 // desc is the invalid_target description when there is none.
