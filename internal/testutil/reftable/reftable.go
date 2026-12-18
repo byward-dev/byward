@@ -6,7 +6,9 @@ package reftable
 
 import (
 	"fmt"
+	"iter"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,11 +31,8 @@ type Table struct {
 // rewrites the file. A row still holding Todo fails.
 func (table Table) Sync(t testing.TB, keys []string, row func(key string, old []string) []string) {
 	t.Helper()
-	b, err := os.ReadFile(table.Path) //nolint:gosec // G304: a reference page the calling test names
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := render(string(b), table.Heading, table.KeyCol, keys, row)
+	b := table.read(t)
+	want, err := render(b, table.Heading, table.KeyCol, keys, row)
 	if err != nil {
 		t.Fatalf("%s: %v", table.Path, err)
 	}
@@ -42,9 +41,9 @@ func (table Table) Sync(t testing.TB, keys []string, row func(key string, old []
 		if err := os.WriteFile(table.Path, []byte(want), 0o600); err != nil { //nolint:gosec // G703: see above
 			t.Fatal(err)
 		}
-		b = []byte(want)
+		b = want
 	}
-	if string(b) != want {
+	if b != want {
 		t.Fatalf("the table under %q in %s is stale; run BYWARD_UPDATE_REFERENCE=1 go test %s, then write any %q cells", table.Heading, table.Path, table.Package, Todo)
 	}
 	for _, k := range undescribed(want, table.Heading, table.KeyCol) {
@@ -52,19 +51,64 @@ func (table Table) Sync(t testing.TB, keys []string, row func(key string, old []
 	}
 }
 
-// Keys reads the table's key column, each cell without backticks, in order: for a test that
-// checks names used elsewhere (a dashboard, an example) against the reference page.
-func (table Table) Keys(t testing.TB) []string {
+// read is the reference page's text.
+func (table Table) read(t testing.TB) string {
 	t.Helper()
 	b, err := os.ReadFile(table.Path) //nolint:gosec // G304: a reference page the calling test names
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := keys(string(b), table.Heading, table.KeyCol)
+	return string(b)
+}
+
+// Keys reads the table's key column, each cell without backticks, in order: for a test that
+// checks names used elsewhere (a dashboard, an example) against the reference page.
+func (table Table) Keys(t testing.TB) []string {
+	t.Helper()
+	k, err := keys(table.read(t), table.Heading, table.KeyCol)
 	if err != nil {
 		t.Fatalf("%s: %v", table.Path, err)
 	}
 	return k
+}
+
+// Row is the cells of the table's row whose key cell, without backticks, is key, or nil when the
+// table has none: for a test that checks what a hand-written cell says.
+func (table Table) Row(t testing.TB, key string) []string {
+	t.Helper()
+	r, err := findRow(table.read(t), table.Heading, table.KeyCol, key)
+	if err != nil {
+		t.Fatalf("%s: %v", table.Path, err)
+	}
+	return r
+}
+
+// findRow is the cells of the row of the table under heading in doc whose keyCol cell, without
+// backticks, is key, or nil.
+func findRow(doc, heading string, keyCol int, key string) ([]string, error) {
+	lines := strings.Split(doc, "\n")
+	start, end, err := tableAfter(lines, heading)
+	if err != nil {
+		return nil, err
+	}
+	for k, c := range rows(lines[start+2:end], keyCol) {
+		if k == key {
+			return c, nil
+		}
+	}
+	return nil, nil
+}
+
+// rows is each of lines, the rows of a table, that has a keyCol cell: that cell without backticks,
+// and the row's cells.
+func rows(lines []string, keyCol int) iter.Seq2[string, []string] {
+	return func(yield func(string, []string) bool) {
+		for _, line := range lines {
+			if c := cells(line); keyCol < len(c) && !yield(strings.Trim(c[keyCol], "`"), c) {
+				return
+			}
+		}
+	}
 }
 
 // keys is the key column of the table under heading in doc, each cell without backticks.
@@ -75,10 +119,8 @@ func keys(doc, heading string, keyCol int) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, line := range lines[start+2 : end] {
-		if c := cells(line); keyCol < len(c) {
-			out = append(out, strings.Trim(c[keyCol], "`"))
-		}
+	for k := range rows(lines[start+2:end], keyCol) {
+		out = append(out, k)
 	}
 	return out, nil
 }
@@ -92,10 +134,8 @@ func render(doc, heading string, keyCol int, keys []string, row func(key string,
 		return "", err
 	}
 	old := map[string][]string{}
-	for _, line := range lines[start+2 : end] {
-		if c := cells(line); keyCol < len(c) {
-			old[strings.Trim(c[keyCol], "`")] = c
-		}
+	for k, c := range rows(lines[start+2:end], keyCol) {
+		old[k] = c
 	}
 	out := append([]string{}, lines[:start+2]...)
 	for _, k := range keys {
@@ -112,9 +152,9 @@ func undescribed(doc, heading string, keyCol int) []string {
 		return nil
 	}
 	var keys []string
-	for _, line := range lines[start+2 : end] {
-		if c := cells(line); strings.Contains(line, Todo) && keyCol < len(c) {
-			keys = append(keys, strings.Trim(c[keyCol], "`"))
+	for k, c := range rows(lines[start+2:end], keyCol) {
+		if slices.ContainsFunc(c, func(cell string) bool { return strings.Contains(cell, Todo) }) {
+			keys = append(keys, k)
 		}
 	}
 	return keys

@@ -3,7 +3,6 @@ package audit
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -11,13 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/testutil/golden"
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // Set BYWARD_UPDATE_GOLDEN=1 to rewrite testdata/events.golden.jsonl after an intended
@@ -110,36 +109,33 @@ func TestAuditRecordsMatchTheGoldenSchema(t *testing.T) {
 	}
 }
 
-// eventNames are the values of the "Event names" constants in audit.go, read from the source so a
-// new event cannot be left out of the checks below.
-func eventNames(t *testing.T) []string {
+// eventConsts are the "Event names" constants in audit.go, each its name and value, read from the
+// source so a new event cannot be left out of the checks below.
+func eventConsts(t *testing.T) [][2]string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "audit.go", nil, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	var consts [][2]string
 	for _, d := range f.Decls {
 		g, ok := d.(*ast.GenDecl)
-		if !ok || g.Tok != token.CONST || g.Doc == nil || !strings.HasPrefix(g.Doc.Text(), "Event names.") {
-			continue
-		}
-		for _, spec := range g.Specs {
-			for _, v := range spec.(*ast.ValueSpec).Values {
-				lit, ok := v.(*ast.BasicLit)
-				n, err := "", errors.New("not a string literal")
-				if ok {
-					n, err = strconv.Unquote(lit.Value)
-				}
-				if err != nil {
-					t.Fatalf("an event name in audit.go is not a plain string: %v", err)
-				}
-				names = append(names, n)
-			}
+		if ok && g.Tok == token.CONST && g.Doc != nil && strings.HasPrefix(g.Doc.Text(), "Event names.") {
+			consts = append(consts, gosource.StringConsts(t, g)...)
 		}
 	}
-	if len(names) < 20 {
-		t.Fatalf("found %d event names in audit.go; the Event names block moved?", len(names))
+	if len(consts) < 20 {
+		t.Fatalf("found %d event names in audit.go; the Event names block moved?", len(consts))
+	}
+	return consts
+}
+
+// eventNames are the values of eventConsts.
+func eventNames(t *testing.T) []string {
+	t.Helper()
+	var names []string
+	for _, c := range eventConsts(t) {
+		names = append(names, c[1])
 	}
 	return names
 }

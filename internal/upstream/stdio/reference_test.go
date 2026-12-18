@@ -15,10 +15,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 	"github.com/byward-dev/byward/internal/testutil/reftable"
 )
 
@@ -113,18 +113,8 @@ func stopReasons(t *testing.T) []string {
 		t.Fatal("no Stop reasons block in process.go")
 	}
 	var reasons []string
-	for _, spec := range block.Specs {
-		for _, v := range spec.(*ast.ValueSpec).Values {
-			lit, ok := v.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				t.Fatalf("a stop reason in process.go is not a plain string")
-			}
-			r, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			reasons = append(reasons, r)
-		}
+	for _, c := range gosource.StringConsts(t, block) {
+		reasons = append(reasons, c[1])
 	}
 	return reasons
 }

@@ -80,12 +80,34 @@ func TestKeysReadsTheKeyColumnOfTheTableUnderTheHeading(t *testing.T) {
 	if _, err := keys(page, "## Missing", 0); err == nil {
 		t.Error("a missing heading: no error")
 	}
-	path := filepath.Join(t.TempDir(), "page.md")
-	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := pageFile(t, page)
 	if got := (Table{Path: path, Heading: "## Things"}).Keys(t); !slices.Equal(got, []string{"b", "gone", "a", "short"}) {
 		t.Errorf("Keys = %q", got)
+	}
+}
+
+// Row reads the cells of the first table's row under the heading whose key matches without
+// backticks, only from that table and never its header; no such row is nil, a missing table an error.
+func TestRowReadsTheCellsOfTheKeysRowInTheTableUnderTheHeading(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		want []string
+	}{
+		{"a", []string{"`a`", "old", "written for a"}},
+		{"short", []string{"short"}},
+		{"Thing", nil},
+		{"missing", nil},
+	} {
+		if got, err := findRow(page, "## Things", 0, tc.key); err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, %v; want %q", tc.key, got, err, tc.want)
+		}
+	}
+	if _, err := findRow(page, "# Page", 0, "a"); err == nil {
+		t.Error("a heading with no table: no error")
+	}
+	path := pageFile(t, page)
+	if got := (Table{Path: path, Heading: "## Things"}).Row(t, "b"); !slices.Equal(got, []string{"`b`", "old", "written for b"}) {
+		t.Errorf("Row = %q", got)
 	}
 }
 
@@ -131,13 +153,20 @@ func TestCellsSplitsOutsideCode(t *testing.T) {
 	}
 }
 
-// runSync runs Sync on a copy of doc and returns its failures and the file afterwards.
-func runSync(t *testing.T, doc string, keys []string, update bool) ([]string, string) {
+// pageFile is the path of a fresh file holding doc.
+func pageFile(t *testing.T, doc string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "page.md")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+// runSync runs Sync on a copy of doc and returns its failures and the file afterwards.
+func runSync(t *testing.T, doc string, keys []string, update bool) ([]string, string) {
+	t.Helper()
+	path := pageFile(t, doc)
 	env := ""
 	if update {
 		env = "1"
