@@ -248,6 +248,11 @@ What changed in each byward release, for the operators who run it. The format fo
   before it checks a secret or a certificate, so `entra app and credential` is now a skip, with the
   `az ad app credential list` command that checks the credential by hand. A federated credential is
   checked before assignment and still passes.
+- **One authorization code redeemed twice at once answers `invalid_grant` to both requests**
+  ([#PRNUM](https://github.com/byward-dev/byward/pull/PRNUM), [#1110](https://github.com/byward-dev/byward/issues/1110)): the request that spent the code
+  finds its grant revoked by the other's reuse, and is now answered `400 invalid_grant` with a WARN log.
+  Before, it answered `500 server_error` and logged an ERROR. Either way, no token left and the grant
+  stayed revoked.
 - **A request a 2025-11-25 upstream sends on its session's `GET` stream is answered** behind a gateway
   resource ([#1095](https://github.com/byward-dev/byward/pull/1095), [#1089](https://github.com/byward-dev/byward/issues/1089)): a `ping` with its empty result,
   an `elicitation/create` with `-32602`, audited and counted with the reason `no_call`, and any other

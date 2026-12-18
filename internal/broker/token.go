@@ -264,8 +264,19 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 	if offline {
 		expires = now.Add(b.cfg.GrantLifetime)
 	}
+	// From here the grant may be gone: a second redemption of the same code, racing this one, found
+	// the code spent and revoked the grant (ADR-0006 §5), as may a revocation or the store's
+	// cleanup. That is the client's invalid grant, not a store fault (#1110).
+	failed := func(what string, err error) {
+		if errors.Is(err, store.ErrNotFound) {
+			b.cfg.Log.WarnContext(ctx, what+": the grant ended meanwhile", "error", err)
+			b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_grant", "the authorization code's grant has ended; sign in again"})
+			return
+		}
+		b.storeFailed(w, r, what, err, cannotIssue)
+	}
 	if err := b.cfg.Store.UpdateGrant(ctx, claims.GrantID, expires); err != nil {
-		b.storeFailed(w, r, "extending a grant failed", err, cannotIssue)
+		failed("extending a grant failed", err)
 		return
 	}
 	var refresh string
@@ -274,7 +285,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		refresh, hash = token.NewRefreshToken()
 		if err := b.cfg.Store.PutRefreshToken(ctx, store.RefreshToken{Hash: hash, GrantID: claims.GrantID, ClientID: client.ID(),
 			CreatedAt: now, IdleExpiresAt: minTime(now.Add(b.cfg.RefreshIdleLifetime), expires)}); err != nil {
-			b.storeFailed(w, r, "storing a refresh token failed", err, cannotIssue)
+			failed("storing a refresh token failed", err)
 			return
 		}
 	}
@@ -284,7 +295,7 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 	}
 	asserted, idpExpiry, err := b.grantClaims(ctx, claims.GrantID)
 	if err != nil {
-		b.storeFailed(w, r, "reading a grant's identity claims failed", err, cannotIssue)
+		failed("reading a grant's identity claims failed", err)
 		return
 	}
 	b.recordUse(ctx, client, now)
