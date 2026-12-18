@@ -204,6 +204,8 @@ func TestALinkToALeftOutUpstreamsResourceKeepsItsPrefix(t *testing.T) {
 // A real 2026-07-28 client, go-sdk's, follows a resource_link a tool returned, and reads an
 // embedded resource's URI back, through the gateway (#1011).
 func TestTheGoSDKClientFollowsAToolsResourceLinkThroughTheGateway(t *testing.T) {
+	// one upstream: this is a real client SDK following a link; which upstream's URI is prefixed is
+	// pinned with two upstreams by the tests above.
 	s := mcp.NewServer(&mcp.Implementation{Name: "a", Version: "1"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "x"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
 		return &mcp.CallToolResult{Content: []mcp.Content{
