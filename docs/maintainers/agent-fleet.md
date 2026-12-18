@@ -10,15 +10,21 @@ Several agents often work on this repo at once. These rules keep their work from
 - **Subagents get a unique scratch path.** Chain `cd <path> && <command>` so a failed `cd` stops the
   command instead of running it elsewhere. No `git checkout --`/`reset` in subagent briefs. Stop only
   processes you started, matched by your own scratch path, never with `kill -9` on a name pattern.
-- **Gate every push on the check.** Chain with `&&`, never `;`: `mise run check && git push …`.
-  Capture the log with a redirect, not a pipe: `mise run check > check.log 2>&1 && git push …`.
+- **Gate every push on the push check.** Chain with `&&`, never `;`: `mise run check:push && git push …`.
+  Capture the log with a redirect, not a pipe: `mise run check:push > check.log 2>&1 && git push …`.
+  `check:push` is `check` without `vuln`, `test:fips` and the whole test suite: it tests only the
+  packages the change touches and those importing them. CI runs all of `check` on every push, and
+  READY, like the merge gate, needs CI green on the PR's head commit.
+- **Share the machine.** Sweep and mutant runs use `go test -p 4` with `GOMAXPROCS=4`, and only one
+  stress or mutant run is going at a time on the machine. A test that times out while the load
+  average is far above the core count is a load failure, not a finding: re-run it when the load drops.
   A pipe (`| tee`, `| grep`, `| tail`) returns the last command's status and hides a failing check.
 - **Open PRs freely; merge one at a time.** Any number of PRs may be open and get CI. Don't
   rebase while you work, not even when `main` moves. Rebase earlier only when
   `git merge-tree --write-tree origin/main HEAD` reports a conflict.
 - **The merge slot.** When the sweeps are clean, report READY. The coordinating session gives
   the merge slot to one PR at a time. Holding it: rebase onto `origin/main`, keep both sides of
-  any conflict, re-run the check and any sweep a code conflict touched, push, and report again.
+  any conflict, re-run the push check and any sweep a code conflict touched, push, and report again.
   Also re-run the runtime angle when `main` changed, since the merge-base, a Go package the PR
   also changes (`git diff --name-only` on both sides, compared by directory), even without a text
   conflict. The v0.9 fix review found three bugs that appeared only after such a rebase.
