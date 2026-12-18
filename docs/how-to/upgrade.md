@@ -118,9 +118,11 @@ clients at the new resource URL. The flat settings (no resources file) are not a
 
 ## v0.9: schema migration
 
-No breaking change. SQLite goes from schema v10 to v11, and PostgreSQL from v6 to v7, on first
+No breaking change. SQLite goes from schema v10 to v11, and PostgreSQL from v6 to v8, on first
 start: both add the table `gateway_events`, through which a gateway resource's replicas tell each
-other of list changes. Back up the store first (step 2): a rollback to v0.8 needs that backup.
+other of list changes, and PostgreSQL adds the UNLOGGED table `gateway_relay`, through which a
+parked call's answer reaches the replica holding the call. Back up the store first (step 2): a
+rollback to v0.8 needs that backup.
 
 ## v0.8.0: schema migration, and one rate-limit budget across PostgreSQL replicas
 

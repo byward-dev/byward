@@ -41,8 +41,9 @@ type Options struct {
 
 // Store is the PostgreSQL adapter.
 type Store struct {
-	pool *pgxpool.Pool
-	mark mark // this replica's view of store_writes and the epoch, for restore detection
+	pool   *pgxpool.Pool
+	mark   mark      // this replica's view of store_writes and the epoch, for restore detection
+	listen *listener // the relay's LISTEN connection (notify.go)
 }
 
 var _ store.Store = (*Store)(nil)
@@ -66,7 +67,9 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 		pool.Close()
 		return nil, err
 	}
-	s := &Store{pool: pool}
+	s := &Store{pool: pool, listen: newListener(func(ctx context.Context) (*pgx.Conn, error) {
+		return pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+	})}
 	// The epoch at Open is the first one this replica has seen: a restore found by its first check
 	// starts a new epoch, unless another replica already has.
 	if err := pool.QueryRow(ctx, epochSQL).Scan(&s.mark.epoch); err != nil {
@@ -104,8 +107,10 @@ func tlsMode(c *pgconn.Config) string {
 	return "verify-full"
 }
 
-// Close closes the pool, waiting for connections in use to be returned.
+// Close stops the relay's LISTEN connection and closes the pool, waiting for connections in use to
+// be returned.
 func (s *Store) Close() error {
+	s.listen.close()
 	s.pool.Close()
 	return nil
 }
@@ -434,6 +439,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			{"DELETE FROM spent_assertions WHERE expires_at <= $1", n},
 			{"DELETE FROM consent_answers WHERE expires_at <= $1", n},
 			{"DELETE FROM gateway_events WHERE at <= $1", ts(now.Add(-store.EventRetention))},
+			{"DELETE FROM gateway_relay WHERE expires_at <= $1", n},
 			{"DELETE FROM clients WHERE expires_at <= $1", n},
 			{"DELETE FROM clients WHERE used_at IS NULL AND created_at <= $1", ts(now.Add(-store.UnusedClientLifetime))},
 		} {

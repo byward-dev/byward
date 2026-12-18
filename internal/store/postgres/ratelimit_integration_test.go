@@ -229,11 +229,7 @@ func theSweepTakesNoStoreWrite(t *testing.T, srv *server) {
 	_, _, err := s.take(ctx, "token", "full", 60, 1, &long)
 	must(t, err)
 	c := srv.conn(t, db)
-	writes := func() (n int64) {
-		// A new sequence's first nextval leaves last_value as it is and sets is_called (restore.go).
-		must(t, c.QueryRow(ctx, "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM store_writes").Scan(&n))
-		return n
-	}
+	writes := func() int64 { return storeWrites(t, c) }
 	before := writes()
 	must(t, s.SweepRateLimits(ctx))
 	var left int

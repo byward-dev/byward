@@ -18,3 +18,11 @@ func openTemp(t *testing.T) *Store {
 func TestConformance(t *testing.T) {
 	storetest.Run(t, func(t *testing.T) store.Store { return openTemp(t) })
 }
+
+// The SQLite store has no relay (store.Relay): one replica holds it, and with it every parked call,
+// so nothing is relayed. A Relay added here would be one no other replica can reach.
+func TestTheStoreHasNoRelay(t *testing.T) {
+	if _, ok := any(openTemp(t)).(store.Relay); ok {
+		t.Fatal("the SQLite store implements store.Relay; only a store several replicas share does")
+	}
+}

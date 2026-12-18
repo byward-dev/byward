@@ -84,8 +84,8 @@ type Collector interface {
 	// IdleExpiresAt <= now, grants with ExpiresAt <= now together with their codes and refresh
 	// tokens, revocations with At <= now - RevocationRetention, clients with ExpiresAt <= now or
 	// never used and CreatedAt <= now - UnusedClientLifetime, consents with ExpiresAt <= now, spent
-	// logins, spent client assertions and consent answers with expiresAt <= now, and events with At
-	// <= now - EventRetention. An expired spent login, assertion or answer already counts as absent,
+	// logins, spent client assertions and consent answers with expiresAt <= now, events with At
+	// <= now - EventRetention, and, in a store with a Relay, its rounds with Expires <= now. An expired spent login, assertion or answer already counts as absent,
 	// so the shared suite cannot see it collected: each adapter tests that with its own row count. A
 	// store shared by several replicas may return nil having deleted nothing while another replica
 	// collects; the rows go at a later call.

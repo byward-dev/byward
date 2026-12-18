@@ -164,6 +164,27 @@ var migrations = []string{
 		at       timestamptz NOT NULL
 	);
 	CREATE INDEX gateway_events_at ON gateway_events (at);`,
+
+	// v8: the store relay (ADR-0036 §3 as amended, #977): a parked call's answer given at another
+	// replica than the one holding the call, and the outcome back, one row per round (relay.go).
+	// UNLOGGED, as rate_limits: a crash ends the parked calls anyway. answer and outcome are sealed
+	// by the gateway and capped at store.MaxRelayAnswer and store.MaxRelayOutcome; owner and waiter
+	// are '' for a round its owner spent. n orders the answers, and is no store write.
+	`CREATE UNLOGGED SEQUENCE gateway_relay_n;
+	CREATE UNLOGGED TABLE gateway_relay (
+		park       text NOT NULL,
+		round      integer NOT NULL,
+		n          bigint NOT NULL,
+		owner      text NOT NULL,
+		waiter     text NOT NULL,
+		state      text NOT NULL CHECK (state IN ('spent', 'answered', 'taken', 'withdrawn', 'outcome', 'done')),
+		answer     bytea CHECK (octet_length(answer) <= 8392704),
+		outcome    bytea CHECK (octet_length(outcome) <= 16781312),
+		expires_at timestamptz NOT NULL,
+		PRIMARY KEY (park, round)
+	);
+	CREATE INDEX gateway_relay_answers ON gateway_relay (owner, n) WHERE state = 'answered';
+	CREATE INDEX gateway_relay_expires ON gateway_relay (expires_at);`,
 }
 
 // schemaVersion is the schema this binary writes.
