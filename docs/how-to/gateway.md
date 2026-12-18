@@ -48,8 +48,9 @@ Gateway mode is being built in slices. What is on `main`:
   over 256 characters or not visible ASCII, or one that ended the sealed session. That session is
   ended with a `DELETE` once it has gone unused for 10 minutes (at the next request to that
   upstream), when it is the least recently used of 1000, and at shutdown. Such an upstream is
-  offered no roots, sampling or elicitation: an `elicitation/create` it sends anyway gets `-32602`,
-  and a `ping` its empty result. Each replica that holds or adopts a session with a 2025-11-25
+  offered no roots or sampling, and elicitation only for a 2026-07-28 client that declares it (a
+  parked call, below): an `elicitation/create` it was not offered gets `-32602`, and a `ping` its
+  empty result. Each replica that holds or adopts a session with a 2025-11-25
   upstream tries to hold a `GET` stream in it, as the caller, to hear its `list_changed`, unless the
   upstream answers the `GET` with `405` or `404`, or is stdio: there the `GET` would keep the
   process from eviction while the session lasts (ADR-0036 §14 as amended). The upstream lets one replica at a time hold it: the
@@ -72,6 +73,11 @@ Gateway mode is being built in slices. What is on `main`:
   request gets `-32602` and the call goes on. Notifications the upstream sends during a call are
   not passed on.
   A call the client gives up on is cancelled at the upstream with `notifications/cancelled`.
+- **Parked calls.** When a 2025-11-25 upstream asks a question during a call, and the 2026-07-28
+  client declared form elicitation, the call waits up to 10 minutes for the client's answer, which
+  the client sends with the `requestState` it got. The answer may reach any replica: on PostgreSQL,
+  one that does not hold the call hands it over through the store
+  ([parked gateway calls](postgres.md#parked-gateway-calls)).
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
   a left-out upstream that answers again, reaches the caller's 2025-11-25 sessions and 2026-07-28
   listens on every replica within a few seconds, through the store. Without authentication there is no store, so a change

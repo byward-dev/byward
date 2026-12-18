@@ -24,6 +24,20 @@ type openedStore interface {
 	Close() error
 }
 
+// storeRelay is st's relay for parked calls (ADR-0036 §3 as amended): the PostgreSQL store, shared
+// by replicas, must have one, as a capability outside store.Store; SQLite, which one replica
+// holds, has none, and needs none: every answer reaches the replica holding its call.
+func storeRelay(cfg *config.Config, st openedStore) (store.Relay, error) {
+	if cfg.StorePostgresDSN == "" {
+		return nil, nil
+	}
+	r, ok := st.(store.Relay)
+	if !ok {
+		return nil, errors.New("the PostgreSQL store has no relay for parked calls")
+	}
+	return r, nil
+}
+
 // restoreChecker is a store shared by replicas, which finds a restore while they run (PostgreSQL,
 // ADR-0007 §9 as amended for #227); SQLite finds one at Open. restored is true on the replica that
 // started the new epoch.

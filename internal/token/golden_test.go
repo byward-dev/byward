@@ -34,6 +34,7 @@ var goldenBoxes = map[Purpose]string{
 	PurposeMCPSession:     "AgJrMQAAAAD0hlcAKW4ZoWenDjufJ05qxdVhk4jNOkhOwH-sSE1_0m4USjXKRQmBfDd2Dq7QbTuz43kzUbBh-x8ECjVvEg",
 	PurposeGatewaySession: "AgJrMQAAAAD0hlcAcpENn7dzCpRp588LFMHyiSYSVbhBB_g_ONTFAYvSvO7Q2YGWKTCWJXfjDx5pIg8LlsCMHudYCPKyb35IRPg", // sealed outside Go, with Python's cryptography, as v0.9 lays out a box (#967)
 	PurposeRequestState:   "AgJrMQAAAAD0hlcA204EdU4pjGRQRQUSJQbW7e_VKz6GHg25TYBguvRZZjVCtzn-qv4-lESLy3cKjkNaK5ZlXT8jcvoyHG2f",    // the same way (#976)
+	PurposeRelay:          "AgJrMQAAAAD0hlcAWTb3atlCG143sxfe4TXQpB9ry4dy5uhxAQt4Mf9cO0CoA9jxUdrs5NXTF3AATkoeTM0sEhJwA1xdF3gW",    // the same way (#977)
 }
 
 // Artifacts sealed by v0.8, or by step 1 of #938 (#987), with the ring key itself. They do not

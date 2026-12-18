@@ -48,6 +48,7 @@ type Upstream struct {
 	Ask     string                    // a method the upstream asks during a call
 	Rounds  int                       // how many times it asks Ask in one call; once when 0
 	Stall   bool                      // after the last answer, it answers the call never, until the proxy cancels it
+	Working func()                    // when set, run after the last answer, before it answers the call: a tool that works on
 	Mode    string                    // the mode of each ask, in its params; none when ""
 	Burst   bool                      // its first ask comes with a second one in the same write, which it never waits for
 	ListAsk bool                      // tools/list asks Ask too, once, before it lists
@@ -387,6 +388,9 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 			return
 		}
+		if f.Working != nil {
+			f.Working()
+		}
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": callResult(m.Method, m.Params.URI, text+strings.Repeat("p", f.CallPad))})
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 	}
@@ -481,6 +485,13 @@ func (f *Upstream) Record() (inits, deletes []string, probes int) {
 	f.Lock()
 	defer f.Unlock()
 	return slices.Clone(f.Inits), slices.Clone(f.Deletes), f.Probes
+}
+
+// Answered is what the proxy answered the upstream's requests, so far.
+func (f *Upstream) Answered() []string {
+	f.Lock()
+	defer f.Unlock()
+	return slices.Clone(f.Answers)
 }
 
 // SentFrom is the Mcp-Session-Id of each POST and DELETE it got, from the nth on.

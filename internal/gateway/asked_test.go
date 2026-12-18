@@ -199,7 +199,7 @@ func TestASealedSessionDeclaresOnlyTheClientsElicitation(t *testing.T) {
 func TestEachSessionsKeyCarriesWhatItDeclares(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{}
-	g := sealingGateway(t, legacyRing(t), clock, l, withParks(t, clock, false))
+	g := sealingGateway(t, legacyRing(t), clock, l, withParks(t, clock))
 	served(g, "tid:oid", "tools/call", `"name":"l_x"`)
 	served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`))
 	served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{"form":{},"url":{}}`))

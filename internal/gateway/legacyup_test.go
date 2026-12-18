@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -63,9 +62,7 @@ func TestALegacyUpstreamIsListedAndCalledInASessionOfTheCallersOwn(t *testing.T)
 	}
 	_, out := post(g, "tools/call", `"name":"l_x","arguments":{}`, time.Time{}, func(r *http.Request) {
 		r.Header.Set("Mcp-Param-Q", "v")
-		b, _ := io.ReadAll(r.Body) // a _meta key of the client's own, beside 2026-07-28's
-		b = bytes.Replace(b, []byte(`"_meta":{`), []byte(`"_meta":{"example.com/trace":"t1",`), 1)
-		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+		rewritten(`"_meta":{`, `"_meta":{"example.com/trace":"t1",`)(r) // a _meta key of the client's own, beside 2026-07-28's
 	})
 	if text := answerText(out); text != "s1:x" {
 		t.Errorf("l_x answered %q, want s1:x", text)
@@ -279,7 +276,7 @@ func TestA404ReopensTheSessionOnceNeverInALoop(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l := &fakelegacy.Upstream{}
 			clock := fakeclock.New(time.Now())
-			g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+			g := legacyUpGateway(t, clock, l, withParks(t, clock))
 			post(g, "tools/call", `"name":"l_x"`, time.Time{}, tc.client...) // opens s1 with the list
 			l.Lock()
 			delete(l.Live, "s1") // the upstream restarted

@@ -74,7 +74,7 @@ func aListChangeReachesItsCallersStreamsOnly(t *testing.T, edit []func(*http.Req
 	l := &fakelegacy.Upstream{Notices: make(chan string), Own: Own}
 	events := memstore.New()
 	clock := fakeclock.New(time.Now())
-	parks := withParks(t, clock, false)
+	parks := withParks(t, clock)
 	g := legacyUpGateway(t, clock, l, func(c *Config) {
 		parks(c)
 		c.Resource, c.Changes, c.Events, c.Replica = "g", NewHub(), events, "r1"
