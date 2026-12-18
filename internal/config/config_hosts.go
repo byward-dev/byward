@@ -53,8 +53,8 @@ func (c *Config) browserListWarnings() []ListWarning {
 	for i, h := range c.AllowedHosts {
 		hostKeys[i] = host.MatchKey(h)
 	}
-	return append(c.foldedDuplicates("allowed-hosts", "host", folds, hostKeys, ownedByPublicURL("host", host.MatchKey(c.PublicURL.Host))),
-		c.foldedDuplicates("allowed-origins", "origin", folds, c.AllowedOrigins, ownedByPublicURL("origin", c.Origin()))...)
+	return append(foldedDuplicates(c.Values.NameAsGiven("allowed-hosts"), "host", folds, hostKeys, ownedByPublicURL("host", host.MatchKey(c.PublicURL.Host))),
+		foldedDuplicates(c.Values.NameAsGiven("allowed-origins"), "origin", folds, c.AllowedOrigins, ownedByPublicURL("origin", c.Origin()))...)
 }
 
 // serverListWarnings are the R7 warnings of the CIMD lists (ADR-0032 §2, class S): their entries are
@@ -70,8 +70,8 @@ func (c *Config) serverListWarnings() []ListWarning {
 	if !slices.ContainsFunc(c.CIMDAllowedHosts, func(h string) bool { return !trusted.keys[h] }) {
 		trusted = alwaysAllowed{} // the allowed list holds only trusted hosts: it is what closes the gate
 	}
-	return append(c.foldedDuplicates("cimd-trusted-hosts", "host", "case", c.CIMDTrustedHosts, alwaysAllowed{}),
-		c.foldedDuplicates("cimd-allowed-hosts", "host", "case", c.CIMDAllowedHosts, trusted)...)
+	return append(foldedDuplicates(c.Values.NameAsGiven("cimd-trusted-hosts"), "host", "case", c.CIMDTrustedHosts, alwaysAllowed{}),
+		foldedDuplicates(c.Values.NameAsGiven("cimd-allowed-hosts"), "host", "case", c.CIMDAllowedHosts, trusted)...)
 }
 
 // DenylistWarnings are the R7 warnings of the client denylist (ADR-0032 R7): its entries with one
@@ -82,7 +82,7 @@ func (c *Config) DenylistWarnings(key func(entry string) string) []ListWarning {
 	for i, e := range c.ClientDenylist {
 		keys[i] = key(e)
 	}
-	return c.foldedDuplicates("client-denylist", "host or client ID", "case, a trailing dot, an internationalized host by its xn-- form, an IP address's spelling, a default port, percent-encoding in the path", keys, alwaysAllowed{})
+	return foldedDuplicates(c.Values.NameAsGiven("client-denylist"), "host or client ID", "case, a trailing dot, an internationalized host by its xn-- form, an IP address's spelling, a default port, percent-encoding in the path", keys, alwaysAllowed{})
 }
 
 // alwaysAllowed are the keys of entries a list need not hold, since they are allowed anyway, and why,
@@ -97,20 +97,24 @@ func ownedByPublicURL(what, key string) alwaysAllowed {
 	return alwaysAllowed{map[string]bool{key: true}, "is the public URL's " + what + ", which is always allowed"}
 }
 
-// foldedDuplicates are the warnings for the list setting name, whose entries are keyed as keys: each
-// later entry with an earlier one's key, and each entry whose key is in always.keys, which is allowed
-// anyway (always.why says why). what names the kind of entry ("host", "origin", "host or client
-// ID") and folds what the keys fold, in the message.
-func (c *Config) foldedDuplicates(name, what, folds string, keys []string, always alwaysAllowed) []ListWarning {
+// foldedDuplicates are the warnings for the list setting named setting as the operator gave it, whose
+// entries are keyed as keys: each later entry with an earlier one's key, and each entry whose key is in
+// always.keys, which is allowed anyway (always.why says why). what names the kind of entry ("host",
+// "origin", "host or client ID") and folds what the keys fold, in the message; "" for keys that are
+// the entries as given.
+func foldedDuplicates(setting, what, folds string, keys []string, always alwaysAllowed) []ListWarning {
 	var out []ListWarning
-	setting, of := c.Values.NameAsGiven(name), len(keys)
+	of, same := len(keys), "name the same "+what
+	if folds != "" {
+		same += " once folded (" + folds + ")"
+	}
 	first := map[string]int{}
 	for i, k := range keys {
 		switch j, seen := first[k]; {
 		case always.keys[k]:
 			out = append(out, ListWarning{setting, fmt.Sprintf("%s %s", entry{i, of}, always.why), "remove it"})
 		case seen:
-			out = append(out, ListWarning{setting, fmt.Sprintf("%s name the same %s once folded (%s)", entry{j, of}.and(entry{i, of}), what, folds), "remove one of them"})
+			out = append(out, ListWarning{setting, entry{j, of}.and(entry{i, of}) + " " + same, "remove one of them"})
 		default:
 			first[k] = i
 		}

@@ -14,8 +14,9 @@ import (
 // Entries of a host list that its check cannot tell apart once folded load, as a warning naming them
 // by place, never by value (ADR-0032 R7, ADR-0031 §1): two spellings of one host or origin, and one
 // that is the public URL's own, which is always allowed; and client denylist entries with one
-// registration key (registration.DenylistKey). Startup, check and doctor warn alike, with
-// authentication and without (the denylist is an authenticated setting).
+// registration key (registration.DenylistKey); and, for any other multi-entry setting, two entries with
+// one key, and a trusted proxy range that trusts every client (#1104). Startup, check and doctor warn
+// alike, with authentication and without (the denylist is an authenticated setting).
 func TestDuplicateHostListEntriesAreAWarningByPlaceAlike(t *testing.T) {
 	fake := fixtureEntra(t)
 	browser := []string{
@@ -45,6 +46,12 @@ func TestDuplicateHostListEntriesAreAWarningByPlaceAlike(t *testing.T) {
 			[]string{"entries 1 and 3 of 4 " + denyFolds, "entries 2 and 4 of 4 " + denyFolds},
 			// Neither an entry nor its key: deny.example in any case, and any client ID's path.
 			[]string{"deny.example", "Deny.Example", "DENY.EXAMPLE", "c.json"}, []string{"BYWARD_CLIENT_DENYLIST: remove one of them"}},
+		{"another multi-entry setting, and a trust-all proxy range", loadNoAuthConfig(t, "http://10.0.0.7/mcp",
+			"BYWARD_OAUTH_RATE_LIMITS=token=5,token=6", "BYWARD_TRUSTED_PROXIES=10.0.0.0/8,0.0.0.0/0"),
+			[]string{"entries 1 and 2 of 2 name the same endpoint",
+				"entry 2 of 2 is 0.0.0.0/0, which trusts the X-Forwarded-For of every IPv4 client: any such client chooses the address it is rate-limited by and the remote_ip that is logged and audited"},
+			[]string{"token=5", "token=6", "10.0.0.0/8"},
+			[]string{"BYWARD_OAUTH_RATE_LIMITS: remove one of them", "BYWARD_TRUSTED_PROXIES: list only your reverse proxies' addresses or ranges"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs logsink.Buffer

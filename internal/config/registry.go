@@ -77,6 +77,10 @@ type Setting struct {
 	// EnvKey. Only a scalar secret is one; PEM keys, upstream-env and every path stay file-only
 	// (checkFromEnv, at init). Exactly one source is taken per secret, a file or the environment.
 	FromEnv bool
+	// duplicates is what two entries of a setting that takes several are the same by, for the warning
+	// that one of them does nothing (#1104); nil for a setting that takes one value (checkDuplicates,
+	// at init).
+	duplicates *duplicates
 	// shape decides how the value is shown (ADR-0031 §3); secretShape also means the value is read
 	// from a file, or from the environment for a FromEnv secret. Every registry entry has one
 	// (checkShapes, at init).

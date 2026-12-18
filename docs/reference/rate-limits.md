@@ -36,6 +36,9 @@ Raise a budget with `BYWARD_OAUTH_RATE_LIMITS`, for example `authorize=120,callb
   every user shares the proxy's budget. The client address is then the rightmost `X-Forwarded-For` entry that is not
   a trusted proxy, so a client cannot choose its own address by adding entries on the left. `Forwarded` (RFC 7239)
   is not read.
+- **`0.0.0.0/0` or `::/0` trusts every client** of that address family: any such client then chooses, by its own
+  `X-Forwarded-For`, the address it is rate-limited by and the `remote_ip` that is logged and audited. Byward
+  accepts it, for a proxy whose addresses cannot be named, but warns at startup and in `byward check --offline`.
 
 ## Things to know
 
