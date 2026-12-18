@@ -31,11 +31,8 @@ type Table struct {
 // rewrites the file. A row still holding Todo fails.
 func (table Table) Sync(t testing.TB, keys []string, row func(key string, old []string) []string) {
 	t.Helper()
-	b, err := os.ReadFile(table.Path) //nolint:gosec // G304: a reference page the calling test names
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := render(string(b), table.Heading, table.KeyCol, keys, row)
+	b := table.read(t)
+	want, err := render(b, table.Heading, table.KeyCol, keys, row)
 	if err != nil {
 		t.Fatalf("%s: %v", table.Path, err)
 	}
@@ -44,9 +41,9 @@ func (table Table) Sync(t testing.TB, keys []string, row func(key string, old []
 		if err := os.WriteFile(table.Path, []byte(want), 0o600); err != nil { //nolint:gosec // G703: see above
 			t.Fatal(err)
 		}
-		b = []byte(want)
+		b = want
 	}
-	if string(b) != want {
+	if b != want {
 		t.Fatalf("the table under %q in %s is stale; run BYWARD_UPDATE_REFERENCE=1 go test %s, then write any %q cells", table.Heading, table.Path, table.Package, Todo)
 	}
 	for _, k := range undescribed(want, table.Heading, table.KeyCol) {
@@ -54,15 +51,21 @@ func (table Table) Sync(t testing.TB, keys []string, row func(key string, old []
 	}
 }
 
-// Keys reads the table's key column, each cell without backticks, in order: for a test that
-// checks names used elsewhere (a dashboard, an example) against the reference page.
-func (table Table) Keys(t testing.TB) []string {
+// read is the reference page's text.
+func (table Table) read(t testing.TB) string {
 	t.Helper()
 	b, err := os.ReadFile(table.Path) //nolint:gosec // G304: a reference page the calling test names
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := keys(string(b), table.Heading, table.KeyCol)
+	return string(b)
+}
+
+// Keys reads the table's key column, each cell without backticks, in order: for a test that
+// checks names used elsewhere (a dashboard, an example) against the reference page.
+func (table Table) Keys(t testing.TB) []string {
+	t.Helper()
+	k, err := keys(table.read(t), table.Heading, table.KeyCol)
 	if err != nil {
 		t.Fatalf("%s: %v", table.Path, err)
 	}
@@ -73,11 +76,7 @@ func (table Table) Keys(t testing.TB) []string {
 // table has none: for a test that checks what a hand-written cell says.
 func (table Table) Row(t testing.TB, key string) []string {
 	t.Helper()
-	b, err := os.ReadFile(table.Path) //nolint:gosec // G304: a reference page the calling test names
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := findRow(string(b), table.Heading, table.KeyCol, key)
+	r, err := findRow(table.read(t), table.Heading, table.KeyCol, key)
 	if err != nil {
 		t.Fatalf("%s: %v", table.Path, err)
 	}
