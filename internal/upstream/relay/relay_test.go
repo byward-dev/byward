@@ -1418,6 +1418,8 @@ func TestAnUpstreamsSetCookieOfTheProxysOwnCookieNeverReachesTheClient(t *testin
 		{"beside the upstream's own", []string{"lb=1; Path=/", "__Host-byw_login_0123456789abcdef=x; Path=/; Secure", "__Host-app=2; Path=/; Secure"},
 			[]string{"lb=1; Path=/", "__Host-app=2; Path=/; Secure"}},
 		{"a name that only begins like the proxy's", []string{"byw_session=1"}, []string{"byw_session=1"}},
+		{"a nameless cookie, which a browser sends back as the proxy's", []string{"=byw_login_0123456789abcdef=forged; Path=/", " = byw_hint_1a2b3c4d=x"}, nil},
+		{"a nameless cookie of the upstream's own", []string{"=lb=1; Path=/"}, []string{"=lb=1; Path=/"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := fakeupstream.New()

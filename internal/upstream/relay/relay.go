@@ -474,8 +474,10 @@ func dropOwnSetCookies(h http.Header, own []string) {
 // reads them, as the strip list compares headers, since an upstream framework may read a cookie
 // name in any case or with `-` for `_`.
 func ownCookie(v string, own []string) bool {
-	name, _, _ := strings.Cut(v, "=")
-	name, _, _ = strings.Cut(name, ";") // a Set-Cookie with no `=` at all is all name
+	// A cookie with no name is one a browser sends back as its value alone (RFC 6265bis §5.6 step 3,
+	// §5.8.3 step 6), so its value names it. A Set-Cookie with no `=` is all name: its attributes after
+	// `;` never change a match of its start.
+	name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(v), "="), "=")
 	key := cookieKey(strings.TrimSpace(name))
 	key = strings.TrimPrefix(key, cookieKey("__Host-"))
 	for _, o := range own {
@@ -486,7 +488,9 @@ func ownCookie(v string, own []string) bool {
 	return false
 }
 
-// cookieKey is a cookie name as ownCookie compares it: lower case, with `_` read as `-`.
+// cookieKey is a cookie name as ownCookie compares it: lower case, with `_` read as `-`. It is the
+// rule of config.CanonicalHeader, which is not reused: textproto leaves a key holding a byte that is
+// not a token's unfolded, and a cookie name may hold one.
 func cookieKey(name string) string {
 	return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 }

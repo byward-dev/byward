@@ -284,7 +284,7 @@ What changed in each byward release, for the operators who run it. The format fo
   ([#1038](https://github.com/byward-dev/byward/pull/1038), [#1024](https://github.com/byward-dev/byward/issues/1024)): an `iss` the IdP sends on the sign-in callback
   must equal the issuer in its discovery document. Before, byward ignored an `iss` the document did not
   promise. Entra sends none and is not affected.
-- **byward's own cookies stay out of the relay** ([#1111](https://github.com/byward-dev/byward/issues/1111)): a
+- **byward's own cookies stay out of the relay** ([#1115](https://github.com/byward-dev/byward/pull/1115), [#1111](https://github.com/byward-dev/byward/issues/1111)): a
   browser calling the MCP endpoint sends byward's sign-in and consent cookies, which no longer reach an
   HTTP upstream; every other cookie, such as a load balancer's, still does. An upstream's `Set-Cookie` of
   one of byward's cookies is dropped, so an upstream can no longer set or clear one on byward's origin;
