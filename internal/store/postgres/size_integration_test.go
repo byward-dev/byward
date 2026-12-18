@@ -25,7 +25,7 @@ const sizeRows = 2000
 // before and after, divided by the rows.
 func sizeOfEachRow(t *testing.T, srv *server) {
 	const (
-		tenant  = "00000000-0000-4000-8000-000000000001"
+		tenant  = "00000000-0000-4000-8000-0000000000a1"
 		issuer  = "https://login.microsoftonline.com/" + tenant + "/v2.0"
 		client  = "https://app.example.com/oauth/client-metadata.json"
 		mcp     = "https://mcp.example.com/mcp"
