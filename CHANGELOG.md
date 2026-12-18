@@ -49,6 +49,10 @@ What changed in each byward release, for the operators who run it. The format fo
     prompt name outside the tool-name rule, or a resource URI that is not absolute, is hidden, with a
     WARN and a `prompt_hidden` or `resource_hidden` audit record
     ([#1009](https://github.com/byward-dev/byward/pull/1009), [#964](https://github.com/byward-dev/byward/issues/964)).
+    A resource URI inside a result, in a `resources/read`'s contents or a tool's or prompt's resource
+    link or embedded resource, is prefixed too when the caller's resources list holds it, so the
+    client can read it back; a link to an unlisted resource keeps the upstream's URI
+    ([#1011](https://github.com/byward-dev/byward/issues/1011)).
   - An upstream left out of a list, because it failed, timed out or was busy, is listed again in the
     background: after 1 s, then twice as long each time, up to 30 s, until it answers, nobody has
     asked for it for a minute, or the caller it lists for is expired or revoked. Once it answers,

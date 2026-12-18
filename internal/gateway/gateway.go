@@ -453,9 +453,10 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: a "+k.Noun+" "+k.key()+" is required"))
 		return
 	}
-	// A resume stays off the catalogue path, so no upstream is asked for a list, but it is a request:
+	// A resume is resolved off the catalogue path, so no upstream is asked for a list to find its call
+	// (only a result holding a resource URI reads the resources list, #1011), but it is a request:
 	// resume asks Permit again from the caller's current token (§11, invariant 26).
-	if sealed, ok := stateOf(req.params); ok { // the client's answer to a parked call: no upstream is asked for a list
+	if sealed, ok := stateOf(req.params); ok { // the client's answer to a parked call
 		g.resume(w, req, k, name, sealed)
 		return
 	}
@@ -489,7 +490,7 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 		g.park(w, req, k, e, name, res.asked, res.ask)
 		return
 	}
-	writeJSON(w, http.StatusOK, res.withID(req.id))
+	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, e.upstream, res).withID(req.id))
 }
 
 // unknown is the answer to a call of k whose name or URI the caller's catalogue lacks: -32602, with
