@@ -91,6 +91,7 @@ func TestARefreshWithTwoResourcesIsRefusedInEitherOrder(t *testing.T) {
 			rt := e.offline(t)["refresh_token"].(string)
 			f := refreshForm(rt, clientID)
 			f["resource"] = tc.values
+			before := len(e.idpOps)
 			status, body := e.tokenAnswer(t, f)
 			if !tc.refused {
 				if status != http.StatusOK {
@@ -100,6 +101,11 @@ func TestARefreshWithTwoResourcesIsRefusedInEitherOrder(t *testing.T) {
 			}
 			if status != http.StatusBadRequest || body["error"] != "invalid_target" {
 				t.Fatalf("got %d %v, want 400 invalid_target", status, body)
+			}
+			// Refused before the IdP is asked: an IdP with single-use refresh tokens would have spent the
+			// grant's, and the user's next refresh would have to sign in again.
+			if ops := e.idpOps[before:]; len(ops) != 0 {
+				t.Fatalf("the refused refresh called the IdP: %v", ops)
 			}
 			if res, body := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
 				t.Fatalf("the refresh without a resource: %d %v, want a token", res.StatusCode, body)
