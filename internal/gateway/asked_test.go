@@ -328,12 +328,13 @@ func TestAnAnswerNamingNoSealedSessionOfTheClientIsRefusedAndSentNowhere(t *test
 	for _, c := range []struct {
 		name string
 		id   string
-		url  string // l's URL at the replica the answer reaches; lURL when "", and l gone when "-"
+		url  string // l's URL at the replica the answer reaches; lURL when "", l gone when "-", and l no longer serving the caller when "unserved"
 	}{
 		{"an upstream with no sealed session", `"a.Nw"`, ""},
 		{"an upstream the gateway has not", `"zz.Nw"`, ""},
 		{"removed since", `"l.Nw"`, "-"},
 		{"another URL since", `"l.Nw"`, "https://elsewhere.example/mcp"},
+		{"no longer serving the caller", `"l.Nw"`, "unserved"},
 		{"no upstream", `7`, ""},
 		{"an ID that is not JSON inside", `"l.MDc"`, ""}, // 07
 	} {
@@ -346,6 +347,8 @@ func TestAnAnswerNamingNoSealedSessionOfTheClientIsRefusedAndSentNowhere(t *test
 			case "":
 			case "-":
 				cfg.Upstreams = slices.DeleteFunc(slices.Clone(cfg.Upstreams), func(u Upstream) bool { return u.Name == "l" })
+			case "unserved":
+				cfg.Serves = func(_ *http.Request, upstream string) bool { return upstream != "l" }
 			default:
 				cfg.Upstreams = slices.Clone(cfg.Upstreams)
 				cfg.Upstreams[0].URL = c.url

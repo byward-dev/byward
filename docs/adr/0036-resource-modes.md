@@ -284,7 +284,8 @@ decides something):
        already in the client's session ID, and no new sealed purpose. byward answers `202` once the
        upstream takes the answer and `502` when it does not, never `404`, which a 2025-11-25 client
        reads as its session gone. An answer whose ID names no upstream sealed in the caller's state,
-       or one whose URL has changed, gets `400` and is sent nowhere.
+       one whose URL has changed, or one that no longer serves the caller (§7), gets `400` and is
+       sent nowhere.
      - **Refused with `-32602`** when the client declared no elicitation, or not the ask's mode (an
        upstream that keeps to its session's capabilities never sends one), the call did not accept an
        event stream, or the session is the replica's own: its answer could reach a replica that does

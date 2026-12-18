@@ -65,7 +65,7 @@ Gateway mode is being built in slices. What is on `main`:
   stream, its ID rewritten as `<upstream>.<the original ID in base64url>`. The client's answer,
   posted to any replica, goes into the sealed session with the original ID: byward answers `202`
   once the upstream takes it, and `502` when it does not. An answer whose ID names no upstream of the
-  session gets `400`, and goes nowhere. The upstream's request gets `-32602` instead when the client
+  session, or one that no longer serves the caller, gets `400`, and goes nowhere. The upstream's request gets `-32602` instead when the client
   declared no elicitation, or not the request's mode, its call did not accept `text/event-stream`, or the session is the
   replica's own; see [Known gaps](#known-gaps). A call waiting on the client's answer counts toward
   the caller's cap of waiting calls on the upstream, as a parked call does: past it, the upstream's

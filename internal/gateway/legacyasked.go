@@ -243,7 +243,9 @@ func (g *Gateway) answerUpstream(w http.ResponseWriter, r *http.Request, st sess
 		}
 	}
 	e, sealed := st.Up[name]
-	if !ok || u.st == nil || !sealed || e.URLHash != u.st.urlHash { // the sealed entry's check, as upstreamState.send's
+	// the sealed entry's check, as upstreamState.send's; and an upstream that no longer serves the
+	// caller is never reached, not even through a session sealed before (invariant 26)
+	if !ok || u.st == nil || !sealed || e.URLHash != u.st.urlHash || !g.serves(r, name) {
 		writeJSON(w, http.StatusBadRequest, answer.Error(nil, mcpmessage.CodeInvalidRequest, "Invalid Request: this server sent no request to answer"))
 		return
 	}
