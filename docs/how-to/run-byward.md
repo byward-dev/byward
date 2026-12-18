@@ -122,7 +122,7 @@ byward serves two listeners:
 | Listener | Setting | Default | Serves |
 |---|---|---|---|
 | public | `BYWARD_LISTEN` | `127.0.0.1:8080` | the MCP endpoint, OAuth and discovery |
-| internal | `BYWARD_INTERNAL_LISTEN` | `127.0.0.1:9090` | `/metrics`, `/livez`, `/readyz` and `/doctor/hidden-names`, without authentication; empty turns it off |
+| internal | `BYWARD_INTERNAL_LISTEN` | `127.0.0.1:9090` | `/metrics`, `/livez`, `/readyz`, `/doctor/hidden-names` and `/doctor/unserved-names`, without authentication; empty turns it off |
 
 The two must differ. Put your TLS terminator (reverse proxy, load balancer or tunnel) in front of
 the public listener, or let byward serve TLS itself ([TLS](tls.md), since v0.3.0). Never route the

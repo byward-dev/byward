@@ -335,15 +335,21 @@ func TestDoctorWarnsOfThePlainHTTPHop(t *testing.T) {
 	}
 }
 
+// checkRows are those of results whose check is called name.
+func checkRows(results []doctor.Result, name string) []doctor.Result {
+	var out []doctor.Result
+	for _, r := range results {
+		if r.Name == name {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // checkNamed is the report's one check called name: none, or two, fail the test.
 func checkNamed(t *testing.T, rep doctor.Report, name string) doctor.Result {
 	t.Helper()
-	var found []doctor.Result
-	for _, c := range rep.Checks {
-		if c.Name == name {
-			found = append(found, c)
-		}
-	}
+	found := checkRows(rep.Checks, name)
 	if len(found) != 1 {
 		t.Fatalf("%d %q checks in %+v; want one", len(found), name, rep.Checks)
 	}

@@ -244,12 +244,7 @@ func TestDoctorChecksIDJAGRedemptionOnlyWithTheSettingOn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []doctor.Result
-			for _, r := range ip.diagnose(context.Background(), time.Now()) {
-				if r.Name == doctor.CheckIDJAGIssuer.Name() {
-					got = append(got, r)
-				}
-			}
+			got := checkRows(ip.diagnose(context.Background(), time.Now()), doctor.CheckIDJAGIssuer.Name())
 			if len(got) != len(tc.want) {
 				t.Fatalf("%d ID-JAG results %+v, want %d", len(got), got, len(tc.want))
 			}

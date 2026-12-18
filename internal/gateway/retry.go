@@ -117,6 +117,7 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 		now := g.c.Now()
 		if err == nil {
 			g.lists.put(listKey{req.caller, u.Name, k}, &upstreamList{at: now, items: items, ok: true})
+			g.listed(k, u.Name, items)
 			g.c.Log.Info("a left-out upstream answered a list again", "upstream", u.Name, "method", k.list)
 			if g.answered(k, u.Name, now) { // else a client's list saw it answer first, and announced it
 				g.recovered(req.caller, u.Name, k)

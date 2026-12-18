@@ -104,6 +104,10 @@ type Config struct {
 	// Hidden is told, once per kind, upstream and name, of a tool or prompt hidden for its prefixed
 	// name, or a resource for its URI (§6).
 	Hidden func(k *Kind, upstream, name string)
+	// Listed is told the names, or a resource's URIs, of each list of k an upstream answered, by a
+	// client's list or a background retry, as the upstream names them: doctor warns of an allowed
+	// name no list has held (§24 point 6 as amended 2026-12-17).
+	Listed func(k *Kind, upstream string, names []string)
 	// Read is told a request's method and name as its body gives them, before any check, for the
 	// audit, which takes these two from the body and nothing else of it (§15 as amended). Routed is
 	// told the kind, the upstream and the tool's or prompt's own name, or the resource's own URI, a

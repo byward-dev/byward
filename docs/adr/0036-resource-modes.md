@@ -899,6 +899,24 @@ summarised where it decides something.
            the gate and consents.
          - The `doctor` warning moved out of S12 to #1042, since doctor never lists an upstream and
            lists are per caller (§20).
+         - _Amended 2026-12-17 (#1042, decided by the coordinating session; it replaces the
+           triage's candidate 1, a union of every name each upstream lists):_ each replica tracks,
+           per gateway upstream and kind with a rule that allows names exactly, those names
+           (toolsets expanded, never `*`), whether it has seen a list of the kind, and which of the
+           names an answered list has held, from a client's list or a background retry. The
+           internal listener serves them at `GET /doctor/unserved-names`, each name as the log
+           shows it. Doctor warns of each allowed name no list has held, and says the warning
+           covers only lists callers made on the replica it reaches, since that replica started; an
+           upstream and kind with no list seen yet is a skip, not a warning per name. The replica
+           keeps only names the configuration gives, so the memory is bounded by the configuration,
+           there is nothing to drop, and no name an upstream sent leaves the internal listener.
+           The replica also serves every name it tracks, and doctor compares that set with its own
+           configuration's for each upstream and kind: where they differ either way, the running
+           proxy runs other rules, and doctor says so once instead of warning per name. _Rejected:_
+           the union (candidate 1): unbounded but for a bound whose overflow leaves doctor unable
+           to tell "not served" from "dropped", and it serves names an upstream sent; doctor
+           listing each upstream itself (candidate 2), as #1004 rejected: a new outbound surface,
+           and a new caller every upstream sees.
     7. **Later kinds:** `tenants` (it needs the tenant ID sealed in the proxy token), `users`, `clients`,
        a scope condition (§11); and a log-only shadow mode.
     8. _Rejected:_ a `trusted` upstream flag that turns annotations into grants; customer plans in

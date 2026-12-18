@@ -334,7 +334,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		return hop
 	})...)
 	if cfg.NoAuth {
-		r.Checks = slices.Concat(certificate, configuration, environment, hiddenNamesResults(ctx, cfg, o.Internal))
+		r.Checks = slices.Concat(certificate, configuration, environment, hiddenNamesResults(ctx, cfg, o.Internal), unservedNamesResults(ctx, cfg, o.Internal))
 		r.Checks = append(r.Checks, doctor.CheckAuthentication.Result(doctor.Warn, "authentication is off (BYWARD_INSECURE_NO_AUTH): there is no discovery and no IdP to check", "configure an IdP and remove BYWARD_INSECURE_NO_AUTH before exposing the proxy"))
 		return r, nil
 	}
@@ -355,7 +355,7 @@ func Doctor(ctx context.Context, cfg *config.Config, o DoctorOptions) (doctor.Re
 		}
 	}
 	r.Checks = append(r.Checks, doctor.SelfProbe(ctx, o.Proxy, target)...)
-	r.Checks = append(r.Checks, hiddenNamesResults(ctx, cfg, o.Internal)...)
+	r.Checks = slices.Concat(r.Checks, hiddenNamesResults(ctx, cfg, o.Internal), unservedNamesResults(ctx, cfg, o.Internal))
 	r.Checks = append(r.Checks, parts.idp.diagnose(ctx, o.Now())...)
 	return r, nil
 }

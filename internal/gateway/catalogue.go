@@ -128,6 +128,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 			if err == nil || req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
 				g.lists.put(key, l)
 				if err == nil {
+					g.listed(k, u.Name, items)
 					if g.answered(k, u.Name, l.at) { // this caller has the new list; the others whose list left it out are told, while it is served
 						g.retries.mu.Lock()
 						if !g.retries.shut { // Close waits for it, as for a retry loop (leftOut); once shut, the other replicas fetch anew within CacheFor
@@ -184,6 +185,18 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 type item struct {
 	name string
 	def  map[string]json.RawMessage
+}
+
+// listed tells Listed, if set, the names of a list of k that upstream answered.
+func (g *Gateway) listed(k *Kind, upstream string, items []item) {
+	if g.c.Listed == nil {
+		return
+	}
+	names := make([]string, len(items))
+	for i, t := range items {
+		names[i] = t.name
+	}
+	g.c.Listed(k, upstream, names)
 }
 
 // renamed is t's definition with its key field (its name, or a resource's URI) set to name, every

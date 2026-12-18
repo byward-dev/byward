@@ -16,17 +16,6 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/rawanswer"
 )
 
-// hiddenRows are rep's hidden names results.
-func hiddenRows(rep doctor.Report) []doctor.Result {
-	var out []doctor.Result
-	for _, r := range rep.Checks {
-		if r.Name == doctor.CheckHiddenNames.Name() {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 // #1004, ADR-0036 §6: doctor reports each tool, prompt and resource the running proxy's gateway hid,
 // read from its internal listener, as a warning with its resource and upstream, its name shown as the
 // log shows it; before any list it passes, saying what it can know.
@@ -42,7 +31,7 @@ func TestDoctorReportsEachNameTheRunningGatewayHid(t *testing.T) {
 		}
 		return rep
 	}
-	if rows := hiddenRows(run()); len(rows) != 1 || rows[0].Status != doctor.Pass || !strings.Contains(rows[0].Message, hiddenNamesScope) {
+	if rows := checkRows(run().Checks, doctor.CheckHiddenNames.Name()); len(rows) != 1 || rows[0].Status != doctor.Pass || !strings.Contains(rows[0].Message, hiddenNamesScope) {
 		t.Fatalf("before any list: %+v, want one pass stating the scope", rows)
 	}
 	access, _ := e.tokenFor(gatewayResource)
@@ -58,7 +47,7 @@ func TestDoctorReportsEachNameTheRunningGatewayHid(t *testing.T) {
 		`hidden names (resource g, upstream a): resource "relative/p" is hidden: its URI is not an absolute URI`,
 		`hidden names (resource g, upstream a): a resource whose URI holds @ (not shown: it may hold a password) is hidden`,
 	}
-	rows := hiddenRows(rep)
+	rows := checkRows(rep.Checks, doctor.CheckHiddenNames.Name())
 	if len(rows) != len(want) {
 		t.Fatalf("%d hidden names results, want %d:\n%s", len(rows), len(want), text.String())
 	}
@@ -121,7 +110,7 @@ func TestDoctorSkipsTheHiddenNamesItCannotRead(t *testing.T) {
 		"not found":                  {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusNotFound, ""), "it answered 404, want 200"},
 		"a redirect, never followed": {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusFound, ""), "it answered 302, want 200"},
 		"not the document":           {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, "<html>"), "its answer is not the hidden names document"},
-		"too long":                   {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, strings.Repeat(" ", maxHiddenNamesBytes+1)), "its answer is over 4194304 bytes"},
+		"too long":                   {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, strings.Repeat(" ", maxDoctorDocBytes+1)), "its answer is over 4194304 bytes"},
 		// Anything but byward's document, from whatever answers at the address, is never a pass, and
 		// its names are never printed.
 		"null":             {func(t *testing.T) *config.Config { return gw(t) }, answer(http.StatusOK, "null"), "cannot read the hidden names at http://127.0.0.1:9090/doctor/hidden-names: its answer is not the hidden names document"},
@@ -161,7 +150,7 @@ func TestDoctorReadsTheHiddenNamesThroughItsOwnDial(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `cannot read the hidden names at http://127.0.0.1:9090/doctor/hidden-names: Get "http://127.0.0.1:9090/doctor/hidden-names": the tests read no internal listener of their own: 127.0.0.1:9090`
-	if rows := hiddenRows(rep); len(rows) != 1 || rows[0].Status != doctor.Skip || rows[0].Message != want {
+	if rows := checkRows(rep.Checks, doctor.CheckHiddenNames.Name()); len(rows) != 1 || rows[0].Status != doctor.Skip || rows[0].Message != want {
 		t.Fatalf("%+v, want one skip: %s", rows, want)
 	}
 }
@@ -198,6 +187,8 @@ func TestDoctorShowsAHiddenNameAsTheLogDoes(t *testing.T) {
 		{Kind: "prompt", Resource: "g", Upstream: "a", Name: "a\x1b[2Jb"},
 		{Kind: "resource", Resource: "g", Upstream: "a", Name: "relative/p?key=hunter2"},
 		{Kind: "resource", Resource: "g", Upstream: "a", Name: "//alice:hunter3@host/x"},
+		{Kind: "tool", Resource: "g", Upstream: "a", Name: "mail@team?v=2;x"}, // a tool or prompt name is no URI: shown whole
+		{Kind: "prompt", Resource: "g", Upstream: "a", Name: "p@q#r"},
 	}})
 	var asked atomic.Value
 	client := &http.Client{Transport: viaHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +204,8 @@ func TestDoctorShowsAHiddenNameAsTheLogDoes(t *testing.T) {
 		`prompt "a\x1b[2Jb" is hidden`,
 		`resource "relative/p" is hidden`,
 		"a resource whose URI holds @ (not shown: it may hold a password) is hidden",
+		`tool "mail@team?v=2;x" is hidden`,
+		`prompt "p@q#r" is hidden`,
 		"3 more are hidden, past the 1000 names a replica keeps for doctor",
 	}
 	if len(rows) != len(want) {
@@ -222,7 +215,7 @@ func TestDoctorShowsAHiddenNameAsTheLogDoes(t *testing.T) {
 		if r.Status != doctor.Warn || !strings.HasPrefix(r.Message, want[i]) {
 			t.Errorf("result %d: %v %q, want a warning starting %q", i, r.Status, r.Message, want[i])
 		}
-		if i < 4 && (r.Resource != "g" || r.Upstream != "a") {
+		if i < 6 && (r.Resource != "g" || r.Upstream != "a") {
 			t.Errorf("result %d names resource %q, upstream %q, want g and a", i, r.Resource, r.Upstream)
 		}
 	}
@@ -284,7 +277,7 @@ func TestTheNoAuthDoctorReportsTheHiddenNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows := hiddenRows(rep); len(rows) != 1 || rows[0].Status != doctor.Warn || !strings.HasPrefix(rows[0].Message, `tool "has space" is hidden`) {
+	if rows := checkRows(rep.Checks, doctor.CheckHiddenNames.Name()); len(rows) != 1 || rows[0].Status != doctor.Warn || !strings.HasPrefix(rows[0].Message, `tool "has space" is hidden`) {
 		t.Fatalf("%+v, want one warning for the hidden tool", rows)
 	}
 }

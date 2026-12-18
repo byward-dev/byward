@@ -17,9 +17,10 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 )
 
-// maxHiddenNamesBytes bounds doctor's read of the hidden names: maxHiddenNames names, each cut to
-// maxShownTool bytes, fit in well under it.
-const maxHiddenNamesBytes = 4 << 20
+// maxDoctorDocBytes bounds doctor's read of a document the internal listener answers: the hidden
+// names (maxHiddenNames names, each cut to maxShownTool bytes) fit in well under it, and the unserved
+// names are bounded by the configuration's exactly allowed names, each shown cut.
+const maxDoctorDocBytes = 4 << 20
 
 // hiddenNamesScope is what doctor can know of hidden names, stated with every result (#1004).
 const hiddenNamesScope = "doctor sees only the names some caller's list has held on the replica it reaches, since that replica started"
@@ -54,11 +55,11 @@ func hiddenNamesResults(ctx context.Context, cfg *config.Config, client *http.Cl
 	}
 	var out []doctor.Result
 	for _, n := range doc.Names {
-		what := fmt.Sprintf("%s %q", n.Kind, shownTool(n.Name))
+		shown := shownName(n.Kind, n.Name)
+		what := fmt.Sprintf("%s %q", n.Kind, shown)
 		fix := "rename it in upstream " + n.Upstream + " so that, with the prefix " + n.Upstream + "_, it is at most 128 characters of A-Z a-z 0-9 _ . -; until then no caller sees it"
 		if n.Kind == gateway.Resources.Noun {
-			what = fmt.Sprintf("resource %q", shownURI(n.Name))
-			if shownURI(n.Name) == logging.Hidden {
+			if shown == logging.Hidden {
 				what = "a resource whose URI holds @ (not shown: it may hold a password)"
 			}
 			fix = "give it an absolute URI in upstream " + n.Upstream + "; until then no caller sees it"
@@ -78,7 +79,7 @@ func hiddenNamesResults(ctx context.Context, cfg *config.Config, client *http.Cl
 // in a gateway resource and upstream of cfg. Any other name is never printed.
 func gatewayNames(cfg *config.Config, doc hiddenNamesDoc) error {
 	for _, n := range doc.Names {
-		if !slices.Contains([]string{gateway.Tools.Noun, gateway.Prompts.Noun, gateway.Resources.Noun}, n.Kind) || !hasGatewayUpstream(cfg, n.Resource, n.Upstream) {
+		if !isGatewayKind(n.Kind) || !hasGatewayUpstream(cfg, n.Resource, n.Upstream) {
 			return errors.New("its answer names a kind, resource or upstream this configuration has not")
 		}
 	}
@@ -125,32 +126,42 @@ func localAddr(listen string) string {
 // count of none or more; anything else answered at the internal listener's address is not byward's.
 func readHiddenNames(ctx context.Context, client *http.Client, target string) (hiddenNamesDoc, error) {
 	var doc hiddenNamesDoc
-	c := *client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
+	if err := readDoctorDoc(ctx, client, target, "the hidden names document", &doc); err != nil {
 		return doc, err
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return doc, logging.URLError(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return doc, fmt.Errorf("it answered %d, want 200", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxHiddenNamesBytes+1))
-	if err != nil {
-		return doc, logging.BodyError(err)
-	}
-	if len(b) > maxHiddenNamesBytes {
-		return doc, fmt.Errorf("its answer is over %d bytes", maxHiddenNamesBytes)
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		return doc, fmt.Errorf("its answer is not the hidden names document: %w", err)
 	}
 	if doc.Names == nil || doc.Dropped < 0 {
 		return doc, errors.New("its answer is not the hidden names document")
 	}
 	return doc, nil
+}
+
+// readDoctorDoc decodes into doc, which what names, the JSON the internal listener answers at target
+// for doctor (readHiddenNames, readUnservedNames), never following a redirect, and at most
+// maxDoctorDocBytes of it.
+func readDoctorDoc(ctx context.Context, client *http.Client, target, what string, doc any) error {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return logging.URLError(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("it answered %d, want 200", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxDoctorDocBytes+1))
+	if err != nil {
+		return logging.BodyError(err)
+	}
+	if len(b) > maxDoctorDocBytes {
+		return fmt.Errorf("its answer is over %d bytes", maxDoctorDocBytes)
+	}
+	if err := json.Unmarshal(b, doc); err != nil {
+		return fmt.Errorf("its answer is not %s: %w", what, err)
+	}
+	return nil
 }

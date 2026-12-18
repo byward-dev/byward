@@ -59,6 +59,7 @@ var (
 	CheckHostHeader                   = declare(ClassProxy, "Host header")
 	CheckIdentityAssertionKeys        = declare(ClassProxy, "identity assertion keys (discovery)")
 	CheckHiddenNames                  = declare(ClassProxy, "hidden names")
+	CheckUnservedNames                = declare(ClassProxy, "unserved names")
 	CheckAuthentication               = declare(ClassProxy, "authentication")
 	CheckDiscovery                    = declare(ClassIdP, "discovery")
 	CheckClientCredential             = declare(ClassIdP, "client credential")

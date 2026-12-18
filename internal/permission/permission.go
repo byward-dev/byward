@@ -149,6 +149,23 @@ func (r *Rules) group(v string) string {
 // Empty reports whether no upstream has a rule: everything is exposed, and nothing is sealed for it.
 func (r *Rules) Empty() bool { return r == nil || len(r.ups) == 0 }
 
+// Exact is the names upstream's rules of kind k allow exactly, never Wildcard, its tools' toolsets
+// expanded, sorted: what doctor warns of when no list has held one (§24 point 6 as amended
+// 2026-12-17). None for an upstream without rules, or without a rule of k.
+func (r *Rules) Exact(upstream string, k Kind) []string {
+	kinds, _ := r.governed(upstream)
+	var out []string
+	for _, cr := range kinds[k] {
+		for n := range cr.names {
+			if n != Wildcard && !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Decide decides whether the caller id may see and use name, an item of kind k of upstream, as the
 // upstream names it (never prefixed). It returns the rule that allows it, as
 // "<upstream>.<kind>[<i>]", or "" when the upstream has no rules; or Denied and false. An upstream
