@@ -314,6 +314,29 @@ func TestCallbackErrorResponseIsClassified(t *testing.T) {
 	}
 }
 
+// No preset's IdP documents a refusal it tells from a user's decline on the redirect (#1034, the
+// findings on Presets), so every preset passes the IdP's error on with no fix for the operator and no
+// alert: the broker reads access_denied as the user declining, and any other error as an IdP failure.
+func TestNoPresetTellsAnIdPsRefusalFromAUsersDecline(t *testing.T) {
+	for name := range Presets {
+		for _, f := range []fakeidp.Failure{fakeidp.OktaAccessDenied, fakeidp.GoogleAdminPolicyEnforced} {
+			label := name
+			if label == "" {
+				label = "plain"
+			}
+			t.Run(label+"/"+f.Error, func(t *testing.T) {
+				e := newEnv(t, Config{}, fakeidp.FailAuthorize(&f))
+				e.p.preset = Presets[name] // after New: a preset's issuer check refuses the fake's issuer
+				_, _, err := e.p.Callback(context.Background(), signIn(t, e, login), login)
+				var ie *idp.Error
+				if !asError(err, &ie) || ie.OAuth != f.Error || ie.OperatorHint != "" || ie.Alert != "" {
+					t.Fatalf("err = %#v, want %s with no operator hint and no alert", err, f.Error)
+				}
+			})
+		}
+	}
+}
+
 func TestDiscoveryIssuerMustMatchExactly(t *testing.T) {
 	e := newEnv(t, Config{}, fakeidp.WithIssuer("https://other.example"))
 	p, err := New(Config{Issuer: e.fake.URL(), ClientID: e.client.ID, RedirectURL: redirect, AllowLoopbackHTTP: true})

@@ -203,6 +203,10 @@ public IdPs and upstreams keep working. Details, Kubernetes and the pitfalls are
   `access_denied` with `reason` `role` or `group`. The client receives no error redirect; it waits
   until its own sign-in times out (`mcp-check.py` after 120 s). To try a second user, use a private
   browser window or sign out of Keycloak first, or Keycloak signs the first user in again.
+- A failed `login` with `reason` "the user declined to sign in" is a user who cancelled or denied
+  consent at Keycloak: for a sign-in, those are the only refusals Keycloak sends back as
+  `access_denied`; one it does not translate comes back as `server_error`, an IdP failure
+  (`OIDCLoginProtocol.translateError` in Keycloak's source, #1034).
 - Refresh: Keycloak returns an ID token on refresh, which byward needs to recheck the gate. byward gives
   a refresh token to every client that registered the `refresh_token` grant, whether or not it asks
   for `offline_access` ([ADR-0006](../adr/0006-token-model.md), amended for #287).

@@ -53,6 +53,9 @@ var Presets = map[string]Preset{
 	// every sign-in asks for consent again (prompt=consent) to get one: without it a user's second
 	// grant could never refresh (developers.google.com, OAuth 2.0 for web server apps, Step 1 and 5,
 	// 2026-11-06).
+	// A user's decline comes back as access_denied; admin_policy_enforced and org_internal are among
+	// the errors Google may show on its own page, and any that did come back is an IdP failure, not a
+	// decline (developers.google.com, OAuth 2.0 for web server apps, Errors and Step 4, 2026-12-18; #1034).
 	"google": {
 		Label:         "Google",
 		HostedDomains: true,
@@ -73,6 +76,10 @@ var Presets = map[string]Preset{
 	// our validation (ADR-0011); refresh needs offline_access (developer.okta.com, 2026-11-06).
 	// Okta answers a bad client assertion invalid_client 401 and a made-up code with a good one
 	// invalid_grant (measured 2026-11-13).
+	// Okta documents one access_denied on the redirect, "The resource owner or authorization server
+	// denied the request.", for a decline and a refusal alike (a user not assigned to the app, no
+	// access policy rule), so a refusal reads as the user declining (developer.okta.com, Error codes,
+	// 2026-12-18; #1034; docs/how-to/okta.md).
 	"okta": {
 		Label:              "Okta",
 		ClientCheckedFirst: true,
@@ -107,6 +114,9 @@ var Presets = map[string]Preset{
 	// that does not allow skipping consent, and a subject token that is opaque (a sign-in without
 	// BYWARD_OIDC_AUDIENCE), expired or invalid; 400 invalid_target for an unknown audience; and, as on
 	// sign-in, access_denied 401 for a wrong exchange client secret.
+	// An Action's api.access.deny(reason) arrives as access_denied with the Action's own reason as
+	// error_description (Auth0 support, Troubleshooting the access_denied Error); with no fixed text it
+	// reads as the user declining (#1034; docs/how-to/auth0.md).
 	"auth0": {
 		Label:              "Auth0",
 		ClientCheckedFirst: true,
@@ -124,6 +134,8 @@ var Presets = map[string]Preset{
 	// Keycloak: the issuer is {base}/realms/{realm} (ADR-0011). It answers a wrong secret
 	// unauthorized_client 401, a wrong key invalid_client 400, and a made-up code with a right one
 	// invalid_grant (26.8.0, measured 2026-11-13; TestIntegrationKeycloakDoctorChecksTheClientCredential).
+	// Keycloak sends access_denied only for a user's cancel or consent denial, and server_error for an
+	// error it does not translate (OIDCLoginProtocol.translateError, main, 2026-12-18; #1034).
 	"keycloak": {
 		Label:              "Keycloak",
 		ClientCheckedFirst: true,

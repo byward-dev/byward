@@ -103,6 +103,19 @@ var (
 		Description: "The service is temporarily unavailable."}
 )
 
+// Front-channel refusals of the generic adapter's presets, as their vendors document them (#1034).
+var (
+	// OktaAccessDenied is the one access_denied Okta documents on the redirect, the same for a user's
+	// decline and a refusal by policy or a missing assignment (developer.okta.com, Error codes,
+	// "Example errors for OpenID Connect and Social Login", 2026-12-18).
+	OktaAccessDenied = Failure{Error: "access_denied",
+		Description: "The resource owner or authorization server denied the request."}
+	// GoogleAdminPolicyEnforced is a Google Workspace admin's block (developers.google.com, OAuth 2.0
+	// for web server apps, Errors, 2026-12-18). Google documents it among the errors it may show on its
+	// own page; that it reaches the redirect is assumed here, to pin how one that did would be read.
+	GoogleAdminPolicyEnforced = Failure{Error: "admin_policy_enforced"}
+)
+
 // failure returns a copy of f, so callers may adjust it without touching the shared value.
 func failure(f Failure) *Failure { return &f }
 
