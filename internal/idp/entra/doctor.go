@@ -99,24 +99,18 @@ func (p *Provider) diagnoseKeys(ctx context.Context) doctor.Result {
 	return check.Result(doctor.Pass, fmt.Sprintf("the tenant's key set has %d signing key(s)", n), "")
 }
 
-// diagnoseCredential requests an app-only token for api://<client-id>/.default. A token, or
-// AADSTS501051 (assignment required, and the app holds no role on itself), means Entra accepted the
-// tenant, the client ID and the credential.
+// diagnoseCredential requests an app-only token for api://<client-id>/.default. A token means Entra
+// accepted the tenant, the client ID and the credential. AADSTS501051 (assignment required, and the
+// app holds no role on itself) means that only for a federated credential: Entra answers it to a
+// secret or a certificate before it checks the credential, so that credential is a skip (#1105).
 func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, claims []doctor.Result) {
 	check := doctor.CheckEntraAppAndCredential
 	resource := appIDURIPrefix + p.cfg.ClientID
 	if p.cfg.Tenant == Organizations {
 		// Microsoft documents the client-credentials tenant only "in GUID or domain-name format",
 		// and organizations mode has no home tenant setting to send instead.
-		list := "az ad app credential list --id %s lists an unexpired credential"
-		switch d.CredentialKind {
-		case CredentialFederated:
-			list = "az ad app federated-credential list --id %s lists one matching the token's issuer, subject and audience"
-		case CredentialCertificate:
-			list = "az ad app credential list --id %s --cert lists this certificate, unexpired"
-		}
 		return []doctor.Result{check.Result(doctor.Skip, "not probed: client credentials need the app's home tenant, and organizations mode names none",
-				fmt.Sprintf("check by hand: "+list+", and az ad app show --id %s --query api.requestedAccessTokenVersion is 2", p.cfg.ClientID, p.cfg.ClientID))},
+				p.credentialByHand(d)+fmt.Sprintf(", and az ad app show --id %s --query api.requestedAccessTokenVersion is 2", p.cfg.ClientID))},
 			nil
 	}
 	tr, err := p.token(ctx, url.Values{"grant_type": {"client_credentials"}, "scope": {resource + defaultScopeSuffix}})
@@ -130,7 +124,12 @@ func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, c
 	code := fmt.Sprintf("AADSTS%d", ie.Code)
 	switch ie.Code {
 	case codeAppNotAssigned:
-		return []doctor.Result{check.Result(doctor.Pass, "Entra accepted the tenant, the client ID and the credential", "")},
+		verdict := check.Result(doctor.Pass, "Entra accepted the tenant, the client ID and the credential", "")
+		if d.CredentialKind != CredentialFederated { // Entra checks a federated credential before assignment, a secret or certificate after
+			verdict = check.Result(doctor.Skip, "the credential was not tested ("+code+"): Entra checked assignment before the credential, and the app holds no role on itself",
+				p.credentialByHand(d))
+		}
+		return []doctor.Result{verdict},
 			[]doctor.Result{doctor.CheckEntraAccessToken.Result(doctor.Skip,
 				"Entra issued no token to check ("+code+"): assignment is required on the app, and the app holds no role on itself",
 				fmt.Sprintf(`check by hand: az ad app show --id %s --query "{version:api.requestedAccessTokenVersion, claims:optionalClaims.accessToken[].name}" must show version 2`, p.cfg.ClientID))}
@@ -247,6 +246,19 @@ func (p *Provider) manualChecks(d Diagnosis) []doctor.Result {
 		roles += "; app roles for app-only callers, with Application among their members: " + strings.Join(d.AppRoles, ", ")
 	}
 	return append(out, doctor.CheckEntraAppRoles.Result(doctor.Skip, noGraph, roles))
+}
+
+// credentialByHand is the check by hand of the app's credential, for its kind, where doctor cannot
+// probe it: the az command that lists it, and what it must list.
+func (p *Provider) credentialByHand(d Diagnosis) string {
+	list := "az ad app credential list --id %s lists an unexpired credential"
+	switch d.CredentialKind {
+	case CredentialFederated:
+		list = "az ad app federated-credential list --id %s lists one matching the token's issuer, subject and audience"
+	case CredentialCertificate:
+		list = "az ad app credential list --id %s --cert lists this certificate, unexpired"
+	}
+	return fmt.Sprintf("check by hand: "+list, p.cfg.ClientID)
 }
 
 // uploadFix uploads the public certificate from the file named by the certificate setting.

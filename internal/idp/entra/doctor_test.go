@@ -132,8 +132,10 @@ func TestDiagnoseReportsEachMisconfigurationWithItsFix(t *testing.T) {
 			inFix: "SECRET_SETTING must hold the client secret's value"},
 		{name: "no Application ID URI", setup: withClient(func(c *fakeidp.Client) { c.NoIdentifierURI = true }),
 			check: "entra app and credential", status: doctor.Fail, inMessage: "AADSTS500011", inFix: "set the Application ID URI to api://"},
-		{name: "assignment required: the credential passes", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
-			check: "entra app and credential", status: doctor.Pass, inMessage: "accepted"},
+		// Entra answers AADSTS501051 to a secret before it checks it: a wrong one got it too (#1105).
+		{name: "assignment required: the secret is not tested", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
+			check: "entra app and credential", status: doctor.Skip, inMessage: "the credential was not tested (AADSTS501051)",
+			inFix: "check by hand: az ad app credential list --id "},
 		{name: "assignment required: the token is not checked", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
 			check: "entra access token", status: doctor.Skip, inMessage: "AADSTS501051", inFix: "requestedAccessTokenVersion"},
 		{name: "v1 access tokens", setup: withClient(func(c *fakeidp.Client) { c.AccessTokenVersion = 1 }),
@@ -302,6 +304,10 @@ func TestDiagnoseWithAFederatedTokenNeverBlamesASecret(t *testing.T) {
 		{name: "organizations mode", setup: func(t *testing.T, e *env) {
 			rebuild(t, e, func(c *Config) { c.Tenant, c.AllowedTenants = Organizations, []string{fakeidp.NewGUID()} })
 		}, status: doctor.Skip, inMessage: "not probed", inFix: "az ad app federated-credential list --id"},
+		// Entra checks a federated credential before assignment: a token that does not match gets
+		// AADSTS50027 or 70025, so AADSTS501051 means it was accepted (#1105).
+		{name: "assignment required", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
+			status: doctor.Pass, inMessage: "Entra accepted the tenant, the client ID and the credential"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, Config{}, tc.opts...)
@@ -352,6 +358,9 @@ func TestDiagnoseWithACertificateSaysHowToUploadIt(t *testing.T) {
 		{name: "organizations mode", setup: func(t *testing.T, e *env) {
 			rebuild(t, e, func(c *Config) { c.Tenant, c.AllowedTenants = Organizations, []string{fakeidp.NewGUID()} })
 		}, status: doctor.Skip, inMessage: "not probed", inFix: "--cert lists this certificate, unexpired"},
+		// Entra answers AADSTS501051 to a certificate it was never given (#1105).
+		{name: "assignment required: the certificate is not tested", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
+			status: doctor.Skip, inMessage: "the credential was not tested (AADSTS501051)", inFix: "--cert lists this certificate, unexpired"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, Config{}, tc.opts...)
