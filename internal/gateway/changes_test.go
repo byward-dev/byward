@@ -209,17 +209,17 @@ func TestAChangeTheStoreRefusesStillReachesThisReplica(t *testing.T) {
 	}
 }
 
-// replica is one replica of resource "g": its gateway, publishing to and following the shared events.
-type replica struct {
+// gatewayReplica is one replica of resource "g": its gateway, publishing to and following the shared events.
+type gatewayReplica struct {
 	g    *Gateway
 	a    *fakeUpstream
 	errs []error
 	mu   sync.Mutex
 }
 
-func newReplica(t *testing.T, ctx context.Context, id string, events store.Events) *replica {
+func newReplica(t *testing.T, ctx context.Context, id string, events store.Events) *gatewayReplica {
 	t.Helper()
-	r := &replica{a: &fakeUpstream{name: "a", tools: []string{"x"}}}
+	r := &gatewayReplica{a: &fakeUpstream{name: "a", tools: []string{"x"}}}
 	r.g, _ = newGateway(t, time.Now, r.a)
 	r.g.c.Resource, r.g.c.Changes, r.g.c.Events, r.g.c.Replica = "g", NewHub(), events, id
 	go Follow(ctx, events, id, map[string]*Gateway{"g": r.g}, time.Second, func(err error) {
@@ -241,12 +241,12 @@ func TestAChangeReachesTheOtherReplicaThroughTheStore(t *testing.T) {
 		one, two := newReplica(t, ctx, "r1", events), newReplica(t, ctx, "r2", events)
 		synctest.Wait() // each follower read its start
 		type stream struct {
-			at  *replica
+			at  *gatewayReplica
 			who string
 			ch  <-chan ListChange
 		}
 		var streams []stream
-		for _, at := range []*replica{one, two} {
+		for _, at := range []*gatewayReplica{one, two} {
 			for _, who := range []string{"alice", "bob"} {
 				ch, cancel := at.g.c.Changes.Subscribe("g", "user\x00"+who)
 				defer cancel()

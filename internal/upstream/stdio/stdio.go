@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/isolation"
+	"github.com/byward-dev/byward/internal/replica"
 	"github.com/byward-dev/byward/internal/tokensocket"
 )
 
@@ -62,9 +63,10 @@ type Config struct {
 	// Pool is the caps this upstream shares with others (ADR-0035 §7); nil gives it a Pool of its
 	// own with the default caps.
 	Pool *Pool
-	// MaxForUpstream caps this upstream's own live processes, between the user's cap and the
-	// overall one (audit reason resource_cap); 0 sets no cap of its own.
-	MaxForUpstream int
+	// Resource is the protected resource the upstream serves, whose cap in the Pool (CapResource)
+	// counts the live processes of all its upstreams together (ADR-0036 §14): "" for the flat
+	// settings' one.
+	Resource string
 	// StreamIdleTimeout lets the caps evict a process whose only leases are streams (a legacy GET, a
 	// subscriptions/listen) once it has had no stdin or stdout traffic for this long; 0 never does,
 	// so such a process is kept however long it stays quiet.
@@ -89,18 +91,36 @@ type Config struct {
 // Eviction is one process stopped to make room under a cap.
 type Eviction struct {
 	ID          Identity // whom the process served
-	Reason      string   // "user_cap" (the user's own cap), "resource_cap" (the upstream's own) or "upstream_cap" (overall)
+	Reason      string   // "user_cap" (the user's own cap), "resource_cap" (its resource's) or "upstream_cap" (overall)
 	OpenStreams int      // the streams the stop ends; 0 for an idle process
 }
 
 // Pool is the process table several stdio upstreams share, and its caps (ADR-0035 §7): the
-// per-user cap and the overall cap count the processes of every Manager made with it. A process
-// counts until it has exited, so a stopping one still holds its slot.
+// per-user cap and the overall cap count the processes of every Manager made with it, and a
+// resource's cap those of every Manager of that resource (Config.Resource). A process counts until
+// it has exited, so a stopping one still holds its slot.
 type Pool struct {
 	mu                       sync.Mutex // every Manager's of the pool, too
 	maxProcesses, maxPerUser int
+	maxForResource           map[string]int      // by Config.Resource; absent: no cap of its own
 	procs                    map[procKey]*entry  // by Manager and key; an evicted entry leaves at once
 	live                     map[*entry]struct{} // every entry holding a cap slot, until its process has exited
+}
+
+// ReplicaLocal declares the stdio upstreams' state that lives on one replica only, by the field
+// that holds it (ADR-0036 §10): a user's processes live on the replica that started them (ADR-0007
+// §4), so the PostgreSQL store is refused beside a stdio upstream. A walk (internal/server) checks
+// that every field of Pool, Manager and Bridge is declared or holds configuration only.
+var ReplicaLocal = map[string]replica.Local{
+	"Pool.procs": {Holds: "each user's upstream processes, by upstream and key (ADR-0003)", Across: replica.OneReplica},
+	"Pool.live":  {Holds: "every process holding a cap slot until it has exited (ADR-0035 §7)", Across: "each replica caps its own processes"},
+	"Manager.closed": {Holds: "whether the upstream's Shutdown or Kill began",
+		Across: "each replica stops its own processes"},
+	"Bridge.sessions": {Holds: "the legacy-era sessions, each a process of its own (ADR-0003 §3)", Across: replica.OneReplica},
+	"Bridge.users":    {Holds: "the modern-era connections to each user's process", Across: replica.OneReplica},
+	"Bridge.cap":      {Holds: "whether the upstream speaks the modern era, as its probe found", Across: "each replica probes its own processes"},
+	"Bridge.next":     {Holds: "the proxy's request ids and tokens toward the processes", Across: "unique on one replica, and used toward its own processes only"},
+	"Bridge.draining": {Holds: "whether Drain began", Across: "each replica drains its own streams"},
 }
 
 // procKey is a process's place in the pool: two upstreams may use the same key.
@@ -117,7 +137,27 @@ func NewPool(maxProcesses, maxPerUser int) *Pool {
 	if maxPerUser <= 0 {
 		maxPerUser = DefaultMaxPerUser
 	}
-	return &Pool{maxProcesses: maxProcesses, maxPerUser: maxPerUser, procs: map[procKey]*entry{}, live: map[*entry]struct{}{}}
+	return &Pool{maxProcesses: maxProcesses, maxPerUser: maxPerUser, maxForResource: map[string]int{}, procs: map[procKey]*entry{}, live: map[*entry]struct{}{}}
+}
+
+// CapResource caps the live processes of resource's upstreams, all of them together, between the
+// user's cap and the overall one (audit reason resource_cap); max at most 0 sets no cap of its own.
+// Set before the pool's first process starts.
+func (p *Pool) CapResource(resource string, max int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if max <= 0 {
+		delete(p.maxForResource, resource)
+		return
+	}
+	p.maxForResource[resource] = max
+}
+
+// ResourceCap is resource's cap (CapResource), 0 for none.
+func (p *Pool) ResourceCap(resource string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.maxForResource[resource]
 }
 
 // Caps are the pool's overall cap and its per-user cap.
@@ -405,10 +445,10 @@ type admission struct {
 }
 
 // decideLocked decides whether m may start a process for id now, and changes nothing. Three caps
-// count the pool's processes: the user's own, counted across the pool; m's upstream's own
-// (MaxForUpstream); and the pool's overall cap. Where several are full, the candidates are the
+// count the pool's processes: the user's own, counted across the pool; m's resource's, counted
+// across its upstreams (CapResource); and the pool's overall cap. Where several are full, the candidates are the
 // processes that free a slot under each of them, such as the user's own processes of this
-// upstream, so one eviction makes the room; only when none of those can go are the candidates those
+// resource, so one eviction makes the room; only when none of those can go are the candidates those
 // of the first full cap alone, in that order, and then only if every other full cap has a candidate
 // too, so no eviction is spent on a start the next cap would refuse. A candidate that is already
 // stopping is waited for; otherwise the least recently used idle one is evicted and waited for. Only
@@ -422,7 +462,7 @@ func (p *Pool) decideLocked(m *Manager, id Identity) (admission, error) {
 		if e.id.user() == user {
 			mine++
 		}
-		if e.m == m {
+		if e.m.cfg.Resource == m.cfg.Resource {
 			ours++
 		}
 	}
@@ -430,8 +470,8 @@ func (p *Pool) decideLocked(m *Manager, id Identity) (admission, error) {
 	if mine >= p.maxPerUser {
 		full = append(full, capUser)
 	}
-	if m.cfg.MaxForUpstream > 0 && ours >= m.cfg.MaxForUpstream {
-		full = append(full, capUpstream)
+	if max := p.maxForResource[m.cfg.Resource]; max > 0 && ours >= max {
+		full = append(full, capResource)
 	}
 	if len(p.live) >= p.maxProcesses {
 		full = append(full, capOverall)
@@ -443,8 +483,8 @@ func (p *Pool) decideLocked(m *Manager, id Identity) (admission, error) {
 		switch t {
 		case capUser:
 			return e.id.user() == user
-		case capUpstream:
-			return e.m == m
+		case capResource:
+			return e.m.cfg.Resource == m.cfg.Resource
 		}
 		return true
 	}
@@ -485,7 +525,7 @@ func (p *Pool) evictLocked(victim *entry, tier capTier) {
 	switch tier {
 	case capUser:
 		auditReason, logReason = "user_cap", stopEvictedUserCap
-	case capUpstream:
+	case capResource:
 		auditReason, logReason = "resource_cap", stopEvictedResourceCap
 	}
 	evicted := victim.m.cfg.Evicted
@@ -544,7 +584,7 @@ type capTier int
 
 const (
 	capUser     capTier = iota // the user's own, across the pool
-	capUpstream                // this upstream's own (MaxForUpstream)
+	capResource                // m's resource's, across its upstreams (CapResource)
 	capOverall                 // the pool's
 )
 

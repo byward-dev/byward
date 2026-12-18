@@ -239,7 +239,7 @@ func TestALegacyClientReachesALegacyUpstreamsToolsPromptsAndResources(t *testing
 	var methods []string
 	g, _ := legacyGateway(t, legacyRing(t), time.Now)
 	c := g.c
-	c.Upstreams = []Upstream{{Name: "b", Handler: sdkLegacyUpstream(t, "b", "y", &mu, &methods)}}
+	c.Upstreams = []Upstream{{Name: "b", Handler: sdkLegacyUpstream(t, "b", "y", &mu, &methods), URL: "https://b.example/mcp"}} // an HTTP upstream: one without a URL is stdio, never sealed
 	g = New(c)
 	w := legacyPost(g, "tid:oid", "", initializeBody)
 	caps, _ := decoded(t, w)["result"].(map[string]any)["capabilities"].(map[string]any)

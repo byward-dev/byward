@@ -62,6 +62,10 @@ type Setting struct {
 	// flag or variable; without one it is read as today. Only a setting of an endpoint, upstream,
 	// identity, downstream-token or consent group may be one (checkPerResource, at init).
 	PerResource bool
+	// AtResource marks the one setting of an upstream group that is a key of the resource itself
+	// (levelResource), not of its upstream: stdio-max-processes-per-resource, whose cap counts the
+	// processes of all of a gateway resource's upstreams together (ADR-0036 §14).
+	AtResource bool
 	// NarrowedPerResource marks a setting of the proxy's own that a protected resource may also give,
 	// as its own key, to narrow the proxy's value for that resource only (ADR-0035 §6): the access
 	// gate's rule lists, which a user must pass both globally and for the resource. Unlike a

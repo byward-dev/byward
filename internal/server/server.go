@@ -275,6 +275,16 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 	return s, nil
 }
 
+// newPool is the process pool every stdio upstream of cfg shares, with the proxy's caps and each
+// resource's own (ADR-0035 §7, ADR-0036 §14).
+func newPool(cfg *config.Config) *stdio.Pool {
+	pool := stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
+	for _, r := range cfg.Resources {
+		pool.CapResource(r.Name, r.StdioMaxProcessesPerResource)
+	}
+	return pool
+}
+
 // buildMounts builds each resource's upstream, with what its unit (units[i], nil without
 // authentication) gives it, and logs the plain-http upstream warning for each. Every stdio upstream
 // shares one process pool, whose caps count them all (ADR-0035 §7); lifecycle is theirs and each
@@ -283,7 +293,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 // authentication), carries to the other replicas; follow applies theirs here, and is nil without a
 // gateway resource or events (ADR-0036 §10).
 func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events store.Events, log *slog.Logger, o Observability) (mounts []mount, lifecycle upstream, follow func(context.Context), err error) {
-	pool := stdio.NewPool(cfg.StdioMaxProcesses, cfg.StdioMaxPerUser)
+	pool := newPool(cfg)
 	changes := listChanges{hub: gateway.NewHub(), events: events, replica: replicaID()}
 	byName := map[string]*gateway.Gateway{}
 	var ups, gateways []*upstream // gateways end their legacy upstream sessions at shutdown (ADR-0036 §3)

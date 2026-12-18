@@ -56,6 +56,30 @@ func TestAResourcesFileWithStdioResourcesStartsTheProxy(t *testing.T) {
 	}
 }
 
+// A gateway resource with stdio upstreams beside an HTTP one (ADR-0036 §14) is read by check
+// --offline, which prints the sizing of stdio-max-processes over every stdio upstream, a direct
+// resource's too; and the proxy wires it and gets as far as its listener. Without a gateway
+// resource's stdio upstream there is no sizing line.
+func TestAGatewayResourceWithStdioUpstreamsStartsAndCheckPrintsItsSizing(t *testing.T) {
+	file := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"g","path":"/g","stdio-max-processes-per-resource":"2","upstreams":[
+		{"name":"web","upstream-url":"http://127.0.0.1:9/mcp"},{"name":"files","upstream-command":["/bin/cat"]},{"name":"notes","upstream-command":["/bin/cat"]}]},
+		{"name":"s","path":"/s","upstream-command":["/bin/cat"]}]}`, 0o600)
+	env := append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+file, "BYWARD_STDIO_MAX_PROCESSES=10")
+	code, stdout, stderr := runDone([]string{"check", "--offline"}, env...)
+	const sizing = "info  3 stdio upstreams: BYWARD_STDIO_MAX_PROCESSES (10) serves about 3 users at once, each with a process of every one (ADR-0036 §14)\n" +
+		"info  a user can hold a process of each legacy-era stdio upstream per elicitation variant their clients declare (none, form, form+url), so fewer users fit\n"
+	if code != exitOK || !strings.Contains(stdout, sizing) {
+		t.Errorf("check --offline: exit %d, want %d and the sizing lines:\n%s%s", code, exitOK, stdout, stderr)
+	}
+	if code, _, stderr := runDone(nil, env...); code != exitRuntime || !strings.Contains(stderr, "192.0.2.1:8080") {
+		t.Errorf("the proxy: exit %d, want %d at its listener: %s", code, exitRuntime, stderr)
+	}
+	direct := writeFile(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources":[{"name":"a","path":"/a","upstream-url":"http://127.0.0.1:9/mcp"},{"name":"s","path":"/s","upstream-command":["/bin/cat"]}]}`, 0o600)
+	if code, stdout, _ := runDone([]string{"check", "--offline"}, append(append(authEnv(t), originServe...), "BYWARD_RESOURCES_FILE="+direct)...); code != exitOK || strings.Contains(stdout, "stdio upstreams:") {
+		t.Errorf("check --offline of direct resources alone: exit %d, want %d and no sizing line:\n%s", code, exitOK, stdout)
+	}
+}
+
 // check --offline judges each resource as it judges the flat settings, naming the resource's key and
 // never a flat variable the file replaced: a plain-http upstream by a public address, and the
 // consent page's generic wording of a resource that sets no scope-description.

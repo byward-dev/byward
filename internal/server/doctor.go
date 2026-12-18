@@ -33,14 +33,16 @@ func expiryWarning(cfg *config.Config, now time.Time) (Warning, bool) {
 	return warningOf(secretExpiry(cfg, now), secretExpirySetting)
 }
 
-// OfflineReport is what check --offline found: the startup warnings, and a description of the
-// IdP's client credential when the IdP has one to name ("" otherwise), never the secret itself.
+// OfflineReport is what check --offline found: the startup warnings, a description of the IdP's
+// client credential when the IdP has one to name ("" otherwise), never the secret itself, and the
+// stdio processes' sizing (stdioSizing).
 type OfflineReport struct {
 	Warnings             []Warning
 	ClientCredentialDesc string
 	// AppUnreachable says, per gateway resource that admits app-only callers, which of its upstreams
 	// they never reach (ADR-0036 §7): those that need On-Behalf-Of.
 	AppUnreachable []string
+	Sizing         []string
 }
 
 // CheckOfflineReport is `byward check --offline` (ADR-0020 §7): everything the proxy validates at
@@ -88,10 +90,38 @@ func CheckOfflineReport(cfg *config.Config) (OfflineReport, error) {
 	common := append(servingCertWarnings(cfg, pair, now), upstreamWarnings(cfg)...)
 	if cfg.NoAuth {
 		authOff := Warning{Message: "authentication is off (BYWARD_INSECURE_NO_AUTH); only the settings, the secret files, the TLS certificate and the upstream were checked"}
-		return OfflineReport{Warnings: append(append([]Warning{authOff}, common...), cfgWarnings...)}, nil
+		return OfflineReport{Warnings: append(append([]Warning{authOff}, common...), cfgWarnings...), Sizing: stdioSizing(cfg)}, nil
 	}
 	return OfflineReport{Warnings: append(append(cfgWarnings, parts.idp.startWarningsAt(now)...), common...), ClientCredentialDesc: parts.idp.credentialDesc,
-		AppUnreachable: appUnreachable(cfg)}, nil
+		AppUnreachable: appUnreachable(cfg), Sizing: stdioSizing(cfg)}, nil
+}
+
+// stdioSizing is the sizing of stdio-max-processes beside a gateway resource with a stdio upstream
+// (ADR-0036 §14): a user who reaches every stdio upstream holds a process of each, so the cap serves
+// about itself divided by their number of users at once. A user holds a process of each legacy-era
+// stdio upstream per elicitation variant their clients declare (none, form, form+url), which no
+// check can count.
+// None without a gateway resource's stdio upstream.
+func stdioSizing(cfg *config.Config) []string {
+	stdio, inGateway := 0, false
+	for r, u := range cfg.Upstreams() {
+		if u.Command != nil {
+			stdio++
+			inGateway = inGateway || r.IsGateway()
+		}
+	}
+	if !inGateway {
+		return nil
+	}
+	name := cfg.Values.NameAsGiven("stdio-max-processes")
+	users := fmt.Sprintf("serves about %d users at once, each with a process of every one", cfg.StdioMaxProcesses/stdio)
+	if cfg.StdioMaxProcesses < stdio {
+		users = "is fewer, so no user holds a process of every one at once"
+	}
+	return []string{
+		fmt.Sprintf("%d stdio upstreams: %s (%d) %s (ADR-0036 §14)", stdio, name, cfg.StdioMaxProcesses, users),
+		"a user can hold a process of each legacy-era stdio upstream per elicitation variant their clients declare (none, form, form+url), so fewer users fit",
+	}
 }
 
 // appUnreachable is OfflineReport.AppUnreachable: for each resource whose gate-app-callers names a

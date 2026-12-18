@@ -135,8 +135,8 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 		env        []string
 		want       string
 	}{
-		// An upstream's key also goes on an upstream of a gateway resource; a resource's key, and a stdio
-		// key (no gateway upstream takes one until #971), only on a resource (#1033).
+		// An upstream's key, a stdio one too, also goes on an upstream of a gateway resource; a resource's
+		// key, stdio-max-processes-per-resource included, only on a resource (#1033, ADR-0036 §14).
 		{"a flat upstream setting beside it", file(ok), []string{"BYWARD_UPSTREAM_URL=http://x:9000/mcp"},
 			"BYWARD_UPSTREAM_URL is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-url of a resource in the file, or of an upstream in a gateway resource, and remove it here"},
 		{"a flat identity setting beside it", file(ok), []string{"BYWARD_ASSERTION_HEADER=X-Identity"},
@@ -146,7 +146,9 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 		{"a flat resource setting beside it", file(ok), []string{"BYWARD_SCOPE=files"},
 			"BYWARD_SCOPE is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key scope of a resource in the file, and remove it here"},
 		{"a flat stdio setting beside it", file(ok), []string{"BYWARD_UPSTREAM_COMMAND=/usr/bin/server"},
-			"BYWARD_UPSTREAM_COMMAND is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-command of a resource in the file, and remove it here"},
+			"BYWARD_UPSTREAM_COMMAND is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-command of a resource in the file, or of an upstream in a gateway resource, and remove it here"},
+		{"a flat resource process cap beside it", file(ok), []string{"BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE=4"},
+			"BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key stdio-max-processes-per-resource of a resource in the file, and remove it here"},
 		{"a flat secret beside it", file(ok), []string{"BYWARD_UPSTREAM_CREDENTIAL_FILE=/run/secrets/entra"},
 			"BYWARD_UPSTREAM_CREDENTIAL_FILE is set, but with BYWARD_RESOURCES_FILE each resource sets it for itself: give it as the key upstream-credential-file of a resource in the file, or of an upstream in a gateway resource"},
 		{"a public URL with a path", file(ok), []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp"},

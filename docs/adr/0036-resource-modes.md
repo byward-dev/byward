@@ -9,7 +9,9 @@
   phases 1 and 2: §§3, 5, 10, 15); amended 2026-12-13 (#907, the prototype's phase 3: §§4, 11, 24);
   amended 2026-12-13 (#907, the prototype's phases 4 and 5: §§3, 5, 9, 10, 14, 17, 22, 23,
   Consequences; §10 rewritten for several replicas); accepted 2026-12-13; amended 2026-12-14 (#968: §3;
-  #1004: §6, where `doctor` reads the hidden names)
+  #1004: §6, where `doctor` reads the hidden names); amended 2026-12-15 (#971: §14, the per-resource
+  cap's startup check, and stdio upstream sessions never sealed); amended 2026-12-18 (#971, after
+  #970: §14, no GET listener in a stdio upstream's session)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -168,7 +170,7 @@ decides something):
      outside the repository.
      - **A legacy client's legacy upstream sessions** are opened at its `initialize` and sealed into its
        `Mcp-Session-Id` with the rest of the session's resumable part. Any replica adopts them, with a
-       GET listener of its own (P5-1, P5-2). This replaces "never put in the client's session ID"
+       GET listener of its own (P5-1, P5-2). A stdio upstream's never are (§14 as amended). This replaces "never put in the client's session ID"
        above, and the last _Rejected_ entry below no longer holds. A modern client's legacy upstream
        sessions are each replica's own, keyed as above.
      - **Toward a legacy upstream,** `elicitation` is declared only for a modern client, whose answers a
@@ -458,7 +460,8 @@ decides something):
     - **Every client-and-upstream era pair runs on several replicas, with no affinity:**
       - modern client, modern upstream: stateless;
       - legacy client, legacy upstream: the upstream sessions are sealed into the client's
-        `Mcp-Session-Id` (agentgateway's model, and direct mode's sealing, ADR-0004 §2; §3 as amended);
+        `Mcp-Session-Id` (agentgateway's model, and direct mode's sealing, ADR-0004 §2; §3 as amended),
+        an HTTP upstream's only (§14 as amended);
       - legacy client, modern upstream: the resumable part of the client session is sealed in its
         `Mcp-Session-Id`: the user, the protocol version, the client's info and capabilities, and,
         once built, the log level and the subscriptions;
@@ -600,6 +603,23 @@ decides something):
       prints that product. One user whose clients declare different capabilities can hold one process
       per variant per legacy-era stdio upstream, so the check assumes one variant; there is no code
       rule for it.
+    - _Amended 2026-12-15 (#971):_ the startup check applies to the per-resource tier too. A gateway
+      resource whose stdio upstreams outnumber its `stdio-max-processes-per-resource` is refused, since
+      a first list starts a process of each at once and would always leave some out, even for one user.
+      The cap is the resource's own key, never an upstream's, and needs a stdio upstream to cap.
+    - _Amended 2026-12-15 (#971, after #1037):_ a legacy client's sessions with a stdio upstream are
+      never opened at its `initialize`, sealed or adopted (§3 and §10 as amended): one would start a
+      process that no other replica can end, and a stdio upstream has no URL to bind a sealed session to
+      (invariant 21). They open at the client's first request, as each replica's own; the PostgreSQL
+      store is refused beside stdio, so there is one replica.
+    - _Amended 2026-12-18 (#971, after #970; decided by the coordinating session):_ the core holds no
+      GET listener (§3 as amended, §10) in a session with a stdio upstream. A GET there is a stream
+      lease on the process, which the caps evict only after `stdio-stream-idle-timeout` (10 minutes by
+      default) without traffic, and the listener lasts as long as the session: every active user's
+      processes would be pinned, and other users refused once the caps fill. So a stdio upstream's
+      `list_changed` reaches clients when the caller's cached list of it expires (§20), as a 2026-07-28
+      upstream's does. _Not built:_ a lease for the core's own listener that the caps may evict at once;
+      it waits for demand.
     - _Why:_ ADR-0003's one user per process, and its isolation, carry over unchanged.
     - _Rejected:_ one shared process per upstream serving every user (ADR-0003); tool lists declared in
       config to avoid starting a process (only if asked).

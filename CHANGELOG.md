@@ -39,7 +39,7 @@ What changed in each byward release, for the operators who run it. The format fo
   published, signed and attested with each release, its image pinned by digest. One replica on SQLite or
   several on PostgreSQL, secrets only from Secrets mounted as files; HTTP upstreams only. See
   [install byward with Helm](docs/how-to/helm.md).
-- **Gateway mode (preview):** a resource in `BYWARD_RESOURCES_FILE` can name several HTTP upstreams and
+- **Gateway mode (preview):** a resource in `BYWARD_RESOURCES_FILE` can name several upstreams and
   serve them as one MCP server behind one endpoint ([ADR-0036](docs/adr/0036-resource-modes.md)).
   - Its `tools/list` merges the upstreams' tools under prefixed names, and each `tools/call` goes to its
     own upstream with that upstream's own credential, for MCP 2026-07-28 upstreams
@@ -135,6 +135,18 @@ What changed in each byward release, for the operators who run it. The format fo
     another caller or tool, or one already used, gets `-32602` and reaches no upstream. Each answer is decided again by the tool permissions: one withdrawn while the call waited ends the call. With the
     PostgreSQL store calls are not parked yet: the upstream still gets `-32602` for its question
     ([#976](https://github.com/byward-dev/byward/issues/976); several replicas: [#977](https://github.com/byward-dev/byward/issues/977)).
+  - A gateway resource's upstreams may be stdio, beside HTTP ones, each with its own command,
+    environment file, timeouts and isolation; a user's process of one upstream is never another
+    user's, upstream's or resource's, and with Landlock it reaches no other upstream's secret files
+    or session directory. `stdio-max-processes-per-resource` is the gateway resource's own key and caps
+    all its stdio upstreams' processes together. Startup is refused when a gateway resource's stdio
+    upstreams outnumber `BYWARD_STDIO_MAX_PROCESSES_PER_USER` or its `stdio-max-processes-per-resource`,
+    as one user's list would always leave some out, and `byward check --offline` prints how many users
+    `BYWARD_STDIO_MAX_PROCESSES` serves at once. A stdio upstream's `list_changed` reaches clients
+    when their list expires: byward holds no `GET` in its sessions, which would keep its processes
+    from eviction for `stdio-stream-idle-timeout`. See
+    [several resources](docs/how-to/several-resources.md#stdio-upstreams-in-a-gateway-resource)
+    ([#1044](https://github.com/byward-dev/byward/pull/1044), [#971](https://github.com/byward-dev/byward/issues/971)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

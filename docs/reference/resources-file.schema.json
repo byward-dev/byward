@@ -210,7 +210,7 @@
                 "type": "array"
               },
               "stdio-max-processes-per-resource": {
-                "description": "stdio upstream: most upstream processes of this protected resource alive at once, at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7)",
+                "description": "stdio upstream: most upstream processes of this protected resource alive at once, all its upstreams' together in a gateway resource, where it is the resource's key; at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7, ADR-0036 §14)",
                 "minLength": 1,
                 "type": "string"
               },
@@ -377,6 +377,11 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "stdio-max-processes-per-resource": {
+                "description": "stdio upstream: most upstream processes of this protected resource alive at once, all its upstreams' together in a gateway resource, where it is the resource's key; at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7, ADR-0036 §14)",
+                "minLength": 1,
+                "type": "string"
+              },
               "tools-view": {
                 "description": "how tools/list shows the upstreams' tools: merged, under prefixed names (the search view is not built yet)",
                 "enum": [
@@ -384,7 +389,7 @@
                 ]
               },
               "upstreams": {
-                "description": "a gateway resource's upstreams (ADR-0036): HTTP only for now",
+                "description": "a gateway resource's upstreams (ADR-0036), each HTTP or stdio",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -517,11 +522,6 @@
                       },
                       "minItems": 1,
                       "type": "array"
-                    },
-                    "stdio-max-processes-per-resource": {
-                      "description": "stdio upstream: most upstream processes of this protected resource alive at once, at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7)",
-                      "minLength": 1,
-                      "type": "string"
                     },
                     "stdio-request-timeout": {
                       "description": "stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7)",

@@ -109,9 +109,9 @@ func TestTheOtherIdPsSettingsAreThoseOfItsGroup(t *testing.T) {
 // A resource's keys that are the resource's own, not its upstream's, are exactly these (#955): a
 // resource has them once, whatever its upstreams, so one moved between the levels fails here by name
 // until it is listed on purpose. Every other key is its upstream's, which a new key in an upstream
-// group is with no edit.
+// group is with no edit, but an AtResource one: the per-resource process cap (ADR-0036 §14).
 func TestEachResourceKeyIsTheResourcesOrItsUpstreams(t *testing.T) {
-	want := []string{"scope", "resource-name", "resource-documentation", "gate-tenants", "gate-roles", "gate-groups",
+	want := []string{"stdio-max-processes-per-resource", "scope", "resource-name", "resource-documentation", "gate-tenants", "gate-roles", "gate-groups",
 		"gate-email-domains", "gate-hosted-domains", "scope-description"}
 	var resource, upstream []string
 	for _, s := range registry {

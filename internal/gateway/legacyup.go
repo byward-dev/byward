@@ -173,10 +173,11 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 // request sent again once, never more (2025-11-25 transport: a client starts a new session on 404).
 //
 // A 2025-11-25 client's session may hold a session with this upstream, sealed at its initialize
-// (§10): it is adopted, never opened again, when it names this upstream's URL. One the upstream
-// ended falls back to a session of this replica's own, since the sealed one cannot be replaced.
+// (§10): it is adopted, never opened again, when it names this upstream's URL, which a stdio upstream
+// has none of. One the upstream ended falls back to a session of this replica's own, since the
+// sealed one cannot be replaced.
 func (st *upstreamState) send(c conn, req request, method string, params map[string]json.RawMessage, limit int64) (response, error) {
-	if e, ok := req.sealed[c.u.Name]; ok && e.URLHash == st.urlHash {
+	if e, ok := req.sealed[c.u.Name]; ok && !c.u.stdio() && e.URLHash == st.urlHash {
 		s, err := st.adopt(req, e.ID)
 		if err != nil {
 			return response{}, err

@@ -70,7 +70,9 @@ type severalOptions struct {
 	// token for each of exchangeAudiences, each by the client scope of the same name (ADR-0033).
 	exchange bool
 	// stdio makes both resources stdio, each the fake stdio upstream (legacy MCP) with its own
-	// environment file, which sets SECRET_A or SECRET_B (stdioSecret); ups is then empty.
+	// environment file, which sets SECRET_A or SECRET_B (stdioSecret); ups is then empty. With
+	// gateway, a and b are the gateway resource's stdio upstreams, whose probes are the tools env,
+	// open, tokenat and elicit (fakestdio's -tools), and keys["g"] are the gateway resource's own keys.
 	stdio bool
 	// env are more of the proxy's own settings.
 	env []string
@@ -140,7 +142,14 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 				t.Fatal(err)
 			}
 			e := map[string]any{"name": r.name, "path": r.path, "scope": r.scope, "upstream-command": []string{bin, "-mcp"}, "upstream-env-file": envFile}
+			if o.gateway {
+				e = map[string]any{"name": r.name, "upstream-command": []string{bin, "-tools", "-mcp"}, "upstream-env-file": envFile}
+			}
 			maps.Copy(e, o.keys[r.name])
+			if o.gateway {
+				gatewayUps = append(gatewayUps, e)
+				continue
+			}
 			entries = append(entries, e)
 			continue
 		}
@@ -187,7 +196,9 @@ func severalServerWith(t *testing.T, o severalOptions) *severalEnv {
 		entries = append(entries, e)
 	}
 	if o.gateway {
-		entries = []map[string]any{{"name": "g", "path": "/g", "scope": "tools", "upstreams": gatewayUps}}
+		g := map[string]any{"name": "g", "path": "/g", "scope": "tools", "upstreams": gatewayUps}
+		maps.Copy(g, o.keys["g"])
+		entries = []map[string]any{g}
 	}
 	file := filepath.Join(dir, "resources.json")
 	top := map[string]any{"resources": entries}
@@ -565,6 +576,7 @@ func TestTheUpstreamIDInSessionIDsNamesTheResourceAndKeepsTheFlatOne(t *testing.
 		{"resource b", config.Upstream{Resource: "b", URL: mail}, "resource b: https://mail.internal/mcp"},
 		{"stdio resource", config.Upstream{Resource: "c", Command: []string{"/usr/bin/mail-mcp"}}, "resource c: stdio:mail-mcp"},
 		{"named upstream", config.Upstream{Resource: "g", Name: "mail", URL: mail}, "resource g, upstream mail: https://mail.internal/mcp"},
+		{"named stdio upstream", config.Upstream{Resource: "g", Name: "mail", Command: []string{"/usr/bin/mail-mcp"}}, "resource g, upstream mail: stdio:mail"}, // its own name, as its logs; a gateway seals the resource's (resourceUpstreamID)
 	} {
 		if got := upstreamID(&c.u); got != c.want {
 			t.Errorf("%s: upstreamID = %q, want %q", c.name, got, c.want)

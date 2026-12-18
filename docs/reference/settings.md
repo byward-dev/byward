@@ -126,7 +126,7 @@ the cause, never by its path.
 | `--upstream-env-file` | `BYWARD_UPSTREAM_ENV_FILE` | — | stdio upstream: KEY=VALUE lines set in the environment of each upstream process, besides the inherited PATH, HOME, USER, LOGNAME, TMPDIR, TZ, LANG, LC_ALL, LC_CTYPE and LC_MESSAGES (ADR-0016 §6); values are never logged |
 | `--stdio-max-processes` | `BYWARD_STDIO_MAX_PROCESSES` | 64 | stdio upstream: most upstream processes alive at once; when full, the least recently used idle one is stopped (ADR-0003 §5) |
 | `--stdio-max-processes-per-user` | `BYWARD_STDIO_MAX_PROCESSES_PER_USER` | 8 | stdio upstream: most upstream processes one user has alive at once; when full, that user's least recently used idle one is stopped |
-| `--stdio-max-processes-per-resource` | `BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE` | — | stdio upstream: most upstream processes of this protected resource alive at once, at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7) |
+| `--stdio-max-processes-per-resource` | `BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE` | — | stdio upstream: most upstream processes of this protected resource alive at once, all its upstreams' together in a gateway resource, where it is the resource's key; at most stdio-max-processes; when full, the resource's least recently used idle one is stopped; unset, the resource is capped by stdio-max-processes alone (ADR-0035 §7, ADR-0036 §14) |
 | `--stdio-stream-idle-timeout` | `BYWARD_STDIO_STREAM_IDLE_TIMEOUT` | 10m | stdio upstream: a process kept busy only by open streams (a legacy GET stream, a subscriptions/listen) that has had no traffic for this long can be stopped when a process cap is full; 0 keeps such processes however long they are quiet, otherwise at least 1m |
 | `--stdio-request-timeout` | `BYWARD_STDIO_REQUEST_TIMEOUT` | 5m | stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7) |
 | `--stdio-isolation` | `BYWARD_STDIO_ISOLATION` | auto | stdio upstream: confine each upstream process with Landlock, so it reaches only its own session directory, the system's read-only paths and BYWARD_STDIO_ISOLATION_PATHS, never another user's process or byward's keys, store and secrets: auto isolates where the kernel has Landlock and warns on every start where it has not; on refuses to start without it; off does not isolate (ADR-0003, docs/how-to/stdio-upstream.md) |
@@ -218,7 +218,9 @@ byward does not read (ADR-0036 §9). A file that does not parse is refused by li
 
 A resource with `upstreams` is in gateway mode (ADR-0036): it keeps the keys marked *resource* below, and each
 upstream, of 1 to 32, has its own `name` and the keys marked *upstream*; a key at the other level is refused.
-Only HTTP upstreams are served in a gateway resource so far, each speaking MCP 2026-07-28 or 2025-11-25, and `tools-view` takes only `merged`, the default.
+An upstream is HTTP or stdio, and speaks MCP 2026-07-28 or 2025-11-25; `tools-view` takes only `merged`, the default.
+`stdio-max-processes-per-resource` caps the processes of all the resource's stdio upstreams together, and a gateway's
+stdio upstreams may not outnumber `--stdio-max-processes-per-user`, nor the resource's `stdio-max-processes-per-resource`, as a user holds a process for each (ADR-0036 §14).
 
 Tool permissions (ADR-0036 §4, §24): the file's top-level `callers` names caller sets, each with `roles` and
 `groups` (any one value of a kind matches; every kind a set gives must match), each value checked as the access
@@ -274,7 +276,7 @@ refused beside the file.
 | `upstream-tls-ca-file` | [`--upstream-tls-ca-file`](#upstream-http) | upstream | — |
 | `upstream-command` | [`--upstream-command`](#upstream-stdio) | upstream | — |
 | `upstream-env-file` | [`--upstream-env`](#upstream-stdio) | upstream | — |
-| `stdio-max-processes-per-resource` | [`--stdio-max-processes-per-resource`](#upstream-stdio) | upstream | — |
+| `stdio-max-processes-per-resource` | [`--stdio-max-processes-per-resource`](#upstream-stdio) | resource | — |
 | `stdio-stream-idle-timeout` | [`--stdio-stream-idle-timeout`](#upstream-stdio) | upstream | 10m |
 | `stdio-request-timeout` | [`--stdio-request-timeout`](#upstream-stdio) | upstream | 5m |
 | `stdio-isolation` | [`--stdio-isolation`](#upstream-stdio) | upstream | auto |

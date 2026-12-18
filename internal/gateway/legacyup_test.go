@@ -389,7 +389,7 @@ func (f *legacyUpstream) record() (inits, deletes []string, probes int) {
 	return slices.Clone(f.inits), slices.Clone(f.deletes), f.probes
 }
 
-// legacyUpGateway is newGateway over one legacy upstream "l", then a 2026-07-28 one "a", on clock.
+// legacyUpGateway is newGateway over one legacy HTTP upstream "l", then a 2026-07-28 one "a", on clock.
 func legacyUpGateway(t *testing.T, clock *fakeclock.Clock, l http.Handler, edit ...func(*Config)) *Gateway {
 	t.Helper()
 	g, _ := legacyUpGatewayEvents(t, clock, l, edit...)
@@ -401,7 +401,7 @@ func legacyUpGatewayEvents(t *testing.T, clock *fakeclock.Clock, l http.Handler,
 	t.Helper()
 	g, ev := newGateway(t, clock.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 	c := g.c
-	c.Upstreams = append([]Upstream{{Name: "l", Handler: l}}, c.Upstreams...)
+	c.Upstreams = append([]Upstream{{Name: "l", Handler: l, URL: "https://l.example/mcp"}}, c.Upstreams...) // a URL: one without is stdio (§14)
 	c.ListTimeout = 5 * time.Second
 	for _, e := range edit {
 		e(&c)

@@ -112,6 +112,34 @@ func aListChangeReachesItsCallersStreamsOnly(t *testing.T, edit []func(*http.Req
 	}
 }
 
+// ADR-0036 §14 as amended 2026-12-18: a stdio upstream's session gets no GET listener, since its GET
+// would lease the process as a stream, which the process caps could not evict while the session
+// lasts; an HTTP legacy upstream's session gets one. The decision is made in the request, so the
+// stdio row needs no wait.
+func TestOnlyAnHTTPLegacyUpstreamsSessionGetsAListener(t *testing.T) {
+	for _, tc := range []struct {
+		name, url string
+		listens   bool
+	}{
+		{"HTTP", "https://l.example/mcp", true},
+		{"stdio", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &legacyUpstream{}
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Changes, c.Upstreams[0].URL = NewHub(), tc.url })
+			t.Cleanup(func() { _ = g.Close(context.Background()) })
+			postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+			if tc.listens {
+				waitFor(t, func() bool { _, tries, _ := getState(l); return tries >= 1 })
+				return
+			}
+			if _, tries, _ := getState(l); tries != 0 || listening(g, "l") {
+				t.Errorf("%d GETs, listening %v: want none for a stdio upstream", tries, listening(g, "l"))
+			}
+		})
+	}
+}
+
 // An upstream that answers a session's GET with 405 (2025-11-25: it offers no GET stream) or 404 (it
 // has no GET route) is not asked again in that session, however many requests the session serves.
 func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {

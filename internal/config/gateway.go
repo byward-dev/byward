@@ -88,7 +88,41 @@ func (c *Config) gatewayResource(v *Values, path, label, name, mount string, ord
 		r.settings = append(r.settings, u.values.resourceKeys(levelUpstream.is)...) // --print-config and the startup lines show each upstream's own
 		r.Gateway = append(r.Gateway, *u)
 	}
-	return r, errs
+	return r, append(errs, c.gatewayStdio(r, rv, label)...)
+}
+
+// gatewayStdio checks the stdio upstreams of gateway resource r, at label, once they are read
+// (ADR-0036 §14): r's process cap, rv's stdio-max-processes-per-resource, caps them all together and
+// needs one of them; and a user's list holds a process of each at once, so they may outnumber
+// neither stdio-max-processes-per-user nor the resource's cap, or one user's list would always leave
+// some of them out.
+func (c *Config) gatewayStdio(r *Resource, rv *Values, label string) []error {
+	stdio := 0
+	for _, u := range r.Gateway {
+		if u.Command != nil {
+			stdio++
+		}
+	}
+	switch {
+	case stdio == 0 && !rv.empty("stdio-max-processes-per-resource"):
+		return []error{errorf("%s is set, but no upstream of the resource is stdio: it caps only stdio upstreams' processes; remove it", rv.NameAsGiven("stdio-max-processes-per-resource"))}
+	case stdio > c.StdioMaxPerUser && c.StdioMaxPerUser > 0:
+		return []error{gatewayStdioOutnumbers(label, stdio, rv.NameAsGiven("stdio-max-processes-per-user"), c.StdioMaxPerUser)}
+	}
+	if errs := c.resourceProcessCap(r, rv); errs != nil {
+		return errs
+	}
+	if max := r.StdioMaxProcessesPerResource; max > 0 && stdio > max { // named by its key alone: label names the resource
+		return []error{gatewayStdioOutnumbers(label, stdio, lookup("stdio-max-processes-per-resource").ResourceKey(), max)}
+	}
+	return nil
+}
+
+// gatewayStdioOutnumbers is the refusal of a gateway resource, at label, whose stdio upstreams
+// outnumber the process cap named capName, of max.
+func gatewayStdioOutnumbers(label string, stdio int, capName string, max int) error {
+	return errorf("%s: %d stdio upstreams, more than %s (%d): a user's list starts a process of each at once, so it would always leave some out; raise %s, or serve some of the upstreams from a resource of their own (ADR-0036 §14)",
+		label, stdio, capName, max, capName)
 }
 
 // gatewayKnown are the keys a gateway resource's object at lvl takes, for an unknown key's hint: per
@@ -190,7 +224,7 @@ func upstreamEntries(label string, raw json.RawMessage) ([]json.RawMessage, []er
 
 // gatewayUpstream reads upstream j of n, raw, of the gateway resource at label, over the resource's
 // Values rv: its name, and its own keys over rv, read by the same parsers and checks as a direct
-// resource's upstream. In this slice it is HTTP: a stdio upstream in a gateway resource is not built.
+// resource's upstream, HTTP or stdio (ADR-0036 §14).
 func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, label string, j, n int, raw json.RawMessage, readFile readFileFunc) (*Upstream, []error) {
 	at := fmt.Sprintf("%s: upstream %d of %d", label, j+1, n)
 	order, entry, reason := jsonObject(raw)
@@ -220,8 +254,11 @@ func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, 
 	}
 	uv := &Values{order: rv.order, byKey: maps.Clone(rv.byKey), resource: rv.resource, environ: rv.environ}
 	for _, val := range uv.byKey {
-		if val.Setting.resourceKey() && val.Setting.level() == levelUpstream {
-			uv.byKey[val.Setting.Name] = Value{Setting: val.Setting, Given: val.Given, Source: val.Source, From: at + ": " + val.Setting.ResourceKey()}
+		switch s := val.Setting; {
+		case s.resourceKey() && s.level() == levelUpstream:
+			uv.byKey[s.Name] = Value{Setting: s, Given: val.Given, Source: val.Source, From: at + ": " + s.ResourceKey()}
+		case s.AtResource: // the resource's, read once there (gatewayStdio), never as an HTTP upstream's off-mode setting
+			uv.byKey[s.Name] = Value{Setting: s, Given: NewOpaque(s.Default), Source: SourceDefault, From: val.From}
 		}
 	}
 	if errs = readKeys(uv, at, path, order, entry, settings, readFile); len(errs) > 0 {
@@ -233,10 +270,6 @@ func (c *Config) gatewayUpstream(rv *Values, settings map[string]Setting, path, 
 	u := &Upstream{Name: name, Resource: rv.resource, values: uv, secretFiles: uv.SecretFiles()}
 	u.Permissions, errs = upstreamPermissions(at, entry)
 	errs = append(errs, c.upstreamSettings(u, uv)...)
-	if u.Command != nil {
-		errs = append(errs, errorf("%s: %s: a stdio upstream in a gateway resource is not built yet (ADR-0036 §14); give an HTTP upstream's %s, or serve it from a resource of its own",
-			at, lookup(commandSetting).ResourceKey(), lookup("upstream-url").ResourceKey()))
-	}
 	return u, append(errs, c.refusedWithoutAuth(uv, func(s Setting) bool { return s.level() == levelUpstream })...)
 }
 

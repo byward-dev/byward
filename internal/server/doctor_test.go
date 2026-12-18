@@ -513,3 +513,56 @@ func TestTheRateLimitsLineSaysWhereTheBudgetsAreCounted(t *testing.T) {
 		})
 	}
 }
+
+// check --offline sizes BYWARD_STDIO_MAX_PROCESSES only when a gateway resource has a stdio upstream
+// (ADR-0036 §14), counting every stdio upstream, a direct resource's too: how many users it serves
+// at once with a process of each, when it is above, at and below that count.
+func TestStdioSizingCountsEveryStdioUpstreamOnlyBesideAGatewayOfStdio(t *testing.T) {
+	const direct = `{"name": "d", "path": "/d", "upstream-command": ["/bin/cat"]}`
+	gateway := func(ups ...string) string {
+		return `{"name": "g", "path": "/g", "upstreams": [` + strings.Join(ups, ", ") + `]}`
+	}
+	stdio := func(name string) string { return `{"name": "` + name + `", "upstream-command": ["/bin/cat"]}` }
+	const web = `{"name": "web", "upstream-url": "http://web/mcp"}`
+	const http = `{"name": "h", "path": "/h", "upstream-url": "http://h/mcp"}` // for authEnv's assertion keys
+	const variants = "a user can hold a process of each legacy-era stdio upstream per elicitation variant their clients declare (none, form, form+url), so fewer users fit"
+	for _, tc := range []struct {
+		name, max string
+		noAuth    bool
+		resources []string
+		want      []string
+	}{
+		{"direct stdio only", "4", false, []string{direct}, nil},
+		{"a gateway of HTTP upstreams beside direct stdio", "4", false, []string{direct, gateway(web)}, nil},
+		{"more processes than stdio upstreams", "7", false, []string{direct, gateway(stdio("a"), web, stdio("b"))},
+			[]string{"3 stdio upstreams: BYWARD_STDIO_MAX_PROCESSES (7) serves about 2 users at once, each with a process of every one (ADR-0036 §14)", variants}},
+		{"as many", "3", false, []string{direct, gateway(stdio("a"), stdio("b"))},
+			[]string{"3 stdio upstreams: BYWARD_STDIO_MAX_PROCESSES (3) serves about 1 users at once, each with a process of every one (ADR-0036 §14)", variants}},
+		{"fewer", "2", false, []string{direct, gateway(stdio("a"), stdio("b"))},
+			[]string{"3 stdio upstreams: BYWARD_STDIO_MAX_PROCESSES (2) is fewer, so no user holds a process of every one at once (ADR-0036 §14)", variants}},
+		{"without authentication, at the default", "", true, []string{gateway(stdio("a"), stdio("b"))},
+			[]string{"2 stdio upstreams: BYWARD_STDIO_MAX_PROCESSES (64) serves about 32 users at once, each with a process of every one (ADR-0036 §14)", variants}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resources := func(rs ...string) string {
+				return fileAt(t, filepath.Join(t.TempDir(), "resources.json"), `{"resources": [`+strings.Join(rs, ", ")+`]}`, 0o600)
+			}
+			var cfg *config.Config
+			if tc.noAuth {
+				cfg = loadNoAuthResources(t, resources(tc.resources...))
+			} else {
+				cfg = loadResourcesFile(t, append(authEnv(t), "BYWARD_STDIO_MAX_PROCESSES="+tc.max, "BYWARD_STDIO_MAX_PROCESSES_PER_USER=2"), resources(append(tc.resources, http)...))
+			}
+			if got := stdioSizing(cfg); !slices.Equal(got, tc.want) {
+				t.Errorf("stdioSizing =\n%q\nwant\n%q", got, tc.want)
+			}
+			if !tc.noAuth {
+				return
+			}
+			// check --offline reports it without authentication too, as with it (cmd/byward's test).
+			if report, err := CheckOfflineReport(cfg); err != nil || !slices.Equal(report.Sizing, tc.want) {
+				t.Errorf("CheckOfflineReport: sizing %q, err %v; want %q", report.Sizing, err, tc.want)
+			}
+		})
+	}
+}

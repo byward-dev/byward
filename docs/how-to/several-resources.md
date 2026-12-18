@@ -145,8 +145,40 @@ A resource is stdio when it gives `upstream-command` instead of `upstream-url`:
 - **Isolation:** with Landlock in effect, a process reaches no other resource's secret files or
   session directory (security invariant 24). Without it, processes share byward's uid, as the
   [security posture](../security-posture.md#known-gaps) says.
-- **The PostgreSQL store is refused** when any resource is stdio, as it is for a flat stdio
-  upstream: its processes live on one replica. Use SQLite.
+- **The PostgreSQL store is refused** when any resource is stdio, a gateway resource's stdio
+  upstream included, as it is for a flat stdio upstream: its processes live on one replica. Use
+  SQLite.
+
+### stdio upstreams in a gateway resource
+
+A gateway resource's upstreams may be stdio, each with its own `upstream-command`, environment file,
+timeouts and isolation (ADR-0036 §14):
+
+```json
+{"name": "tools", "path": "/mcp", "stdio-max-processes-per-resource": "40", "upstreams": [
+  {"name": "files", "upstream-command": ["/usr/local/bin/files-mcp"], "upstream-env-file": "files.env"},
+  {"name": "notes", "upstream-command": ["uvx", "notes-mcp"]},
+  {"name": "weather", "upstream-url": "http://weather:9000/mcp"}]}
+```
+
+- **One process per user per upstream,** never shared with another user, upstream or resource.
+  With Landlock in effect, an upstream's process reaches neither the secret files nor the session
+  directories of the resource's other upstreams, and its token socket gives only its own upstream's
+  downstream token (security invariant 24).
+- **`stdio-max-processes-per-resource` is the gateway resource's key,** never an upstream's, and caps
+  the processes of all its stdio upstreams together.
+- **Processes start when first needed.** A user's first list starts a process of every stdio upstream
+  at once, and waits for each up to the list timeout; a slower one is left out of that list and
+  recovers in the background.
+- **Sizing.** A user who reaches every stdio upstream holds a process of each, so:
+  - the stdio upstreams of one gateway resource may not outnumber `BYWARD_STDIO_MAX_PROCESSES_PER_USER`
+    (8 by default) nor the resource's `stdio-max-processes-per-resource`; startup is refused otherwise,
+    as one user's list would always leave some out;
+  - with N stdio upstreams, `stdio-max-processes-per-resource` lets about ⌊cap/N⌋ users list at once,
+    and `BYWARD_STDIO_MAX_PROCESSES` (64 by default) serves about ⌊`BYWARD_STDIO_MAX_PROCESSES`/N⌋ users across the proxy:
+    size it at concurrent users × stdio upstreams. `byward check --offline` prints that number;
+  - a user can hold a process of each stdio upstream that speaks 2025-11-25 per elicitation variant
+    their clients declare (none, form, form+url), so fewer users fit.
 
 ## 6. Check it
 
