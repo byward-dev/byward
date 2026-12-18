@@ -6,10 +6,13 @@ import (
 	"testing"
 )
 
-// Every setting that takes several entries warns of two entries with one key, by their places and the
-// setting as given, never by value; entries with distinct keys warn nothing (#1104). The walk goes
-// over the registry, so a new multi-entry setting fails here until it has a row, and its row shows
-// that it warns: by its duplicates (checkDuplicates refuses a setting without them at init).
+// Every setting that takes several entries warns once of two entries with one key, by their places and
+// the setting as given, never by value: two written alike, and two its check folds to one; entries
+// with distinct keys warn nothing (#1104). The walk goes over the registry, so a new multi-entry
+// setting fails here until it has a row, and its row shows that it warns: by its duplicates
+// (checkDuplicates refuses a setting without them at init). The rows' environments follow the
+// list-of-none walk's (parsers_test.go); here every row is also visited, so the walk never passes
+// for a setting that left the lists.
 func TestEveryMultiEntrySettingWarnsOfTwoEntriesWithOneKey(t *testing.T) {
 	const a1, a2, b1 = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a2", "00000000-0000-0000-0000-0000000000b1"
 	oidc, google, cimd, apps := slices.Clone(oidcBase), googleEnv(), append(slices.Clone(base), "BYWARD_CIMD=true"), append(slices.Clone(base), "BYWARD_APP_TOKENS=entra")
@@ -39,19 +42,23 @@ func TestEveryMultiEntrySettingWarnsOfTwoEntriesWithOneKey(t *testing.T) {
 		"app-client-ids":         {append(slices.Clone(apps), "BYWARD_APP_ROLES=Read"), baseFiles, a1 + "," + strings.ToUpper(a1), a1 + "," + a2},
 		"obo-scopes":             {base, baseFiles, "https://graph.microsoft.com/User.Read https://graph.microsoft.com/User.Read", "https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Read"},
 	}
+	visited := 0
 	for _, s := range registry {
-		if _, multi := jsonListSeparator(s); !multi {
+		sep, multi := jsonListSeparator(s)
+		if !multi {
 			continue
 		}
+		visited++
 		t.Run(s.Name, func(t *testing.T) {
 			row, ok := rows[s.Name]
 			if !ok {
 				t.Fatalf("%s takes several entries: add a row with two entries of one key and two of two", s.Name)
 			}
+			first, _, _ := strings.Cut(row.distinct, sep)
 			for _, tc := range []struct {
 				value string
 				warns bool
-			}{{row.same, true}, {row.distinct, false}} {
+			}{{first + sep + first, true}, {row.same, true}, {row.distinct, false}} {
 				c, _, err := Load(nil, append(slices.Clone(row.env), s.Env()+"="+tc.value), row.files)
 				if err != nil {
 					t.Fatalf("%s=%s: %v", s.Env(), tc.value, err)
@@ -65,10 +72,13 @@ func TestEveryMultiEntrySettingWarnsOfTwoEntriesWithOneKey(t *testing.T) {
 				// What an entry is, and what its key folds, are each list's own; the walk pins the rest.
 				warned := len(got) == 1 && strings.HasPrefix(got[0].Message, "entries 1 and 2 of 2 name the same ") && got[0].Fix == "remove one of them"
 				if warned != tc.warns || len(got) > 1 {
-					t.Errorf("%s=%s warns %+v; want a warning that entries 1 and 2 of 2 name the same entry: %v", s.Env(), tc.value, got, tc.warns)
+					t.Errorf("%s=%s warns %+v; want one warning that entries 1 and 2 of 2 name the same one: %v", s.Env(), tc.value, got, tc.warns)
 				}
 			}
 		})
+	}
+	if visited != len(rows) {
+		t.Errorf("the walk visited %d multi-entry settings, but there are %d rows: a setting with a row no longer takes several entries", visited, len(rows))
 	}
 }
 

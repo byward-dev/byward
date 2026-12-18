@@ -33,7 +33,7 @@ func inAnyCase(what string) *duplicates { return &duplicates{what, "case", strin
 var (
 	ownWarning   = &duplicates{}
 	proxyEntries = &duplicates{"address range", "an address's spelling, an address as its /32 or /128, an address's bits past the prefix length, an IPv4-mapped address", proxyKey}
-	rateEntries  = &duplicates{"endpoint", "", func(e string) string { name, _, _ := strings.Cut(e, "="); return strings.TrimSpace(name) }}
+	rateEntries  = &duplicates{"endpoint", "", func(e string) string { name, _, _ := strings.Cut(e, "="); return strings.TrimSpace(name) }} // as parseRateLimits reads the endpoint
 	// A gate group is a GUID with Entra, compared in any case, and a name with any other IdP, compared
 	// exactly (gate.guids, gate.names).
 	groupEntries = &duplicates{"group", "the case of a group object ID", func(e string) string {
@@ -43,7 +43,7 @@ var (
 		return e
 	}}
 	stripEntries = &duplicates{"header", "case, _ read as -", CanonicalHeader}
-	pathEntries  = &duplicates{"path", "a :rw suffix", func(e string) string { p, _ := strings.CutSuffix(e, ":rw"); return p }}
+	pathEntries  = &duplicates{"path", "a :rw suffix", func(e string) string { p, _ := strings.CutSuffix(e, ":rw"); return p }} // as parseIsolationPaths reads the path
 )
 
 // proxyKey is a trusted-proxies entry as parseProxies reads it, the prefix the client address is
@@ -73,7 +73,8 @@ func checkDuplicates(reg []Setting) {
 // duplicateWarnings are the warnings of the multi-entry settings given in any Values c holds (the
 // proxy's, each resource's and each gateway upstream's), each entry keyed as its setting's duplicates
 // say. A resource's Values also hold the proxy's settings, named alike, so a warning is given once.
-// The lists a check of their own warns of are left to it.
+// The lists a check of their own warns of are left to it. validate walks the same Values to clear
+// their environment.
 func (c *Config) duplicateWarnings() []ListWarning {
 	all := []*Values{c.Values}
 	for i := range c.Resources {
