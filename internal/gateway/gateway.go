@@ -243,6 +243,7 @@ func New(c Config) *Gateway {
 		if c.Parks.Relay == nil {
 			panic("gateway: Config.Relay needs Parks.Relay")
 		}
+		g.relayed.ctx, g.relayed.stop = context.WithCancel(c.Lifetime)
 		g.relayed.wg.Go(g.pickUp)
 	}
 	for _, u := range c.Upstreams {

@@ -857,13 +857,16 @@ func (g *Gateway) Close(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		if g.relayed.stop != nil {
+			g.relayed.stop() // no answer is taken any more, and a call resumed from one is cancelled
+		}
 		g.closeParks() // each parked call is cancelled at its upstream before the sessions end
 		var wg sync.WaitGroup
 		for _, st := range g.states {
 			wg.Go(func() { st.close(ctx) })
 		}
 		wg.Go(g.stopRetries)
-		wg.Go(g.relayed.wg.Wait) // the relay's pick-up ends with the lifetime, and each call it resumed with it or its round
+		wg.Go(g.relayed.wg.Wait)
 		wg.Wait()
 	}()
 	select {

@@ -43,9 +43,13 @@ type relayAnswer struct {
 	Refused bool            `json:"x,omitempty"`
 }
 
-// relayed counts the goroutines resuming calls whose answers came through the relay; Close waits
-// for them.
-type relayed struct{ wg sync.WaitGroup }
+// relayed is the relay's pick-up and the goroutines resuming calls whose answers came through it:
+// they run until ctx ends, with the gateway's lifetime or at Close (stop), and Close waits for them.
+type relayed struct {
+	wg   sync.WaitGroup
+	ctx  context.Context
+	stop context.CancelFunc
+}
 
 // relayCtx is a context for one read or write of the store relay: ctx's values, never its end, and
 // relayTimeout.
@@ -209,7 +213,7 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, bool
 // pickUp takes the answers relayed to this replica's parked calls until the gateway's lifetime
 // ends: at each wakeup, and every RelayPoll.
 func (g *Gateway) pickUp() {
-	ctx := g.c.Lifetime
+	ctx := g.relayed.ctx
 	wake := g.c.Relay.Wakeups(ctx, g.replica)
 	tick := time.NewTicker(g.c.RelayPoll)
 	defer tick.Stop()
@@ -254,7 +258,7 @@ func (g *Gateway) takeAnswers(ctx context.Context, failing *logging.Failing) {
 // longer parked here (ended past its park time, or at shutdown) gets the expired refusal at once,
 // so its client need not wait for the round to expire; a refusal ends the call.
 func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
-	ctx := g.c.Lifetime
+	ctx := g.relayed.ctx
 	var ra relayAnswer
 	plain, err := g.open(a.Sealed)
 	if err == nil {

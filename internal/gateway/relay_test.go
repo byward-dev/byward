@@ -186,6 +186,20 @@ func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
 	}
 }
 
+// Close ends the relay's pick-up while the gateway's lifetime goes on, as a test or a caller closing
+// one gateway of several does: it does not wait for the lifetime to end (#1049's replicas test).
+func TestCloseEndsTheRelaysPickUpBeforeTheLifetimeEnds(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	owner, _ := replicas(t, clock, l, memory.New())
+	park(t, owner, "tid:oid")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := owner.Close(ctx); err != nil {
+		t.Errorf("Close with the lifetime still on: %v, want it to end the pick-up and return", err)
+	}
+}
+
 // When the replica holding the call took the answer but no outcome comes, as when it died after it
 // took it (P5-10), the waiting replica waits until the relay rows expire, a park time after the
 // round, then tells the client to call again.
