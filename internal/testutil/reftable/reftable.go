@@ -67,6 +67,37 @@ func (table Table) Keys(t testing.TB) []string {
 	return k
 }
 
+// Row is the cells of the table's row whose key cell, without backticks, is key, or nil when the
+// table has none: for a test that checks what a hand-written cell says.
+func (table Table) Row(t testing.TB, key string) []string {
+	t.Helper()
+	b, err := os.ReadFile(table.Path) //nolint:gosec // G304: a reference page the calling test names
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := findRow(string(b), table.Heading, table.KeyCol, key)
+	if err != nil {
+		t.Fatalf("%s: %v", table.Path, err)
+	}
+	return r
+}
+
+// findRow is the cells of the row of the table under heading in doc whose keyCol cell, without
+// backticks, is key, or nil.
+func findRow(doc, heading string, keyCol int, key string) ([]string, error) {
+	lines := strings.Split(doc, "\n")
+	start, end, err := tableAfter(lines, heading)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range lines[start+2 : end] {
+		if c := cells(line); keyCol < len(c) && strings.Trim(c[keyCol], "`") == key {
+			return c, nil
+		}
+	}
+	return nil, nil
+}
+
 // keys is the key column of the table under heading in doc, each cell without backticks.
 func keys(doc, heading string, keyCol int) ([]string, error) {
 	lines := strings.Split(doc, "\n")

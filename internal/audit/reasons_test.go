@@ -4,14 +4,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
+	"github.com/byward-dev/byward/internal/testutil/reftable"
 )
 
 // reasonSet is a closed set of reason values: the string constants of the const block that declares
@@ -19,7 +20,7 @@ import (
 type reasonSet struct {
 	dir, first string
 	metric     string   // its metric, whose Help and observability.md row name every value; "" for none
-	byEvent    bool     // the metric's row names the event's reasons rather than each value
+	byEvent    bool     // the metric's row names the event's reasons rather than each value but notEvent
 	event      string   // its audit event, whose observability.md row names every value but notEvent
 	notEvent   []string // values only the metric counts (successes, outcomes the event never records)
 	skip       []string // constants of the block that are no reason
@@ -56,35 +57,63 @@ var reasonExempt = map[string]string{
 	"process_evicted":       "literals at the stdio eviction site (user_cap, resource_cap, upstream_cap)",
 	"key_loaded":            "the key's use, signing or verification, at its one call site",
 	"access_token_rejected": "literals, invalid or expired, at its one call site",
+	"mcp_request_handled":   "refused_ or unknown_ and the routed kind's noun (tool, prompt, resource), set in handled.fill",
+}
+
+// reasonUnnamed is the event whose Reason code under a path sets on an audit.Event with no Name
+// beside it: there the event is named where it is recorded, not where its Reason is set.
+var reasonUnnamed = map[string]string{
+	"internal/broker/":            "authorization_refused", // refuseAuthorization names it (refused.go)
+	"internal/server/mcpaudit.go": "mcp_request_handled",   // handled.fill, on auditRequests' event
 }
 
 // root is the repository root, from this package's directory.
 const root = "../.."
+
+// observability is the reference page the reasons are listed in.
+const observability = root + "/docs/reference/observability.md"
+
+// stringConsts is the name and value of each constant gd declares; one that is not a plain string
+// literal fails t.
+func stringConsts(t *testing.T, gd *ast.GenDecl) [][2]string {
+	t.Helper()
+	var out [][2]string
+	for _, s := range gd.Specs {
+		vs := s.(*ast.ValueSpec)
+		for i, n := range vs.Names {
+			var lit ast.Expr
+			if i < len(vs.Values) {
+				lit = vs.Values[i]
+			}
+			b, ok := lit.(*ast.BasicLit)
+			v, err := "", strconv.ErrSyntax
+			if ok && b.Kind == token.STRING {
+				v, err = strconv.Unquote(b.Value)
+			}
+			if err != nil {
+				t.Fatalf("constant %s is not a plain string literal", n.Name)
+			}
+			out = append(out, [2]string{n.Name, v})
+		}
+	}
+	return out
+}
 
 // constBlock is the string values of the constants declared in the const block that declares first,
 // in the package at dir.
 func constBlock(t *testing.T, dir, first string) []string {
 	t.Helper()
 	var values []string
-	found := false
-	eachFile(t, filepath.Join(root, dir), false, func(f *ast.File) {
-		for _, d := range f.Decls {
-			gd, ok := d.(*ast.GenDecl)
-			if !ok || gd.Tok != token.CONST || !declares(gd, first) {
-				continue
-			}
-			found = true
-			for _, s := range gd.Specs {
-				for _, v := range s.(*ast.ValueSpec).Values {
-					if lit, ok := v.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						s, _ := strconv.Unquote(lit.Value)
-						values = append(values, s)
-					}
+	for _, p := range gosource.Package(t, filepath.Join(root, dir)) {
+		for _, d := range parse(t, p).Decls {
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.CONST && declares(gd, first) {
+				for _, c := range stringConsts(t, gd) {
+					values = append(values, c[1])
 				}
 			}
 		}
-	})
-	if !found || len(values) == 0 {
+	}
+	if len(values) == 0 {
 		t.Fatalf("no const block declaring %s with string values in %s", first, dir)
 	}
 	return values
@@ -92,50 +121,29 @@ func constBlock(t *testing.T, dir, first string) []string {
 
 func declares(gd *ast.GenDecl, name string) bool {
 	for _, s := range gd.Specs {
-		for _, n := range s.(*ast.ValueSpec).Names {
-			if n.Name == name {
-				return true
-			}
+		if slices.ContainsFunc(s.(*ast.ValueSpec).Names, func(n *ast.Ident) bool { return n.Name == name }) {
+			return true
 		}
 	}
 	return false
 }
 
-// eachFile parses each Go file of the package at dir, or of every package under it when deep,
-// test files left out.
-func eachFile(t *testing.T, dir string, deep bool, do func(*ast.File)) {
+func parse(t *testing.T, path string) *ast.File {
 	t.Helper()
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != dir && (!deep || d.Name() == "testdata") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		do(f)
-		return nil
-	})
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f
 }
 
-// metricHelp is the Help of each metric metrics.go declares, by name.
+// metricHelp is the Help of each metric metrics.go declares, by name: each composite literal with a
+// Name and a Help, as declaredMetrics in internal/metrics/reference_test.go reads the names.
 func metricHelp(t *testing.T) map[string]string {
 	t.Helper()
 	help := map[string]string{}
-	eachFile(t, filepath.Join(root, "internal/metrics"), false, func(f *ast.File) {
-		ast.Inspect(f, func(n ast.Node) bool {
+	for _, p := range gosource.Package(t, filepath.Join(root, "internal/metrics")) {
+		ast.Inspect(parse(t, p), func(n ast.Node) bool {
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok {
 				return true
@@ -159,31 +167,26 @@ func metricHelp(t *testing.T) map[string]string {
 			}
 			return true
 		})
-	})
+	}
 	return help
 }
 
-// referenceRow is the row of docs/reference/observability.md whose first cell is `name`.
-func referenceRow(t *testing.T, doc, name string) string {
+// referenceRow is the row of the table under heading in the observability reference whose key is
+// name, its cells joined.
+func referenceRow(t *testing.T, heading, name string) string {
 	t.Helper()
-	for line := range strings.SplitSeq(doc, "\n") {
-		if strings.HasPrefix(line, "| `"+name+"` |") {
-			return line
-		}
+	row := reftable.Table{Path: observability, Heading: heading}.Row(t, name)
+	if row == nil {
+		t.Fatalf("observability.md has no row for %s under %q", name, heading)
 	}
-	t.Fatalf("observability.md has no row for %s", name)
-	return ""
+	return strings.Join(row, " | ")
 }
 
 // Every value of a walked reason set is named where an operator reads it: in its metric's Help and
 // the metric's row of the observability reference, and in its audit event's row, so a reason added
 // to the set in code cannot go unlisted (#1102).
 func TestEachReasonIsListedWhereItIsCounted(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(root, "docs/reference/observability.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, help := string(b), metricHelp(t)
+	help := metricHelp(t)
 	for _, s := range reasonSets {
 		values := slices.DeleteFunc(constBlock(t, s.dir, s.first), func(v string) bool { return slices.Contains(s.skip, v) })
 		if s.metric != "" {
@@ -191,18 +194,18 @@ func TestEachReasonIsListedWhereItIsCounted(t *testing.T) {
 			if !ok {
 				t.Errorf("metrics.go declares no %s", s.metric)
 			}
-			row := referenceRow(t, doc, s.metric)
+			row := referenceRow(t, "## Metrics", s.metric)
 			for _, v := range values {
 				if !regexp.MustCompile(`(^|[^a-z0-9_])` + regexp.QuoteMeta(v) + `($|[^a-z0-9_])`).MatchString(h) {
 					t.Errorf("%s's Help does not name %q (%s.%s's set)", s.metric, v, s.dir, s.first)
 				}
-				if !s.byEvent && !strings.Contains(row, "`"+v+"`") {
+				if (!s.byEvent || slices.Contains(s.notEvent, v)) && !strings.Contains(row, "`"+v+"`") {
 					t.Errorf("observability.md's %s row does not name `%s` (%s.%s's set)", s.metric, v, s.dir, s.first)
 				}
 			}
 		}
 		if s.event != "" {
-			row := referenceRow(t, doc, s.event)
+			row := referenceRow(t, "### Events and OCSF mapping", s.event)
 			for _, v := range values {
 				if !slices.Contains(s.notEvent, v) && !strings.Contains(row, "`"+v+"`") {
 					t.Errorf("observability.md's %s row does not name `%s` (%s.%s's set)", s.event, v, s.dir, s.first)
@@ -212,101 +215,82 @@ func TestEachReasonIsListedWhereItIsCounted(t *testing.T) {
 	}
 }
 
-// eventValues maps each audit event constant audit.go declares to its name.
-func eventValues(t *testing.T) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	eachFile(t, ".", false, func(f *ast.File) {
-		for _, d := range f.Decls {
-			gd, ok := d.(*ast.GenDecl)
-			if !ok || gd.Tok != token.CONST {
-				continue
-			}
-			for _, s := range gd.Specs {
-				vs := s.(*ast.ValueSpec)
-				for i, n := range vs.Names {
-					if i < len(vs.Values) {
-						if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-							out[n.Name], _ = strconv.Unquote(lit.Value)
-						}
-					}
-				}
-			}
-		}
-	})
-	return out
-}
-
 // reasonEvents is each event production code records with a Reason: every audit.Event literal with
-// a Reason field, by its Name, and every assignment that sets an event's Name and Reason together. A
-// literal without a Name in the broker is refuseAuthorization's, which names it
-// authorization_refused (refused.go).
+// a Reason field, by its Name, and every assignment that sets an event's Reason, by the Name it sets
+// beside it. A Reason with no Name beside it is reasonUnnamed's event for its file; anywhere else,
+// and for a Name this walk cannot read, the test fails.
 func reasonEvents(t *testing.T) map[string]bool {
 	t.Helper()
-	names, out := eventValues(t), map[string]bool{}
+	names, out := map[string]string{}, map[string]bool{}
+	for _, c := range eventConsts(t) {
+		names[c[0]] = c[1]
+	}
 	for _, dir := range []string{"internal", "cmd"} {
-		eachFile(t, filepath.Join(root, dir), true, func(f *ast.File) {
-			ast.Inspect(f, func(n ast.Node) bool {
-				if as, ok := n.(*ast.AssignStmt); ok { // ev.Name, ev.Reason = audit.X, ...
-					name, reason := "", false
-					for i, l := range as.Lhs {
+		for _, rel := range gosource.Tree(t, filepath.Join(root, dir)) {
+			path := dir + "/" + rel
+			record := func(named bool, sel ast.Expr) {
+				if named {
+					s, _ := sel.(*ast.SelectorExpr)
+					if s == nil || names[s.Sel.Name] == "" {
+						t.Errorf("%s: an audit.Event's Reason beside a Name this walk cannot read", path)
+						return
+					}
+					out[names[s.Sel.Name]] = true
+					return
+				}
+				for prefix, event := range reasonUnnamed {
+					if strings.HasPrefix(path, prefix) {
+						out[event] = true
+						return
+					}
+				}
+				t.Errorf("%s: an audit.Event's Reason with no Name beside it, and the file is not in reasonUnnamed", path)
+			}
+			ast.Inspect(parse(t, filepath.Join(root, path)), func(n ast.Node) bool {
+				var name ast.Expr
+				named, reason := false, false
+				switch n := n.(type) {
+				case *ast.AssignStmt: // ev.Name, ev.Reason = audit.X, ...
+					for i, l := range n.Lhs {
 						sel, ok := l.(*ast.SelectorExpr)
-						if !ok || i >= len(as.Rhs) {
+						if !ok || i >= len(n.Rhs) {
 							continue
 						}
 						switch sel.Sel.Name {
 						case "Reason":
 							reason = true
 						case "Name":
-							if v, ok := as.Rhs[i].(*ast.SelectorExpr); ok {
-								name = names[v.Sel.Name]
-							}
+							named, name = true, n.Rhs[i]
 						}
 					}
-					if reason && name != "" {
-						out[name] = true
+				case *ast.CompositeLit:
+					typ, _ := n.Type.(*ast.SelectorExpr)
+					if typ == nil || typ.Sel.Name != "Event" {
+						return true
 					}
-					return true
-				}
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok {
-					return true
-				}
-				typ, ok := lit.Type.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				if pkg, _ := typ.X.(*ast.Ident); pkg == nil || pkg.Name != "audit" || typ.Sel.Name != "Event" {
-					return true
-				}
-				name, reason := "", false
-				for _, e := range lit.Elts {
-					kv, ok := e.(*ast.KeyValueExpr)
-					if !ok {
-						continue
+					if pkg, _ := typ.X.(*ast.Ident); pkg == nil || pkg.Name != "audit" {
+						return true
 					}
-					switch k, _ := kv.Key.(*ast.Ident); {
-					case k == nil:
-					case k.Name == "Reason":
-						reason = true
-					case k.Name == "Name":
-						if sel, ok := kv.Value.(*ast.SelectorExpr); ok {
-							name = names[sel.Sel.Name]
+					for _, e := range n.Elts {
+						kv, _ := e.(*ast.KeyValueExpr)
+						if kv == nil {
+							continue
+						}
+						switch k, _ := kv.Key.(*ast.Ident); {
+						case k == nil:
+						case k.Name == "Reason":
+							reason = true
+						case k.Name == "Name":
+							named, name = true, kv.Value
 						}
 					}
 				}
-				switch {
-				case !reason:
-				case name != "":
-					out[name] = true
-				case f.Name.Name == "broker":
-					out["authorization_refused"] = true
-				default:
-					t.Errorf("%s: an audit.Event with a Reason and no Name this walk can read", f.Name.Name)
+				if reason {
+					record(named, name)
 				}
 				return true
 			})
-		})
+		}
 	}
 	return out
 }
@@ -317,7 +301,7 @@ func reasonEvents(t *testing.T) map[string]bool {
 func TestEachReasonEventIsWalkedOrExempt(t *testing.T) {
 	recorded := reasonEvents(t)
 	if len(recorded) < 15 {
-		t.Fatalf("found %d events recorded with a reason, want every one", len(recorded))
+		t.Fatalf("the scan found %d events recorded with a reason; has the way code records an audit.Event changed?", len(recorded))
 	}
 	walked := map[string]bool{}
 	for _, s := range reasonSets {

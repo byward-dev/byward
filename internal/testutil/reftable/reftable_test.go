@@ -89,6 +89,38 @@ func TestKeysReadsTheKeyColumnOfTheTableUnderTheHeading(t *testing.T) {
 	}
 }
 
+// Row reads the cells of the first table's row under the heading whose key matches without
+// backticks, only from that table; no such row is nil, a missing table an error.
+func TestRowReadsTheCellsOfTheKeysRowInTheTableUnderTheHeading(t *testing.T) {
+	for _, tc := range []struct {
+		heading, key string
+		want         []string
+	}{
+		{"## Things", "a", []string{"`a`", "old", "written for a"}},
+		{"## Things", "short", []string{"short"}},
+		{"## Things", "missing", nil},
+		{"# Page", "a", nil},
+	} {
+		got, err := findRow(page, tc.heading, 0, tc.key)
+		if tc.heading == "# Page" {
+			if err == nil {
+				t.Errorf("%s under %q: no error for a heading with no table", tc.key, tc.heading)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s under %q: %q, %v; want %q", tc.key, tc.heading, got, err, tc.want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "page.md")
+	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Table{Path: path, Heading: "## Things"}).Row(t, "b"); !slices.Equal(got, []string{"`b`", "old", "written for b"}) {
+		t.Errorf("Row = %q", got)
+	}
+}
+
 // A row too short to have the key column does not stop render; it is dropped.
 func TestRenderDropsARowTooShortForTheKeyColumn(t *testing.T) {
 	got, err := render(page, "## Things", 1, nil, row)
