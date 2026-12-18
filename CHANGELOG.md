@@ -239,6 +239,11 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
+- **`byward doctor` no longer passes a wrong Entra secret or certificate when the app requires
+  assignment** ([#1112](https://github.com/byward-dev/byward/pull/1112), [#1105](https://github.com/byward-dev/byward/issues/1105)): Entra answers AADSTS501051
+  before it checks a secret or a certificate, so `entra app and credential` is now a skip, with the
+  `az ad app credential list` command that checks the credential by hand. A federated credential is
+  checked before assignment and still passes.
 - **A request a 2025-11-25 upstream sends on its session's `GET` stream is answered** behind a gateway
   resource ([#1095](https://github.com/byward-dev/byward/pull/1095), [#1089](https://github.com/byward-dev/byward/issues/1089)): a `ping` with its empty result,
   an `elicitation/create` with `-32602`, audited and counted with the reason `no_call`, and any other

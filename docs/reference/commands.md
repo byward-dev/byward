@@ -207,7 +207,7 @@ fail  idp    entra app and credential: Entra rejected the client secret (AADSTS7
 | `idp` | ID-JAG issuer | Since v0.8.0: with `BYWARD_ID_JAG` on: the discovery document of the issuer whose ID-JAGs are redeemed names it exactly, and its key set has a signing key. That issuer is `BYWARD_OIDC_ISSUER`, or with `okta` the org authorization server, its origin; a passing message says which and does not print it. Discovery, keys or a key set that fail are a failure, whose message adds the fetch's error. A resource whose upstream gets the user's IdP token (`BYWARD_OBO_AUDIENCE`) refuses ID-JAGs, and gets its own warning ([ADR-0036](../adr/0036-resource-modes.md) §7); in a gateway resource, one for each such upstream, naming it |
 | `idp` | entra tenant | the tenant's v2 discovery document exists and names its v2 issuer |
 | `idp` | entra signing keys | the tenant's key set has a signing key |
-| `idp` | entra app and credential | a client-credentials request for `api://<client-id>/.default` succeeds: Entra accepted the tenant, the client ID and the secret. Needs no app permission. |
+| `idp` | entra app and credential | a client-credentials request for `api://<client-id>/.default` succeeds: Entra accepted the tenant, the client ID and the credential. Needs no app permission. A skip with assignment required, for a secret or a certificate (below) |
 | `idp` | entra access token | that token verifies, is version 2.0 (`requestedAccessTokenVersion: 2`) and has `aud` = the client ID |
 | `idp` | entra idtyp claim | the token carries `idtyp=app` (otherwise a warning, or a failure while `BYWARD_APP_TOKENS=entra`: app-only callers need it, ADR-0022) |
 | `idp` | entra redirect URI | always a skip: only Microsoft Graph can read it. The fix is the `az ad app show` command that checks it; a wrong redirect URI fails the first sign-in with AADSTS50011 |
@@ -217,9 +217,13 @@ fail  idp    entra app and credential: Entra rejected the client secret (AADSTS7
 
 With assignment required on the app (as `init entra` sets it, and
 [hardening](../how-to/harden-a-deployment.md) recommends), Entra answers the client-credentials request
-with AADSTS501051 unless the app holds a role on itself. Doctor then reports the credential as
-passed, since Entra checked it before refusing, and the access token as a skip, with the
-`az ad app show` command that checks its version by hand.
+with AADSTS501051 unless the app holds a role on itself. Entra answers so to a secret or a
+certificate before it checks it, a wrong one too, so since v0.9.0 doctor reports that credential as
+a skip, with the `az ad app credential list` command that checks it by hand (`--cert` for a
+certificate). A federated credential is checked before assignment, so with it the check still
+passes. The access token is a skip either way, with the `az ad app show` command that checks its
+version by hand. Before v0.9.0, doctor reported a secret or a certificate as passed here, even a
+wrong one ([#1105](https://github.com/byward-dev/byward/issues/1105)).
 
 With `BYWARD_INSECURE_NO_AUTH` there is no discovery and no IdP: doctor runs the TLS certificate and
 `configuration` checks (among them its relaxations, `AUTHENTICATION IS OFF` included), then

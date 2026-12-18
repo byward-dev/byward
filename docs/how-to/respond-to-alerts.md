@@ -58,7 +58,8 @@ retrying does not help until the credential is fixed.
 
 1. Run `byward doctor` where the proxy runs. Its `entra app and credential` check (Entra) or
    `client credential` check (`oidc`, since v0.3.0) tests the credential and names the setting to fix
-   ([checks](../reference/commands.md#checks)).
+   ([checks](../reference/commands.md#checks)). With assignment required on the Entra app, a secret or
+   certificate is a skip instead: check it by hand with the command its fix gives.
 2. Fix the credential:
    - an Entra client secret: create a new one and restart the proxy
      ([quickstart, step 1.4](quickstart-entra.md#14-create-the-service-principal-and-the-client-secret));
