@@ -1170,7 +1170,12 @@ func TestUserDeclinedIsAuditedAsAFailedLogin(t *testing.T) {
 	e := newEnv(t)
 	c, cb := e.startLogin(t, nil)
 	q := url.Values{"state": {cb.Query().Get("state")}, "error": {"access_denied"}, "error_description": {"declined"}}
-	e.do(t, "GET", "/callback/entra?"+q.Encode(), nil, []*http.Cookie{c})
+	res := e.do(t, "GET", "/callback/entra?"+q.Encode(), nil, []*http.Cookie{c})
+	// The IdP's description may carry user identifiers or an Auth0 Action's own reason (#1034): never
+	// passed on to the client.
+	if loc, _ := url.Parse(res.Header.Get("Location")); loc.Query().Get("error_description") != "the user declined to sign in" {
+		t.Fatalf("redirect %s, want the fixed description, not the IdP's", loc)
+	}
 	e.oneAuditEvent(t, "login", map[string]any{"outcome": "failure", "reason": "the user declined to sign in", "client_id": clientID})
 }
 
