@@ -25,11 +25,13 @@ const Version = "2025-11-25"
 // Upstream is a 2025-11-25 upstream with sessions: it refuses server/discover outside a session with
 // 400 (Probe, when set, answers it instead), opens a session at initialize, answers 404 for a session
 // it does not hold, refuses a request ID used before in the session with 400 (as 2025-11-25
-// requires; go-sdk refuses an in-flight duplicate), and ends one at DELETE. tools/list lists Tool;
-// tools/call answers "<session>:<tool>", first asking Ask (a request of its own) on the call's stream
-// when it is set, and waiting for the answer (Rounds times, each ask with an ID of its own: up-1,
-// up-2, ... across the upstream's calls). ListPad and CallPad pad those answers;
-// Trail writes that many bytes of SSE comment after the call's answer, in its write. It records what
+// requires; go-sdk refuses an in-flight duplicate), and ends one at DELETE. tools/list lists Tool,
+// as prompts/list does, and resources/list lists file:///<Tool>; tools/call answers
+// "<session>:<tool>", and prompts/get and resources/read "<session>:<name or URI>", each in its own
+// result shape, first asking Ask (a request of its own) on the call's stream when it is set, and
+// waiting for the answer (Rounds times, each ask with an ID of its own: up-1, up-2, ... across the
+// upstream's calls). ListPad pads tools/list's answer, CallPad each call's result but the one Trail
+// follows; Trail writes that many bytes of SSE comment after the call's answer, in its write. It records what
 // it was sent, and which requests were the proxy's own (Own). A GET is answered 405, as by a server
 // that offers no GET stream, unless Notices is set (get); a second GET stream in a session gets 409,
 // as the go-sdk answers it (mcp/streamable.go, v1.9.0).
@@ -204,6 +206,7 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Method string          `json:"method"`
 		Params struct {
 			Name         string          `json:"name"`
+			URI          string          `json:"uri"`
 			Capabilities json.RawMessage `json:"capabilities"`
 		} `json:"params"`
 	}
@@ -336,15 +339,19 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": tools})
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
-	case "tools/call":
-		text := session + ":" + m.Params.Name
+	case "prompts/list":
+		writeMsg(w, m.ID, map[string]any{"prompts": []map[string]any{{"name": tool}}})
+	case "resources/list":
+		writeMsg(w, m.ID, map[string]any{"resources": []map[string]any{{"uri": "file:///" + tool, "name": tool}}})
+	case "tools/call", "prompts/get", "resources/read":
+		text := session + ":" + m.Params.Name + m.Params.URI
 		if ask == "" && f.Trail == 0 {
-			writeMsg(w, m.ID, map[string]any{"content": []map[string]any{{"type": "text", "text": text + strings.Repeat("p", f.CallPad)}}})
+			writeMsg(w, m.ID, callResult(m.Method, m.Params.URI, text+strings.Repeat("p", f.CallPad)))
 			return
 		}
 		if ask == "" { // the answer, then more than the bound in a comment, in one write: as a proxy copies a stream
 			w.Header().Set("Content-Type", "text/event-stream")
-			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}})
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": callResult(m.Method, m.Params.URI, text)})
 			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n: %s\n\n", b, strings.Repeat("c", f.Trail))
 			return
 		}
@@ -376,9 +383,21 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 			return
 		}
-		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}})
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": callResult(m.Method, m.Params.URI, text+strings.Repeat("p", f.CallPad))})
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 	}
+}
+
+// callResult is the upstream's result of a call of method, with text: a tool's content, a prompt's
+// message, or the contents of the resource uri.
+func callResult(method, uri, text string) map[string]any {
+	switch method {
+	case "prompts/get":
+		return map[string]any{"messages": []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": text}}}}
+	case "resources/read":
+		return map[string]any{"contents": []map[string]any{{"uri": uri, "text": text}}}
+	}
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
 }
 
 // nextAsk is the ID of the upstream's next ask, and where the proxy's answer to it arrives.
