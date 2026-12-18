@@ -87,21 +87,47 @@ func recoveryGateway(t *testing.T, b *recovering, events store.Events) (*Gateway
 // replica is told its list changed, on this replica's streams and through the store, whether a
 // background retry or another caller's list saw it answer; a caller who never found it out is told
 // nothing (invariant 13). The upstream's recovery is told once, also when another caller's list sees
-// it answer while the retry is storing its own caller's list (#1096).
+// it answer while the retry answers for its own caller (#1096).
 func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T) {
+	retry := func(*Gateway, *recovering) { time.Sleep(time.Second) }
+	carolLists := func(g *Gateway) { postAs(g, "user", "carol", "tools/list", "", time.Time{}) }
 	for _, c := range []struct {
 		name  string
 		after func(g *Gateway, b *recovering)
-		// listed runs once, in the first Listed of b's tools: the retry's, after it stored its list
-		listed func(g *Gateway)
+		// hooks, when set, puts carol's list inside the retry's answer (#1096)
+		hooks func(g *Gateway, b *recovering)
 	}{
-		{"by a retry", func(*Gateway, *recovering) { time.Sleep(time.Second) }, nil},
+		{"by a retry", retry, nil},
 		{"by another caller's list", func(g *Gateway, b *recovering) {
 			b.failNext(0)
-			postAs(g, "user", "carol", "tools/list", "", time.Time{})
+			carolLists(g)
 		}, nil},
-		{"by another caller's list as a retry answers", func(*Gateway, *recovering) { time.Sleep(time.Second) }, func(g *Gateway) {
-			postAs(g, "user", "carol", "tools/list", "", time.Time{})
+		{"by a retry, as another caller lists once the retry has answered", retry, func(g *Gateway, _ *recovering) {
+			var first atomic.Bool // not a sync.Once: carol's list calls Listed too, inside it
+			g.c.Listed = func(k *Kind, upstream string, _ []string) {
+				if k == Tools && upstream == "b" && first.CompareAndSwap(false, true) { // the retry's
+					carolLists(g)
+				}
+			}
+		}},
+		{"by another caller's list that saw it answer first, its notice starting once the retry answered", retry, func(g *Gateway, b *recovering) {
+			answered := make(chan struct{})
+			var carolListed atomic.Bool
+			retryListed := sync.OnceFunc(func() { close(answered) })
+			g.c.Listed = func(k *Kind, upstream string, _ []string) {
+				if k == Tools && upstream == "b" && carolListed.Load() { // the retry's, after carol's list
+					retryListed()
+				}
+			}
+			b.during = func() { // inside the retry's list: carol's list sees b answer first
+				carolLists(g)
+				carolListed.Store(true)
+			}
+			g.c.noticeStarts = func(retried string) {
+				if retried == "" { // carol's list's notice
+					<-answered
+				}
+			}
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -110,11 +136,8 @@ func TestEachCallerAnUpstreamWasLeftOutForIsToldWhenItAnswersAgain(t *testing.T)
 				b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway, fails: 1 << 30}
 				g, end := recoveryGateway(t, b, events)
 				defer end()
-				var first atomic.Bool // not a sync.Once: the list c.listed makes calls Listed too, inside it
-				g.c.Listed = func(k *Kind, upstream string, _ []string) {
-					if c.listed != nil && k == Tools && upstream == "b" && first.CompareAndSwap(false, true) {
-						c.listed(g)
-					}
+				if c.hooks != nil {
+					c.hooks(g, b)
 				}
 				subs := map[string]<-chan ListChange{}
 				for _, who := range []string{"alice", "bob", "carol"} {
