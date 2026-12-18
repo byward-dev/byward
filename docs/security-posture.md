@@ -493,10 +493,10 @@ Direct modules (`go.mod`), checked against `go.mod` by `lint:docs`
 | `modernc.org/sqlite` | v1.63.0 | The pure-Go SQLite store (the default store). |
 | `github.com/jackc/pgx/v5` | v5.13.0 | The PostgreSQL store, for several replicas (`internal/store/postgres`) |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | Reads the PostgreSQL service file the driver would read, to check the secret files it names are private (`internal/store/postgres`) |
-| `golang.org/x/sys` | v0.50.0 | The peer credentials of a stdio process asking the token socket (`internal/tokensocket`); `prctl` to make byward non-dumpable (`internal/isolation`); the Landlock system calls that isolate each stdio process (`internal/isolation`) |
+| `golang.org/x/sys` | v0.51.0 | The peer credentials of a stdio process asking the token socket (`internal/tokensocket`); `prctl` to make byward non-dumpable (`internal/isolation`); the Landlock system calls that isolate each stdio process (`internal/isolation`) |
 | `github.com/go-logr/logr` | v1.4.4 | Routes the tracing SDK's own errors into byward's log (`internal/tracing`) |
 | `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | Tests only: the real-client and assertion-contract tests |
-| `golang.org/x/oauth2` | v0.37.0 | Tests only: the go-sdk client's refreshing token source in the real-client test, which go-sdk already requires. byward's own code does not import it ([ADR-0026](adr/0026-idp-adapters-go-jose-only.md)). |
+| `golang.org/x/oauth2` | v0.38.0 | Tests only: the go-sdk client's refreshing token source in the real-client test, which go-sdk already requires. byward's own code does not import it ([ADR-0026](adr/0026-idp-adapters-go-jose-only.md)). |
 | `github.com/google/jsonschema-go` | v0.4.3 | Tests only: validates files against the generated resources file schema (`internal/config`) |
 | `github.com/prometheus/client_golang` | v1.25.0 | `/metrics` |
 | `github.com/tailscale/hujson` | v0.0.0-20261208193648-91791f591629 | Blanks comments and trailing commas in the resources and static clients files before the strict readers; its error text is never shown, only the line and column (`internal/registration`, ADR-0036 §9) |
