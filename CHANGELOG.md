@@ -225,7 +225,7 @@ What changed in each byward release, for the operators who run it. The format fo
 ### Fixed
 
 - **`byward doctor` no longer passes a wrong Entra secret or certificate when the app requires
-  assignment** ([#1105](https://github.com/byward-dev/byward/issues/1105)): Entra answers AADSTS501051
+  assignment** ([#1112](https://github.com/byward-dev/byward/pull/1112), [#1105](https://github.com/byward-dev/byward/issues/1105)): Entra answers AADSTS501051
   before it checks a secret or a certificate, so `entra app and credential` is now a skip, with the
   `az ad app credential list` command that checks the credential by hand. A federated credential is
   checked before assignment and still passes.
