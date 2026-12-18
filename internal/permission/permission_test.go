@@ -197,7 +197,7 @@ func TestExactIsEachUpstreamsExactlyAllowedNamesByKind(t *testing.T) {
 		kind     Kind
 		want     []string
 	}{
-		{"files", Tools, []string{"delete", "get", "list"}},
+		{"files", Tools, []string{"delete", "get", "list", "mix"}}, // list twice (staff's toolset, pinned): once
 		{"files", Prompts, []string{"summary"}},
 		{"files", Resources, []string{"file:///a"}},
 		{"mail", Tools, []string{"send"}},
