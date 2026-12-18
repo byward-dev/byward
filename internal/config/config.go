@@ -144,11 +144,12 @@ type Config struct {
 	DefaultResource *Resource
 
 	Values *Values
-	// ListWarnings are the host lists' entries that their check cannot tell apart once folded (ADR-0032
-	// R7): two that name the same host or origin, or one that names a host always allowed anyway (the
-	// public URL's own; a trusted CIMD host in the allowed list). They load, as a warning: two
-	// spellings of one host do no harm. The client denylist's warnings are DenylistWarnings, which
-	// take registration's key.
+	// ListWarnings are the list settings' entries that their check cannot tell apart once folded
+	// (ADR-0032 R7, #1104): two that name the same host or origin, or one that names a host always
+	// allowed anyway (the public URL's own; a trusted CIMD host in the allowed list); two of any other
+	// multi-entry setting with one key (duplicateWarnings); and a trusted proxy range that trusts every
+	// client (trustAllWarnings). They load, as a warning. The client denylist's warnings are
+	// DenylistWarnings, which take registration's key.
 	ListWarnings []ListWarning
 	// Relaxations lists every relaxation in effect (--dev, --insecure-no-auth), for the startup log
 	// and check --offline (security invariant 12).
@@ -361,6 +362,7 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 	if len(errs) > 0 {
 		return nil, joinErrors(errs)
 	}
+	c.ListWarnings = append(append(c.ListWarnings, c.duplicateWarnings()...), c.trustAllWarnings()...)
 	return c, nil
 }
 

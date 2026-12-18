@@ -188,6 +188,13 @@ What changed in each byward release, for the operators who run it. The format fo
   is a CA bundle that upstream is trusted through instead of the system roots. Both need an `https`
   upstream URL, and `byward doctor` reports the certificate's expiry and the bundle's subjects. See
   [mTLS to the upstream](docs/how-to/upstream-mtls.md) ([#995](https://github.com/byward-dev/byward/pull/995), [#189](https://github.com/byward-dev/byward/issues/189)).
+- **A warning for two entries with one key in any setting that takes several**, such as
+  `BYWARD_OAUTH_RATE_LIMITS=token=5,token=6`, where the last one silently won. `BYWARD_ALLOWED_HOSTS`,
+  `BYWARD_ALLOWED_ORIGINS`, the CIMD host lists and the client denylist already warned; every other
+  list now does too, at startup and in `byward check --offline`, named by place and never by value.
+  A `BYWARD_TRUSTED_PROXIES` range of `0.0.0.0/0` or `::/0` is a warning too: it lets any client choose
+  the address it is rate-limited by and the `remote_ip` that is logged
+  ([#1104](https://github.com/byward-dev/byward/issues/1104)).
 
 ### Changed
 
