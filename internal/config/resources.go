@@ -49,6 +49,10 @@ type Resource struct {
 	// proxy's gate; empty for the flat settings' resource, and for one that adds no rules.
 	Gate GateRules
 
+	// AddOns are a gateway resource's merged-view add-ons, in order (ADR-0036 §22): AddOnGroups or
+	// none.
+	AddOns []string
+
 	// Permissions are a gateway resource's tool permissions, compiled from its upstreams' rules over
 	// the file's caller sets (ADR-0036 §4); nil when no upstream has a rule.
 	Permissions *permission.Rules
@@ -528,6 +532,8 @@ func (c *Config) resource(v *Values, fileName, path string, i, n int, raw json.R
 			errs = append(errs, errorf("%s: %s: tool permissions are for a resource in gateway mode, per upstream (ADR-0036 §4); give the resource upstreams, or remove it", label, k))
 		case k == appCallersKey:
 			errs = append(errs, errorf("%s: %s: app-only callers are served by a resource in gateway mode (ADR-0036 §7); run it as a gateway resource with one upstream, or remove it", label, k))
+		case gatewayOwnKeys[k]:
+			errs = append(errs, errorf("%s: %s is a key of a resource in gateway mode (ADR-0036 §1); give the resource upstreams, or remove it", label, k))
 		case slices.ContainsFunc(registry, func(s Setting) bool { return s.Name == k && s.Group == GroupGate }):
 			errs = append(errs, errorf("%s: %s is the proxy's own setting, not a resource's: a resource narrows the gate only with its rule lists (ADR-0035 §6), and one that gives none adds no rules; set %s instead", label, k, v.NameAsGiven(k)))
 		default:

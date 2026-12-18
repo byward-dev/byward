@@ -146,6 +146,7 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 		"upstreams": file(true, "the upstreams a resource reaches", rules, edit(rules, `{"name": "b", "upstream-url": "http://b:9000/mcp"}`, `{"name": "b", "upstream-url": "http://b:9000/mcp"}, {"name": "c", "upstream-url": "http://c:9000/mcp"}`)),
 		// merged is the only view yet: when the search view is built, the sample must turn it on.
 		"tools-view":       file(false, "how tools/list names the tools, not which", rules, edit(rules, `"path": "/mcp",`, `"path": "/mcp", "tools-view": "merged",`)),
+		"merged-addons":    file(false, "how a client that opts in finds the tools, never which: a group holds only listed tools", rules, edit(rules, `"path": "/mcp",`, `"path": "/mcp", "merged-addons": ["groups"],`)),
 		"callers":          file(true, "the caller sets a rule allows", rules, edit(rules, `"prompts": [{"callers": ["admins"]`, `"prompts": [{"callers": ["admins", "staff"]`)),
 		"roles":            file(true, "a caller set's roles", rules, edit(rules, `"admins": {"roles": ["Admin"]}`, `"admins": {"roles": ["Admin", "User"]}`)),
 		"groups":           file(true, "a caller set's groups", rules, edit(rules, `0000000000AB"]`, `0000000000AB", "00000000-0000-0000-0000-0000000000CD"]`)),

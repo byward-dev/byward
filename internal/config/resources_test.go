@@ -474,9 +474,9 @@ func TestTheFlatSettingsFillTheOneResourceAndNoConfigField(t *testing.T) {
 	// TestTheFlatSettingsLeaveTheResourcesGateEmpty pins.
 	// An upstream's Name and Resource are the resources file's, and its values and secretFiles a
 	// resource's of the file: the flat settings' Config.Values has those. Gateway mode is the
-	// resources file's only (ADR-0036 §1), and so are tool permissions (§4) and the app caller sets a
-	// gate admits (§7 as amended).
-	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true, "Permissions": true, "AppCallers": true}
+	// resources file's only (ADR-0036 §1), and so are tool permissions (§4), the app caller sets a
+	// gate admits (§7 as amended) and add-ons (§22).
+	own := map[string]bool{"Name": true, "Path": true, "settings": true, "secretFiles": true, "values": true, "Gate": true, "Resource": true, "Gateway": true, "Permissions": true, "AppCallers": true, "AddOns": true}
 	set := map[string]bool{}
 	for name, env := range map[string][]string{"http": http, "https with mTLS": mtls, "stdio": stdio, "an oidc exchange by audience": exchange} {
 		t.Run(name, func(t *testing.T) {

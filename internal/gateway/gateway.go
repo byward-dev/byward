@@ -24,6 +24,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpheader"
@@ -137,8 +138,18 @@ type Config struct {
 	// initialize, so its items are unknown to the caller and a call to one answers as a missing name
 	// (ADR-0036 §7: an On-Behalf-Of upstream for an app-only caller, which has no user to act for).
 	Serves func(r *http.Request, upstream string) bool
-	Log    *slog.Logger
-	Now    func() time.Time
+	// Reaches reports whether r's caller may see anything of upstream, by the tool permissions alone,
+	// never a list: the resource's instructions name only such upstreams (§23 as amended). Nil: every
+	// upstream.
+	Reaches func(r *http.Request, upstream string) bool
+	// AddOns are the merged view's add-ons, in order (§22): each answers its own methods from the
+	// caller's listed tools.
+	AddOns []AddOn
+	// LongName is told, once per upstream and tool, of a tool some caller may see whose prefixed name
+	// is longer than a tool group's name may be, 64 characters (§23 as amended); the tool stays listed.
+	LongName func(upstream, tool string)
+	Log      *slog.Logger
+	Now      func() time.Time
 	// keepAlive is the period of a stream's keep-alives, at each of which the caller's token is
 	// checked against the deny list: mcpstream.KeepAliveInterval, shorter in a test.
 	keepAlive time.Duration
@@ -151,6 +162,7 @@ var ReplicaLocal = map[string]replica.Local{
 	"Gateway.lists": {Holds: "each caller's last list of each upstream, to resolve calls (§20)",
 		Across: "a cache: another replica fetches its own, and a call to a name an upstream no longer has is refused by that upstream"},
 	"Gateway.hidden": {Holds: "the tools, prompts and resources already warned about for their names (§6)", Across: "a warning once per replica"},
+	"Gateway.long":   {Holds: "the tools already warned about for prefixed names over 64 characters (§23)", Across: "a warning once per replica"},
 	"Gateway.retries": {Holds: "the background retries of left-out upstreams' lists, and when each last answered (§5)",
 		Across: "each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
 	"Gateway.parks": {Holds: "the calls parked on a legacy upstream's elicitation, waiting for their clients' answers (§3)",
@@ -167,6 +179,7 @@ type Gateway struct {
 	c       Config
 	lists   *listCache
 	hidden  *onceSet
+	long    *onceSet
 	retries *retries
 	states  map[string]*upstreamState // by upstream name
 	parks   *parkTable
@@ -209,7 +222,7 @@ func New(c Config) *Gateway {
 		u.st.c = conn{u: *u, log: c.Log}
 		states[u.Name] = u.st
 	}
-	g := &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, retries: newRetries(), states: states,
+	g := &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, long: &onceSet{}, retries: newRetries(), states: states,
 		parks: &parkTable{m: map[string]*parked{}}, replica: randomID()}
 	for _, u := range c.Upstreams {
 		u.st.heard = func(caller string, k *Kind) { g.announce(caller, u.Name, k) }
@@ -226,6 +239,7 @@ type request struct {
 	params  map[string]json.RawMessage
 	version string
 	sealed  map[string]sealedSession // a 2025-11-25 client's upstream sessions, by upstream name (§10)
+	optIn   map[string]bool          // the add-on extensions a 2026-07-28 request opts into; none for a 2025-11-25 client's
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +301,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeHeaderMismatch, "Header mismatch: "+err.Error()))
 		return
 	}
-	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version})
+	optIn, ok := g.optIns(msg)
+	if !ok { // which tools a list shows is decided on too: never guessed at (§4)
+		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeInvalidRequest, "Invalid Request: ambiguous message"))
+		return
+	}
+	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version, optIn: optIn})
 }
 
 // dispatch serves req, a request in the core's 2026-07-28 terms, whichever era's client sent it: a
@@ -295,7 +314,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) dispatch(w http.ResponseWriter, req request) {
 	switch req.method {
 	case "server/discover":
-		writeResult(w, req.id, discoverResult)
+		writeResult(w, req.id, g.discoverResult(req.r))
 	case "ping":
 		writeResult(w, req.id, json.RawMessage(`{"resultType":"complete"}`))
 	case Tools.list:
@@ -315,15 +334,51 @@ func (g *Gateway) dispatch(w http.ResponseWriter, req request) {
 	case "resources/templates/list": // a template is not a URI, so no exact lookup could route it (§6)
 		writeResult(w, req.id, json.RawMessage(`{"resultType":"complete","resourceTemplates":[],"cacheScope":"private","ttlMs":0}`))
 	default:
+		if a := g.addOn(req.method); a != nil {
+			g.serveAddOn(w, req, a)
+			return
+		}
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeMethodNotFound, "Method not found"))
 	}
 }
 
-// discoverResult is the gateway's own (2026-07-28 server/discover). It always advertises listChanged,
-// whatever its upstreams advertise (ADR-0036 §5), heard through subscriptions/listen (listen.go); it
-// advertises no resource subscriptions, which no listen honours.
-var discoverResult = json.RawMessage(`{"resultType":"complete","ttlMs":0,"cacheScope":"private","supportedVersions":["` + Version +
-	`"],"capabilities":{"tools":{"listChanged":true},"prompts":{"listChanged":true},"resources":{"listChanged":true}}}`)
+// discoverResult is the gateway's own (2026-07-28 server/discover), for r's caller: its capabilities,
+// and its instructions.
+func (g *Gateway) discoverResult(r *http.Request) json.RawMessage {
+	return answer.Encode(map[string]any{"resultType": "complete", "ttlMs": 0, "cacheScope": "private", "supportedVersions": []string{Version},
+		"capabilities": g.capabilities(), "instructions": g.instructions(r)})
+}
+
+// capabilities are the gateway's server capabilities: tools, prompts and resources, each with
+// listChanged whatever its upstreams advertise (ADR-0036 §5), heard through subscriptions/listen
+// (listen.go); no resource subscriptions, which no listen honours; and its add-ons' extensions, if any.
+func (g *Gateway) capabilities() map[string]any {
+	listed := map[string]any{"listChanged": true}
+	caps := map[string]any{"tools": listed, "prompts": listed, "resources": listed}
+	if exts := g.extensions(); exts != nil {
+		caps["extensions"] = exts
+	}
+	return caps
+}
+
+// instructions are the resource's, for r's caller, built from the upstream list (§23 as amended): how
+// names are prefixed, and the upstreams the caller may see anything of: those that serve it (Serves),
+// and of those, the ones its tool permissions give a name, decided without a list, so every replica
+// says the same before any list. An upstream's own instructions are never relayed:
+// they are one more place an upstream's text reaches the model.
+func (g *Gateway) instructions(r *http.Request) string {
+	var names []string
+	for _, u := range g.c.Upstreams {
+		if g.serves(r, u.Name) && (g.c.Reaches == nil || g.c.Reaches(r, u.Name)) { // an upstream that never serves the caller is unknown to it
+			names = append(names, u.Name)
+		}
+	}
+	s := "This server gathers the tools, prompts and resources of several MCP servers, its upstreams: a tool or prompt is named <upstream>_<name>, a resource <upstream>+<uri>."
+	if len(names) > 0 {
+		s += " Its upstreams: " + strings.Join(names, ", ") + "."
+	}
+	return s
+}
 
 // bodyName is the name or URI the body of a method gives (mcpheader.MirroredName); "" for any other
 // method, or when it is not a string.
@@ -370,8 +425,12 @@ func (g *Gateway) serveList(w http.ResponseWriter, req request, k *Kind) {
 		return
 	}
 	cat := g.catalogue(req, k, true)
-	defs := make([]json.RawMessage, 0, len(cat.listed))
-	for _, e := range cat.listed {
+	shown := cat.listed
+	if k == Tools {
+		shown = g.topLevel(req, cat)
+	}
+	defs := make([]json.RawMessage, 0, len(shown))
+	for _, e := range shown {
 		defs = append(defs, e.def)
 	}
 	// §12: private, and never cached past a partial list nor the caller's token.

@@ -67,6 +67,11 @@ const (
 	ToolHidden     = "tool_hidden"
 	PromptHidden   = "prompt_hidden"
 	ResourceHidden = "resource_hidden"
+	// ToolNameLong: a gateway resource lists an upstream's tool whose prefixed name is longer than a
+	// tool group's name may be, 64 characters, which some clients refuse (ADR-0036 §23 as amended);
+	// the tool stays listed. Once per upstream and tool on each replica, only for a tool some caller
+	// may see.
+	ToolNameLong = "tool_name_long"
 )
 
 // Outcomes.

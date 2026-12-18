@@ -64,6 +64,8 @@ func resourcesSchema() string {
 	}
 	gateway[appCallersKey] = withDescription(values, "the caller sets of app-only callers this resource admits, each defined in callers with app-roles (ADR-0036 §7); without it every app-only token gets 403 here")
 	gateway["tools-view"] = map[string]any{"enum": []string{"merged"}, "description": "how tools/list shows the upstreams' tools: merged, under prefixed names (the search view is not built yet)"}
+	gateway["merged-addons"] = map[string]any{"type": "array", "uniqueItems": true, "items": map[string]any{"enum": []string{AddOnGroups}},
+		"description": "the merged view's add-ons, in order (ADR-0036 §22): groups serves tool groups, one per upstream, to a client that opts in (preview: tracks an unmerged draft)"}
 	gateway["upstreams"] = map[string]any{"type": "array", "minItems": 1, "maxItems": MaxGatewayUpstreams,
 		"description": "a gateway resource's upstreams (ADR-0036), each HTTP or stdio",
 		"items":       map[string]any{"type": "object", "required": []string{"name"}, "additionalProperties": false, "properties": upstream}}
@@ -166,6 +168,7 @@ func resourcesReference() string {
 	b.WriteString("| `upstreams` | — | resource | a gateway resource's upstreams |\n")
 	b.WriteString("| `tools-view` | — | resource | `merged`, in a gateway resource |\n")
 	b.WriteString("| `gate-app-callers` | — | resource | none: a gateway resource's app-only caller sets, above |\n")
+	b.WriteString("| `merged-addons` | — | resource | none; `[\"groups\"]` serves tool groups to a client that opts in (preview), in a gateway resource |\n")
 	b.WriteString("| `toolsets`, `tools`, `prompts`, `resources` | — | upstream | a gateway upstream's tool permissions, below |\n")
 	for _, s := range registry {
 		if !s.resourceKey() {

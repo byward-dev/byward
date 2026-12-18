@@ -127,6 +127,9 @@ func TestAGatewayResourceRefusesWhatItCannotServe(t *testing.T) {
 		many[i] = up(fmt.Sprintf("u%d", i))
 	}
 	long := strings.Repeat("a", maxUpstreamName+1)
+	addOns := func(v string) string {
+		return `{"resources": [{"name": "g", "path": "/g", "merged-addons": ` + v + `, "upstreams": [` + up("a") + `]}]}`
+	}
 	for _, tc := range []struct{ name, file, want string }{
 		{"no upstreams", gateway(), "upstreams: want at least one upstream; got an empty array"},
 		{"upstreams not an array", `{"resources": [{"name": "g", "path": "/g", "upstreams": {"a": 1}}]}`, "upstreams: want an array of upstreams; got an object"},
@@ -147,6 +150,15 @@ func TestAGatewayResourceRefusesWhatItCannotServe(t *testing.T) {
 		{"the path on an upstream", gateway(`{"name": "a", "upstream-url": "http://a/mcp", "path": "/a"}`), "upstream a: path is the resource's key, not an upstream's"},
 		{"the search view, not built", `{"resources": [{"name": "g", "path": "/g", "tools-view": "search", "upstreams": [` + up("a") + `]}]}`, "tools-view: the search view is not built yet"},
 		{"an unknown view", `{"resources": [{"name": "g", "path": "/g", "tools-view": "flat", "upstreams": [` + up("a") + `]}]}`, "tools-view: want merged or search"},
+		{"add-ons not an array", addOns(`"groups"`), `merged-addons: want an array of add-on names, such as ["groups"]; got a string`},
+		{"add-ons null", addOns(`null`), "merged-addons: want an array of add-on names"},
+		{"an add-on that is no string", addOns(`[1]`), "merged-addons: want an array of add-on names"},
+		{"an unknown add-on", addOns(`["search"]`), `merged-addons: want "groups", the one add-on built (ADR-0036 §23)`},
+		{"an add-on named twice", addOns(`["groups", "groups"]`), "merged-addons: want each add-on once; got groups again"},
+		{"add-ons on a direct resource", `{"resources": [{"name": "d", "path": "/d", "upstream-url": "http://d/mcp", "merged-addons": ["groups"]}]}`,
+			"resource d: merged-addons is a key of a resource in gateway mode (ADR-0036 §1)"},
+		{"a view on a direct resource", `{"resources": [{"name": "d", "path": "/d", "upstream-url": "http://d/mcp", "tools-view": "merged"}]}`,
+			"resource d: tools-view is a key of a resource in gateway mode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := loadResources(t, tc.file, nil)
@@ -162,6 +174,14 @@ func TestAGatewayResourceRefusesWhatItCannotServe(t *testing.T) {
 	file := `{"resources": [{"name": "g", "path": "/g", "tools-view": "merged", "upstreams": [` + strings.Join(ok, ", ") + `]}]}`
 	if c, err := loadResources(t, file, nil); err != nil || len(c.Resources[0].Gateway) != MaxGatewayUpstreams {
 		t.Errorf("at the limits: %v", err)
+	}
+	for v, want := range map[string][]string{`["groups"]`: {AddOnGroups}, `[]`: {}} { // the one add-on, and none
+		if c, err := loadResources(t, addOns(v), nil); err != nil || !slices.Equal(c.Resources[0].AddOns, want) {
+			t.Errorf("merged-addons %s: %v, err %v; want %q", v, c, err, want)
+		}
+	}
+	if c, err := loadResources(t, gateway(up("a")), nil); err != nil || c.Resources[0].AddOns != nil {
+		t.Errorf("no merged-addons: %v, err %v; want none", c, err)
 	}
 }
 

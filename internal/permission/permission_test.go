@@ -226,3 +226,57 @@ func TestExactIsEachUpstreamsExactlyAllowedNamesByKind(t *testing.T) {
 		t.Errorf("a kind only the wildcard allows: %q, want none", got)
 	}
 }
+
+// An upstream is reached by a caller some rule of any kind gives at least one name of it, or by
+// every caller when it has no rules: from the rules alone, the same on every replica (ADR-0036 §23 as
+// amended, the resource's instructions).
+func TestReachesIsWhetherARuleGivesTheCallerAnyNameOfTheUpstream(t *testing.T) {
+	r := sample(t, false)
+	empty, err := New(Config{Callers: map[string]CallerSet{"staff": {Groups: []string{"AB-CD"}}},
+		Upstreams: map[string]Upstream{"bare": {Toolsets: map[string][]string{"none": {}},
+			Rules: map[Kind][]Rule{Tools: {{Callers: []string{"staff"}, Toolsets: []string{"none"}}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// readers are named only by a prompts rule of docs and a resources rule of drive: no tools rule
+	// gives them a name, so only those kinds can reach them.
+	kinds, err := New(Config{Callers: map[string]CallerSet{"staff": {Groups: []string{"AB-CD"}}, "readers": {Roles: []string{"Reader"}}},
+		Upstreams: map[string]Upstream{
+			"docs":  {Rules: map[Kind][]Rule{Tools: {{Callers: []string{"staff"}, Allow: []string{"x"}}}, Prompts: {{Callers: []string{"readers"}, Allow: []string{"p"}}}}},
+			"drive": {Rules: map[Kind][]Rule{Tools: {{Callers: []string{"staff"}, Allow: []string{"x"}}}, Resources: {{Callers: []string{"readers"}, Allow: []string{"file:///a"}}}}},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := user([]string{"Reader"}, nil)
+	admin, staff := user([]string{"Admin"}, nil), user(nil, []string{"AB-CD"})
+	adminApp := resource.Identity{Subject: "app", PrincipalType: resource.PrincipalClient, Claims: resource.Claims{Roles: []string{"Admin"}}}
+	for _, tc := range []struct {
+		name     string
+		r        *Rules
+		id       resource.Identity
+		have     bool
+		upstream string
+		want     bool
+	}{
+		{"a tools rule's set", r, staff, true, "files", true},
+		{"a prompts rule's set only", kinds, reader, true, "docs", true},
+		{"a resources rule's set only", kinds, reader, true, "drive", true},
+		{"no rule names the set", r, admin, true, "mail", false},
+		{"the set a rule names", r, staff, true, "mail", true},
+		{"an upstream without rules", r, user(nil, nil), true, "open", true},
+		{"an upstream with no permissions at all", r, user(nil, nil), true, "other", true},
+		{"no identity, under rules", r, resource.Identity{}, false, "files", false},
+		{"no identity, without rules", r, resource.Identity{}, false, "open", true},
+		{"an app, under rules", r, adminApp, true, "files", false},
+		{"an app set a rule names", r, app("c1", "Robot"), true, "files", true}, // files' resources rule names apps
+		{"no rules anywhere", nil, user(nil, nil), true, "files", true},
+		{"a rule that gives no name", empty, staff, true, "bare", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.r.Reaches(tc.id, tc.have, tc.upstream); got != tc.want {
+				t.Errorf("Reaches = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

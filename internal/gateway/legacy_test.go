@@ -100,7 +100,8 @@ func TestALegacyClientInitializesListsAndCallsThroughModernUpstreams(t *testing.
 	w := legacyPost(g, "tid:oid", "", initializeBody)
 	sid := w.Header().Get(mcpsession.Header)
 	var want map[string]any
-	_ = json.Unmarshal([]byte(`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true},"prompts":{"listChanged":true},"resources":{"listChanged":true}},"serverInfo":{"name":"byward","version":"gateway"}}}`), &want)
+	_ = json.Unmarshal([]byte(`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true},"prompts":{"listChanged":true},"resources":{"listChanged":true}},"serverInfo":{"name":"byward","version":"gateway"},`+
+		`"instructions":"This server gathers the tools, prompts and resources of several MCP servers, its upstreams: a tool or prompt is named <upstream>_<name>, a resource <upstream>+<uri>. Its upstreams: a, b."}}`), &want)
 	if got := decoded(t, w); w.Code != http.StatusOK || !equalJSON(got, want) {
 		t.Fatalf("initialize: %d %s, want 200 %v", w.Code, w.Body, want)
 	}

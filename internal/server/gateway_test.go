@@ -102,21 +102,40 @@ func catalogUpstream(down *atomic.Bool, tools, prompts, uris []string) http.Hand
 // prompt or a resources/read's URI, else "". Each edit then changes the params.
 func (e *severalEnv) modern(bearer, method, name string, edit ...func(params map[string]any)) *httptest.ResponseRecorder {
 	e.t.Helper()
-	params := map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": gateway.Version}}
-	h := mcpHeader(bearer)
-	h.Set("MCP-Protocol-Version", gateway.Version)
-	h.Set("Mcp-Method", method)
+	params := map[string]any{}
 	if field, _ := mcpheader.MirroredName(method); name != "" {
 		params[field] = name
 		if method == "tools/call" {
 			params["arguments"] = map[string]any{}
 		}
-		h.Set("Mcp-Name", mcpheader.HeaderValue(name))
+	}
+	return e.modernWith(bearer, method, nil, params, edit...)
+}
+
+// modernWith is modern with the method's own params, and the client's capabilities in _meta when
+// caps is not nil. Each edit then changes the params, _meta included.
+func (e *severalEnv) modernWith(bearer, method string, caps, params map[string]any, edit ...func(params map[string]any)) *httptest.ResponseRecorder {
+	e.t.Helper()
+	meta := map[string]any{"io.modelcontextprotocol/protocolVersion": gateway.Version}
+	if caps != nil {
+		meta["io.modelcontextprotocol/clientCapabilities"] = caps
+	}
+	p := map[string]any{"_meta": meta}
+	for k, v := range params {
+		p[k] = v
+	}
+	h := mcpHeader(bearer)
+	h.Set("MCP-Protocol-Version", gateway.Version)
+	h.Set("Mcp-Method", method)
+	if field, ok := mcpheader.MirroredName(method); ok {
+		if name, ok := params[field].(string); ok {
+			h.Set("Mcp-Name", mcpheader.HeaderValue(name))
+		}
 	}
 	for _, ed := range edit {
-		ed(params)
+		ed(p)
 	}
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": method, "params": params})
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": method, "params": p})
 	return e.rpcWith(gatewayResource, h, string(body))
 }
 

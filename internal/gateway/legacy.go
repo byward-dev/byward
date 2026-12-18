@@ -164,7 +164,7 @@ func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.Raw
 		return
 	}
 	w.Header().Set(mcpsession.Header, mcpsession.Prefix+sealed)
-	writeResult(w, id, initializeResult)
+	writeResult(w, id, g.initializeResult(r))
 }
 
 // openUpstreams opens a session with each 2025-11-25 upstream for the client initializing st, to be
@@ -224,8 +224,14 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 	return out
 }
 
-// initializeResult is the gateway's answer to a 2025-11-25 initialize.
-var initializeResult = json.RawMessage(`{"protocolVersion":"` + LegacyVersion + `","capabilities":{"tools":{"listChanged":true},"prompts":{"listChanged":true},"resources":{"listChanged":true}},"serverInfo":{"name":"byward","version":"gateway"}}`)
+// initializeResult is the gateway's answer to a 2025-11-25 initialize, for r's caller: tools, prompts
+// and resources with list changes, and its instructions. 2025-11-25 has no extensions, so no
+// add-on's: its client is always served the flat list.
+func (g *Gateway) initializeResult(r *http.Request) json.RawMessage {
+	changes := map[string]any{"listChanged": true}
+	return answer.Encode(map[string]any{"protocolVersion": LegacyVersion, "capabilities": map[string]any{"tools": changes, "prompts": changes, "resources": changes},
+		"serverInfo": map[string]string{"name": "byward", "version": "gateway"}, "instructions": g.instructions(r)})
+}
 
 // openSession opens id for r: sealed by this resource's box, not expired, for this resource and r's
 // caller. reason says why it is refused, "" when it is not. Direct mode's own binding is

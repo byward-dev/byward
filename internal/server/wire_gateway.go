@@ -126,8 +126,15 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 				h.kind, h.upstream, h.routed, h.rule, h.jti, h.fanOut = k, upstream, name, rule, "", false
 			})
 		},
-		Permit: permit(r.Permissions),
-		Serves: servesApps(r),
+		Permit:  permit(r.Permissions),
+		Serves:  servesApps(r),
+		Reaches: reaches(r.Permissions),
+		AddOns:  addOns(r.AddOns),
+		LongName: func(upstream, tool string) {
+			shown := shownTool(tool)
+			log.Warn("a tool's prefixed name is over 64 characters, which some clients refuse; it stays listed", "resource", r.Name, "upstream", upstream, "mcp_tool", shown)
+			o.Audit.Record(nil, audit.Event{Name: audit.ToolNameLong, Outcome: audit.Success, Resource: r.Name, Upstream: upstream, MCPTool: shown})
+		},
 		Refused: func(req *http.Request, k *gateway.Kind, upstream, name string) {
 			withHandled(req.Context(), func(h *handled) {
 				h.kind, h.upstream, h.routed, h.rule, h.refused = k, upstream, name, permission.Denied, true
@@ -234,6 +241,29 @@ func servesApps(r *config.Resource) func(*http.Request, string) bool {
 		id, _ := resource.IdentityFrom(req.Context())
 		return id.PrincipalType != resource.PrincipalClient || !slices.Contains(obo, upstream)
 	}
+}
+
+// reaches is the gateway's Reaches over rules: nil when no upstream has a rule, so every upstream is
+// named in the resource's instructions.
+func reaches(rules *permission.Rules) func(*http.Request, string) bool {
+	if rules.Empty() {
+		return nil
+	}
+	return func(req *http.Request, upstream string) bool {
+		id, have := resource.IdentityFrom(req.Context())
+		return rules.Reaches(id, have, upstream)
+	}
+}
+
+// addOns are the gateway's add-ons named in a resource's merged-addons, in order.
+func addOns(names []string) []gateway.AddOn {
+	var out []gateway.AddOn
+	for _, n := range names {
+		if n == config.AddOnGroups { // the one add-on config accepts
+			out = append(out, gateway.Groups{})
+		}
+	}
+	return out
 }
 
 // retryContext is ctx, a request's, for a gateway's background retry made after it: without the

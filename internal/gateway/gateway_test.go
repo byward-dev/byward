@@ -236,7 +236,12 @@ func postAs(g http.Handler, principal, subject, method, params string, exp time.
 
 // postID is postAs for the caller id, its claims too, answered as sent.
 func postID(g http.Handler, id resource.Identity, method, params string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
-	body := `{"jsonrpc":"2.0","id":7,"method":"` + method + `","params":{` + meta
+	return postMeta(g, id, meta, method, params, edit...)
+}
+
+// postMeta is postID with m, the "_meta" member of the request's params.
+func postMeta(g http.Handler, id resource.Identity, m, method, params string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
+	body := `{"jsonrpc":"2.0","id":7,"method":"` + method + `","params":{` + m
 	if params != "" {
 		body += "," + params
 	}

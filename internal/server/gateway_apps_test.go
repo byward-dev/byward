@@ -132,7 +132,8 @@ func (g *appGateway) modern(t *testing.T, path, tok, method, name string) *httpt
 // An app-only caller of a set g's gate names sees and calls only what g's rules allow its set, and
 // reaches the upstream as a client principal (ADR-0036 §7; invariant 19). graph, which needs
 // On-Behalf-Of, is absent: missing from the list, a call to it answers -32602 as an unknown name, and
-// no request of the caller's ever reaches it, at initialize either (invariants 22, 26).
+// no request of the caller's ever reaches it, at initialize either, and the resource's instructions
+// never name it (invariants 22, 26).
 func TestAnAppCallerSeesOnlyWhatItsSetIsAllowedAndNeverAnOnBehalfOfUpstream(t *testing.T) {
 	g := newAppGateway(t)
 	tok := g.token(t, g.ci)
@@ -152,6 +153,9 @@ func TestAnAppCallerSeesOnlyWhatItsSetIsAllowedAndNeverAnOnBehalfOfUpstream(t *t
 		if a := readAnswer(t, g.modern(t, "/g", tok, "tools/call", name)); a.Error == nil || a.Error.Code != -32602 {
 			t.Errorf("%s: %+v, want -32602, as an unknown name", name, a)
 		}
+	}
+	if got, _ := result(t, g.modern(t, "/g", tok, "server/discover", ""))["instructions"].(string); !strings.HasSuffix(got, " Its upstreams: files.") {
+		t.Errorf("instructions %q: want files alone, which a rule names ci's set for, and never graph", got)
 	}
 	sid := legacySession(t, g.public, severalPublic+"/g", tok)
 	if got := readAnswer(t, legacyRPC(t, g.public, severalPublic+"/g", tok, sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)).toolNames(); !slices.Equal(got, []string{"files_read"}) {

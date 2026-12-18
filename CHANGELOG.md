@@ -153,6 +153,16 @@ What changed in each byward release, for the operators who run it. The format fo
     result when the caller's token expires or is revoked, or at shutdown. Its listens count against
     the resource's stream cap with its sessions' `GET` streams
     ([#979](https://github.com/byward-dev/byward/issues/979)).
+  - Tool groups, a preview that tracks an unmerged draft and may change when it does: with
+    `merged-addons: ["groups"]`, a gateway resource declares the draft "Progressive Disclosure via
+    Groups" extension (`io.modelcontextprotocol/groups`) and serves a 2026-07-28 client that opts in
+    on its requests one group per upstream, through `groups/list` and `groups/get`; that client's
+    tools then leave `tools/list` for their group. Every other client, 2025-11-25 ones included, gets
+    the flat list. A group holds only the tools the caller may see, and is never a permission.
+    The resource's `instructions` say how names are prefixed and name the upstreams the caller's tool
+    permissions give anything of; an upstream's own instructions are never relayed. A tool whose
+    prefixed name is over 64 characters, which some clients refuse, stays listed, with a WARN and a
+    `tool_name_long` audit record ([#980](https://github.com/byward-dev/byward/issues/980)).
 - **`byward doctor` reports the names a gateway resource hid:** a warning for each tool, prompt or
   resource the running proxy hid for its name or URI, with its resource and upstream, read from the new
   `GET /doctor/hidden-names` on the internal listener. Doctor never lists an upstream itself, so it

@@ -265,6 +265,7 @@ refused beside the file.
 | `upstreams` | — | resource | a gateway resource's upstreams |
 | `tools-view` | — | resource | `merged`, in a gateway resource |
 | `gate-app-callers` | — | resource | none: a gateway resource's app-only caller sets, above |
+| `merged-addons` | — | resource | none; `["groups"]` serves tool groups to a client that opts in (preview), in a gateway resource |
 | `toolsets`, `tools`, `prompts`, `resources` | — | upstream | a gateway upstream's tool permissions, below |
 | `upstream-url` | [`--upstream-url`](#upstream-http) | upstream | — |
 | `upstream-header-timeout` | [`--upstream-header-timeout`](#upstream-http) | upstream | 5m |

@@ -135,7 +135,7 @@ How a resource in **gateway mode** presents its tools, set per resource (`tools-
 _Avoid_: routing mode, profile
 
 **Add-on** (ADR-0036):
-A step of the merged **tools view** that changes how the caller's visible tools are presented (methods, `_meta`, serialization), never which tools: its output is a subset of the caller's `tools/list`, and it never routes a call.
+A step of the merged **tools view** that changes how the caller's visible tools are presented (methods, `_meta`, serialization, or where a tool is placed for a client that opts in), never which tools: its output is a subset of the caller's flat `tools/list`, the tools it moves out of `tools/list` are exactly the ones it serves instead, and it never routes a call.
 _Avoid_: plugin, middleware
 
 **Tool group** (ADR-0036):

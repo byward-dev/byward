@@ -73,6 +73,9 @@ Gateway mode is being built in slices. What is on `main`:
 - **Tool permissions per caller set:** `callers` and an upstream's `tools`, `prompts` and `resources`
   rules ([settings reference](../reference/settings.md#resources-file)), and `byward check --offline`
   showing who may reach which tool ([step 6](#6-see-who-can-reach-which-tool)).
+- **Tool groups** (a preview of the draft "Progressive Disclosure via Groups" extension, which is not
+  merged into MCP yet: this may change when the draft does), with `"merged-addons": ["groups"]` on
+  the gateway resource. See [What clients see](#3-what-clients-see).
 - **Each upstream's own settings:** URL, credential (from a file or a variable), header strips, mTLS,
   identity assertion and its claims, and downstream tokens: the HTTP upstream's keys marked
   *upstream* in the [settings reference](../reference/settings.md#resources-file).
@@ -94,7 +97,7 @@ Gateway mode is being built in slices. What is on `main`:
 | Planned | Issue |
 |---|---|
 | Server-to-client requests, and `list_changed` from 2026-07-28 upstreams | [#976](https://github.com/byward-dev/byward/issues/976) to [#978](https://github.com/byward-dev/byward/issues/978) |
-| The search view (`tools-view: search`), tool groups and add-ons | [#980](https://github.com/byward-dev/byward/issues/980), [#981](https://github.com/byward-dev/byward/issues/981) |
+| The search view (`tools-view: search`) | [#981](https://github.com/byward-dev/byward/issues/981) |
 
 ## 1. Write the resources file
 
@@ -162,6 +165,26 @@ store staying where they are.
 - **Per caller.** Each caller's lists are fetched with that caller's identity and kept for 1 minute
   to route their calls; one caller's list never resolves another's call.
 - **Resource templates** list as empty: a read made from a template cannot be routed by exact lookup.
+- **Long names.** A tool whose prefixed name is over 64 characters stays listed, but some clients
+  refuse such names. byward logs a WARN and writes a `tool_name_long` audit record once per upstream
+  and tool on each replica, only for a tool some caller may see. Rename the upstream shorter.
+- **Instructions.** `server/discover` and a 2025-11-25 `initialize` carry `instructions`: how names
+  are prefixed, and the upstreams the caller's tool permissions give anything of, so an upstream
+  whose every tool the caller is refused is not named. An upstream's own instructions are never
+  passed on.
+- **Tool groups (preview).** With `"merged-addons": ["groups"]` on the gateway resource, `server/discover`
+  declares the extension `io.modelcontextprotocol/groups`. A 2026-07-28 client that declares it in a
+  request's client capabilities gets each upstream's tools in a group named after the upstream
+  (`groups/list`, `groups/get`), and not in `tools/list`; every other request, and every 2025-11-25
+  client, gets the flat list. A group holds only the tools the caller may see, and is never a
+  permission: a call to a tool is decided as before, whether or not its group was fetched. An unknown
+  group, and an upstream the caller sees no tool of, both get `-32002`.
+
+  ```json
+  {"resources": [{"name": "tools", "path": "/mcp", "merged-addons": ["groups"], "upstreams": [
+    {"name": "weather", "upstream-url": "http://weather:9000/mcp"}
+  ]}]}
+  ```
 
 ## 4. When an upstream fails
 

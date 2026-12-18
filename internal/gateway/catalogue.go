@@ -47,6 +47,10 @@ func (c *catalogue) lookup(name string) (*entry, bool) {
 // follows it too.
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
+// maxGroupName is the draft group-name rule's length (§23): a prefixed tool name longer than it warns,
+// as some clients take no longer tool names.
+const maxGroupName = 64
+
 // Kind is what a list holds: tools, prompts or resources, each merged and routed alike (§6).
 type Kind struct {
 	Noun  string // "tool", "prompt" or "resource"
@@ -170,6 +174,10 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 					continue
 				}
 				e.rule = rule
+			}
+			// After the permission: a name every caller is refused never warns, which reveals nothing (§23 as amended).
+			if k == Tools && len(prefixed) > maxGroupName && g.c.LongName != nil && g.long.first(up+"\x00"+t.name) {
+				g.c.LongName(up, t.name)
 			}
 			cat.byName[prefixed] = e
 			if l.ok {
