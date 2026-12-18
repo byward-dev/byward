@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
+	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -81,7 +82,7 @@ func resumeParams(state, n string) string {
 // call that ended, resumes nothing and reaches no upstream.
 func TestACallParksOnTheUpstreamsElicitationAndTheClientsAnswersResumeIt(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{ask: "elicitation/create", rounds: 2}
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2, WithinCall: WithinCall}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) { c.Parks.PerCaller = 1 }) // each round's answer frees its place
 	out := served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`))
 	first := inputRequired(t, out)
@@ -93,9 +94,9 @@ func TestACallParksOnTheUpstreamsElicitationAndTheClientsAnswersResumeIt(t *test
 	if second == first {
 		t.Error("the second round's requestState is the first's")
 	}
-	sent := len(l.sentFrom(0))
-	if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(first, "9"), elicits(`{}`))); reason != StateExpired || len(l.sentFrom(sent)) != 0 {
-		t.Errorf("round 1's state, replayed while round 2 is parked: reason %q and %d upstream requests, want %s and none", reason, len(l.sentFrom(sent)), StateExpired)
+	sent := len(l.SentFrom(0))
+	if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(first, "9"), elicits(`{}`))); reason != StateExpired || len(l.SentFrom(sent)) != 0 {
+		t.Errorf("round 1's state, replayed while round 2 is parked: reason %q and %d upstream requests, want %s and none", reason, len(l.SentFrom(sent)), StateExpired)
 	}
 	text := answerText(served(g, "tid:oid", "tools/call", resumeParams(second, "2"), elicits(`{}`)))
 	for _, w := range []string{`s1:x:`, `{"id":"up-1","jsonrpc":"2.0","result":{"action":"accept","content":{"n":1}}}`, `{"id":"up-2","jsonrpc":"2.0","result":{"action":"accept","content":{"n":2}}}`} {
@@ -103,20 +104,20 @@ func TestACallParksOnTheUpstreamsElicitationAndTheClientsAnswersResumeIt(t *test
 			t.Errorf("the call answered %s, want it to hold %s", text, w)
 		}
 	}
-	l.mu.Lock()
-	caps, outside := slices.Clone(l.caps), l.outside
-	l.mu.Unlock()
+	l.Lock()
+	caps, outside := slices.Clone(l.Caps), l.Outside
+	l.Unlock()
 	if len(caps) != 1 || caps[0] != `{"elicitation":{}}` || outside != 0 {
 		t.Errorf("sessions declared %v, %d answers outside their call's slot; want one declaring elicitation, none outside", caps, outside)
 	}
-	sent = len(l.sentFrom(0))
+	sent = len(l.SentFrom(0))
 	for _, state := range []string{first, second} {
 		if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(state, "3"), elicits(`{}`))); reason != StateExpired {
 			t.Errorf("a state replayed after its call ended: reason %q, want %s", reason, StateExpired)
 		}
 	}
-	if len(l.sentFrom(sent)) != 0 {
-		t.Errorf("replays sent the upstream %d requests, want none", len(l.sentFrom(sent)))
+	if len(l.SentFrom(sent)) != 0 {
+		t.Errorf("replays sent the upstream %d requests, want none", len(l.SentFrom(sent)))
 	}
 }
 
@@ -135,16 +136,16 @@ func TestOnlyACallThatMayAnswerInputRequiredParks(t *testing.T) {
 // is refused with -32602 and the list goes on, though the client can answer elicitation.
 func TestAnElicitationDuringAListIsRefusedNotParked(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{ask: "elicitation/create", listAsk: true}
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", ListAsk: true}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
 	_, out := post(g, "tools/list", "", time.Time{}, elicits(`{}`))
 	if got := listed(t, Tools, out); !slices.Contains(got, "l_x") {
 		t.Errorf("tools %v, want l_x listed", got)
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.answers) != 1 || !strings.Contains(l.answers[0], `"code":-32602`) {
-		t.Errorf("byward answered the upstream %v, want its elicitation refused with -32602", l.answers)
+	l.Lock()
+	defer l.Unlock()
+	if len(l.Answers) != 1 || !strings.Contains(l.Answers[0], `"code":-32602`) {
+		t.Errorf("byward answered the upstream %v, want its elicitation refused with -32602", l.Answers)
 	}
 }
 
@@ -166,7 +167,7 @@ func refusedState(out map[string]any) string {
 // waits for its own client.
 func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{ask: "elicitation/create"}
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
 	state := park(t, g, "tid:oid")
 	tampered := state[:len(state)-2] + map[bool]string{true: "AA", false: "AB"}[strings.HasSuffix(state, "AB")]
@@ -187,20 +188,20 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 		{"a gateway without parks", noParks, "tid:oid", "tools/call", resumeParams(state, "1"), StateUnreadable},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sent := len(l.sentFrom(0))
+			sent := len(l.SentFrom(0))
 			code, out := postAs(c.g, "user", c.subject, c.method, c.params, time.Time{}, elicits(`{}`))
 			if reason := refusedState(out); code != http.StatusOK || reason != c.reason {
 				t.Errorf("answered %d %v, want 200 and -32602 with reason %s", code, out, c.reason)
 			}
-			if len(l.sentFrom(sent)) != 0 {
-				t.Errorf("the upstream was sent %d requests, want none", len(l.sentFrom(sent)))
+			if len(l.SentFrom(sent)) != 0 {
+				t.Errorf("the upstream was sent %d requests, want none", len(l.SentFrom(sent)))
 			}
 		})
 	}
 	for _, responses := range []string{`{"other":{}}`, `{"elicitation":null}`, `{"elicitation":"yes"}`} { // none spends the state
-		sent := len(l.sentFrom(0))
+		sent := len(l.SentFrom(0))
 		out := served(g, "tid:oid", "tools/call", `"name":"l_x","requestState":"`+state+`","inputResponses":`+responses, elicits(`{}`))
-		if e, _ := out["error"].(map[string]any); e["code"] != float64(-32602) || refusedState(out) != "" || len(l.sentFrom(sent)) != 0 {
+		if e, _ := out["error"].(map[string]any); e["code"] != float64(-32602) || refusedState(out) != "" || len(l.SentFrom(sent)) != 0 {
 			t.Errorf("inputResponses %s answered %v, want -32602 invalid params, with no upstream request", responses, out)
 		}
 	}
@@ -213,15 +214,15 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 // call is routed as any other.
 func TestAStateWithoutBywardsPrefixPassesThrough(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{}
+	l := &fakelegacy.Upstream{}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
 	_, out := post(g, "tools/call", `"name":"l_x","requestState":"theirs","inputResponses":{"q":{}}`, time.Time{}, elicits(`{}`))
 	if text := answerText(out); text != "s1:x" {
 		t.Errorf("answered %s, want the upstream's s1:x", text)
 	}
-	l.mu.Lock()
-	body := l.bodies[len(l.bodies)-1]
-	l.mu.Unlock()
+	l.Lock()
+	body := l.Bodies[len(l.Bodies)-1]
+	l.Unlock()
 	if !strings.Contains(body, `"requestState":"theirs"`) {
 		t.Errorf("the upstream was sent %s, want the state untouched", body)
 	}
@@ -249,7 +250,7 @@ func TestAClientThatCannotAnswerIsNeverAskedAndItsSessionDeclaresNoElicitation(t
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
-			l := &legacyUpstream{ask: "elicitation/create", mode: c.mode}
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", Mode: c.mode}
 			var edit []func(*Config)
 			if c.parks {
 				edit = append(edit, withParks(t, clock, c.shared))
@@ -263,8 +264,8 @@ func TestAClientThatCannotAnswerIsNeverAskedAndItsSessionDeclaresNoElicitation(t
 			if !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"code":-32602`) {
 				t.Errorf("the call answered %s; want the upstream's result, its elicitation refused with -32602", text)
 			}
-			if len(l.caps) != 1 || l.caps[0] != c.declared {
-				t.Errorf("sessions declared %v, want one declaring %s", l.caps, c.declared)
+			if len(l.Caps) != 1 || l.Caps[0] != c.declared {
+				t.Errorf("sessions declared %v, want one declaring %s", l.Caps, c.declared)
 			}
 			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create not_declared"}) {
 				t.Errorf("refusals told %v, want the one elicitation, not declared", got)
@@ -281,7 +282,7 @@ func TestACallersParkedCallsAreCappedAndAnotherCallerStillParks(t *testing.T) {
 	for _, n := range []int{1, 3} {
 		t.Run(fmt.Sprint("cap ", n), func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
-			l := &legacyUpstream{ask: "elicitation/create"}
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", WithinCall: WithinCall}
 			g, ev := legacyUpGatewayEvents(t, clock, l, withParks(t, clock, false), func(c *Config) { c.Parks.PerCaller = n })
 			t.Cleanup(func() { _ = g.Close(context.Background()) }) // its parked calls end with it: readers() counts no leftover
 			var states []string
@@ -295,9 +296,9 @@ func TestACallersParkedCallsAreCappedAndAnotherCallerStillParks(t *testing.T) {
 			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create park_cap"}) {
 				t.Errorf("refusals told %v, want one park_cap", got)
 			}
-			l.mu.Lock()
-			outside := l.outside
-			l.mu.Unlock()
+			l.Lock()
+			outside := l.Outside
+			l.Unlock()
 			if outside != 0 {
 				t.Errorf("%d answers outside their call's slot, want none", outside)
 			}
@@ -319,7 +320,7 @@ func TestAFormElicitationParksWhateverItsModeField(t *testing.T) {
 	}{{"", true}, {"form", true}, {"url", false}, {"other", false}} {
 		t.Run(c.mode, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
-			l := &legacyUpstream{ask: "elicitation/create", mode: c.mode}
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", Mode: c.mode}
 			g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
 			t.Cleanup(func() { _ = g.Close(context.Background()) })
 			out := served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`))
@@ -337,7 +338,7 @@ func TestAFormElicitationParksWhateverItsModeField(t *testing.T) {
 // beside it or not.
 func TestACallerHasASessionThatDeclaresElicitationAndOneThatDoesNot(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{}
+	l := &fakelegacy.Upstream{}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
 	var texts []string
 	for _, req := range [][]func(*http.Request){{elicits(`{}`)}, nil, {elicits(`{"form":{}}`)}, {elicits(`{"form":{},"url":{}}`)},
@@ -348,8 +349,8 @@ func TestACallerHasASessionThatDeclaresElicitationAndOneThatDoesNot(t *testing.T
 	if want := []string{"s1:x", "s2:x", "s1:x", "s1:x", "s2:x", "s2:x", "s2:x"}; strings.Join(texts, " ") != strings.Join(want, " ") {
 		t.Errorf("calls answered %v, want %v", texts, want)
 	}
-	if want := []string{`{"elicitation":{}}`, `{}`}; strings.Join(l.caps, " ") != strings.Join(want, " ") {
-		t.Errorf("sessions declared %v, want %v", l.caps, want)
+	if want := []string{`{"elicitation":{}}`, `{}`}; strings.Join(l.Caps, " ") != strings.Join(want, " ") {
+		t.Errorf("sessions declared %v, want %v", l.Caps, want)
 	}
 }
 
@@ -363,22 +364,22 @@ func readers() int {
 
 // endedAtUpstream waits until l has been told call 3 is cancelled (1 is initialize, 2 tools/list) and
 // every call's handler returned, which frees its in-flight slot, or fails t.
-func endedAtUpstream(t *testing.T, l *legacyUpstream) {
+func endedAtUpstream(t *testing.T, l *fakelegacy.Upstream) {
 	t.Helper()
 	waitFor(t, func() bool { // the upstream told the call is cancelled
-		cancels, done := l.cancelled()
+		cancels, done := l.Cancelled()
 		return slices.Equal(cancels, []string{"3"}) && done
 	})
 }
 
 // freed checks that the session of caller tid:oid, s, is free: once idle, another caller's request
 // ends it.
-func freed(t *testing.T, g *Gateway, clock *fakeclock.Clock, l *legacyUpstream, s string) {
+func freed(t *testing.T, g *Gateway, clock *fakeclock.Clock, l *fakelegacy.Upstream, s string) {
 	t.Helper()
 	clock.Advance(g.c.SessionIdle)
 	postAs(g, "user", "u9", "tools/list", "", time.Time{})
 	g.states["l"].closing.Wait()
-	if _, deletes, _ := l.record(); !slices.Contains(deletes, s+"/tid:oid") {
+	if _, deletes, _ := l.Record(); !slices.Contains(deletes, s+"/tid:oid") {
 		t.Errorf("DELETEs %v, want the idle %s ended: no request holds it", deletes, s)
 	}
 }
@@ -398,7 +399,7 @@ func TestAParkedCallEndsPastItsParkTimeOrAtClose(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
-			l := &legacyUpstream{ask: "elicitation/create", burst: true}
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", Burst: true}
 			g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(cfg *Config) { cfg.ParkFor, cfg.Parks.PerCaller = c.parkFor, 1 })
 			t.Cleanup(func() { _ = g.Close(context.Background()) })
 			before := readers()
@@ -414,15 +415,15 @@ func TestAParkedCallEndsPastItsParkTimeOrAtClose(t *testing.T) {
 			if !c.closes {
 				clock.Advance(c.parkFor + time.Second)
 			}
-			sent := len(l.sentFrom(0))
-			if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired || len(l.sentFrom(sent)) != 0 {
-				t.Errorf("the state: reason %q and %d upstream requests, want %s and none", reason, len(l.sentFrom(sent)), StateExpired)
+			sent := len(l.SentFrom(0))
+			if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired || len(l.SentFrom(sent)) != 0 {
+				t.Errorf("the state: reason %q and %d upstream requests, want %s and none", reason, len(l.SentFrom(sent)), StateExpired)
 			}
 			if !c.closes { // Close ends every session itself
 				freed(t, g, clock, l, "s1")
-				l.mu.Lock()
-				l.burst = false
-				l.mu.Unlock()
+				l.Lock()
+				l.Burst = false
+				l.Unlock()
 				park(t, g, "tid:oid") // its place under the cap of 1 is free
 			}
 		})
@@ -433,7 +434,7 @@ func TestAParkedCallEndsPastItsParkTimeOrAtClose(t *testing.T) {
 // up on, and its session is free.
 func TestAResumedCallItsClientGivesUpOnIsCancelled(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{ask: "elicitation/create", stall: true}
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
 	state := park(t, g, "tid:oid")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -444,9 +445,9 @@ func TestAResumedCallItsClientGivesUpOnIsCancelled(t *testing.T) {
 		post(g, "tools/call", resumeParams(state, "1"), time.Time{}, elicits(`{}`), func(r *http.Request) { *r = *r.WithContext(ctx) })
 	}()
 	waitFor(t, func() bool { // the upstream holds the answer
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return len(l.answers) == 1
+		l.Lock()
+		defer l.Unlock()
+		return len(l.Answers) == 1
 	})
 	cancel() // the client gives up
 	<-done
@@ -458,12 +459,12 @@ func TestAResumedCallItsClientGivesUpOnIsCancelled(t *testing.T) {
 // the call is cancelled at the upstream.
 func TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{ask: "elicitation/create"}
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
 	state := park(t, g, "tid:oid")
-	l.mu.Lock()
-	l.failAck = http.StatusInternalServerError
-	l.mu.Unlock()
+	l.Lock()
+	l.FailAck = http.StatusInternalServerError
+	l.Unlock()
 	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.Contains(text, "temporarily unavailable") {
 		t.Errorf("the resumed call answered %s, want the upstream unavailable", text)
 	}
@@ -490,7 +491,7 @@ func TestAResumeIsDecidedAgainByTheToolPermissions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
-			l := &legacyUpstream{ask: "elicitation/create"}
+			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
 			// token is a request whose caller's token grants rule; none when "".
 			token := func(rule string) func(*http.Request) {
 				return func(r *http.Request) {
@@ -527,10 +528,10 @@ func TestAResumeIsDecidedAgainByTheToolPermissions(t *testing.T) {
 				t.Errorf("the withdrawn resume got %v, want what a hidden name gets, %v", out, hidden)
 			}
 			endedAtUpstream(t, l)
-			l.mu.Lock()
-			defer l.mu.Unlock()
-			if len(l.answers) != 0 {
-				t.Errorf("the upstream got the withdrawn resume's answer: %v, want none", l.answers)
+			l.Lock()
+			defer l.Unlock()
+			if len(l.Answers) != 0 {
+				t.Errorf("the upstream got the withdrawn resume's answer: %v, want none", l.Answers)
 			}
 		})
 	}
@@ -541,13 +542,13 @@ func TestAResumeIsDecidedAgainByTheToolPermissions(t *testing.T) {
 // (as TestASessionInUseIsNeverEnded has it for a call that has not parked).
 func TestAParkedCallsSessionIsNeverEndedUnderIt(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	l := &legacyUpstream{ask: "elicitation/create"}
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
 	g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) { c.SessionIdle, c.MaxSessions = time.Minute, 1 })
 	state := inputRequired(t, served(g, "u1", "tools/call", `"name":"l_x"`, elicits(`{}`)))
 	clock.Advance(2 * time.Minute)
 	served(g, "u2", "tools/call", `"name":"l_x"`) // past MaxSessions, and u1's is idle
 	g.states["l"].closing.Wait()
-	if _, deletes, _ := l.record(); slices.Contains(deletes, "s1/u1") {
+	if _, deletes, _ := l.Record(); slices.Contains(deletes, "s1/u1") {
 		t.Errorf("DELETEs %v: u1's session was ended while its call was parked", deletes)
 	}
 	if res, _ := served(g, "u1", "tools/call", resumeParams(state, "1"), elicits(`{}`))["result"].(map[string]any); res["resultType"] != "complete" {

@@ -3,18 +3,14 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,8 +20,8 @@ import (
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
-	"github.com/byward-dev/byward/internal/testutil/poll"
 	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
@@ -86,42 +82,8 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	pgtest.Require(t)
 	img := pgtest.Images[len(pgtest.Images)-1]
 	srv := pgtest.Start(t, img.Image)
-	var mu sync.Mutex
-	var inits, deletes int
-	seen := map[string]bool{} // "<session>/<request ID>"
-	var dup, foreign []string
-	legacy := legacyHTTPUpstream() // counted here: its initializes, DELETEs, other sessions and reused request IDs
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		var m struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-		}
-		_ = json.Unmarshal(body, &m)
-		session := r.Header.Get("Mcp-Session-Id")
-		mu.Lock()
-		switch {
-		case r.Method == http.MethodDelete:
-			deletes++
-		case m.Method == "server/discover":
-		case m.Method == "initialize":
-			inits++
-		case session != "session-b":
-			foreign = append(foreign, session)
-			mu.Unlock()
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		case m.Method != "" && m.Method != "notifications/initialized":
-			if key := session + "/" + string(m.ID); seen[key] {
-				dup = append(dup, key)
-			} else {
-				seen[key] = true
-			}
-		}
-		mu.Unlock()
-		legacy(w, r)
-	}))
+	legacy := legacyUpstream() // it refuses another session with 404 and a reused request ID with 400, so neither call answers
+	up := httptest.NewServer(legacy)
 	t.Cleanup(up.Close)
 	var env []string
 	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
@@ -156,23 +118,15 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	}
 	// A replica whose l is at another URL never sends that server the session sealed for this one: it
 	// opens its own there (invariant 21), since the server hands each upstream its URL.
-	var elsewhere atomic.Int32
-	legacy2 := legacyHTTPUpstream()
-	up2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte(`"method":"initialize"`)) {
-			elsewhere.Add(1)
-		}
-		legacy2(w, r)
-	}))
+	legacy2 := legacyUpstream()
+	up2 := httptest.NewServer(legacy2)
 	t.Cleanup(up2.Close)
 	c := startReplica(t, at(up2.URL))
 	if call := readAnswer(t, legacyRPC(t, c.s.Public.Handler, target, access, sid, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"l_y","arguments":{}}}`)); len(call.Result.Content) != 1 || !strings.Contains(call.Result.Content[0].Text, `"code":-32602`) {
 		t.Errorf("a call at a replica with l elsewhere: %+v, want l's answer", call)
 	}
-	if n := elsewhere.Load(); n != 1 {
-		t.Errorf("l at its new URL saw %d initializes, want 1: a session of the replica's own, never the sealed one", n)
+	if inits, _, _ := legacy2.Record(); len(inits) != 1 {
+		t.Errorf("l at its new URL saw initializes %v, want 1: a session of the replica's own, never the sealed one", inits)
 	}
 	for _, r := range []*replica{a, b, c} { // c too: its GET listener holds l's stream at up2 open until it closes
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -181,10 +135,10 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 		}
 		cancel()
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if inits != 1 || deletes != 0 || len(dup) != 0 || len(foreign) != 0 {
-		t.Errorf("the upstream saw %d initializes, %d DELETEs, reused request IDs %v and other sessions %v; want 1, 0, none, none", inits, deletes, dup, foreign)
+	inits, deletes, _ := legacy.Record()
+	foreign := slices.DeleteFunc(append(legacy.SentFrom(0), legacy.GETSessions()...), func(s string) bool { return s == "" || s == "s1" })
+	if len(inits) != 1 || len(deletes) != 0 || len(foreign) != 0 {
+		t.Errorf("the upstream saw initializes %v, DELETEs %v and other sessions %v; want 1, none, none", inits, deletes, foreign)
 	}
 }
 
@@ -198,7 +152,7 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	img := pgtest.Images[len(pgtest.Images)-1]
 	srv := pgtest.Start(t, img.Image)
 	var down atomic.Bool
-	upA, upB := httptest.NewServer(gatewayUpstream(&down, "x")), &notifyingUpstream{streams: map[string]chan string{}}
+	upA, upB := httptest.NewServer(gatewayUpstream(&down, "x")), &fakelegacy.Upstream{Tool: "y", Notices: make(chan string)}
 	b := httptest.NewServer(upB)
 	t.Cleanup(upA.Close)
 	t.Cleanup(b.Close)
@@ -249,8 +203,8 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	}
 	// alice's call to b at replica one opens her session with b there, and its GET listener.
 	call := readAnswer(t, legacyRPC(t, one.s.Public.Handler, target, access["alice"], sids["alice"], `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"b_y","arguments":{}}}`))
-	if len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called y" {
-		t.Fatalf("tools/call: %+v, want b's answer", call)
+	if len(call.Result.Content) != 1 || call.Result.Content[0].Text != "s1:y" {
+		t.Fatalf("tools/call: %+v, want b's answer in alice's session s1", call)
 	}
 	notice := func(kind string) string {
 		return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
@@ -270,7 +224,7 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	}
 	// alice's change reaches her streams on both replicas; once it has, both have handed it to every
 	// stream it reaches, so a leak to bob is the first thing his streams hold.
-	upB.send(t, "s1", notice("tools"))
+	upB.Notify(t, "s1", notice("tools"))
 	for _, s := range streams {
 		if s.who == "alice" {
 			if got := next(s); got != noticeOn(s, "tools") {
@@ -376,74 +330,4 @@ func streamOf(t *testing.T, h http.Handler, r *http.Request, bearer string) <-ch
 		t.Fatalf("%s: %d", r.Method, resp.StatusCode)
 	}
 	return ssedata.Read(resp.Body)
-}
-
-// notifyingUpstream is a 2025-11-25 upstream with a tool y whose sessions each hold a GET stream, on
-// which send writes a message. Its sessions are s1, s2, ... in the order they open. It is the third
-// 2025-11-25 fake, after the gateway's legacyUpstream (internal/gateway/legacyup_test.go) and
-// legacyHTTPUpstream (gateway_test.go); one shared fake in internal/testutil is Ref #1051.
-type notifyingUpstream struct {
-	mu      sync.Mutex
-	n       int
-	streams map[string]chan string // by session, once its GET is open
-}
-
-func (f *notifyingUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var m struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-	}
-	body, _ := io.ReadAll(r.Body)
-	_ = json.Unmarshal(body, &m)
-	result := func(v any) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": v})
-	}
-	switch {
-	case r.Method == http.MethodDelete:
-	case r.Method == http.MethodGet:
-		ch := make(chan string)
-		f.mu.Lock()
-		f.streams[r.Header.Get("Mcp-Session-Id")] = ch
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case msg := <-ch:
-				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", msg)
-				w.(http.Flusher).Flush()
-			}
-		}
-	case m.Method == "server/discover":
-		http.Error(w, "Bad Request: Missing session ID", http.StatusBadRequest)
-	case m.Method == "initialize":
-		f.mu.Lock()
-		f.n++
-		w.Header().Set("Mcp-Session-Id", fmt.Sprint("s", f.n))
-		f.mu.Unlock()
-		result(map[string]any{"protocolVersion": gateway.LegacyVersion, "capabilities": map[string]any{"tools": map[string]any{"listChanged": true}}, "serverInfo": map[string]any{"name": "b", "version": "1"}})
-	case m.Method == "notifications/initialized":
-		w.WriteHeader(http.StatusAccepted)
-	case m.Method == "tools/list":
-		result(map[string]any{"tools": []any{map[string]any{"name": "y", "inputSchema": map[string]any{"type": "object"}}}})
-	case m.Method == "tools/call":
-		result(map[string]any{"content": []any{map[string]any{"type": "text", "text": "called y"}}})
-	}
-}
-
-// send writes msg on session's GET stream, once it is open.
-func (f *notifyingUpstream) send(t *testing.T, session, msg string) {
-	t.Helper()
-	var ch chan string
-	poll.Until(t, "a GET stream in session "+session, 10*time.Second, 10*time.Millisecond, func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		ch = f.streams[session]
-		return ch != nil
-	})
-	ch <- msg
 }
