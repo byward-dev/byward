@@ -18,6 +18,12 @@ var collectedBy = map[string]string{
 	"gateway_events": "CollectDropsOldEventsAndNumbersNeverGoBack",
 }
 
+// relayCollectedBy is collectedBy for the tables of a store with a Relay, each with its case of
+// RunRelay.
+var relayCollectedBy = map[string]string{
+	"gateway_relay": "NothingExpiredIsGivenAndCollectDeletesOnlyExpiredRounds",
+}
+
 // bounded names the tables Collect leaves alone, each with why it cannot grow without bound.
 var bounded = map[string]string{
 	"meta":           "one row per store-wide value, such as the epoch",
@@ -25,12 +31,13 @@ var bounded = map[string]string{
 }
 
 // CheckCollected checks that tables, every table of an SQL adapter's migrated schema, are each a
-// Spent record, a table collectedBy names a case of Run for, one of swept, or bounded; and that every
-// Spent record, collectedBy table and swept table is in the schema. swept are the adapter's own
+// Spent record, a table collectedBy names a case of Run for (or, with relay, relayCollectedBy one of
+// RunRelay for), one of swept, or bounded; and that every Spent record, such table and swept table
+// is in the schema. swept are the adapter's own
 // tables that another sweep than Collect empties, each pinned by the adapter's own test of that sweep.
 // So a new table fails it until a test shows its old rows are removed, or it is named bounded with a
 // reason, and no table grows without bound unnoticed.
-func CheckCollected(t *testing.T, tables []string, swept ...string) {
+func CheckCollected(t *testing.T, tables []string, relay bool, swept ...string) {
 	t.Helper()
 	inRun := map[string]bool{}
 	for _, c := range runCases {
@@ -42,6 +49,18 @@ func CheckCollected(t *testing.T, tables []string, swept ...string) {
 			t.Errorf("collectedBy[%q] = %q, which is no case of Run", table, name)
 		}
 		pinnedBy[table] = name
+	}
+	if relay {
+		inRelay := map[string]bool{}
+		for _, c := range relayCases {
+			inRelay[c.name] = true
+		}
+		for table, name := range relayCollectedBy {
+			if !inRelay[name] {
+				t.Errorf("relayCollectedBy[%q] = %q, which is no case of RunRelay", table, name)
+			}
+			pinnedBy[table] = name
+		}
 	}
 	for _, r := range spentRecords {
 		pinnedBy[string(r.kind)] = "CollectDropsExpiredSpent"

@@ -1,0 +1,115 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"time"
+)
+
+// The bounds of what the relay holds (ADR-0036 §3 as amended). An answer is a client's request
+// body, which the proxy reads up to 8 MiB (server.MaxMCPBody); an outcome is an upstream's answer to
+// a call, which the gateway reads up to 16 MiB. A sealed row adds the box's overhead, under the
+// slack each bound leaves. An ID names a park or a replica: the gateway's are 22 and 26 characters.
+const (
+	MaxRelayAnswer  = 8<<20 + 4096
+	MaxRelayOutcome = 16<<20 + 4096
+	MaxRelayID      = 128
+)
+
+// RelayRound names one round of a parked call: the park's ID and the round's number, from 1.
+type RelayRound struct {
+	Park  string
+	Round int
+}
+
+// RelayAnswer is a client's answer to one round of a parked call, given at a replica that does not
+// hold the call (ADR-0036 §3 as amended, the store relay).
+type RelayAnswer struct {
+	RelayRound
+	// Owner is the replica holding the call, which takes the answer; Waiter the replica the client's
+	// answer reached, which takes the outcome.
+	Owner, Waiter string
+	// Sealed is the answer, sealed by the gateway: the store never reads it.
+	Sealed []byte
+	// Expires is when the round ends, with its park; a round is spent until then.
+	Expires time.Time
+}
+
+// CheckNew is PutAnswer's ErrInvalid rule: the round, both replicas, an answer within its bound and
+// an expiry after now.
+func (a RelayAnswer) CheckNew(now time.Time) error {
+	if err := a.Check(); err != nil {
+		return err
+	}
+	if !relayID(a.Owner) || !relayID(a.Waiter) || len(a.Sealed) == 0 || len(a.Sealed) > MaxRelayAnswer {
+		return ErrInvalid
+	}
+	return CheckSpend(now, a.Expires)
+}
+
+// Check is the ErrInvalid rule of every Relay method that names a round: a park ID and a round from
+// 1.
+func (r RelayRound) Check() error {
+	if !relayID(r.Park) || r.Round < 1 {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// relayID: an ID the relay holds and names in a notification: not empty, within MaxRelayID, and
+// without a NUL, which PostgreSQL's text refuses.
+func relayID(id string) bool {
+	return id != "" && len(id) <= MaxRelayID && !strings.ContainsRune(id, 0)
+}
+
+// CheckOutcome is PutOutcome's ErrInvalid rule: the round, and an outcome within its bound.
+func CheckOutcome(r RelayRound, sealed []byte) error {
+	if err := r.Check(); err != nil {
+		return err
+	}
+	if len(sealed) == 0 || len(sealed) > MaxRelayOutcome {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// Relay carries a parked call's answers between the replicas of a gateway resource, and their
+// outcomes back (ADR-0036 §3 as amended, design D). It is no part of Store: only a store several
+// replicas share has it, so the PostgreSQL adapter and the in-memory one, which tests share between
+// gateways. The SQLite store has one replica, which holds every parked call, so it has none, and
+// the server never asks one for it.
+//
+// Each round is spent once, across the replicas: by the owner's own resume (SpendRound) or by an
+// answer given elsewhere (PutAnswer). An answer is then taken once, by its owner, or taken back by
+// its waiter when no owner took it; a taken answer gets one outcome, taken once by its waiter. Every
+// row is spent, answered or outcome until the round's expiry, after which none is returned and
+// Collect deletes it. Polling is how a replica finds what is addressed to it; Wakeups only tells it
+// sooner. A call under an ended context returns the context's error and changes nothing, as Store's.
+type Relay interface {
+	// SpendRound spends r until expires, with no answer: the owner resumed the call itself.
+	// ErrConsumed when r is spent and not expired at now; ErrInvalid for a bad round or an expiry
+	// not after now.
+	SpendRound(ctx context.Context, r RelayRound, now, expires time.Time) error
+	// PutAnswer spends a's round and holds a for a.Owner, which it wakes. ErrConsumed when the round
+	// is spent and not expired at now; ErrInvalid as RelayAnswer.CheckNew.
+	PutAnswer(ctx context.Context, a RelayAnswer, now time.Time) error
+	// TakeAnswers returns up to limit answers held for owner and not expired at now, oldest first,
+	// each to one call only: the answer is no longer held once returned. limit must be above 0.
+	TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]RelayAnswer, error)
+	// TakeBack withdraws r's answer when its owner has not taken it, and reports whether it did;
+	// the round stays spent. false for an answer taken, taken back, expired at now, or never given.
+	TakeBack(ctx context.Context, r RelayRound, now time.Time) (bool, error)
+	// PutOutcome holds the outcome of r's answer for its waiter, which it wakes. ErrNotFound unless
+	// r's answer was taken, has no outcome yet and is not expired at now; ErrInvalid as
+	// CheckOutcome.
+	PutOutcome(ctx context.Context, r RelayRound, sealed []byte, now time.Time) error
+	// TakeOutcome returns r's outcome once, and false while it has none, or once it is taken or
+	// expired at now.
+	TakeOutcome(ctx context.Context, r RelayRound, now time.Time) (sealed []byte, ok bool, err error)
+	// Wakeups is a channel that receives when an answer is put for replica as owner, or an outcome
+	// for it as waiter, and once more whenever the store may have missed telling it (the PostgreSQL
+	// store, after its listening connection is lost). Signals coalesce: one is pending at most, so a
+	// burst never queues. It is closed when ctx ends, and given closed by a store that was closed.
+	// Each call has its own channel.
+	Wakeups(ctx context.Context, replica string) <-chan struct{}
+}

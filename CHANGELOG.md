@@ -92,7 +92,9 @@ What changed in each byward release, for the operators who run it. The format fo
     publishes the list changes it hears or announces there, and every other replica reads them every
     2 s and tells its own clients (below); see
     [upgrading](docs/how-to/upgrade.md#v09-schema-migration)
-    ([#970](https://github.com/byward-dev/byward/issues/970)).
+    ([#970](https://github.com/byward-dev/byward/issues/970)). PostgreSQL schema v8 adds the UNLOGGED
+    table `gateway_relay`, through which a parked call's answer will reach the replica holding the
+    call ([#977](https://github.com/byward-dev/byward/issues/977)).
   - `byward check --offline` prints the effective access: who may reach each tool, prompt and
     resource, by resource, upstream and caller set. `--explain` adds every condition, `--as roles=…`
     and `--as groups=…` show what a claim set reaches, and `--json` writes a report that

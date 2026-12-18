@@ -80,6 +80,12 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"TheSweepTakesNoStoreWrite", theSweepTakesNoStoreWrite},
 		{"AnEventCommittedOutOfOrderIsStillRead", anEventCommittedOutOfOrderIsStillRead},
 		{"ACursorReadsEveryEventARestoreHoldsThenTheNewOnes", aCursorReadsEveryEventARestoreHoldsThenTheNewOnes},
+		{"TheRelayIsUnloggedAndTakesNoStoreWrite", theRelayIsUnloggedAndTakesNoStoreWrite},
+		{"ARelayNotificationNamesItsAddresseeAloneAndARefusedPutNone", aRelayNotificationNamesItsAddresseeAloneAndARefusedPutNone},
+		{"AnAnswerAndItsOutcomeCrossTwoReplicas", anAnswerAndItsOutcomeCrossTwoReplicas},
+		{"ALostListenerMissesNoAnswerAndWakesEveryoneOnceItListensAgain", aLostListenerMissesNoAnswerAndWakesEveryoneOnceItListensAgain},
+		{"TheRelaysBoundsHoldInTheDatabase", theRelaysBoundsHoldInTheDatabase},
+		{"CloseEndsTheListeningConnection", closeEndsTheListeningConnection},
 	}
 	// A swept table's case must run, or the walk would pass on a sweep nothing tests.
 	ours := map[string]bool{}
@@ -96,6 +102,12 @@ func TestIntegrationPostgres(t *testing.T) {
 			srv := startPostgres(t, img.Image)
 			t.Run("Conformance", func(t *testing.T) {
 				storetest.Run(t, func(t *testing.T) store.Store {
+					s, _ := srv.open(t)
+					return s
+				})
+			})
+			t.Run("RelayConformance", func(t *testing.T) {
+				storetest.RunRelay(t, func(t *testing.T) storetest.RelayStore {
 					s, _ := srv.open(t)
 					return s
 				})
@@ -413,15 +425,20 @@ func anEpochBumpCountsAtOnceWithoutAReopen(t *testing.T, srv *server) {
 	}
 }
 
+// storeWrites is the store_writes sequence's value as c reads it, 0 before its first value: a new
+// sequence's first nextval leaves last_value as it is and sets is_called (restore.go).
+func storeWrites(t *testing.T, c *pgx.Conn) (n int64) {
+	t.Helper()
+	must(t, c.QueryRow(ctx, "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM store_writes").Scan(&n))
+	return n
+}
+
 // Restore detection reads the store_writes sequence (ADR-0007 §9): every committed write takes a
 // value from it; a refused write commits nothing and takes none.
 func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	c := srv.conn(t, db)
-	writes := func() (n int64) {
-		must(t, c.QueryRow(ctx, "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM store_writes").Scan(&n))
-		return n
-	}
+	writes := func() int64 { return storeWrites(t, c) }
 	start := writes()
 	_, err := s.CreateGrant(ctx, grant("g", "tid:a"))
 	must(t, err)
@@ -461,7 +478,7 @@ func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
 	must(t, err)
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	must(t, err)
-	storetest.CheckCollected(t, tables, slices.Collect(maps.Keys(sweptBy))...)
+	storetest.CheckCollected(t, tables, true, slices.Collect(maps.Keys(sweptBy))...)
 }
 
 // While another replica collects (it holds the collect lock), Collect returns at once having

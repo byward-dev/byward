@@ -11,3 +11,7 @@ import (
 func TestConformance(t *testing.T) {
 	storetest.Run(t, func(*testing.T) store.Store { return memory.New() })
 }
+
+func TestRelayConformance(t *testing.T) {
+	storetest.RunRelay(t, func(*testing.T) storetest.RelayStore { return memory.New() })
+}

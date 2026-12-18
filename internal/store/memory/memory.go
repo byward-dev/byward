@@ -26,11 +26,14 @@ type Store struct {
 	revs     []store.Revocation
 	clients  map[string]store.Client
 	consents map[store.ConsentKey]store.Consent
-	logins   map[[sha256.Size]byte]time.Time  // spent logins, by hash, until their expiry
-	asserts  map[[sha256.Size]byte]time.Time  // spent client assertions, by hash, until their expiry
-	answers  map[[sha256.Size]byte]flowAnswer // consent answers, by the flow's hash
-	events   []store.Event                    // lowest number first
-	numbered int64                            // the highest number PublishEvent gave
+	logins   map[[sha256.Size]byte]time.Time       // spent logins, by hash, until their expiry
+	asserts  map[[sha256.Size]byte]time.Time       // spent client assertions, by hash, until their expiry
+	answers  map[[sha256.Size]byte]flowAnswer      // consent answers, by the flow's hash
+	events   []store.Event                         // lowest number first
+	numbered int64                                 // the highest number PublishEvent gave
+	relay    map[store.RelayRound]*relayRow        // relay.go
+	relayed  int64                                 // the rows put, for the order of answers
+	wakers   map[string]map[chan struct{}]struct{} // Wakeups' channels, by replica
 }
 
 // flowAnswer is a recorded consent answer and its expiry.
@@ -63,6 +66,8 @@ func New() *Store {
 		logins:   map[[sha256.Size]byte]time.Time{},
 		asserts:  map[[sha256.Size]byte]time.Time{},
 		answers:  map[[sha256.Size]byte]flowAnswer{},
+		relay:    map[store.RelayRound]*relayRow{},
+		wakers:   map[string]map[chan struct{}]struct{}{},
 	}
 }
 
@@ -469,6 +474,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 	}
 	old := now.Add(-store.EventRetention)
 	s.events = slices.DeleteFunc(s.events, func(e store.Event) bool { return !e.At.After(old) })
+	s.collectRelayLocked(now)
 	unused := now.Add(-store.UnusedClientLifetime)
 	for id, c := range s.clients {
 		if !now.Before(c.ExpiresAt) || (c.UsedAt.IsZero() && !c.CreatedAt.After(unused)) {

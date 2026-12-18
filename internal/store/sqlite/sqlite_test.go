@@ -824,7 +824,7 @@ func TestEveryTableIsCollectedOrBounded(t *testing.T) {
 		tables = append(tables, name)
 	}
 	must(t, rows.Err())
-	storetest.CheckCollected(t, tables)
+	storetest.CheckCollected(t, tables, false) // no Relay: one replica
 }
 
 // Migration fixtures (ADR-0024 §11): one per released schema version, each migrated to the current
