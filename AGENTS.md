@@ -25,10 +25,12 @@ All tools are pinned in `mise.toml`; `mise run` resolves them, no shell activati
 | Unit tests' total statement coverage | `mise run test:cover` |
 | Integration tests (Docker) | `mise run test:integration` |
 | **Everything CI runs** | `mise run check` |
+| The gate before each push, several agents on one machine | `mise run check:push` |
 | Release build and smoke test, no publish (Docker) | `mise run release:smoke` |
 | Add or change a setting | edit `internal/config/settings.go`, then `BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/` |
 
-**Run `mise run check` before claiming a change is done.** CI runs the same task.
+**Run `mise run check` before claiming a change is done.** CI runs the same task, so a green CI
+run on the PR's head commit counts as that run.
 
 **Before reporting a PR ready, sweep its diff** against `origin/main` with `/sweep-runtime`,
 `/sweep-solid` and `/sweep-tests`. Push the fixes, and list each angle's findings and fixes (or
