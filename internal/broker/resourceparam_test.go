@@ -29,12 +29,20 @@ var resourceOrders = []struct {
 
 // At /authorize, two distinct resource parameters are redirected back as invalid_target, with state
 // and iss, as the endpoint's other refusals once the client and redirect URI are verified; ours twice
-// signs in.
+// signs in. Before they are verified, an unknown client or an unregistered redirect URI gets the
+// error page and no redirect, two resources or not.
 func TestAnAuthorizationRequestWithTwoResourcesIsRefusedInEitherOrder(t *testing.T) {
 	for _, tc := range resourceOrders {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			extra := url.Values{"resource": tc.values}
+			for k, v := range map[string]string{"client_id": "nope", "redirect_uri": "https://evil.example/cb"} {
+				q := authorizeQuery(extra)
+				q.Set(k, v)
+				if res := e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil); res.StatusCode != http.StatusBadRequest || res.Header.Get("Location") != "" {
+					t.Fatalf("%s %s: %d location=%q, want the error page and no redirect", k, v, res.StatusCode, res.Header.Get("Location"))
+				}
+			}
 			if !tc.refused {
 				if code := e.signIn(t, extra).Query().Get("code"); code == "" {
 					t.Fatal("no code")
