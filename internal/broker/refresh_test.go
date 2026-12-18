@@ -358,7 +358,7 @@ func TestARotationFailureKeepsTheIdPsNewTokens(t *testing.T) {
 
 // A refresh racing a revocation of its grant (#1110): the revocation lands after the refresh read
 // the grant, and the rotation finds the token gone with it. That is invalid_grant, not a store
-// fault: no token leaves and nothing is logged as an ERROR, unlike a code redeemed twice before.
+// fault: no token leaves and nothing is logged, as the rotation's unknown token never is.
 func TestARefreshRacingItsGrantsRevocationIsInvalidGrant(t *testing.T) {
 	e := newEnv(t)
 	rt := e.offline(t)["refresh_token"].(string)
@@ -379,8 +379,8 @@ func TestARefreshRacingItsGrantsRevocationIsInvalidGrant(t *testing.T) {
 	if body["access_token"] != nil || body["refresh_token"] != nil {
 		t.Fatalf("a token left: %v", body)
 	}
-	if logs := e.logs.String(); strings.Contains(logs, `"level":"ERROR"`) {
-		t.Fatalf("an ERROR was logged:\n%s", logs)
+	if logs := e.logs.String(); logs != "" {
+		t.Fatalf("want no log line, got:\n%s", logs)
 	}
 }
 
