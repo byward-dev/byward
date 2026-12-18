@@ -49,6 +49,7 @@ type Option func(*options)
 type options struct {
 	inject           []func(context.Context, http.Header)
 	strip            map[string]bool // more headers removed from every inbound request
+	cookies          []string        // the beginnings of the proxy's own cookie names, compared as ownCookie does
 	headerTimeout    time.Duration
 	proxy            func(*http.Request) (*url.URL, error) // Proxy; tests give their own
 	refusalObservers []func(status int)
@@ -70,6 +71,18 @@ func WithStripped(names ...string) Option {
 	return func(o *options) {
 		for _, n := range names {
 			o.strip[config.CanonicalHeader(n)] = true
+		}
+	}
+}
+
+// WithoutCookies names the proxy's own cookies, by the beginnings of their names without the __Host-
+// prefix (the broker's CookieNames): each is removed from every inbound Cookie header, and an
+// upstream's Set-Cookie of one is dropped, so the upstream neither sees nor sets the proxy's state
+// on its origin (invariant 16). Every other cookie passes both ways.
+func WithoutCookies(names ...string) Option {
+	return func(o *options) {
+		for _, n := range names {
+			o.cookies = append(o.cookies, cookieKey(n))
 		}
 	}
 }
@@ -137,6 +150,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 				return errUpstreamRedirect
 			}
 			dropTrailers(res)
+			dropOwnSetCookies(res.Header, o.cookies)
 			for k := range res.Header {
 				if strings.HasPrefix(k, "Access-Control-") {
 					delete(res.Header, k)
@@ -231,6 +245,7 @@ func rewrite(target url.URL, o options) func(*httputil.ProxyRequest) {
 		pr.Out.URL.Path, pr.Out.URL.RawPath = target.Path, target.RawPath
 		pr.Out.Host = ""
 		strip(pr.Out.Header, o.strip)
+		stripOwnCookies(pr.Out.Header, o.cookies)
 		// An MCP client's request trailers never reach the upstream: they are a second set of
 		// headers, sent after the body, that the strip above never sees. ReverseProxy drops the
 		// client's Trailer header, but Clone keeps the announced names, which the Transport would
@@ -411,6 +426,69 @@ func strip(h http.Header, extra map[string]bool) {
 			delete(h, k)
 		}
 	}
+}
+
+// stripOwnCookies removes each cookie ownCookie names from h's Cookie headers, keeping every other
+// pair as the client sent it; a header left empty is removed.
+func stripOwnCookies(h http.Header, own []string) {
+	if len(own) == 0 {
+		return
+	}
+	var kept []string
+	for _, line := range h.Values("Cookie") {
+		var pairs []string
+		for p := range strings.SplitSeq(line, ";") {
+			if p = strings.TrimSpace(p); p != "" && !ownCookie(p, own) {
+				pairs = append(pairs, p)
+			}
+		}
+		if len(pairs) > 0 {
+			kept = append(kept, strings.Join(pairs, "; "))
+		}
+	}
+	h.Del("Cookie")
+	if len(kept) > 0 {
+		h["Cookie"] = kept
+	}
+}
+
+// dropOwnSetCookies drops each of the upstream's Set-Cookie headers whose cookie ownCookie names.
+func dropOwnSetCookies(h http.Header, own []string) {
+	if len(own) == 0 {
+		return
+	}
+	var kept []string
+	for _, v := range h.Values("Set-Cookie") {
+		if !ownCookie(v, own) {
+			kept = append(kept, v)
+		}
+	}
+	h.Del("Set-Cookie")
+	if len(kept) > 0 {
+		h["Set-Cookie"] = kept
+	}
+}
+
+// ownCookie reports whether the cookie pair or Set-Cookie value v names one of the proxy's own: its
+// name, with or without the __Host- prefix, begins with one of own. Names are compared as cookieKey
+// reads them, as the strip list compares headers, since an upstream framework may read a cookie
+// name in any case or with `-` for `_`.
+func ownCookie(v string, own []string) bool {
+	name, _, _ := strings.Cut(v, "=")
+	name, _, _ = strings.Cut(name, ";") // a Set-Cookie with no `=` at all is all name
+	key := cookieKey(strings.TrimSpace(name))
+	key = strings.TrimPrefix(key, cookieKey("__Host-"))
+	for _, o := range own {
+		if strings.HasPrefix(key, o) {
+			return true
+		}
+	}
+	return false
+}
+
+// cookieKey is a cookie name as ownCookie compares it: lower case, with `_` read as `-`.
+func cookieKey(name string) string {
+	return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 }
 
 // builtIn reports whether the relay always removes the header named n, in canonical form.

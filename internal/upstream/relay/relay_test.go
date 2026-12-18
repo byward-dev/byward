@@ -1362,3 +1362,75 @@ func TestAClientsRefusedTrailerIsLoggedWithoutItsLine(t *testing.T) {
 		t.Fatalf("status %d, log %q, want 502 and the refused line named without its text", rec.Code, logs.String())
 	}
 }
+
+// ours are the broker's cookie names as broker.CookieNames gives them, pinned here as literals.
+var ours = []string{"byw_login_", "byw_consent_", "byw_hint_"}
+
+// Invariant 16 (#1111): the proxy's own cookies never reach the upstream, with or without the __Host-
+// prefix and with `_` read as `-` in any case, as the strip list compares headers; every other
+// cookie, a load balancer's stickiness cookie among them, reaches it as the client sent it.
+func TestTheProxysOwnCookiesNeverReachTheUpstreamAndEveryOtherCookieDoes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sent []string // the client's Cookie headers
+		want []string // the upstream's, nil for none
+	}{
+		{"a login cookie beside a stickiness cookie", []string{"__Host-byw_login_0123456789abcdef=sealed; lb=sticky"}, []string{"lb=sticky"}},
+		{"without __Host-, as on loopback http", []string{"lb=sticky; byw_login_0123456789abcdef=sealed"}, []string{"lb=sticky"}},
+		{"the consent binding and hint cookies", []string{"__Host-byw_consent_1a2b3c4d=s; __Host-byw_hint_1a2b3c4d=s; app=1"}, []string{"app=1"}},
+		{"with - for _ and in another case", []string{"__host-BYW-HINT-1a2b3c4d=s;lb=1;Byw_Consent-1a2b3c4d=s"}, []string{"lb=1"}},
+		{"only the proxy's: no Cookie header", []string{"__Host-byw_hint_1a2b3c4d=s"}, nil},
+		{"split over two headers, as HTTP/2 sends them", []string{"__Host-byw_login_0123456789abcdef=s", "lb=1; __Host-app=2"}, []string{"lb=1; __Host-app=2"}},
+		{"a name that only begins like the proxy's", []string{"byw_session=1; byw_loginx=2"}, []string{"byw_session=1; byw_loginx=2"}},
+		{"the proxy's name in a value", []string{"lb=byw_login_0123456789abcdef"}, []string{"lb=byw_login_0123456789abcdef"}},
+		{"no cookies", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := fakeupstream.New()
+			t.Cleanup(up.Close)
+			r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader("{}"))
+			r.Header["Cookie"] = tc.sent
+			relayTo(t, up, "/mcp", WithoutCookies(ours...)).ServeHTTP(httptest.NewRecorder(), r)
+			got, ok := up.Last()
+			if !ok {
+				t.Fatal("nothing reached the upstream")
+			}
+			if c := got.Header.Values("Cookie"); !slices.Equal(c, tc.want) {
+				t.Fatalf("the upstream got Cookie %q, want %q", c, tc.want)
+			}
+		})
+	}
+}
+
+// Invariant 16 (#1111): an upstream's Set-Cookie of one of the proxy's own cookies never reaches the
+// client, so the upstream can neither set nor clear the proxy's state on its origin; any other
+// Set-Cookie still does (dropping them all is deferred, ADR-0018).
+func TestAnUpstreamsSetCookieOfTheProxysOwnCookieNeverReachesTheClient(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  []string // the upstream's Set-Cookie headers
+		want []string // the client's
+	}{
+		{"setting a login cookie", []string{"__Host-byw_login_0123456789abcdef=forged; Path=/; Secure; HttpOnly"}, nil},
+		{"clearing the hint cookie", []string{"__Host-byw_hint_1a2b3c4d=; Path=/; Max-Age=0; Secure"}, nil},
+		{"without __Host-, with - for _, in another case", []string{"BYW-CONSENT-1a2b3c4d=x; Path=/"}, nil},
+		{"a name with no value", []string{"byw_login_0123456789abcdef; Path=/"}, nil},
+		{"beside the upstream's own", []string{"lb=1; Path=/", "__Host-byw_login_0123456789abcdef=x; Path=/; Secure", "__Host-app=2; Path=/; Secure"},
+			[]string{"lb=1; Path=/", "__Host-app=2; Path=/; Secure"}},
+		{"a name that only begins like the proxy's", []string{"byw_session=1"}, []string{"byw_session=1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := fakeupstream.New()
+			t.Cleanup(up.Close)
+			up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header()["Set-Cookie"] = tc.set
+				_, _ = io.WriteString(w, "{}")
+			}
+			w := httptest.NewRecorder()
+			relayTo(t, up, "/mcp", WithoutCookies(ours...)).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader("{}")))
+			if got := w.Result().Header.Values("Set-Cookie"); w.Code != http.StatusOK || !slices.Equal(got, tc.want) {
+				t.Fatalf("status %d, the client got Set-Cookie %q, want 200 and %q", w.Code, got, tc.want)
+			}
+		})
+	}
+}

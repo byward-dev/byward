@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -162,3 +162,23 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
 - **Startup honours the signal.** The store's open (bounded at 30 s), the first revocation-list sync
   (10 s) and the upstream address lookup (2 s) run under the signal's context. A signal during them ends
   the startup with exit 0 and the log line `stopped during startup`, not a configuration error (exit 2).
+
+## Amendment 2026-12-18 (byward's own cookies, #1111)
+
+- **§6 reverse proxy:** cookies cross the relay in both directions, and the upstream is less trusted
+  than byward, so it must neither see nor set byward's state on byward's origin. byward's cookies are
+  the broker's (ADR-0010 §10), set with `Path=/`, so a browser that calls the MCP endpoint sends them
+  too: the sealed login cookie, and the consent binding and hint cookies.
+  - **Inbound:** each of byward's cookies is removed from the client's `Cookie` header before the
+    relay, with or without the `__Host-` prefix, its name compared in any case and with `_` read as
+    `-`, as the strip list compares headers. Every other cookie passes as the client sent it, since an
+    upstream behind a load balancer may rely on its own stickiness cookie.
+  - **Outbound:** an upstream's `Set-Cookie` of one of byward's cookies, compared the same way, is
+    dropped, so an upstream can neither set nor clear one. Any other `Set-Cookie` passes for now.
+  - **byward's names only.** Dropping every upstream `Set-Cookie`, with an operator opt-in for an
+    upstream that needs cookies, is deferred to v0.10: no MCP transport needs a cookie, but an
+    operator may rely on an upstream's own today, and such a change wants its setting and upgrade note.
+  - The names come from one list, the broker's (`broker.CookieNames`), which the server hands to the
+    relay; a test fails when the broker sets a cookie the list does not name. A gateway resource's
+    upstream requests are byward's own and carry no client header but `Mcp-Param-*`, and their
+    answers are read, never relayed, so no cookie crosses there.
