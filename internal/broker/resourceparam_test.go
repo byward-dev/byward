@@ -36,11 +36,13 @@ func TestAnAuthorizationRequestWithTwoResourcesIsRefusedInEitherOrder(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			extra := url.Values{"resource": tc.values}
-			for k, v := range map[string]string{"client_id": "nope", "redirect_uri": "https://evil.example/cb"} {
+			for name, override := range unverifiedAuthorize {
 				q := authorizeQuery(extra)
-				q.Set(k, v)
+				for k, v := range override {
+					q[k] = v
+				}
 				if res := e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil); res.StatusCode != http.StatusBadRequest || res.Header.Get("Location") != "" {
-					t.Fatalf("%s %s: %d location=%q, want the error page and no redirect", k, v, res.StatusCode, res.Header.Get("Location"))
+					t.Fatalf("%s: %d location=%q, want the error page and no redirect", name, res.StatusCode, res.Header.Get("Location"))
 				}
 			}
 			if !tc.refused {
