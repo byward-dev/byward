@@ -356,6 +356,34 @@ func TestARotationFailureKeepsTheIdPsNewTokens(t *testing.T) {
 	}
 }
 
+// A refresh racing a revocation of its grant (#1110): the revocation lands after the refresh read
+// the grant, and the rotation finds the token gone with it. That is invalid_grant, not a store
+// fault: no token leaves and nothing is logged, as the rotation's unknown token never is.
+func TestARefreshRacingItsGrantsRevocationIsInvalidGrant(t *testing.T) {
+	e := newEnv(t)
+	rt := e.offline(t)["refresh_token"].(string)
+	grant := firstGrant(e.st)
+	var once atomic.Bool
+	e.st.AfterCall("Grant", func(ctx context.Context) {
+		if once.CompareAndSwap(false, true) {
+			if err := e.st.Store.RevokeGrant(ctx, grant, e.now); err != nil {
+				t.Errorf("revoke: %v", err)
+			}
+		}
+	})
+	res, body := e.refresh(t, rt, "")
+	wantOAuthError(t, res, body, http.StatusBadRequest, "invalid_grant")
+	if !once.Load() {
+		t.Fatal("the refresh never read its grant, so the revocation did not race it")
+	}
+	if body["access_token"] != nil || body["refresh_token"] != nil {
+		t.Fatalf("a token left: %v", body)
+	}
+	if logs := e.logs.String(); logs != "" {
+		t.Fatalf("want no log line, got:\n%s", logs)
+	}
+}
+
 // A client that gives up mid-refresh is a common reason a refresh fails after the IdP renewed its
 // tokens: they are kept anyway, so the retry works without a new sign-in (#92).
 func TestAClientThatGivesUpMidRefreshKeepsTheIdPsNewTokens(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -977,10 +978,11 @@ func TestFailedBindingAfterConsumeRevokesTheGrant(t *testing.T) {
 }
 
 // A store outage at any step of a code redemption (spending the code, extending the grant, storing
-// the refresh token) is a server error, not the client's fault.
+// the refresh token, reading the grant's identity claims) is a server error, not the client's fault.
 func TestStoreOutageAtRedemptionIsAServerError(t *testing.T) {
 	for _, c := range []struct{ step, method string }{
 		{"spending the code", "ConsumeCode"}, {"extending the grant", "UpdateGrant"}, {"storing the refresh token", "PutRefreshToken"},
+		{"reading the grant's identity claims", "Grant"},
 	} {
 		t.Run(c.step, func(t *testing.T) {
 			e := newEnv(t)
@@ -989,6 +991,71 @@ func TestStoreOutageAtRedemptionIsAServerError(t *testing.T) {
 			res, body := e.redeem(t, code, nil)
 			if res.StatusCode != 500 || body["error"] != "server_error" {
 				t.Fatalf("got %d %v", res.StatusCode, body)
+			}
+		})
+	}
+}
+
+// Two redemptions of one code at once (#1110): the second finds the code spent and revokes the
+// grant (ADR-0006 §5) while the first is still issuing. The first then finds its grant gone, and
+// that is the client's invalid grant, not a store fault: both answer invalid_grant, no token leaves
+// either, the grant stays revoked, and nothing is logged as an ERROR. Each row lets the second
+// redemption run to its end right after one of the first's store calls returns.
+func TestConcurrentRedemptionsOfOneCodeBothAnswerInvalidGrant(t *testing.T) {
+	for _, c := range []struct{ after, failsAt string }{
+		{"ConsumeCode", "extending a grant failed"},
+		{"UpdateGrant", "storing a refresh token failed"},
+		{"PutRefreshToken", "reading a grant's identity claims failed"},
+	} {
+		t.Run("second redemption after the first's "+c.after, func(t *testing.T) {
+			e := newEnv(t)
+			code := e.signIn(t, url.Values{"scope": {"mcp offline_access"}}).Query().Get("code")
+			grant := firstGrant(e.st)
+			client := e.client()
+			var once atomic.Bool
+			var secondStatus int
+			var secondBody map[string]any
+			secondErr := errors.New("the second redemption did not run")
+			// The hook runs on the first request's handler goroutine, so it records rather than fails.
+			e.st.AfterCall(c.after, func(context.Context) {
+				if !once.CompareAndSwap(false, true) { // the second redemption's own calls run this hook too
+					return
+				}
+				r, _ := http.NewRequest("POST", e.srv.URL+"/token", strings.NewReader(redeemForm(code, nil).Encode()))
+				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				res, err := client.Do(r)
+				if secondErr = err; err == nil {
+					secondStatus = res.StatusCode
+					_ = json.NewDecoder(res.Body).Decode(&secondBody)
+					_ = res.Body.Close()
+				}
+			})
+			first, firstBody := e.redeem(t, code, nil)
+			if secondErr != nil {
+				t.Fatal(secondErr)
+			}
+			for name, got := range map[string]struct {
+				status int
+				body   map[string]any
+			}{"first": {first.StatusCode, firstBody}, "second": {secondStatus, secondBody}} {
+				if got.status != 400 || got.body["error"] != "invalid_grant" {
+					t.Fatalf("%s redemption: got %d %v, want 400 invalid_grant", name, got.status, got.body)
+				}
+				if got.body["access_token"] != nil || got.body["refresh_token"] != nil {
+					t.Fatalf("%s redemption: a token left: %v", name, got.body)
+				}
+			}
+			if !e.grantGone(t, grant) {
+				t.Fatal("grant still exists after a reused code")
+			}
+			if denied, _ := e.b.Deny().Denied(grant, "", time.Time{}); !denied {
+				t.Fatal("grant not on the deny list")
+			}
+			if logs := e.logs.String(); strings.Contains(logs, `"level":"ERROR"`) {
+				t.Fatalf("an ERROR was logged:\n%s", logs)
+			}
+			if recs := e.logRecords(t, c.failsAt+": the grant ended meanwhile"); len(recs) != 1 || recs[0]["level"] != "WARN" {
+				t.Fatalf("want one WARN for the first redemption's ended grant, got %v", recs)
 			}
 		})
 	}
