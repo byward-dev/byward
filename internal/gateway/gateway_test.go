@@ -348,9 +348,12 @@ func TestAnUnknownNameIsInvalidParamsAndReachesNoUpstream(t *testing.T) {
 		}
 	}
 	for _, u := range []*fakeUpstream{a, b} {
-		if _, bodies := u.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, "tools/call") }) || len(ev.routed) != 0 {
-			t.Errorf("an unknown name was routed to %s: %v", u.name, ev.routed)
+		if n := countCalls(u, "tools/call"); n != 0 {
+			t.Errorf("%s got %d calls of unknown names", u.name, n)
 		}
+	}
+	if len(ev.routed) != 0 {
+		t.Errorf("an unknown name was routed: %v", ev.routed)
 	}
 }
 
@@ -865,9 +868,12 @@ func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 				}
 			}
 			for _, u := range []*fakeUpstream{a, b} {
-				if _, bodies := u.requests(); slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(b, tc.k.call) }) || len(ev.routed) != 0 {
-					t.Errorf("a hidden or unknown %s reached %s: %v", tc.k.Noun, u.name, ev.routed)
+				if n := countCalls(u, tc.k.call); n != 0 {
+					t.Errorf("a hidden or unknown %s reached %s %d times", tc.k.Noun, u.name, n)
 				}
+			}
+			if len(ev.routed) != 0 {
+				t.Errorf("a hidden or unknown %s was routed: %v", tc.k.Noun, ev.routed)
 			}
 		})
 	}

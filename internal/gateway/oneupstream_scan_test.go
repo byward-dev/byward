@@ -64,3 +64,34 @@ func unmarkedOneUpstreamGateways(fset *token.FileSet, f *ast.File) []string {
 	}
 	return out
 }
+
+// The scan finds a one-upstream call in a function without the marker, however the call is nested,
+// and no call with another count of upstreams, a spread list, or a marker in its own function.
+func TestTheOneUpstreamScanFindsOnlyAnUnmarkedCall(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		want      int
+	}{
+		{"one upstream", `func f() { newGateway(t, now, a) }`, 1},
+		{"in a closure", `func f() { t.Run("x", func(t *testing.T) { newGateway(t, now, a) }) }`, 1},
+		{"marked", "func f() {\n\t// one upstream: why\n\tnewGateway(t, now, a)\n}", 0},
+		{"marked on its line", "func f() {\n\tnewGateway(t, now, a) // one upstream: why\n}", 0},
+		{"marked in a closure", "func f() {\n\tt.Run(\"x\", func(t *testing.T) {\n\t\t// one upstream: why\n\t\tnewGateway(t, now, a)\n\t})\n}", 0},
+		{"the marker in another function", "func g() {\n\t// one upstream: why\n}\n\nfunc f() { newGateway(t, now, a) }", 1},
+		{"a doc comment is not the marker", "// one upstream: why\nfunc f() { newGateway(t, now, a) }", 1},
+		{"two upstreams", `func f() { newGateway(t, now, a, b) }`, 0},
+		{"none", `func f() { newGateway(t, now) }`, 0},
+		{"a spread list", `func f() { newGateway(t, now, ups...) }`, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, "x_test.go", "package gateway\n\n"+c.src+"\n", parser.ParseComments|parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := unmarkedOneUpstreamGateways(fset, f); len(got) != c.want {
+				t.Errorf("found %v, want %d", got, c.want)
+			}
+		})
+	}
+}
