@@ -94,6 +94,12 @@ type Config struct {
 	// zero.
 	Parks   Parks
 	ParkFor time.Duration
+	// Relay carries a parked call's answer from the replica its client's resume reached to the
+	// replica holding the call, and the outcome back (relay.go); it needs Parks.Relay. Nil: one
+	// replica, where every answer reaches the replica holding its call. PickupWait and RelayPoll are
+	// PickupWait and RelayPoll when zero.
+	Relay                 store.Relay
+	PickupWait, RelayPoll time.Duration
 	// AskRefused is told each request an upstream sent during a call, or on a session's GET stream,
 	// that byward refused, by method (one of the spec's, or "" for another) and reason (AskNotDeclared,
 	// AskParkCap, AskNoCall, AskUnsupported): audited and counted. r is the request the call is bound
@@ -170,9 +176,11 @@ var ReplicaLocal = map[string]replica.Local{
 	"Gateway.retries": {Holds: "the background retries of left-out upstreams' lists, and when each last answered (§5)",
 		Across: "each replica retries the upstreams its own callers found out, and serves only its own cached lists"},
 	"Gateway.parks": {Holds: "the calls parked on a legacy upstream's elicitation, waiting for their clients' answers (§3)",
-		Across: "until the store relay (#977), no upstream is told of elicitation on a shared store (Parks.Shared), so no call parks there"},
+		Across: "an answer that reaches another replica goes to this one through the store relay (Config.Relay), which spends each round once across replicas"},
 	"Gateway.replica": {Holds: "this replica's random ID, which each requestState it seals names (§3 as amended)",
-		Across: "a state naming another replica's ID resumes no call here; the store relay (#977) will carry its answer there"},
+		Across: "a state naming another replica's ID is relayed there through the store (relay.go)"},
+	"Gateway.relayed": {Holds: "the goroutines resuming calls whose answers came through the store relay",
+		Across: "each resumes a call parked on this replica; its outcome goes back through the store"},
 	"Gateway.states": {Holds: "each upstream's era, and the callers' sessions with a 2025-11-25 upstream (§3)",
 		Across: "a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
 			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10); a stdio upstream's never are (§14)"},
@@ -188,6 +196,7 @@ type Gateway struct {
 	states  map[string]*upstreamState // by upstream name
 	parks   *parkTable
 	replica string // this replica's random ID, which a requestState names (§3 as amended)
+	relayed *relayed
 }
 
 // New is the handler of a gateway resource configured by c.
@@ -211,6 +220,8 @@ func New(c Config) *Gateway {
 	c.SessionIdle = cmp.Or(c.SessionIdle, defaultSessionIdle)
 	c.MaxSessions = cmp.Or(c.MaxSessions, defaultMaxSessions)
 	c.ParkFor = cmp.Or(c.ParkFor, ParkTime)
+	c.PickupWait = cmp.Or(c.PickupWait, PickupWait)
+	c.RelayPoll = cmp.Or(c.RelayPoll, RelayPoll)
 	c.keepAlive = cmp.Or(c.keepAlive, mcpstream.KeepAliveInterval)
 	c.Upstreams = slices.Clone(c.Upstreams)
 	states := map[string]*upstreamState{}
@@ -218,7 +229,7 @@ func New(c Config) *Gateway {
 		u := &c.Upstreams[i]
 		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{},
 			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime, revoked: c.Revoked, contended: c.Contended,
-			elicit: c.Parks.Box != nil && !c.Parks.Shared, perCaller: max(c.Parks.PerCaller, 1), parked: map[string]int{}}
+			elicit: c.Parks.Box != nil, perCaller: max(c.Parks.PerCaller, 1), parked: map[string]int{}}
 		if c.AskRefused != nil {
 			name := u.Name
 			u.st.refused = func(r *http.Request, method, reason string) { c.AskRefused(r, name, method, reason) }
@@ -227,7 +238,13 @@ func New(c Config) *Gateway {
 		states[u.Name] = u.st
 	}
 	g := &Gateway{c: c, lists: newListCache(c.Now), hidden: &onceSet{}, long: &onceSet{}, retries: newRetries(), states: states,
-		parks: &parkTable{m: map[string]*parked{}}, replica: randomID()}
+		parks: &parkTable{m: map[string]*parked{}}, replica: randomID(), relayed: &relayed{}}
+	if c.Relay != nil {
+		if c.Parks.Relay == nil {
+			panic("gateway: Config.Relay needs Parks.Relay")
+		}
+		g.relayed.wg.Go(g.pickUp)
+	}
 	for _, u := range c.Upstreams {
 		u.st.heard = func(caller string, k *Kind) { g.announce(caller, u.Name, k) }
 	}

@@ -42,15 +42,15 @@ const noAuthSessionLifetime = 24 * time.Hour
 type gatewaySeals struct {
 	sessions gateway.Sessions
 	parks    gateway.Parks
+	relay    store.Relay // carries parked calls' answers between replicas; nil on one replica
 }
 
 // noAuthSeals seals gateway resources' 2025-11-25 sessions and parked calls without authentication,
 // which has no key directory: with a key ring made at start (token.NewEphemeralKeyRing), so the
 // session state is still sealed (ADR-0036 §17, P5-6), but opens on this replica only, and not after a
 // restart, where the client gets 404 and initializes again (a parked call ends with its process
-// anyway). Its calls park only on a store one replica holds (gateway.Parks.Shared: cfg's PostgreSQL
-// store is shared).
-func noAuthSeals(o Observability, cfg *config.Config) (gatewaySeals, error) {
+// anyway). Its parked calls have no store relay: a requestState opens on its own replica only.
+func noAuthSeals(o Observability) (gatewaySeals, error) {
 	ring, err := token.NewEphemeralKeyRing()
 	if err != nil {
 		return gatewaySeals{}, err
@@ -64,7 +64,7 @@ func noAuthSeals(o Observability, cfg *config.Config) (gatewaySeals, error) {
 		return gatewaySeals{}, err
 	}
 	return gatewaySeals{sessions: gateway.Sessions{Box: box, Lifetime: noAuthSessionLifetime, Rejected: sessionRejected(o.Audit)},
-		parks: gateway.Parks{Box: state, Shared: cfg.StorePostgresDSN != "", PerCaller: MaxParkedPerCaller}}, nil // as wire.go's unit
+		parks: gateway.Parks{Box: state, PerCaller: MaxParkedPerCaller}}, nil // as wire.go's unit, without a relay
 }
 
 // sessionRejected audits a gateway session ID refused, as mcpsession audits a direct resource's
@@ -91,7 +91,7 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 	}
 	return gateway.New(gateway.Config{Upstreams: ups, Resource: r.Name, Sessions: seals.sessions, Parks: seals.parks, ListTimeout: gatewayListTimeout, CacheFor: gatewayListCacheFor,
 		MaxListBytes: gatewayMaxListBytes, MaxListItems: gatewayMaxListItems, MaxCallBytes: gatewayMaxCallBytes, Log: log,
-		Lifetime: ctx, Detach: retryContext, Revoked: revoked, Changes: changes.hub, Events: changes.events, Replica: changes.replica,
+		Lifetime: ctx, Detach: retryContext, Revoked: revoked, Changes: changes.hub, Events: changes.events, Replica: changes.replica, Relay: seals.relay,
 		Omitted: func(req *http.Request, k *gateway.Kind, upstream, reason string) {
 			o.Audit.Record(req, audit.Event{Name: audit.UpstreamOmitted, Outcome: audit.Failure, Reason: reason, Resource: r.Name, Upstream: upstream, MCPMethod: k.List()})
 			o.Metrics.UpstreamOmitted(metrics.Upstream{Resource: r.Name, Name: upstream}, reason)

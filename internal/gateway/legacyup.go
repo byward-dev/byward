@@ -850,8 +850,9 @@ func (st *upstreamState) close(ctx context.Context) {
 }
 
 // Close ends every legacy upstream session the gateway holds with a DELETE, at shutdown, once no
-// request needs them (§3 as amended), and waits for the background retries, which end with the
-// gateway's lifetime. It returns ctx's error when ctx ends first.
+// request needs them (§3 as amended), and waits for the background retries and the store relay's
+// pick-up, which end with the gateway's lifetime, and for each call the pick-up resumed. It returns
+// ctx's error when ctx ends first.
 func (g *Gateway) Close(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
@@ -862,6 +863,7 @@ func (g *Gateway) Close(ctx context.Context) error {
 			wg.Go(func() { st.close(ctx) })
 		}
 		wg.Go(g.stopRetries)
+		wg.Go(g.relayed.wg.Wait) // the relay's pick-up ends with the lifetime, and each call it resumed with it or its round
 		wg.Wait()
 	}()
 	select {

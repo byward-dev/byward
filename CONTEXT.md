@@ -150,6 +150,10 @@ _Avoid_: tool group, bundle
 A call to a 2025-11-25 **upstream** in **gateway mode** that waits for its 2026-07-28 client's answer to the upstream's elicitation: the client gets `input_required` with a sealed `requestState`, and its retry carries the answer back to the waiting call, round after round, for at most the park time.
 _Avoid_: suspended call, pending call, held request
 
+**Store relay** (ADR-0036 §3):
+The **store**'s table through which a **parked call**'s answer that reached another replica goes to the replica holding the call, and the call's outcome comes back; PostgreSQL only, outside `store.Store` (`store.Relay`). Not the HTTP relay to an **upstream** (`internal/upstream/relay`).
+_Avoid_: relay (alone), relay mode, message queue
+
 **Consent**:
 The **user**'s explicit, per-**MCP client** approval recorded by the **broker** before it forwards an authorization request to the **IdP** (required by the MCP security best practices against the confused-deputy problem).
 _Avoid_: approval, authorization (alone)
@@ -179,7 +183,7 @@ The MCP endpoint's URL as **MCP clients** reach it (`BYWARD_PUBLIC_URL`); its or
 _Avoid_: base URL, external URL
 
 **Store**:
-The **broker**'s persistent state: **grants**, codes, refresh-token hashes, revocations, **client registrations**, remembered **consents**, consent answers, spent logins, client assertions and ID-JAGs; and the gateway's events, the list changes its replicas tell each other (ADR-0036 §10). SQLite by default, PostgreSQL for several replicas; keys never live in it (ADR-0007).
+The **broker**'s persistent state: **grants**, codes, refresh-token hashes, revocations, **client registrations**, remembered **consents**, consent answers, spent logins, client assertions and ID-JAGs; the gateway's events, the list changes its replicas tell each other (ADR-0036 §10); and on PostgreSQL the **store relay**. SQLite by default, PostgreSQL for several replicas; keys never live in it (ADR-0007).
 _Avoid_: database (alone), cache
 
 **Replica** (ADR-0036 §10):

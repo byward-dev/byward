@@ -386,7 +386,7 @@ func TestASessionSealedForAnUpstreamsURLNeverReachesItAtAnotherURL(t *testing.T)
 	} {
 		lFirst := tc.lFirst
 		t.Run(tc.name, func(t *testing.T) {
-			seals, err := noAuthSeals(Observability{}, &config.Config{})
+			seals, err := noAuthSeals(Observability{})
 			if err != nil {
 				t.Fatal(err)
 			}

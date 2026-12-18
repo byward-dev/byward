@@ -97,8 +97,8 @@ What changed in each byward release, for the operators who run it. The format fo
     2 s and tells its own clients (below); see
     [upgrading](docs/how-to/upgrade.md#v09-schema-migration)
     ([#970](https://github.com/byward-dev/byward/issues/970)). PostgreSQL schema v8 adds the UNLOGGED
-    table `gateway_relay`, through which a parked call's answer will reach the replica holding the
-    call ([#977](https://github.com/byward-dev/byward/issues/977)).
+    table `gateway_relay`, through which a parked call's answer reaches the replica holding the call
+    (below, [#977](https://github.com/byward-dev/byward/issues/977)).
   - `byward check --offline` prints the effective access: who may reach each tool, prompt and
     resource, by resource, upstream and caller set. `--explain` adds every condition, `--as roles=…`
     and `--as groups=…` show what a claim set reaches, and `--json` writes a report that
@@ -138,9 +138,13 @@ What changed in each byward release, for the operators who run it. The format fo
     calls on one upstream; past that, and for a question in URL mode, the upstream gets `-32602`.
     Each request of an upstream's that byward refuses is logged in the `upstream_request_refused`
     audit event and counted in `byward_gateway_upstream_request_refused_total`. A `requestState` of
-    another caller or tool, or one already used, gets `-32602` and reaches no upstream. Each answer is decided again by the tool permissions: one withdrawn while the call waited ends the call. With the
-    PostgreSQL store calls are not parked yet: the upstream still gets `-32602` for its question
-    ([#976](https://github.com/byward-dev/byward/issues/976); several replicas: [#977](https://github.com/byward-dev/byward/issues/977)).
+    another caller or tool, or one already used, gets `-32602` and reaches no upstream. Each answer is decided again by the tool permissions: one withdrawn while the call waited ends the call. On
+    several replicas over PostgreSQL, an answer may reach any replica: it goes through the store to
+    the replica holding the call, which sends back the outcome, so no session affinity is needed. An
+    answer that replica does not take within 5 seconds is taken back, and the client is told to call
+    again. LISTEN/NOTIFY makes the hand-over prompt; behind a pooler in transaction mode it falls back
+    to polling every 250 ms ([PostgreSQL how-to](docs/how-to/postgres.md#parked-gateway-calls))
+    ([#976](https://github.com/byward-dev/byward/issues/976), [#977](https://github.com/byward-dev/byward/issues/977)).
   - A gateway resource's upstreams may be stdio, beside HTTP ones, each with its own command,
     environment file, timeouts and isolation; a user's process of one upstream is never another
     user's, upstream's or resource's, and with Landlock it reaches no other upstream's secret files

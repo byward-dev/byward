@@ -66,6 +66,7 @@ func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
 	}{
 		{"unit/gateway sessions", gwUnit.gateway.sessions.Box, token.PurposeGatewaySession},
 		{"unit/gateway parks", gwUnit.gateway.parks.Box, token.PurposeRequestState},
+		{"unit/gateway relay", gwUnit.gateway.parks.Relay, token.PurposeRelay},
 		{"parts/login", parts.loginBox, token.PurposeLogin},
 		{"parts/IdP tokens", parts.idpBox, token.PurposeIdPTokens},
 		{"parts/consent", parts.consentBox, token.PurposeConsent},
@@ -73,6 +74,7 @@ func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
 		{"parts/MCP session", parts.sessionBox, token.PurposeMCPSession},
 		{"parts/gateway session", parts.gatewayBox, token.PurposeGatewaySession},
 		{"parts/request state", parts.requestStateBox, token.PurposeRequestState},
+		{"parts/relay", parts.relayBox, token.PurposeRelay},
 		{"broker/LoginBox", broker.LoginBox, token.PurposeLogin},
 		{"broker/IdPTokenBox", broker.IdPTokenBox, token.PurposeIdPTokens},
 		{"broker/ConsentBox", broker.ConsentBox, token.PurposeConsent},
@@ -97,7 +99,7 @@ func TestEachWiredBoxSealsForItsOwnPurpose(t *testing.T) {
 // Without authentication the gateway's two boxes share a key ring made at start, and each seals for its
 // own purpose: neither opens the other's seal, so a session ID is never read as a requestState.
 func TestTheNoAuthGatewayBoxesSealForTheirOwnPurposes(t *testing.T) {
-	seals, err := noAuthSeals(Observability{}, &config.Config{})
+	seals, err := noAuthSeals(Observability{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -332,7 +332,7 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events 
 			case noAuth != nil:
 				seals = *noAuth
 			default:
-				s, err := noAuthSeals(o, cfg)
+				s, err := noAuthSeals(o)
 				if err != nil {
 					return nil, upstream{}, nil, err
 				}

@@ -81,6 +81,7 @@ What is shared and what is not:
 | Spent logins and spent client assertions, each single use across replicas; consent answers, the first of which holds at every replica | The deny list, rebuilt from the store every 5 s |
 | The store epoch | |
 | The per-address rate limits: one budget across replicas ([several replicas](../reference/rate-limits.md#several-replicas)) | |
+| A parked gateway call's answer and its outcome, when the answer reaches a replica that does not hold the call ([below](#parked-gateway-calls)) | The parked calls themselves, and each replica's sessions with 2025-11-25 upstreams |
 
 A revocation on one replica, or with `byward revoke-user` / `byward revoke-all`, reaches every
 replica at its next deny-list sync, within seconds.
@@ -93,6 +94,37 @@ replica at its next deny-list sync, within seconds.
   allowed names' lists `byward doctor` reads: it reports those of the replica it reaches.
 - **No session affinity needed:** a legacy MCP session ID is sealed, so any replica can check it. The
   upstream may still need affinity if it keeps session state per instance.
+
+### Parked gateway calls
+
+A gateway resource's call that waits for its client's answer to a 2025-11-25 upstream's question
+stays on the replica that started it. Its client may send the answer to any replica: one that does
+not hold the call puts the answer in the store (the UNLOGGED table `gateway_relay`), the replica
+holding the call takes it, resumes the call and puts back the outcome, which the first replica
+answers with. Each answer is used once across replicas, and the tool permissions decide it at the
+replica it reached.
+
+- **LISTEN needs a direct or session-mode connection.** Each replica holds one connection of its
+  own, outside the pool, that LISTENs, so a replica learns of an answer or an outcome for it at
+  once. Every replica also polls the store every 250 ms, so the relay works without it, only
+  slower. A pooler in transaction mode loses LISTEN: PgBouncer lists LISTEN as never supported in
+  transaction pooling ([PgBouncer features](https://www.pgbouncer.org/features.html)). Azure
+  Database for PostgreSQL's built-in PgBouncer runs in transaction mode by default, on port 6432;
+  the server itself is on port 5432 ([Microsoft Learn: PgBouncer in Azure Database for PostgreSQL](https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/concepts-pgbouncer)).
+  Point the connection string at the server's own port for prompt hand-overs.
+- **A replica that does not take the answer within 5 seconds is gone:** the answer is taken back,
+  and the client is told to call the tool again (`-32602`, reason `expired`).
+- **A relayed call may run on for 10 minutes after its round** (the 10 minutes the call waits for
+  its answer): the answer is accepted only within the round, and the replica holding the call gives
+  it until then to finish. A call resumed at its own replica has no such bound.
+- **A replica that stops after it took the answer** (a crash, or a kill)
+  never sends the outcome. The client waits until those 10 minutes after the round are over, then
+  is told to call again, and the upstream may already have acted on the answer. A stream cut in
+  the middle of a direct resource's call has the same effect.
+- **The relay's rows live at most 20 minutes** after their call parked (its round, then 10 minutes
+  more): one row per answer given at another replica or round spent, holding the sealed answer (at
+  most 8 MiB) and then its outcome (at most 16 MiB). Past that none is returned, and the store's
+  cleanup deletes them.
 
 ## Backup and restore
 

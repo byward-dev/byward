@@ -32,6 +32,7 @@ var relayCases = []struct {
 	{"ATakeAndATakeBackOfOneAnswerHaveOneWinner", aTakeAndATakeBackOfOneAnswerHaveOneWinner},
 	{"ConcurrentTakesGiveEachAnswerOnce", concurrentTakesGiveEachAnswerOnce},
 	{"ConcurrentTakesOfAnOutcomeGiveItOnce", concurrentTakesOfAnOutcomeGiveItOnce},
+	{"AnOwnersSpendAndAnAnswerRacingForOneRoundHaveOneWinner", anOwnersSpendAndAnAnswerRacingForOneRoundHaveOneWinner},
 	{"AnOutcomeFollowsATakenAnswerAndIsTakenOnce", anOutcomeFollowsATakenAnswerAndIsTakenOnce},
 	{"NothingExpiredIsGivenAndCollectDeletesOnlyExpiredRounds", nothingExpiredIsGivenAndCollectDeletesOnlyExpiredRounds},
 	{"RowsUpToTheirBoundComeBackByteForByteAndLargerOnesAreInvalid", rowsUpToTheirBoundComeBackByteForByteAndLargerOnesAreInvalid},
@@ -252,6 +253,29 @@ func concurrentTakesGiveEachAnswerOnce(t *testing.T, s RelayStore) {
 	for i := 1; i <= n; i++ {
 		if seen[i] != 1 {
 			t.Errorf("answer %d was given %d times, want once", i, seen[i])
+		}
+	}
+}
+
+// A round its owner resumes and an answer from another replica race for it, as when a client sends
+// the same answer to two replicas at once: exactly one of the two spends it, the other is
+// ErrConsumed (50 runs). The gateway's resume at the replica holding the call spends the round
+// first, so it and a relayed answer never both go through.
+func anOwnersSpendAndAnAnswerRacingForOneRoundHaveOneWinner(t *testing.T, s RelayStore) {
+	for i := range 50 {
+		r := round("race", i+1)
+		var spent, put error
+		var wg sync.WaitGroup
+		wg.Go(func() { spent = s.SpendRound(ctx, r, t0, t0.Add(parkTime)) })
+		wg.Go(func() { put = s.PutAnswer(ctx, answer("race", i+1, "yes"), t0) })
+		wg.Wait()
+		for _, err := range []error{spent, put} {
+			if err != nil && !errors.Is(err, store.ErrConsumed) {
+				t.Fatal(err)
+			}
+		}
+		if (spent == nil) == (put == nil) {
+			t.Fatalf("run %d: the spend got %v and the answer %v; want exactly one to spend the round", i, spent, put)
 		}
 	}
 }

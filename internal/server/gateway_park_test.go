@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/metrics"
+	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/poll"
 	"github.com/byward-dev/byward/internal/token"
@@ -75,38 +79,116 @@ func TestAGatewayCallParkedOnAnElicitationHoldsItsSlotUntilItEnds(t *testing.T) 
 	}
 }
 
-// A gateway resource's calls park only on a store one replica holds (interim E, until the store relay
-// #977): with the PostgreSQL store, shared by several replicas, none parks, with or without
-// authentication. Either way its requestState has a box of its own, and each caller's parked calls on
-// an upstream are capped at MaxParkedPerCaller.
-func TestAGatewayResourceParksOnlyOnAStoreOneReplicaHolds(t *testing.T) {
-	for _, dsn := range []string{"", "host=db"} {
-		cfg := loadConfig(t, "https://mcp.example.com/mcp")
-		a, err := buildAuth(context.Background(), cfg, discard, Observability{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { stop(t, a) })
-		cfg.StorePostgresDSN = dsn
-		gw := cfg.Resources[0]
-		up := gw.Upstream // the flat upstream, under a name
-		up.Name = "a"
-		gw.Gateway = []config.Upstream{up}
-		u, err := buildResource(&gw, a)
-		if err != nil {
-			t.Fatal(err)
-		}
-		noAuth, err := noAuthSeals(Observability{}, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, p := range map[string]gateway.Parks{"with authentication": u.gateway.parks, "without authentication": noAuth.parks} {
-			if p.Box == nil || p.Shared != (dsn != "") || p.PerCaller != 16 { // a quarter of MaxInFlight's 64
-				t.Errorf("store %q, %s: parks %+v, want a box, Shared %v, PerCaller 16", dsn, name, p, dsn != "")
-			}
+// A gateway resource parks calls on every store, with and without authentication (interim E is
+// gone, #977). With authentication its relay boxes are given, and the store's relay with them: the
+// PostgreSQL store's, which replicas share, and none for SQLite, which one replica holds. Without
+// authentication its state opens on its own replica only, so it has no relay.
+func TestAGatewayResourceParksOnEveryStoreAndRelaysOnTheStoreReplicasShare(t *testing.T) {
+	cfg := loadConfig(t, "https://mcp.example.com/mcp")
+	a, err := buildAuth(context.Background(), cfg, discard, Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, a) })
+	gw := cfg.Resources[0]
+	up := gw.Upstream // the flat upstream, under a name
+	up.Name = "a"
+	gw.Gateway = []config.Upstream{up}
+	u, err := buildResource(&gw, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noAuth, err := noAuthSeals(Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]gatewaySeals{"with authentication, on SQLite": u.gateway, "without authentication": noAuth} {
+		if p := s.parks; p.Box == nil || p.PerCaller != 16 || s.relay != nil { // a quarter of MaxInFlight's 64
+			t.Errorf("%s: parks %+v, relay %v; want a box, PerCaller 16, no relay", name, p, s.relay)
 		}
 	}
+	if u.gateway.parks.Relay == nil || noAuth.parks.Relay != nil {
+		t.Errorf("relay boxes %v (authentication) and %v (without); want one only with authentication", u.gateway.parks.Relay, noAuth.parks.Relay)
+	}
+
+	// On the PostgreSQL store, its relay reaches the gateway, which takes the answers relayed to it.
+	st := &wakeRecorder{relayStore: relayStore{memory.New()}, woke: make(chan struct{}, 1)}
+	orig := wireStore
+	t.Cleanup(func() { wireStore = orig })
+	wireStore = func(context.Context, *config.Config, *slog.Logger, *audit.Log) (openedStore, error) { return st, nil }
+	pgCfg := loadConfig(t, "https://mcp.example.com/mcp")
+	pgCfg.StorePostgresDSN = "host=db sslmode=verify-full"
+	pa, err := buildAuth(context.Background(), pgCfg, discard, Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(t, pa) })
+	pg, err := buildResource(&gw, pa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if any(pg.gateway.relay) != any(st) {
+		t.Fatalf("the gateway's seals carry relay %v, want the store's", pg.gateway.relay)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gatewayHandler(ctx, &gw, []http.Handler{http.NotFoundHandler()}, nil, pg.gateway, listChanges{}, discard, Observability{})
+	select {
+	case <-st.woke:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gateway never listened on the store's relay for its answers")
+	}
 }
+
+// wakeRecorder is a store with a relay that tells woke when a replica listens for its wakeups.
+type wakeRecorder struct {
+	relayStore
+	woke chan struct{}
+}
+
+func (w *wakeRecorder) Wakeups(ctx context.Context, replica string) <-chan struct{} {
+	select {
+	case w.woke <- struct{}{}:
+	default:
+	}
+	return w.relayStore.Wakeups(ctx, replica)
+}
+
+// The PostgreSQL store must have a relay, which its gateway resources' parked calls cross replicas
+// through; SQLite's is never asked for.
+func TestOnlyAStoreReplicasShareGivesItsRelayAndPostgreSQLMustHaveOne(t *testing.T) {
+	withRelay, without := relayStore{memory.New()}, plainStore{memory.New()}
+	for _, c := range []struct {
+		name    string
+		dsn     string
+		st      openedStore
+		relay   bool
+		refused bool
+	}{
+		{"SQLite", "", without, false, false},
+		{"SQLite, even with a relay", "", withRelay, false, false},
+		{"PostgreSQL with a relay", "host=db", withRelay, true, false},
+		{"PostgreSQL without one", "host=db", without, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := storeRelay(&config.Config{StorePostgresDSN: c.dsn}, c.st)
+			if (err != nil) != c.refused || (r != nil) != c.relay || (c.relay && any(r) != any(c.st)) {
+				t.Errorf("storeRelay = %v, %v; want a relay %v, refused %v", r, err, c.relay, c.refused)
+			}
+		})
+	}
+}
+
+// plainStore is an opened store with no relay; relayStore one with the memory store's.
+type plainStore struct{ store.Store }
+
+func (plainStore) Ping(context.Context) error { return nil }
+func (plainStore) Close() error               { return nil }
+
+type relayStore struct{ *memory.Store }
+
+func (relayStore) Ping(context.Context) error { return nil }
+func (relayStore) Close() error               { return nil }
 
 // A parked call's answer travels on the call's own in-flight slot: with every slot of its upstream held
 // by parked calls, the client's answer still reaches the upstream and resumes the call (#976), where

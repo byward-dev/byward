@@ -305,6 +305,35 @@ decides something):
        and the call goes on as the upstream decides: byward does not fail it. The client's answer is
        a POST of its own, which may reach any replica, so it takes an in-flight slot there like any
        request.
+   - _Amended 2026-12-18 (#977, the store relay):_ design D on several replicas. Interim E is gone:
+     calls park on every store.
+     - **The `requestState` also names the upstream, the item's own name there, and the round's
+       expiry,** so the replica a resume reaches decides it and audits it without the replica holding
+       the call.
+     - **At every replica the order is: open the state, ask the tool permissions, spend, then resume
+       or relay** (invariant 26). The replica holding the call spends the round in the store before
+       it resumes it, so a resume there and an answer relayed elsewhere never both go through. A
+       resume the permissions refuse elsewhere puts a refusal in the relay, which spends the round,
+       and the replica holding the call cancels it at the upstream.
+     - **Relay rows are sealed under a purpose of their own** (`gateway-relay`): a `requestState` never
+       opens as one, nor the reverse. The outcome is the whole JSON-RPC answer, and the waiting
+       replica answers with its own request's ID.
+     - **The pick-up bound is 5 seconds** (`gateway.PickupWait`); past it the answer is taken back and
+       the client gets `-32602` expired. An answer taken whose outcome never comes (the replica holding
+       the call died after it took it, P5-10) ends when its rows expire, with the same answer; the
+       upstream may have acted on it. A replica that no longer holds the call answers expired at once.
+     - **Relay rows outlive their round by a park time** (the round's expiry plus `gateway.ParkTime`,
+       so at most 20 minutes after the call parked; #1100). An answer is put only before its round's
+       expiry, which its `requestState` and the owner's own spend keep. The call it resumes may then
+       run on past the round, as a call resumed at its own replica does, and its outcome still comes
+       back; the owner gives it until the rows expire. _Why:_ with rows that expired with the round,
+       a call answered late at another replica was cancelled mid-work and its client told to call
+       again, which asks the user again and repeats the action.
+     - **Every read and write of the relay is detached from its request,** with a timeout of its own:
+       a take its request gave up on after it committed would lose the row.
+     - **Only the PostgreSQL store has the relay;** `internal/server` requires it there. SQLite has
+       one replica, which holds every parked call. Without authentication a `requestState` opens on
+       its own replica only (its key ring is made at start), so there is no relay.
    - Direct mode keeps ADR-0004's pass-through, for full fidelity.
    - _Why:_ era logic stays out of the core, so the core is written once in the current revision's terms
      and later revisions add an adapter.

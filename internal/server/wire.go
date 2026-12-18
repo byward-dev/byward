@@ -106,7 +106,11 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 			_ = st.Close()
 		}
 	}()
-	w := &wiring{cfg: cfg, log: log, o: o, parts: parts, store: st, resources: brokerResources(cfg, parts),
+	relay, err := storeRelay(cfg, st)
+	if err != nil {
+		return nil, err
+	}
+	w := &wiring{cfg: cfg, log: log, o: o, parts: parts, store: st, relay: relay, resources: brokerResources(cfg, parts),
 		guard: ssrfguard.New(ssrfguard.Config{})} // every client-supplied URL (CIMD documents, jwks_uri) goes through it
 	clients := registration.Chain{static}
 	var registrar broker.Registrar
@@ -204,7 +208,7 @@ func buildResource(r *config.Resource, a *auth) (*unit, error) {
 	u := &unit{validator: resource.Dispatch(token.Prefix, sealed, app)}
 	if r.IsGateway() { // its session state is its own, sealed as raw JSON, not inside a binding (§17, P5-4)
 		u.gateway = gatewaySeals{sessions: gateway.Sessions{Box: w.parts.gatewayBox, Lifetime: w.broker.GrantLifetime(), Rejected: sessionRejected(w.o.Audit)},
-			parks: gateway.Parks{Box: w.parts.requestStateBox, Shared: w.cfg.StorePostgresDSN != "", PerCaller: MaxParkedPerCaller}}
+			parks: gateway.Parks{Box: w.parts.requestStateBox, Relay: w.parts.relayBox, PerCaller: MaxParkedPerCaller}, relay: w.relay}
 	} else {
 		u.sessions = func(next http.Handler) http.Handler {
 			return mcpsession.Bind(mcpsession.Config{Box: w.parts.sessionBox, Upstream: resourceUpstreamID(r), User: signedInUser,
@@ -234,6 +238,7 @@ type wiring struct {
 	o     Observability
 	parts *authParts
 	store openedStore
+	relay store.Relay // the store's relay for parked calls; nil on a store one replica holds (storeRelay)
 	guard *ssrfguard.Fetcher
 	// resources are what the broker knows of each resource.
 	resources []broker.Resource

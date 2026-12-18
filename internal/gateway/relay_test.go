@@ -1,0 +1,328 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/store/memory"
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
+	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/token"
+)
+
+// withRelay is a Config edit: calls park as withParks has it, their states and relay rows sealed by
+// ring, so another replica with the same ring opens them, and answers cross replicas through relay,
+// polled every few milliseconds.
+func withRelay(t *testing.T, clock *fakeclock.Clock, ring *token.KeyRing, relay store.Relay) func(*Config) {
+	t.Helper()
+	state, err := token.NewBox(ring, token.PurposeRequestState, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := token.NewBox(ring, token.PurposeRelay, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(c *Config) {
+		c.Parks = Parks{Box: state, Relay: rows, PerCaller: 16}
+		c.Relay, c.RelayPoll = relay, 5*time.Millisecond // PickupWait as New gives it
+	}
+}
+
+// replicas are two replicas of one gateway resource over one upstream l and one store relay: the
+// first parks the calls, the second gets their answers.
+func replicas(t *testing.T, clock *fakeclock.Clock, l http.Handler, relay store.Relay, edit ...func(*Config)) (owner, other *Gateway) {
+	t.Helper()
+	ring := legacyRing(t)
+	both := append([]func(*Config){withRelay(t, clock, ring, relay)}, edit...)
+	return legacyUpGateway(t, clock, l, both...), legacyUpGateway(t, clock, l, both...)
+}
+
+// requestID is a request edit: its JSON-RPC id is id, not postID's 7.
+func requestID(id string) func(*http.Request) {
+	return rewritten(`"id":7,`, `"id":`+id+`,`)
+}
+
+// ticking moves clock on by a second every millisecond until the test ends, so a waiting replica's
+// deadlines (PickupWait, the round's expiry) pass within the test's own time.
+func ticking(t *testing.T, clock *fakeclock.Clock) {
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+				clock.Advance(time.Second)
+			}
+		}
+	}()
+	t.Cleanup(func() { close(stop); <-done })
+}
+
+// quiet is a store relay whose wakeups never come: the replicas find answers and outcomes by
+// polling alone, as behind a pooler that drops LISTEN (§3 as amended: polling is the correctness
+// path).
+type quiet struct{ store.Relay }
+
+func (quiet) Wakeups(ctx context.Context, _ string) <-chan struct{} {
+	ch := make(chan struct{})
+	context.AfterFunc(ctx, func() { close(ch) })
+	return ch
+}
+
+// The store relay's cases of §17, on two replicas: an answer that reaches the replica not holding
+// its call resumes the call there, over two rounds, with wakeups and by polling alone; a second
+// answer to a round, at either replica, is refused and reaches no upstream. The waiting replica
+// answers its own request: the outcome carries its JSON-RPC id, never the one the replica holding
+// the call answered with.
+func TestAnAnswerAtAnotherReplicaResumesTheCallWhereItIsHeld(t *testing.T) {
+	for name, relay := range map[string]func() store.Relay{
+		"with wakeups":     func() store.Relay { return memory.New() },
+		"by polling alone": func() store.Relay { return quiet{memory.New()} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2}
+			var mu sync.Mutex
+			var routed []string
+			owner, other := replicas(t, clock, l, relay(), func(c *Config) {
+				c.Permit = func(*http.Request, *Kind, string, string) (string, bool) { return "rule-1", true }
+				c.Routed = func(r *http.Request, _ *Kind, u, name, rule string) {
+					mu.Lock()
+					defer mu.Unlock()
+					routed = append(routed, u+"/"+name+" "+rule+" "+r.Header.Get("X-Test-At"))
+				}
+			})
+			first := park(t, owner, "tid:oid")
+			at := func(r *http.Request) { r.Header.Set("X-Test-At", "other") }
+			out := served(other, "tid:oid", "tools/call", resumeParams(first, "1"), elicits(`{}`), requestID(`"waiter-1"`), at)
+			if out["id"] != "waiter-1" {
+				t.Errorf("the relayed round answered id %v, want the waiting replica's own request's, waiter-1", out["id"])
+			}
+			mu.Lock()
+			if !slices.Contains(routed, "l/x rule-1 other") {
+				t.Errorf("routed %v, want the relayed resume audited at its own replica with its upstream, name and rule", routed)
+			}
+			mu.Unlock()
+			second := inputRequired(t, out)
+			sent := len(l.SentFrom(0))
+			for _, g := range []*Gateway{owner, other} {
+				if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(first, "9"), elicits(`{}`))); reason != StateExpired {
+					t.Errorf("round 1 answered again: reason %q, want %s", reason, StateExpired)
+				}
+			}
+			if n := len(l.SentFrom(sent)); n != 0 {
+				t.Errorf("the second answers reached the upstream %d times, want never", n)
+			}
+			out = served(other, "tid:oid", "tools/call", resumeParams(second, "2"), elicits(`{}`), requestID(`12`))
+			text := answerText(out)
+			for _, w := range []string{`s1:x:`, `"content":{"n":1}`, `"content":{"n":2}`} {
+				if !strings.Contains(text, w) {
+					t.Errorf("the call answered %s, want it to hold %s", text, w)
+				}
+			}
+			if out["id"] != float64(12) {
+				t.Errorf("the relayed result answered id %v, want 12", out["id"])
+			}
+		})
+	}
+}
+
+// When the replica holding the call does not take its answer within PickupWait, it is gone: the
+// answer is taken back, so it never resumes the call later, and the client is told to call again.
+func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	relay := memory.New()
+	lifetime, gone := context.WithCancel(context.Background())
+	t.Cleanup(gone)
+	ring := legacyRing(t)
+	owner := legacyUpGateway(t, clock, l, withRelay(t, clock, ring, relay), func(c *Config) { c.Lifetime = lifetime })
+	t.Cleanup(func() { _ = owner.Close(context.Background()) }) // its parked call's stream
+	other := legacyUpGateway(t, clock, l, withRelay(t, clock, ring, relay))
+	state := park(t, owner, "tid:oid")
+	parkedAt := clock.Now()
+	gone() // the replica holding the call takes no more answers
+	owner.relayed.wg.Wait()
+	ticking(t, clock)
+	sent := len(l.SentFrom(0))
+	answeredAt := clock.Now()
+	if reason := refusedState(served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
+		t.Fatalf("an answer nobody took: reason %q, want %s", reason, StateExpired)
+	}
+	if waited := clock.Now().Sub(answeredAt); waited < PickupWait || !clock.Now().Before(parkedAt.Add(ParkTime)) {
+		t.Errorf("refused %v after the answer, %v after the call parked; want taken back at PickupWait, %v, within the round", waited, clock.Now().Sub(parkedAt), PickupWait)
+	}
+	if got, err := relay.TakeAnswers(context.Background(), owner.replica, parkedAt.Add(time.Minute), 10); err != nil || len(got) != 0 {
+		t.Errorf("the replica holding the call could still take %d answers (%v), want the answer taken back", len(got), err)
+	}
+	if n := len(l.SentFrom(sent)); n != 0 {
+		t.Errorf("the upstream got %d requests, want none", n)
+	}
+}
+
+// When the replica holding the call took the answer but no outcome comes, as when it died after it
+// took it (P5-10), the waiting replica waits until the relay rows expire, a park time after the
+// round, then tells the client to call again.
+func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true} // the call never ends after its answer
+	owner, other := replicas(t, clock, l, memory.New())
+	state := park(t, owner, "tid:oid")
+	parkedAt := clock.Now()
+	out := make(chan map[string]any, 1)
+	go func() { out <- served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)) }()
+	waitFor(t, func() bool { return len(l.Answered()) == 1 }) // taken, before PickupWait can pass
+	ticking(t, clock)
+	if reason := refusedState(<-out); reason != StateExpired {
+		t.Fatalf("an answer with no outcome: reason %q, want %s", reason, StateExpired)
+	}
+	if waited := clock.Now().Sub(parkedAt); waited < 2*ParkTime-time.Second || waited > 2*ParkTime+time.Minute { // the round's expiry is in whole seconds
+		t.Errorf("refused %v after the call parked, want when the rows expire, %v", waited, 2*ParkTime)
+	}
+	if answers := len(l.Answered()); answers != 1 {
+		t.Errorf("the upstream got %d answers, want the one the replica holding the call took", answers)
+	}
+}
+
+// A call answered late in its round at another replica runs on at the replica holding it past the
+// round's expiry, as a call resumed there itself does, and its result still comes back (#1100): the
+// relay rows outlive the round by a park time. An answer given after the round's expiry is refused
+// there and reaches no upstream.
+func TestALateAnswerAtAnotherReplicaGetsItsResultPastTheRoundsExpiry(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", Working: func() { clock.Advance(2 * time.Minute) }}
+	owner, other := replicas(t, clock, l, memory.New())
+	state := park(t, owner, "tid:oid")
+	clock.Advance(ParkTime - time.Minute) // a minute of the round left; the tool works two more after its answer
+	out := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+	if text := answerText(out); !strings.Contains(text, `"content":{"n":1}`) {
+		t.Errorf("the late answer got %s, want the call's result holding it", text)
+	}
+
+	late := park(t, owner, "tid:oid")
+	clock.Advance(ParkTime)
+	if reason := refusedState(served(other, "tid:oid", "tools/call", resumeParams(late, "2"), elicits(`{}`))); reason != StateExpired {
+		t.Errorf("an answer past its round: reason %q, want %s", reason, StateExpired)
+	}
+	if answers := len(l.Answered()); answers != 1 {
+		t.Errorf("the upstream got %d answers, want only the first call's", answers)
+	}
+}
+
+// An answer relayed for a call no longer parked at its replica (ended past its park time, or at
+// shutdown) gets the expired refusal from that replica at once: its client does not wait for the
+// round to expire.
+func TestAnAnswerForACallNoLongerParkedIsRefusedAtOnce(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	owner, other := replicas(t, clock, l, memory.New())
+	state := park(t, owner, "tid:oid")
+	owner.closeParks() // as at shutdown: the call ends, and its replica still takes answers
+	if reason := refusedState(served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
+		t.Errorf("an answer for an ended call: reason %q, want %s", reason, StateExpired)
+	}
+}
+
+// A resume is decided by the tool permissions at the replica it reaches, before anything is spent
+// or relayed (invariant 26): withdrawn there, its client is answered as for a hidden name, the round
+// is spent, and the call is cancelled at the replica holding it, without its answer.
+func TestAResumeWithdrawnAtAnotherReplicaEndsTheCallWhereItIsHeld(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	relay := memory.New()
+	var refused []string
+	owner, other := replicas(t, clock, l, relay, func(c *Config) {
+		c.Permit = func(r *http.Request, _ *Kind, u, name string) (string, bool) {
+			return "", r.Header.Get("X-Test-Withdrawn") == "" && u == "l" && name == "x"
+		}
+		c.Refused = func(_ *http.Request, _ *Kind, u, name string) { refused = append(refused, u+"/"+name) }
+	})
+	state := park(t, owner, "tid:oid")
+	out := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`), func(r *http.Request) { r.Header.Set("X-Test-Withdrawn", "1") })
+	if hidden := served(other, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`), func(r *http.Request) { r.Header.Set("X-Test-Withdrawn", "1") }); !reflect.DeepEqual(out, hidden) {
+		t.Errorf("the withdrawn resume got %v, want what a hidden name gets, %v", out, hidden)
+	}
+	if !slices.Equal(refused, []string{"l/x", "l/x"}) {
+		t.Errorf("refused %v, want the resume's and the hidden call's", refused)
+	}
+	endedAtUpstream(t, l)
+	if answers := len(l.Answered()); answers != 0 {
+		t.Errorf("the upstream got %d answers, want none", answers)
+	}
+	if reason := refusedState(served(owner, "tid:oid", "tools/call", resumeParams(state, "2"), elicits(`{}`))); reason != StateExpired {
+		t.Errorf("the withdrawn round resumed again at its own replica: reason %q, want %s", reason, StateExpired)
+	}
+}
+
+// puts is a store relay that records what each PutAnswer returned.
+type puts struct {
+	store.Relay
+	mu   sync.Mutex
+	errs []error
+}
+
+func (p *puts) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Time) error {
+	err := p.Relay.PutAnswer(ctx, a, now)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.errs = append(p.errs, err)
+	return err
+}
+
+// A round its own replica resumed is spent in the store relay, not only in that replica's table: an
+// answer to it at another replica is refused by the store, and nothing is relayed (invariant 27).
+func TestARoundResumedWhereItIsHeldIsSpentForEveryReplica(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2}
+	relay := &puts{Relay: memory.New()}
+	owner, other := replicas(t, clock, l, relay)
+	state := park(t, owner, "tid:oid")
+	inputRequired(t, served(owner, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)))
+	if reason := refusedState(served(other, "tid:oid", "tools/call", resumeParams(state, "2"), elicits(`{}`))); reason != StateExpired {
+		t.Errorf("round 1 answered again at another replica: reason %q, want %s", reason, StateExpired)
+	}
+	relay.mu.Lock()
+	defer relay.mu.Unlock()
+	if len(relay.errs) != 1 || !errors.Is(relay.errs[0], store.ErrConsumed) {
+		t.Errorf("the other replica's answer was put with %v, want the store to refuse it as spent", relay.errs)
+	}
+}
+
+// A round answered at once at the replica holding its call and at another resumes the call once:
+// the replica holding it spends the round in the store before it resumes, so one of the two is
+// refused, whichever is first.
+func TestARoundAnsweredAtBothReplicasAtOnceResumesTheCallOnce(t *testing.T) {
+	for range 20 {
+		clock := fakeclock.New(time.Now())
+		l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+		owner, other := replicas(t, clock, l, memory.New())
+		state := park(t, owner, "tid:oid")
+		var wg sync.WaitGroup
+		outs := make([]map[string]any, 2)
+		for i, g := range []*Gateway{owner, other} {
+			wg.Go(func() { outs[i] = served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)) })
+		}
+		wg.Wait()
+		resumed := 0
+		for _, out := range outs {
+			if refusedState(out) != StateExpired {
+				resumed++
+			}
+		}
+		if answers := len(l.Answered()); resumed != 1 || answers != 1 {
+			t.Fatalf("answered %v: %d resumed, the upstream got %d answers; want one of each", outs, resumed, answers)
+		}
+	}
+}

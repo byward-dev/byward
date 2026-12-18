@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/token"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -21,10 +22,9 @@ type Parks struct {
 	// Box seals the requestState given to the client, under a purpose of its own
 	// (token.PurposeRequestState). Nil: no call is parked, and no upstream is told of elicitation.
 	Box *token.Box
-	// Shared is a store shared by several replicas (PostgreSQL). Until the store relay carries an
-	// answer to the replica holding its call (#977), no upstream is told of elicitation, so none
-	// asks (interim E).
-	Shared bool
+	// Relay seals what the store relay carries for a parked call (token.PurposeRelay): the answer
+	// to the replica holding the call, and its outcome back. Needed with Config.Relay.
+	Relay *token.Box
 	// PerCaller is the most calls one caller may have parked on one upstream, at least 1: past it the
 	// upstream's elicitation is refused, so one caller who never answers cannot hold every in-flight
 	// slot of an upstream for ParkTime.
@@ -53,15 +53,26 @@ const (
 )
 
 // stateClaims are what a requestState binds: the park, its caller, the call's method and the name
-// the client called, the round, and the replica holding the call.
+// the client called, the round, the replica holding the call, the upstream and the item's own name
+// there, and when the round expires. Any replica the answer reaches decides the tool permissions
+// and audits from them, without the replica holding the call (§11, invariant 26).
 type stateClaims struct {
-	Park    string `json:"p"`
-	Caller  string `json:"c"`
-	Method  string `json:"m"`
-	Name    string `json:"n"`
-	Round   int    `json:"r"`
-	Replica string `json:"x"`
+	Park     string `json:"p"`
+	Caller   string `json:"c"`
+	Method   string `json:"m"`
+	Name     string `json:"n"`
+	Round    int    `json:"r"`
+	Replica  string `json:"x"`
+	Upstream string `json:"u"`
+	Original string `json:"o"`
+	Expires  int64  `json:"e"` // Unix seconds, as the box's own expiry
 }
+
+// round is the store relay's name for the round c resumes.
+func (c stateClaims) round() store.RelayRound { return store.RelayRound{Park: c.Park, Round: c.Round} }
+
+// expires is when the round c resumes expires.
+func (c stateClaims) expires() time.Time { return time.Unix(c.Expires, 0) }
 
 // parked is a call waiting for its client's answer to the upstream's elicitation.
 type parked struct {
@@ -72,6 +83,12 @@ type parked struct {
 	round                    int
 	elicitID                 json.RawMessage
 	timer                    *time.Timer
+}
+
+// end ends p, taken from its table: its park timer stops, and the call is cancelled at its upstream.
+func (p *parked) end() {
+	p.timer.Stop()
+	p.x.stop()
 }
 
 // parkTable holds the calls parked on this replica (ReplicaLocal).
@@ -154,11 +171,12 @@ func stateOf(params map[string]json.RawMessage) (string, bool) {
 // client answers or ParkFor passes. name is the name the client called.
 func (g *Gateway) park(w http.ResponseWriter, req request, k *Kind, e *entry, name string, x *exchange, ask []byte) {
 	p := &parked{x: x, id: randomID(), caller: req.caller, method: k.call, name: name, upstream: e.upstream, original: e.original, k: k}
-	g.hold(w, req, p, ask)
+	writeJSON(w, http.StatusOK, g.hold(req.r.Context(), p, ask, req.id))
 }
 
-// hold parks p on ask, the upstream's elicitation/create, for its next round.
-func (g *Gateway) hold(w http.ResponseWriter, req request, p *parked, ask []byte) {
+// hold parks p on ask, the upstream's elicitation/create, for its next round, and is the answer to
+// the request id: the input request with its requestState, or the upstream unavailable.
+func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMessage) []byte {
 	var m struct {
 		ID     json.RawMessage `json:"id"`
 		Params json.RawMessage `json:"params"`
@@ -167,8 +185,10 @@ func (g *Gateway) hold(w http.ResponseWriter, req request, p *parked, ask []byte
 	p.x.unbind()                // the call outlives this request now
 	p.round++
 	p.elicitID = m.ID
-	claims := stateClaims{Park: p.id, Caller: p.caller, Method: p.method, Name: p.name, Round: p.round, Replica: g.replica}
-	sealed, err := g.c.Parks.Box.SealJSON(claims, g.c.Now().Add(g.c.ParkFor))
+	exp := g.c.Now().Add(g.c.ParkFor)
+	claims := stateClaims{Park: p.id, Caller: p.caller, Method: p.method, Name: p.name, Round: p.round, Replica: g.replica,
+		Upstream: p.upstream, Original: p.original, Expires: exp.Unix()}
+	sealed, err := g.c.Parks.Box.SealJSON(claims, exp)
 	if err == nil {
 		id, round := p.id, p.round
 		p.timer = time.AfterFunc(g.c.ParkFor, func() { // set before put: whoever takes p stops it
@@ -182,20 +202,19 @@ func (g *Gateway) hold(w http.ResponseWriter, req request, p *parked, ask []byte
 		}
 	}
 	if err != nil {
-		g.c.Log.WarnContext(req.r.Context(), "gateway call not parked", "upstream", p.upstream, "error", err)
+		g.c.Log.WarnContext(ctx, "gateway call not parked", "upstream", p.upstream, "error", err)
 		p.x.stop()
-		writeJSON(w, http.StatusOK, unavailable(req.id, p.k, p.upstream))
-		return
+		return unavailable(id, p.k, p.upstream)
 	}
 	params := m.Params
 	if params == nil {
 		params = json.RawMessage(`{}`)
 	}
-	writeResult(w, req.id, answer.Encode(map[string]any{
+	return response{Result: answer.Encode(map[string]any{
 		"resultType":    "input_required",
 		"inputRequests": map[string]any{inputKey: map[string]any{"method": "elicitation/create", "params": params}},
 		"requestState":  statePrefix + sealed,
-	}))
+	})}.withID(id)
 }
 
 // resume answers req, a call that carries a requestState of byward's, sealed: the client's answer
@@ -230,64 +249,104 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeInvalidParams, "Invalid params: inputResponses lacks the "+inputKey+" answer, as an object"))
 		return
 	}
-	var p *parked
-	if c.Replica == g.replica {
-		p = g.parks.take(c.Park, c.Round)
-	}
-	if p == nil {
-		g.refuseState(w, req, StateExpired)
-		return
-	}
-	p.timer.Stop()
-	x := p.x
-	x.client, x.r, x.unbind = req.r.Context(), req.r, context.AfterFunc(req.r.Context(), x.cancel) // the call is this request's now
 	rule := ""
-	if g.c.Permit != nil { // a resume is a request: decided again from the caller's current token (§11, invariant 26)
+	if g.c.Permit != nil { // a resume is a request: decided again from the caller's current token, before any spend or relay (§11, invariant 26)
 		var allowed bool
-		if rule, allowed = g.c.Permit(req.r, k, p.upstream, p.original); !allowed {
-			x.stop()
+		if rule, allowed = g.c.Permit(req.r, k, c.Upstream, c.Original); !allowed {
+			g.withdraw(req.r.Context(), c)
 			if g.c.Refused != nil {
-				g.c.Refused(req.r, k, p.upstream, p.original)
+				g.c.Refused(req.r, k, c.Upstream, c.Original)
 			}
 			writeJSON(w, http.StatusOK, unknown(req.id, k, name)) // as route answers a hidden name
 			return
 		}
 	}
-	if g.c.Routed != nil {
-		g.c.Routed(req.r, k, p.upstream, p.original, rule)
-	}
-	if err := x.answer(p.elicitID, result); err != nil {
-		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", p.upstream, "error", err)
-		x.stop()
-		writeJSON(w, http.StatusOK, unavailable(req.id, k, p.upstream))
+	if c.Replica != g.replica {
+		if g.c.Relay == nil {
+			g.refuseState(w, req, StateExpired)
+			return
+		}
+		g.relayAnswer(w, req, k, c, rule, result) // relay.go
 		return
+	}
+	if !g.spend(req.r.Context(), c) {
+		g.refuseState(w, req, StateExpired)
+		return
+	}
+	p := g.parks.take(c.Park, c.Round)
+	if p == nil {
+		g.refuseState(w, req, StateExpired)
+		return
+	}
+	p.timer.Stop()
+	if g.c.Routed != nil {
+		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
+	}
+	links := func(res response) response { return g.prefixLinks(req, k, p.upstream, res) }
+	writeJSON(w, http.StatusOK, g.proceed(req.r.Context(), req.r, p, result, req.id, links))
+}
+
+// proceed sends result, the client's answer, to p's upstream for its elicitation, and is the answer
+// to the request id: the call's result, its next round's input request, or the upstream
+// unavailable. ctx is the call's now: the resuming request's, or at the replica holding a call
+// whose answer came through the store relay, the round's (relay.go); r is the request it is
+// bound to, for the record of a request of the upstream's refused. links prefixes the result's
+// resource links for the caller's request (links.go); nil leaves them for the replica the request
+// reached, which has it.
+func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, result, id json.RawMessage, links func(response) response) []byte {
+	x := p.x
+	x.client, x.r, x.unbind = ctx, r, context.AfterFunc(ctx, x.cancel) // the call is this request's now
+	if err := x.answer(p.elicitID, result); err != nil {
+		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
+		x.stop()
+		return unavailable(id, p.k, p.upstream)
 	}
 	ev := x.next()
 	if ev.ask != nil {
-		g.hold(w, req, p, ev.ask)
-		return
+		return g.hold(ctx, p, ev.ask, id)
 	}
 	res, err := x.finish(ev)
 	if err != nil {
-		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", p.upstream, "error", err)
-		writeJSON(w, http.StatusOK, unavailable(req.id, k, p.upstream))
+		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
+		return unavailable(id, p.k, p.upstream)
+	}
+	if links != nil {
+		res = links(res)
+	}
+	return res.withID(id)
+}
+
+// withdraw ends the call c resumes, which the tool permissions refused: here, it is taken and
+// cancelled at its upstream; at another replica, a refusal relayed there does the same, and spends
+// the round.
+func (g *Gateway) withdraw(ctx context.Context, c stateClaims) {
+	if c.Replica != g.replica {
+		if g.c.Relay != nil {
+			g.relayRefusal(ctx, c) // relay.go
+		}
 		return
 	}
-	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, p.upstream, res).withID(req.id))
+	if p := g.parks.take(c.Park, c.Round); p != nil {
+		p.end()
+	}
 }
 
 // refuseState answers a requestState of byward's that resumes nothing: -32602 with the reason and a
 // hint to call again, over HTTP 200. Never -32020, which makes the SDKs restart the call and ask the
 // user again, nor a 5xx or a 429 (§3 as amended, research Q1).
 func (g *Gateway) refuseState(w http.ResponseWriter, req request, reason string) {
-	writeJSON(w, http.StatusOK, answer.ErrorWithData(req.id, mcpmessage.CodeInvalidParams, "Invalid or expired requestState",
-		map[string]any{"reason": reason, "hint": "call the tool again without requestState"}))
+	writeJSON(w, http.StatusOK, stateRefusal(req.id, reason))
+}
+
+// stateRefusal is refuseState's answer to the request id.
+func stateRefusal(id json.RawMessage, reason string) []byte {
+	return answer.ErrorWithData(id, mcpmessage.CodeInvalidParams, "Invalid or expired requestState",
+		map[string]any{"reason": reason, "hint": "call the tool again without requestState"})
 }
 
 // closeParks ends every parked call, at shutdown: each is cancelled at its upstream.
 func (g *Gateway) closeParks() {
 	for _, p := range g.parks.close() {
-		p.timer.Stop()
-		p.x.stop()
+		p.end()
 	}
 }

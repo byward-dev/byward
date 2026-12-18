@@ -31,7 +31,9 @@ type RelayAnswer struct {
 	Owner, Waiter string
 	// Sealed is the answer, sealed by the gateway: the store never reads it.
 	Sealed []byte
-	// Expires is when the round ends, with its park; a round is spent until then.
+	// Expires is when a's rows expire: its round is spent, and its answer and outcome held, until
+	// then. The gateway gives its round's expiry and then the park time again, so a call answered
+	// late in its round still gets its outcome back.
 	Expires time.Time
 }
 
@@ -82,7 +84,7 @@ func CheckOutcome(r RelayRound, sealed []byte) error {
 // Each round is spent once, across the replicas: by the owner's own resume (SpendRound) or by an
 // answer given elsewhere (PutAnswer). An answer is then taken once, by its owner, or taken back by
 // its waiter when no owner took it; a taken answer gets one outcome, taken once by its waiter. Every
-// row is spent, answered or outcome until the round's expiry, after which none is returned and
+// row is spent, answered or outcome until its expiry, after which none is returned and
 // Collect deletes it. Polling is how a replica finds what is addressed to it; Wakeups only tells it
 // sooner. A call under an ended context returns the context's error and changes nothing, as Store's.
 type Relay interface {
