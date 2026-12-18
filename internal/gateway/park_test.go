@@ -71,53 +71,108 @@ func park(t *testing.T, g http.Handler, subject string) string {
 
 // resumeParams are the params of a call l_x that answers state with an accepted elicitation.
 func resumeParams(state, n string) string {
-	return `"name":"l_x","requestState":"` + state + `","inputResponses":{"elicitation":{"action":"accept","content":{"n":` + n + `}}}`
+	return resumeOf(`"name":"l_x"`, state, n)
 }
 
-// A call whose upstream asks for an elicitation is parked: its client, which declared elicitation,
-// gets input_required with byward's requestState, and its answer goes to the upstream as the answer
-// to the upstream's own request, on the call's own in-flight slot (WithinCall), round after round,
-// until the call's result (§3 as amended, design D). The call outlives each request that carries it.
-// Each state is spent once: a replay, of a round already answered while the next is parked or of a
-// call that ended, resumes nothing and reaches no upstream.
+// resumeOf are call, the params naming a call, answering state with an accepted elicitation.
+func resumeOf(call, state, n string) string {
+	return call + `,"requestState":"` + state + `","inputResponses":{"elicitation":{"action":"accept","content":{"n":` + n + `}}}`
+}
+
+// parkKind is a kind whose calls park: the params naming the legacy upstream's item x as the caller
+// calls it, the upstream's own name for it, and the text of a complete answer to its call.
+type parkKind struct {
+	k    *Kind
+	call string
+	own  string
+	text func(out map[string]any) string
+}
+
+// parkKinds are the three kinds that park (parkable), each calling the fakelegacy.Upstream's x. Their
+// texts read a result as TestPromptsAndResourcesAreMergedUnderPrefixedNamesAndEachReachesOnlyItsOwnUpstream's
+// answerPath does (a second copy).
+var parkKinds = []parkKind{
+	{Tools, `"name":"l_x"`, "x", answerText},
+	{Prompts, `"name":"l_x"`, "x", func(out map[string]any) string {
+		res, _ := out["result"].(map[string]any)
+		msgs, _ := res["messages"].([]any)
+		if len(msgs) == 0 {
+			return fmt.Sprint(out)
+		}
+		content, _ := msgs[0].(map[string]any)["content"].(map[string]any)
+		text, _ := content["text"].(string)
+		return text
+	}},
+	{Resources, `"uri":"l+file:///x"`, "file:///x", func(out map[string]any) string {
+		res, _ := out["result"].(map[string]any)
+		contents, _ := res["contents"].([]any)
+		if len(contents) == 0 {
+			return fmt.Sprint(out)
+		}
+		text, _ := contents[0].(map[string]any)["text"].(string)
+		return text
+	}},
+}
+
+// A call whose upstream asks for an elicitation is parked, a tool's, a prompt's or a resource's: its
+// client, which declared elicitation, gets input_required with byward's requestState, and its answer
+// goes to the upstream as the answer to the upstream's own request, on the call's own in-flight slot
+// (WithinCall), round after round, until the call's result (§3 as amended, design D). The call
+// outlives each request that carries it. Each state resumes only a call of its own kind, and is spent
+// once: a replay, of a round already answered while the next is parked or of a call that ended,
+// resumes nothing and reaches no upstream.
 func TestACallParksOnTheUpstreamsElicitationAndTheClientsAnswersResumeIt(t *testing.T) {
-	clock := fakeclock.New(time.Now())
-	l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2, WithinCall: WithinCall}
-	g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) { c.Parks.PerCaller = 1 }) // each round's answer frees its place
-	out := served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`))
-	first := inputRequired(t, out)
-	ask := out["result"].(map[string]any)["inputRequests"].(map[string]any)["elicitation"].(map[string]any)
-	if msg, _ := ask["params"].(map[string]any)["message"].(string); msg != "round 1" {
-		t.Errorf("the input request asks %v, want the upstream's own params", ask)
-	}
-	second := inputRequired(t, served(g, "tid:oid", "tools/call", resumeParams(first, "1"), elicits(`{}`)))
-	if second == first {
-		t.Error("the second round's requestState is the first's")
-	}
-	sent := len(l.SentFrom(0))
-	if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(first, "9"), elicits(`{}`))); reason != StateExpired || len(l.SentFrom(sent)) != 0 {
-		t.Errorf("round 1's state, replayed while round 2 is parked: reason %q and %d upstream requests, want %s and none", reason, len(l.SentFrom(sent)), StateExpired)
-	}
-	text := answerText(served(g, "tid:oid", "tools/call", resumeParams(second, "2"), elicits(`{}`)))
-	for _, w := range []string{`s1:x:`, `{"id":"up-1","jsonrpc":"2.0","result":{"action":"accept","content":{"n":1}}}`, `{"id":"up-2","jsonrpc":"2.0","result":{"action":"accept","content":{"n":2}}}`} {
-		if !strings.Contains(text, w) {
-			t.Errorf("the call answered %s, want it to hold %s", text, w)
-		}
-	}
-	l.Lock()
-	caps, outside := slices.Clone(l.Caps), l.Outside
-	l.Unlock()
-	if len(caps) != 1 || caps[0] != `{"elicitation":{}}` || outside != 0 {
-		t.Errorf("sessions declared %v, %d answers outside their call's slot; want one declaring elicitation, none outside", caps, outside)
-	}
-	sent = len(l.SentFrom(0))
-	for _, state := range []string{first, second} {
-		if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(state, "3"), elicits(`{}`))); reason != StateExpired {
-			t.Errorf("a state replayed after its call ended: reason %q, want %s", reason, StateExpired)
-		}
-	}
-	if len(l.SentFrom(sent)) != 0 {
-		t.Errorf("replays sent the upstream %d requests, want none", len(l.SentFrom(sent)))
+	for i, pk := range parkKinds {
+		other := parkKinds[(i+1)%len(parkKinds)]
+		t.Run(pk.k.Noun, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2, WithinCall: WithinCall}
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) { c.Parks.PerCaller = 1 }) // each round's answer frees its place
+			method := pk.k.call
+			out := served(g, "tid:oid", method, pk.call, elicits(`{}`))
+			first := inputRequired(t, out)
+			ask := out["result"].(map[string]any)["inputRequests"].(map[string]any)["elicitation"].(map[string]any)
+			if msg, _ := ask["params"].(map[string]any)["message"].(string); msg != "round 1" {
+				t.Errorf("the input request asks %v, want the upstream's own params", ask)
+			}
+			sent := len(l.SentFrom(0))
+			if reason := refusedState(served(g, "tid:oid", other.k.call, resumeOf(other.call, first, "1"), elicits(`{}`))); reason != StateOtherCall || len(l.SentFrom(sent)) != 0 {
+				t.Errorf("the state resumed as a %s: reason %q and %d upstream requests, want %s and none", other.k.Noun, reason, len(l.SentFrom(sent)), StateOtherCall)
+			}
+			second := inputRequired(t, served(g, "tid:oid", method, resumeOf(pk.call, first, "1"), elicits(`{}`)))
+			if second == first {
+				t.Error("the second round's requestState is the first's")
+			}
+			sent = len(l.SentFrom(0))
+			if reason := refusedState(served(g, "tid:oid", method, resumeOf(pk.call, first, "9"), elicits(`{}`))); reason != StateExpired || len(l.SentFrom(sent)) != 0 {
+				t.Errorf("round 1's state, replayed while round 2 is parked: reason %q and %d upstream requests, want %s and none", reason, len(l.SentFrom(sent)), StateExpired)
+			}
+			done := served(g, "tid:oid", method, resumeOf(pk.call, second, "2"), elicits(`{}`))
+			if done["id"] != float64(7) {
+				t.Errorf("the call's result answered request %v, want the resume's, 7", done["id"])
+			}
+			text := pk.text(done)
+			for _, w := range []string{"s1:" + pk.own + ":", `{"id":"up-1","jsonrpc":"2.0","result":{"action":"accept","content":{"n":1}}}`, `{"id":"up-2","jsonrpc":"2.0","result":{"action":"accept","content":{"n":2}}}`} {
+				if !strings.Contains(text, w) {
+					t.Errorf("the call answered %s, want it to hold %s", text, w)
+				}
+			}
+			l.Lock()
+			caps, outside := slices.Clone(l.Caps), l.Outside
+			l.Unlock()
+			if len(caps) != 1 || caps[0] != `{"elicitation":{}}` || outside != 0 {
+				t.Errorf("sessions declared %v, %d answers outside their call's slot; want one declaring elicitation, none outside", caps, outside)
+			}
+			sent = len(l.SentFrom(0))
+			for _, state := range []string{first, second} {
+				if reason := refusedState(served(g, "tid:oid", method, resumeOf(pk.call, state, "3"), elicits(`{}`))); reason != StateExpired {
+					t.Errorf("a state replayed after its call ended: reason %q, want %s", reason, StateExpired)
+				}
+			}
+			if len(l.SentFrom(sent)) != 0 {
+				t.Errorf("replays sent the upstream %d requests, want none", len(l.SentFrom(sent)))
+			}
+		})
 	}
 }
 
@@ -362,7 +417,7 @@ func readers() int {
 	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "gateway.(*exchange).read(")
 }
 
-// endedAtUpstream waits until l has been told call 3 is cancelled (1 is initialize, 2 tools/list) and
+// endedAtUpstream waits until l has been told call 3 is cancelled (1 is initialize, 2 the kind's list) and
 // every call's handler returned, which frees its in-flight slot, or fails t.
 func endedAtUpstream(t *testing.T, l *fakelegacy.Upstream) {
 	t.Helper()
@@ -455,85 +510,155 @@ func TestAResumedCallItsClientGivesUpOnIsCancelled(t *testing.T) {
 	freed(t, g, clock, l, "s1")
 }
 
-// A parked call whose answer the upstream does not acknowledge ends: its client gets unavailable, and
-// the call is cancelled at the upstream.
-func TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds(t *testing.T) {
-	clock := fakeclock.New(time.Now())
-	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-	g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
-	state := park(t, g, "tid:oid")
-	l.Lock()
-	l.FailAck = http.StatusInternalServerError
-	l.Unlock()
-	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.Contains(text, "temporarily unavailable") {
-		t.Errorf("the resumed call answered %s, want the upstream unavailable", text)
+// unavailableIn fails t unless out is the upstream l's unavailable answer to request 7 (postAs's ID)
+// in pk's kind's shape: a tool's result with isError, a prompt's or resource's JSON-RPC error -32603
+// and no result.
+func unavailableIn(t *testing.T, pk parkKind, out map[string]any) {
+	t.Helper()
+	res, _ := out["result"].(map[string]any)
+	e, _ := out["error"].(map[string]any)
+	msg, _ := e["message"].(string)
+	if out["id"] != float64(7) || pk.k == Tools && (res["isError"] != true || !strings.Contains(callText(res), "The upstream l is temporarily unavailable")) ||
+		pk.k != Tools && (res != nil || e["code"] != float64(-32603) || !strings.Contains(msg, "The upstream l is temporarily unavailable")) {
+		t.Errorf("the %s answered %v, want the upstream l unavailable in a %s's shape", pk.k.Noun, out, pk.k.Noun)
 	}
-	endedAtUpstream(t, l)
+}
+
+// A parked call whose answer the upstream does not acknowledge ends: its client gets unavailable in
+// its kind's shape, and the call is cancelled at the upstream.
+func TestAParkedCallWhoseAnswerTheUpstreamRefusesEnds(t *testing.T) {
+	for _, pk := range parkKinds {
+		t.Run(pk.k.Noun, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false))
+			state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+			l.Lock()
+			l.FailAck = http.StatusInternalServerError
+			l.Unlock()
+			unavailableIn(t, pk, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)))
+			endedAtUpstream(t, l)
+		})
+	}
+}
+
+// A resumed call whose upstream acknowledges the answer and then fails its call, here with a result
+// over MaxCallBytes, ends: its client, still waiting, gets unavailable in its kind's shape.
+func TestAResumedCallWhoseUpstreamThenFailsIsUnavailable(t *testing.T) {
+	for _, pk := range parkKinds {
+		t.Run(pk.k.Noun, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", CallPad: 2000}
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) { c.MaxCallBytes = 1000 })
+			state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+			unavailableIn(t, pk, served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)))
+			l.Lock()
+			answers := len(l.Answers)
+			l.Unlock()
+			if answers != 1 {
+				t.Errorf("the upstream got %d answers, want the one it acknowledged", answers)
+			}
+		})
+	}
+}
+
+// A call that cannot be parked, its requestState not sealed (here by a box whose clock is a park time
+// ahead, so every state would be expired), is not answered input_required: its client gets
+// unavailable in its kind's shape, and the call is cancelled at the upstream.
+func TestACallThatCannotBeParkedIsUnavailable(t *testing.T) {
+	for _, pk := range parkKinds {
+		t.Run(pk.k.Noun, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+			g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) {
+				ahead := func() time.Time { return clock.Now().Add(c.ParkFor) }
+				box, err := token.NewBox(legacyRing(t), token.PurposeRequestState, ahead)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.Parks.Box = box
+			})
+			unavailableIn(t, pk, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+			endedAtUpstream(t, l)
+		})
+	}
 }
 
 // A resume is a request, so the tool permissions decide it again from the caller's current token
-// (§11, invariant 26), carried here by each request's own header: still allowed, it is routed under
-// the rule that allows it now; withdrawn while the call was parked, the resume is answered as a
-// hidden name is, told to Refused, and the call is cancelled at the upstream, which never gets the
+// (§11, invariant 26), carried here by each request's own header, for a tool, a prompt or a resource
+// alike, under its own kind: still allowed, it is routed under the rule that allows it now; withdrawn
+// while the call was parked, the resume is answered as a hidden name is, told to Refused with its
+// kind and the resume's own request, and the call is cancelled at the upstream, which never gets the
 // answer. With no tool permissions, each resume is routed under no rule.
 func TestAResumeIsDecidedAgainByTheToolPermissions(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		noRules bool   // Config.Permit is nil: no upstream has tool permissions
-		atPark  string // the rule that allows the call when it parks
-		atRetry string // the rule that allows it at the resume; withdrawn when ""
-		routed  []string
-		refused []string
-	}{
-		{"still allowed", false, "rule-1", "rule-2", []string{"l/x rule-1", "l/x rule-2"}, nil},
-		{"withdrawn", false, "rule-1", "", []string{"l/x rule-1"}, []string{"l/x "}},
-		{"no tool permissions", true, "", "any", []string{"l/x ", "l/x "}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			clock := fakeclock.New(time.Now())
-			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-			// token is a request whose caller's token grants rule; none when "".
-			token := func(rule string) func(*http.Request) {
-				return func(r *http.Request) {
-					if rule != "" {
-						r.Header.Set("X-Test-Rule", rule)
+	for _, pk := range parkKinds {
+		for _, tc := range []struct {
+			name    string
+			noRules bool     // Config.Permit is nil: no upstream has tool permissions
+			atPark  string   // the rule that allows the call when it parks
+			atRetry string   // the rule that allows it at the resume; withdrawn when ""
+			routed  []string // "<rule> <the request's token>", after "<noun> l/<own name> "
+			refused []string // "<the request's token>", after "<noun> l/<own name> "
+		}{
+			{"still allowed", false, "rule-1", "rule-2", []string{"rule-1 rule-1", "rule-2 rule-2"}, nil},
+			{"withdrawn", false, "rule-1", "", []string{"rule-1 rule-1"}, []string{""}},
+			{"no tool permissions", true, "", "any", []string{" ", " any"}, nil},
+		} {
+			t.Run(pk.k.Noun+"/"+tc.name, func(t *testing.T) {
+				clock := fakeclock.New(time.Now())
+				l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+				// token is a request whose caller's token grants rule; none when "".
+				token := func(rule string) func(*http.Request) {
+					return func(r *http.Request) {
+						if rule != "" {
+							r.Header.Set("X-Test-Rule", rule)
+						}
 					}
 				}
-			}
-			var routed, refused []string // as TestARefusedNameIsMissingFromListsAndAnsweredAsOneNoUpstreamServes records it
-			g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) {
-				if !tc.noRules {
-					c.Permit = func(r *http.Request, _ *Kind, u, name string) (string, bool) { // the upstream's own name, as route asks it
-						rule := r.Header.Get("X-Test-Rule")
-						return rule, rule != "" && u == "l" && name == "x"
+				var routed, refused []string // as TestARefusedNameIsMissingFromListsAndAnsweredAsOneNoUpstreamServes records it
+				g := legacyUpGateway(t, clock, l, withParks(t, clock, false), func(c *Config) {
+					if !tc.noRules {
+						c.Permit = func(r *http.Request, k *Kind, u, name string) (string, bool) { // the upstream's own name, as route asks it
+							rule := r.Header.Get("X-Test-Rule")
+							return rule, rule != "" && k == pk.k && u == "l" && name == pk.own
+						}
 					}
+					c.Refused = func(r *http.Request, k *Kind, u, name string) { // with the token of the request refused
+						refused = append(refused, k.Noun+" "+u+"/"+name+" "+r.Header.Get("X-Test-Rule"))
+					}
+					c.Routed = func(r *http.Request, k *Kind, u, name, rule string) {
+						routed = append(routed, k.Noun+" "+u+"/"+name+" "+rule+" "+r.Header.Get("X-Test-Rule"))
+					}
+				})
+				prefixed := func(s []string) []string {
+					var out []string
+					for _, e := range s {
+						out = append(out, pk.k.Noun+" l/"+pk.own+" "+e)
+					}
+					return out
 				}
-				c.Refused = func(r *http.Request, _ *Kind, u, name string) { // with the token of the request refused
-					refused = append(refused, u+"/"+name+" "+r.Header.Get("X-Test-Rule"))
+				first := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`), token(tc.atPark)))
+				out := served(g, "tid:oid", pk.k.call, resumeOf(pk.call, first, "1"), elicits(`{}`), token(tc.atRetry))
+				if want, wantRefused := prefixed(tc.routed), prefixed(tc.refused); !slices.Equal(routed, want) || !slices.Equal(refused, wantRefused) {
+					t.Errorf("routed %q and refused %q, want %q and %q", routed, refused, want, wantRefused)
 				}
-				c.Routed = func(_ *http.Request, _ *Kind, u, name, rule string) { routed = append(routed, u+"/"+name+" "+rule) }
+				if tc.atRetry != "" {
+					if res, _ := out["result"].(map[string]any); res["resultType"] != "complete" || !strings.HasPrefix(pk.text(out), "s1:"+pk.own+":") {
+						t.Errorf("the resume got %v, want the call's result", out)
+					}
+					return
+				}
+				if hidden := served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)); !reflect.DeepEqual(out, hidden) {
+					t.Errorf("the withdrawn resume got %v, want what a hidden name gets, %v", out, hidden)
+				}
+				endedAtUpstream(t, l)
+				l.Lock()
+				defer l.Unlock()
+				if len(l.Answers) != 0 {
+					t.Errorf("the upstream got the withdrawn resume's answer: %v, want none", l.Answers)
+				}
 			})
-			first := inputRequired(t, served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`), token(tc.atPark)))
-			out := served(g, "tid:oid", "tools/call", resumeParams(first, "1"), elicits(`{}`), token(tc.atRetry))
-			if !slices.Equal(routed, tc.routed) || !slices.Equal(refused, tc.refused) {
-				t.Errorf("routed %v and refused %v, want %v and %v", routed, refused, tc.routed, tc.refused)
-			}
-			if tc.atRetry != "" {
-				if res, _ := out["result"].(map[string]any); res["resultType"] != "complete" {
-					t.Errorf("the resume got %v, want the call's result", out)
-				}
-				return
-			}
-			if hidden := served(g, "tid:oid", "tools/call", `"name":"l_x"`, elicits(`{}`)); !reflect.DeepEqual(out, hidden) {
-				t.Errorf("the withdrawn resume got %v, want what a hidden name gets, %v", out, hidden)
-			}
-			endedAtUpstream(t, l)
-			l.Lock()
-			defer l.Unlock()
-			if len(l.Answers) != 0 {
-				t.Errorf("the upstream got the withdrawn resume's answer: %v, want none", l.Answers)
-			}
-		})
+		}
 	}
 }
 
