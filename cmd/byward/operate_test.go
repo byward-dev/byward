@@ -30,7 +30,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
-const tenant = "11111111-2222-3333-4444-555555555555"
+const tenant = "a1111111-2222-3333-4444-555555555555"
 
 type refusing struct{}
 
@@ -298,8 +298,8 @@ func TestCheckOfflineAndDoctorExit2OnAConfigurationErrorAndCheckNothing(t *testi
 // useFakes points doctor at a fake Entra that knows authEnv's app, and at proxy for the self-probe.
 func useFakes(t *testing.T, proxy http.RoundTripper) {
 	t.Helper()
-	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithTenantID("00000000-0000-0000-0000-000000000001"),
-		fakeidp.WithClient(fakeidp.Client{ID: "00000000-0000-0000-0000-000000000002", Secrets: []string{entraSecret}}))
+	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithTenantID("00000000-0000-0000-0000-0000000000a1"),
+		fakeidp.WithClient(fakeidp.Client{ID: "00000000-0000-0000-0000-0000000000a2", Secrets: []string{entraSecret}}))
 	old := doctorOptions // keeps TestMain's resolver and upstream proxy, so no test reaches the network
 	doctorOptions.IdP, doctorOptions.Proxy = fake.HTTPClient(), &http.Client{Transport: proxy}
 	t.Cleanup(func() { doctorOptions = old })

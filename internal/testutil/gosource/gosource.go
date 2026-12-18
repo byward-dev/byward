@@ -18,6 +18,18 @@ var SkippedDirs = []string{"testdata", "vendor", "node_modules", "bin", "dist", 
 // constraints are not applied.
 func Tree(t testing.TB, root string) []string {
 	t.Helper()
+	return walk(t, root, false)
+}
+
+// TestTree is Tree of the _test.go files instead.
+func TestTree(t testing.TB, root string) []string {
+	t.Helper()
+	return walk(t, root, true)
+}
+
+// walk is Tree of the _test.go files when tests, of the other .go files when not.
+func walk(t testing.TB, root string, tests bool) []string {
+	t.Helper()
 	var out []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -29,7 +41,7 @@ func Tree(t testing.TB, root string) []string {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") != tests {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)

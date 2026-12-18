@@ -42,8 +42,8 @@ import (
 
 // The Entra tenant, app and secret authEnv configures and fixtureEntra accepts.
 const (
-	fixtureTenant   = "00000000-0000-0000-0000-000000000001"
-	fixtureClientID = "00000000-0000-0000-0000-000000000002"
+	fixtureTenant   = "00000000-0000-0000-0000-0000000000a1"
+	fixtureClientID = "00000000-0000-0000-0000-0000000000a2"
 	fixtureSecret   = "s3cret-entra"
 )
 

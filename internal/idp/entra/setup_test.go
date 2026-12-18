@@ -14,7 +14,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeaz"
 )
 
-const setupTenant = "11111111-2222-3333-4444-555555555555"
+const setupTenant = "a1111111-2222-3333-4444-555555555555"
 
 var setupInput = Setup{Tenant: setupTenant, PublicURL: "https://mcp.example.com/mcp", RedirectURL: "https://mcp.example.com/callback/entra",
 	EnvFile:     "BYWARD_ENTRA_CLIENT_ID=$APP_ID\nBYWARD_ENTRA_CLIENT_SECRET_FILE=$SECRET_FILE\nEXPIRES=$SECRET_EXPIRES_AT\n",
@@ -123,7 +123,7 @@ func TestSetupScriptKeepsTheSecretInA0600File(t *testing.T) {
 }
 
 func TestSetupScriptStopsWhenAzIsSignedInToAnotherTenant(t *testing.T) {
-	r := runSetup(t, setupInput, "99999999-9999-9999-9999-999999999999")
+	r := runSetup(t, setupInput, "f9999999-9999-9999-9999-999999999999")
 	if r.Err == nil || !strings.Contains(r.Stderr, "az login --tenant "+setupTenant) {
 		t.Fatalf("err %v stderr %q", r.Err, r.Stderr)
 	}

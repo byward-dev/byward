@@ -196,7 +196,7 @@ func TestAdminConsentURLForTheUsersTenant(t *testing.T) {
 // (AGENTS.md: named IdP endpoints are derived from config). A GUID and organizations are unchanged.
 func TestATenantCanOnlyNameATenantInTheAdminConsentURL(t *testing.T) {
 	e := newEnv(t, Config{})
-	const guid = "00000000-0000-0000-0000-000000000001"
+	const guid = "00000000-0000-0000-0000-0000000000a1"
 	for tenant, want := range map[string]string{
 		guid:            Authority + "/" + guid + "/v2.0/adminconsent",
 		Organizations:   Authority + "/organizations/v2.0/adminconsent",

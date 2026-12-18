@@ -24,7 +24,7 @@ import (
 // list's mapping is pinned in TestAGateErrorNamesTheSettingOfEachList.
 func TestInvalidGateRefusesToStartNamingTheSetting(t *testing.T) {
 	for _, setting := range []string{
-		"BYWARD_GATE_TENANTS=11111111-1111-4111-8111-111111111111", // the configured tenant is missing
+		"BYWARD_GATE_TENANTS=a1111111-1111-4111-8111-111111111111", // the configured tenant is missing
 		"BYWARD_GATE_EMAIL_DOMAINS=contoso.example",                // not with Entra
 		"BYWARD_GATE_HOSTED_DOMAINS=contoso.example",               // only with Google
 	} {
@@ -40,7 +40,7 @@ func TestInvalidGateRefusesToStartNamingTheSetting(t *testing.T) {
 
 // A gate list given by flag is named by its flag (#623); the variable rows above are its control.
 func TestAnInvalidGateListGivenByFlagIsNamedByItsFlag(t *testing.T) {
-	for _, flag := range []string{"--gate-tenants=11111111-1111-4111-8111-111111111111", "--gate-email-domains=contoso.example"} {
+	for _, flag := range []string{"--gate-tenants=a1111111-1111-4111-8111-111111111111", "--gate-email-domains=contoso.example"} {
 		name, _, _ := strings.Cut(flag, "=")
 		t.Run(name, func(t *testing.T) {
 			cfg, _, err := config.Load([]string{flag}, servedEnv(t), os.ReadFile)

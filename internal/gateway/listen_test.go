@@ -74,6 +74,7 @@ func openListen(t *testing.T, srv *httptest.Server, subject, filter, ack string)
 // listenGateway is a gateway with a hub, served to callers whose tokens live for ttl.
 func listenGateway(t *testing.T, ttl time.Duration) (*Gateway, *httptest.Server) {
 	t.Helper()
+	// one upstream: a listen is per caller, and its tests tell callers apart, not upstreams.
 	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 	g.c.Resource, g.c.Changes = "g", NewHub()
 	return g, streamServer(t, g, ttl)
@@ -127,6 +128,7 @@ func TestAListenIsAcknowledgedWithTheListKindsItHearsAndHearsOnlyThose(t *testin
 // before it is acknowledged, so a client that refetches its lists on the acknowledgement misses
 // nothing.
 func TestAChangeAsTheListenIsAcknowledgedIsHeard(t *testing.T) {
+	// one upstream: the race is between the change and the acknowledgement, of one caller's listen.
 	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 	g.c.Resource, g.c.Changes = "g", NewHub()
 	changing := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,6 +207,7 @@ func TestAListenBywardEndsGetsItsCompletionResult(t *testing.T) {
 		{"byward shuts down", time.Hour, func(_ *Gateway, _ *atomic.Bool, shutDown func()) { shutDown() }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// one upstream: how one caller's listen ends does not depend on the upstreams.
 			g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 			g.c.Resource, g.c.Changes = "g", NewHub()
 			g.c.keepAlive = 20 * time.Millisecond

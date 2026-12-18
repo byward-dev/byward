@@ -20,8 +20,8 @@ import (
 var resourcesBase = []string{
 	"BYWARD_PUBLIC_URL=https://mcp.example.com",
 	"BYWARD_RESOURCES_FILE=/etc/byward/resources.json",
-	"BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000001",
-	"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000002",
+	"BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-0000000000a1",
+	"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-0000000000a2",
 	"BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra",
 }
 
@@ -155,7 +155,7 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 			"BYWARD_PUBLIC_URL: want the origin only, such as https://mcp.example.com, beside a resources file; got a path"},
 		{"the flat app roles beside it", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_ROLES=r"},
 			"BYWARD_APP_ROLES is set, but with BYWARD_RESOURCES_FILE app-only callers are named per resource: move it into a caller set in callers (as app-roles), and name the set in a gateway resource's gate-app-callers (ADR-0036 §7)"},
-		{"the flat app client IDs beside it", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_CLIENT_IDS=00000000-0000-0000-0000-000000000003"},
+		{"the flat app client IDs beside it", file(ok), []string{"BYWARD_APP_TOKENS=entra", "BYWARD_APP_CLIENT_IDS=00000000-0000-0000-0000-0000000000a3"},
 			"BYWARD_APP_CLIENT_IDS is set, but with BYWARD_RESOURCES_FILE app-only callers are named per resource: move it into a caller set in callers (as app-client-ids)"},
 		{"a relative file", file(ok), []string{"BYWARD_RESOURCES_FILE=resources.json"}, "BYWARD_RESOURCES_FILE: want an absolute path"},
 		{"not JSON", `{"resources": [`, nil, "BYWARD_RESOURCES_FILE: want JSON, with comments and trailing commas allowed; got a file that does not parse at line 1, column 16"},
@@ -352,7 +352,7 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 		"obo-audience":                     {with(exchange, "obo-audience", "api"), http, true},
 		"obo-header":                       {with(http, "obo-header", "X-Down"), http, false},
 		"obo-header-value":                 {with(http, "obo-header-value", "bare"), http, false},
-		"gate-tenants":                     {with(http, "gate-tenants", []string{"00000000-0000-0000-0000-000000000001"}), http, false},
+		"gate-tenants":                     {with(http, "gate-tenants", []string{"00000000-0000-0000-0000-0000000000a1"}), http, false},
 		"gate-roles":                       {with(http, "gate-roles", []string{"MCP.User"}), http, false},
 		"gate-groups":                      {with(http, "gate-groups", []string{"00000000-0000-0000-0000-0000000000aa"}), http, false},
 		"gate-email-domains":               {with(http, "gate-email-domains", []string{"example.com"}), http, false},
@@ -808,7 +808,7 @@ func TestAResourcesGateRulesFillItsGateAndLeaveTheProxysAsTheyAre(t *testing.T) 
 // Without a resources file nothing changes: the flat gate settings are the proxy's gate, and the one
 // resource they make adds no rules of its own (ADR-0035 §10).
 func TestTheFlatSettingsLeaveTheResourcesGateEmpty(t *testing.T) {
-	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_GATE_ROLES=MCP.User", "BYWARD_GATE_TENANTS=00000000-0000-0000-0000-000000000001"), baseFiles)
+	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_GATE_ROLES=MCP.User", "BYWARD_GATE_TENANTS=00000000-0000-0000-0000-0000000000a1"), baseFiles)
 	if err != nil {
 		t.Fatal(err)
 	}

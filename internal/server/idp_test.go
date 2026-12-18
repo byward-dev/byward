@@ -524,7 +524,7 @@ func TestTheGateListsFollowTheIdP(t *testing.T) {
 		"google with hosted domains":   {"google", config.OIDCDefaultIssuers["google"], "BYWARD_GATE_HOSTED_DOMAINS=acme.example", nil},
 		"keycloak with hosted domains": {"keycloak", keycloak, "BYWARD_GATE_HOSTED_DOMAINS=acme.example", []string{"BYWARD_GATE_HOSTED_DOMAINS", "only with Google"}},
 		"keycloak with email domains":  {"keycloak", keycloak, "BYWARD_GATE_EMAIL_DOMAINS=acme.example", nil},
-		"keycloak with tenants":        {"keycloak", keycloak, "BYWARD_GATE_TENANTS=00000000-0000-0000-0000-000000000001", []string{"BYWARD_GATE_TENANTS", "only with Entra"}},
+		"keycloak with tenants":        {"keycloak", keycloak, "BYWARD_GATE_TENANTS=00000000-0000-0000-0000-0000000000a1", []string{"BYWARD_GATE_TENANTS", "only with Entra"}},
 		"keycloak with an empty gate":  {"keycloak", keycloak, "BYWARD_GATE_ALLOW_EMPTY=false", []string{"BYWARD_GATE_ALLOW_EMPTY"}},
 	} {
 		t.Run(name, func(t *testing.T) {

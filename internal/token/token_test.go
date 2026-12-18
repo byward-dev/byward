@@ -376,7 +376,7 @@ func TestAnAccessTokenWithoutAClientIsNotSealed(t *testing.T) {
 func TestAccessTokensFit200GroupsAndRefuse400(t *testing.T) {
 	s := newSealer(t)
 	c := claims()
-	c.Subject = "00000000-0000-0000-0000-000000000000:11111111-1111-1111-1111-111111111111"
+	c.Subject = "00000000-0000-0000-0000-000000000000:a1111111-1111-1111-1111-111111111111"
 	c.ClientID = "https://claude.ai/oauth/claude-code-client-metadata"
 	for i := range 20 {
 		c.Roles = append(c.Roles, fmt.Sprintf("byward.role-%02d", i))

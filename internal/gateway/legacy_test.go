@@ -368,6 +368,7 @@ func TestAnAnswerAskingForInputIsAToolErrorForALegacyClient(t *testing.T) {
 // #967: a gateway without a session box serves 2026-07-28 clients only: an initialize is refused as a
 // version it does not speak, and no session is opened.
 func TestAGatewayWithoutSessionsRefusesInitialize(t *testing.T) {
+	// one upstream: the initialize is refused before any upstream is asked.
 	g, _ := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 	w := legacyPost(g, "tid:oid", "", initializeBody)
 	if w.Code != http.StatusBadRequest || w.Header().Get(mcpsession.Header) != "" || !strings.Contains(w.Body.String(), "-32022") {

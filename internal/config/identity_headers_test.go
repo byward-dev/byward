@@ -32,8 +32,8 @@ func TestPlainIdentityHeadersAreOffUntilSetTrue(t *testing.T) {
 
 // The plain identity headers need an authenticated user and an HTTP upstream.
 func TestPlainIdentityHeadersRefuseWhatCannotWork(t *testing.T) {
-	entra := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-000000000001",
-		"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000002", "BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra"}
+	entra := []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_ENTRA_TENANT=00000000-0000-0000-0000-0000000000a1",
+		"BYWARD_ENTRA_CLIENT_ID=00000000-0000-0000-0000-0000000000a2", "BYWARD_ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra"}
 	for _, tc := range []struct {
 		name  string
 		args  []string
