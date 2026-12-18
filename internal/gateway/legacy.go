@@ -77,9 +77,10 @@ func (g *Gateway) legacyClient(r *http.Request, method string) bool {
 }
 
 // legacy serves a 2025-11-25 client's message msg: initialize opens a session; any other message needs
-// one, opened from its Mcp-Session-Id, and goes to the core in 2026-07-28 terms. A GET opens the
-// session's stream of list changes (stream.go), and a DELETE is answered 405 before this (ServeHTTP):
-// a sealed session cannot be ended early, which 2025-11-25 allows.
+// one, opened from its Mcp-Session-Id, and goes to the core in 2026-07-28 terms; an answer goes to the
+// upstream request it names (answerUpstream). A GET opens the session's stream of list changes
+// (stream.go), and a DELETE is answered 405 before this (ServeHTTP): a sealed session cannot be ended
+// early, which 2025-11-25 allows.
 func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.Envelope, msg []byte) {
 	ids := r.Header.Values(mcpsession.Header)
 	if env.Method == "initialize" {
@@ -113,8 +114,8 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 	case mcpmessage.KindNotification: // notifications/initialized, a cancellation: nothing is held open for them
 		w.WriteHeader(http.StatusAccepted)
 		return
-	case mcpmessage.KindResponse:
-		writeJSON(w, http.StatusBadRequest, answer.Error(nil, mcpmessage.CodeInvalidRequest, "Invalid Request: this server sent no request to answer"))
+	case mcpmessage.KindResponse: // to an upstream's request relayed on one of its POST streams
+		g.answerUpstream(w, r, st, env.ID, msg)
 		return
 	}
 	var p struct {
@@ -129,8 +130,14 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 		return
 	}
 	held := &capture{header: http.Header{}, limit: math.MaxInt64}
-	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up})
-	legacyAnswer(w, held, env.Method, env.ID)
+	out := &clientStream{w: w, ctx: r.Context(), id: env.ID, every: g.c.keepAlive}
+	defer out.end() // a retry after the answer relays nothing
+	var relay func(string, []byte) error
+	if caps := upstreamCaps(st.Caps); caps != nil && acceptsStream(r) {
+		relay = declares(caps["elicitation"], out.relay)
+	}
+	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up, relay: relay})
+	legacyAnswer(out, held, env.Method, env.ID)
 }
 
 // initialize opens a 2025-11-25 session for r's caller, from the client's initialize msg, and answers
@@ -168,7 +175,8 @@ func (g *Gateway) initialize(w http.ResponseWriter, r *http.Request, id json.Raw
 }
 
 // openUpstreams opens a session with each 2025-11-25 upstream for the client initializing st, to be
-// sealed into its session (§3 as amended, P5-1): all at once, within ListTimeout. An upstream that
+// sealed into its session (§3 as amended, P5-1): all at once, within ListTimeout, each declaring the
+// client's elicitation, which its POST streams carry (upstreamCaps). An upstream that
 // fails, speaks Version, or has not answered in time is left out, and served in a session of the
 // replica's own; a session opened that cannot be sealed, or past the bound, is ended. One without a
 // URL (stdio) is never opened here: its session would start a process no other replica can end.
@@ -177,6 +185,7 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 	ctx, cancel := context.WithTimeout(r.Context(), g.c.ListTimeout)
 	defer cancel()
 	req := request{r: coreRequest(r).WithContext(ctx), caller: st.Caller, params: modernParams(nil, st), version: Version}
+	caps := upstreamCaps(st.Caps)
 	type opened struct {
 		u Upstream
 		s *legacySession
@@ -189,7 +198,7 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 		}
 		left++
 		go func() {
-			s, err := u.st.open(conn{u: u, log: g.c.Log}, req)
+			s, err := u.st.open(conn{u: u, log: g.c.Log}, req, caps)
 			if err != nil {
 				g.c.Log.WarnContext(ctx, "gateway upstream session not opened at initialize", "upstream", u.Name, "error", err)
 			}
@@ -273,8 +282,8 @@ const metaPrefix = "io.modelcontextprotocol/"
 // modernParams are a 2025-11-25 request's params in 2026-07-28 terms: its _meta keeps the client's own
 // keys (a progress token) and gains the protocol version and client info its session holds. Any key
 // the client put under the protocol's own prefix is dropped, in any case, so it never stands beside
-// the gateway's. The upstream is told of no client capabilities: nothing carries its requests back
-// to a 2025-11-25 client yet.
+// the gateway's. A 2026-07-28 upstream is told of no client capabilities: nothing carries its
+// requests back to a 2025-11-25 client yet.
 func modernParams(params map[string]json.RawMessage, st sessionState) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(params)+1)
 	for k, v := range params {

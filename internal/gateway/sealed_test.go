@@ -27,12 +27,19 @@ const lURL = "https://l.example/mcp"
 // its sessions sealed with ring: it seals its clients' sessions with l into theirs (§10).
 func sealingGateway(t *testing.T, ring *token.KeyRing, clock *fakeclock.Clock, l http.Handler, edit ...func(*Config)) *Gateway {
 	t.Helper()
+	g, _ := sealingGatewayEvents(t, ring, clock, l, edit...)
+	return g
+}
+
+// sealingGatewayEvents is sealingGateway and the events its gateway tells, as legacyUpGatewayEvents.
+func sealingGatewayEvents(t *testing.T, ring *token.KeyRing, clock *fakeclock.Clock, l http.Handler, edit ...func(*Config)) (*Gateway, *events) {
+	t.Helper()
 	sessions, _ := legacyGateway(t, ring, clock.Now)
 	sealing := func(c *Config) {
 		c.Resource, c.Sessions = sessions.c.Resource, sessions.c.Sessions
 		c.Upstreams[0].URL = lURL
 	}
-	return legacyUpGateway(t, clock, l, append([]func(*Config){sealing}, edit...)...)
+	return legacyUpGatewayEvents(t, clock, l, append([]func(*Config){sealing}, edit...)...)
 }
 
 // sealedState is the state sid holds, as g opens it.

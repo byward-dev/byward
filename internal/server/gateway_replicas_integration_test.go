@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -330,4 +331,71 @@ func streamOf(t *testing.T, h http.Handler, r *http.Request, bearer string) <-ch
 		t.Fatalf("%s: %d", r.Method, resp.StatusCode)
 	}
 	return ssedata.Read(resp.Body)
+}
+
+// #978, ADR-0036 §3's last build step across replicas: a 2025-11-25 upstream's elicitation during a
+// call at one replica reaches the client on that call's stream, and the client's answer, posted to the
+// other replica on the same PostgreSQL store, goes into the sealed upstream session there (202) and
+// completes the call. No log line of either replica holds the answer's content.
+func TestIntegrationAnElicitationsAnswerReachesTheUpstreamThroughAnotherReplica(t *testing.T) {
+	const canary = "canary-90c2e7"
+	pgtest.Require(t)
+	img := pgtest.Images[len(pgtest.Images)-1]
+	srv := pgtest.Start(t, img.Image)
+	up := httptest.NewServer(&fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create", AskID: "9"})
+	t.Cleanup(up.Close)
+	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{
+		map[string]any{"name": "l", "upstream-url": up.URL + "/mcp"}}}}})
+	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
+	var env []string
+	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
+		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
+			env = append(env, kv)
+		}
+	}
+	cfg, _, err := config.Load(nil, append(env, "BYWARD_PUBLIC_URL="+replicaPublic, "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := startReplica(t, cfg), startReplica(t, cfg)
+	code, body := postRefresh(t, b.s, seedSignedInUser(t, a.wired, "g1", time.Now()))
+	access, _ := body["access_token"].(string)
+	if code != http.StatusOK || access == "" {
+		t.Fatalf("refresh: %d %v", code, body)
+	}
+	const target = replicaPublic + "/mcp"
+	declared := strings.Replace(legacyInitialize, `"capabilities":{}`, `"capabilities":{"elicitation":{}}`, 1)
+	w := legacyRPC(t, a.s.Public.Handler, target, access, "", declared)
+	sid := w.Header().Get(mcpsession.Header)
+	if w.Code != http.StatusOK || sid == "" {
+		t.Fatalf("initialize: %d %s", w.Code, w.Body)
+	}
+	// A real TLS listener in front of a, as in TestALegacyClientAnswersALegacyUpstreamsElicitationThroughTheServer.
+	atA := httptest.NewTLSServer(a.s.Public.Handler)
+	t.Cleanup(atA.Close)
+	req, _ := http.NewRequest(http.MethodPost, target, strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"l_y","arguments":{}}}`))
+	req.Header = mcpHeader(access)
+	req.Header.Set(mcpsession.Header, sid)
+	req.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
+	call, err := (&http.Client{Transport: &bearerOver{bearer: access, srv: atA}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = call.Body.Close() })
+	next := eventsOf(t, call.Body)
+	if asked := next(); !strings.Contains(asked, `"method":"elicitation/create"`) || !strings.Contains(asked, `"id":"l.OQ"`) {
+		t.Fatalf("first event %s, want elicitation/create with ID l.OQ (upstream l, its ID 9)", asked)
+	}
+	if w := legacyRPC(t, b.s.Public.Handler, target, access, sid, `{"jsonrpc":"2.0","id":"l.OQ","result":{"action":"accept","content":{"name":"`+canary+`"}}}`); w.Code != http.StatusAccepted {
+		t.Fatalf("the answer at the other replica: %d %s, want 202", w.Code, w.Body)
+	}
+	if final := next(); !strings.Contains(final, `"id":2`) || !strings.Contains(final, canary) {
+		t.Fatalf("the call's answer %s; want ID 2 and the upstream's report of the client's answer", final)
+	}
+	_, _ = io.Copy(io.Discard, call.Body) // the stream ends once the handler, and its audit record, is done
+	for _, r := range []*replica{a, b} {
+		if strings.Contains(r.logs.String(), canary) {
+			t.Errorf("the answer's content is logged: %s", r.logs)
+		}
+	}
 }

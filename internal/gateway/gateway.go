@@ -244,6 +244,9 @@ type request struct {
 	version string
 	sealed  map[string]sealedSession // a 2025-11-25 client's upstream sessions, by upstream name (§10)
 	optIn   map[string]bool          // the add-on extensions a 2026-07-28 request opts into; none for a 2025-11-25 client's
+	// relay passes a 2025-11-25 upstream's request, sent in a sealed session during the call, to the
+	// 2025-11-25 client on its POST stream (§3's last build step); nil when nothing can carry it.
+	relay func(upstream string, msg []byte) error
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
