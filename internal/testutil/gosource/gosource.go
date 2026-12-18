@@ -1,10 +1,13 @@
-// Package gosource lists the proxy's Go source for the tests that scan it.
+// Package gosource lists the proxy's Go source for the tests that scan it, and reads its constants.
 package gosource
 
 import (
+	"go/ast"
+	"go/token"
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -66,4 +69,31 @@ func Package(t testing.TB, dir string) []string {
 		t.Fatal(err)
 	}
 	return slices.DeleteFunc(files, func(f string) bool { return strings.HasSuffix(f, "_test.go") })
+}
+
+// StringConsts is the name and value of each constant gd declares, in order: for a test that reads a
+// closed set from its const block. A constant that is not a plain string literal fails t.
+func StringConsts(t testing.TB, gd *ast.GenDecl) [][2]string {
+	t.Helper()
+	var out [][2]string
+	for _, s := range gd.Specs {
+		vs := s.(*ast.ValueSpec)
+		for i, n := range vs.Names {
+			var lit ast.Expr
+			if i < len(vs.Values) {
+				lit = vs.Values[i]
+			}
+			b, ok := lit.(*ast.BasicLit)
+			v, err := "", strconv.ErrSyntax
+			if ok && b.Kind == token.STRING {
+				v, err = strconv.Unquote(b.Value)
+			}
+			if err != nil {
+				t.Fatalf("constant %s is not a plain string literal", n.Name)
+				return nil
+			}
+			out = append(out, [2]string{n.Name, v})
+		}
+	}
+	return out
 }

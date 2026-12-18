@@ -16,6 +16,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/testutil/golden"
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // Set BYWARD_UPDATE_GOLDEN=1 to rewrite testdata/events.golden.jsonl after an intended
@@ -120,7 +121,7 @@ func eventConsts(t *testing.T) [][2]string {
 	for _, d := range f.Decls {
 		g, ok := d.(*ast.GenDecl)
 		if ok && g.Tok == token.CONST && g.Doc != nil && strings.HasPrefix(g.Doc.Text(), "Event names.") {
-			consts = append(consts, stringConsts(t, g)...)
+			consts = append(consts, gosource.StringConsts(t, g)...)
 		}
 	}
 	if len(consts) < 20 {

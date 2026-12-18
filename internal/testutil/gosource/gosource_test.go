@@ -1,10 +1,16 @@
 package gosource
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/recordtb"
 )
 
 // Tree lists the non-test .go files under a root, relative and slash-separated, and skips dot
@@ -50,4 +56,26 @@ func tree(t *testing.T, rels ...string) string {
 		}
 	}
 	return root
+}
+
+// StringConsts reads each constant of a block as its name and unquoted value, in order; a constant
+// that is not a plain string literal (an expression, a number, a repeated spec) fails.
+func TestStringConstsReadsAConstBlocksPlainStringLiterals(t *testing.T) {
+	block := func(src string) *ast.GenDecl {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\n\nconst (\n"+src+"\n)\n", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Decls[0].(*ast.GenDecl)
+	}
+	got := StringConsts(t, block("A = \"a\"\nB, C = `b`, \"c\\x21\""))
+	if want := [][2]string{{"A", "a"}, {"B", "b"}, {"C", "c!"}}; !slices.Equal(got, want) {
+		t.Errorf("StringConsts = %q, want %q", got, want)
+	}
+	for _, src := range []string{"A = \"a\" + \"b\"", "A = 1", "A = \"a\"\nB", "A = T(\"a\")"} {
+		rep := recordtb.Run(t, func(tb testing.TB) { StringConsts(tb, block(src)) })
+		if len(rep.Fatals) != 1 || !strings.Contains(rep.Fatals[0], "not a plain string literal") {
+			t.Errorf("%q: fatals %q, want one naming a constant that is not a plain string literal", src, rep.Fatals)
+		}
+	}
 }

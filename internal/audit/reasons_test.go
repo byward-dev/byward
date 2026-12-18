@@ -73,32 +73,6 @@ const root = "../.."
 // observability is the reference page the reasons are listed in.
 const observability = root + "/docs/reference/observability.md"
 
-// stringConsts is the name and value of each constant gd declares; one that is not a plain string
-// literal fails t.
-func stringConsts(t *testing.T, gd *ast.GenDecl) [][2]string {
-	t.Helper()
-	var out [][2]string
-	for _, s := range gd.Specs {
-		vs := s.(*ast.ValueSpec)
-		for i, n := range vs.Names {
-			var lit ast.Expr
-			if i < len(vs.Values) {
-				lit = vs.Values[i]
-			}
-			b, ok := lit.(*ast.BasicLit)
-			v, err := "", strconv.ErrSyntax
-			if ok && b.Kind == token.STRING {
-				v, err = strconv.Unquote(b.Value)
-			}
-			if err != nil {
-				t.Fatalf("constant %s is not a plain string literal", n.Name)
-			}
-			out = append(out, [2]string{n.Name, v})
-		}
-	}
-	return out
-}
-
 // constBlock is the string values of the constants declared in the const block that declares first,
 // in the package at dir.
 func constBlock(t *testing.T, dir, first string) []string {
@@ -107,7 +81,7 @@ func constBlock(t *testing.T, dir, first string) []string {
 	for _, p := range gosource.Package(t, filepath.Join(root, dir)) {
 		for _, d := range parse(t, p).Decls {
 			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.CONST && declares(gd, first) {
-				for _, c := range stringConsts(t, gd) {
+				for _, c := range gosource.StringConsts(t, gd) {
 					values = append(values, c[1])
 				}
 			}
