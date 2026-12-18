@@ -273,7 +273,7 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		writeJSON(w, http.StatusOK, unavailable(req.id, k, p.upstream))
 		return
 	}
-	writeJSON(w, http.StatusOK, res.withID(req.id))
+	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, p.upstream, res).withID(req.id))
 }
 
 // refuseState answers a requestState of byward's that resumes nothing: -32602 with the reason and a

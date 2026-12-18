@@ -12,7 +12,8 @@
   #1004: §6, where `doctor` reads the hidden names); amended 2026-12-15 (#971: §14, the per-resource
   cap's startup check, and stdio upstream sessions never sealed); amended 2026-12-17 (#980: §§22, 23,
   where tool groups place a tool, the instructions, the name-length warning); amended 2026-12-18
-  (#971, after #970: §14, no GET listener in a stdio upstream's session)
+  (#971, after #970: §14, no GET listener in a stdio upstream's session); amended 2026-12-18 (#1011:
+  §6, resource URIs inside results)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -259,7 +260,7 @@ decides something):
        reads as form. An ask in URL mode gets `-32602`, as 2025-11-25 tells a client to answer a mode it
        did not declare.
      - **A resume is a request:** the tool permissions (§11) decide it again from the caller's current
-       token, though it stays off the catalogue path. Withdrawn while the call was parked, it is
+       token, though its call is found off the catalogue path. Withdrawn while the call was parked, it is
        answered as a hidden name, audited as refused, and the call is cancelled at the upstream.
      - **Every request of an upstream's that byward refuses during a call is audited and counted**
        (`upstream_request_refused`): `not_declared`, `park_cap`, or `unsupported` for sampling, roots
@@ -350,6 +351,21 @@ decides something):
      anything but this configuration's hidden names. Its output states the limits: only names some
      caller's list has held, on the replica it reaches, since that replica started. The audit stream
      was the other candidate; `doctor` cannot read it back.
+   - _Amended 2026-12-18 (#1011, decided by the coordinating session):_ **a resource URI inside a
+     result is prefixed when the caller's resources list holds it.** The typed fields only: a
+     `resources/read`'s `contents[].uri`, and a `resource_link`'s `uri` and an embedded resource's
+     `resource.uri` in a `tools/call`'s `content[]` or a `prompts/get`'s `messages[].content`. Each
+     is looked up by its upstream and its own URI in the caller's resources catalogue, the one a
+     `resources/read` resolves in, with the same freshness, and becomes `<upstream>+<uri>`. Nothing
+     else in a result is searched for URIs (`structuredContent`, text, `_meta`). The catalogue is read
+     only when a result holds such a field, so a call with none asks no upstream for a list. A URI the
+     catalogue lacks is left as the upstream gave it: another upstream's, one the caller's tool
+     permissions hide (§4), so the prefixed form is shown only for what the caller may read, and one
+     of a resource the upstream does not list. The spec says a tool's resource links need not appear
+     in `resources/list`, so such a link cannot be followed through byward: a known gap.
+     _Rejected for now:_ prefixing every absolute URI and routing a `resources/read` of an unlisted
+     `<upstream>+<uri>` by its prefix, which would route by splitting a name and read URIs no list
+     held; and leaving results as they are, which leaves every link unfollowable.
    - Tool rules use the unprefixed names, inside each upstream's block.
    - A per-upstream `prefix` key comes later, only if asked.
    - _Why:_ stable, reversible names that follow the spec's advice.

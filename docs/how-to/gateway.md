@@ -158,6 +158,10 @@ store staying where they are.
   `files` is `files_summary`; a resource `file:///notes.txt` of `files` is
   `files+file:///notes.txt`. Calls are routed by exact lookup in the caller's own list, never by
   splitting a name.
+- **Resource URIs inside results, prefixed** when the caller's resources list holds them, so the
+  client can read them back: a `resources/read`'s `contents[].uri`, and a resource link's or an
+  embedded resource's URI in a tool's or a prompt's result. Any other URI is left as the upstream
+  gave it (see [Known gaps](#known-gaps)).
 - **Hidden names.** A tool or prompt whose prefixed name is over 128 characters, or outside
   `A`–`Z`, `a`–`z`, `0`–`9`, `_`, `-` and `.`, and a resource whose URI is not absolute, is never
   listed, and a call to it is unknown (`-32602`). byward logs a WARN and writes a `tool_hidden`,
@@ -258,7 +262,8 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
   8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.
-- **URIs inside results are the upstream's own.** A `resources/read` or tool result can carry
-  `contents[].uri`, a resource link or an embedded resource with the upstream's URI, not the prefixed
-  one, so a client that reads it back gets "Resource not found"
+- **A link to a resource the upstream does not list cannot be followed.** A resource URI inside a
+  result is prefixed only when the caller's resources list holds it. A tool's resource link need not
+  be listed (the MCP spec says so), and such a link, or one to a resource the caller's tool
+  permissions hide, keeps the upstream's URI, so reading it back gets "Resource not found"
   ([#1011](https://github.com/byward-dev/byward/issues/1011)).

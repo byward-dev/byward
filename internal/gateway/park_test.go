@@ -152,6 +152,11 @@ func TestACallParksOnTheUpstreamsElicitationAndTheClientsAnswersResumeIt(t *test
 				t.Errorf("the call's result answered request %v, want the resume's, 7", done["id"])
 			}
 			text := pk.text(done)
+			if pk.k == Resources {
+				if uri := uris(t, done, []any{"contents", 0, "uri"})[0]; uri != "l+file:///x" {
+					t.Errorf("the resumed read's uri %q, want it as the caller reads it, l+file:///x (#1011)", uri)
+				}
+			}
 			for _, w := range []string{"s1:" + pk.own + ":", `{"id":"up-1","jsonrpc":"2.0","result":{"action":"accept","content":{"n":1}}}`, `{"id":"up-2","jsonrpc":"2.0","result":{"action":"accept","content":{"n":2}}}`} {
 				if !strings.Contains(text, w) {
 					t.Errorf("the call answered %s, want it to hold %s", text, w)

@@ -41,10 +41,13 @@ type fakeUpstream struct {
 	// listError answers a list method with a JSON-RPC error of its code: -32601 as a server
 	// without that kind does.
 	listError map[string]int
-	mu        sync.Mutex
-	got       []*http.Request
-	bodies    []string
-	probes    int
+	// results answers a call of a tool or prompt, by its name, or a read of a resource, by its URI,
+	// with the raw result given, in place of the one above.
+	results map[string]string
+	mu      sync.Mutex
+	got     []*http.Request
+	bodies  []string
+	probes  int
 }
 
 func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +119,9 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{"resultType": "complete", "contents": []map[string]string{{"uri": m.Params.URI, "text": f.name + ":" + m.Params.URI}}}
 	case "tools/call":
 		result = map[string]any{"resultType": "complete", "content": []map[string]string{{"type": "text", "text": f.name + ":" + m.Params.Name + ":" + string(m.Params.Arguments)}}}
+	}
+	if raw, ok := f.results[m.Params.Name+m.Params.URI]; ok && slices.Contains([]string{"tools/call", "prompts/get", "resources/read"}, m.Method) {
+		result = json.RawMessage(raw)
 	}
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": result})
 	if f.sse {
