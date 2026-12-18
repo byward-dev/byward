@@ -845,7 +845,8 @@ func TestAGetAnotherReplicaHoldsIsCountedForItsResourceAndUpstream(t *testing.T)
 func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
 	set := jwks(t, e.public, "mcp.example.com")
-	e.ups[resourceB].Handler = legacyUpstream().ServeHTTP
+	legacy := legacyUpstream()
+	e.ups[resourceB].Handler = legacy.ServeHTTP
 	access, _ := e.tokenFor(gatewayResource)
 	if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
 		t.Fatalf("tools %v, want a_x and b_y", got)
@@ -861,6 +862,8 @@ func TestAGatewayResourcesLegacyUpstreamIsServedAndItsSessionEndedAtShutdown(t *
 	if want := `byward_gateway_upstream_request_refused_total{reason="not_declared",resource="g",upstream="b"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
 		t.Errorf("/metrics has no %s", want)
 	}
+	// The gateway opens b's GET stream on its own; it may reach b only after the call has ended.
+	eventually(t, "b's GET stream", func() bool { legacy.Lock(); defer legacy.Unlock(); return len(legacy.Gets) > 0 })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := e.srv.closeUpstream(ctx); err != nil {
