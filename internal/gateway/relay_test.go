@@ -139,6 +139,20 @@ func TestAnAnswerAtAnotherReplicaResumesTheCallWhereItIsHeld(t *testing.T) {
 	}
 }
 
+// A resource read answered at another replica gets its uri as its caller reads it: the waiting
+// replica prefixes the links of the outcome, which the replica holding the call left alone (#1011).
+func TestAResourceReadAnsweredAtAnotherReplicaGetsItsLinksPrefixedOnce(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	owner, other := replicas(t, clock, l, memory.New())
+	read := Resources.call
+	state := inputRequired(t, served(owner, "tid:oid", read, `"uri":"l+file:///x"`, elicits(`{}`)))
+	out := served(other, "tid:oid", read, resumeOf(`"uri":"l+file:///x"`, state, "1"), elicits(`{}`))
+	if uri := uris(t, out, []any{"contents", 0, "uri"})[0]; uri != "l+file:///x" {
+		t.Errorf("the relayed read's uri %q, want it as the caller reads it, l+file:///x", uri)
+	}
+}
+
 // When the replica holding the call does not take its answer within PickupWait, it is gone: the
 // answer is taken back, so it never resumes the call later, and the client is told to call again.
 func TestAnAnswerTheReplicaHoldingItsCallNeverTakesIsTakenBack(t *testing.T) {
