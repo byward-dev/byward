@@ -833,7 +833,8 @@ func TestPromptsAndResourcesAreMergedUnderPrefixedNamesAndEachReachesOnlyItsOwnU
 // A tool or prompt whose prefixed name breaks the tool name rule, or a resource whose own URI is
 // not an absolute URI, is hidden, reported once, and never listed or reached: asking for it is
 // unknown, as for a name that never existed (§6, invariant 26). An unknown resource gets the spec's
-// "Resource not found" with its uri. Another upstream that lists a name a is asked for keeps it.
+// "Resource not found" with its uri. Another upstream that lists a name a is asked for keeps it, and
+// its own broken name is hidden and reported as its own.
 func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 	long := strings.Repeat("p", 127) // "a_" + 127 is 129 characters
 	for _, tc := range []struct {
@@ -843,16 +844,16 @@ func TestAHiddenItemOfAnyKindIsNeitherListedNorReached(t *testing.T) {
 		message       func(name string) string
 		dataURI       bool
 	}{
-		{Tools, []string{"ok", "has space", long}, []string{"a_ok", "b_nothing"}, []string{"tool a/has space", "tool a/" + long},
+		{Tools, []string{"ok", "has space", long}, []string{"a_ok", "b_nothing"}, []string{"tool a/has space", "tool a/" + long, "tool b/has space"},
 			[]string{"a_has space", "a_" + long, "a_nothing"}, func(n string) string { return "Unknown tool: " + n }, false},
-		{Prompts, []string{"ok", "has space", long}, []string{"a_ok", "b_nothing"}, []string{"prompt a/has space", "prompt a/" + long},
+		{Prompts, []string{"ok", "has space", long}, []string{"a_ok", "b_nothing"}, []string{"prompt a/has space", "prompt a/" + long, "prompt b/has space"},
 			[]string{"a_has space", "a_" + long, "a_nothing"}, func(n string) string { return "Unknown prompt: " + n }, false},
-		{Resources, []string{"file:///ok", "relative/path", "%zz:bad"}, []string{"a+file:///ok", "b+file:///nothing"}, []string{"resource a/relative/path", "resource a/%zz:bad"},
+		{Resources, []string{"file:///ok", "relative/path", "%zz:bad"}, []string{"a+file:///ok", "b+file:///nothing"}, []string{"resource a/relative/path", "resource a/%zz:bad", "resource b/relative/path"},
 			[]string{"a+relative/path", "a+%zz:bad", "a+file:///nothing", "file:///ok"}, func(string) string { return "Resource not found" }, true},
 	} {
 		t.Run(tc.k.Noun, func(t *testing.T) {
 			a := &fakeUpstream{name: "a", tools: tc.items, prompts: tc.items, uris: tc.items}
-			b := &fakeUpstream{name: "b", tools: []string{"nothing"}, prompts: []string{"nothing"}, uris: []string{"file:///nothing"}}
+			b := &fakeUpstream{name: "b", tools: []string{"nothing", "has space"}, prompts: []string{"nothing", "has space"}, uris: []string{"file:///nothing", "relative/path"}}
 			g, ev := newGateway(t, time.Now, a, b)
 			post(g, tc.k.list, "", time.Time{})
 			_, out := post(g, tc.k.list, "", time.Time{})

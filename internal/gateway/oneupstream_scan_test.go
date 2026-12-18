@@ -78,6 +78,7 @@ func TestTheOneUpstreamScanFindsOnlyAnUnmarkedCall(t *testing.T) {
 		{"marked on its line", "func f() {\n\tnewGateway(t, now, a) // one upstream: why\n}", 0},
 		{"marked in a closure", "func f() {\n\tt.Run(\"x\", func(t *testing.T) {\n\t\t// one upstream: why\n\t\tnewGateway(t, now, a)\n\t})\n}", 0},
 		{"the marker in another function", "func g() {\n\t// one upstream: why\n}\n\nfunc f() { newGateway(t, now, a) }", 1},
+		{"the marker in a later function", "func f() { newGateway(t, now, a) }\n\nfunc g() {\n\t// one upstream: why\n}", 1},
 		{"a doc comment is not the marker", "// one upstream: why\nfunc f() { newGateway(t, now, a) }", 1},
 		{"two upstreams", `func f() { newGateway(t, now, a, b) }`, 0},
 		{"none", `func f() { newGateway(t, now) }`, 0},
