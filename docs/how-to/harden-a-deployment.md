@@ -470,8 +470,9 @@ configured, the upstream credential and an On-Behalf-Of token for a downstream A
 ## Strip the upstream's header-driven settings
 
 byward removes a fixed set of request headers before relaying (`Authorization`, `DPoP`,
-`Forwarded`, `Origin`, `X-Forwarded-*`, `Sec-Fetch-*`, and the headers it sets itself) and forwards
-every other header the MCP client sends. Some MCP servers read a target URL or a credential from a
+`Forwarded`, `Origin`, `X-Forwarded-*`, `Sec-Fetch-*`, and the headers it sets itself), and its own
+sign-in and consent cookies from the `Cookie` header, and forwards every other header the MCP client
+sends. Some MCP servers read a target URL or a credential from a
 request header. Behind byward, a signed-in client could then point the upstream elsewhere or swap
 its credentials.
 

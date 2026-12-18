@@ -211,7 +211,7 @@ func (b *Broker) rememberAllow(w http.ResponseWriter, r *http.Request, l login, 
 // hintCookie is the hint cookie's name; like the binding cookie's it carries the instance ID.
 func (b *Broker) hintCookie() string {
 	sum := sha256.Sum256([]byte(b.cfg.Issuer))
-	return b.hostPrefixed("byw_hint_" + hex.EncodeToString(sum[:4]))
+	return b.hostPrefixed(hintPrefix + hex.EncodeToString(sum[:4]))
 }
 
 func (b *Broker) readHint(r *http.Request) (hint, bool) {

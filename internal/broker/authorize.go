@@ -115,7 +115,7 @@ type login struct {
 }
 
 func (b *Broker) cookieName(idpState string) string {
-	return b.hostPrefixed("byw_login_" + idpState[:16])
+	return b.hostPrefixed(loginPrefix + idpState[:16])
 }
 
 // authorize handles the authorization request. A bad client or redirect URI gets an error page,

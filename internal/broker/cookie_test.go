@@ -1,9 +1,20 @@
 package broker
 
 import (
+	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // Every broker cookie is written by setCookie, so ADR-0010 §10's attributes are pinned here for
@@ -36,5 +47,105 @@ func TestCookiePolicy(t *testing.T) {
 				t.Fatalf("cookie %+v: want %s, Path=/, no Domain, HttpOnly, Secure=%v, SameSite=Lax, MaxAge=%d", k, c.wantName, c.secure, c.maxAge)
 			}
 		})
+	}
+}
+
+// CookieNames is the one list of the broker's cookie names (#1111), pinned as literals. Every cookie
+// the broker sets is named from it: each setCookie call names one of the broker's cookie-name
+// functions (or, to expire a login, the cookie read back under one), each hostPrefixed call begins
+// with one of the list's consts, and each name function's cookie, in both modes, begins with a list
+// entry once its __Host- prefix is gone. The calls are found in the parsed source, however they are
+// spelt, and setCookie is the package's one http.SetCookie call. So a new cookie that the list misses
+// fails here.
+func TestEveryCookieTheBrokerSetsIsNamedInCookieNames(t *testing.T) {
+	if got, want := CookieNames(), []string{"byw_login_", "byw_consent_", "byw_hint_"}; !slices.Equal(got, want) {
+		t.Fatalf("CookieNames() = %q, want %q", got, want)
+	}
+	named := []string{"b.cookieName(", "b.bindingCookie()", "b.hintCookie()"}
+	consts := []string{"loginPrefix", "consentPrefix", "hintPrefix"}
+	calls := map[string]int{}
+	fset := token.NewFileSet()
+	for _, p := range gosource.Package(t, ".") {
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fd, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				at := fset.Position(call.Pos())
+				switch fn := types.ExprString(sel); {
+				case sel.Sel.Name == "setCookie":
+					calls["setCookie"]++
+					name := types.ExprString(call.Args[1])
+					expiresLogin := fd.Name.Name == "expireLogin" && name == "c.Name" // c: read back by cookieName
+					if !expiresLogin && !slices.ContainsFunc(named, func(n string) bool { return strings.HasPrefix(name, n) }) {
+						t.Errorf("%s sets a cookie named by %s, not by one of the broker's cookie-name functions", at, name)
+					}
+				case sel.Sel.Name == "hostPrefixed":
+					calls["hostPrefixed"]++
+					var first *ast.Ident // of a concatenation
+					if bin, ok := call.Args[0].(*ast.BinaryExpr); ok && bin.Op == token.ADD {
+						first, _ = bin.X.(*ast.Ident)
+					}
+					if first == nil || !slices.Contains(consts, first.Name) {
+						t.Errorf("%s names a cookie %s, which begins with none of CookieNames' consts", at, types.ExprString(call.Args[0]))
+					}
+				case fn == "http.SetCookie":
+					calls[fn]++
+				}
+				return true
+			})
+		}
+	}
+	// Today 5 setCookie calls and 3 hostPrefixed ones: a scan that finds none checks nothing.
+	if calls["setCookie"] == 0 || calls["hostPrefixed"] == 0 || calls["http.SetCookie"] != 1 {
+		t.Errorf("calls found = %v: want setCookie and hostPrefixed calls, and one http.SetCookie, setCookie's own", calls)
+	}
+	for _, secure := range []bool{true, false} {
+		b := &Broker{cfg: Config{SecureCookies: secure, Issuer: "https://mcp.example.com"}}
+		for _, name := range []string{b.cookieName("0123456789abcdef0123"), b.bindingCookie(), b.hintCookie()} {
+			bare := strings.TrimPrefix(name, "__Host-")
+			if !slices.ContainsFunc(CookieNames(), func(p string) bool { return strings.HasPrefix(bare, p) }) {
+				t.Errorf("secure=%v: the cookie %q is named in no CookieNames entry", secure, name)
+			}
+		}
+	}
+}
+
+// Every cookie byward sets goes through setCookie, so CookieNames, which the test above checks
+// against setCookie's callers, is every cookie byward sets: no other non-test Go file of the
+// repository writes a Set-Cookie. The relay, which passes on an upstream's own Set-Cookie headers,
+// is the one file that assigns them.
+func TestOnlySetCookieWritesACookie(t *testing.T) {
+	root := filepath.Join("..", "..") // the repository: internal/ and cmd/
+	for _, p := range gosource.Tree(t, root) {
+		if p == "internal/broker/cookie.go" {
+			continue
+		}
+		patterns := []string{"http.SetCookie(", `.Set("Set-Cookie"`, `.Add("Set-Cookie"`, `["Set-Cookie"] =`}
+		if p == "internal/upstream/relay/relay.go" {
+			patterns = patterns[:3] // dropOwnSetCookies puts back the upstream's own
+		}
+		src, err := os.ReadFile(filepath.Join(root, p)) //nolint:gosec // G304: this repository's own sources
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range patterns {
+			if bytes.Contains(src, []byte(s)) {
+				t.Errorf("%s writes a cookie (%s) outside the broker's setCookie", p, s)
+			}
+		}
 	}
 }

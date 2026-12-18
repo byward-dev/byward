@@ -13,6 +13,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/assertion"
 	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/downstream"
@@ -317,7 +318,7 @@ func stdioName(u *config.Upstream) string {
 // and the On-Behalf-Of header's (ADR-0017 §3).
 func httpUpstream(u *config.Upstream, log *slog.Logger, opts ...relay.Option) http.Handler {
 	base := []relay.Option{relay.WithInject(tracing.Inject), relay.WithResponseHeaderTimeout(u.HeaderTimeout),
-		relay.WithStripped(proxySetHeaders(u)...), relay.WithStripped(u.StripHeaders...)}
+		relay.WithStripped(proxySetHeaders(u)...), relay.WithStripped(u.StripHeaders...), relay.WithoutCookies(broker.CookieNames()...)}
 	if cred := u.Credential; cred != "" {
 		header := u.CredentialHeader
 		base = append(base, relay.WithInject(func(_ context.Context, h http.Header) { h.Set(header, cred) }))

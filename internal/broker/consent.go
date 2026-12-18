@@ -55,7 +55,7 @@ type flow struct {
 // two proxies on one host never read each other's cookie.
 func (b *Broker) bindingCookie() string {
 	sum := sha256.Sum256([]byte(b.cfg.Issuer))
-	return b.hostPrefixed("byw_consent_" + hex.EncodeToString(sum[:4]))
+	return b.hostPrefixed(consentPrefix + hex.EncodeToString(sum[:4]))
 }
 
 func bindingHash(v string) string {

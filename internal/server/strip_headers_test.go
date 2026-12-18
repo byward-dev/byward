@@ -160,3 +160,34 @@ func TestEveryHeaderTheRelayStripsAnywayIsNamedAsRedundant(t *testing.T) {
 		t.Fatalf("named %q, want %q", named, want)
 	}
 }
+
+// Through the wired proxy (#1111): the broker's cookies never reach the upstream and an upstream's
+// Set-Cookie of one never reaches the client, while every other cookie passes both ways.
+func TestTheWiredRelayKeepsTheBrokersCookiesFromTheUpstream(t *testing.T) {
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header()["Set-Cookie"] = []string{"__Host-byw_login_0123456789abcdef=forged; Path=/; Secure", "lb=1; Path=/"}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}
+	s, err := New(context.Background(), loadNoAuthConfig(t, up.URL+"/mcp"), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	r.Header = mcpHeader("")
+	r.Header.Set("Cookie", "__Host-byw_hint_1a2b3c4d=sealed; lb=sticky; byw_consent_1a2b3c4d=sealed")
+	w := httptest.NewRecorder()
+	s.Public.Handler.ServeHTTP(w, r)
+	got, ok := up.Last()
+	if !ok {
+		t.Fatal("the upstream got no request")
+	}
+	if c := got.Header.Values("Cookie"); !slices.Equal(c, []string{"lb=sticky"}) {
+		t.Errorf("the upstream got Cookie %q, want only lb=sticky", c)
+	}
+	if c := w.Result().Header.Values("Set-Cookie"); !slices.Equal(c, []string{"lb=1; Path=/"}) {
+		t.Errorf("the client got Set-Cookie %q, want only lb=1", c)
+	}
+}
