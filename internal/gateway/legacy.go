@@ -130,7 +130,7 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 		return
 	}
 	held := &capture{header: http.Header{}, limit: math.MaxInt64}
-	out := &clientStream{w: w, ctx: r.Context(), id: env.ID}
+	out := &clientStream{w: w, ctx: r.Context(), id: env.ID, every: g.c.keepAlive}
 	defer out.end() // a retry after the answer relays nothing
 	var relay func(string, []byte) error
 	if caps := upstreamCaps(st.Caps); caps != nil && acceptsStream(r) {

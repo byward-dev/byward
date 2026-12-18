@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpstream"
@@ -64,9 +65,11 @@ type clientStream struct {
 	w     http.ResponseWriter
 	ctx   context.Context // the POST's: a stream cut off is recorded in its request's record (mcpstream)
 	id    json.RawMessage // the client's request, for an answer the stream cannot carry as it is
+	every time.Duration   // the stream's keep-alive period (Config.keepAlive), while the client answers
 	mu    sync.Mutex
 	out   *mcpstream.Writer // the event stream, once a relay started it
 	ended bool              // the answer is written: a later relay is refused
+	done  chan struct{}     // closed once ended, with a stream: its keep-alives stop
 }
 
 var (
@@ -88,15 +91,49 @@ func (cs *clientStream) relay(upstream string, msg []byte) error {
 	}
 	if cs.out == nil {
 		out := mcpstream.Start(cs.ctx, cs.w)
-		cs.out = &out
+		cs.out, cs.done = &out, make(chan struct{})
+		go cs.keepAlive()
 	}
 	return cs.out.Write(answer.Encode(m))
+}
+
+// keepAlive writes a keep-alive every cs.every until the answer is written or the stream fails: a
+// person may take longer to answer than a write may wait (mcpstream.WriteTimeout), or a proxy lets a
+// quiet stream live (mcpstream.KeepAliveInterval), as streamChanges' streams.
+func (cs *clientStream) keepAlive() {
+	quiet := time.NewTicker(cs.every)
+	defer quiet.Stop()
+	for {
+		select {
+		case <-cs.done:
+			return
+		case <-quiet.C:
+		}
+		cs.mu.Lock()
+		err := errAnswered
+		if !cs.ended {
+			err = cs.out.KeepAlive()
+		}
+		cs.mu.Unlock()
+		if err != nil {
+			return
+		}
+	}
+}
+
+// answered marks the answer as begun: no relay may write after it, and a stream's keep-alives stop;
+// cs.mu is held.
+func (cs *clientStream) answered() {
+	if !cs.ended && cs.done != nil {
+		close(cs.done)
+	}
+	cs.ended = true
 }
 
 // end stops relaying: the client's request is answered.
 func (cs *clientStream) end() {
 	cs.mu.Lock()
-	cs.ended = true
+	cs.answered()
 	cs.mu.Unlock()
 }
 
@@ -108,7 +145,7 @@ func (cs *clientStream) Header() http.Header {
 	if cs.out != nil {
 		return http.Header{}
 	}
-	cs.ended = true
+	cs.answered()
 	return cs.w.Header()
 }
 
@@ -117,7 +154,7 @@ func (cs *clientStream) WriteHeader(status int) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	if cs.out == nil {
-		cs.ended = true // the answer's header is sent: a relay now would put events in it
+		cs.answered() // the answer's header is sent: a relay now would put events in it
 		cs.w.WriteHeader(status)
 	}
 }
@@ -127,7 +164,7 @@ func (cs *clientStream) WriteHeader(status int) {
 func (cs *clientStream) Write(b []byte) (int, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	cs.ended = true
+	cs.answered()
 	if cs.out == nil {
 		return cs.w.Write(b)
 	}

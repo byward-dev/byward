@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -474,5 +475,48 @@ func TestNothingIsRelayedOnceTheClientsAnswerHasBegun(t *testing.T) {
 				t.Errorf("the answer %q holds the late request or events", body)
 			}
 		})
+	}
+}
+
+// lockedRecorder is an http.ResponseWriter whose body may be read while another goroutine writes it.
+type lockedRecorder struct {
+	mu     sync.Mutex
+	header http.Header
+	body   strings.Builder
+}
+
+func (w *lockedRecorder) Header() http.Header { return w.header }
+func (w *lockedRecorder) WriteHeader(int)     {}
+func (w *lockedRecorder) Flush()              {}
+
+func (w *lockedRecorder) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.body.Write(p)
+}
+
+func (w *lockedRecorder) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.body.String()
+}
+
+// While the client answers a passed-on elicitation, its stream is quiet for as long as the person
+// takes: it gets a keep-alive each period, so neither a write deadline (mcpstream.WriteTimeout) nor a
+// proxy's idle timeout ends it before the call's answer; once that answer is written, they stop.
+func TestAStreamWaitingOnTheClientsAnswerIsKeptAlive(t *testing.T) {
+	w := &lockedRecorder{header: http.Header{}}
+	cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`1`), every: time.Millisecond}
+	if err := cs.relay("l", []byte(`{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return strings.Count(w.String(), ":\r\n") >= 2 })
+	if _, err := cs.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	answered := w.String()
+	time.Sleep(20 * time.Millisecond) // twenty periods: a keep-alive still running would write
+	if got := w.String(); got != answered || !strings.HasSuffix(got, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n") {
+		t.Errorf("the stream after its answer: %q; want it to end with the answer, nothing after", got)
 	}
 }
