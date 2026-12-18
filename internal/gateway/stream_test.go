@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,9 +28,15 @@ func (v tokenSubject) Validate(_ context.Context, tok string) (resource.Identity
 // is read as it is written.
 func streamServer(t *testing.T, g http.Handler, ttl time.Duration) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, tokenSubject{ttl}, nil, g))
+	srv := httptest.NewServer(guarded(g, ttl))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// guarded is g behind authentication, each request as the user its bearer token names, whose token
+// lives for ttl.
+func guarded(g http.Handler, ttl time.Duration) http.Handler {
+	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, tokenSubject{ttl}, nil, g)
 }
 
 // get sends a GET for subject with session sid ("" for none).
@@ -74,36 +81,54 @@ func waitFor(t *testing.T, cond func() bool) {
 	poll.Until(t, "the condition", 5*time.Second, time.Millisecond, cond)
 }
 
-func notice(kind string) string {
-	return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
+func notice(kind string) string { return noticeWith(kind, "") }
+
+// noticeWith is the list_changed of kind with more, its params member (",\"params\":{...}"), if any.
+func noticeWith(kind, more string) string {
+	return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"` + more + `}`
 }
 
-// ADR-0036 §10, invariant 13: a 2025-11-25 session's GET stream carries the changes of its own
-// caller's lists, and of a public list, never another caller's.
-func TestASessionsStreamCarriesOnlyItsCallersListChanges(t *testing.T) {
-	g, _ := legacyGateway(t, legacyRing(t), time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
-	g.c.Changes = NewHub()
-	srv := streamServer(t, g, time.Hour)
-	alice, bob := openStream(t, srv, "alice", initialized(t, g, "alice")), openStream(t, srv, "bob", initialized(t, g, "bob"))
-	waitFor(t, func() bool { return g.c.Changes.subscribers() == 2 })
-
-	g.changed("user\x00alice", "a", Tools)
-	g.changed("user\x00bob", "a", Prompts)
-	g.changed("", "a", Resources)
-
-	for _, c := range []struct {
-		name string
-		data <-chan string
-		want []string
+// ADR-0036 §10, invariant 13: a caller's stream, a 2025-11-25 session's GET stream or a 2026-07-28
+// listen, carries the changes of its own caller's lists, and of a public list, never another caller's.
+func TestACallersStreamCarriesOnlyItsCallersListChanges(t *testing.T) {
+	for _, era := range []struct {
+		name   string
+		open   func(t *testing.T) (g *Gateway, alice, bob <-chan string)
+		notice func(kind string) string
 	}{
-		{"alice", alice, []string{notice("tools"), notice("resources")}},
-		{"bob", bob, []string{notice("prompts"), notice("resources")}},
+		{"a 2025-11-25 session's GET stream", func(t *testing.T) (*Gateway, <-chan string, <-chan string) {
+			g, _ := legacyGateway(t, legacyRing(t), time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
+			g.c.Changes = NewHub()
+			srv := streamServer(t, g, time.Hour)
+			alice, bob := openStream(t, srv, "alice", initialized(t, g, "alice")), openStream(t, srv, "bob", initialized(t, g, "bob"))
+			waitFor(t, func() bool { return g.c.Changes.subscribers() == 2 })
+			return g, alice, bob
+		}, notice},
+		{"a 2026-07-28 listen", func(t *testing.T) (*Gateway, <-chan string, <-chan string) {
+			g, srv := listenGateway(t, time.Hour)
+			return g, openListen(t, srv, "alice", allLists, allListsAck), openListen(t, srv, "bob", allLists, allListsAck) // subscribed before acknowledged
+		}, listenNotice},
 	} {
-		for _, want := range c.want {
-			if got := next(t, c.data); got != want {
-				t.Errorf("%s: %s, want %s", c.name, got, want)
+		t.Run(era.name, func(t *testing.T) {
+			g, alice, bob := era.open(t)
+			g.changed("user\x00alice", "a", Tools)
+			g.changed("user\x00bob", "a", Prompts)
+			g.changed("", "a", Resources)
+			for _, c := range []struct {
+				name string
+				data <-chan string
+				want []string
+			}{
+				{"alice", alice, []string{era.notice("tools"), era.notice("resources")}},
+				{"bob", bob, []string{era.notice("prompts"), era.notice("resources")}},
+			} {
+				for _, want := range c.want {
+					if got := next(t, c.data); got != want {
+						t.Errorf("%s: %s, want %s", c.name, got, want)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -193,6 +218,47 @@ func TestAStreamEndsOnceItsCallersTokenIsRevoked(t *testing.T) {
 	}
 }
 
+// A change ready once the caller's token has expired, before the expiry timer fires, is not told: the
+// stream ends instead, a listen with its completion result.
+func TestAChangeAfterTheTokenHasExpiredEndsTheStreamUntold(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		open func(t *testing.T, g *Gateway, srv *httptest.Server) <-chan string
+		end  string // the last event before the stream closes; "" for none
+	}{
+		{"a 2025-11-25 stream", func(t *testing.T, g *Gateway, srv *httptest.Server) <-chan string {
+			data := openStream(t, srv, "alice", initialized(t, g, "alice"))
+			waitFor(t, func() bool { return g.c.Changes.subscribers() == 1 })
+			return data
+		}, ""},
+		{"a listen", func(t *testing.T, _ *Gateway, srv *httptest.Server) <-chan string {
+			return openListen(t, srv, "alice", allLists, allListsAck) // subscribed before it is acknowledged
+		}, listenEnd},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var late atomic.Bool // the clock past the token's expiry, an hour before the timer fires
+			g, _ := legacyGateway(t, legacyRing(t), func() time.Time {
+				if late.Load() {
+					return time.Now().Add(2 * time.Hour)
+				}
+				return time.Now()
+			})
+			g.c.Resource, g.c.Changes = "g", NewHub()
+			data := c.open(t, g, streamServer(t, g, time.Hour))
+			late.Store(true)
+			g.changed("user\x00alice", "a", Tools)
+			if c.end != "" {
+				if got := next(t, data); got != c.end {
+					t.Fatalf("%s, want %s", got, c.end)
+				}
+			}
+			if d, open := <-data; open {
+				t.Fatalf("event %s after expiry, want the stream to end", d)
+			}
+		})
+	}
+}
+
 // A change that stands for every list (the hub's coalescing, when a stream falls behind) tells the
 // client of each kind; any other, of its own kind only.
 func TestAChangeOfEveryListIsANoticeOfEachKind(t *testing.T) {
@@ -215,6 +281,37 @@ func TestAChangeOfEveryListIsANoticeOfEachKind(t *testing.T) {
 			if got := next(t, data); got != want {
 				t.Errorf("kind %q: %s, want %s", c.kind, got, want)
 			}
+		}
+	}
+}
+
+// A change that stands for every list (the hub's coalescing) tells the client of each kind it hears;
+// any other, of its own kind only, and only if it hears that kind. A listen's notice names its
+// subscription; a 2025-11-25 stream's carries no params.
+func TestAChangeOfEveryListIsANoticeOfEachKindHeard(t *testing.T) {
+	sub := map[string]any{"io.modelcontextprotocol/subscriptionId": json.RawMessage(`"L"`)}
+	const meta = `,"params":{"_meta":{"io.modelcontextprotocol/subscriptionId":"L"}}`
+	for _, c := range []struct {
+		name  string
+		kind  string
+		kinds []*Kind
+		meta  map[string]any
+		want  []string
+	}{
+		{"every list, every kind heard", "", kinds, nil, []string{notice("tools"), notice("prompts"), notice("resources")}},
+		{"tools", "tools", kinds, nil, []string{notice("tools")}},
+		{"resources", "resources", kinds, nil, []string{notice("resources")}},
+		{"every list, prompts heard: a listen", "", []*Kind{Prompts}, sub, []string{noticeWith("prompts", meta)}},
+		{"tools, tools and resources heard: a listen", "tools", []*Kind{Tools, Resources}, sub, []string{noticeWith("tools", meta)}},
+		{"prompts, not heard", "prompts", []*Kind{Tools, Resources}, sub, nil},
+		{"tools, none heard", "tools", nil, sub, nil},
+	} {
+		var got []string
+		for _, b := range notices(ListChange{Kind: c.kind}, c.kinds, c.meta) {
+			got = append(got, string(b))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 }

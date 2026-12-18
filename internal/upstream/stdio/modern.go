@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -196,7 +197,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 	}
 	key := userProcessKey(id)
 	// A subscriptions/listen is a stream lease: its process can be evicted once it has been quiet.
-	listen := env.Kind() == mcpmessage.KindRequest && env.Method == listenMethod
+	listen := env.Kind() == mcpmessage.KindRequest && env.Method == mcpmessage.MethodListen
 	kind := requestLease
 	if listen {
 		kind = streamLease
@@ -369,18 +370,18 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 		draining = c.draining
 	}
 	defer silence.stop()
-	out := startSSE(r.Context(), w) // a write that fails records the stream as cut off (#533)
-	drain := func() {               // what the upstream sent before the end goes out first
+	out := mcpstream.Start(r.Context(), w) // a write that fails records the stream as cut off (#533)
+	drain := func() {                      // what the upstream sent before the end goes out first
 		for {
 			select {
 			case o := <-q.out:
-				_ = out.write(o)
+				_ = out.Write(o)
 			default:
 				return
 			}
 		}
 	}
-	finish := func(m []byte) { drain(); _ = out.write(m) }
+	finish := func(m []byte) { drain(); _ = out.Write(m) }
 	// endListen ends a listen byward chose to end with its completion result and cancels it upstream.
 	endListen := func() { finish(exitAnswer(q, true)); c.cancel(q) }
 	first := awaitFirstAnswer(c.p.clock, c.timeout, method)
@@ -390,13 +391,13 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 		case m := <-q.out:
 			first.arrived()
 			silence.writing()
-			if out.write(m) != nil {
+			if out.Write(m) != nil {
 				c.cancel(q)
 				return
 			}
 		case <-silence.elapsed():
 			silence.writing()
-			if out.keepAlive() != nil { // the client is gone: as for a closed stream
+			if out.KeepAlive() != nil { // the client is gone: as for a closed stream
 				c.cancel(q)
 				return
 			}
@@ -409,7 +410,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 			// keeps serving its other requests.
 			c.cancel(q)
 			c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+c.timeout.String())
-			_ = out.write(answer.Timeout(method, q.id))
+			_ = out.Write(answer.Timeout(method, q.id))
 			return
 		case <-c.ended:
 			finish(exitAnswer(q, c.p.endedByChoice()))
@@ -447,17 +448,9 @@ func exitAnswer(q *modernRequest, chosen bool) []byte {
 	default:
 	}
 	if q.listen && chosen {
-		return listenComplete(q.id)
+		return answer.ListenComplete(q.id)
 	}
 	return answer.Error(q.id, mcpmessage.CodeInternalError, "upstream process exited")
-}
-
-// listenComplete is the completion result of the subscriptions/listen with id: the subscription is
-// named by the listen request's own id.
-func listenComplete(id json.RawMessage) []byte {
-	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id,
-		"result": map[string]any{"resultType": "complete", "_meta": map[string]any{"io.modelcontextprotocol/subscriptionId": id}}})
-	return b
 }
 
 func (c *userConn) register(id, token []byte, logs, listen bool) *modernRequest {

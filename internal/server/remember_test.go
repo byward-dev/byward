@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
@@ -35,7 +36,7 @@ func TestTheWiredServerRemembersAStaticClientsConsent(t *testing.T) {
 	}
 
 	page := authorize("53124", nil)
-	body := readAll(t, page)
+	body := answerbody.Read(t, page)
 	if page.StatusCode != http.StatusOK || !strings.Contains(body, "remember your choice for this app for 30 days") {
 		t.Fatalf("first sign-in: %d, want the page saying the choice is remembered", page.StatusCode)
 	}

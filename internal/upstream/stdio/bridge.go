@@ -16,6 +16,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -34,8 +35,8 @@ const (
 	streamBuffer = 64
 	// maxQueued notifications wait for the client to open a stream; past it the oldest is dropped.
 	maxQueued = 256
-	// writeTimeout bounds each write to an HTTP stream.
-	writeTimeout = 30 * time.Second
+	// writeTimeout bounds a detached send to the process, as it bounds each write to an HTTP stream.
+	writeTimeout = mcpstream.WriteTimeout
 	// busyRetryAfter is the Retry-After, in seconds, when a process cap is full.
 	busyRetryAfter = "10"
 )
@@ -439,13 +440,13 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		s.sendFailed(w, r, err)
 		return
 	}
-	var out *sse // started on the first message, so initialize can still go without a session ID
+	var out *mcpstream.Writer // started on the first message, so initialize can still go without a session ID
 	begin := func() {
 		if out == nil {
 			if initialize {
 				w.Header().Set(sessionHeader, s.key)
 			}
-			started := startSSE(r.Context(), w)
+			started := mcpstream.Start(r.Context(), w)
 			out = &started
 		}
 	}
@@ -456,7 +457,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 	// because the request ended is not a failure of the process, whatever else went wrong (#549).
 	send := func(m []byte) bool {
 		begin()
-		if out.write(m) != nil {
+		if out.Write(m) != nil {
 			s.undeliverable(m, "client_disconnected")
 			if r.Context().Err() != nil {
 				reason = requestEnded
@@ -527,7 +528,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 				return
 			}
 			begin()
-			_ = out.write(answer.Error(id, mcpmessage.CodeInternalError, "upstream process exited"))
+			_ = out.Write(answer.Error(id, mcpmessage.CodeInternalError, "upstream process exited"))
 			return
 		case <-r.Context().Done():
 			// A disconnect is not a cancellation (2025-11-25 transports); the request stays with the
@@ -560,19 +561,19 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request) {
 	// Before the stream starts, so a client that sees it start already has a running timer.
 	q := newQuiet(s.p.clock)
 	defer q.stop()
-	sse := startSSE(r.Context(), w)
+	sse := mcpstream.Start(r.Context(), w)
 	for {
 		select {
 		case m := <-st.out:
 			q.writing()
-			if sse.write(m) != nil {
+			if sse.Write(m) != nil {
 				s.undeliverable(m, "client_disconnected")
 				return
 			}
 			s.refill(st)
 		case <-q.elapsed():
 			q.writing()
-			if sse.keepAlive() != nil {
+			if sse.KeepAlive() != nil {
 				return
 			}
 		case <-st.done:

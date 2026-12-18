@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/byward-dev/byward/internal/mcpsession"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/clientdocs"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
@@ -49,7 +49,7 @@ func TestACIMDClientSignsInAndUsesALegacySession(t *testing.T) {
 
 	q := authorizeQuery(url.Values{"client_id": {doc.ClientID}, "redirect_uri": {doc.Redirect}, "state": {"s"}, "scope": {"mcp"}})
 	page := send(http.MethodGet, "/authorize?"+q.Encode(), nil, nil)
-	body := readAll(t, page)
+	body := answerbody.Read(t, page)
 	if page.StatusCode != http.StatusOK || !strings.Contains(body, "Published by") {
 		t.Fatalf("consent page: %d %s", page.StatusCode, body)
 	}
@@ -101,14 +101,4 @@ func TestACIMDClientSignsInAndUsesALegacySession(t *testing.T) {
 	if last, _ := up.Last(); next.StatusCode != http.StatusOK || last.Header.Get(mcpsession.Header) != "upstream-session-1" {
 		t.Fatalf("the CIMD user's next call: %d, upstream saw %q", next.StatusCode, last.Header.Get(mcpsession.Header))
 	}
-}
-
-func readAll(t *testing.T, res *http.Response) string {
-	t.Helper()
-	defer func() { _ = res.Body.Close() }()
-	b, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/origin"
 	"github.com/byward-dev/byward/internal/resource"
@@ -426,8 +427,9 @@ func mcpMethods(next http.Handler) http.Handler {
 	})
 }
 
-// admit caps concurrent requests to upstream u: GET streams against maxStreams, everything else
-// against maxRequests, which 0 leaves uncapped; over a cap the answer is 503 with Retry-After.
+// admit caps concurrent requests to upstream u: GET streams and subscriptions/listen against
+// maxStreams, everything else against maxRequests, which 0 leaves uncapped; over a cap the answer is
+// 503 with Retry-After.
 func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, next http.Handler) http.Handler {
 	var requests chan struct{} // nil: uncapped
 	if maxRequests > 0 {
@@ -438,7 +440,7 @@ func admit(maxRequests, maxStreams int, m *metrics.Metrics, u metrics.Upstream, 
 		sem, kind := requests, "request"
 		// A legacy GET stream and a modern subscriptions/listen are both long-lived: neither may use
 		// up tool-call slots. A mislabelled request only moves itself to the stream cap.
-		if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == "subscriptions/listen" {
+		if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == mcpmessage.MethodListen {
 			sem, kind = streams, "stream"
 		}
 		if sem == nil || gateway.WithinCall(r.Context()) { // uncapped, or on the slot of the call it answers within, which holds it

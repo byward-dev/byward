@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"html"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
@@ -197,7 +197,7 @@ func authorize(t *testing.T, e Env, p Profile, c Credentials, m metadata, verifi
 		q.Set("resource", e.Public+e.MCPPath)
 	}
 	page := e.send(t, get(e, e.onProxy(t, m.asm["authorization_endpoint"])+"?"+q.Encode()))
-	body := readAll(t, page)
+	body := answerbody.Read(t, page)
 	flow := regexp.MustCompile(`name="flow" value="([^"]+)"`).FindStringSubmatch(body)
 	if page.StatusCode != http.StatusOK || flow == nil {
 		t.Fatalf("%s: /authorize answered %d without a consent page: %.300s", p.Client, page.StatusCode, body)
@@ -420,16 +420,6 @@ func decode(t *testing.T, res *http.Response) map[string]any {
 		t.Fatalf("metadata is not JSON: %v", err)
 	}
 	return m
-}
-
-func readAll(t *testing.T, res *http.Response) string {
-	t.Helper()
-	defer func() { _ = res.Body.Close() }()
-	b, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }
 
 func randomString(t *testing.T) string {

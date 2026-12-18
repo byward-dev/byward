@@ -21,6 +21,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
@@ -187,10 +188,11 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	}
 }
 
-// #970, ADR-0036 §10, invariant 13: two replicas on one PostgreSQL store, each 2025-11-25 session with
-// a GET stream at both. A list_changed a legacy upstream sends on one caller's session, which the
-// replica that serves it holds, reaches that caller's streams on both replicas and no other caller's;
-// a change of a public list, through the store, reaches every stream on both.
+// #970, #979, ADR-0036 §10, invariant 13: two replicas on one PostgreSQL store, each 2025-11-25 session
+// with a GET stream at both, and each caller with a 2026-07-28 listen at both. A list_changed a legacy
+// upstream sends on one caller's session, which the replica that serves it holds, reaches that
+// caller's streams and listens on both replicas and no other caller's; a change of a public list,
+// through the store, reaches every stream and listen on both.
 func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing.T) {
 	pgtest.Require(t)
 	img := pgtest.Images[len(pgtest.Images)-1]
@@ -241,7 +243,8 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	for _, who := range []string{"alice", "bob"} {
 		sids[who] = legacySession(t, one.s.Public.Handler, target, access[who])
 		for at, r := range map[string]*replica{"one": one, "two": two} {
-			streams = append(streams, stream{who, at, sseData(t, r.s.Public.Handler, target, access[who], sids[who])})
+			streams = append(streams, stream{who, at, sseData(t, r.s.Public.Handler, target, access[who], sids[who])},
+				stream{who, at + ", listen", listenData(t, r.s.Public.Handler, target, access[who])})
 		}
 	}
 	// alice's call to b at replica one opens her session with b there, and its GET listener.
@@ -252,6 +255,15 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	notice := func(kind string) string {
 		return `{"jsonrpc":"2.0","method":"notifications/` + kind + `/list_changed"}`
 	}
+	listenNotice := func(kind string) string { // a listen's names its subscription
+		return strings.TrimSuffix(notice(kind), "}") + `,"params":{"_meta":{"io.modelcontextprotocol/subscriptionId":7}}}`
+	}
+	noticeOn := func(s stream, kind string) string {
+		if strings.HasSuffix(s.at, "listen") {
+			return listenNotice(kind)
+		}
+		return notice(kind)
+	}
 	next := func(s stream) string {
 		d, _ := ssedata.Next(t, s.data, "event on "+s.who+"'s stream at replica "+s.at, 10*time.Second)
 		return d
@@ -261,7 +273,7 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	upB.send(t, "s1", notice("tools"))
 	for _, s := range streams {
 		if s.who == "alice" {
-			if got := next(s); got != notice("tools") {
+			if got := next(s); got != noticeOn(s, "tools") {
 				t.Errorf("alice's stream at replica %s: %s, want her tools change", s.at, got)
 			}
 		}
@@ -271,8 +283,42 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 		t.Fatal(err)
 	}
 	for _, s := range streams { // a public list's change reaches every stream; bob's held nothing before it
-		if got := next(s); got != notice("resources") {
+		if got := next(s); got != noticeOn(s, "resources") {
 			t.Errorf("%s's stream at replica %s: %s, want the public resources change", s.who, s.at, got)
+		}
+	}
+	// #979's acceptance: a modern upstream left out of alice's prompts at replica one recovers, and
+	// alice's listens on both replicas hear it; bob's, nothing.
+	down.Store(true)
+	hd := mcpHeader(access["alice"])
+	hd.Set("MCP-Protocol-Version", gateway.Version)
+	hd.Set("Mcp-Method", "prompts/list")
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"prompts/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"`+gateway.Version+`"}}}`))
+	r.Header = hd
+	w := httptest.NewRecorder()
+	one.s.Public.Handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"a_`) {
+		t.Fatalf("prompts/list with a down: %d %s, want a left out", w.Code, w.Body)
+	}
+	down.Store(false) // its background retry, a second later, finds it again
+	recovered := listenNotice("prompts")
+	for _, s := range streams {
+		if !strings.HasSuffix(s.at, "listen") {
+			continue
+		}
+		wait := 15 * time.Second
+		if s.who == "bob" {
+			wait = time.Second // after alice's have come: bob's would have come too
+		}
+		select {
+		case d := <-s.data:
+			if s.who == "bob" || d != recovered {
+				t.Errorf("%s's %s heard %s, want %s", s.who, s.at, d, map[bool]string{true: "nothing", false: recovered}[s.who == "bob"])
+			}
+		case <-time.After(wait):
+			if s.who == "alice" {
+				t.Errorf("alice's %s heard nothing of a's recovery", s.at)
+			}
 		}
 	}
 	if t.Failed() {
@@ -284,20 +330,50 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 // of its events as they come.
 func sseData(t *testing.T, h http.Handler, target, bearer, sid string) <-chan string {
 	t.Helper()
-	srv := httptest.NewTLSServer(h)
-	t.Cleanup(srv.Close)
 	r, _ := http.NewRequest(http.MethodGet, target, nil)
 	r.Header = mcpHeader(bearer)
 	r.Header.Set("Accept", "text/event-stream")
 	r.Header.Set(mcpsession.Header, sid)
 	r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
+	return streamOf(t, h, r, bearer)
+}
+
+// listenData opens a 2026-07-28 client's subscriptions/listen with id 7 for every list kind at h, over
+// a real TLS server, checks that its first event is the acknowledgement, and returns the data of its
+// later events as they come.
+func listenData(t *testing.T, h http.Handler, target, bearer string) <-chan string {
+	t.Helper()
+	body := `{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + gateway.Version +
+		`"},"notifications":{"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}}}`
+	r, _ := http.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	r.Header = mcpHeader(bearer)
+	r.Header.Set("MCP-Protocol-Version", gateway.Version)
+	r.Header.Set("Mcp-Method", mcpmessage.MethodListen)
+	data := streamOf(t, h, r, bearer)
+	select {
+	case d := <-data:
+		if !strings.Contains(d, `"method":"notifications/subscriptions/acknowledged"`) {
+			t.Fatalf("listen's first event %s, want its acknowledgement", d)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no acknowledgement")
+	}
+	return data
+}
+
+// streamOf sends r, addressed to its public target, to h over a real TLS server with bearer, and
+// returns the data of the events of its stream as they come.
+func streamOf(t *testing.T, h http.Handler, r *http.Request, bearer string) <-chan string {
+	t.Helper()
+	srv := httptest.NewTLSServer(h)
+	t.Cleanup(srv.Close)
 	resp, err := (&http.Client{Transport: &bearerOver{bearer: bearer, srv: srv}}).Do(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET: %d", resp.StatusCode)
+		t.Fatalf("%s: %d", r.Method, resp.StatusCode)
 	}
 	return ssedata.Read(resp.Body)
 }

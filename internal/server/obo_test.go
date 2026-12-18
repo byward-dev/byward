@@ -27,6 +27,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -158,7 +159,7 @@ func (e *oboEnv) mcp(t *testing.T, access, body string, extra http.Header) (int,
 		h[k] = v
 	}
 	res := e.send(t, http.DefaultClient, "POST", "/mcp", strings.NewReader(body), h)
-	return res.StatusCode, readAll(t, res)
+	return res.StatusCode, answerbody.Read(t, res)
 }
 
 const graphUserRead = "https://graph.microsoft.com/User.Read"

@@ -60,3 +60,10 @@ func Encode(v any) []byte {
 func Timeout(method string, id json.RawMessage) []byte {
 	return JSONRPC(method, id, TimeoutMessage, map[string]bool{"upstreamTimeout": true})
 }
+
+// ListenComplete is the completion result of the 2026-07-28 subscriptions/listen with id, which ends
+// the subscription: it is named by the listen request's own id (2026-07-28 subscriptions).
+func ListenComplete(id json.RawMessage) []byte {
+	return Encode(map[string]any{"jsonrpc": "2.0", "id": id,
+		"result": map[string]any{"resultType": "complete", "_meta": map[string]any{"io.modelcontextprotocol/subscriptionId": id}}})
+}

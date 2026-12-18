@@ -26,6 +26,7 @@ import (
 	"github.com/byward-dev/byward/internal/doctor"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/servingcert"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/testcert"
@@ -237,7 +238,7 @@ func TestASignInAndMCPCallsWorkOverTheProxysTLS(t *testing.T) {
 			if page.Header.Get("Strict-Transport-Security") == "" {
 				t.Error("no Strict-Transport-Security over the proxy's TLS")
 			}
-			allow := b.allow(page, readAll(t, page))
+			allow := b.allow(page, answerbody.Read(t, page))
 			_ = allow.Body.Close()
 			idpRes, err := fake.HTTPClient().Get(allow.Header.Get("Location"))
 			if err != nil {
@@ -281,11 +282,11 @@ func TestASignInAndMCPCallsWorkOverTheProxysTLS(t *testing.T) {
 				t.Cleanup(func() { _ = res.Body.Close() })
 				proto("the MCP endpoint", res)
 				if res.StatusCode != http.StatusOK {
-					t.Fatalf("MCP request: %d %s", res.StatusCode, readAll(t, res))
+					t.Fatalf("MCP request: %d %s", res.StatusCode, answerbody.Read(t, res))
 				}
 				return res
 			}
-			if body := readAll(t, mcp(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); !strings.Contains(body, `"result"`) {
+			if body := answerbody.Read(t, mcp(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); !strings.Contains(body, `"result"`) {
 				t.Fatalf("ping: %s", body)
 			}
 			stream := bufio.NewReader(mcp(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow"}}`).Body)

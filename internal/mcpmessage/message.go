@@ -22,6 +22,10 @@ const (
 	CodeHeaderMismatch = -32020
 )
 
+// MethodListen is MCP 2026-07-28's subscriptions/listen: a request whose answer is a long-lived stream
+// of the notifications it asks for (2026-07-28 subscriptions).
+const MethodListen = "subscriptions/listen"
+
 // Kind is what a JSON-RPC message is.
 type Kind int
 

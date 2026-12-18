@@ -124,7 +124,7 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 	if g.c.Read != nil {
 		g.c.Read(r, env.Method, bodyName(env.Method, p.Params))
 	}
-	if env.Method == "server/discover" { // a 2026-07-28 method; this client's initialize discovered
+	if env.Method == "server/discover" || env.Method == mcpmessage.MethodListen { // 2026-07-28 methods: this client's initialize discovered, its GET stream listens
 		writeJSON(w, http.StatusOK, answer.Error(env.ID, mcpmessage.CodeMethodNotFound, "Method not found"))
 		return
 	}

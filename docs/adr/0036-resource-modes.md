@@ -470,8 +470,9 @@ decides something):
     - **Open streams stay replica-local:** a legacy client's GET stream, through whichever replica
       serves it, and the core's GET listeners to legacy upstreams, one per session at a time, held by
       a replica that opened or adopted it (P5-2, §3 as amended 2026-12-17). A legacy client's GET
-      streams count against the resource's own stream cap, 256 per replica as a direct resource's
-      (ADR-0018 §7), and take none of its upstreams' slots (2026-12-17, #970).
+      streams, and a modern client's listens (#979), count against the resource's own stream cap,
+      256 per replica as a direct resource's (ADR-0018 §7), and take none of its upstreams' slots
+      (2026-12-17, #970).
     - **`list_changed` reaches every replica.** A legacy upstream sends a message on one of a session's
       streams only, so the replica that hears it drops its list, tells its own sessions and publishes
       an event through the relay; every other replica drops its list and tells its own sessions.
@@ -479,7 +480,7 @@ decides something):
         caller (§20); for a list its upstream marks `cacheScope: "public"`, every session of the
         resource (finding P2, phase 2).
       - A modern client hears `list_changed` through `subscriptions/listen`, which the prototype does
-        not serve.
+        not serve. (Status: served since #979.)
       - **The events cursor** (the structure review at acceptance): events are read so that one
         committed out of order is not missed (§17's requirements, P5-7), and a replica whose events
         went back (its cursor above the newest event's number, or a number it read now holding

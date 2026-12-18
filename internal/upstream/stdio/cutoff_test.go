@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 )
 
@@ -153,7 +154,7 @@ func TestAStdioStreamWhoseWriteFailsIsRecordedAsClientClosed(t *testing.T) {
 		{"a legacy GET stream, a keep-alive", false, func(t *testing.T, b *bridgeHarness) (*http.Request, ender) {
 			return b.request(context.Background(), http.MethodGet, "alice", b.initialize(t, "alice"), ""), func(_ *testing.T, b *bridgeHarness, breakIn func()) {
 				breakIn()
-				b.clk.Advance(keepAliveInterval)
+				b.clk.Advance(mcpstream.KeepAliveInterval)
 			}
 		}, false},
 		{"a legacy POST stream, its answer", false, func(t *testing.T, b *bridgeHarness) (*http.Request, ender) {
@@ -187,7 +188,7 @@ func TestAStdioStreamWhoseWriteFailsIsRecordedAsClientClosed(t *testing.T) {
 		{"a modern listen, a keep-alive", true, func(_ *testing.T, b *bridgeHarness) (*http.Request, ender) {
 			return b.modernRequest(context.Background(), listenBody), func(_ *testing.T, b *bridgeHarness, breakIn func()) {
 				breakIn()
-				b.clk.Advance(keepAliveInterval)
+				b.clk.Advance(mcpstream.KeepAliveInterval)
 			}
 		}, true},
 		{"a modern listen, its completion result", true, func(_ *testing.T, b *bridgeHarness) (*http.Request, ender) {

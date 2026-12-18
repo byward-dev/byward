@@ -2,65 +2,9 @@
 
 package stdio
 
-import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"net/http"
-	"time"
+import "github.com/byward-dev/byward/internal/mcpstream"
 
-	"github.com/byward-dev/byward/internal/logging"
-)
-
-var (
-	eventPrefix = []byte("event: message\ndata: ")
-	eventEnd    = []byte("\n\n")
-	comment     = []byte(":\r\n") // an SSE comment line: clients ignore it (WHATWG HTML, server-sent events)
-)
-
-// keepAliveInterval is how long a long-lived stream may stay quiet before a comment line goes out,
-// as 2026-07-28 streamable-http encourages for subscriptions/listen. It is under the idle cut-offs
-// of common intermediaries: nginx proxy_read_timeout and an AWS ALB's idle timeout (60 s by
-// default), Cloudflare's proxy read timeout (125 s).
-const keepAliveInterval = 15 * time.Second
-
-// sse writes server-sent events, each flushed and bounded by writeTimeout. A write that fails has lost
-// its MCP client, so it records the stream of ctx, its request's, as cut off (logging.StreamEnded,
-// #533): whatever the write was, and wherever it was written from.
-type sse struct {
-	w   http.ResponseWriter
-	rc  *http.ResponseController
-	ctx context.Context
-}
-
-func startSSE(ctx context.Context, w http.ResponseWriter) sse {
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream") // Cache-Control is the MCP endpoint's: no-store (internal/server/nostore.go, #811)
-	h.Set("X-Accel-Buffering", "no")           // reverse proxies must not buffer a stream (2026-07-28 streamable-http)
-	w.WriteHeader(http.StatusOK)
-	s := sse{w: w, rc: http.NewResponseController(w), ctx: ctx}
-	_ = s.rc.Flush()
-	return s
-}
-
-// keepAlive writes a comment line, which carries no event: it keeps a quiet stream open.
-func (s sse) keepAlive() error {
-	_ = s.rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-	if _, err := s.w.Write(comment); err != nil {
-		return s.cutOff(err)
-	}
-	return s.cutOff(s.rc.Flush())
-}
-
-// cutOff records the stream as cut off when err, a write's, is not nil, and returns err.
-func (s sse) cutOff(err error) error {
-	if err != nil {
-		logging.StreamEnded(s.ctx)
-	}
-	return err
-}
-
-// quiet signals once a stream has written nothing for keepAliveInterval. A nil *quiet never
+// quiet signals once a stream has written nothing for mcpstream.KeepAliveInterval. A nil *quiet never
 // signals, for a stream that needs no keep-alive.
 type quiet struct {
 	t Timer
@@ -69,7 +13,7 @@ type quiet struct {
 
 func newQuiet(c Clock) *quiet {
 	q := &quiet{c: make(chan struct{}, 1)}
-	q.t = c.AfterFunc(keepAliveInterval, func() {
+	q.t = c.AfterFunc(mcpstream.KeepAliveInterval, func() {
 		select {
 		case q.c <- struct{}{}:
 		default:
@@ -78,7 +22,7 @@ func newQuiet(c Clock) *quiet {
 	return q
 }
 
-// elapsed is ready once the stream has been quiet for keepAliveInterval.
+// elapsed is ready once the stream has been quiet for mcpstream.KeepAliveInterval.
 func (q *quiet) elapsed() <-chan struct{} {
 	if q == nil {
 		return nil
@@ -94,7 +38,7 @@ func (q *quiet) writing() {
 	if q == nil {
 		return
 	}
-	q.t.Reset(keepAliveInterval)
+	q.t.Reset(mcpstream.KeepAliveInterval)
 	select {
 	case <-q.c:
 	default:
@@ -105,22 +49,4 @@ func (q *quiet) stop() {
 	if q != nil {
 		q.t.Stop()
 	}
-}
-
-// write sends msg, one JSON-RPC message, as one event. A bare CR ends an SSE line, and in JSON it
-// can only be whitespace, so a message holding one is compacted first.
-func (s sse) write(msg []byte) error {
-	if bytes.IndexByte(msg, '\r') >= 0 {
-		var b bytes.Buffer
-		if json.Compact(&b, msg) == nil {
-			msg = b.Bytes()
-		}
-	}
-	_ = s.rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-	for _, part := range [][]byte{eventPrefix, msg, eventEnd} { // buffered by net/http; no copy of msg
-		if _, err := s.w.Write(part); err != nil {
-			return s.cutOff(err)
-		}
-	}
-	return s.cutOff(s.rc.Flush())
 }

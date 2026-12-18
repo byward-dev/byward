@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/broker"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/clientsim"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
@@ -93,7 +94,7 @@ func (b *testBrowser) viaIdP(fake *fakeidp.IdP, res *http.Response) *http.Respon
 func (b *testBrowser) consent(extra url.Values) (page *http.Response, body, flow string) {
 	b.t.Helper()
 	page = b.send(http.MethodGet, "/authorize?"+authorizeQuery(extra).Encode(), nil, nil)
-	body = readAll(b.t, page)
+	body = answerbody.Read(b.t, page)
 	m := consentFlow.FindStringSubmatch(body)
 	if page.StatusCode != http.StatusOK || m == nil {
 		b.t.Fatalf("authorize %v: %d, want the consent page: %.300s", extra, page.StatusCode, body)

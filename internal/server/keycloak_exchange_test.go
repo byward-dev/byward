@@ -18,6 +18,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
@@ -159,7 +160,7 @@ func keycloakMCP(t *testing.T, public, access string) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res.StatusCode, readAll(t, res)
+	return res.StatusCode, answerbody.Read(t, res)
 }
 
 // kcAdmin calls the admin API of the test container's byward realm as its bootstrap admin.
@@ -199,7 +200,7 @@ func (a kcAdmin) do(t *testing.T, method, path string, v any, want int) *http.Re
 		t.Fatal(err)
 	}
 	if res.StatusCode != want {
-		t.Fatalf("%s %s: %d %s, want %d", method, path, res.StatusCode, readAll(t, res), want)
+		t.Fatalf("%s %s: %d %s, want %d", method, path, res.StatusCode, answerbody.Read(t, res), want)
 	}
 	return res
 }
