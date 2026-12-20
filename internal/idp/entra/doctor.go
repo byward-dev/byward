@@ -101,8 +101,9 @@ func (p *Provider) diagnoseKeys(ctx context.Context) doctor.Result {
 
 // diagnoseCredential requests an app-only token for api://<client-id>/.default. A token means Entra
 // accepted the tenant, the client ID and the credential. AADSTS501051 (assignment required, and the
-// app holds no role on itself) means that only for a federated credential: Entra answers it to a
-// secret or a certificate before it checks the credential, so that credential is a skip (#1105).
+// app holds no role on itself) proves nothing about the credential: Entra answers it to a secret or a
+// certificate before it checks the credential (#1105), and at times to a federated token it does not
+// trust, so the credential is a skip.
 func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, claims []doctor.Result) {
 	check := doctor.CheckEntraAppAndCredential
 	resource := appIDURIPrefix + p.cfg.ClientID
@@ -124,11 +125,10 @@ func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, c
 	code := fmt.Sprintf("AADSTS%d", ie.Code)
 	switch ie.Code {
 	case codeAppNotAssigned:
-		verdict := check.Result(doctor.Pass, "Entra accepted the tenant, the client ID and the credential", "")
-		if d.CredentialKind != CredentialFederated { // Entra checks a federated credential before assignment, a secret or certificate after
-			verdict = check.Result(doctor.Skip, "the credential was not tested ("+code+"): Entra checked assignment before the credential, and the app holds no role on itself",
-				p.credentialByHand(d))
-		}
+		// Entra may check assignment before any credential: a wrong secret or certificate gets it
+		// (#1105), and so, at times, does a federated token from an issuer the app does not trust.
+		verdict := check.Result(doctor.Skip, "the credential was not tested ("+code+"): Entra checked assignment before the credential, and the app holds no role on itself",
+			p.credentialByHand(d))
 		return []doctor.Result{verdict},
 			[]doctor.Result{doctor.CheckEntraAccessToken.Result(doctor.Skip,
 				"Entra issued no token to check ("+code+"): assignment is required on the app, and the app holds no role on itself",

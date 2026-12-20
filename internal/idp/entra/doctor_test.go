@@ -304,10 +304,11 @@ func TestDiagnoseWithAFederatedTokenNeverBlamesASecret(t *testing.T) {
 		{name: "organizations mode", setup: func(t *testing.T, e *env) {
 			rebuild(t, e, func(c *Config) { c.Tenant, c.AllowedTenants = Organizations, []string{fakeidp.NewGUID()} })
 		}, status: doctor.Skip, inMessage: "not probed", inFix: "az ad app federated-credential list --id"},
-		// Entra checks a federated credential before assignment: a token that does not match gets
-		// AADSTS50027 or 70025, so AADSTS501051 means it was accepted (#1105).
+		// Entra usually checks a federated token before assignment (a token that does not match gets
+		// AADSTS70025), but not always: at the v0.9 freeze a token from an issuer the app does not
+		// trust got AADSTS501051 once in seven. So AADSTS501051 proves nothing about the token.
 		{name: "assignment required", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
-			status: doctor.Pass, inMessage: "Entra accepted the tenant, the client ID and the credential"},
+			status: doctor.Skip, inMessage: "the credential was not tested (AADSTS501051)", inFix: "az ad app federated-credential list --id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, Config{}, tc.opts...)
