@@ -479,7 +479,9 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	// ended is an operator's revoke-user or revoke-all that landed during this sign-in, after the
 	// IdP answered: the grant is refused, or gone before its code (#1117). Nothing is issued and the
-	// revocation holds; the user's sign-in was ended, not failed by a store fault (as #1110).
+	// revocation holds; the user's sign-in was ended, not failed by a store fault, as redeemCode's
+	// failed answers a grant ended meanwhile (#1110). Its interactive answer is a second copy of the
+	// user's decline at the IdP above.
 	ended := func(what string, err error) {
 		b.cfg.Log.WarnContext(ctx, what+": the sign-in was revoked meanwhile", "error", err)
 		const desc = "the sign-in was ended by a revocation; sign in again"

@@ -244,7 +244,7 @@ What changed in each byward release, for the operators who run it. The format fo
 ### Fixed
 
 - **A `revoke-user` or `revoke-all` that lands during a sign-in ends it with `access_denied`**
-  ([#1117](https://github.com/byward-dev/byward/issues/1117)): a revocation that lands after the IdP
+  ([#1119](https://github.com/byward-dev/byward/pull/1119), [#1117](https://github.com/byward-dev/byward/issues/1117)): a revocation that lands after the IdP
   answered, before the sign-in's code is issued, now sends the client `access_denied` at its redirect
   URI, interactive or `prompt=none`, with a WARN log. Before, the user saw the proxy's error page (or
   the client got `server_error`), and an ERROR was logged. Either way, no code was issued and the
