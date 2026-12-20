@@ -265,6 +265,10 @@ Hosts without Landlock include GKE before 1.37.1, RHEL 9.0 to 9.5, Cloud Run's f
 Docker Desktop before 4.60 and, likely, AWS Fargate. Ubuntu 22.04 nodes run ABI 1, and Amazon Linux
 2023 on kernel 6.1 and Debian 12 run ABI 2. The full list is in the ADR.
 
+On Docker Desktop, Landlock's allow rules don't take effect on bind-mounted host directories, so
+an upstream process can't run or read anything there: put the command and the
+`BYWARD_STDIO_ISOLATION_PATHS` entries on a named volume or in the image.
+
 ## Without authentication
 
 With `--insecure-no-auth` ([ADR-0027](../adr/0027-insecure-no-auth.md)) **anyone who can reach the
