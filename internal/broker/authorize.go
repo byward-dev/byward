@@ -481,6 +481,21 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		b.cfg.Log.ErrorContext(ctx, "broker error", "error", err)
 		b.refuseSilently(w, r, "", l, "server_error", "the proxy could not finish the sign-in; try again")
 	}
+	// ended is an operator's revoke-user or revoke-all that landed during this sign-in, after the
+	// IdP answered: the grant is refused, or gone before its code (#1117). Nothing is issued and the
+	// revocation holds; the user's sign-in was ended, not failed by a store fault, as redeemCode's
+	// failed answers a grant ended meanwhile (#1110). Its interactive answer is a second copy of the
+	// user's decline at the IdP above.
+	ended := func(what string, err error) {
+		b.cfg.Log.WarnContext(ctx, what+": the sign-in was revoked meanwhile", "error", err)
+		const desc = "the sign-in was ended by a revocation; sign in again"
+		if l.Silent {
+			b.refuseSilently(w, r, "", l, "access_denied", desc)
+			return
+		}
+		b.cfg.Audit.Record(r, audit.Event{Name: audit.Login, Outcome: audit.Failure, Reason: "the sign-in was revoked meanwhile", ClientID: l.ClientID, IdP: b.cfg.IdPName})
+		b.redirectError(w, r, l.RedirectURI, l.State, "access_denied", desc)
+	}
 	res, ok := b.loginResource(l)
 	if !ok {
 		b.refuseAuthorization(r, audit.Event{Reason: "invalid_target", ClientID: l.ClientID})
@@ -527,13 +542,19 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		// Short-lived until the code is redeemed (token.go extends it), so an abandoned login does
 		// not leave a 30-day grant holding IdP tokens.
 		Resource: res.URL.String(), Scopes: grantScopes, IdPTokens: []byte(sealedTokens), CreatedAt: now, ExpiresAt: now.Add(LoginLifetime)}, MaxGrantsPerSubject)
-	if err != nil {
+	if errors.Is(err, store.ErrRevoked) {
+		ended("creating a grant failed", err)
+		return
+	} else if err != nil {
 		failed(err)
 		return
 	}
 	b.evicted(r, id.Subject, evicted)
 	if err := b.cfg.Store.PutCode(ctx, store.PendingCode{GrantID: g.ID, ClientID: l.ClientID, RedirectURI: l.RedirectURI,
-		CodeChallenge: l.Challenge, Scopes: grantScopes, ExpiresAt: now.Add(CodeLifetime)}); err != nil {
+		CodeChallenge: l.Challenge, Scopes: grantScopes, ExpiresAt: now.Add(CodeLifetime)}); errors.Is(err, store.ErrNotFound) {
+		ended("storing a code failed", err) // the grant was revoked since CreateGrant
+		return
+	} else if err != nil {
 		failed(err)
 		return
 	}
