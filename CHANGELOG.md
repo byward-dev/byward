@@ -251,7 +251,8 @@ What changed in each byward release, for the operators who run it. The format fo
   revocation held.
 - **`byward doctor` no longer passes a wrong Entra credential when the app requires assignment**
   ([#1112](https://github.com/byward-dev/byward/pull/1112), [#1105](https://github.com/byward-dev/byward/issues/1105)): Entra answers AADSTS501051
-  before it checks a secret or a certificate, and at times before it checks a federated token, so
+  before it checks a secret or a certificate, and at times to a federated token from an issuer the
+  app does not trust, so
   `entra app and credential` is now a skip for every credential, with the command that checks it by
   hand (`az ad app credential list`, or `az ad app federated-credential list`).
 - **One authorization code redeemed twice at once answers `invalid_grant` to both requests**

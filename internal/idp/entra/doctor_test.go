@@ -135,7 +135,7 @@ func TestDiagnoseReportsEachMisconfigurationWithItsFix(t *testing.T) {
 		// Entra answers AADSTS501051 to a secret before it checks it: a wrong one got it too (#1105).
 		{name: "assignment required: the secret is not tested", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
 			check: "entra app and credential", status: doctor.Skip, inMessage: "the credential was not tested (AADSTS501051)",
-			inFix: "check by hand: az ad app credential list --id "},
+			inFix: "lists an unexpired credential"},
 		{name: "assignment required: the token is not checked", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
 			check: "entra access token", status: doctor.Skip, inMessage: "AADSTS501051", inFix: "requestedAccessTokenVersion"},
 		{name: "v1 access tokens", setup: withClient(func(c *fakeidp.Client) { c.AccessTokenVersion = 1 }),

@@ -218,12 +218,12 @@ fail  idp    entra app and credential: Entra rejected the client secret (AADSTS7
 With assignment required on the app (as `init entra` sets it, and
 [hardening](../how-to/harden-a-deployment.md) recommends), Entra answers the client-credentials request
 with AADSTS501051 unless the app holds a role on itself. Entra answers so to a secret or a
-certificate before it checks it, a wrong one too, and at times to a federated token it does not
-trust, so since v0.9.0 doctor reports that credential as a skip, with the command that checks it by
-hand: `az ad app credential list` (`--cert` for a certificate), or `az ad app federated-credential
-list` for a federated credential. The access token is a skip either way, with the `az ad app show` command that checks its
-version by hand. Before v0.9.0, doctor reported a secret or a certificate as passed here, even a
-wrong one ([#1105](https://github.com/byward-dev/byward/issues/1105)).
+certificate before it checks it, a wrong one too, and at times to a federated token from an issuer
+the app does not trust, so since v0.9.0 doctor reports every credential as a skip here, with the
+command that checks it by hand: `az ad app credential list` (`--cert` for a certificate), or
+`az ad app federated-credential list` for a federated credential. The access token is a skip either
+way, with the `az ad app show` command that checks its version by hand. Before v0.9.0, doctor
+reported every credential as passed here, even a wrong one ([#1105](https://github.com/byward-dev/byward/issues/1105)).
 
 With `BYWARD_INSECURE_NO_AUTH` there is no discovery and no IdP: doctor runs the TLS certificate and
 `configuration` checks (among them its relaxations, `AUTHENTICATION IS OFF` included), then
