@@ -294,4 +294,5 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   permissions hide, keeps the upstream's URI, so reading it back gets "Resource not found"
   ([#1011](https://github.com/byward-dev/byward/issues/1011)). A call whose result holds a resource
   link reads the caller's resources list first, so when an upstream's list is slow, that call waits
-  up to the 10 s list timeout, at most once per caller per minute.
+  up to the 10 s list timeout, at most once per caller per minute at each replica (sooner after an
+  upstream's `list_changed`).
