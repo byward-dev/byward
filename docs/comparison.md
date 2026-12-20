@@ -72,7 +72,7 @@ proxies that, like byward, front MCP servers one by one, without merging them, a
 
 | Product | Licence | Version | Released |
 |---|---|---|---|
-| byward | Apache-2.0 | v0.9.0, and `main` | RELEASE-DATE |
+| byward | Apache-2.0 | v0.9.0, and `main` | 2026-12-20 |
 | agentgateway | Apache-2.0 | v1.8.1 | 2026-12-01 |
 | LiteLLM | MIT, except `litellm/enterprise/` (own licence) | v1.112.2 | 2026-12-04 |
 | IBM ContextForge | Apache-2.0 | v1.1.2 | 2026-11-25 |

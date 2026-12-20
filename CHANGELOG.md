@@ -15,7 +15,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
-## [0.9.0] - RELEASE-DATE
+## [0.9.0] - 2026-12-20
 
 ### Breaking
 
