@@ -249,11 +249,12 @@ What changed in each byward release, for the operators who run it. The format fo
   URI, interactive or `prompt=none`, with a WARN log. Before, the user saw the proxy's error page (or
   the client got `server_error`), and an ERROR was logged. Either way, no code was issued and the
   revocation held.
-- **`byward doctor` no longer passes a wrong Entra secret or certificate when the app requires
-  assignment** ([#1112](https://github.com/byward-dev/byward/pull/1112), [#1105](https://github.com/byward-dev/byward/issues/1105)): Entra answers AADSTS501051
-  before it checks a secret or a certificate, so `entra app and credential` is now a skip, with the
-  `az ad app credential list` command that checks the credential by hand. A federated credential is
-  checked before assignment and still passes.
+- **`byward doctor` no longer passes a wrong Entra credential when the app requires assignment**
+  ([#1112](https://github.com/byward-dev/byward/pull/1112), [#1105](https://github.com/byward-dev/byward/issues/1105)): Entra answers AADSTS501051
+  before it checks a secret or a certificate, and at times to a federated token from an issuer the
+  app does not trust, so
+  `entra app and credential` is now a skip for every credential, with the command that checks it by
+  hand (`az ad app credential list`, or `az ad app federated-credential list`).
 - **One authorization code redeemed twice at once answers `invalid_grant` to both requests**
   ([#1114](https://github.com/byward-dev/byward/pull/1114), [#1110](https://github.com/byward-dev/byward/issues/1110)): the request that spent the code
   finds its grant revoked by the other's reuse, and is now answered `400 invalid_grant` with a WARN log.
