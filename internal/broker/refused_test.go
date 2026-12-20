@@ -162,6 +162,7 @@ func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 		"A8 prompt twice":       {run: authorizeRefused(url.Values{"prompt": {"none", "consent"}}), want: with("invalid_request", known)},
 		"A8 none with consent":  {run: authorizeRefused(url.Values{"prompt": {"none consent"}}), want: with("invalid_request", known)},
 		"A9 foreign resource":   {run: authorizeRefused(url.Values{"resource": {"https://other.example/mcp"}}), want: with("invalid_target", known)},
+		"A9 two resources":      {run: authorizeRefused(url.Values{"resource": {resourceID, foreignResourceID}}), want: with("invalid_target", known)},
 		"A10 unsupported scope": {run: authorizeRefused(url.Values{"scope": {"admin"}}), want: with("invalid_scope", known)},
 		// /consent: the browser and flow checks, before the flow is trusted.
 		"C1 foreign Origin":    {run: answerRefused("deny", http.Header{"Origin": {"https://evil.example"}}, nil), want: with("origin", map[string]any{"origin": "https://evil.example"})},

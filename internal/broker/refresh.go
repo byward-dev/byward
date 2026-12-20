@@ -30,7 +30,12 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "unauthorized_client", "this client did not register the refresh_token grant"})
 		return
 	}
-	if desc, foreign := b.foreignResource(f.Get("resource")); foreign {
+	param, desc, ok := resourceParam(f)
+	if !ok {
+		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
+		return
+	}
+	if desc, foreign := b.foreignResource(param); foreign {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
 		return
 	}
@@ -92,7 +97,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = forResource(r, res)
-	if desc, other := otherResource(f.Get("resource"), res); other {
+	if desc, other := otherResource(param, res); other {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_target", desc})
 		return
 	}
