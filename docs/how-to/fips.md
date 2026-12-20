@@ -51,7 +51,10 @@ certificate #5581)". It warns when:
 - the standard build runs with `GODEBUG=fips140=on`: the mode is on, but its module is the
   standard library's own, which has no certificate;
 - `GODEBUG=fips140=only` is set. Go means this mode for "testing, assessment, and debugging", not
-  production: an algorithm that is not approved returns an error or panics.
+  production: an algorithm that is not approved returns an error or panics. For example, an IdP
+  whose keys carry an `x5c` certificate chain makes their parsing panic, since it computes the
+  leaf certificate's SHA-1 thumbprint; byward recovers it as "JWKS unavailable", and sign-in gets
+  `502`. `byward doctor` does not detect this yet (#1123).
 
 Doctor reports its own process, so run it with the same binary and the same `GODEBUG` as the proxy.
 

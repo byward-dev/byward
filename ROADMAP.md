@@ -64,7 +64,7 @@ The order of the next releases, with no dates promised:
   ([#902](https://github.com/byward-dev/byward/issues/902), [#903](https://github.com/byward-dev/byward/issues/903)),
   with a test that runs two replicas ([#905](https://github.com/byward-dev/byward/issues/905)), and
   sizing figures ([#906](https://github.com/byward-dev/byward/issues/906)).
-- **v0.9:** gateway mode ([ADR-0036](docs/adr/0036-resource-modes.md)), accepted after its
+- **v0.9 (released 2026-12-20):** gateway mode ([ADR-0036](docs/adr/0036-resource-modes.md)), accepted after its
   prototype ([#907](https://github.com/byward-dev/byward/issues/907)), in full: all its slices
   ([#963](https://github.com/byward-dev/byward/issues/963) to
   [#980](https://github.com/byward-dev/byward/issues/980)), on several replicas with no session

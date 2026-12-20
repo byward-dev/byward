@@ -19,7 +19,9 @@ sign-in, `refresh`, or `on_behalf_of` for a downstream token).
 
 Each one is also logged once, at error level, as `IdP alert: the operator must act`, with `idp`,
 `operation`, `alert` (the reason) and `request_id`. That line's `reason` field holds the fix, not a
-reason code. Use its `request_id` to find the request's other lines, which name the IdP's error code:
+reason code. Use its `request_id` to find the request's other lines, which name the IdP's error.
+Its OAuth error code is in the `error` field, as `error=<code>`; `idp_error_code` is Entra's
+AADSTS number, and only Entra sends one:
 
 | `operation` | Other log line | Audit event |
 |---|---|---|
