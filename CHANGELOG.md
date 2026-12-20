@@ -15,6 +15,8 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+## [0.9.0] - RELEASE-DATE
+
 ### Breaking
 
 - **The client ID of a static client with a secret may not hold `+`, `%` or `:`** ([#1007](https://github.com/byward-dev/byward/pull/1007), [#1005](https://github.com/byward-dev/byward/issues/1005)).
@@ -64,11 +66,12 @@ What changed in each byward release, for the operators who run it. The format fo
     after a restart ([#1008](https://github.com/byward-dev/byward/pull/1008), [#967](https://github.com/byward-dev/byward/issues/967)).
   - A gateway resource now serves a 2026-07-28 client the tools, prompts and resources of an HTTP
     upstream that speaks only MCP 2025-11-25, beside its 2026-07-28 upstreams. byward asks each
-    upstream `server/discover` to tell the two apart, keeps the answer for 10 minutes, and holds one
-    2025-11-25 session per caller and upstream, which it ends with a `DELETE` when it goes unused
-    for 10 minutes and at shutdown. It offers such an upstream no roots, sampling or elicitation,
-    and answers an `elicitation/create` it sends anyway with `-32602` and a `ping` with its empty
-    result. A call the client gives up on is cancelled at the upstream with
+    upstream `server/discover` to tell the two apart, keeps the answer for 10 minutes, and holds a
+    2025-11-25 session per caller and upstream (two once elicitation is served, below: one that
+    declares it and one that does not), which it ends with a `DELETE` when it goes unused for
+    10 minutes and at shutdown. It offers such an upstream no roots or sampling, and elicitation only
+    when the client declares it (below); it answers an `elicitation/create` it neither parks nor
+    passes on with `-32602`, and a `ping` with its empty result. A call the client gives up on is cancelled at the upstream with
     `notifications/cancelled` ([#968](https://github.com/byward-dev/byward/issues/968)).
   - `byward init resources` prints a starting resources file: one gateway resource, at `/mcp` for the
     upstreams given, or, for the server you serve today, at `BYWARD_PUBLIC_URL`'s own path so the URL
@@ -130,7 +133,7 @@ What changed in each byward release, for the operators who run it. The format fo
     its effective access shows what each app caller set reaches.
     `BYWARD_APP_ROLES` and `BYWARD_APP_CLIENT_IDS` are refused beside a resources file, where
     app-only tokens were refused before ([#975](https://github.com/byward-dev/byward/issues/975)).
-  - A 2025-11-25 upstream's tool may ask the user a question: when the client declares form
+  - A 2025-11-25 upstream's tool may ask the user a question: when a 2026-07-28 client declares form
     elicitation, byward declares it to the upstream too, answers the client `input_required`
     with the upstream's question and a sealed `requestState`, and sends the client's answer back to
     the upstream, over as many rounds as it asks. The call waits up to 10 minutes for each answer,
@@ -221,7 +224,9 @@ What changed in each byward release, for the operators who run it. The format fo
   in to, which gateway mode needs ([#962](https://github.com/byward-dev/byward/pull/962), [#956](https://github.com/byward-dev/byward/issues/956)).
 - **Each sealing purpose has a key of its own, and the upgrade signs every user out once:** each key
   in `BYWARD_KEYS_DIR` derives one AES-256 key per purpose: access tokens, codes, IdP tokens, login
-  cookies, consent flows, the consent hint cookie and MCP session IDs. Each artifact is sealed and
+  cookies, consent flows, the consent hint cookie, MCP session IDs, a gateway resource's 2025-11-25
+  session state, a parked call's `requestState`, and what the store relay carries between replicas
+  for a parked call. Each artifact is sealed and
   opened with its purpose's key only, never with the key itself (ADR-0006 §8). The derivation is NIST
   SP 800-108's KDF in feedback mode with HMAC-SHA256, which Go's `hkdf.Expand` computes inside its
   FIPS 140 module. Nothing to set and no new keys, but nothing an earlier release sealed opens:
@@ -276,8 +281,8 @@ What changed in each byward release, for the operators who run it. The format fo
   advertised, as RFC 9207 §3's default is.
 - **Beside a resources file, the refusal of an upstream's setting given as a flag or variable names
   both places it can go:** a resource, or an upstream of a gateway resource
-  ([#1033](https://github.com/byward-dev/byward/issues/1033)). A resource's own setting and a stdio
-  setting still name a resource only.
+  ([#1033](https://github.com/byward-dev/byward/issues/1033)). A resource's own setting, such as
+  `scope` or `stdio-max-processes-per-resource`, and a command after `--` still name a resource only.
 - **Google with one hosted domain refuses another domain's user at the access gate:** a user from
   another Workspace, or with a consumer account, gets the gate's 403 page and an `access_denied` audit
   event with the reason `hosted_domain`, as with two domains. Before, the Google adapter refused first:
@@ -803,7 +808,8 @@ The first release: sign-in for any MCP server, HTTP or stdio, with Microsoft Ent
 - Log redaction matches a JWT by its shape, so a client ID that contains `eyj` is no longer redacted
   ([#241](https://github.com/byward-dev/byward/pull/241), [#230](https://github.com/byward-dev/byward/issues/230)).
 
-[Unreleased]: https://github.com/byward-dev/byward/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/byward-dev/byward/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/byward-dev/byward/releases/tag/v0.9.0
 [0.8.0]: https://github.com/byward-dev/byward/releases/tag/v0.8.0
 [0.7.0]: https://github.com/byward-dev/byward/releases/tag/v0.7.0
 [0.6.0]: https://github.com/byward-dev/byward/releases/tag/v0.6.0

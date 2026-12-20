@@ -1,13 +1,13 @@
 # Serve several MCP servers as one (gateway mode, preview)
 
-Preview, on `main` for v0.9 ([upgrade guide](upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url)).
+Preview, since v0.9.0 ([upgrade guide](upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url)).
 How to put several MCP servers behind one byward URL, as one MCP server: one sign-in, one consent, one
 list of tools, prompts and resources. Background: [ADR-0036](../adr/0036-resource-modes.md). Terms:
 [CONTEXT.md](../../CONTEXT.md) (**gateway mode**, **direct mode**).
 
 ## What the preview serves
 
-Gateway mode is being built in slices. What is on `main`:
+Gateway mode is being built in slices. What v0.9.0 serves:
 
 - **2026-07-28 and 2025-11-25 clients.** A 2025-11-25 client initializes and gets a session of the
   gateway resource's own, sealed and bound to the caller and the resource. It opens at any replica;
@@ -48,9 +48,9 @@ Gateway mode is being built in slices. What is on `main`:
   over 256 characters or not visible ASCII, or one that ended the sealed session. That session is
   ended with a `DELETE` once it has gone unused for 10 minutes (at the next request to that
   upstream), when it is the least recently used of 1000, and at shutdown. Such an upstream is
-  offered no roots or sampling, and elicitation only for a 2026-07-28 client that declares it (a
-  parked call, below): an `elicitation/create` it was not offered gets `-32602`, and a `ping` its
-  empty result. Each replica that holds or adopts a session with a 2025-11-25
+  offered no roots or sampling, and elicitation only for a client that declares it: a 2026-07-28
+  client's call parks, and a 2025-11-25 client gets it passed on in a sealed session (both below).
+  An `elicitation/create` it was not offered gets `-32602`, and a `ping` its empty result. Each replica that holds or adopts a session with a 2025-11-25
   upstream tries to hold a `GET` stream in it, as the caller, to hear its `list_changed`, unless the
   upstream answers the `GET` with `405` or `404`, or is stdio: there the `GET` would keep the
   process from eviction while the session lasts (ADR-0036 §14 as amended). The upstream lets one replica at a time hold it: the
@@ -117,7 +117,7 @@ Gateway mode is being built in slices. What is on `main`:
 
 | Planned | Issue |
 |---|---|
-| Server-to-client requests, and `list_changed` from 2026-07-28 upstreams | [#976](https://github.com/byward-dev/byward/issues/976) to [#978](https://github.com/byward-dev/byward/issues/978) |
+| `list_changed` and requests for input from 2026-07-28 upstreams | [#1122](https://github.com/byward-dev/byward/issues/1122) |
 | The search view (`tools-view: search`) | [#981](https://github.com/byward-dev/byward/issues/981) |
 
 ## 1. Write the resources file
@@ -292,4 +292,6 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   result is prefixed only when the caller's resources list holds it. A tool's resource link need not
   be listed (the MCP spec says so), and such a link, or one to a resource the caller's tool
   permissions hide, keeps the upstream's URI, so reading it back gets "Resource not found"
-  ([#1011](https://github.com/byward-dev/byward/issues/1011)).
+  ([#1011](https://github.com/byward-dev/byward/issues/1011)). A call whose result holds a resource
+  link reads the caller's resources list first, so when an upstream's list is slow, that call waits
+  up to the 10 s list timeout, at most once per caller per minute.

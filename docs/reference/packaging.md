@@ -59,6 +59,12 @@ cosign verify ghcr.io/byward-dev/byward:vX.Y.Z \
 # Image provenance
 gh attestation verify oci://ghcr.io/byward-dev/byward:vX.Y.Z --repo byward-dev/byward
 
+# The FIPS 140-3 variant's image (since v0.9.0): the same two checks on its -fips tag
+cosign verify ghcr.io/byward-dev/byward:vX.Y.Z-fips \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/byward-dev/byward/\.github/workflows/release\.yml@refs/tags/v'
+gh attestation verify oci://ghcr.io/byward-dev/byward:vX.Y.Z-fips --repo byward-dev/byward
+
 # Helm chart (since v0.9.0; its version has no v): signature, then provenance
 cosign verify ghcr.io/byward-dev/charts/byward:X.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -71,6 +77,7 @@ cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-identity-regexp '^https://github.com/byward-dev/byward/\.github/workflows/release\.yml@refs/tags/v'
 sha256sum --ignore-missing -c checksums.txt   # macOS: shasum -a 256 --ignore-missing -c checksums.txt
 gh attestation verify byward_X.Y.Z_linux_amd64.tar.gz --repo byward-dev/byward
+gh attestation verify byward-fips_X.Y.Z_linux_amd64.tar.gz --repo byward-dev/byward   # the FIPS 140-3 variant's
 
 # Or the provenance attached to the release, without fetching it from GitHub's attestation API
 gh attestation verify byward_X.Y.Z_linux_amd64.tar.gz --repo byward-dev/byward \
