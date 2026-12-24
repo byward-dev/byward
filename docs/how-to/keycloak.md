@@ -66,7 +66,7 @@ and a host name both your browser and the container resolve.
 
    ```sh
    docker run --rm -d --name byward-upstream -p 127.0.0.1:3001:3001 \
-     node:24.22.3-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 \
+     node:24.24.0-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 \
      npx -y @modelcontextprotocol/server-everything@2.0.0 streamableHttp
    ```
 
