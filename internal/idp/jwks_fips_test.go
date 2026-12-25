@@ -1,11 +1,11 @@
 package idp
 
 import (
-	"encoding/base64"
-	"encoding/json"
+	"crypto/fips140"
 	"errors"
 	"fmt"
-	"math/big"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -37,14 +37,18 @@ func TestParseJWKSKeepsAKeyWithAnX5CChain(t *testing.T) {
 	}
 }
 
-// x5cKeySet is a JWK Set of one RSA key with a self-signed x5c chain.
+// x5cKeySet is the fake IdP's served JWK Set, whose keys carry an x5c chain as Entra's do. The fake
+// is built without enforcement: its kid is itself a SHA-1 thumbprint.
 func x5cKeySet(t *testing.T) []byte {
 	t.Helper()
-	c := fakeidp.NewCertificate(t)
-	// Built by hand: go-jose's MarshalJSON takes the same SHA-1 thumbprint and panics too.
-	b, err := json.Marshal(map[string]any{"keys": []map[string]any{{"kty": "RSA", "kid": "k", "use": "sig", "alg": "RS256",
-		"n": b64.EncodeToString(c.Key.N.Bytes()), "e": b64.EncodeToString(big.NewInt(int64(c.Key.E)).Bytes()),
-		"x5c": []string{base64.StdEncoding.EncodeToString(c.X509.Raw)}}}})
+	var f *fakeidp.IdP
+	fips140.WithoutEnforcement(func() { f = fakeidp.New(t, fakeidp.Generic) })
+	resp, err := http.Get(f.JWKSURL(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
