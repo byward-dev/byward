@@ -197,6 +197,10 @@ func TestCheckOfflineBuildsTheTraceExporterAsStartupDoes(t *testing.T) {
 		{"an exporter startup refuses", []string{"OTEL_TRACES_EXPORTER=jaeger"}, nil, false, exitConfig, "", "byward: configuration error: OTEL_* tracing settings: "},
 		{"a protocol startup refuses", []string{"OTEL_TRACES_EXPORTER=otlp", "OTEL_EXPORTER_OTLP_PROTOCOL=udp"}, nil, false, exitConfig, "",
 			"byward: configuration error: OTEL_* tracing settings: "},
+		// byward's own refusal (#1143) names the variables, never the endpoint, which here holds a credential.
+		{"an http:// endpoint whose insecure setting asks for TLS", []string{"OTEL_TRACES_EXPORTER=otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT=http://u:" + secret + "@127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE=false"}, nil, false, exitConfig, "",
+			"OTEL_* tracing settings: OTEL_EXPORTER_OTLP_INSECURE asks for TLS"},
 		// Startup builds the exporter before it checks the rest, so check reports that refusal first.
 		{"an exporter startup refuses, beside another mistake", []string{"OTEL_TRACES_EXPORTER=jaeger"}, nil, true, exitConfig, "", "OTEL_* tracing settings: "},
 		// The message is otlptrace's wording; the line is in the proxy's log format.

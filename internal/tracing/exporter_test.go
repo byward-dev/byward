@@ -36,7 +36,7 @@ func TestNewExporterRefusesWhatStartupRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		env     map[string]string
-		refused string // "" when built; else autoexport's or otlptracehttp's error text, which a dependency update may reword
+		refused string // "" when built; else the error text: byward's own (wantsTLS), or autoexport's or otlptracehttp's, which a dependency update may reword
 	}{
 		{"an unknown exporter", map[string]string{"OTEL_TRACES_EXPORTER": "jaeger"}, "unknown exporter"},
 		{"a list of exporters", map[string]string{"OTEL_TRACES_EXPORTER": "otlp,console"}, "unknown exporter"},
