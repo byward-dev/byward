@@ -31,6 +31,7 @@ func TestNewExporterRefusesWhatStartupRefuses(t *testing.T) {
 	if err := os.WriteFile(ca, testcert.Root(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	const wantsTLS = "asks for TLS, but the OTLP exporter sends to an http:// endpoint in plaintext"
 	clientCert, clientKey := testcert.Issue(t, testcert.Options{Hosts: []string{"byward.example.com"}, Leaf: testcert.Valid(time.Now(), 90)}).Write(t, t.TempDir())
 	for _, tc := range []struct {
 		name    string
@@ -58,6 +59,29 @@ func TestNewExporterRefusesWhatStartupRefuses(t *testing.T) {
 		{"an http:// traces endpoint with a traces client certificate and key", map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
 			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE": clientCert,
 			"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY": clientKey}, "insecure HTTP endpoint cannot use TLS client configuration"},
+		// An http:// endpoint whose insecure setting is not "true" asked for TLS: the exporter (v1.48.0)
+		// lets the scheme win and sends in plaintext, where v1.47.0 used TLS, so byward refuses it (#1143).
+		{"an http:// endpoint with insecure false", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": "false"}, wantsTLS},
+		{"an http:// traces endpoint with traces insecure false", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_TRACES_INSECURE": "false"}, wantsTLS},
+		{"an http:// endpoint over gRPC with insecure false", map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4317", "OTEL_EXPORTER_OTLP_INSECURE": "false"}, wantsTLS},
+		{"an http:// endpoint with insecure false and a CA certificate", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": "false", "OTEL_EXPORTER_OTLP_CERTIFICATE": ca}, wantsTLS},
+		{"an HTTP:// endpoint with insecure set to anything but true", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": " HTTP://127.0.0.1:4318 ", "OTEL_EXPORTER_OTLP_INSECURE": " 0 "}, wantsTLS},
+		{"an http:// traces endpoint over an https:// one, with insecure false", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "https://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:4318",
+			"OTEL_EXPORTER_OTLP_INSECURE": "false"}, wantsTLS},
+		{"an http:// endpoint", map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"}, ""},
+		{"an http:// endpoint made insecure", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": "TRUE"}, ""},
+		{"traces insecure true over a general false, on an http:// endpoint", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": "false", "OTEL_EXPORTER_OTLP_TRACES_INSECURE": "true"}, ""},
+		{"an https:// traces endpoint over an http:// one, with insecure false", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://127.0.0.1:4318",
+			"OTEL_EXPORTER_OTLP_INSECURE": "false"}, ""},
 		{"none", map[string]string{"OTEL_TRACES_EXPORTER": "none"}, ""},
 		{"console", map[string]string{"OTEL_TRACES_EXPORTER": "console"}, ""},
 	} {

@@ -84,12 +84,19 @@ func Setup(ctx context.Context, getenv func(string) string, version string, log 
 // an OTLP protocol autoexport does not offer, or, over http/protobuf, an insecure endpoint
 // (http:// or unix://, or OTEL_EXPORTER_OTLP_[TRACES_]INSECURE=true with an endpoint that is neither
 // http:// nor https://) with a CA certificate or a client certificate and key. Since otlptracehttp
-// v1.48.0 an https:// endpoint wins over the insecure setting and keeps TLS (#1143). It first installs the redacting logger, a global,
+// v1.48.0 an https:// endpoint wins over the insecure setting and keeps TLS (#1143); an http:// one
+// wins too, so byward refuses it with the insecure setting asking for TLS (insecureFalseOverHTTP).
+// It first installs the redacting logger, a global,
 // since the exporter logs a setting it cannot parse with its value, which can be a credential
 // (#274). The caller shuts the exporter down.
 func NewExporter(ctx context.Context, getenv func(string) string, log *slog.Logger) (sdktrace.SpanExporter, error) {
 	if getenv("OTEL_TRACES_EXPORTER") == "" {
 		return nil, nil
+	}
+	if getenv("OTEL_TRACES_EXPORTER") == "otlp" {
+		if err := insecureFalseOverHTTP(getenv); err != nil {
+			return nil, err
+		}
 	}
 	otel.SetLogger(logr.New(otelLog{log}))
 	exp, err := autoexport.NewSpanExporter(ctx)
@@ -97,6 +104,37 @@ func NewExporter(ctx context.Context, getenv func(string) string, log *slog.Logg
 		return nil, err // not autoexport's typed nil, whose Shutdown would panic
 	}
 	return exp, nil
+}
+
+// insecureFalseOverHTTP refuses an http:// endpoint whose insecure setting asked for TLS: since
+// otlptracehttp and otlptracegrpc v1.48.0 the http scheme wins over OTEL_EXPORTER_OTLP_[TRACES_]INSECURE
+// and the exporter sends in plaintext, headers included, where v1.47.0 used TLS (#1143). It reads the
+// variables as their otlpconfig envconfig.go (v1.48.0) does: trimmed, an empty one unset, the traces
+// variable after the general one, an endpoint that does not parse skipped, "true" in any case the only
+// insecure value. The error names variables, never a value, which can hold a credential.
+func insecureFalseOverHTTP(getenv func(string) string) error {
+	var endpoint, scheme string
+	for _, name := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"} {
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			if u, err := url.Parse(v); err == nil {
+				endpoint, scheme = name, strings.ToLower(u.Scheme)
+			}
+		}
+	}
+	var asksTLS string
+	for _, name := range []string{"OTEL_EXPORTER_OTLP_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE"} {
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			asksTLS = name
+			if strings.EqualFold(v, "true") {
+				asksTLS = ""
+			}
+		}
+	}
+	if scheme != "http" || asksTLS == "" {
+		return nil
+	}
+	return errors.New(asksTLS + " asks for TLS, but the OTLP exporter sends to an http:// endpoint in plaintext (" +
+		endpoint + "): write https://")
 }
 
 // FileVariables are the variables the OTLP trace exporters read a file from when tracing is on:

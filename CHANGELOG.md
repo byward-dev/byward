@@ -15,6 +15,16 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Breaking
+
+- **An `http://` OTLP endpoint whose insecure setting asks for TLS stops startup** ([#1146](https://github.com/byward-dev/byward/pull/1146), [#1143](https://github.com/byward-dev/byward/issues/1143)).
+  With the OpenTelemetry trace exporters v1.48.0, an `http://` scheme in `OTEL_EXPORTER_OTLP_ENDPOINT`
+  or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also wins over `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE`, so
+  with that set to anything but `true` the exporter would send spans, and headers such as a collector
+  API key, in plaintext where v0.9.0 used TLS. byward refuses the pair instead, over `http/protobuf`
+  and `grpc`, and `byward check --offline` reports it. See
+  [upgrading](docs/how-to/upgrade.md#v091-an-http-otlp-endpoint-that-asks-for-tls-stops-startup).
+
 ### Fixed
 
 - **Under `GODEBUG=fips140=only`, `byward doctor` reports a key set with an `x5c` chain instead of
