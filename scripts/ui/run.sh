@@ -5,8 +5,8 @@
 # loopback; the run has no network. Only build/ui is mounted.
 set -eu
 
-# Pins. The image's browsers match @playwright/test 1.65.1 (package.json, package-lock.json).
-image=mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+# Pins. The image's browsers match @playwright/test 1.66.0 (package.json, package-lock.json).
+image=mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=build/ui
