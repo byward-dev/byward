@@ -453,7 +453,7 @@ func TestAHungStoreAnswers503WithRetryAfterAtTheBound(t *testing.T) {
 	const bound = 50 * time.Millisecond
 	e := newEnv(t, func(c *Config) { c.Store = store.Bounded(c.Store, bound) })
 	body := e.offline(t)
-	e.st.Hang("RefreshToken", "Grant", "RevokeGrant")
+	e.st.Hang("RefreshToken", "Grant")
 	res, failed := e.refresh(t, body["refresh_token"].(string), "")
 	wantOAuthError(t, res, failed, http.StatusServiceUnavailable, "temporarily_unavailable")
 	if res.Header.Get("Retry-After") == "" {
@@ -468,6 +468,17 @@ func TestAHungStoreAnswers503WithRetryAfterAtTheBound(t *testing.T) {
 		if !strings.Contains(e.logs.String(), want) {
 			t.Errorf("the operator log lacks %s:\n%s", want, e.logs.String())
 		}
+	}
+
+	// A store that hangs only from the grant read on, after the refresh token was found, is the same
+	// outage.
+	g := newEnv(t, func(c *Config) { c.Store = store.Bounded(c.Store, bound) })
+	gbody := g.offline(t)
+	g.st.Hang("Grant")
+	res, failed = g.refresh(t, gbody["refresh_token"].(string), "")
+	wantOAuthError(t, res, failed, http.StatusServiceUnavailable, "temporarily_unavailable")
+	if res.Header.Get("Retry-After") == "" || !strings.Contains(g.logs.String(), `"msg":"loading a grant failed"`) {
+		t.Errorf("a refresh hung at the grant read: Retry-After %q, log:\n%s", res.Header.Get("Retry-After"), g.logs.String())
 	}
 }
 
