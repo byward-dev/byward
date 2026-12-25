@@ -76,12 +76,17 @@ func TestNewExporterRefusesWhatStartupRefuses(t *testing.T) {
 			"OTEL_EXPORTER_OTLP_INSECURE": "false"}, wantsTLS},
 		{"an http:// endpoint", map[string]string{"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"}, ""},
 		{"an http:// endpoint made insecure", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
-			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": "TRUE"}, ""},
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": " TRUE "}, ""},
 		{"traces insecure true over a general false, on an http:// endpoint", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
 			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": "false", "OTEL_EXPORTER_OTLP_TRACES_INSECURE": "true"}, ""},
 		{"an https:// traces endpoint over an http:// one, with insecure false", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
 			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://127.0.0.1:4318",
 			"OTEL_EXPORTER_OTLP_INSECURE": "false"}, ""},
+		{"an http:// endpoint with insecure false, under a traces endpoint that does not parse", map[string]string{"OTEL_TRACES_EXPORTER": "otlp",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://user:s3cret@127.0.0.1:4318", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "127.0.0.1:4318",
+			"OTEL_EXPORTER_OTLP_INSECURE": "false"}, wantsTLS},
+		{"console, with an http:// endpoint and insecure false", map[string]string{"OTEL_TRACES_EXPORTER": "console",
+			"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_INSECURE": "false"}, ""},
 		{"none", map[string]string{"OTEL_TRACES_EXPORTER": "none"}, ""},
 		{"console", map[string]string{"OTEL_TRACES_EXPORTER": "console"}, ""},
 	} {
@@ -95,6 +100,11 @@ func TestNewExporterRefusesWhatStartupRefuses(t *testing.T) {
 			if tc.refused != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.refused) {
 					t.Fatalf("NewExporter = %v; want it refused: %q", err, tc.refused)
+				}
+				for k, v := range tc.env {
+					if tc.refused == wantsTLS && strings.Contains(err.Error(), v) {
+						t.Fatalf("NewExporter = %v; it prints the value of %s", err, k)
+					}
 				}
 				return
 			}
