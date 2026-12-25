@@ -525,6 +525,8 @@ Proxy-token cryptography is the Go standard library only: `crypto/aes`, `crypto/
 - Builds use `-trimpath -buildvcs=true` and the commit timestamp. CI checks reproducibility with a
   rebuild (`reproducible.yml`).
 - Actions are pinned by SHA and linted with actionlint and zizmor.
+- StepSecurity Harden-Runner watches network egress on the `ci.yml` jobs in audit mode: it logs
+  connections to StepSecurity and blocks nothing. It does not run in `release.yml`.
 - Licence check: Apache-2.0, BSD, MIT and ISC only.
 - OpenSSF Scorecard (`scorecard.yml`). Dependabot for Go modules, Actions and the base-image
   digest, with a 14-day cooldown.
