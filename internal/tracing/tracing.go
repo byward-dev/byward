@@ -82,8 +82,9 @@ func Setup(ctx context.Context, getenv func(string) string, version string, log 
 // exported. Any error autoexport returns stops the proxy and fails check, deliberately stricter
 // than the OTel specification's warn-and-ignore (ADR-0021 §9); today that is an unknown exporter,
 // an OTLP protocol autoexport does not offer, or, over http/protobuf, an insecure endpoint
-// (http:// or unix://, or OTEL_EXPORTER_OTLP_[TRACES_]INSECURE=true) with a CA certificate or a
-// client certificate and key. It first installs the redacting logger, a global,
+// (http:// or unix://, or OTEL_EXPORTER_OTLP_[TRACES_]INSECURE=true with an endpoint that is neither
+// http:// nor https://) with a CA certificate or a client certificate and key. Since otlptracehttp
+// v1.48.0 an https:// endpoint wins over the insecure setting and keeps TLS (#1143). It first installs the redacting logger, a global,
 // since the exporter logs a setting it cannot parse with its value, which can be a credential
 // (#274). The caller shuts the exporter down.
 func NewExporter(ctx context.Context, getenv func(string) string, log *slog.Logger) (sdktrace.SpanExporter, error) {
@@ -99,7 +100,7 @@ func NewExporter(ctx context.Context, getenv func(string) string, log *slog.Logg
 }
 
 // FileVariables are the variables the OTLP trace exporters read a file from when tracing is on:
-// otlptracehttp's and otlptracegrpc's internal/otlpconfig/envconfig.go, v1.47.0. autoexport reads them
+// otlptracehttp's and otlptracegrpc's internal/otlpconfig/envconfig.go, v1.48.0. autoexport reads them
 // from the process environment. A test requires byward to decide for each whether it is a secret.
 func FileVariables() []string {
 	return []string{
@@ -113,9 +114,9 @@ func FileVariables() []string {
 type KeyFile struct{ Variable, Path string }
 
 // ClientKeyFiles are the client private key files the trace exporter reads, as lookup gives the
-// environment: none unless OTEL_TRACES_EXPORTER is otlp, the only exporter autoexport (v0.72.0) builds
+// environment: none unless OTEL_TRACES_EXPORTER is otlp, the only exporter autoexport (v0.73.0) builds
 // that reads one; "none" and "console" read none. A path is trimmed and a blank one is unset, as the
-// exporter reads it (otlpconfig's envconfig.go, v1.47.0). Stdio isolation keeps them from upstream
+// exporter reads it (otlpconfig's envconfig.go, v1.48.0). Stdio isolation keeps them from upstream
 // processes, and startup refuses one others can read (ADR-0018 §11).
 func ClientKeyFiles(lookup func(string) (string, bool)) []KeyFile {
 	if v, _ := lookup("OTEL_TRACES_EXPORTER"); v != "otlp" {
