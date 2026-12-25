@@ -2,6 +2,7 @@ package idp
 
 import (
 	"context"
+	"crypto/fips140"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,14 +138,18 @@ var ErrNotAKeySet = errors.New("idp: not a JWK Set")
 
 // FetchJWKS fetches the JWK Set at url and parses it (ParseJWKS): sign-in's key set, and doctor's
 // checks of the Entra tenant's and the ID-JAG issuer's. An error for a response that is not a JWK
-// Set is ErrNotAKeySet, with ParseJWKS's message; any other is the fetch's.
+// Set is ErrNotAKeySet, with ParseJWKS's message; ParseJWKS's ErrX5CNeedsSHA1 is returned as is; any
+// other is the fetch's.
 func FetchJWKS(ctx context.Context, f *Fetcher, url string) (jose.JSONWebKeySet, error) {
 	var raw json.RawMessage
 	if err := f.GetJSON(ctx, url, &raw); err != nil {
 		return jose.JSONWebKeySet{}, err
 	}
 	set, err := ParseJWKS(raw)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrX5CNeedsSHA1):
+		return jose.JSONWebKeySet{}, err
+	case err != nil:
 		return jose.JSONWebKeySet{}, notAKeySet{err}
 	}
 	return set, nil
@@ -156,8 +161,14 @@ type notAKeySet struct{ error }
 func (e notAKeySet) Is(target error) bool { return target == ErrNotAKeySet }
 func (e notAKeySet) Unwrap() error        { return e.error }
 
+// ErrX5CNeedsSHA1 is ParseJWKS's error for a key with an x5c chain under GODEBUG fips140=only:
+// go-jose takes the chain's SHA-1 thumbprint, and crypto/sha1 panics in that mode (#1123).
+var ErrX5CNeedsSHA1 = errors.New("idp: JWKS: a key's x5c chain needs a SHA-1 thumbprint, which GODEBUG fips140=only refuses")
+
 // ParseJWKS parses a JWK Set, keeping each key that parses; keys of unknown or unsupported types
-// are ignored rather than failing the whole set (RFC 7517 §5).
+// are ignored rather than failing the whole set (RFC 7517 §5). A key with an x5c chain under
+// GODEBUG fips140=only fails the whole set with ErrX5CNeedsSHA1: skipping it would hide why no
+// key verifies.
 func ParseJWKS(data []byte) (jose.JSONWebKeySet, error) {
 	var raw struct {
 		Keys []json.RawMessage `json:"keys"`
@@ -167,12 +178,35 @@ func ParseJWKS(data []byte) (jose.JSONWebKeySet, error) {
 	}
 	var set jose.JSONWebKeySet
 	for _, r := range raw.Keys {
-		var key jose.JSONWebKey
-		if err := key.UnmarshalJSON(r); err == nil {
+		key, ok, err := parseJWK(r)
+		if err != nil {
+			return jose.JSONWebKeySet{}, err
+		}
+		if ok {
 			set.Keys = append(set.Keys, key)
 		}
 	}
 	return set, nil
+}
+
+// parseJWK parses one key; ok is false for a key go-jose refuses. Under fips140=only go-jose's
+// SHA-1 thumbprint of an x5c chain panics; that panic is ErrX5CNeedsSHA1, and any other re-panics.
+func parseJWK(r json.RawMessage) (key jose.JSONWebKey, ok bool, err error) {
+	if fips140.Enforced() {
+		defer func() {
+			if p := recover(); p != nil {
+				var chain struct {
+					X5C json.RawMessage `json:"x5c"`
+				}
+				if json.Unmarshal(r, &chain) != nil || len(chain.X5C) == 0 {
+					panic(p)
+				}
+				key, ok, err = jose.JSONWebKey{}, false, ErrX5CNeedsSHA1
+			}
+		}()
+	}
+	ok = key.UnmarshalJSON(r) == nil
+	return key, ok, nil
 }
 
 // KeySource finds the public key for a JWT's kid. Implementations that fetch keys wrap

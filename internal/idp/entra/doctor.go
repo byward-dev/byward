@@ -87,6 +87,8 @@ func (p *Provider) diagnoseKeys(ctx context.Context) doctor.Result {
 	check := doctor.CheckEntraSigningKeys
 	set, err := idp.FetchJWKS(ctx, p.fetch, p.endpoint("/discovery/v2.0/keys"))
 	switch {
+	case errors.Is(err, idp.ErrX5CNeedsSHA1): // Entra's keys carry x5c: sign-in fails the same way
+		return check.Result(doctor.Fail, "the tenant's key set cannot be read: "+err.Error(), "set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)")
 	case errors.Is(err, idp.ErrNotAKeySet): // JSON, but not a key set
 		return check.Result(doctor.Fail, "the tenant's key set is not a JWK Set: "+err.Error(), rewriteFix)
 	case err != nil:

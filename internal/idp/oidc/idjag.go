@@ -131,6 +131,8 @@ func (p *Provider) DiagnoseIDJAG(ctx context.Context) doctor.Result {
 	}
 	set, err := idp.FetchJWKS(ctx, p.fetch, m.JWKSURI)
 	switch {
+	case errors.Is(err, idp.ErrX5CNeedsSHA1):
+		return check.Result(doctor.Fail, "the key set of "+which+" cannot be read: "+err.Error(), "set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)")
 	case errors.Is(err, idp.ErrNotAKeySet):
 		return check.Result(doctor.Fail, "the key set of "+which+" is not a JWK Set: "+err.Error(), fix)
 	case err != nil:

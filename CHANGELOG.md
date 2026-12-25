@@ -15,6 +15,15 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Fixed
+
+- **Under `GODEBUG=fips140=only`, `byward doctor` reports a key set with an `x5c` chain instead of
+  crashing** ([#1123](https://github.com/byward-dev/byward/issues/1123)): go-jose takes the chain's
+  SHA-1 thumbprint, which that mode refuses with a panic. The `entra signing keys` and `ID-JAG issuer`
+  checks now fail and name the cause, a static client's or a client metadata document's inline key
+  set with such a chain is refused with that cause instead of a panic, and sign-in's "JWKS
+  unavailable" names the chain.
+
 ## [0.9.0] - 2026-12-20
 
 ### Breaking
