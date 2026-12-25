@@ -531,6 +531,14 @@ func (b *Broker) unavailable(w http.ResponseWriter, r *http.Request, what string
 // still open (ADR-0018 §9; internal/server pins it).
 const DetachedTimeout = 5 * time.Second
 
+// StoreCallTimeout bounds each store call an OAuth request makes (store.Bounded, wired by the server
+// around the broker's store, the DCR registry's and the client assertions' replay cache): a store that
+// stops answering without closing its connections then fails the call, and the request is answered
+// as on any store failure, 503 temporarily_unavailable with Retry-After at /token and /revoke,
+// within seconds instead of when its client gives up (#1109). It is DetachedTimeout's value, so a
+// detached call is bounded the same.
+const StoreCallTimeout = DetachedTimeout
+
 // detached is ctx without its end, bounded by DetachedTimeout, for a store call that must finish
 // even if the request's client goes away or the proxy shuts down: a grant's revocation and the
 // lookup it needs, and the writes that keep a grant's IdP tokens or a client's registration (#693).

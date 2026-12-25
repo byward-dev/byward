@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/store"
@@ -80,6 +81,47 @@ func TestFailRefusesAnUnknownMethod(t *testing.T) {
 		}
 	}()
 	New().Fail(errBoom, "Grnat")
+}
+
+// Every store.Store method honours Hang (and only its own): it returns its context's error once the
+// context ends, and not before; Fail still answers first. Fake time in the bubble.
+func TestEveryMethodHonoursHang(t *testing.T) {
+	iface := reflect.TypeFor[store.Store]()
+	for i := range iface.NumMethod() {
+		name := iface.Method(i).Name
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := New()
+				s.Hang(name)
+				other := "Grant"
+				if name == other {
+					other = "Consent"
+				}
+				if err := call(s, other); errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("Hang(%s) hung %s too", name, other)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				start := time.Now()
+				if err := callIn(s, ctx, name); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Minute {
+					t.Errorf("Hang(%s): %v after %v, want context.DeadlineExceeded after 1m", name, err, time.Since(start))
+				}
+				s.Fail(errBoom, name)
+				if err := call(s, name); !errors.Is(err, errBoom) {
+					t.Errorf("Fail on a hung %s: %v, want errBoom at once", name, err)
+				}
+			})
+		})
+	}
+}
+
+func TestHangRefusesAnUnknownMethod(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("Hang with an unknown method name did not panic")
+		}
+	}()
+	New().Hang("Grnat")
 }
 
 // The embedded store bypasses every failure; OnCreateGrant sees each grant before it is stored;

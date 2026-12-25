@@ -20,6 +20,7 @@ type Store struct {
 	*memory.Store
 	mu            sync.Mutex
 	fail          map[string]error                 // by method name
+	hang          map[string]bool                  // by method name
 	after         map[string]func(context.Context) // by method name, run once the call returns
 	onCall        func(method string, ctx context.Context)
 	down          error // every method
@@ -29,7 +30,7 @@ type Store struct {
 
 // New returns an empty store with no failures.
 func New() *Store {
-	return &Store{Store: memory.New(), fail: map[string]error{}, after: map[string]func(context.Context){}}
+	return &Store{Store: memory.New(), fail: map[string]error{}, hang: map[string]bool{}, after: map[string]func(context.Context){}}
 }
 
 // methods are store.Store's method names; Fail refuses any other, so a typo cannot silently
@@ -60,6 +61,23 @@ func (s *Store) Fail(err error, names ...string) {
 		} else {
 			s.fail[m] = err
 		}
+	}
+}
+
+// Hang makes the named methods block until their call's context ends, then return its error, as a
+// store that stops answering without closing its connections does (#1109); Fail and Down still
+// answer first. A call under a context that never ends blocks for good. A name that is not a
+// store.Store method panics.
+func (s *Store) Hang(names ...string) {
+	for _, m := range names {
+		if !methods[m] {
+			panic("memstore: Hang: " + m + " is not a store.Store method")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range names {
+		s.hang[m] = true
 	}
 }
 
@@ -120,17 +138,24 @@ func (s *Store) GrantIDs() []string {
 	return slices.Clone(s.grantIDs)
 }
 
-func (s *Store) err(method string) error {
+func (s *Store) err(ctx context.Context, method string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.down != nil {
-		return s.down
+	down, failed, hung := s.down, s.fail[method], s.hang[method]
+	s.mu.Unlock()
+	switch {
+	case down != nil:
+		return down
+	case failed != nil:
+		return failed
+	case hung:
+		<-ctx.Done()
+		return ctx.Err()
 	}
-	return s.fail[method]
+	return nil
 }
 
 func (s *Store) Collect(ctx context.Context, now time.Time) error {
-	if err := s.err("Collect"); err != nil {
+	if err := s.err(ctx, "Collect"); err != nil {
 		return err
 	}
 	defer s.ran("Collect", ctx)
@@ -138,7 +163,7 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 }
 
 func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (store.Grant, []string, error) {
-	if err := s.err("CreateGrant"); err != nil {
+	if err := s.err(ctx, "CreateGrant"); err != nil {
 		return store.Grant{}, nil, err
 	}
 	s.mu.Lock()
@@ -158,7 +183,7 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (stor
 }
 
 func (s *Store) Grant(ctx context.Context, id string) (store.Grant, error) {
-	if err := s.err("Grant"); err != nil {
+	if err := s.err(ctx, "Grant"); err != nil {
 		return store.Grant{}, err
 	}
 	defer s.ran("Grant", ctx)
@@ -166,7 +191,7 @@ func (s *Store) Grant(ctx context.Context, id string) (store.Grant, error) {
 }
 
 func (s *Store) RevokeGrant(ctx context.Context, id string, at time.Time) error {
-	if err := s.err("RevokeGrant"); err != nil {
+	if err := s.err(ctx, "RevokeGrant"); err != nil {
 		return err
 	}
 	defer s.ran("RevokeGrant", ctx)
@@ -174,7 +199,7 @@ func (s *Store) RevokeGrant(ctx context.Context, id string, at time.Time) error 
 }
 
 func (s *Store) UpdateGrant(ctx context.Context, id string, expiresAt time.Time) error {
-	if err := s.err("UpdateGrant"); err != nil {
+	if err := s.err(ctx, "UpdateGrant"); err != nil {
 		return err
 	}
 	defer s.ran("UpdateGrant", ctx)
@@ -182,7 +207,7 @@ func (s *Store) UpdateGrant(ctx context.Context, id string, expiresAt time.Time)
 }
 
 func (s *Store) SetIdPTokens(ctx context.Context, id string, sealed []byte) error {
-	if err := s.err("SetIdPTokens"); err != nil {
+	if err := s.err(ctx, "SetIdPTokens"); err != nil {
 		return err
 	}
 	defer s.ran("SetIdPTokens", ctx)
@@ -190,7 +215,7 @@ func (s *Store) SetIdPTokens(ctx context.Context, id string, sealed []byte) erro
 }
 
 func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) error {
-	if err := s.err("RevokeSubject"); err != nil {
+	if err := s.err(ctx, "RevokeSubject"); err != nil {
 		return err
 	}
 	defer s.ran("RevokeSubject", ctx)
@@ -198,7 +223,7 @@ func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at ti
 }
 
 func (s *Store) RevokeAll(ctx context.Context, before, at time.Time) error {
-	if err := s.err("RevokeAll"); err != nil {
+	if err := s.err(ctx, "RevokeAll"); err != nil {
 		return err
 	}
 	defer s.ran("RevokeAll", ctx)
@@ -206,7 +231,7 @@ func (s *Store) RevokeAll(ctx context.Context, before, at time.Time) error {
 }
 
 func (s *Store) PutCode(ctx context.Context, c store.PendingCode) error {
-	if err := s.err("PutCode"); err != nil {
+	if err := s.err(ctx, "PutCode"); err != nil {
 		return err
 	}
 	defer s.ran("PutCode", ctx)
@@ -214,7 +239,7 @@ func (s *Store) PutCode(ctx context.Context, c store.PendingCode) error {
 }
 
 func (s *Store) ConsumeCode(ctx context.Context, grantID string, now time.Time) (store.PendingCode, error) {
-	if err := s.err("ConsumeCode"); err != nil {
+	if err := s.err(ctx, "ConsumeCode"); err != nil {
 		return store.PendingCode{}, err
 	}
 	defer s.ran("ConsumeCode", ctx)
@@ -222,7 +247,7 @@ func (s *Store) ConsumeCode(ctx context.Context, grantID string, now time.Time) 
 }
 
 func (s *Store) SpendLogin(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error {
-	if err := s.err("SpendLogin"); err != nil {
+	if err := s.err(ctx, "SpendLogin"); err != nil {
 		return err
 	}
 	defer s.ran("SpendLogin", ctx)
@@ -230,7 +255,7 @@ func (s *Store) SpendLogin(ctx context.Context, hash [sha256.Size]byte, now, exp
 }
 
 func (s *Store) SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now, expiresAt time.Time) error {
-	if err := s.err("SpendAssertion"); err != nil {
+	if err := s.err(ctx, "SpendAssertion"); err != nil {
 		return err
 	}
 	defer s.ran("SpendAssertion", ctx)
@@ -238,7 +263,7 @@ func (s *Store) SpendAssertion(ctx context.Context, hash [sha256.Size]byte, now,
 }
 
 func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now time.Time) (allow, ok bool, err error) {
-	if err := s.err("PriorAnswer"); err != nil {
+	if err := s.err(ctx, "PriorAnswer"); err != nil {
 		return false, false, err
 	}
 	defer s.ran("PriorAnswer", ctx)
@@ -246,7 +271,7 @@ func (s *Store) PriorAnswer(ctx context.Context, hash [sha256.Size]byte, now tim
 }
 
 func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) {
-	if err := s.err("PublishEvent"); err != nil {
+	if err := s.err(ctx, "PublishEvent"); err != nil {
 		return 0, err
 	}
 	defer s.ran("PublishEvent", ctx)
@@ -254,7 +279,7 @@ func (s *Store) PublishEvent(ctx context.Context, e store.Event) (int64, error) 
 }
 
 func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]store.Event, int64, error) {
-	if err := s.err("EventsSince"); err != nil {
+	if err := s.err(ctx, "EventsSince"); err != nil {
 		return nil, 0, err
 	}
 	defer s.ran("EventsSince", ctx)
@@ -262,7 +287,7 @@ func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]stor
 }
 
 func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bool, now, expiresAt time.Time) (answer, first bool, err error) {
-	if err := s.err("AnswerFlow"); err != nil {
+	if err := s.err(ctx, "AnswerFlow"); err != nil {
 		return false, false, err
 	}
 	defer s.ran("AnswerFlow", ctx)
@@ -270,7 +295,7 @@ func (s *Store) AnswerFlow(ctx context.Context, hash [sha256.Size]byte, allow bo
 }
 
 func (s *Store) PutRefreshToken(ctx context.Context, t store.RefreshToken) error {
-	if err := s.err("PutRefreshToken"); err != nil {
+	if err := s.err(ctx, "PutRefreshToken"); err != nil {
 		return err
 	}
 	defer s.ran("PutRefreshToken", ctx)
@@ -278,7 +303,7 @@ func (s *Store) PutRefreshToken(ctx context.Context, t store.RefreshToken) error
 }
 
 func (s *Store) RefreshToken(ctx context.Context, hash [sha256.Size]byte, now time.Time) (store.RefreshToken, error) {
-	if err := s.err("RefreshToken"); err != nil {
+	if err := s.err(ctx, "RefreshToken"); err != nil {
 		return store.RefreshToken{}, err
 	}
 	defer s.ran("RefreshToken", ctx)
@@ -286,7 +311,7 @@ func (s *Store) RefreshToken(ctx context.Context, hash [sha256.Size]byte, now ti
 }
 
 func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) error {
-	if err := s.err("RotateRefreshToken"); err != nil {
+	if err := s.err(ctx, "RotateRefreshToken"); err != nil {
 		return err
 	}
 	defer s.ran("RotateRefreshToken", ctx)
@@ -294,7 +319,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 }
 
 func (s *Store) Revocations(ctx context.Context) ([]store.Revocation, error) {
-	if err := s.err("Revocations"); err != nil {
+	if err := s.err(ctx, "Revocations"); err != nil {
 		return nil, err
 	}
 	defer s.ran("Revocations", ctx)
@@ -302,7 +327,7 @@ func (s *Store) Revocations(ctx context.Context) ([]store.Revocation, error) {
 }
 
 func (s *Store) CreateClient(ctx context.Context, c store.Client, maxClients int) error {
-	if err := s.err("CreateClient"); err != nil {
+	if err := s.err(ctx, "CreateClient"); err != nil {
 		return err
 	}
 	defer s.ran("CreateClient", ctx)
@@ -310,7 +335,7 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, maxClients int
 }
 
 func (s *Store) Client(ctx context.Context, id string) (store.Client, error) {
-	if err := s.err("Client"); err != nil {
+	if err := s.err(ctx, "Client"); err != nil {
 		return store.Client{}, err
 	}
 	defer s.ran("Client", ctx)
@@ -318,7 +343,7 @@ func (s *Store) Client(ctx context.Context, id string) (store.Client, error) {
 }
 
 func (s *Store) UseClient(ctx context.Context, id string, now, expires time.Time, minExtension time.Duration) error {
-	if err := s.err("UseClient"); err != nil {
+	if err := s.err(ctx, "UseClient"); err != nil {
 		return err
 	}
 	defer s.ran("UseClient", ctx)
@@ -326,7 +351,7 @@ func (s *Store) UseClient(ctx context.Context, id string, now, expires time.Time
 }
 
 func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
-	if err := s.err("RememberConsent"); err != nil {
+	if err := s.err(ctx, "RememberConsent"); err != nil {
 		return err
 	}
 	defer s.ran("RememberConsent", ctx)
@@ -334,7 +359,7 @@ func (s *Store) RememberConsent(ctx context.Context, c store.Consent) error {
 }
 
 func (s *Store) Consent(ctx context.Context, k store.ConsentKey) (store.Consent, error) {
-	if err := s.err("Consent"); err != nil {
+	if err := s.err(ctx, "Consent"); err != nil {
 		return store.Consent{}, err
 	}
 	defer s.ran("Consent", ctx)

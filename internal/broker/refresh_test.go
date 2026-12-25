@@ -445,6 +445,32 @@ func TestStoreOutageAnswers503WithRetryAfter(t *testing.T) {
 	}
 }
 
+// A store that stops answering without closing its connections (#1109) is a store outage once the
+// bound the server wires around the broker's store (store.Bounded, StoreCallTimeout) runs out: a
+// refresh and a revocation answer 503 with Retry-After then, and the operator log names the failed
+// call and the deadline, as for any store failure. A short bound keeps the test fast.
+func TestAHungStoreAnswers503WithRetryAfterAtTheBound(t *testing.T) {
+	const bound = 50 * time.Millisecond
+	e := newEnv(t, func(c *Config) { c.Store = store.Bounded(c.Store, bound) })
+	body := e.offline(t)
+	e.st.Hang("RefreshToken", "Grant", "RevokeGrant")
+	res, failed := e.refresh(t, body["refresh_token"].(string), "")
+	wantOAuthError(t, res, failed, http.StatusServiceUnavailable, "temporarily_unavailable")
+	if res.Header.Get("Retry-After") == "" {
+		t.Fatal("503 without Retry-After")
+	}
+	for _, kind := range []string{"refresh_token", "access_token"} {
+		if r := e.revokeToken(t, body[kind].(string), clientID); r.StatusCode != http.StatusServiceUnavailable || r.Header.Get("Retry-After") == "" {
+			t.Fatalf("revoking the %s with the store hung: %d, want 503 with Retry-After", kind, r.StatusCode)
+		}
+	}
+	for _, want := range []string{`"msg":"looking up a refresh token failed"`, `"msg":"looking up a token to revoke failed"`, "context deadline exceeded"} {
+		if !strings.Contains(e.logs.String(), want) {
+			t.Errorf("the operator log lacks %s:\n%s", want, e.logs.String())
+		}
+	}
+}
+
 // refresherFunc replaces the IdP adapter's Refresh, for identities the fake IdP cannot produce.
 type refresherFunc struct {
 	IdP

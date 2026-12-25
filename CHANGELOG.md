@@ -23,6 +23,12 @@ What changed in each byward release, for the operators who run it. The format fo
   checks now fail and name the cause, a static client's or a client metadata document's inline key
   set with such a chain is refused with that cause instead of a panic, and sign-in's "JWKS
   unavailable" names the chain.
+- **A hung PostgreSQL store no longer holds the OAuth endpoints for minutes** ([#1147](https://github.com/byward-dev/byward/pull/1147), [#1109](https://github.com/byward-dev/byward/issues/1109)):
+  each store call an OAuth endpoint makes (`/token`, `/revoke`, `/authorize`, `/consent`, the callback,
+  `/register`) now ends after 5 s, and the request is answered as on any store failure, `503
+  temporarily_unavailable` with `Retry-After` for a refresh or a revocation, and logged as before.
+  Before, a store that stopped answering without closing its connections (a stalled failover, a
+  network partition) held such a request until its client or load balancer gave up.
 
 ## [0.9.0] - 2026-12-20
 
