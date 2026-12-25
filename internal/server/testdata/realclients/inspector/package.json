@@ -2,6 +2,6 @@
   "name": "byward-real-client-inspector",
   "private": true,
   "dependencies": {
-    "@modelcontextprotocol/inspector": "2.17.0"
+    "@modelcontextprotocol/inspector": "2.18.0"
   }
 }
