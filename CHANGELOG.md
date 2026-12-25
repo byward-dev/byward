@@ -32,7 +32,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
-- **An `https://` OTLP endpoint keeps TLS when it is also set insecure** ([#1143](https://github.com/byward-dev/byward/issues/1143)):
+- **An `https://` OTLP endpoint keeps TLS when it is also set insecure** ([#1146](https://github.com/byward-dev/byward/pull/1146), [#1143](https://github.com/byward-dev/byward/issues/1143)):
   with the OpenTelemetry trace exporters v1.48.0 (autoexport v0.73.0), an `https://` scheme in
   `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` wins over
   `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE=true` ([opentelemetry-go#9273](https://github.com/open-telemetry/opentelemetry-go/pull/9273)).
