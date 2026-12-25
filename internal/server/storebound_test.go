@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
@@ -22,12 +21,13 @@ import (
 // through the registries the server wires. Fake time in the bubble.
 func TestTheWiredOAuthStoreCallsEndAtTheBound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		st := hungStore{memstore.New()}
-		origStore, origBroker := wireStore, newBroker
-		t.Cleanup(func() { wireStore, newBroker = origStore, origBroker })
-		wireStore = func(context.Context, *config.Config, *slog.Logger, *audit.Log) (openedStore, error) { return st, nil }
-		var got broker.Config
-		newBroker = func(c broker.Config) (*broker.Broker, error) { got = c; return origBroker(c) }
+		ms := memstore.New()
+		origStore := wireStore
+		t.Cleanup(func() { wireStore = origStore })
+		wireStore = func(context.Context, *config.Config, *slog.Logger, *audit.Log) (openedStore, error) {
+			return plainStore{ms}, nil
+		}
+		got := captureBroker(t, nil)
 		a, err := buildAuth(context.Background(), loadConfig(t, "https://mcp.example.com/mcp"), discard, Observability{})
 		if err != nil {
 			t.Fatal(err)
@@ -36,7 +36,7 @@ func TestTheWiredOAuthStoreCallsEndAtTheBound(t *testing.T) {
 		if got.Registrar == nil {
 			t.Fatal("DCR is not wired")
 		}
-		st.Hang("Grant", "Client", "CreateClient", "SpendAssertion") // after startup, which the store answered
+		ms.Hang("Grant", "Client", "CreateClient", "SpendAssertion") // after startup, which the store answered
 
 		now := time.Now()
 		for _, c := range []struct {
@@ -58,15 +58,10 @@ func TestTheWiredOAuthStoreCallsEndAtTheBound(t *testing.T) {
 			}},
 		} {
 			start := time.Now()
-			if err := c.call(context.Background()); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != broker.StoreCallTimeout {
-				t.Errorf("%s: %v after %v, want context.DeadlineExceeded after %v", c.name, err, time.Since(start), broker.StoreCallTimeout)
+			// 5 s as a literal, so moving broker.StoreCallTimeout fails here (#1109).
+			if err := c.call(context.Background()); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 5*time.Second {
+				t.Errorf("%s: %v after %v, want context.DeadlineExceeded after 5s (broker.StoreCallTimeout)", c.name, err, time.Since(start))
 			}
 		}
 	})
 }
-
-// hungStore is an opened memstore, whose methods a test makes hang (memstore.Hang).
-type hungStore struct{ *memstore.Store }
-
-func (hungStore) Ping(context.Context) error { return nil }
-func (hungStore) Close() error               { return nil }

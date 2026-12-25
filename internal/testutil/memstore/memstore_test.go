@@ -63,24 +63,23 @@ func TestEveryMethodHonoursFailAndDown(t *testing.T) {
 	}
 }
 
-// AfterCall refuses a name that is not a store.Store method, so a typo cannot hook nothing.
-func TestAfterCallRefusesAnUnknownMethod(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("AfterCall with an unknown method name did not panic")
-		}
-	}()
-	New().AfterCall("Grnat", func(context.Context) {})
-}
-
-// A name that is not a store.Store method is refused, so a typo cannot silently inject nothing.
-func TestFailRefusesAnUnknownMethod(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("Fail with an unknown method name did not panic")
-		}
-	}()
-	New().Fail(errBoom, "Grnat")
+// A name that is not a store.Store method is refused by every setter that takes one, so a typo
+// cannot silently inject nothing.
+func TestEveryNamedSetterRefusesAnUnknownMethod(t *testing.T) {
+	for name, set := range map[string]func(*Store){
+		"AfterCall": func(s *Store) { s.AfterCall("Grnat", func(context.Context) {}) },
+		"Fail":      func(s *Store) { s.Fail(errBoom, "Grnat") },
+		"Hang":      func(s *Store) { s.Hang("Grnat") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s with an unknown method name did not panic", name)
+				}
+			}()
+			set(New())
+		})
+	}
 }
 
 // Every store.Store method honours Hang (and only its own): it returns its context's error once the
@@ -113,15 +112,6 @@ func TestEveryMethodHonoursHang(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestHangRefusesAnUnknownMethod(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("Hang with an unknown method name did not panic")
-		}
-	}()
-	New().Hang("Grnat")
 }
 
 // The embedded store bypasses every failure; OnCreateGrant sees each grant before it is stored;
