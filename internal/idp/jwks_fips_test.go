@@ -1,11 +1,6 @@
 package idp
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,8 +8,8 @@ import (
 	"math/big"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/rerun"
 )
 
@@ -29,7 +24,7 @@ func TestParseJWKSOfAnX5CChainUnderFIPS140OnlyIsAnError(t *testing.T) {
 		return
 	}
 	out := rerun.Run(t, "TestParseJWKSOfAnX5CChainUnderFIPS140OnlyIsAnError", "GODEBUG=fips140=only")
-	if !strings.Contains(out, "IS=true") || !strings.Contains(out, "ERR="+ErrX5CNeedsSHA1.Error()) {
+	if !strings.Contains(out, "IS=true") || !strings.Contains(out, "ERR=idp: JWKS: a key's x5c chain needs a SHA-1 thumbprint, which GODEBUG fips140=only refuses") {
 		t.Fatalf("child output %q; want ErrX5CNeedsSHA1", out)
 	}
 }
@@ -42,22 +37,14 @@ func TestParseJWKSKeepsAKeyWithAnX5CChain(t *testing.T) {
 	}
 }
 
-// x5cKeySet is a JWK Set of one P-256 key with a self-signed x5c chain.
+// x5cKeySet is a JWK Set of one RSA key with a self-signed x5c chain.
 func x5cKeySet(t *testing.T) []byte {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "k"}, NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<32, 0)}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := fakeidp.NewCertificate(t)
 	// Built by hand: go-jose's MarshalJSON takes the same SHA-1 thumbprint and panics too.
-	b, err := json.Marshal(map[string]any{"keys": []map[string]any{{"kty": "EC", "crv": "P-256", "kid": "k", "use": "sig", "alg": "ES256",
-		"x": b64.EncodeToString(key.X.FillBytes(make([]byte, 32))), "y": b64.EncodeToString(key.Y.FillBytes(make([]byte, 32))),
-		"x5c": []string{base64.StdEncoding.EncodeToString(der)}}}})
+	b, err := json.Marshal(map[string]any{"keys": []map[string]any{{"kty": "RSA", "kid": "k", "use": "sig", "alg": "RS256",
+		"n": b64.EncodeToString(c.Key.N.Bytes()), "e": b64.EncodeToString(big.NewInt(int64(c.Key.E)).Bytes()),
+		"x5c": []string{base64.StdEncoding.EncodeToString(c.X509.Raw)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

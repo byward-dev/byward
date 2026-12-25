@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/byward-dev/byward/internal/doctor"
-	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/rerun"
 )
 
@@ -27,7 +26,7 @@ func TestDiagnoseKeysUnderFIPS140OnlyFailsNamingTheX5CThumbprint(t *testing.T) {
 	for _, want := range []string{
 		"NAME=" + doctor.CheckEntraSigningKeys.Name() + "\n",
 		"STATUS=" + string(doctor.Fail) + "\n",
-		"MESSAGE=the tenant's key set cannot be read: " + idp.ErrX5CNeedsSHA1.Error() + "\n",
+		"MESSAGE=the tenant's key set cannot be read: idp: JWKS: a key's x5c chain needs a SHA-1 thumbprint, which GODEBUG fips140=only refuses\n",
 		"FIX=set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)\n",
 	} {
 		if !strings.Contains(out, want) {
