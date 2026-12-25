@@ -43,12 +43,14 @@ select_packages() {
   done
   [ -n "$dirs" ] || return 0
   # shellcheck disable=SC2086 # one argument per directory
-  changed=$(go list $dirs)
+  # One line, space-separated: BSD awk refuses a newline in a -v value (#1148). Import paths
+  # hold no spaces.
+  changed=$(go list $dirs | tr '\n' ' ')
   # Every package's direct imports, its tests' too; the closure below walks them back to the
   # changed packages, so a package importing one through a test helper is selected as well.
-  go list -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}' ./... |
+  selected=$(go list -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}' ./... |
     awk -v changed="$changed" '
-      BEGIN { n = split(changed, c, "\n"); for (i = 1; i <= n; i++) if (c[i] != "") hit[c[i]] = 1 }
+      BEGIN { n = split(changed, c, " "); for (i = 1; i <= n; i++) if (c[i] != "") hit[c[i]] = 1 }
       { line[NR] = $0 }
       END {
         do {
@@ -60,7 +62,14 @@ select_packages() {
           }
         } while (grew)
         for (r = 1; r <= NR; r++) { split(line[r], f, " "); if (f[1] in hit) print f[1] }
-      }' | sort
+      }' | sort)
+  # A changed package always selects itself, so an empty selection means the walk above failed:
+  # stop rather than report that nothing needs testing.
+  if [ -z "$selected" ]; then
+    echo "test-affected: Go packages changed but none was selected:$dirs" >&2
+    exit 1
+  fi
+  printf '%s\n' "$selected"
 }
 
 if [ "${1:-}" = --select ]; then
