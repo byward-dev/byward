@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
@@ -83,7 +84,8 @@ func rateLimitSweep(st openedStore, log *slog.Logger) func(context.Context) {
 	return func(ctx context.Context) { sweepRateLimits(ctx, sb, log) }
 }
 
-// sweepRateLimits runs sb.SweepRateLimits every rateLimitSweepEvery until ctx ends; a failure is
+// sweepRateLimits runs sb.SweepRateLimits every rateLimitSweepEvery, each sweep bounded by
+// broker.StoreCallTimeout (#1180), until ctx ends; a failure is
 // logged once until a sweep succeeds again (logging.Failing). The loop is watchRestore's (wire_store.go), a second copy.
 func sweepRateLimits(ctx context.Context, sb sharedBudgets, log *slog.Logger) {
 	t := time.NewTicker(rateLimitSweepEvery)
@@ -95,7 +97,10 @@ func sweepRateLimits(ctx context.Context, sb sharedBudgets, log *slog.Logger) {
 			return
 		case <-t.C:
 		}
-		switch err := sb.SweepRateLimits(ctx); {
+		sweepCtx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
+		err := sb.SweepRateLimits(sweepCtx)
+		cancel()
+		switch {
 		case err != nil && ctx.Err() == nil && failing.First():
 			log.ErrorContext(ctx, "sweeping the shared rate limits failed", "error", err.Error())
 		case err == nil:

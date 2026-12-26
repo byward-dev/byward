@@ -171,9 +171,11 @@ func (l *List) newOperatorRevocations(revs []store.Revocation, started time.Time
 	return fresh
 }
 
-// Run syncs every syncInterval until ctx ends. Failures are logged; after MaxStaleness without a
-// good sync, Denied refuses every token.
-func (l *List) Run(ctx context.Context, log *slog.Logger) {
+// Run syncs every syncInterval until ctx ends, each sync bounded by bound: a store that stops
+// answering without closing its connection (a silent connection after a failover) then fails that
+// sync, and the next one takes a new connection (#1180). Failures are logged; after MaxStaleness
+// without a good sync, Denied refuses every token.
+func (l *List) Run(ctx context.Context, log *slog.Logger, bound time.Duration) {
 	t := time.NewTicker(syncInterval)
 	defer t.Stop()
 	for {
@@ -181,7 +183,10 @@ func (l *List) Run(ctx context.Context, log *slog.Logger) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := l.Sync(ctx); err != nil && ctx.Err() == nil {
+			syncCtx, cancel := context.WithTimeout(ctx, bound)
+			err := l.Sync(syncCtx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
 				log.WarnContext(ctx, "revocation list sync failed", "error", err)
 			}
 		}

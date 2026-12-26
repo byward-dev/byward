@@ -60,15 +60,18 @@ func (g *Gateway) tell(caller, upstream string, k *Kind) {
 // Follow applies, on this replica, the list changes the other replicas publish to events (ADR-0036
 // §10): it reads them every interval until ctx ends. replica is this replica's own ID, whose events it
 // has applied already; gateways are this replica's gateway resources, by name. An event of a resource
-// or kind this replica does not serve is passed over: another configuration published it. log is
-// told a failed read once until a read succeeds again.
-func Follow(ctx context.Context, events store.Events, replica string, gateways map[string]*Gateway, interval time.Duration, log func(err error)) {
+// or kind this replica does not serve is passed over: another configuration published it. Each read
+// is bounded by bound, so a silent store connection fails that read instead of stopping the loop
+// (#1180). log is told a failed read once until a read succeeds again.
+func Follow(ctx context.Context, events store.Events, replica string, gateways map[string]*Gateway, interval, bound time.Duration, log func(err error)) {
 	cursor := store.NewEventCursor(events)
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	var failing logging.Failing
 	for {
-		es, err := cursor.Next(ctx)
+		readCtx, cancel := context.WithTimeout(ctx, bound)
+		es, err := cursor.Next(readCtx)
+		cancel()
 		switch {
 		case err != nil && ctx.Err() == nil && failing.First():
 			log(err)

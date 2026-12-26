@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/denylist"
 	"github.com/byward-dev/byward/internal/logging"
@@ -63,7 +64,7 @@ func runBackground(ctx context.Context, st store.Collector, deny *denylist.List,
 			wg.Go(func() { job(ctx) })
 		}
 	}
-	deny.Run(ctx, log)
+	deny.Run(ctx, log, broker.StoreCallTimeout)
 	wg.Wait()
 }
 
@@ -71,7 +72,8 @@ func runBackground(ctx context.Context, st store.Collector, deny *denylist.List,
 // the deny list, so a restore is found as soon as revocations made after the copy could be missed.
 const restoreCheckEvery = 5 * time.Second
 
-// watchRestore runs rc.CheckRestore every restoreCheckEvery until ctx ends. The replica that starts
+// watchRestore runs rc.CheckRestore every restoreCheckEvery, each check bounded by
+// broker.StoreCallTimeout (#1180), until ctx ends. The replica that starts
 // the new epoch logs and audits it, as a restore found at startup is; a failure is logged once until
 // a check succeeds again.
 // setting and value name the PostgreSQL store and its database in the log.
@@ -85,7 +87,9 @@ func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec 
 			return
 		case <-t.C:
 		}
-		restored, epoch, err := rc.CheckRestore(ctx)
+		checkCtx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
+		restored, epoch, err := rc.CheckRestore(checkCtx)
+		cancel()
 		switch {
 		case err != nil && ctx.Err() == nil && failing.First():
 			log.ErrorContext(ctx, "checking the store for a restore failed", "error", err.Error())
@@ -110,13 +114,21 @@ func logRestore(log *slog.Logger, rec *audit.Log, epoch int64, setting, value, r
 	rec.Record(nil, audit.Event{Name: audit.StoreRestored, Outcome: audit.Success, Reason: reason, Epoch: epoch})
 }
 
-// collect runs store.Collect now and every collectEvery until ctx ends; a failure is logged and
-// retried at the next tick.
+// collectTimeout bounds one collection (#1180): longer than broker.StoreCallTimeout, since a
+// collection deletes every expired row in one transaction and one cut short is rolled back, yet short
+// enough that a silent store connection is given up well before the next collection.
+const collectTimeout = time.Minute
+
+// collect runs store.Collect now and every collectEvery, each bounded by collectTimeout, until ctx
+// ends; a failure is logged and retried at the next tick.
 func collect(ctx context.Context, st store.Collector, log *slog.Logger) {
 	t := time.NewTicker(collectEvery)
 	defer t.Stop()
 	for {
-		if err := st.Collect(ctx, time.Now()); err != nil && ctx.Err() == nil {
+		collectCtx, cancel := context.WithTimeout(ctx, collectTimeout)
+		err := st.Collect(collectCtx, time.Now())
+		cancel()
+		if err != nil && ctx.Err() == nil {
 			log.ErrorContext(ctx, "removing expired store rows failed", "error", err.Error())
 		}
 		select {

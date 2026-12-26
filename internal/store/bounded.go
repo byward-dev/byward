@@ -12,8 +12,10 @@ import (
 // any store failure, instead of holding the request until its client gives up. A caller whose own
 // context ends first still gets that context's error.
 //
-// Revocations, the Events methods and Collect are passed on as they are: background jobs make them
-// with their own bounds, and no OAuth request waits on them. Bounded has only store.Store's methods,
+// Revocations, the Events methods and Collect are passed on as they are: no OAuth request waits on
+// them, and the server's background loops that make them bound each call themselves (#1180): the
+// deny list's sync, the gateway's reading of the other replicas' changes, the restore check and the
+// shared rate limits' sweep by broker.StoreCallTimeout, the collection by its own longer bound. Bounded has only store.Store's methods,
 // so a capability outside it (store.Relay, Ping) is reached through s itself, never through Bounded.
 func Bounded(s Store, d time.Duration) Store { return bounded{Store: s, d: d} }
 

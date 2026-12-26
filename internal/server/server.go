@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/health"
@@ -357,7 +358,7 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events 
 	}
 	if len(byName) > 0 && events != nil {
 		follow = func(ctx context.Context) {
-			gateway.Follow(ctx, events, changes.replica, byName, gatewayEventsEvery, func(err error) {
+			gateway.Follow(ctx, events, changes.replica, byName, gatewayEventsEvery, broker.StoreCallTimeout, func(err error) {
 				log.Warn("reading the gateway list changes of the other replicas failed", "error", err)
 			})
 		}

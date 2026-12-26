@@ -260,7 +260,7 @@ func newReplica(t *testing.T, ctx context.Context, id string, events store.Event
 	// one upstream: the instances these tests tell apart are replicas, and #977 builds the two-replica fixtures.
 	r.g, _ = newGateway(t, time.Now, r.a)
 	r.g.c.Resource, r.g.c.Changes, r.g.c.Events, r.g.c.Replica = "g", NewHub(), events, id
-	go Follow(ctx, events, id, map[string]*Gateway{"g": r.g}, time.Second, func(err error) {
+	go Follow(ctx, events, id, map[string]*Gateway{"g": r.g}, time.Second, time.Second, func(err error) {
 		r.mu.Lock()
 		r.errs = append(r.errs, err)
 		r.mu.Unlock()
@@ -364,6 +364,55 @@ func TestAFollowerThatFailsToReadReportsItOnceAndGoesOn(t *testing.T) {
 		synctest.Wait()
 		if errs := reported(); len(errs) != 2 {
 			t.Errorf("errors %v, want a failure after a read succeeded reported again", errs)
+		}
+	})
+}
+
+// timedEvents records how long each EventsSince of events took and how it ended.
+type timedEvents struct {
+	store.Events
+	mu    sync.Mutex
+	reads []error
+	took  []time.Duration
+}
+
+func (e *timedEvents) EventsSince(ctx context.Context, after int64, limit int) ([]store.Event, int64, error) {
+	start := time.Now()
+	es, newest, err := e.Events.EventsSince(ctx, after, limit)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reads, e.took = append(e.reads, err), append(e.took, time.Since(start))
+	return es, newest, err
+}
+
+// A read of the other replicas' changes on a store that stops answering ends at Follow's bound,
+// is logged once, and is made again at a later tick, so a silent store connection does not stop
+// this replica hearing them for good (#1180). Fake time in the bubble.
+func TestFollowEndsAHungReadAtItsBoundAndReadsAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ms := memstore.New()
+		ms.Hang("EventsSince")
+		events := &timedEvents{Events: ms}
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		var logged []error
+		go func() {
+			defer close(done)
+			Follow(ctx, events, "r1", map[string]*Gateway{}, time.Second, 3*time.Second, func(err error) { logged = append(logged, err) })
+		}()
+		time.Sleep(2*(time.Second+3*time.Second) + time.Second)
+		stop()
+		<-done
+		if len(events.reads) < 2 {
+			t.Fatalf("%d reads, want Follow to read again after a hung read ended", len(events.reads))
+		}
+		for i := range 2 {
+			if !errors.Is(events.reads[i], context.DeadlineExceeded) || events.took[i] != 3*time.Second {
+				t.Errorf("read %d: %v after %v, want context.DeadlineExceeded after the bound, 3s", i+1, events.reads[i], events.took[i])
+			}
+		}
+		if len(logged) != 1 || !errors.Is(logged[0], context.DeadlineExceeded) {
+			t.Errorf("logged %v, want the first failed read alone", logged)
 		}
 	})
 }
