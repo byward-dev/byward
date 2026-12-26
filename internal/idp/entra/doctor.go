@@ -81,24 +81,11 @@ func (p *Provider) diagnoseTenant(ctx context.Context, d Diagnosis) doctor.Resul
 	return check.Result(doctor.Pass, "discovery document found, issuer "+m.Issuer, "")
 }
 
-// diagnoseKeys reads the tenant's key set as sign-in does (idp.ParseJWKS): a key the proxy cannot use
-// is skipped, not a failure (RFC 7517 §5).
+// diagnoseKeys reads the tenant's key set as sign-in does (idp.KeySetCheck).
 func (p *Provider) diagnoseKeys(ctx context.Context) doctor.Result {
-	check := doctor.CheckEntraSigningKeys
-	set, err := idp.FetchJWKS(ctx, p.fetch, p.endpoint("/discovery/v2.0/keys"))
-	switch {
-	case errors.Is(err, idp.ErrX5CNeedsSHA1): // Entra's keys carry x5c: sign-in fails the same way
-		return check.Result(doctor.Fail, "the tenant's key set cannot be read: "+err.Error(), "set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)")
-	case errors.Is(err, idp.ErrNotAKeySet): // JSON, but not a key set
-		return check.Result(doctor.Fail, "the tenant's key set is not a JWK Set: "+err.Error(), rewriteFix)
-	case err != nil:
-		return check.Result(doctor.Fail, "cannot fetch the tenant's signing keys: "+err.Error(), reachFix)
-	}
-	n := idp.SigningKeys(set)
-	if n == 0 {
-		return check.Result(doctor.Fail, "the tenant's key set has no signing key", rewriteFix)
-	}
-	return check.Result(doctor.Pass, fmt.Sprintf("the tenant's key set has %d signing key(s)", n), "")
+	keys := idp.KeySetCheck{Check: doctor.CheckEntraSigningKeys, Set: "the tenant's key set", Keys: "the tenant's signing keys", ReachFix: reachFix, RewriteFix: rewriteFix}
+	r, _ := keys.Diagnose(ctx, p.fetch, p.endpoint("/discovery/v2.0/keys"))
+	return r
 }
 
 // diagnoseCredential requests an app-only token for api://<client-id>/.default. A token means Entra

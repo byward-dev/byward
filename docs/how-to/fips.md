@@ -54,8 +54,8 @@ certificate #5581)". It warns when:
   production: an algorithm that is not approved returns an error or panics. For example, an IdP
   whose keys carry an `x5c` certificate chain cannot be parsed, since go-jose computes the leaf
   certificate's SHA-1 thumbprint: sign-in gets `502`, and the log's "JWKS unavailable" names the
-  `x5c` chain. `byward doctor` reports it in the `entra signing keys` and `ID-JAG issuer` checks;
-  the oidc adapter's checks do not load the IdP's key set, so they do not detect it.
+  `x5c` chain. `byward doctor` reports it in the `entra signing keys`, `signing keys` (an `oidc`
+  IdP or preset) and `ID-JAG issuer` checks.
 
 Doctor reports its own process, so run it with the same binary and the same `GODEBUG` as the proxy.
 

@@ -343,21 +343,21 @@ func TestCheckReportsAMutableSubjectClaim(t *testing.T) {
 	}
 }
 
-// doctor checks an oidc IdP's discovery and then its client credential (#288): a matching issuer
-// passes and a mismatch fails naming the setting; the credential is checked only after discovery,
-// and a wrong secret fails naming its setting; the result names the credential (#306). Nothing
-// Entra's is reported.
-func TestDoctorChecksAnOIDCIdPsDiscoveryAndClientCredential(t *testing.T) {
+// doctor checks an oidc IdP's discovery, its key set (#1149) and then its client credential (#288): a
+// matching issuer passes and a mismatch fails naming the setting; the key set and the credential are
+// checked only after discovery, and a wrong secret fails naming its setting; the result names the
+// credential (#306). Nothing Entra's is reported.
+func TestDoctorChecksAnOIDCIdPsDiscoveryKeySetAndClientCredential(t *testing.T) {
 	for _, tc := range []struct {
-		name                  string
-		other, secretAtTheIdP string // other: appended to the issuer
-		discovery, credential doctor.Status
-		fix                   string
+		name                        string
+		other, secretAtTheIdP       string // other: appended to the issuer
+		discovery, keys, credential doctor.Status
+		fix                         string
 	}{
-		{"the discovered issuer and the right secret", "", "s3cret", doctor.Pass, doctor.Pass, ""},
+		{"the discovered issuer and the right secret", "", "s3cret", doctor.Pass, doctor.Pass, doctor.Pass, ""},
 		// The fake is an http issuer on loopback, allowed under --dev: the fix asks for no https (L158).
-		{"another issuer", "/other", "s3cret", doctor.Fail, doctor.Skip, "BYWARD_OIDC_ISSUER: set it exactly as the IdP's discovery document states its issuer"},
-		{"a secret the IdP does not hold", "", "rotated", doctor.Pass, doctor.Fail, "BYWARD_OIDC_CLIENT_SECRET_FILE"},
+		{"another issuer", "/other", "s3cret", doctor.Fail, doctor.Skip, doctor.Skip, "BYWARD_OIDC_ISSUER: set it exactly as the IdP's discovery document states its issuer"},
+		{"a secret the IdP does not hold", "", "rotated", doctor.Pass, doctor.Pass, doctor.Fail, "BYWARD_OIDC_CLIENT_SECRET_FILE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{tc.secretAtTheIdP}}
@@ -376,11 +376,13 @@ func TestDoctorChecksAnOIDCIdPsDiscoveryAndClientCredential(t *testing.T) {
 					idpChecks = append(idpChecks, r)
 				}
 			}
-			if len(idpChecks) != 2 || idpChecks[0].Name != "discovery" || idpChecks[0].Status != tc.discovery ||
-				idpChecks[1].Name != "client credential" || idpChecks[1].Status != tc.credential ||
-				!strings.HasSuffix(idpChecks[1].Message, "; the credential: a client secret") ||
-				!strings.Contains(idpChecks[0].Fix+idpChecks[1].Fix, tc.fix) || strings.Contains(idpChecks[0].Fix, "over https") {
-				t.Fatalf("IdP checks %+v, want discovery %s then the client credential %s, a fix naming %q and no \"over https\"", idpChecks, tc.discovery, tc.credential, tc.fix)
+			if len(idpChecks) != 3 || idpChecks[0].Name != "discovery" || idpChecks[0].Status != tc.discovery ||
+				idpChecks[1].Name != "signing keys" || idpChecks[1].Status != tc.keys ||
+				idpChecks[2].Name != "client credential" || idpChecks[2].Status != tc.credential ||
+				!strings.HasSuffix(idpChecks[2].Message, "; the credential: a client secret") ||
+				!strings.Contains(idpChecks[0].Fix+idpChecks[2].Fix, tc.fix) || strings.Contains(idpChecks[0].Fix, "over https") {
+				t.Fatalf("IdP checks %+v, want discovery %s, the signing keys %s, then the client credential %s, a fix naming %q and no \"over https\"",
+					idpChecks, tc.discovery, tc.keys, tc.credential, tc.fix)
 			}
 		})
 	}
