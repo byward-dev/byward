@@ -10,6 +10,7 @@ import (
 // authorizeRedirectErrors are the refusals /authorize redirects back to the client with an OAuth
 // error once its client ID and redirect URI are verified (TestAuthorizeErrors): each check of the
 // request, by the query that trips it, with the resources the broker must serve for it to trip.
+// A new row here also needs its audit reason in TestEveryAuthorizationRefusalIsAuditedByItsReason.
 var authorizeRedirectErrors = []struct {
 	name    string
 	serving func(*testing.T, *Config) // nil: the default resource alone
@@ -30,7 +31,12 @@ var authorizeRedirectErrors = []struct {
 	{"no resource and a scope of several, with no default resource", servingTwoWithoutADefault, url.Values{"scope": {"mcp files"}}, "invalid_target"},
 	{"an unsupported scope", nil, url.Values{"scope": {"admin"}}, "invalid_scope"},
 	{"a login too large for its cookie", servingALongResourceURL, url.Values{"resource": {longResourceURL}}, "invalid_request"},
+	{"prompt=none with no hint cookie", rememberingConsent, url.Values{"prompt": {"none"}}, "login_required"},
+	{"prompt=none from a client asked every time", rememberingConsent, url.Values{"prompt": {"none"}, "client_id": {unverifiedID}}, "consent_required"},
 }
+
+// rememberingConsent lets prompt=none reach its silent refusals.
+func rememberingConsent(t *testing.T, c *Config) { withRemember(t, nil)(c) }
 
 // longResourceURL is a resource whose URL alone makes a login too large for its cookie, whichever
 // client and redirect URI ask for it.
@@ -60,9 +66,10 @@ func TestEveryAuthorizeRedirectErrorIsAnErrorPageUntilTheClientAndRedirectURIAre
 			})
 			res := e.do(t, "GET", "/authorize?"+authorizeQuery(tc.query).Encode(), nil, nil)
 			loc, _ := url.Parse(res.Header.Get("Location"))
-			if res.StatusCode != http.StatusFound || loc.Query().Get("error") != tc.code || loc.Query().Get("iss") != issuer {
-				t.Fatalf("verified: %d %s, want a redirect with %s and iss", res.StatusCode, loc, tc.code)
+			if res.StatusCode != http.StatusFound || loc.Query().Get("error") != tc.code || loc.Query().Get("iss") != issuer || loc.Query().Get("state") != authorizeQuery(tc.query).Get("state") {
+				t.Fatalf("verified: %d %s, want a redirect with %s, state and iss", res.StatusCode, loc, tc.code)
 			}
+			// As TestAnAuthorizationRequestWithTwoResourcesIsRefusedInEitherOrder does for one refusal.
 			for name, override := range unverifiedAuthorize {
 				t.Run(name, func(t *testing.T) {
 					q := authorizeQuery(tc.query)
