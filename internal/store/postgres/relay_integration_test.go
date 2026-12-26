@@ -207,10 +207,10 @@ func theRelaysBoundsHoldInTheDatabase(t *testing.T, srv *server) {
 	}
 }
 
-// #1121: behind PgBouncer in transaction mode, the relay's LISTEN connection receives no
+// #1121: behind PgBouncer in transaction mode, the store relay's LISTEN connection receives no
 // notification, and the store says so once, at WARN, naming neither the DSN nor its password. A
 // direct connection and a session-mode pooler receive the store's own, and it says nothing.
-func onlyATransactionPoolerWarnsThatNoNotificationArrives(t *testing.T, srv *server) {
+func onlyBehindATransactionPoolerAReplicaWarnsThatNoNotificationArrives(t *testing.T, srv *server) {
 	const wait = 300 * time.Millisecond
 	db := srv.newDatabase(t)
 	srv.openOn(t, db) // migrates directly: a migration's advisory lock is a session's
@@ -239,11 +239,11 @@ func onlyATransactionPoolerWarnsThatNoNotificationArrives(t *testing.T, srv *ser
 			s.Wakeups(wctx, "r1")
 			poll.Until(t, "the store to listen", 5*time.Second, 10*time.Millisecond, func() bool { return s.listen.pid.Load() != 0 })
 			if c.warns > 0 {
-				poll.Until(t, "the warning", 10*time.Second, 10*time.Millisecond, func() bool { return strings.Contains(logs.String(), `"listen_no_notifications"`) })
+				poll.Until(t, "the warning", 10*time.Second, 10*time.Millisecond, func() bool { return strings.Contains(logs.String(), noNotifications) })
 			}
 			time.Sleep(3 * wait) // for a warning that should not come, or a second one
 			got := logs.String()
-			if n := strings.Count(got, `"reason":"listen_no_notifications"`); n != c.warns {
+			if n := strings.Count(got, noNotifications); n != c.warns {
 				t.Fatalf("%d warnings that no notification arrives, want %d; log:\n%s", n, c.warns, got)
 			}
 			if c.warns > 0 && (!strings.Contains(got, `"level":"WARN"`) || !strings.Contains(got, "see docs/how-to/postgres.md")) {

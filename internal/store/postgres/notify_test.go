@@ -15,9 +15,16 @@ import (
 // noNotifications is the warning's reason (notify.go).
 const noNotifications = `"reason":"listen_no_notifications"`
 
+// The how-to and the CHANGELOG promise the warning after 5 seconds.
+func TestDeliveryWaitIsFiveSeconds(t *testing.T) {
+	if deliveryWait != 5*time.Second {
+		t.Fatalf("deliveryWait = %v, want 5s", deliveryWait)
+	}
+}
+
 // #1121: the check a LISTEN runs warns when its notification is not heard within the wait, once per
 // store however many LISTENs miss theirs, and not when it is heard, when the send fails or when the
-// connection is lost first. Behind a real pooler: onlyATransactionPoolerWarnsThatNoNotificationArrives.
+// connection is lost first. Behind a real pooler: onlyBehindATransactionPoolerAReplicaWarnsThatNoNotificationArrives.
 func TestCheckDeliveryWarnsOnceWhenTheNotificationIsNotHeard(t *testing.T) {
 	for _, c := range []struct {
 		name   string

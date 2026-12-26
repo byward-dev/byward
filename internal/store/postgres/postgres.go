@@ -38,7 +38,7 @@ type Options struct {
 	// schema, or Open fails having created and migrated nothing: store.ErrNoStore when it does not
 	// exist or holds none, store.ErrOlderSchema or store.ErrNewerSchema at another version.
 	MustExist bool
-	// Log takes the warning that the relay's LISTEN connection receives no notifications
+	// Log takes the warning that the store relay's LISTEN connection receives no notifications
 	// (notify.go); nil discards it.
 	Log *slog.Logger
 }

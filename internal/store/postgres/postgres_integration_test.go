@@ -88,7 +88,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"ALostListenerMissesNoAnswerAndWakesEveryoneOnceItListensAgain", aLostListenerMissesNoAnswerAndWakesEveryoneOnceItListensAgain},
 		{"TheRelaysBoundsHoldInTheDatabase", theRelaysBoundsHoldInTheDatabase},
 		{"CloseEndsTheListeningConnection", closeEndsTheListeningConnection},
-		{"OnlyATransactionPoolerWarnsThatNoNotificationArrives", onlyATransactionPoolerWarnsThatNoNotificationArrives},
+		{"OnlyBehindATransactionPoolerAReplicaWarnsThatNoNotificationArrives", onlyBehindATransactionPoolerAReplicaWarnsThatNoNotificationArrives},
 		{"ABoundedCallToAStalledServerEndsAtItsBound", aBoundedCallToAStalledServerEndsAtItsBound},
 	}
 	// A swept table's case must run, or the walk would pass on a sweep nothing tests.

@@ -139,13 +139,7 @@ func start(t testing.TB, image string, lifetime time.Duration) *Server {
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("docker run %s: %v\n%s", image, err, out)
 	}
-	published, err := exec.Command("docker", "port", s.container, "5432/tcp").Output() //nolint:gosec // G204: our own container name
-	if err != nil {
-		t.Fatalf("docker port: %v", err)
-	}
-	if _, s.Port, err = net.SplitHostPort(strings.TrimSpace(strings.Split(string(published), "\n")[0])); err != nil {
-		t.Fatalf("docker port %q: %v", published, err)
-	}
+	s.Port = publishedPort(t, s.container, "5432")
 
 	ctx, cancel := context.WithTimeout(context.Background(), startup)
 	defer cancel()
@@ -170,6 +164,21 @@ func start(t testing.TB, image string, lifetime time.Duration) *Server {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// publishedPort returns the host port docker publishes the container's port on: the first line of
+// docker port, such as 127.0.0.1:55001.
+func publishedPort(t testing.TB, container, port string) string {
+	t.Helper()
+	published, err := exec.Command("docker", "port", container, port+"/tcp").Output() //nolint:gosec // G204: our own container name
+	if err != nil {
+		t.Fatalf("docker port: %v", err)
+	}
+	_, p, err := net.SplitHostPort(strings.TrimSpace(strings.Split(string(published), "\n")[0]))
+	if err != nil {
+		t.Fatalf("docker port %q: %v", published, err)
+	}
+	return p
 }
 
 // DSN is a verify-full URL for database db.
@@ -208,14 +217,7 @@ func (s *Server) StartPooler(t testing.TB, mode string) *Pooler {
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("docker run %s: %v\n%s", PgBouncer, err, out)
 	}
-	published, err := exec.Command("docker", "port", name, "6432/tcp").Output() //nolint:gosec // G204: our own container name
-	if err != nil {
-		t.Fatalf("docker port: %v", err)
-	}
-	p := &Pooler{Host: "127.0.0.1", password: s.Password}
-	if _, p.Port, err = net.SplitHostPort(strings.TrimSpace(strings.Split(string(published), "\n")[0])); err != nil {
-		t.Fatalf("docker port %q: %v", published, err)
-	}
+	p := &Pooler{Host: "127.0.0.1", Port: publishedPort(t, name, "6432"), password: s.Password}
 	ctx, cancel := context.WithTimeout(context.Background(), startup)
 	defer cancel()
 	for {
