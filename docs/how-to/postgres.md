@@ -111,7 +111,11 @@ replica it reached.
   transaction pooling ([PgBouncer features](https://www.pgbouncer.org/features.html)). Azure
   Database for PostgreSQL's built-in PgBouncer runs in transaction mode by default, on port 6432;
   the server itself is on port 5432 ([Microsoft Learn: PgBouncer in Azure Database for PostgreSQL](https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/concepts-pgbouncer)).
-  Point the connection string at the server's own port for prompt hand-overs.
+  Point the connection string at the server's own port for prompt hand-overs. Each time a replica
+  starts listening, it sends a notification with no payload through its pool, and when
+  none arrives within 5 seconds it logs, once, at WARN with `"reason":"listen_no_notifications"`:
+  "the store relay's LISTEN connection receives no notifications (a transaction-mode pooler?);
+  hand-overs fall back to the 250 ms poll".
 - **A replica that does not take the answer within 5 seconds is gone:** the answer is taken back,
   and the client is told to call the tool again (`-32602`, reason `expired`).
 - **A relayed call may run on for 10 minutes after its round** (the 10 minutes the call waits for
