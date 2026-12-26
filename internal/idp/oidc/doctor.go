@@ -73,6 +73,22 @@ func (p *Provider) DiagnoseClient(ctx context.Context, d Diagnosis) doctor.Resul
 		"sign in once to check the credential")
 }
 
+// DiagnoseKeys is doctor's check of the IdP's key set, at the jwks_uri of its discovery document,
+// read as sign-in reads it (idp.KeySetCheck), through the client and guards sign-in uses (#1149).
+func (p *Provider) DiagnoseKeys(ctx context.Context) doctor.Result {
+	check := doctor.CheckSigningKeys
+	m, err := p.discover(ctx)
+	if err != nil {
+		return check.Result(doctor.Skip, "not probed: discovery failed", "")
+	}
+	jwks := logging.URL(m.JWKSURI)
+	keys := idp.KeySetCheck{Check: check, Set: "the IdP's key set", Keys: "the IdP's signing keys",
+		ReachFix:   "check that the proxy's host reaches " + jwks + ", the jwks_uri of the IdP's discovery document",
+		RewriteFix: "check that " + jwks + " serves the IdP's JWK Set, and that no proxy between rewrites responses"}
+	r, _ := keys.Diagnose(ctx, p.fetch, m.JWKSURI)
+	return r
+}
+
 // listsWithout reports whether methods is listed and leaves out method.
 func listsWithout(methods optionalList, method string) bool {
 	return methods != nil && !slices.Contains(methods, method)
