@@ -46,7 +46,10 @@ Several agents often work on this repo at once. These rules keep their work from
   stacked PR names a later PR's issue with "Ref #N", never "closes", "fixes" or "resolves".
 - **A gate tells "passed" from "did not run".** A merge check that waits for a signal (a check run,
   a review) reports when the signal never arrived, instead of passing. A reviewer that stops
-  running must show up the first time, not days later.
+  running must show up the first time, not days later. A new or changed gate ships a test where
+  its evidence step yields nothing and the gate fails, run where the gate runs (macOS `sh` and
+  `dash` locally, Linux in CI). The rule came from #932 (#930); the push gate missed it in #1148
+  (fixed in #1150).
 - **A real client before READY.** A change to what `/token` accepts, or to what the authorization
   server metadata advertises, runs against at least one real client SDK before READY, not only the
   fakes in `internal/testutil`: clients choose their behaviour from the metadata in ways no fake
