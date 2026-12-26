@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## public-url: 147 pass, 21203 refused, of 21350
+## public-url: 147 pass, 22115 refused, of 22262
 by family:
   name                     pass    40  refused  2012
   name edge                pass     0  refused  5016
@@ -17,15 +17,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
+  percent-encoded          pass     0  refused   912
   url shape                pass     3  refused    15
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   110  refused  3422
-  [h]                      pass    30  refused  3504
-  [h                       pass     4  refused  3528
-  h]                       pass     0  refused  3572
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass   110  refused  3574
+  [h]                      pass    30  refused  3656
+  [h                       pass     4  refused  3680
+  h]                       pass     0  refused  3724
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -48,37 +49,37 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass    28  refused  1090
-  :                        pass     0  refused  1122
-  :443                     pass     4  refused  1118
-  :80                      pass    24  refused  1098
-  :8080                    pass    28  refused  1094
-  :9090                    pass    28  refused  1094
-  :65535                   pass    28  refused  1094
-  :0                       pass     0  refused  1122
-  :65536                   pass     0  refused  1122
-  :123456                  pass     0  refused  1122
-  :080                     pass     0  refused  1122
-  :+80                     pass     0  refused  1122
-  :-1                      pass     0  refused  1122
-  :0x50                    pass     0  refused  1122
-  :8a                      pass     0  refused  1122
-  :８０                      pass     0  refused  1122
-  :80:80                   pass     0  refused  1122
-  :80:443                  pass     0  refused  1122
-  :80]                     pass     4  refused  1118
+  none                     pass    28  refused  1138
+  :                        pass     0  refused  1170
+  :443                     pass     4  refused  1166
+  :80                      pass    24  refused  1146
+  :8080                    pass    28  refused  1142
+  :9090                    pass    28  refused  1142
+  :65535                   pass    28  refused  1142
+  :0                       pass     0  refused  1170
+  :65536                   pass     0  refused  1170
+  :123456                  pass     0  refused  1170
+  :080                     pass     0  refused  1170
+  :+80                     pass     0  refused  1170
+  :-1                      pass     0  refused  1170
+  :0x50                    pass     0  refused  1170
+  :8a                      pass     0  refused  1170
+  :８０                      pass     0  refused  1170
+  :80:80                   pass     0  refused  1170
+  :80:443                  pass     0  refused  1170
+  :80]                     pass     4  refused  1166
   -                        pass     3  refused    33
 refused because:
-   5919  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number
-   3532  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
-   3218  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
-   2952  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6159  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number
+   3740  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   3362  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
+   3096  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has an invisible character, such as a zero-width space, which a URL cannot hold
     913  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has white space, which a URL cannot hold; write a space in a path as %20
     576  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+    408  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     338  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a "%" not followed by two hexadecimal digits
-    312  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     228  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a control character, which a URL cannot hold
     134  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it holds a user name or password
     108  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port has an empty label (a leading, double or trailing dot); drop the extra dot
@@ -139,7 +140,7 @@ refused because:
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80; BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
 
-## upstream-url: 745 pass, 20605 refused, of 21350
+## upstream-url: 745 pass, 21517 refused, of 22262
 by family:
   name                     pass   108  refused  1944
   name edge                pass   244  refused  4772
@@ -153,15 +154,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
+  percent-encoded          pass     0  refused   912
   url shape                pass     7  refused    11
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   566  refused  2966
-  [h]                      pass   120  refused  3414
-  [h                       pass    14  refused  3518
-  h]                       pass    38  refused  3534
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass   566  refused  3118
+  [h]                      pass   120  refused  3566
+  [h                       pass    14  refused  3670
+  h]                       pass    38  refused  3686
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -184,37 +186,37 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass   112  refused  1006
-  :                        pass     4  refused  1118
-  :443                     pass   112  refused  1010
-  :80                      pass   112  refused  1010
-  :8080                    pass   112  refused  1010
-  :9090                    pass   112  refused  1010
-  :65535                   pass   112  refused  1010
-  :0                       pass     4  refused  1118
-  :65536                   pass     4  refused  1118
-  :123456                  pass     4  refused  1118
-  :080                     pass     4  refused  1118
-  :+80                     pass     4  refused  1118
-  :-1                      pass     4  refused  1118
-  :0x50                    pass     4  refused  1118
-  :8a                      pass     4  refused  1118
-  :８０                      pass     4  refused  1118
-  :80:80                   pass     4  refused  1118
-  :80:443                  pass     4  refused  1118
-  :80]                     pass    18  refused  1104
+  none                     pass   112  refused  1054
+  :                        pass     4  refused  1166
+  :443                     pass   112  refused  1058
+  :80                      pass   112  refused  1058
+  :8080                    pass   112  refused  1058
+  :9090                    pass   112  refused  1058
+  :65535                   pass   112  refused  1058
+  :0                       pass     4  refused  1166
+  :65536                   pass     4  refused  1166
+  :123456                  pass     4  refused  1166
+  :080                     pass     4  refused  1166
+  :+80                     pass     4  refused  1166
+  :-1                      pass     4  refused  1166
+  :0x50                    pass     4  refused  1166
+  :8a                      pass     4  refused  1166
+  :８０                      pass     4  refused  1166
+  :80:80                   pass     4  refused  1166
+  :80:443                  pass     4  refused  1166
+  :80]                     pass    18  refused  1152
   -                        pass     7  refused    29
 refused because:
-   5919  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a port that is not a number
-   3532  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
-   3218  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
-   2952  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6159  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a port that is not a number
+   3740  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   3362  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
+   3096  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has an invisible character, such as a zero-width space, which a URL cannot hold
     913  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has white space, which a URL cannot hold; write a space in a path as %20
     612  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): its host has a character no host name holds at position N; a host name has only letters, digits, - . and _
+    408  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): its host holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     338  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a "%" not followed by two hexadecimal digits
-    312  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): its host holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     228  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a control character, which a URL cannot hold
     134  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it holds a user name or password
      96  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a %-escape in its host, which a host name cannot hold
@@ -225,7 +227,7 @@ refused because:
       1  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a scheme other than http or https
       1  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has no scheme such as https://
 
-## resource-documentation: 838 pass, 9855 refused, of 10693
+## resource-documentation: 886 pass, 10263 refused, of 11149
 by family:
   name                     pass   108  refused   918
   name edge                pass   248  refused  2260
@@ -239,15 +241,16 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass    48  refused   408
   unicode fold             pass    48  refused   408
+  percent-encoded          pass    48  refused   408
   url shape                pass     7  refused    11
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   379  refused  1387
-  [h]                      pass    60  refused  1707
-  [h                       pass     7  refused  1759
-  h]                       pass   385  refused  1401
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass   403  refused  1439
+  [h]                      pass    60  refused  1783
+  [h                       pass     7  refused  1835
+  h]                       pass   409  refused  1453
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -270,32 +273,32 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass   133  refused   426
-  :                        pass     2  refused   559
-  :443                     pass   133  refused   428
-  :80                      pass   133  refused   428
-  :8080                    pass   133  refused   428
-  :9090                    pass   133  refused   428
-  :65535                   pass   133  refused   428
-  :0                       pass     2  refused   559
-  :65536                   pass     2  refused   559
-  :123456                  pass     2  refused   559
-  :080                     pass     2  refused   559
-  :+80                     pass     2  refused   559
-  :-1                      pass     2  refused   559
-  :0x50                    pass     2  refused   559
-  :8a                      pass     2  refused   559
-  :８０                      pass     2  refused   559
-  :80:80                   pass     2  refused   559
-  :80:443                  pass     2  refused   559
-  :80]                     pass     9  refused   552
+  none                     pass   141  refused   442
+  :                        pass     2  refused   583
+  :443                     pass   141  refused   444
+  :80                      pass   141  refused   444
+  :8080                    pass   141  refused   444
+  :9090                    pass   141  refused   444
+  :65535                   pass   141  refused   444
+  :0                       pass     2  refused   583
+  :65536                   pass     2  refused   583
+  :123456                  pass     2  refused   583
+  :080                     pass     2  refused   583
+  :+80                     pass     2  refused   583
+  :-1                      pass     2  refused   583
+  :0x50                    pass     2  refused   583
+  :8a                      pass     2  refused   583
+  :８０                      pass     2  refused   583
+  :80:80                   pass     2  refused   583
+  :80:443                  pass     2  refused   583
+  :80]                     pass     9  refused   576
   -                        pass     7  refused    29
 refused because:
-   2960  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number
-   1766  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
-   1609  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
-   1476  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
-    655  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
+   3080  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number
+   1870  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   1681  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
+   1548  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
+    695  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     474  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has an invisible character, such as a zero-width space, which a URL cannot hold
     457  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has white space, which a URL cannot hold; write a space in a path as %20
     169  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a "%" not followed by two hexadecimal digits
@@ -309,7 +312,7 @@ refused because:
       1  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has a scheme other than http or https
       1  BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (N characters, not shown): it has no scheme such as https://
 
-## oidc-issuer: 844 pass, 20506 refused, of 21350
+## oidc-issuer: 892 pass, 21370 refused, of 22262
 by family:
   name                     pass   120  refused  1932
   name edge                pass   210  refused  4806
@@ -323,15 +326,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass    48  refused   864
   unicode fold             pass    48  refused   864
+  percent-encoded          pass    48  refused   864
   url shape                pass     3  refused    15
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   384  refused  3148
-  [h]                      pass    84  refused  3450
-  [h                       pass     7  refused  3525
-  h]                       pass   366  refused  3206
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass   408  refused  3276
+  [h]                      pass    84  refused  3602
+  [h                       pass     7  refused  3677
+  h]                       pass   390  refused  3334
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -354,35 +358,35 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass   139  refused   979
-  :                        pass     0  refused  1122
-  :443                     pass   139  refused   983
-  :80                      pass   139  refused   983
-  :8080                    pass   139  refused   983
-  :9090                    pass   139  refused   983
-  :65535                   pass   139  refused   983
-  :0                       pass     0  refused  1122
-  :65536                   pass     0  refused  1122
-  :123456                  pass     0  refused  1122
-  :080                     pass     0  refused  1122
-  :+80                     pass     0  refused  1122
-  :-1                      pass     0  refused  1122
-  :0x50                    pass     0  refused  1122
-  :8a                      pass     0  refused  1122
-  :８０                      pass     0  refused  1122
-  :80:80                   pass     0  refused  1122
-  :80:443                  pass     0  refused  1122
-  :80]                     pass     7  refused  1115
+  none                     pass   147  refused  1019
+  :                        pass     0  refused  1170
+  :443                     pass   147  refused  1023
+  :80                      pass   147  refused  1023
+  :8080                    pass   147  refused  1023
+  :9090                    pass   147  refused  1023
+  :65535                   pass   147  refused  1023
+  :0                       pass     0  refused  1170
+  :65536                   pass     0  refused  1170
+  :123456                  pass     0  refused  1170
+  :080                     pass     0  refused  1170
+  :+80                     pass     0  refused  1170
+  :-1                      pass     0  refused  1170
+  :0x50                    pass     0  refused  1170
+  :8a                      pass     0  refused  1170
+  :８０                      pass     0  refused  1170
+  :80:80                   pass     0  refused  1170
+  :80:443                  pass     0  refused  1170
+  :80]                     pass     7  refused  1163
   -                        pass     3  refused    33
 refused because:
-   5919  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a port that is not a number
-   3532  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
-   3218  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
-   2952  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6159  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a port that is not a number
+   3740  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   3362  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
+   3096  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has an invisible character, such as a zero-width space, which a URL cannot hold
     913  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has white space, which a URL cannot hold; write a space in a path as %20
-    745  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got http on a host that is not loopback: give https; an issuer is http only on a loopback host, with --dev
+    793  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got http on a host that is not loopback: give https; an issuer is http only on a loopback host, with --dev
     338  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a "%" not followed by two hexadecimal digits
     228  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a control character, which a URL cannot hold
     134  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it holds a user name or password
@@ -395,7 +399,7 @@ refused because:
       1  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has a scheme other than http or https
       1  BYWARD_OIDC_ISSUER: want the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp; got a value (N characters, not shown): it has no scheme such as https://
 
-## allowed-origins: 387 pass, 20963 refused, of 21350
+## allowed-origins: 387 pass, 21875 refused, of 22262
 by family:
   name                     pass   108  refused  1944
   name edge                pass     0  refused  5016
@@ -409,15 +413,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
+  percent-encoded          pass     0  refused   912
   url shape                pass     1  refused    17
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   252  refused  3280
-  [h]                      pass   120  refused  3414
-  [h                       pass    14  refused  3518
-  h]                       pass     0  refused  3572
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass   252  refused  3432
+  [h]                      pass   120  refused  3566
+  [h                       pass    14  refused  3670
+  h]                       pass     0  refused  3724
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -440,37 +445,37 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass    62  refused  1056
-  :                        pass     0  refused  1122
-  :443                     pass    62  refused  1060
-  :80                      pass    62  refused  1060
-  :8080                    pass    62  refused  1060
-  :9090                    pass    62  refused  1060
-  :65535                   pass    62  refused  1060
-  :0                       pass     0  refused  1122
-  :65536                   pass     0  refused  1122
-  :123456                  pass     0  refused  1122
-  :080                     pass     0  refused  1122
-  :+80                     pass     0  refused  1122
-  :-1                      pass     0  refused  1122
-  :0x50                    pass     0  refused  1122
-  :8a                      pass     0  refused  1122
-  :８０                      pass     0  refused  1122
-  :80:80                   pass     0  refused  1122
-  :80:443                  pass     0  refused  1122
-  :80]                     pass    14  refused  1108
+  none                     pass    62  refused  1104
+  :                        pass     0  refused  1170
+  :443                     pass    62  refused  1108
+  :80                      pass    62  refused  1108
+  :8080                    pass    62  refused  1108
+  :9090                    pass    62  refused  1108
+  :65535                   pass    62  refused  1108
+  :0                       pass     0  refused  1170
+  :65536                   pass     0  refused  1170
+  :123456                  pass     0  refused  1170
+  :080                     pass     0  refused  1170
+  :+80                     pass     0  refused  1170
+  :-1                      pass     0  refused  1170
+  :0x50                    pass     0  refused  1170
+  :8a                      pass     0  refused  1170
+  :８０                      pass     0  refused  1170
+  :80:80                   pass     0  refused  1170
+  :80:443                  pass     0  refused  1170
+  :80]                     pass    14  refused  1156
   -                        pass     1  refused    35
 refused because:
-   5923  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number
-   3532  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
-   3222  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a "[" in its host without its "]"
-   2952  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6163  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number
+   3740  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   3366  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a "[" in its host without its "]"
+   3096  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has an invisible character, such as a zero-width space, which a URL cannot hold
     905  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has white space, which a URL cannot hold; write a space in a path as %20
     576  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): its host:port has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+    408  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     338  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a "%" not followed by two hexadecimal digits
-    312  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     228  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a control character, which a URL cannot hold
     134  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it holds a user name or password
     108  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): its host:port has an empty label (a leading, double or trailing dot); drop the extra dot
@@ -490,7 +495,7 @@ refused because:
       1  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a scheme other than http or https
       1  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has no scheme such as https://
 
-## allowed-hosts: 267 pass, 10390 refused, of 10657
+## allowed-hosts: 267 pass, 10846 refused, of 11113
 by family:
   name                     pass    54  refused   972
   name edge                pass     1  refused  2507
@@ -504,41 +509,42 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass   200  refused  1566
-  [h]                      pass    60  refused  1707
-  [h                       pass     7  refused  1759
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass   200  refused  1642
+  [h]                      pass    60  refused  1783
+  [h                       pass     7  refused  1835
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass    42  refused   517
-  :                        pass     0  refused   561
-  :443                     pass    38  refused   523
-  :80                      pass    38  refused   523
-  :8080                    pass    38  refused   523
-  :9090                    pass    38  refused   523
-  :65535                   pass    31  refused   530
-  :0                       pass     7  refused   554
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass     7  refused   554
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     7  refused   554
-  :８０                      pass     0  refused   561
-  :80:80                   pass     7  refused   554
-  :80:443                  pass     7  refused   554
-  :80]                     pass     7  refused   554
+  none                     pass    42  refused   541
+  :                        pass     0  refused   585
+  :443                     pass    38  refused   547
+  :80                      pass    38  refused   547
+  :8080                    pass    38  refused   547
+  :9090                    pass    38  refused   547
+  :65535                   pass    31  refused   554
+  :0                       pass     7  refused   578
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass     7  refused   578
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     7  refused   578
+  :８０                      pass     0  refused   585
+  :80:80                   pass     7  refused   578
+  :80:443                  pass     7  refused   578
+  :80]                     pass     7  refused   578
 refused because:
-   6175  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
-   2503  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
-    617  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it is not an IPv6 address without a zone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+   6535  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+   2527  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
+    629  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it is not an IPv6 address without a zone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
     417  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     322  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it holds a "/" or a space; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+    165  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
     135  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has an empty label (a leading, double or trailing dot); drop the extra dot
-    105  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
      42  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): its host is not an IPv4 address but ends in a number, so browsers refuse it
      30  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a label that starts or ends with a hyphen; a label starts and ends with a letter or a digit
      18  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): its host is not an IPv4 address in dotted decimal, the only form browsers send; browsers read it as 127.0.0.1
@@ -546,7 +552,7 @@ refused because:
       6  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): its host is not an IPv4 address in dotted decimal, the only form browsers send; browsers read it as 127.0.0.1, reading a part with a leading 0 as octal
       6  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): its host is not an IPv4 address in dotted decimal, the only form browsers send; browsers read it as 8.0.0.1, reading a part with a leading 0 as octal
 
-## cimd-trusted-hosts: 13 pass, 10644 refused, of 10657
+## cimd-trusted-hosts: 13 pass, 11100 refused, of 11113
 by family:
   name                     pass     5  refused  1021
   name edge                pass     1  refused  2507
@@ -560,43 +566,44 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass    13  refused  1753
-  [h]                      pass     0  refused  1767
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass    13  refused  1829
+  [h]                      pass     0  refused  1843
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass    13  refused   546
-  :                        pass     0  refused   561
-  :443                     pass     0  refused   561
-  :80                      pass     0  refused   561
-  :8080                    pass     0  refused   561
-  :9090                    pass     0  refused   561
-  :65535                   pass     0  refused   561
-  :0                       pass     0  refused   561
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass     0  refused   561
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass    13  refused   570
+  :                        pass     0  refused   585
+  :443                     pass     0  refused   585
+  :80                      pass     0  refused   585
+  :8080                    pass     0  refused   585
+  :9090                    pass     0  refused   585
+  :65535                   pass     0  refused   585
+  :0                       pass     0  refused   585
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass     0  refused   585
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-   7587  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
-   2441  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
+   8019  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
+   2465  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     550  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it is an IP address, which this list never names: an address is also reached by other spellings (127.1 and 0x7f000001 are 127.0.0.1) that no entry can match; give a host name
      48  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has an empty label (a leading, double or trailing dot); drop the extra dot
      12  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it ends in a number, so a browser reads it as an IPv4 address: one it also reaches by other spellings (127.1 and 0x7f000001 are 127.0.0.1) that no entry can match, or none at all; give a host name
       4  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has no dot; give a name with at least one dot
       2  BYWARD_CIMD_TRUSTED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has a label that starts or ends with a hyphen; a label starts and ends with a letter or a digit
 
-## cimd-allowed-hosts: 13 pass, 10644 refused, of 10657
+## cimd-allowed-hosts: 13 pass, 11100 refused, of 11113
 by family:
   name                     pass     5  refused  1021
   name edge                pass     1  refused  2507
@@ -610,43 +617,44 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass    13  refused  1753
-  [h]                      pass     0  refused  1767
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass    13  refused  1829
+  [h]                      pass     0  refused  1843
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass    13  refused   546
-  :                        pass     0  refused   561
-  :443                     pass     0  refused   561
-  :80                      pass     0  refused   561
-  :8080                    pass     0  refused   561
-  :9090                    pass     0  refused   561
-  :65535                   pass     0  refused   561
-  :0                       pass     0  refused   561
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass     0  refused   561
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass    13  refused   570
+  :                        pass     0  refused   585
+  :443                     pass     0  refused   585
+  :80                      pass     0  refused   585
+  :8080                    pass     0  refused   585
+  :9090                    pass     0  refused   585
+  :65535                   pass     0  refused   585
+  :0                       pass     0  refused   585
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass     0  refused   585
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-   7587  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
-   2441  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
+   8019  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
+   2465  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     550  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it is an IP address, which this list never names: an address is also reached by other spellings (127.1 and 0x7f000001 are 127.0.0.1) that no entry can match; give a host name
      48  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has an empty label (a leading, double or trailing dot); drop the extra dot
      12  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it ends in a number, so a browser reads it as an IPv4 address: one it also reaches by other spellings (127.1 and 0x7f000001 are 127.0.0.1) that no entry can match, or none at all; give a host name
       4  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has no dot; give a name with at least one dot
       2  BYWARD_CIMD_ALLOWED_HOSTS: want a host name such as claude.ai; got entry N of N (N characters, not shown): it has a label that starts or ends with a hyphen; a label starts and ends with a letter or a digit
 
-## client-denylist host: 16 pass, 10641 refused, of 10657
+## client-denylist host: 16 pass, 11097 refused, of 11113
 by family:
   name                     pass     5  refused  1021
   name edge                pass     4  refused  2504
@@ -660,56 +668,58 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass    16  refused  1750
-  [h]                      pass     0  refused  1767
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass    16  refused  1826
+  [h]                      pass     0  refused  1843
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass    16  refused   543
-  :                        pass     0  refused   561
-  :443                     pass     0  refused   561
-  :80                      pass     0  refused   561
-  :8080                    pass     0  refused   561
-  :9090                    pass     0  refused   561
-  :65535                   pass     0  refused   561
-  :0                       pass     0  refused   561
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass     0  refused   561
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass    16  refused   567
+  :                        pass     0  refused   585
+  :443                     pass     0  refused   585
+  :80                      pass     0  refused   585
+  :8080                    pass     0  refused   585
+  :9090                    pass     0  refused   585
+  :65535                   pass     0  refused   585
+  :0                       pass     0  refused   585
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass     0  refused   585
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-   7588  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
-   2441  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
+   8020  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
+   2465  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     551  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it is an IP address, which this list never names: an address is also reached by other spellings (127.1 and 0x7f000001 are 127.0.0.1) that no entry can match; give a host name
      41  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it has an empty label (a leading, double or trailing dot); drop the extra dot
      12  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it ends in a number, so a browser reads it as an IPv4 address: one it also reaches by other spellings (127.1 and 0x7f000001 are 127.0.0.1) that no entry can match, or none at all; give a host name
       6  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it has no dot; give a name with at least one dot
       2  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it has a label that starts or ends with a hyphen; a label starts and ends with a letter or a digit
 
-## client-denylist client ID: 1728 pass, 295 refused, of 2023
+## client-denylist client ID: 2184 pass, 295 refused, of 2479
 by family:
   name edge                pass   114  refused   228
   idn                      pass   114  refused     0
   zone                     pass  1496  refused    41
+  percent-encoded          pass   456  refused     0
   url shape                pass     4  refused    14
   default-ignorable        pass     0  refused    12
 by wrap:
-  bare                     pass   284  refused    38
-  [h]                      pass   272  refused    51
-  [h                       pass   282  refused    40
-  h]                       pass   304  refused    38
-  [h]]                     pass   280  refused    62
-  [h]x                     pass   302  refused    40
+  bare                     pass   360  refused    38
+  [h]                      pass   348  refused    51
+  [h                       pass   358  refused    40
+  h]                       pass   380  refused    38
+  [h]]                     pass   356  refused    62
+  [h]x                     pass   378  refused    40
   scheme in upper case     pass     0  refused     1
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -731,25 +741,25 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass    88  refused    15
-  :                        pass    90  refused    15
-  :443                     pass    90  refused    15
-  :80                      pass    90  refused    15
-  :8080                    pass    90  refused    15
-  :9090                    pass    90  refused    15
-  :65535                   pass    90  refused    15
-  :0                       pass    90  refused    15
-  :65536                   pass    90  refused    15
-  :123456                  pass    90  refused    15
-  :080                     pass    90  refused    15
-  :+80                     pass    93  refused    12
-  :-1                      pass    93  refused    12
-  :0x50                    pass    93  refused    12
-  :8a                      pass    93  refused    12
-  :８０                      pass    93  refused    12
-  :80:80                   pass    93  refused    12
-  :80:443                  pass    93  refused    12
-  :80]                     pass    85  refused    20
+  none                     pass   112  refused    15
+  :                        pass   114  refused    15
+  :443                     pass   114  refused    15
+  :80                      pass   114  refused    15
+  :8080                    pass   114  refused    15
+  :9090                    pass   114  refused    15
+  :65535                   pass   114  refused    15
+  :0                       pass   114  refused    15
+  :65536                   pass   114  refused    15
+  :123456                  pass   114  refused    15
+  :080                     pass   114  refused    15
+  :+80                     pass   117  refused    12
+  :-1                      pass   117  refused    12
+  :0x50                    pass   117  refused    12
+  :8a                      pass   117  refused    12
+  :８０                      pass   117  refused    12
+  :80:80                   pass   117  refused    12
+  :80:443                  pass   117  refused    12
+  :80]                     pass   109  refused    20
   -                        pass     4  refused    26
 refused because:
     130  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it is a CIMD client ID with a query or a fragment
@@ -758,7 +768,7 @@ refused because:
      25  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it is a CIMD client ID with a user name or password
       6  BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
 
-## listen: 372 pass, 10285 refused, of 10657
+## listen: 372 pass, 10741 refused, of 11113
 by family:
   name                     pass    63  refused   963
   name edge                pass    64  refused  2444
@@ -772,44 +782,45 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass   274  refused  1492
-  [h]                      pass    98  refused  1669
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass   274  refused  1568
+  [h]                      pass    98  refused  1745
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass     1  refused   558
-  :                        pass     0  refused   561
-  :443                     pass    53  refused   508
-  :80                      pass    53  refused   508
-  :8080                    pass    53  refused   508
-  :9090                    pass    53  refused   508
-  :65535                   pass    53  refused   508
-  :0                       pass    53  refused   508
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass    53  refused   508
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass     1  refused   582
+  :                        pass     0  refused   585
+  :443                     pass    53  refused   532
+  :80                      pass    53  refused   532
+  :8080                    pass    53  refused   532
+  :9090                    pass    53  refused   532
+  :65535                   pass    53  refused   532
+  :0                       pass    53  refused   532
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass    53  refused   532
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-   8211  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it is not host:port
-   1050  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   8547  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it is not host:port
+   1110  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
     318  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has a port that is not a number
     255  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): its host holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
+    180  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): its host has a character no host name holds at position N; a host name has only letters, digits, - . and _
     135  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has an IPv6 zone that is not an interface name: 1 to 15 bytes, not . or .., without white space, a control character, a slash or a colon
-    120  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): its host has a character no host name holds at position N; a host name has only letters, digits, - . and _
     106  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has a port that is not a number from 0 to 65535
      90  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has a host that is neither an IP address nor a host name
 
-## internal-listen: 372 pass, 10285 refused, of 10657
+## internal-listen: 372 pass, 10741 refused, of 11113
 by family:
   name                     pass    63  refused   963
   name edge                pass    64  refused  2444
@@ -823,44 +834,45 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass   274  refused  1492
-  [h]                      pass    98  refused  1669
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass   274  refused  1568
+  [h]                      pass    98  refused  1745
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass     1  refused   558
-  :                        pass     0  refused   561
-  :443                     pass    53  refused   508
-  :80                      pass    53  refused   508
-  :8080                    pass    53  refused   508
-  :9090                    pass    53  refused   508
-  :65535                   pass    53  refused   508
-  :0                       pass    53  refused   508
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass    53  refused   508
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass     1  refused   582
+  :                        pass     0  refused   585
+  :443                     pass    53  refused   532
+  :80                      pass    53  refused   532
+  :8080                    pass    53  refused   532
+  :9090                    pass    53  refused   532
+  :65535                   pass    53  refused   532
+  :0                       pass    53  refused   532
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass    53  refused   532
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-   8211  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it is not host:port
-   1050  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   8547  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it is not host:port
+   1110  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
     318  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it has a port that is not a number
     255  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): its host holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
+    180  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): its host has a character no host name holds at position N; a host name has only letters, digits, - . and _
     135  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it has an IPv6 zone that is not an interface name: 1 to 15 bytes, not . or .., without white space, a control character, a slash or a colon
-    120  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): its host has a character no host name holds at position N; a host name has only letters, digits, - . and _
     106  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it has a port that is not a number from 0 to 65535
      90  BYWARD_INTERNAL_LISTEN: want host:port such as 127.0.0.1:9090, or empty; got a value (N characters, not shown): it has a host that is neither an IP address nor a host name
 
-## no-auth public-url: 40 pass, 21310 refused, of 21350
+## no-auth public-url: 40 pass, 22222 refused, of 22262
 by family:
   name                     pass    10  refused  2042
   name edge                pass     0  refused  5016
@@ -874,15 +886,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
+  percent-encoded          pass     0  refused   912
   url shape                pass     0  refused    18
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass    30  refused  3502
-  [h]                      pass    10  refused  3524
-  [h                       pass     0  refused  3532
-  h]                       pass     0  refused  3572
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass    30  refused  3654
+  [h]                      pass    10  refused  3676
+  [h                       pass     0  refused  3684
+  h]                       pass     0  refused  3724
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     0  refused     1
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -905,37 +918,37 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass     8  refused  1110
-  :                        pass     0  refused  1122
-  :443                     pass     4  refused  1118
-  :80                      pass     4  refused  1118
-  :8080                    pass     8  refused  1114
-  :9090                    pass     8  refused  1114
-  :65535                   pass     8  refused  1114
-  :0                       pass     0  refused  1122
-  :65536                   pass     0  refused  1122
-  :123456                  pass     0  refused  1122
-  :080                     pass     0  refused  1122
-  :+80                     pass     0  refused  1122
-  :-1                      pass     0  refused  1122
-  :0x50                    pass     0  refused  1122
-  :8a                      pass     0  refused  1122
-  :８０                      pass     0  refused  1122
-  :80:80                   pass     0  refused  1122
-  :80:443                  pass     0  refused  1122
-  :80]                     pass     0  refused  1122
+  none                     pass     8  refused  1158
+  :                        pass     0  refused  1170
+  :443                     pass     4  refused  1166
+  :80                      pass     4  refused  1166
+  :8080                    pass     8  refused  1162
+  :9090                    pass     8  refused  1162
+  :65535                   pass     8  refused  1162
+  :0                       pass     0  refused  1170
+  :65536                   pass     0  refused  1170
+  :123456                  pass     0  refused  1170
+  :080                     pass     0  refused  1170
+  :+80                     pass     0  refused  1170
+  :-1                      pass     0  refused  1170
+  :0x50                    pass     0  refused  1170
+  :8a                      pass     0  refused  1170
+  :８０                      pass     0  refused  1170
+  :80:80                   pass     0  refused  1170
+  :80:443                  pass     0  refused  1170
+  :80]                     pass     0  refused  1170
   -                        pass     0  refused    36
 refused because:
-   5919  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number
-   3532  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
-   3218  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
-   2952  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6159  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number
+   3740  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   3362  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a "[" in its host without its "]"
+   3096  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has an invisible character, such as a zero-width space, which a URL cannot hold
     913  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has white space, which a URL cannot hold; write a space in a path as %20
     576  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+    408  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     338  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a "%" not followed by two hexadecimal digits
-    312  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     228  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a control character, which a URL cannot hold
     134  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it holds a user name or password
     108  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port has an empty label (a leading, double or trailing dot); drop the extra dot
@@ -997,7 +1010,7 @@ refused because:
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80; BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
 
-## no-auth listen: 56 pass, 10601 refused, of 10657
+## no-auth listen: 56 pass, 11057 refused, of 11113
 by family:
   name                     pass    14  refused  1012
   name edge                pass     1  refused  2507
@@ -1011,46 +1024,47 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass    28  refused  1738
-  [h]                      pass    28  refused  1739
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass    28  refused  1814
+  [h]                      pass    28  refused  1815
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass     1  refused   558
-  :                        pass     0  refused   561
-  :443                     pass     8  refused   553
-  :80                      pass     8  refused   553
-  :8080                    pass     8  refused   553
-  :9090                    pass     7  refused   554
-  :65535                   pass     8  refused   553
-  :0                       pass     8  refused   553
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass     8  refused   553
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass     1  refused   582
+  :                        pass     0  refused   585
+  :443                     pass     8  refused   577
+  :80                      pass     8  refused   577
+  :8080                    pass     8  refused   577
+  :9090                    pass     7  refused   578
+  :65535                   pass     8  refused   577
+  :0                       pass     8  refused   577
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass     8  refused   577
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-   8211  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it is not host:port; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
-   1050  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
+   8547  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it is not host:port; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
+   1110  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
     318  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has a port that is not a number; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
     315  BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback address such as 127.0.0.1:8080 (non-loopback only inside a container with its own network, not --network host)
     255  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): its host holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
+    180  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): its host has a character no host name holds at position N; a host name has only letters, digits, - . and _; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
     135  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has an IPv6 zone that is not an interface name: 1 to 15 bytes, not . or .., without white space, a control character, a slash or a colon; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
-    120  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): its host has a character no host name holds at position N; a host name has only letters, digits, - . and _; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
     106  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has a port that is not a number from 0 to 65535; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
      90  BYWARD_LISTEN: want host:port such as 127.0.0.1:8080; got a value (N characters, not shown): it has a host that is neither an IP address nor a host name; BYWARD_INSECURE_NO_AUTH: BYWARD_LISTEN must be a loopback host:port such as 127.0.0.1:8080
       1  BYWARD_INTERNAL_LISTEN: must differ from BYWARD_LISTEN; metrics and probes never share the public listener
 
-## no-auth allowed-hosts: 53 pass, 10604 refused, of 10657
+## no-auth allowed-hosts: 53 pass, 11060 refused, of 11113
 by family:
   name                     pass    12  refused  1014
   name edge                pass     1  refused  2507
@@ -1064,41 +1078,42 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass    29  refused  1737
-  [h]                      pass    24  refused  1743
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass    29  refused  1813
+  [h]                      pass    24  refused  1819
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass    13  refused   546
-  :                        pass     0  refused   561
-  :443                     pass     8  refused   553
-  :80                      pass     8  refused   553
-  :8080                    pass     8  refused   553
-  :9090                    pass     8  refused   553
-  :65535                   pass     8  refused   553
-  :0                       pass     0  refused   561
-  :65536                   pass     0  refused   561
-  :123456                  pass     0  refused   561
-  :080                     pass     0  refused   561
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass    13  refused   570
+  :                        pass     0  refused   585
+  :443                     pass     8  refused   577
+  :80                      pass     8  refused   577
+  :8080                    pass     8  refused   577
+  :9090                    pass     8  refused   577
+  :65535                   pass     8  refused   577
+  :0                       pass     0  refused   585
+  :65536                   pass     0  refused   585
+  :123456                  pass     0  refused   585
+  :080                     pass     0  refused   585
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-   6175  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
-   2503  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
-    617  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it is not an IPv6 address without a zone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+   6535  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+   2527  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
+    629  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it is not an IPv6 address without a zone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
     417  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     322  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it holds a "/" or a space; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+    165  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
     135  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has an empty label (a leading, double or trailing dot); drop the extra dot
-    105  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a character no host name holds at position N; a host name has only letters, digits, - . and _
      84  BYWARD_ALLOWED_HOSTS: want only loopback hosts with BYWARD_INSECURE_NO_AUTH, such as localhost:8080; got a host name, not shown: authentication is off, so only loopback may reach the proxy
      42  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): its host is not an IPv4 address but ends in a number, so browsers refuse it
      30  BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry N of N (N characters, not shown): it has a label that starts or ends with a hyphen; a label starts and ends with a letter or a digit
@@ -1155,7 +1170,7 @@ refused because:
       1  BYWARD_ALLOWED_HOSTS: want only loopback hosts with BYWARD_INSECURE_NO_AUTH, such as localhost:8080; got the address fe80::1:8a: authentication is off, so only loopback may reach the proxy
       1  BYWARD_ALLOWED_HOSTS: want only loopback hosts with BYWARD_INSECURE_NO_AUTH, such as localhost:8080; got the address fe80::1:9090: authentication is off, so only loopback may reach the proxy
 
-## no-auth allowed-origins: 96 pass, 21254 refused, of 21350
+## no-auth allowed-origins: 96 pass, 22166 refused, of 22262
 by family:
   name                     pass    24  refused  2028
   name edge                pass     0  refused  5016
@@ -1169,15 +1184,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
+  percent-encoded          pass     0  refused   912
   url shape                pass     0  refused    18
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass    48  refused  3484
-  [h]                      pass    48  refused  3486
-  [h                       pass     0  refused  3532
-  h]                       pass     0  refused  3572
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass    48  refused  3636
+  [h]                      pass    48  refused  3638
+  [h                       pass     0  refused  3684
+  h]                       pass     0  refused  3724
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     0  refused     1
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -1200,37 +1216,37 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass    16  refused  1102
-  :                        pass     0  refused  1122
-  :443                     pass    16  refused  1106
-  :80                      pass    16  refused  1106
-  :8080                    pass    16  refused  1106
-  :9090                    pass    16  refused  1106
-  :65535                   pass    16  refused  1106
-  :0                       pass     0  refused  1122
-  :65536                   pass     0  refused  1122
-  :123456                  pass     0  refused  1122
-  :080                     pass     0  refused  1122
-  :+80                     pass     0  refused  1122
-  :-1                      pass     0  refused  1122
-  :0x50                    pass     0  refused  1122
-  :8a                      pass     0  refused  1122
-  :８０                      pass     0  refused  1122
-  :80:80                   pass     0  refused  1122
-  :80:443                  pass     0  refused  1122
-  :80]                     pass     0  refused  1122
+  none                     pass    16  refused  1150
+  :                        pass     0  refused  1170
+  :443                     pass    16  refused  1154
+  :80                      pass    16  refused  1154
+  :8080                    pass    16  refused  1154
+  :9090                    pass    16  refused  1154
+  :65535                   pass    16  refused  1154
+  :0                       pass     0  refused  1170
+  :65536                   pass     0  refused  1170
+  :123456                  pass     0  refused  1170
+  :080                     pass     0  refused  1170
+  :+80                     pass     0  refused  1170
+  :-1                      pass     0  refused  1170
+  :0x50                    pass     0  refused  1170
+  :8a                      pass     0  refused  1170
+  :８０                      pass     0  refused  1170
+  :80:80                   pass     0  refused  1170
+  :80:443                  pass     0  refused  1170
+  :80]                     pass     0  refused  1170
   -                        pass     0  refused    36
 refused because:
-   5923  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number
-   3532  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
-   3222  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a "[" in its host without its "]"
-   2952  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6163  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number
+   3740  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
+   3366  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a "[" in its host without its "]"
+   3096  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has an invisible character, such as a zero-width space, which a URL cannot hold
     905  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has white space, which a URL cannot hold; write a space in a path as %20
     576  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): its host:port has brackets that do not enclose an IPv6 address alone; give host, host:port, an IPv6 address, [IPv6] or [IPv6]:port, with a port from 1 to 65535 and no IPv6 zone
+    408  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     338  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a "%" not followed by two hexadecimal digits
-    312  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): its host:port holds a character that is not ASCII; give an internationalized host in its ASCII (xn--) form, which browsers and MCP clients send
     228  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it has a control character, which a URL cannot hold
     169  BYWARD_ALLOWED_ORIGINS: want only loopback origins with BYWARD_INSECURE_NO_AUTH, such as http://localhost:3000; got a host name, not shown: authentication is off, so only loopback may reach the proxy
     133  BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry N of N (N characters, not shown): it holds a user name or password

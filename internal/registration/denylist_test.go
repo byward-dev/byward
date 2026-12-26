@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/byward-dev/byward/internal/host"
 	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 )
@@ -47,6 +48,7 @@ func TestARefusedDenylistEntryIsNamedByItsPlaceNeverShown(t *testing.T) {
 		"https://app.example:8443/" + secret + "@x/c.json": "it is not a client ID metadata document URL: only port 443 is fetched",
 		"https://:443/" + secret + "/c.json":               "it is not a client ID metadata document URL: must have a host before its port",
 		"http://" + secret + ".example/c.json":             "it is neither a CIMD client ID (https URL) nor a host name",
+		"https://b%C3%BCcher.example/c.json":               "it is not a client ID metadata document URL: its host " + host.ReasonNotASCII, // #1172
 	} {
 		for _, list := range [][]string{{entry, "good.example"}, {"good.example", entry}} {
 			_, err := NewDenylist(list)
@@ -305,7 +307,6 @@ func TestADenylistKeyIsSharedExactlyByEntriesDenyingTheSame(t *testing.T) {
 		{"xn--bcher-kva.example", "BÜCHER.example", true, false},
 		{"https://app.example/c.json", "https://App.example.:443/c.json", true, false},
 		{"https://app.example/c.json", "https://app.example/%63.json", true, false},
-		{"https://xn--bcher-kva.example/c.json", "https://b%C3%BCcher.example/c.json", true, false},
 		{"https://127.1/c.json", "https://127.0.0.1/c.json", true, false},
 		{"https://127.0.0.1/c.json", "https://0x7f.0.0.1/c.json", true, false},
 		{"https://127.0.0.1/c.json", "https://127.0.0.1./c.json", true, false},

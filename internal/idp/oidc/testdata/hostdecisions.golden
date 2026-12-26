@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## IdP endpoint: 836 pass, 20514 refused, of 21350
+## IdP endpoint: 884 pass, 21378 refused, of 22262
 by family:
   name                     pass   108  refused  1944
   name edge                pass   248  refused  4768
@@ -17,15 +17,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass    48  refused   864
   unicode fold             pass    48  refused   864
+  percent-encoded          pass    48  refused   864
   url shape                pass     5  refused    13
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   379  refused  3153
-  [h]                      pass    60  refused  3474
-  [h                       pass     7  refused  3525
-  h]                       pass   385  refused  3187
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass   403  refused  3281
+  [h]                      pass    60  refused  3626
+  [h                       pass     7  refused  3677
+  h]                       pass   409  refused  3315
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -48,35 +49,35 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass   133  refused   985
-  :                        pass     2  refused  1120
-  :443                     pass   133  refused   989
-  :80                      pass   133  refused   989
-  :8080                    pass   133  refused   989
-  :9090                    pass   133  refused   989
-  :65535                   pass   133  refused   989
-  :0                       pass     2  refused  1120
-  :65536                   pass     2  refused  1120
-  :123456                  pass     2  refused  1120
-  :080                     pass     2  refused  1120
-  :+80                     pass     2  refused  1120
-  :-1                      pass     2  refused  1120
-  :0x50                    pass     2  refused  1120
-  :8a                      pass     2  refused  1120
-  :８０                      pass     2  refused  1120
-  :80:80                   pass     2  refused  1120
-  :80:443                  pass     2  refused  1120
-  :80]                     pass     9  refused  1113
+  none                     pass   141  refused  1025
+  :                        pass     2  refused  1168
+  :443                     pass   141  refused  1029
+  :80                      pass   141  refused  1029
+  :8080                    pass   141  refused  1029
+  :9090                    pass   141  refused  1029
+  :65535                   pass   141  refused  1029
+  :0                       pass     2  refused  1168
+  :65536                   pass     2  refused  1168
+  :123456                  pass     2  refused  1168
+  :080                     pass     2  refused  1168
+  :+80                     pass     2  refused  1168
+  :-1                      pass     2  refused  1168
+  :0x50                    pass     2  refused  1168
+  :8a                      pass     2  refused  1168
+  :８０                      pass     2  refused  1168
+  :80:80                   pass     2  refused  1168
+  :80:443                  pass     2  refused  1168
+  :80]                     pass     9  refused  1161
   -                        pass     5  refused    31
 refused because:
-   5919  has a port that is not a number
-   3532  has brackets that do not enclose an IPv6 address alone
-   3218  has a "[" in its host without its "]"
-   2952  has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6159  has a port that is not a number
+   3740  has brackets that do not enclose an IPv6 address alone
+   3362  has a "[" in its host without its "]"
+   3096  has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  has an invisible character, such as a zero-width space, which a URL cannot hold
     913  has white space, which a URL cannot hold; write a space in a path as %20
-    831  must use https
+    879  must use https
     338  has a "%" not followed by two hexadecimal digits
     228  has a control character, which a URL cannot hold
     134  holds a user name or password
@@ -89,7 +90,7 @@ refused because:
       1  has a scheme other than http or https
       1  has no scheme such as https://
 
-## IdP endpoint, --dev: 884 pass, 20466 refused, of 21350
+## IdP endpoint, --dev: 932 pass, 21330 refused, of 22262
 by family:
   name                     pass   120  refused  1932
   name edge                pass   248  refused  4768
@@ -103,15 +104,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass    48  refused   864
   unicode fold             pass    48  refused   864
+  percent-encoded          pass    48  refused   864
   url shape                pass     5  refused    13
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   403  refused  3129
-  [h]                      pass    84  refused  3450
-  [h                       pass     7  refused  3525
-  h]                       pass   385  refused  3187
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass   427  refused  3257
+  [h]                      pass    84  refused  3602
+  [h                       pass     7  refused  3677
+  h]                       pass   409  refused  3315
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -134,35 +136,35 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass   141  refused   977
-  :                        pass     2  refused  1120
-  :443                     pass   141  refused   981
-  :80                      pass   141  refused   981
-  :8080                    pass   141  refused   981
-  :9090                    pass   141  refused   981
-  :65535                   pass   141  refused   981
-  :0                       pass     2  refused  1120
-  :65536                   pass     2  refused  1120
-  :123456                  pass     2  refused  1120
-  :080                     pass     2  refused  1120
-  :+80                     pass     2  refused  1120
-  :-1                      pass     2  refused  1120
-  :0x50                    pass     2  refused  1120
-  :8a                      pass     2  refused  1120
-  :８０                      pass     2  refused  1120
-  :80:80                   pass     2  refused  1120
-  :80:443                  pass     2  refused  1120
-  :80]                     pass     9  refused  1113
+  none                     pass   149  refused  1017
+  :                        pass     2  refused  1168
+  :443                     pass   149  refused  1021
+  :80                      pass   149  refused  1021
+  :8080                    pass   149  refused  1021
+  :9090                    pass   149  refused  1021
+  :65535                   pass   149  refused  1021
+  :0                       pass     2  refused  1168
+  :65536                   pass     2  refused  1168
+  :123456                  pass     2  refused  1168
+  :080                     pass     2  refused  1168
+  :+80                     pass     2  refused  1168
+  :-1                      pass     2  refused  1168
+  :0x50                    pass     2  refused  1168
+  :8a                      pass     2  refused  1168
+  :８０                      pass     2  refused  1168
+  :80:80                   pass     2  refused  1168
+  :80:443                  pass     2  refused  1168
+  :80]                     pass     9  refused  1161
   -                        pass     5  refused    31
 refused because:
-   5919  has a port that is not a number
-   3532  has brackets that do not enclose an IPv6 address alone
-   3218  has a "[" in its host without its "]"
-   2952  has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6159  has a port that is not a number
+   3740  has brackets that do not enclose an IPv6 address alone
+   3362  has a "[" in its host without its "]"
+   3096  has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  has an invisible character, such as a zero-width space, which a URL cannot hold
     913  has white space, which a URL cannot hold; write a space in a path as %20
-    783  must use https
+    831  must use https
     338  has a "%" not followed by two hexadecimal digits
     228  has a control character, which a URL cannot hold
     134  holds a user name or password
@@ -175,7 +177,7 @@ refused because:
       1  has a scheme other than http or https
       1  has no scheme such as https://
 
-## IdP issuer: 836 pass, 20514 refused, of 21350
+## IdP issuer: 884 pass, 21378 refused, of 22262
 by family:
   name                     pass   108  refused  1944
   name edge                pass   248  refused  4768
@@ -189,15 +191,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass    48  refused   864
   unicode fold             pass    48  refused   864
+  percent-encoded          pass    48  refused   864
   url shape                pass     5  refused    13
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   379  refused  3153
-  [h]                      pass    60  refused  3474
-  [h                       pass     7  refused  3525
-  h]                       pass   385  refused  3187
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass   403  refused  3281
+  [h]                      pass    60  refused  3626
+  [h                       pass     7  refused  3677
+  h]                       pass   409  refused  3315
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -220,35 +223,35 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass   133  refused   985
-  :                        pass     2  refused  1120
-  :443                     pass   133  refused   989
-  :80                      pass   133  refused   989
-  :8080                    pass   133  refused   989
-  :9090                    pass   133  refused   989
-  :65535                   pass   133  refused   989
-  :0                       pass     2  refused  1120
-  :65536                   pass     2  refused  1120
-  :123456                  pass     2  refused  1120
-  :080                     pass     2  refused  1120
-  :+80                     pass     2  refused  1120
-  :-1                      pass     2  refused  1120
-  :0x50                    pass     2  refused  1120
-  :8a                      pass     2  refused  1120
-  :８０                      pass     2  refused  1120
-  :80:80                   pass     2  refused  1120
-  :80:443                  pass     2  refused  1120
-  :80]                     pass     9  refused  1113
+  none                     pass   141  refused  1025
+  :                        pass     2  refused  1168
+  :443                     pass   141  refused  1029
+  :80                      pass   141  refused  1029
+  :8080                    pass   141  refused  1029
+  :9090                    pass   141  refused  1029
+  :65535                   pass   141  refused  1029
+  :0                       pass     2  refused  1168
+  :65536                   pass     2  refused  1168
+  :123456                  pass     2  refused  1168
+  :080                     pass     2  refused  1168
+  :+80                     pass     2  refused  1168
+  :-1                      pass     2  refused  1168
+  :0x50                    pass     2  refused  1168
+  :8a                      pass     2  refused  1168
+  :８０                      pass     2  refused  1168
+  :80:80                   pass     2  refused  1168
+  :80:443                  pass     2  refused  1168
+  :80]                     pass     9  refused  1161
   -                        pass     5  refused    31
 refused because:
-   5919  has a port that is not a number
-   3532  has brackets that do not enclose an IPv6 address alone
-   3218  has a "[" in its host without its "]"
-   2952  has text after the "]" of its IPv6 address that is not a ":" and a port
-   1310  has a port that is not a number from 1 to 65535 without a sign or leading zero
+   6159  has a port that is not a number
+   3740  has brackets that do not enclose an IPv6 address alone
+   3362  has a "[" in its host without its "]"
+   3096  has text after the "]" of its IPv6 address that is not a ":" and a port
+   1390  has a port that is not a number from 1 to 65535 without a sign or leading zero
     930  has an invisible character, such as a zero-width space, which a URL cannot hold
     913  has white space, which a URL cannot hold; write a space in a path as %20
-    831  must use https
+    879  must use https
     338  has a "%" not followed by two hexadecimal digits
     228  has a control character, which a URL cannot hold
     134  holds a user name or password

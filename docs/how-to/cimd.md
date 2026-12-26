@@ -23,9 +23,10 @@ is reached by other spellings too, which no entry could match.
 
 A client ID's host matches an entry in any letter case and with one trailing dot, so
 `https://claude.ai./…` is the trusted `claude.ai`; the document's `client_id` must still be its URL
-exactly. Nothing else is folded: a client ID whose host is written in Unicode (percent-encoded) never
-matches the entry for its `xn--` form, so it shows as "Identified by its web address", or is refused
-when `BYWARD_CIMD_ALLOWED_HOSTS` is set.
+exactly. A client ID whose host is not ASCII once decoded, such as `https://b%C3%BCcher.example/…`,
+is refused before its document is fetched: lowering it can name another host than the one its
+`xn--` form dials (`g%C4%B0thub.com` lowers to `github.com`, and is dialed as `xn--github-qyd.com`).
+MCP clients send an internationalized host in its `xn--` form.
 
 Entries that name the same host (in any letter case), and an allowed host that is also trusted
 (trusted hosts are always allowed), still load, with a warning that names them by their place in the

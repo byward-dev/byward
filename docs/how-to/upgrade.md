@@ -45,6 +45,14 @@ sign in again.
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
   variable at startup (`unknown setting BYWARD_…`).
 
+## v0.10: a client-denylist entry with a non-ASCII host stops startup
+
+A `BYWARD_CLIENT_DENYLIST` entry that is a CIMD client ID whose host is not ASCII once
+percent-decoded, such as `https://b%C3%BCcher.example/client.json`, stops startup, and
+`byward check --offline` reports it (#1172). Write the host in its `xn--` form
+(`https://xn--bcher-kva.example/client.json`), which denies the same client: byward now refuses
+such a client ID before fetching it, so only the `xn--` form can still sign in.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## SSRF guard URL: 511 pass, 20839 refused, of 21350
+## SSRF guard URL: 535 pass, 21727 refused, of 22262
 by family:
   name                     pass    54  refused  1998
   name edge                pass   143  refused  4873
@@ -17,15 +17,16 @@ by family:
   invisible                pass    30  refused  1110
   not UTF-8                pass    24  refused   888
   unicode fold             pass    24  refused   888
+  percent-encoded          pass    24  refused   888
   url shape                pass     8  refused    10
   default-ignorable        pass    18  refused     0
 by wrap:
-  bare                     pass   214  refused  3318
-  [h]                      pass    35  refused  3499
-  [h                       pass     9  refused  3523
-  h]                       pass   217  refused  3355
-  [h]]                     pass     8  refused  3564
-  [h]x                     pass     2  refused  3570
+  bare                     pass   226  refused  3458
+  [h]                      pass    35  refused  3651
+  [h                       pass     9  refused  3675
+  h]                       pass   229  refused  3495
+  [h]]                     pass     8  refused  3716
+  [h]x                     pass     2  refused  3722
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -48,25 +49,25 @@ by wrap:
   in a query               pass     6  refused     0
   in a fragment            pass     6  refused     0
 by port:
-  none                     pass   146  refused   972
-  :                        pass   146  refused   976
-  :443                     pass   146  refused   976
-  :80                      pass     2  refused  1120
-  :8080                    pass     2  refused  1120
-  :9090                    pass     2  refused  1120
-  :65535                   pass     2  refused  1120
-  :0                       pass     2  refused  1120
-  :65536                   pass     2  refused  1120
-  :123456                  pass     2  refused  1120
-  :080                     pass     2  refused  1120
-  :+80                     pass     2  refused  1120
-  :-1                      pass     2  refused  1120
-  :0x50                    pass     2  refused  1120
-  :8a                      pass     2  refused  1120
-  :８０                      pass     2  refused  1120
-  :80:80                   pass     2  refused  1120
-  :80:443                  pass     2  refused  1120
-  :80]                     pass    17  refused  1105
+  none                     pass   154  refused  1012
+  :                        pass   154  refused  1016
+  :443                     pass   154  refused  1016
+  :80                      pass     2  refused  1168
+  :8080                    pass     2  refused  1168
+  :9090                    pass     2  refused  1168
+  :65535                   pass     2  refused  1168
+  :0                       pass     2  refused  1168
+  :65536                   pass     2  refused  1168
+  :123456                  pass     2  refused  1168
+  :080                     pass     2  refused  1168
+  :+80                     pass     2  refused  1168
+  :-1                      pass     2  refused  1168
+  :0x50                    pass     2  refused  1168
+  :8a                      pass     2  refused  1168
+  :８０                      pass     2  refused  1168
+  :80:80                   pass     2  refused  1168
+  :80:443                  pass     2  refused  1168
+  :80]                     pass    17  refused  1153
   -                        pass    26  refused    10
 refused because:
-  20839  refused before the dial
+  21727  refused before the dial

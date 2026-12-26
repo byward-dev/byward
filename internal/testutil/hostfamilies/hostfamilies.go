@@ -86,6 +86,9 @@ var hostBases = []struct {
 	// the Kelvin sign (to k: a listed host's spelling), İ (Go: i; UTS #46: i and U+0307, another host),
 	// and the long s (Go: kept; UTS #46: s, so faſſ.example is fass.example) (#656).
 	{"unicode fold", []string{"xn--bcher-\u212Ava.example", "ev\u0130l.example", "localho\u017Ft", "fa\u017F\u017F.example"}},
+	// The same letters percent-encoded, which url.Parse decodes in a host: a check that reads the
+	// printable ASCII before decoding sees no Unicode in them (#1172).
+	{"percent-encoded", []string{"xn--bcher-%E2%84%AAva.example", "ev%C4%B0l.example", "EV%c4%b0L.example", "localho%C5%BFt"}},
 }
 
 // wraps place a host in a host[:port]: bare, in brackets, and the bracket forms no client writes.

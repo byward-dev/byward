@@ -198,9 +198,13 @@ func TestTrustFollowsTheOperatorsHostLists(t *testing.T) {
 		"allowed, with a trailing dot":      {allowed: []string{"app.example"}, id: "https://app.example./oauth/client.json", trust: Domain},
 		"only one trailing dot is folded":   {trusted: []string{"app.example"}, id: "https://app.example../oauth/client.json", trust: Domain},
 		"two trailing dots are not allowed": {allowed: []string{"app.example"}, id: "https://app.example../oauth/client.json", refused: true},
-		// No IDNA fold: a Unicode host is never the listed xn-- one, which Go's fetcher may not dial.
-		"a Unicode host is not its trusted xn-- form": {trusted: []string{"xn--bcher-kva.example"}, id: "https://b%C3%BCcher.example/oauth/client.json", trust: Domain},
+		// A percent-encoded Unicode host is refused, even where its xn-- form or its strings.ToLower
+		// fold is listed: Go's fetcher dials its IDNA form, another host (#1172).
+		"a Unicode host is not its trusted xn-- form": {trusted: []string{"xn--bcher-kva.example"}, id: "https://b%C3%BCcher.example/oauth/client.json", refused: true},
 		"a Unicode host is not its allowed xn-- form": {allowed: []string{"xn--bcher-kva.example"}, id: "https://b%C3%BCcher.example/oauth/client.json", refused: true},
+		"İ is not the trusted i it lowers to":         {trusted: []string{"evil.example"}, id: "https://ev%C4%B0l.example/oauth/client.json", refused: true},
+		"İ is not the allowed i it lowers to":         {allowed: []string{"evil.example"}, id: "https://EV%C4%B0L.example/oauth/client.json", refused: true},
+		"the Kelvin sign is not the trusted k":        {trusted: []string{"xn--bcher-kva.example"}, id: "https://xn--bcher-%E2%84%AAva.example/oauth/client.json", refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			otherDoc := doc(map[string]any{"client_id": other})

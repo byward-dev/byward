@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## loopback as written: 84 pass, 10573 refused, of 10657
+## loopback as written: 84 pass, 11029 refused, of 11113
 by family:
   name                     pass    20  refused  1006
   name edge                pass     0  refused  2508
@@ -17,32 +17,33 @@ by family:
   invisible                pass     0  refused   570
   not UTF-8                pass     0  refused   456
   unicode fold             pass     0  refused   456
+  percent-encoded          pass     0  refused   456
 by wrap:
-  bare                     pass    44  refused  1722
-  [h]                      pass    40  refused  1727
-  [h                       pass     0  refused  1766
-  h]                       pass     0  refused  1786
-  [h]]                     pass     0  refused  1786
-  [h]x                     pass     0  refused  1786
+  bare                     pass    44  refused  1798
+  [h]                      pass    40  refused  1803
+  [h                       pass     0  refused  1842
+  h]                       pass     0  refused  1862
+  [h]]                     pass     0  refused  1862
+  [h]x                     pass     0  refused  1862
 by port:
-  none                     pass    12  refused   547
-  :                        pass     8  refused   553
-  :443                     pass     8  refused   553
-  :80                      pass     8  refused   553
-  :8080                    pass     8  refused   553
-  :9090                    pass     8  refused   553
-  :65535                   pass     8  refused   553
-  :0                       pass     8  refused   553
-  :65536                   pass     8  refused   553
-  :123456                  pass     0  refused   561
-  :080                     pass     8  refused   553
-  :+80                     pass     0  refused   561
-  :-1                      pass     0  refused   561
-  :0x50                    pass     0  refused   561
-  :8a                      pass     0  refused   561
-  :８０                      pass     0  refused   561
-  :80:80                   pass     0  refused   561
-  :80:443                  pass     0  refused   561
-  :80]                     pass     0  refused   561
+  none                     pass    12  refused   571
+  :                        pass     8  refused   577
+  :443                     pass     8  refused   577
+  :80                      pass     8  refused   577
+  :8080                    pass     8  refused   577
+  :9090                    pass     8  refused   577
+  :65535                   pass     8  refused   577
+  :0                       pass     8  refused   577
+  :65536                   pass     8  refused   577
+  :123456                  pass     0  refused   585
+  :080                     pass     8  refused   577
+  :+80                     pass     0  refused   585
+  :-1                      pass     0  refused   585
+  :0x50                    pass     0  refused   585
+  :8a                      pass     0  refused   585
+  :８０                      pass     0  refused   585
+  :80:80                   pass     0  refused   585
+  :80:443                  pass     0  refused   585
+  :80]                     pass     0  refused   585
 refused because:
-  10573  not loopback
+  11029  not loopback

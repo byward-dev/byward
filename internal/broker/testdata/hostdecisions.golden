@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## consent Origin: 1 pass, 21349 refused, of 21350
+## consent Origin: 1 pass, 22261 refused, of 22262
 by family:
   name                     pass     1  refused  2051
   name edge                pass     0  refused  5016
@@ -17,15 +17,16 @@ by family:
   invisible                pass     0  refused  1140
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
+  percent-encoded          pass     0  refused   912
   url shape                pass     0  refused    18
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass     1  refused  3531
-  [h]                      pass     0  refused  3534
-  [h                       pass     0  refused  3532
-  h]                       pass     0  refused  3572
-  [h]]                     pass     0  refused  3572
-  [h]x                     pass     0  refused  3572
+  bare                     pass     1  refused  3683
+  [h]                      pass     0  refused  3686
+  [h                       pass     0  refused  3684
+  h]                       pass     0  refused  3724
+  [h]]                     pass     0  refused  3724
+  [h]x                     pass     0  refused  3724
   scheme in upper case     pass     0  refused     1
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
@@ -48,25 +49,25 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass     1  refused  1117
-  :                        pass     0  refused  1122
-  :443                     pass     0  refused  1122
-  :80                      pass     0  refused  1122
-  :8080                    pass     0  refused  1122
-  :9090                    pass     0  refused  1122
-  :65535                   pass     0  refused  1122
-  :0                       pass     0  refused  1122
-  :65536                   pass     0  refused  1122
-  :123456                  pass     0  refused  1122
-  :080                     pass     0  refused  1122
-  :+80                     pass     0  refused  1122
-  :-1                      pass     0  refused  1122
-  :0x50                    pass     0  refused  1122
-  :8a                      pass     0  refused  1122
-  :８０                      pass     0  refused  1122
-  :80:80                   pass     0  refused  1122
-  :80:443                  pass     0  refused  1122
-  :80]                     pass     0  refused  1122
+  none                     pass     1  refused  1165
+  :                        pass     0  refused  1170
+  :443                     pass     0  refused  1170
+  :80                      pass     0  refused  1170
+  :8080                    pass     0  refused  1170
+  :9090                    pass     0  refused  1170
+  :65535                   pass     0  refused  1170
+  :0                       pass     0  refused  1170
+  :65536                   pass     0  refused  1170
+  :123456                  pass     0  refused  1170
+  :080                     pass     0  refused  1170
+  :+80                     pass     0  refused  1170
+  :-1                      pass     0  refused  1170
+  :0x50                    pass     0  refused  1170
+  :8a                      pass     0  refused  1170
+  :８０                      pass     0  refused  1170
+  :80:80                   pass     0  refused  1170
+  :80:443                  pass     0  refused  1170
+  :80]                     pass     0  refused  1170
   -                        pass     0  refused    36
 refused because:
-  21349  not the public URL's origin
+  22261  not the public URL's origin

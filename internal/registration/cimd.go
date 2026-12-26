@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/byward-dev/byward/internal/host"
 	"github.com/byward-dev/byward/internal/logging"
 )
 
@@ -26,8 +27,10 @@ func IsCIMDURL(id string) bool { return strings.HasPrefix(id, "https://") }
 // ValidateCIMDURL applies draft -03 §3 to a client ID, compared as written (no normalisation):
 // https, a host, a path other than "/", no userinfo, dot segments, query or fragment. Stricter than
 // the draft: a query is refused (its SHOULD NOT), the URL is printable ASCII (clients send IDNs in
-// their xn-- form; a percent-encoded Unicode host passes, and cimdHost does not fold it to xn--), the
-// host is not only dots, and only port 443 is fetched (the SSRF guard).
+// their xn-- form), and so is its host once url.Parse decodes it, as a redirect URI's host is (#707):
+// a percent-encoded Unicode host is refused, since the trust checks would decide on one host and the
+// fetcher's IDNA dial another (#1172). The host is not only dots, and only port 443 is fetched (the
+// SSRF guard).
 func ValidateCIMDURL(id string) error {
 	reject := func(r string) error { return &cimdURLError{Reason: r} }
 	switch {
@@ -52,6 +55,9 @@ func ValidateCIMDURL(id string) error {
 	if strings.Trim(u.Hostname(), ".") == "" { // https://./x: no name once cimdHost folds the dot
 		return reject("must have a host name")
 	}
+	if r := host.NameCharReason(u.Hostname()); r != "" { // https://g%C4%B0thub.com/x: İ lowers to i, IDNA dials xn--github-qyd.com
+		return reject("its host " + r)
+	}
 	if u.User != nil {
 		return reject("must not contain user information")
 	}
@@ -72,10 +78,9 @@ func ValidateCIMDURL(id string) error {
 
 // cimdHost is the host of a valid CIMD URL as the operator's host lists name it, for trust decisions
 // and display: in lower case, without one trailing dot (ADR-0032 A2), since claude.ai. is the host
-// claude.ai is. It folds nothing else, IDNA included: the fetcher's transport maps a Unicode host
-// (%-escapes decoded) with Go's IDNA lookup profile, which refuses names the browser's profile maps
-// ("_", "--") and then dials the name as written, so no one IDNA fold provably names the host fetched.
-// A Unicode host never matches a listed xn-- one: narrower, never wider.
+// claude.ai is. ValidateCIMDURL keeps only ASCII hosts, so lowering them is the fold the fetcher's
+// dial makes too: a Unicode host never reaches it, since strings.ToLower folds some letters onto ASCII
+// (İ to i, the Kelvin sign to k) where the transport's IDNA maps them to another host (#1172).
 func cimdHost(id string) string {
 	u, _ := url.Parse(id)
 	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
