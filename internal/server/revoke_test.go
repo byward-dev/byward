@@ -155,13 +155,17 @@ func TestAnOperatorRevocationOutlivesTheTokensItCutOff(t *testing.T) {
 				revoked := sealAccessFor(t, cfg, "alice", aliceKey, time.Now())
 				tc.revoke(t, cfg)
 				time.Sleep(time.Second)
-				uncovered := sealAccessFor(t, cfg, "bob", bobKey, time.Now()) // after even a revoke-all's cut-off
+				// After even a revoke-all's cut-off: alice's pins that the cut-off is the moment the
+				// command ran, bob's that revoke-user reaches no one else.
+				uncovered := []struct{ who, tok string }{{"alice", sealAccessFor(t, cfg, "alice", aliceKey, time.Now())}, {"bob", sealAccessFor(t, cfg, "bob", bobKey, time.Now())}}
 
 				if valid(t, cfg, revoked) {
 					t.Fatal("a replica synced after the revocation accepts the revoked token")
 				}
-				if !valid(t, cfg, uncovered) {
-					t.Fatal("a replica synced after the revocation refuses a token it does not cover")
+				for _, u := range uncovered {
+					if !valid(t, cfg, u.tok) {
+						t.Fatalf("a replica synced after the revocation refuses %s's token issued after it, which it does not cover", u.who)
+					}
 				}
 				time.Sleep(broker.DefaultAccessLifetime + token.Leeway - time.Second) // the revoked token's last valid instant
 				withStore(t, cfg, func(st *sqlite.Store) {
@@ -172,8 +176,10 @@ func TestAnOperatorRevocationOutlivesTheTokensItCutOff(t *testing.T) {
 				if valid(t, cfg, revoked) {
 					t.Fatal("a replica synced after Collect accepts the revoked token within its lifetime: the revocation was collected early")
 				}
-				if !valid(t, cfg, uncovered) {
-					t.Fatal("a replica synced after Collect refuses a token the revocation does not cover")
+				for _, u := range uncovered {
+					if !valid(t, cfg, u.tok) {
+						t.Fatalf("a replica synced after Collect refuses %s's token issued after the revocation, which it does not cover", u.who)
+					}
 				}
 			})
 		})
