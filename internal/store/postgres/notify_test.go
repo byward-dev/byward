@@ -15,10 +15,10 @@ import (
 // noNotifications is the warning's reason (notify.go).
 const noNotifications = `"reason":"listen_no_notifications"`
 
-// The how-to and the CHANGELOG promise the warning after 5 seconds.
+// The how-to and the CHANGELOG promise the warning after 5 seconds: the wait a listener uses.
 func TestDeliveryWaitIsFiveSeconds(t *testing.T) {
-	if deliveryWait != 5*time.Second {
-		t.Fatalf("deliveryWait = %v, want 5s", deliveryWait)
+	if w := newListener(nil, nil, nil).wait; w != 5*time.Second {
+		t.Fatalf("a listener waits %v, want 5s", w)
 	}
 }
 
@@ -58,7 +58,7 @@ func TestCheckDeliveryWarnsOnceWhenTheNotificationIsNotHeard(t *testing.T) {
 			if got := strings.Count(logs.String(), noNotifications); got != c.warns {
 				t.Fatalf("%d warnings, want %d; log:\n%s", got, c.warns, logs.String())
 			}
-			for _, want := range []string{`"level":"WARN"`, "a transaction-mode pooler?", "see docs/how-to/postgres.md"} {
+			for _, want := range []string{`"level":"WARN"`, "a transaction-mode pooler?", "250 ms poll", "see docs/how-to/postgres.md#parked-gateway-calls"} {
 				if c.warns > 0 && !strings.Contains(logs.String(), want) {
 					t.Errorf("the warning lacks %s: %s", want, logs.String())
 				}

@@ -218,6 +218,7 @@ func (s *Server) StartPooler(t testing.TB, mode string) *Pooler {
 		t.Fatalf("docker run %s: %v\n%s", PgBouncer, err, out)
 	}
 	p := &Pooler{Host: "127.0.0.1", Port: publishedPort(t, name, "6432"), password: s.Password}
+	// As start's loop: the ctx bounds a connect that hangs.
 	ctx, cancel := context.WithTimeout(context.Background(), startup)
 	defer cancel()
 	for {
