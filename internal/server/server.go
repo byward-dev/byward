@@ -106,7 +106,7 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 				}
 			}
 		}
-		h := m.up
+		h := unbounded(m.up)
 		s := steps(cfg, m, origins, o)
 		for i := len(s) - 1; i >= 0; i-- {
 			h = s[i](h)
@@ -128,10 +128,11 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 	// metric and its span, with the status it sent and why it was cut off as error_type (#533); the
 	// server then tears the connection down. The relay also logs an upstream body that breaks off
 	// mid-copy as an upstream error, with the request's ID (#387).
-	// ClientAddress is outermost but for HSTS: every layer below logs and limits by the same
-	// resolved address, and every answer, a refusal or a panic's 500 included, carries HSTS.
-	return strictTransport(cfg.PublicURL, logging.ClientAddress(cfg.TrustedProxies, logging.Middleware(log, tracing.Middleware(rt,
-		o.Metrics.Middleware(rt, resourceOf, recoverer(log, origin.Hosts(o.Audit, hosts, mux)))))))
+	// ClientAddress is outermost but for HSTS and the write deadline: every layer below logs and
+	// limits by the same resolved address, and every answer, a refusal or a panic's 500 included,
+	// carries HSTS and is bounded by the write deadline until a mount lifts it for its upstream.
+	return boundsWrites(strictTransport(cfg.PublicURL, logging.ClientAddress(cfg.TrustedProxies, logging.Middleware(log, tracing.Middleware(rt,
+		o.Metrics.Middleware(rt, resourceOf, recoverer(log, origin.Hosts(o.Audit, hosts, mux))))))))
 }
 
 // metadataOf is r's protected resource metadata (RFC 9728), which its challenge names.
@@ -197,7 +198,7 @@ func named(name string, next http.Handler) http.Handler {
 const startupResolveTimeout = 2 * time.Second
 
 // New wires the proxy and returns the hardened servers. WriteTimeout stays 0 so streams can run;
-// per-request deadlines are set where needed through http.ResponseController. Errors are
+// every answer but the upstream's has a write deadline instead (boundsWrites). Errors are
 // configuration problems (a key directory, a clients file, IdP settings).
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, error) {
 	m := metrics.New(metricUpstreams(cfg)...)
@@ -275,7 +276,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Servers, e
 			mountJWKS(mux, a.jwks)
 		}
 		s.Health.Register(mux)
-		s.Internal = hardened(cfg.InternalListen, origin.InternalHosts(o.Audit, cfg.AllowedHosts, mux), log)
+		s.Internal = hardened(cfg.InternalListen, boundsWrites(origin.InternalHosts(o.Audit, cfg.AllowedHosts, mux)), log)
 	}
 	return s, nil
 }

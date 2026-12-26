@@ -132,6 +132,14 @@ What changed in each byward release, for the operators who run it. The format fo
   A 401 that names another `resource_metadata` URL is shown without its query, fragment or path
   parameters, marked as left out.
 
+### Fixed
+
+- **A client that stops reading an answer holds its handler for 30 seconds at most** ([#1171](https://github.com/byward-dev/byward/issues/1171)).
+  Over HTTP/2, with TLS at byward, a client that granted no flow-control window held every handler
+  answering it, the metadata, consent pages and refusals included, for as long as it liked. Every
+  answer on both listeners now has a write deadline 30 seconds from its request's start; an MCP
+  request admitted to its upstream has it lifted, so a long stream is not cut.
+
 ## [0.9.1] - 2026-12-26
 
 ### Breaking

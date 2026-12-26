@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -33,6 +33,7 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
 3. **Bind `127.0.0.1` by default;** public addresses only when configured.
 4. **`http.Server`:** `ReadHeaderTimeout` 10 s, `ReadTimeout` 30 s, `WriteTimeout` 0 with per-request
    deadlines via `ResponseController` for streams, `IdleTimeout` 120 s, `MaxHeaderBytes` 64 KiB.
+   _Amended 2026-12-27 (#1171)._
 5. **Body limits enforced while reading:** MCP 8 MiB, OAuth endpoints 64 KiB, consent 4 KiB.
 6. **Reverse proxy:** `Rewrite` only; strip-then-inject per ADR-0016; `X-Forwarded-For` trusted only from
    configured CIDRs (none by default), untrusted values deleted.
@@ -198,3 +199,20 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   upstream may neither set nor clear by name (the 2026-12-18 amendment). An upstream can still
   crowd them out of the browser's cookie jar with cookies of its own (Known gaps in
   `docs/security-posture.md`).
+
+## Amendment 2026-12-27 (a write deadline on every answer but the upstream's, #1171)
+
+- **§4 `http.Server`:** a client that stops reading its answer held the handler writing it for as long
+  as it liked. Over HTTP/2, with TLS at byward, a client that grants no flow-control window can do that
+  on every stream of every connection whose answer has a body: in the audit, 4 connections held 1,012
+  goroutines past `ReadTimeout`. Only the MCP streams had write deadlines.
+  - Every answer on both listeners gets a write deadline 30 s from its request's start
+    (`server.WriteDeadline`), through `ResponseController`. Over HTTP/2 it bounds the stream's whole
+    time, so the routes it covers answer well inside it: their IdP calls and client metadata fetches
+    have shorter bounds of their own.
+  - An MCP request admitted to its upstream has the deadline lifted just before the upstream answers,
+    so a relayed stream or a slow answer is not cut. Every refusal before that point (Host, Origin,
+    authentication, body size, capacity) stays bounded. A stream bounds each of its own writes
+    (`mcpstream.WriteTimeout`); a relayed one is held by an authenticated caller, within the in-flight
+    caps of §7.
+  - `WriteTimeout` stays 0: it would cut the relayed streams and slow answers too.
