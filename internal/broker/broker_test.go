@@ -586,21 +586,8 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 
 func TestAuthorizeErrors(t *testing.T) {
 	e := newEnv(t)
-	base := url.Values{"client_id": {clientID}, "redirect_uri": {clientCB}, "response_type": {"code"},
-		"code_challenge": {challenge()}, "code_challenge_method": {"S256"}, "state": {"s"}}
-	with := func(k, v string) string {
-		q := url.Values{}
-		for kk, vv := range base {
-			q[kk] = vv
-		}
-		if v == "" {
-			q.Del(k)
-		} else {
-			q.Set(k, v)
-		}
-		return "/authorize?" + q.Encode()
-	}
-	// Bad client or redirect: an error page, never a redirect (no open redirector).
+	// Bad client or redirect: an error page, never a redirect (no open redirector). The refusals that
+	// redirect back once both are verified are authorizeRedirectErrors.
 	for name, title := range map[string]string{
 		"unknown client":            "This app is not registered with the proxy.",
 		"unregistered redirect URI": "This app asked to return to an address the proxy does not allow.",
@@ -612,20 +599,6 @@ func TestAuthorizeErrors(t *testing.T) {
 		}
 		if got := pageTitle(t, res); got != title {
 			t.Fatalf("%s: page %q, want %q", p, got, title)
-		}
-	}
-	// Everything else redirects back with error, state and iss.
-	for p, code := range map[string]string{
-		with("response_type", "token"):         "unsupported_response_type",
-		with("code_challenge_method", "plain"): "invalid_request",
-		with("code_challenge", ""):             "invalid_request",
-		with("resource", "https://other/mcp"):  "invalid_target",
-		with("scope", "admin"):                 "invalid_scope",
-	} {
-		res := e.do(t, "GET", p, nil, nil)
-		loc, _ := url.Parse(res.Header.Get("Location"))
-		if res.StatusCode != 302 || loc.Query().Get("error") != code || loc.Query().Get("iss") != issuer || loc.Query().Get("state") != "s" {
-			t.Fatalf("%s: %d %s", p, res.StatusCode, loc)
 		}
 	}
 }
