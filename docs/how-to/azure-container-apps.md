@@ -184,7 +184,7 @@ properties:
   template:
     containers:
       - name: byward
-        image: ghcr.io/byward-dev/byward:v0.9.0
+        image: ghcr.io/byward-dev/byward:v0.9.1
         env:
           - {name: BYWARD_KEYS_DIR, value: /mnt/sealing-keys}
           - {name: BYWARD_ASSERTION_KEYS_DIR, value: /mnt/assertion-keys}

@@ -73,7 +73,7 @@ trustedProxies: 10.0.0.0/8   # your ingress's pod CIDR
 Install it:
 
 ```sh
-helm install byward oci://ghcr.io/byward-dev/charts/byward --version 0.9.0 \
+helm install byward oci://ghcr.io/byward-dev/charts/byward --version 0.9.1 \
   -n mcp -f byward-values.yaml --wait
 ```
 
