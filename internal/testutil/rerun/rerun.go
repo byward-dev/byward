@@ -4,6 +4,8 @@ package rerun
 
 import (
 	"bufio"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -35,6 +37,35 @@ func Run(t *testing.T, name string, env ...string) string {
 		t.Fatalf("child: %v\n%s", err, out)
 	}
 	return string(out)
+}
+
+// valuePrefix starts the line on which a child's Print writes its value.
+const valuePrefix = "RERUN_VALUE="
+
+// Print is the child's side of Decode: it writes v to stdout as one line of JSON.
+func Print(v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // a test's own value: a type JSON cannot hold is the test's mistake
+	}
+	fmt.Println(valuePrefix + string(b))
+}
+
+// Decode reads back the value the child printed with Print, from Run's output out. Output without
+// such a line, or one that does not decode, fails the test, showing what the child printed.
+func Decode[T any](t *testing.T, out string) T {
+	t.Helper()
+	var v T
+	for line := range strings.Lines(out) {
+		if s, ok := strings.CutPrefix(line, valuePrefix); ok {
+			if err := json.Unmarshal([]byte(s), &v); err != nil {
+				t.Fatalf("child value %q: %v", s, err)
+			}
+			return v
+		}
+	}
+	t.Fatalf("child printed no value:\n%s", out)
+	return v
 }
 
 // command is the child process that runs the test named name again, with env added.
