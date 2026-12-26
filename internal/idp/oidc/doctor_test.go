@@ -324,6 +324,7 @@ func TestDoctorChecksTheIdPsKeySet(t *testing.T) {
 		name    string
 		opts    []fakeidp.Option
 		path    string // the jwks_uri's path, when not the fake's /keys
+		client  bool   // the IdP serves https that only the configured client trusts
 		status  doctor.Status
 		message string // the whole message, with %s for the jwks_uri
 		fix     string // the whole fix, with %s for the jwks_uri
@@ -340,10 +341,16 @@ func TestDoctorChecksTheIdPsKeySet(t *testing.T) {
 		// The jwks_uri is discovery's, never derived from the issuer: one the fake does not serve fails.
 		{name: "the jwks_uri the discovery document names", path: "/elsewhere",
 			status: doctor.Fail, message: "cannot fetch the IdP's signing keys: GET %s: status 404", fix: reach},
+		// The key set is fetched with the client sign-in uses, as a private CA or an outbound proxy needs.
+		{name: "an IdP only the configured client reaches", opts: []fakeidp.Option{fakeidp.WithTLS()}, client: true,
+			status: doctor.Pass, message: "the IdP's key set has 1 signing key(s)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, Config{}, tc.opts...)
 			e.p.fetch.Backoff = 0
+			if tc.client {
+				e.p.fetch.Client = e.fake.HTTPClient()
+			}
 			jwks := e.fake.JWKSURL("")
 			if tc.path != "" {
 				jwks = e.fake.Issuer() + tc.path
