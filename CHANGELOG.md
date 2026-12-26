@@ -15,6 +15,8 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-26
+
 ### Breaking
 
 - **An `http://` OTLP endpoint whose insecure setting asks for TLS stops startup** ([#1146](https://github.com/byward-dev/byward/pull/1146), [#1143](https://github.com/byward-dev/byward/issues/1143)).
@@ -844,7 +846,8 @@ The first release: sign-in for any MCP server, HTTP or stdio, with Microsoft Ent
 - Log redaction matches a JWT by its shape, so a client ID that contains `eyj` is no longer redacted
   ([#241](https://github.com/byward-dev/byward/pull/241), [#230](https://github.com/byward-dev/byward/issues/230)).
 
-[Unreleased]: https://github.com/byward-dev/byward/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/byward-dev/byward/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/byward-dev/byward/releases/tag/v0.9.1
 [0.9.0]: https://github.com/byward-dev/byward/releases/tag/v0.9.0
 [0.8.0]: https://github.com/byward-dev/byward/releases/tag/v0.8.0
 [0.7.0]: https://github.com/byward-dev/byward/releases/tag/v0.7.0
