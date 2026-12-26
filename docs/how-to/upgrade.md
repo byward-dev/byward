@@ -45,6 +45,18 @@ sign in again.
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
   variable at startup (`unknown setting BYWARD_…`).
 
+## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
+
+With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`
+or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` together with `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE` set to
+anything but `true` stops startup, and `byward check --offline` reports it (#1143). v0.9.0 exported
+such a setting over TLS; the trace exporters byward v0.9.1 builds would send it in plaintext, headers
+included. Over `grpc` with a CA certificate or a client certificate set, the exporter would still
+use TLS, but byward refuses that setting too, so one rule covers both protocols. Write the endpoint as
+`https://` to keep TLS, or set the insecure variable to `true` (or unset it) if the collector really
+answers plaintext. Run `byward check --offline` with the new
+release's image before you switch.
+
 ## v0.9: gateway mode (preview), one gateway at the same URL
 
 Opt-in, nothing to do on upgrade: a resource is in gateway mode only when the resources file gives it

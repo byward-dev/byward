@@ -46,8 +46,12 @@ Checks everything the proxy checks at startup that needs no network and writes n
   pair, valid now) and `BYWARD_UPSTREAM_TLS_CA_FILE` (readable, at least one PEM certificate);
 - with `OTEL_TRACES_EXPORTER` set, the trace exporter as startup builds it from the `OTEL_*` settings:
   an unknown exporter or OTLP protocol, or, over `http/protobuf` (the default), an insecure endpoint
-  (`http://` or `unix://`, or `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE=true`) with a CA certificate or a
-  client certificate and key, is a configuration error. It connects to
+  (`http://` or `unix://`, or `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE=true` with an endpoint that is
+  neither `http://` nor `https://`) with a CA certificate or a client certificate and key, is a
+  configuration error. Since v0.9.1 an `https://` endpoint wins over the insecure setting: the
+  exporter keeps TLS and verifies the collector, with the CA certificate when one is set. An
+  `http://` endpoint wins too, so with `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE` set to anything but
+  `true`, which asked for TLS, it is a configuration error over either protocol. It connects to
   nothing, and never prints a setting's value. A value the exporter ignores (a header it cannot
   parse, a missing CA file) is logged as a `tracing error` on standard error, in the proxy's log
   format, as at startup, and check still passes; the sampler and resource settings are read only at

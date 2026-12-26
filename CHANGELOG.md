@@ -15,6 +15,16 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Breaking
+
+- **An `http://` OTLP endpoint whose insecure setting asks for TLS stops startup** ([#1146](https://github.com/byward-dev/byward/pull/1146), [#1143](https://github.com/byward-dev/byward/issues/1143)).
+  With the OpenTelemetry trace exporters v1.48.0, an `http://` scheme in `OTEL_EXPORTER_OTLP_ENDPOINT`
+  or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also wins over `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE`, so
+  with that set to anything but `true` the exporter would send spans, and headers such as a collector
+  API key, in plaintext where v0.9.0 used TLS. byward refuses the pair instead, over `http/protobuf`
+  and `grpc`, and `byward check --offline` reports it. See
+  [upgrading](docs/how-to/upgrade.md#v091-an-http-otlp-endpoint-that-asks-for-tls-stops-startup).
+
 ### Fixed
 
 - **Under `GODEBUG=fips140=only`, `byward doctor` reports a key set with an `x5c` chain instead of
@@ -29,6 +39,17 @@ What changed in each byward release, for the operators who run it. The format fo
   temporarily_unavailable` with `Retry-After` for a refresh or a revocation, and logged as before.
   Before, a store that stopped answering without closing its connections (a stalled failover, a
   network partition) held such a request until its client or load balancer gave up.
+
+### Security
+
+- **An `https://` OTLP endpoint keeps TLS when it is also set insecure** ([#1146](https://github.com/byward-dev/byward/pull/1146), [#1143](https://github.com/byward-dev/byward/issues/1143)):
+  with the OpenTelemetry trace exporters v1.48.0 (autoexport v0.73.0), an `https://` scheme in
+  `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` wins over
+  `OTEL_EXPORTER_OTLP_[TRACES_]INSECURE=true` ([opentelemetry-go#9273](https://github.com/open-telemetry/opentelemetry-go/pull/9273)).
+  Before, that pair sent spans in plaintext to the `https://` endpoint, and stopped startup beside a CA
+  certificate; now the exporter verifies the collector over TLS, with the CA certificate when one is
+  set. A collector that answers plaintext at an `https://` URL now fails each export, logged as a
+  `tracing error`: give it an `http://` endpoint.
 
 ## [0.9.0] - 2026-12-20
 

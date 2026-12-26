@@ -16,7 +16,7 @@ import (
 )
 
 // exporting reports whether a goroutine is inside the OTLP exporter's upload, or in a dial it
-// started (the frame CI saw race). The names are otlptracehttp v1.47.0's and net/http's: a rename
+// started (the frame CI saw race). The names are otlptracehttp v1.48.0's and net/http's: a rename
 // would make the leak test pass without looking, so its positive check runs first.
 func exporting() bool {
 	buf := make([]byte, 1<<20)

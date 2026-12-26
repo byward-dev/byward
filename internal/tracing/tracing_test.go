@@ -150,7 +150,7 @@ func TestExportedSpansCarryBywardsNameAndVersion(t *testing.T) {
 }
 
 // The file variables are the six otlptracehttp and otlptracegrpc read (internal/otlpconfig/envconfig.go,
-// v1.47.0): a dependency bump re-reads that file and updates this list. Each client key ClientKeyFiles
+// v1.48.0): a dependency bump re-reads that file and updates this list. Each client key ClientKeyFiles
 // returns is one of them, so the walks over FileVariables reach it (#846).
 func TestTheExportersFileVariablesAreTheSixOTLPReadsAndHoldEveryClientKey(t *testing.T) {
 	want := []string{
@@ -201,8 +201,8 @@ func TestAClientKeyIsTheFileTheOTLPExporterReads(t *testing.T) {
 	}
 }
 
-// FileVariables and ClientKeyFiles were read off otlptracehttp's and otlptracegrpc's v1.47.0 and
-// autoexport's v0.72.0: a bump fails here until someone re-reads their envconfig.go and spans.go,
+// FileVariables and ClientKeyFiles were read off otlptracehttp's and otlptracegrpc's v1.48.0 and
+// autoexport's v0.73.0: a bump fails here until someone re-reads their envconfig.go and spans.go,
 // updates both and this pin (#846).
 func TestTheOTLPVariablesWereReadOffTheModuleVersionsInGoMod(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
@@ -210,9 +210,9 @@ func TestTheOTLPVariablesWereReadOffTheModuleVersionsInGoMod(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0",
-		"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0",
-		"go.opentelemetry.io/contrib/exporters/autoexport v0.72.0",
+		"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0",
+		"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0",
+		"go.opentelemetry.io/contrib/exporters/autoexport v0.73.0",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("go.mod does not require %s: re-read the variables FileVariables and ClientKeyFiles list, then update this pin", want)
