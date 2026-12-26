@@ -276,7 +276,7 @@ func TestARevocationDuringASignInEndsItOnlyInsideItsWindow(t *testing.T) {
 			}},
 		{name: "after the consent read, before the window", want: map[string]string{"prompt=none": issued},
 			hook: func(e *env, land func(string)) {
-				e.st.AfterCall("Consent", func(context.Context) { land(e.grantSubject(lastGrant(e.st))) })
+				e.st.AfterCall("Consent", func(context.Context) { land(user(e).Subject) })
 			}},
 		{name: "inside the window, before the grant", want: map[string]string{"interactive": accessDenied, "prompt=none": accessDenied},
 			warn: "creating a grant failed: the sign-in was revoked meanwhile",
@@ -284,7 +284,7 @@ func TestARevocationDuringASignInEndsItOnlyInsideItsWindow(t *testing.T) {
 		{name: "inside the window, after the grant, before its code", want: map[string]string{"interactive": accessDenied, "prompt=none": accessDenied},
 			warn: "storing a code failed: the sign-in was revoked meanwhile",
 			hook: func(e *env, land func(string)) {
-				e.st.AfterCall("CreateGrant", func(context.Context) { land(e.grantSubject(lastGrant(e.st))) })
+				e.st.AfterCall("CreateGrant", func(context.Context) { land(user(e).Subject) })
 			}},
 	} {
 		for _, kind := range []string{"revoke-all", "revoke-user"} {
@@ -368,14 +368,9 @@ func TestARevocationDuringASignInEndsItOnlyInsideItsWindow(t *testing.T) {
 	}
 }
 
-// grantSubject is the user key of grant id, "" when there is none.
-func (e *env) grantSubject(id string) string {
-	g, _ := e.st.Grant(context.Background(), id)
-	return g.Subject
-}
-
 // idpThen is an IdP that runs then with the identity once the IdP answered the callback, as the IdP
-// exchange returns. A second wrapper of the IdP after noRefreshToken (refresh_test.go).
+// exchange returns. Like failingCallback (alert_test.go) and noRefreshToken (refresh_test.go), which
+// replace or change the answer; this one only observes it.
 type idpThen struct {
 	IdP
 	then func(idp.Identity)
