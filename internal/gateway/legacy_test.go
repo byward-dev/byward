@@ -18,7 +18,7 @@ import (
 
 // legacyRing is one key ring for a test's boxes, so a session sealed by one gateway opens at another
 // (a second replica) and a direct resource's box shares its keys.
-func legacyRing(t *testing.T) *token.KeyRing {
+func legacyRing(t testing.TB) *token.KeyRing {
 	t.Helper()
 	ring, err := token.NewEphemeralKeyRing()
 	if err != nil {
@@ -29,7 +29,7 @@ func legacyRing(t *testing.T) *token.KeyRing {
 
 // legacyGateway is newGateway serving 2025-11-25 clients for resource "g", its sessions sealed with
 // ring and recorded when refused.
-func legacyGateway(t *testing.T, ring *token.KeyRing, now func() time.Time, ups ...*fakeUpstream) (*Gateway, *[]string) {
+func legacyGateway(t testing.TB, ring *token.KeyRing, now func() time.Time, ups ...*fakeUpstream) (*Gateway, *[]string) {
 	t.Helper()
 	g, _ := newGateway(t, now, ups...)
 	box, err := token.NewBox(ring, token.PurposeGatewaySession, now)
@@ -76,7 +76,7 @@ func initializeDeclaring(caps string) string {
 }
 
 // initialized opens a session for subject and returns its ID.
-func initialized(t *testing.T, g http.Handler, subject string) string {
+func initialized(t testing.TB, g http.Handler, subject string) string {
 	t.Helper()
 	w := legacyPost(g, subject, "", initializeBody)
 	sid := w.Header().Get(mcpsession.Header)

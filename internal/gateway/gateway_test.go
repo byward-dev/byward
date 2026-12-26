@@ -167,7 +167,7 @@ func (e *events) add(to *[]string, s string) {
 	e.mu.Unlock()
 }
 
-func newGateway(t *testing.T, now func() time.Time, ups ...*fakeUpstream) (*Gateway, *events) {
+func newGateway(t testing.TB, now func() time.Time, ups ...*fakeUpstream) (*Gateway, *events) {
 	t.Helper()
 	ev := &events{}
 	// No background retry within a test's own time unless it asks for one (retry_test.go), and none
