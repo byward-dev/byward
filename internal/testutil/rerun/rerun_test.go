@@ -29,3 +29,21 @@ func TestOnlyTheChildOfARunTakesTheChildsSide(t *testing.T) {
 		t.Fatalf("child output %q; want the child of Run to take the child's side", out)
 	}
 }
+
+// A value the child prints comes back whole through Run's output, beside whatever else the child
+// prints, Go's own PASS line included.
+func TestAChildsPrintedValueComesBackWhole(t *testing.T) {
+	type value struct {
+		Name, Text string
+		N          int
+	}
+	sent := value{Name: "x", Text: "a line\nwith \"quotes\"", N: 3}
+	if Child() {
+		fmt.Println("noise before")
+		Print(sent)
+		return
+	}
+	if got := Decode[value](t, Run(t, "TestAChildsPrintedValueComesBackWhole")); got != sent {
+		t.Fatalf("value %+v; want %+v", got, sent)
+	}
+}
