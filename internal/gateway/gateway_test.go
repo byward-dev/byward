@@ -245,14 +245,19 @@ func postID(g http.Handler, id resource.Identity, method, params string, edit ..
 	return postMeta(g, id, meta, method, params, edit...)
 }
 
-// postMeta is postID with m, the "_meta" member of the request's params.
-func postMeta(g http.Handler, id resource.Identity, m, method, params string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
+// requestBody is the request postMeta sends for m, method and params: the fuzz seeds build the post
+// helpers' bodies with it too (fuzz_test.go).
+func requestBody(m, method, params string) string {
 	body := `{"jsonrpc":"2.0","id":7,"method":"` + method + `","params":{` + m
 	if params != "" {
 		body += "," + params
 	}
-	body += "}}"
-	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	return body + "}}"
+}
+
+// postMeta is postID with m, the "_meta" member of the request's params.
+func postMeta(g http.Handler, id resource.Identity, m, method, params string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(requestBody(m, method, params)))
 	r.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	r.Header.Set("Mcp-Method", method)
 	r.Header.Set("Authorization", "Bearer client-token")

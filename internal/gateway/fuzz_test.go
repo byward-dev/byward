@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"go/ast"
@@ -57,6 +56,13 @@ func FuzzGatewayRequest(f *testing.F) {
 		f.Add([]byte(body), "", "", LegacyVersion, sessionMark)
 	}
 	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":20260728}}}`), "tools/list", "", "20260728", "")
+	// Mirrored headers that disagree with the body (§4): another upstream's name, another method.
+	f.Add([]byte(requestBody(meta, "tools/call", `"name":"a_x","arguments":{}`)), "tools/call", "b_x", Version, "")
+	f.Add([]byte(requestBody(meta, "ping", "")), "tools/list", "", Version, "")
+	// A session this gateway did not seal, and one whose protocol version header is not its own.
+	list := []byte(`{"jsonrpc":"2.0","id":9,"method":"tools/list"}`)
+	f.Add(list, "", "", LegacyVersion, sessionMark+"x")
+	f.Add(list, "", "", Version, sessionMark)
 	f.Fuzz(func(t *testing.T, body []byte, method, name, version, session string) {
 		session = strings.ReplaceAll(session, sessionMark, sid)
 		headers := [][2]string{{"Mcp-Method", method}, {"Mcp-Name", name}, {mcpheader.ProtocolVersion, version}, {mcpsession.Header, session}}
@@ -109,10 +115,11 @@ func fuzzGateway(t *testing.T, ring *token.KeyRing, now func() time.Time) (*Gate
 }
 
 // recorder records every body its upstream gets, era probes included, which fakeUpstream's own record
-// tells apart by a substring any body can hold.
+// tells apart by a substring any body can hold. It calls the fake, not an http.Handler: gosec's call
+// graph resolves such a call to the gateway's ServeHTTP too, the request then a taint source (G704).
 type recorder struct {
 	name   string
-	h      http.Handler
+	h      *fakeUpstream
 	mu     sync.Mutex
 	bodies [][]byte
 }
@@ -197,9 +204,6 @@ func answerFault(status int, ctype string, body []byte, session bool) string {
 	mt, _, _ := mime.ParseMediaType(ctype)
 	switch status {
 	case http.StatusOK:
-		if mt == "text/event-stream" {
-			return lastEventFault(body)
-		}
 		if mt != "application/json" {
 			return "a 200 that is not JSON"
 		}
@@ -228,23 +232,6 @@ func answerFault(status int, ctype string, body []byte, session bool) string {
 		return ""
 	}
 	return "an undocumented status"
-}
-
-// lastEventFault is answerFault's for an event stream: its last event is the JSON-RPC answer.
-func lastEventFault(body []byte) string {
-	var last []byte
-	sc := bufio.NewScanner(bytes.NewReader(body))
-	sc.Buffer(nil, len(body)+1)
-	for sc.Scan() {
-		if data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data: ")); ok {
-			last = bytes.Clone(data)
-		}
-	}
-	if last == nil {
-		return "an event stream without an answer"
-	}
-	_, msg := rpcAnswer(last)
-	return msg
 }
 
 // rpcAnswer is the error code of the JSON-RPC answer b (0 for a result), and why b is not one, or "".
@@ -296,8 +283,9 @@ func mirrored(body string) (method, name string) {
 }
 
 // fuzzSeeds are the request bodies of this package's tests: each string literal that is a JSON-RPC
-// message, and each body the post helpers build from literal arguments (metaBody); then the shapes
-// that broke or nearly broke the gateway: _meta of null (#1008), params as an array, and a batch.
+// message, and each body the post helpers build from literal arguments (requestBody); then the shapes
+// that broke or nearly broke the gateway: _meta of null (#1008), params as an array, and a batch;
+// and a case and a suffix variant of a prefixed name, which an exact lookup does not resolve (§6).
 func fuzzSeeds(f *testing.F) []string {
 	files, err := filepath.Glob("*_test.go")
 	if err != nil {
@@ -308,6 +296,7 @@ func fuzzSeeds(f *testing.F) []string {
 	helpers := map[string][3]int{"post": {-1, 1, 2}, "postAs": {-1, 3, 4}, "postID": {-1, 2, 3}, "postMeta": {2, 3, 4}}
 	seen := map[string]bool{}
 	var seeds []string
+	built := 0 // bodies the post helpers build, so a renamed helper fails the scan too
 	add := func(s string) {
 		if !seen[s] {
 			seen[s] = true
@@ -342,7 +331,8 @@ func fuzzSeeds(f *testing.F) []string {
 				method, methodOK := literal(n.Args[at[1]])
 				params, paramsOK := literal(n.Args[at[2]])
 				if mOK && methodOK && paramsOK {
-					add(metaBody(m, method, params))
+					built++
+					add(requestBody(m, method, params))
 				}
 			}
 			return true
@@ -351,27 +341,21 @@ func fuzzSeeds(f *testing.F) []string {
 	if len(seeds) < 50 {
 		f.Fatalf("found %d request bodies in the tests: is the scan broken?", len(seeds))
 	}
+	if built == 0 {
+		f.Fatal("found no body the post helpers build: is the scan broken?")
+	}
 	for _, s := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":null}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a_x","arguments":{},"_meta":null}}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":[]}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":[]}`,
 		`[{"jsonrpc":"2.0","id":5,"method":"ping"},{"jsonrpc":"2.0","id":6,"method":"tools/list"}]`,
+		requestBody(meta, "tools/call", `"name":"A_x","arguments":{}`),
+		requestBody(meta, "tools/call", `"name":"zza_x","arguments":{}`),
 	} {
 		add(s)
 	}
 	return seeds
-}
-
-// metaBody is the body postMeta (gateway_test.go) sends for m, method and params, built as it builds
-// it. postMeta does not call it: a body built from these files' text would then reach the gateway,
-// in gosec's view, as a request built from read input (G704).
-func metaBody(m, method, params string) string {
-	body := `{"jsonrpc":"2.0","id":7,"method":"` + method + `","params":{` + m
-	if params != "" {
-		body += "," + params
-	}
-	return body + "}}"
 }
 
 // literal is the value of e when it is a string literal.
