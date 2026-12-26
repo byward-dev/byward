@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/store"
@@ -62,24 +63,55 @@ func TestEveryMethodHonoursFailAndDown(t *testing.T) {
 	}
 }
 
-// AfterCall refuses a name that is not a store.Store method, so a typo cannot hook nothing.
-func TestAfterCallRefusesAnUnknownMethod(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("AfterCall with an unknown method name did not panic")
-		}
-	}()
-	New().AfterCall("Grnat", func(context.Context) {})
+// A name that is not a store.Store method is refused by every setter that takes one, so a typo
+// cannot silently inject nothing.
+func TestEveryNamedSetterRefusesAnUnknownMethod(t *testing.T) {
+	for name, set := range map[string]func(*Store){
+		"AfterCall": func(s *Store) { s.AfterCall("Grnat", func(context.Context) {}) },
+		"Fail":      func(s *Store) { s.Fail(errBoom, "Grnat") },
+		"Hang":      func(s *Store) { s.Hang("Grnat") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s with an unknown method name did not panic", name)
+				}
+			}()
+			set(New())
+		})
+	}
 }
 
-// A name that is not a store.Store method is refused, so a typo cannot silently inject nothing.
-func TestFailRefusesAnUnknownMethod(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("Fail with an unknown method name did not panic")
-		}
-	}()
-	New().Fail(errBoom, "Grnat")
+// Every store.Store method honours Hang (and only its own): it returns its context's error once the
+// context ends, and not before; Fail still answers first. Fake time in the bubble.
+func TestEveryMethodHonoursHang(t *testing.T) {
+	iface := reflect.TypeFor[store.Store]()
+	for i := range iface.NumMethod() {
+		name := iface.Method(i).Name
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := New()
+				s.Hang(name)
+				other := "Grant"
+				if name == other {
+					other = "Consent"
+				}
+				if err := call(s, other); errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("Hang(%s) hung %s too", name, other)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				start := time.Now()
+				if err := callIn(s, ctx, name); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Minute {
+					t.Errorf("Hang(%s): %v after %v, want context.DeadlineExceeded after 1m", name, err, time.Since(start))
+				}
+				s.Fail(errBoom, name)
+				if err := call(s, name); !errors.Is(err, errBoom) {
+					t.Errorf("Fail on a hung %s: %v, want errBoom at once", name, err)
+				}
+			})
+		})
+	}
 }
 
 // The embedded store bypasses every failure; OnCreateGrant sees each grant before it is stored;

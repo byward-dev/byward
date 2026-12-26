@@ -100,8 +100,11 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	if err != nil {
 		return nil, err
 	}
-	parts.jti.Bind(st) // before any client authenticates
-	defer func() {     // every later failure closes the store it opened
+	// What OAuth requests wait on, each call bounded so a hung store answers them within seconds
+	// (#1109); background jobs, the relay and readiness use st itself.
+	oauthStore := store.Bounded(st, broker.StoreCallTimeout)
+	parts.jti.Bind(oauthStore) // before any client authenticates
+	defer func() {             // every later failure closes the store it opened
 		if err != nil {
 			_ = st.Close()
 		}
@@ -110,7 +113,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	if err != nil {
 		return nil, err
 	}
-	w := &wiring{cfg: cfg, log: log, o: o, parts: parts, store: st, relay: relay, resources: brokerResources(cfg, parts),
+	w := &wiring{cfg: cfg, log: log, o: o, parts: parts, store: oauthStore, relay: relay, resources: brokerResources(cfg, parts),
 		guard: ssrfguard.New(ssrfguard.Config{})} // every client-supplied URL (CIMD documents, jwks_uri) goes through it
 	clients := registration.Chain{static}
 	var registrar broker.Registrar
@@ -134,7 +137,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	jwksURI, jwksAlgs := assertionJWKSURI(cfg, parts)
 	b, err := newBroker(broker.Config{Issuer: cfg.Issuer(), Origin: cfg.Origin(), Resources: w.resources,
 		IdPName: ip.name, IdPLabel: ip.label, IdPScopes: ip.scope, IdP: ip.adapter, Clients: clients, CIMD: cfg.CIMD, StaticSecrets: parts.static.HasSecretClient(), Registrar: registrar, ObserveRegistration: o.Metrics.DCRRegistration, ObserveEviction: o.Metrics.GrantEvicted,
-		Store: st, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, ObserveAssertionAud: o.Metrics.ClientAssertionAud, Gate: g,
+		Store: oauthStore, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, ObserveAssertionAud: o.Metrics.ClientAssertionAud, Gate: g,
 		OperatorName:  cfg.OperatorName,
 		SecureCookies: cfg.PublicURL.Scheme == "https", Log: log,
 		Audit: o.Audit, Limiter: rateLimiter(cfg, st, o.Metrics, o.Audit, time.Now),
@@ -237,7 +240,7 @@ type wiring struct {
 	log   *slog.Logger
 	o     Observability
 	parts *authParts
-	store openedStore
+	store store.Store // what OAuth requests wait on, each call bounded (store.Bounded, #1109)
 	relay store.Relay // the store's relay for parked calls; nil on a store one replica holds (storeRelay)
 	guard *ssrfguard.Fetcher
 	// resources are what the broker knows of each resource.
