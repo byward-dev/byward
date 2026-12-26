@@ -88,14 +88,22 @@ The order of the next releases, with no dates promised:
     out once;
   - then the real client runs and the guide to connecting each client
     ([#869](https://github.com/byward-dev/byward/issues/869)).
-- **v0.10:** the MCP 2027-03-30 specification revision
-  ([#1067](https://github.com/byward-dev/byward/issues/1067)), shipped after that revision, and work
-  toward the [1.0 criteria](#10): the conformance lane green against the new revision, and OpenSSF
-  Best Practices silver ([#265](https://github.com/byward-dev/byward/issues/265), including
-  Harden-Runner in CI, and [#808](https://github.com/byward-dev/byward/issues/808)). Also the
-  security self-assessments ([#268](https://github.com/byward-dev/byward/issues/268)). DPoP
-  ([#940](https://github.com/byward-dev/byward/issues/940)) joins only once a major client sends it;
-  tool search in gateway mode waits for an MCP standard.
+- **v0.10 (planned for late January 2027):** hardening, from the work finished before the MCP
+  2027-03-30 soft freeze. That includes:
+  - a warning when PostgreSQL notifications don't arrive behind a transaction-mode pooler
+    ([#1121](https://github.com/byward-dev/byward/issues/1121));
+  - `byward doctor` loading a generic OpenID Connect provider's key set ([#1149](https://github.com/byward-dev/byward/issues/1149));
+  - a fuzz target for gateway requests ([#1017](https://github.com/byward-dev/byward/issues/1017));
+  - a start refusal when the subject claim names a protocol claim ([#1106](https://github.com/byward-dev/byward/issues/1106)).
+- **v0.11:** the MCP 2027-03-30 specification revision ([#1067](https://github.com/byward-dev/byward/issues/1067)), shipped after that
+  revision, so April 2027 at the earliest. It includes the client sitting for that revision
+  ([#1128](https://github.com/byward-dev/byward/issues/1128)). DPoP ([#940](https://github.com/byward-dev/byward/issues/940)) joins only once a major client sends it; tool search in
+  gateway mode waits for an MCP standard.
+- **Alongside both,** work toward the [1.0 criteria](#10):
+  - the conformance lane green against the new revision;
+  - OpenSSF Best Practices ([#265](https://github.com/byward-dev/byward/issues/265), including Harden-Runner in CI). Silver also needs
+    [#808](https://github.com/byward-dev/byward/issues/808), which waits;
+  - the security self-assessments ([#268](https://github.com/byward-dev/byward/issues/268)).
 
 ### Next authorization standards
 
