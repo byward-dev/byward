@@ -290,7 +290,8 @@ func TestEachTrustLevelHasAPlainLabelAndUnknownIsNotVerified(t *testing.T) {
 	}
 }
 
-// Deny needs no delay: the clock is not advanced.
+// Deny needs no delay, and no confirmation box ticked: the clock is not advanced, and the form has
+// no confirm field (#1178).
 func TestDenyReturnsAccessDeniedToTheClientAtOnce(t *testing.T) {
 	e := newEnv(t)
 	res := e.answer(t, e.showConsent(t, nil), "deny", nil)
@@ -339,6 +340,52 @@ func TestAnEarlyAllowDoesNotStopTheUserFromDenying(t *testing.T) {
 	res := e.answer(t, again, "deny", nil)
 	if loc, _ := url.Parse(res.Header.Get("Location")); res.StatusCode != http.StatusFound || loc.Query().Get("error") != "access_denied" {
 		t.Fatalf("deny after an early allow: %d %s", res.StatusCode, loc)
+	}
+}
+
+// #1178: Allow needs the page's confirmation box ticked, a second interaction away from Allow, so a
+// click that lands on Allow alone (the second half of a double click whose first half closed a page
+// over it) allows nothing, however long after the page was shown. The page is shown again with the
+// box unticked, and the user can still tick it and allow.
+func TestAnAllowWithoutTheConfirmationShowsThePageAgainHoweverLateItComes(t *testing.T) {
+	unticked := regexp.MustCompile(`<input type="checkbox" id="confirm" name="confirm" value="yes" required>`)
+	for _, tc := range []struct {
+		name    string
+		confirm []string // the confirm field as posted; nil: not posted, as a browser sends an unticked box
+		after   time.Duration
+	}{
+		{"box not ticked, at the end of the delay", nil, ConsentDelay},
+		{"box not ticked, as the page expires", nil, FlowLifetime - time.Second},
+		{"an empty value", []string{""}, ConsentDelay},
+		{"another value", []string{"on"}, ConsentDelay},
+		{"the value in capitals", []string{"YES"}, ConsentDelay},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			p := e.showConsent(t, nil)
+			e.now = e.now.Add(tc.after)
+			form := url.Values{"flow": {p.flow}, "action": {"allow"}}
+			if tc.confirm != nil {
+				form["confirm"] = tc.confirm
+			}
+			res := e.send(t, e.formAnswer(p, form, nil))
+			body, _ := io.ReadAll(res.Body)
+			if res.StatusCode != http.StatusOK || !strings.Contains(visibleText(string(body)), "To allow, first tick the box") || len(res.Cookies()) != 0 || res.Header.Get("Location") != "" {
+				t.Fatalf("allow without the confirmation: %d, cookies %v, Location %q, %s", res.StatusCode, res.Cookies(), res.Header.Get("Location"), body)
+			}
+			if !unticked.Match(body) {
+				t.Fatalf("the page shown again has no unticked confirmation box: %s", body)
+			}
+			if len(e.idpOps) != 0 {
+				t.Fatalf("IdP contacted on an unconfirmed Allow: %v", e.idpOps)
+			}
+			e.noAuditEvent(t, "consent_granted") // no decision
+			e.oneAuditEvent(t, "authorization_refused", map[string]any{"reason": "unconfirmed", "client_id": clientID})
+			again := consentPage{flow: flowOf(t, string(body)), binding: p.binding}
+			if res := e.answer(t, again, "allow", nil); res.StatusCode != http.StatusSeeOther {
+				t.Fatalf("allow with the box ticked, from the page shown again: %d", res.StatusCode)
+			}
+		})
 	}
 }
 

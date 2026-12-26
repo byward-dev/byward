@@ -1,6 +1,6 @@
 # ADR-0010: Consent screen — before the IdP, per client, remembered only for trusted clients
 
-- Status: Accepted; clarified 2026-11-06 (#90), 2026-11-07 (#126), 2026-11-14 (#287, #363), 2026-11-28 (#722); amended 2026-11-06 (slices 1.4, 2.1)
+- Status: Accepted; clarified 2026-11-06 (#90), 2026-11-07 (#126), 2026-11-14 (#287, #363), 2026-11-28 (#722); amended 2026-11-06 (slices 1.4, 2.1), 2026-12-27 (#1178)
 - Date: 2026-11-05
 - Issue: #8 (F7)
 
@@ -111,7 +111,16 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    sends no referrer to any other origin.
 7. **Page behaviour:** server-rendered, no JavaScript; Allow and Deny equal in weight, neither
    auto-focused; Allow accepted only after about 1 s (server-side); WCAG 2.2 AA; an expired flow gets
-   a "start again from your app" page.
+   a "start again from your app" page. _Amended 2026-12-27 (#1178):_ the delay counts from the
+   page's render, and a page that opens byward's under its own can wait it out, so it does not stop
+   double-clickjacking: the user's first click closes the attacker's page and the second lands on
+   Allow. Allow now also needs a required checkbox above the buttons ticked ("I want to allow <app>
+   to use <server> as me"), checked server-side: an Allow without it shows the page again, with a
+   notice, and is audited as `authorization_refused` with reason `unconfirmed`. Deny needs no tick
+   (`formnovalidate`), and the form does not restore the tick (`autocomplete="off"`). The box is a
+   native checkbox with a label, so it works by keyboard (Tab, Space) and is announced as required.
+   It keeps `script-src 'none'`. It does not stop a lure that leads the user to click at both
+   positions in turn; security-posture.md lists that under Known gaps.
 8. **Deny** returns `access_denied` with `state` and `iss` to a validated redirect URI only; anything
    else gets an error page.
 9. **IdP leg:** `response_mode=query`, never `form_post`, so the `SameSite=Lax` binding survives.
@@ -126,6 +135,8 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
 
 - **Known gap:** ASVS 10.7.3 (L2, user review and revocation) is met only through the operator until
   the v0.2 page; the security-posture page says so.
+- **Known gap (#1178):** the confirmation box stops one click and a double click at one spot from
+  allowing; a lure that leads the user to click at the box and then at Allow still can.
 - Users in ephemeral or mobile browser sessions may see the page more often; that is the safe outcome.
 - Without tenant-wide admin consent, users see Entra's consent after ours; the Entra setup guide (F10)
   recommends admin consent and covers publisher verification and user assignment.

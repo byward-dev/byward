@@ -24,6 +24,7 @@ const (
 	refusedBinding         = "binding"          // a consent answer from another browser than the page's
 	refusedAnswered        = "answered"         // a consent page answered again, differently
 	refusedTooSoon         = "too_soon"         // Allow within ConsentDelay: the page is shown again
+	refusedUnconfirmed     = "unconfirmed"      // Allow without the confirmation box ticked: the page is shown again
 )
 
 // refuseAuthorization records an authorization_refused event: limited per source, since its sender is

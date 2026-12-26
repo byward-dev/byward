@@ -122,7 +122,7 @@ func deniedBySpelling(t *testing.T) (*env, *http.Response, map[string]any) {
 
 // Every refusal of /authorize's and /consent's own checks is one authorization_refused record, by
 // its reason class, naming the client only once it is known and never by request text (#812). The
-// rows are the triage table's paths, A1–A10 at /authorize and C1–C8 at /consent (#812's PR). The
+// rows are the triage table's paths, A1–A10 at /authorize and C1–C9 at /consent (#812's PR; C9 #1178). The
 // reasons are written out: they are the documented values operators match on.
 func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 	known := map[string]any{"client_id": clientID, "client_trust": "verified"}
@@ -188,6 +188,14 @@ func TestEveryAuthorizationRefusalIsAuditedByItsReason(t *testing.T) {
 		}), want: with("answered", known)},
 		"C8 allow too soon":                      {run: answerRefused("allow", nil, nil), want: with("too_soon", known)},
 		"C8 allow too soon, client not verified": {run: answerRefused("allow", nil, demote), want: with("too_soon", unverified)},
+		"C9 allow without the confirmation": {run: func(t *testing.T) (*env, *http.Response, map[string]any) {
+			e := newEnv(t)
+			p := e.showConsent(t, withState(nil))
+			e.now = e.now.Add(ConsentDelay)
+			res := e.send(t, e.formAnswer(p, url.Values{"flow": {p.flow}, "action": {"allow"}}, nil))
+			e.noSecretInAudit(t, p.flow, p.binding.Value)
+			return e, res, nil
+		}, want: with("unconfirmed", known)},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

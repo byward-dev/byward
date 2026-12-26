@@ -203,7 +203,7 @@ func authorize(t *testing.T, e Env, p Profile, c Credentials, m metadata, verifi
 		t.Fatalf("%s: /authorize answered %d without a consent page: %.300s", p.Client, page.StatusCode, body)
 	}
 	allow, err := AnswerAllow(e.ConsentDelay, func() (*http.Response, error) { // the user reads the page first
-		return e.form(t, "/consent", url.Values{"flow": {html.UnescapeString(flow[1])}, "action": {"allow"}}, page.Cookies(),
+		return e.form(t, "/consent", url.Values{"flow": {html.UnescapeString(flow[1])}, "action": {"allow"}, "confirm": {"yes"}}, page.Cookies(), // the box ticked
 			http.Header{"Origin": {e.Public}, "Sec-Fetch-Site": {"same-origin"}}), nil
 	})
 	if err != nil {

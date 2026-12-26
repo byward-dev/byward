@@ -493,7 +493,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				p := e.showConsent(t, nil)
 				e.now = e.now.Add(ConsentDelay)
 				lm, am := e.marks()
-				body := lifecycle.NewCutBody(url.Values{"flow": {p.flow}, "action": {"allow"}}.Encode())
+				body := lifecycle.NewCutBody(url.Values{"flow": {p.flow}, "action": {"allow"}, "confirm": {"yes"}}.Encode())
 				r := formRequest("/consent", body)
 				r.AddCookie(p.binding)
 				e.endedAnswer(t, end, e.cutIn(t, end, r, body), lm, am)

@@ -103,10 +103,14 @@ func (b *testBrowser) consent(extra url.Values) (page *http.Response, body, flow
 }
 
 // answer sends action ("allow" or "deny") for the consent page's flow with its cookies, as the
-// page's form does, and returns the answer unread.
+// page's form does (for Allow with the confirmation box ticked), and returns the answer unread.
 func (b *testBrowser) answer(flow, action string, cookies []*http.Cookie) *http.Response {
 	b.t.Helper()
-	return b.send(http.MethodPost, "/consent", url.Values{"flow": {flow}, "action": {action}}, cookies)
+	form := url.Values{"flow": {flow}, "action": {action}}
+	if action == "allow" {
+		form.Set("confirm", "yes")
+	}
+	return b.send(http.MethodPost, "/consent", form, cookies)
 }
 
 // allow answers the consent page (its body, already read) with Allow, after the consent delay, and

@@ -54,6 +54,15 @@ What changed in each byward release, for the operators who run it. The format fo
   This narrows the attack and does not close it: 8 slow sites still fill the 16 slots
   ([Known gaps](docs/security-posture.md#known-gaps)); `BYWARD_CIMD_ALLOWED_HOSTS` closes it.
 
+### Security
+
+- **Allow on the consent page needs its confirmation box ticked** ([#1178](https://github.com/byward-dev/byward/issues/1178)):
+  the 1 s delay counted from the page's render, so a page that opened byward's consent page under
+  its own could wait it out and have the second half of a double click land on Allow
+  (double-clickjacking). Allow now also needs the box above the buttons ticked, checked by byward:
+  an Allow without it shows the page again, audited as `authorization_refused` with reason
+  `unconfirmed`. Deny needs no tick. Remembered consent shows no page and is unchanged.
+
 ### Added
 
 - **A replica warns when its store relay's LISTEN connection receives no notifications** ([#1155](https://github.com/byward-dev/byward/pull/1155), [#1121](https://github.com/byward-dev/byward/issues/1121)).

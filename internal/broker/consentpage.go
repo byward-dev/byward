@@ -239,9 +239,10 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype htm
 {{if .OtherSite}}<p class="warning"><strong>This app returns to {{.ReturnsTo}}, which is not part of {{.PublishedBy}}.</strong> Only allow this if you expected that.</p>{{end}}
 {{if .Loopback}}<p class="warning"><strong>Only allow this if you just started connecting from an app on this computer.</strong> Any app on this computer could have opened this page.</p>{{end}}
 <details><summary>Technical details</summary><p>Requested permissions:</p><ul>{{range .Raw}}<li><code>{{.}}</code></li>{{end}}</ul></details>
-<form method="post" action="{{.ContinueURL}}">
+<form method="post" action="{{.ContinueURL}}" autocomplete="off">
 <input type="hidden" name="flow" value="{{.Flow}}">
-<div class="actions"><button type="submit" name="action" value="deny">Deny</button><button type="submit" name="action" value="allow">Allow</button></div>
+<p class="confirm"><input type="checkbox" id="confirm" name="confirm" value="yes" required><label for="confirm">I want to allow {{.Client}} to use {{.Upstream}} as me</label></p>
+<div class="actions"><button type="submit" name="action" value="deny" formnovalidate>Deny</button><button type="submit" name="action" value="allow">Allow</button></div>
 </form>
 <p class="next">If you allow, you'll sign in with {{.IdP}} next.</p>
 <footer>{{if .Operator}}Run by {{.Operator}}. {{end}}Reference: <code>{{.RequestID}}</code></footer>

@@ -37,10 +37,15 @@ const (
 	// FlowLifetime is how long a consent page can be answered (ADR-0010 §5).
 	FlowLifetime = 10 * time.Minute
 	// ConsentDelay is how long Allow is refused after the page was shown (ADR-0010 §7): a click
-	// that lands on Allow before the user could read the page (double-clickjacking) does nothing.
+	// that lands on Allow before the user could read the page does nothing.
 	ConsentDelay = time.Second
 	maxNameRunes = 80
 )
+
+// confirmField is the consent form's required checkbox, which Allow needs ticked (ADR-0010 §7 as
+// amended, #1178): a second interaction away from Allow, so one click, or a double click whose first
+// half a page byward does not control took (double-clickjacking), cannot allow.
+const confirmField, confirmValue = "confirm", "yes"
 
 // flow is the sealed consent flow, carried in the page's form. It already holds the IdP login
 // (state, nonce, verifier), so a repeated Allow sends the browser to the identical IdP request.
@@ -144,6 +149,12 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 	}
 	if answered && prev != allow {
 		answeredAlready()
+		return
+	}
+	if allow && r.PostForm.Get(confirmField) != confirmValue { // however long the page has been shown
+		known.Reason = refusedUnconfirmed
+		b.refuseAuthorization(r, known)
+		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "To allow, first tick the box that says you want to allow this app, then choose Allow.")
 		return
 	}
 	if allow && now.Sub(time.UnixMilli(f.Shown)) < ConsentDelay {
