@@ -32,6 +32,7 @@ nl='
 '
 run importers-and-test-importers "internal/a/a.go"                  "a b c h"
 run nothing-imports-it           "internal/d/d.go"                  "d"
+run two-packages               "internal/a/a.go${nl}internal/d/d.go" "a b c d h"
 run testdata-selects-its-package "internal/a/testdata/x.golden"     "a b c h"
 run go-file-in-testdata          "internal/a/testdata/fix/f.go"     "a b c h"
 run docs-select-nothing          "docs/how-to/tls.md"               ""
