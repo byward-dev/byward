@@ -52,11 +52,14 @@ const (
 	StateExpired     = "expired"      // spent, past its park time, or held by no call here
 )
 
-// stateClaims are what a requestState binds: the park, its caller, the call's method and the name
-// the client called, the round, the replica holding the call, the upstream and the item's own name
-// there, and when the round expires. Any replica the answer reaches decides the tool permissions
+// stateClaims are what a requestState binds: the gateway resource that parked the call, the park,
+// its caller, the call's method and the name the client called, the round, the replica holding the
+// call, the upstream and the item's own name there, and when the round expires. Every gateway
+// resource seals with the same box, so the resource is what keeps one resource's state from resuming
+// at another (invariant 27, as invariant 21 binds a session to its resource). Any replica the answer reaches decides the tool permissions
 // and audits from them, without the replica holding the call (§11, invariant 26).
 type stateClaims struct {
+	Resource string `json:"g"`
 	Park     string `json:"p"`
 	Caller   string `json:"c"`
 	Method   string `json:"m"`
@@ -186,7 +189,7 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 	p.round++
 	p.elicitID = m.ID
 	exp := g.c.Now().Add(g.c.ParkFor)
-	claims := stateClaims{Park: p.id, Caller: p.caller, Method: p.method, Name: p.name, Round: p.round, Replica: g.replica,
+	claims := stateClaims{Resource: g.c.Resource, Park: p.id, Caller: p.caller, Method: p.method, Name: p.name, Round: p.round, Replica: g.replica,
 		Upstream: p.upstream, Original: p.original, Expires: exp.Unix()}
 	sealed, err := g.c.Parks.Box.SealJSON(claims, exp)
 	if err == nil {
@@ -219,8 +222,10 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 
 // resume answers req, a call that carries a requestState of byward's, sealed: the client's answer
 // to the parked call it names, which then goes on to its result or its next round. A state that does
-// not open, names another caller or another call, or names no call parked here, gets -32602 with
-// data.reason and reaches no upstream (§3 as amended, design D).
+// not open or names another gateway resource (unreadable: it is not this resource's), names another
+// caller or another call, or names no call parked here, gets -32602 with data.reason and reaches no
+// upstream (§3 as amended, design D). Another resource's state is refused before its tool
+// permissions, a withdrawal or the relay: this resource's permissions do not govern that call.
 func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, sealed string) {
 	var c stateClaims
 	if g.c.Parks.Box == nil {
@@ -231,7 +236,7 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 	case errors.Is(err, token.ErrBoxExpired):
 		g.refuseState(w, req, StateExpired)
 		return
-	case err != nil:
+	case err != nil, c.Resource != g.c.Resource:
 		g.refuseState(w, req, StateUnreadable)
 		return
 	case c.Caller != req.caller:

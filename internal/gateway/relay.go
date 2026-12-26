@@ -37,11 +37,18 @@ const relayTimeout = 5 * time.Second
 const relayBatch = 16
 
 // relayAnswer is what the relay carries to the replica holding a call: the client's answer, or that
-// the tool permissions refused the resume, so the call is to be ended.
+// the tool permissions refused the resume, so the call is to be ended, and the gateway resource that
+// put it, as the requestState names it. The holding gateway takes only its own resource's: every
+// resource seals its rows with the same box (invariant 27).
 type relayAnswer struct {
-	Result  json.RawMessage `json:"r,omitempty"`
-	Refused bool            `json:"x,omitempty"`
+	Resource string          `json:"g"`
+	Result   json.RawMessage `json:"r,omitempty"`
+	Refused  bool            `json:"x,omitempty"`
 }
+
+// errOtherResource is a relayed answer another gateway resource put: it is not this resource's call
+// to resume.
+var errOtherResource = errors.New("a relayed answer of another gateway resource")
 
 // relayed is the relay's pick-up and the goroutines resuming calls whose answers came through it:
 // they run until ctx ends, with the gateway's lifetime or at Close (stop), and Close waits for them.
@@ -138,6 +145,7 @@ func (g *Gateway) putRelayed(ctx context.Context, c stateClaims, a relayAnswer) 
 		return store.ErrConsumed
 	}
 	until := g.relayUntil(c)
+	a.Resource = g.c.Resource
 	sealed, err := g.seal(answer.Encode(a), until)
 	if err != nil {
 		return err
@@ -263,6 +271,9 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	plain, err := g.open(a.Sealed)
 	if err == nil {
 		err = json.Unmarshal(plain, &ra)
+	}
+	if err == nil && ra.Resource != g.c.Resource {
+		err = errOtherResource
 	}
 	p := g.parks.take(a.Park, a.Round)
 	switch {

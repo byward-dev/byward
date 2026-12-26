@@ -10,9 +10,11 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/token"
@@ -271,6 +273,74 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 	}
 	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"n":1`) {
 		t.Errorf("the caller's own answer, after the refusals, answered %s; want the call's result", text)
+	}
+}
+
+// A requestState resumes only at the gateway resource that parked its call (invariant 27), though
+// every resource seals with the same box and has the same caller and name: at another, it is
+// unreadable before that resource's tool permissions decide anything, with or without a store relay
+// and whatever those permissions say. It reaches no upstream and ends nothing, so the call stays
+// parked for its own resource, whose answer still resumes it.
+func TestAStateResumesOnlyAtTheGatewayResourceThatParkedIt(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	ring, relay := legacyRing(t), memory.New()
+	var mu sync.Mutex
+	var decided []string
+	at := func(name string, relayed bool, permit func(*http.Request, *Kind, string, string) (string, bool)) func(*Config) {
+		return func(c *Config) {
+			withRelay(t, clock, ring, relay)(c)
+			if !relayed {
+				c.Relay = nil
+			}
+			c.Resource, c.Permit = name, permit
+			c.Refused = func(*http.Request, *Kind, string, string) {
+				mu.Lock()
+				decided = append(decided, name+" refused")
+				mu.Unlock()
+			}
+		}
+	}
+	decide := func(name string, allowed bool) func(*http.Request, *Kind, string, string) (string, bool) {
+		return func(*http.Request, *Kind, string, string) (string, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			decided = append(decided, name)
+			return "rule-" + name, allowed
+		}
+	}
+	g := legacyUpGateway(t, clock, l, at("g", true, decide("g", true)))
+	state := park(t, g, "tid:oid")
+	for _, c := range []struct {
+		name string
+		h    *Gateway
+	}{
+		{"one governing no tool, through the relay", legacyUpGateway(t, clock, l, at("h", true, nil))},
+		{"one whose permissions allow it, through the relay", legacyUpGateway(t, clock, l, at("h", true, decide("h", true)))},
+		{"one whose permissions refuse it, through the relay", legacyUpGateway(t, clock, l, at("h", true, decide("h", false)))},
+		{"one without a relay", legacyUpGateway(t, clock, l, at("h", false, nil))},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mu.Lock()
+			decided = nil
+			mu.Unlock()
+			sent := len(l.SentFrom(0))
+			out := served(c.h, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+			if reason := refusedState(out); reason != StateUnreadable {
+				t.Errorf("g's state at h answered %v, want -32602 with reason %s", out, StateUnreadable)
+			}
+			if n := len(l.SentFrom(sent)); n != 0 {
+				t.Errorf("the upstream was sent %d requests, want none", n)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(decided) != 0 {
+				t.Errorf("the tool permissions decided %v, want nothing decided", decided)
+			}
+		})
+	}
+	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"n":1`) {
+		t.Errorf("g's own resume, after the refusals at h, answered %s; want the call's result", text)
 	}
 }
 

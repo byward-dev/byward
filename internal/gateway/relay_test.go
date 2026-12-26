@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -291,6 +292,35 @@ func TestAResumeWithdrawnAtAnotherReplicaEndsTheCallWhereItIsHeld(t *testing.T) 
 	}
 	if reason := refusedState(served(owner, "tid:oid", "tools/call", resumeParams(state, "2"), elicits(`{}`))); reason != StateExpired {
 		t.Errorf("the withdrawn round resumed again at its own replica: reason %q, want %s", reason, StateExpired)
+	}
+}
+
+// A relay row names the gateway resource that put it, and the gateway holding a call takes only its
+// own resource's (invariant 27). Every resource seals its rows with the same box, so a row another
+// resource put for this replica's park and round is not taken as the call's answer: the call ends
+// unavailable at its upstream, which is never sent the answer.
+func TestARelayedAnswerOfAnotherGatewayResourceIsNotTaken(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	ring, relay := legacyRing(t), memory.New()
+	named := func(name string) func(*Config) { return func(c *Config) { c.Resource = name } }
+	owner := legacyUpGateway(t, clock, l, withRelay(t, clock, ring, relay), named("g"))
+	other := legacyUpGateway(t, clock, l, withRelay(t, clock, ring, relay), named("h"))
+	state := park(t, owner, "tid:oid")
+	var c stateClaims
+	if err := owner.c.Parks.Box.OpenJSON(strings.TrimPrefix(state, statePrefix), &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.putRelayed(t.Context(), c, relayAnswer{Result: json.RawMessage(`{"action":"accept","content":{"n":1}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	out, ok := other.awaitOutcome(t.Context(), c)
+	if want := unavailable(nil, Tools, "l"); !ok || string(out) != string(want) {
+		t.Errorf("the row of h's answered %s (%v), want the call unavailable: %s", out, ok, want)
+	}
+	endedAtUpstream(t, l)
+	if answers := len(l.Answered()); answers != 0 {
+		t.Errorf("the upstream got %d answers, want none", answers)
 	}
 }
 

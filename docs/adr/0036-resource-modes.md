@@ -186,10 +186,12 @@ decides something):
        FastMCP send one anyway (research Q4, Q5).
      - **Parked calls,** design D. This replaces P1's rule above that a `requestState` byward does not
        hold passes through as a fresh call (P5-11):
-       - the `requestState` is byward's own, sealed with the token keyring, and names the caller, the
-         tool, the round and the replica holding the call. A state without byward's prefix passes
+       - the `requestState` is byward's own, sealed with the token keyring, and names the gateway
+         resource that parked the call (#1167), the caller, the tool, the round and the replica holding
+         the call. A state without byward's prefix passes
          through untouched, as a 2026-07-28 upstream's own;
-       - byward's own state that does not open, or names another caller or another tool, gets `-32602`
+       - byward's own state that does not open or names another gateway resource, or names another
+         caller or another tool, gets `-32602`
          "Invalid or expired requestState", with `data.reason` and a hint to call the tool again, over
          HTTP 200. Never `-32020`, which makes the SDKs restart the call and ask the user again, and
          never a 5xx or a 429, which the Go SDK's client reduces to its own `-32005` (research Q1);
