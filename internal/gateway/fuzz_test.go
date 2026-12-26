@@ -292,11 +292,11 @@ func fuzzSeeds(f *testing.F) []string {
 		f.Fatal(err)
 	}
 	// The post helpers' literal arguments, by helper: _meta's index (-1: the meta constant), the
-	// method's, and the params'.
-	helpers := map[string][3]int{"post": {-1, 1, 2}, "postAs": {-1, 3, 4}, "postID": {-1, 2, 3}, "postMeta": {2, 3, 4}}
+	// method's, and the params'. postMeta is left out: its callers pass a computed _meta.
+	helpers := map[string][3]int{"post": {-1, 1, 2}, "postAs": {-1, 3, 4}, "postID": {-1, 2, 3}}
 	seen := map[string]bool{}
 	var seeds []string
-	built := 0 // bodies the post helpers build, so a renamed helper fails the scan too
+	built := map[string]int{} // bodies each post helper builds, so a renamed helper fails the scan
 	add := func(s string) {
 		if !seen[s] {
 			seen[s] = true
@@ -331,7 +331,7 @@ func fuzzSeeds(f *testing.F) []string {
 				method, methodOK := literal(n.Args[at[1]])
 				params, paramsOK := literal(n.Args[at[2]])
 				if mOK && methodOK && paramsOK {
-					built++
+					built[fn.Name]++
 					add(requestBody(m, method, params))
 				}
 			}
@@ -341,8 +341,10 @@ func fuzzSeeds(f *testing.F) []string {
 	if len(seeds) < 50 {
 		f.Fatalf("found %d request bodies in the tests: is the scan broken?", len(seeds))
 	}
-	if built == 0 {
-		f.Fatal("found no body the post helpers build: is the scan broken?")
+	for h := range helpers {
+		if built[h] == 0 {
+			f.Fatalf("found no body %s builds: is the scan broken?", h)
+		}
 	}
 	for _, s := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":null}}`,
