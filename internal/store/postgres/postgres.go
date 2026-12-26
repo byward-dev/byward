@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -37,6 +38,9 @@ type Options struct {
 	// schema, or Open fails having created and migrated nothing: store.ErrNoStore when it does not
 	// exist or holds none, store.ErrOlderSchema or store.ErrNewerSchema at another version.
 	MustExist bool
+	// Log takes the warning that the relay's LISTEN connection receives no notifications
+	// (notify.go); nil discards it.
+	Log *slog.Logger
 }
 
 // Store is the PostgreSQL adapter.
@@ -67,9 +71,16 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 		pool.Close()
 		return nil, err
 	}
+	log := opts.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	s := &Store{pool: pool, listen: newListener(func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
-	})}
+	}, func(ctx context.Context) error {
+		_, err := pool.Exec(ctx, "SELECT pg_notify('"+relayChannel+"', '')")
+		return err
+	}, log)}
 	// The epoch at Open is the first one this replica has seen: a restore found by its first check
 	// starts a new epoch, unless another replica already has.
 	if err := pool.QueryRow(ctx, epochSQL).Scan(&s.mark.epoch); err != nil {

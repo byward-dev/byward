@@ -1,6 +1,7 @@
 // Package pgtest is PostgreSQL support for tests. ClearEnv keeps the host's PostgreSQL environment
 // out of any test. Start runs a container per pinned image, with TLS on and a certificate from a CA
-// made for the test, so tests connect with sslmode=verify-full as production must (#227); it needs
+// made for the test, so tests connect with sslmode=verify-full as production must (#227), and
+// StartPooler a PgBouncer in front of one (#1121); it needs
 // Docker and runs only when BYWARD_POSTGRES=1 (Require, `mise run test:postgres`).
 package pgtest
 
@@ -14,10 +15,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/byward-dev/byward/internal/testutil/testcert"
@@ -173,6 +176,66 @@ func start(t testing.TB, image string, lifetime time.Duration) *Server {
 func (s *Server) DSN(db string) string {
 	return (&url.URL{Scheme: "postgres", User: url.UserPassword("postgres", s.Password), Host: net.JoinHostPort(s.Host, s.Port),
 		Path: "/" + db, RawQuery: url.Values{"sslmode": {"verify-full"}, "sslrootcert": {s.CAFile}}.Encode()}).String()
+}
+
+// PgBouncer is the pooler StartPooler runs, pinned by digest and kept at least 14 days old as Images
+// are. v1.26.1-p0: 2026-10-19.
+const PgBouncer = "edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624"
+
+// Pooler is a PgBouncer container in front of a Server. It speaks plaintext, to the client and to
+// the server, so a store opens through it only with AllowPlaintext.
+type Pooler struct {
+	Host, Port, password string
+}
+
+// StartPooler runs PgBouncer in front of s in pool mode mode (transaction or session) and returns
+// once a connection through it works. It reaches s by its address on Docker's default network, and
+// is removed when the test ends, or ends on its own after lifetime as Start's containers do.
+func (s *Server) StartPooler(t testing.TB, mode string) *Pooler {
+	t.Helper()
+	addr, err := exec.Command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", s.container).Output() //nolint:gosec // G204: our own container name
+	if err != nil || strings.TrimSpace(string(addr)) == "" {
+		t.Fatalf("docker inspect %s: no address (%v)", s.container, err)
+	}
+	name := "byward-pgbouncer-" + randomHex(t)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() }) //nolint:gosec // G204: our own container name
+
+	run := exec.Command("docker", "run", "-d", "--rm", "--label", Label, "--name", name, "-p", "127.0.0.1::6432", //nolint:gosec // G204: a pinned image and our own arguments
+		"-e", "DB_HOST="+strings.TrimSpace(string(addr)), "-e", "DB_USER=postgres", "-e", "DB_PASSWORD="+s.Password,
+		"-e", "AUTH_TYPE=scram-sha-256", "-e", "POOL_MODE="+mode, "-e", "LISTEN_PORT=6432",
+		"--entrypoint", "timeout", PgBouncer, "-s", "INT", "-k", "60", strconv.Itoa(int(lifetime.Seconds())),
+		"/entrypoint.sh", "/usr/bin/pgbouncer", "/etc/pgbouncer/pgbouncer.ini")
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("docker run %s: %v\n%s", PgBouncer, err, out)
+	}
+	published, err := exec.Command("docker", "port", name, "6432/tcp").Output() //nolint:gosec // G204: our own container name
+	if err != nil {
+		t.Fatalf("docker port: %v", err)
+	}
+	p := &Pooler{Host: "127.0.0.1", password: s.Password}
+	if _, p.Port, err = net.SplitHostPort(strings.TrimSpace(strings.Split(string(published), "\n")[0])); err != nil {
+		t.Fatalf("docker port %q: %v", published, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), startup)
+	defer cancel()
+	for {
+		c, err := pgx.Connect(ctx, p.DSN("postgres"))
+		if err == nil {
+			_ = c.Close(ctx)
+			return p
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("PgBouncer did not accept a connection within %s: %v", startup, err)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// DSN is a plaintext URL for database db through the pooler.
+func (p *Pooler) DSN(db string) string {
+	return (&url.URL{Scheme: "postgres", User: url.UserPassword("postgres", p.password), Host: net.JoinHostPort(p.Host, p.Port),
+		Path: "/" + db, RawQuery: url.Values{"sslmode": {"disable"}}.Encode()}).String()
 }
 
 // NewDatabase creates an empty database, dropped when the test ends, and returns its name.

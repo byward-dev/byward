@@ -15,6 +15,15 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **A replica warns when its relay's LISTEN connection receives no notifications** ([#1121](https://github.com/byward-dev/byward/issues/1121)).
+  Behind a pooler in transaction mode, such as PgBouncer's, LISTEN succeeds and no notification
+  arrives, so parked gateway calls are handed over by the 250 ms poll alone. Each time it LISTENs,
+  the replica sends itself a notification through its pool and, when none arrives within 5 seconds,
+  logs one WARN line with `"reason":"listen_no_notifications"` that points to
+  [the PostgreSQL how-to](docs/how-to/postgres.md#parked-gateway-calls).
+
 ## [0.9.1] - 2026-12-26
 
 ### Breaking

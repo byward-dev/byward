@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/storetest"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
@@ -202,6 +204,55 @@ func theRelaysBoundsHoldInTheDatabase(t *testing.T, srv *server) {
 		if _, err := c.Exec(ctx, tc.query, tc.arg); err != nil {
 			t.Errorf("a row at its bound: %v", err)
 		}
+	}
+}
+
+// #1121: behind PgBouncer in transaction mode, the relay's LISTEN connection receives no
+// notification, and the store says so once, at WARN, naming neither the DSN nor its password. A
+// direct connection and a session-mode pooler receive the store's own, and it says nothing.
+func onlyATransactionPoolerWarnsThatNoNotificationArrives(t *testing.T, srv *server) {
+	const wait = 300 * time.Millisecond
+	db := srv.newDatabase(t)
+	srv.openOn(t, db) // migrates directly: a migration's advisory lock is a session's
+	for _, c := range []struct {
+		name, mode string // mode: the pooler's, or none for a direct connection
+		warns      int
+	}{
+		{"direct", "", 0},
+		{"session-mode pooler", "session", 0},
+		{"transaction-mode pooler", "transaction", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dsn := srv.dsn(db)
+			if c.mode != "" {
+				dsn = srv.StartPooler(t, c.mode).DSN(db)
+			}
+			var logs logsink.Buffer
+			s, err := Open(bounded(t), Options{DSN: dsn, AllowPlaintext: c.mode != "", MustExist: true, Log: logging.New(&logs, "json")})
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			s.listen.wait = wait
+			wctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			s.Wakeups(wctx, "r1")
+			poll.Until(t, "the store to listen", 5*time.Second, 10*time.Millisecond, func() bool { return s.listen.pid.Load() != 0 })
+			if c.warns > 0 {
+				poll.Until(t, "the warning", 10*time.Second, 10*time.Millisecond, func() bool { return strings.Contains(logs.String(), `"listen_no_notifications"`) })
+			}
+			time.Sleep(3 * wait) // for a warning that should not come, or a second one
+			got := logs.String()
+			if n := strings.Count(got, `"reason":"listen_no_notifications"`); n != c.warns {
+				t.Fatalf("%d warnings that no notification arrives, want %d; log:\n%s", n, c.warns, got)
+			}
+			if c.warns > 0 && (!strings.Contains(got, `"level":"WARN"`) || !strings.Contains(got, "see docs/how-to/postgres.md")) {
+				t.Errorf("the warning is not at WARN or names no how-to: %s", got)
+			}
+			if strings.Contains(got, srv.Password) || strings.Contains(got, dsn) {
+				t.Errorf("the log shows the DSN or its password: %s", got)
+			}
+		})
 	}
 }
 
