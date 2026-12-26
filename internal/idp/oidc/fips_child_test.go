@@ -3,8 +3,6 @@ package oidc
 import (
 	"context"
 	"crypto/fips140"
-	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/doctor"
@@ -24,19 +22,34 @@ func TestDiagnoseIDJAGUnderFIPS140OnlyFailsNamingTheX5CThumbprint(t *testing.T) 
 			t.Fatal(err)
 		}
 		p.fetch.Backoff = 0
-		r := p.DiagnoseIDJAG(context.Background())
-		fmt.Printf("NAME=%s\nSTATUS=%s\nMESSAGE=%s\nFIX=%s\n", r.Name, r.Status, r.Message, r.Fix)
+		rerun.Print(p.DiagnoseIDJAG(context.Background()))
 		return
 	}
-	out := rerun.Run(t, "TestDiagnoseIDJAGUnderFIPS140OnlyFailsNamingTheX5CThumbprint", "GODEBUG=fips140=only")
-	for _, want := range []string{
-		"NAME=" + doctor.CheckIDJAGIssuer.Name() + "\n",
-		"STATUS=" + string(doctor.Fail) + "\n",
-		"MESSAGE=the key set of the configured issuer cannot be read: idp: JWKS: a key's x5c chain needs a SHA-1 thumbprint, which GODEBUG fips140=only refuses\n",
-		"FIX=set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)\n",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("child output %q; want %q", out, want)
-		}
+	r := rerun.Decode[doctor.Result](t, rerun.Run(t, "TestDiagnoseIDJAGUnderFIPS140OnlyFailsNamingTheX5CThumbprint", "GODEBUG=fips140=only"))
+	want := doctor.CheckIDJAGIssuer.Result(doctor.Fail,
+		"the key set of the configured issuer cannot be read: idp: JWKS: a key's x5c chain needs a SHA-1 thumbprint, which GODEBUG fips140=only refuses",
+		"set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)")
+	if r != want {
+		t.Fatalf("result %+v; want %+v", r, want)
+	}
+}
+
+// Under GODEBUG fips140=only, the IdP's key set, whose keys carry an x5c chain as Keycloak's do,
+// cannot be parsed (#1123): the signing-keys check fails and names the cause, where sign-in gets a
+// 502 (#1149). Enforcement is read once per process, so the check runs in a child.
+func TestDiagnoseKeysUnderFIPS140OnlyFailsNamingTheX5CThumbprint(t *testing.T) {
+	if rerun.Child() {
+		var e *env
+		fips140.WithoutEnforcement(func() { e = newEnv(t, Config{}) }) // the fake's kid is a SHA-1 thumbprint
+		e.p.fetch.Backoff = 0
+		rerun.Print(e.p.DiagnoseKeys(context.Background()))
+		return
+	}
+	r := rerun.Decode[doctor.Result](t, rerun.Run(t, "TestDiagnoseKeysUnderFIPS140OnlyFailsNamingTheX5CThumbprint", "GODEBUG=fips140=only"))
+	want := doctor.CheckSigningKeys.Result(doctor.Fail,
+		"the IdP's key set cannot be read: idp: JWKS: a key's x5c chain needs a SHA-1 thumbprint, which GODEBUG fips140=only refuses",
+		"set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)")
+	if r != want {
+		t.Fatalf("result %+v; want %+v", r, want)
 	}
 }

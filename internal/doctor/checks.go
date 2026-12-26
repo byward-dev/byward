@@ -62,6 +62,7 @@ var (
 	CheckUnservedNames                = declare(ClassProxy, "unserved names")
 	CheckAuthentication               = declare(ClassProxy, "authentication")
 	CheckDiscovery                    = declare(ClassIdP, "discovery")
+	CheckSigningKeys                  = declare(ClassIdP, "signing keys")
 	CheckClientCredential             = declare(ClassIdP, "client credential")
 	CheckIDJAGIssuer                  = declare(ClassIdP, "ID-JAG issuer")
 	CheckEntraTenant                  = declare(ClassIdP, "entra tenant")

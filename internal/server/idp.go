@@ -168,7 +168,8 @@ func newOIDCIdentityProvider(cfg *config.Config, idpHTTP *http.Client, redirect 
 	ip := &identityProvider{name: cfg.IdP, redirect: redirect, label: oidcLabel(cfg), adapter: p, oidc: p, scope: p.Scope(), gateIdP: gate.Generic, userKey: p.UserKey,
 		credentialDesc: credentialDesc,
 		diagnose: func(ctx context.Context, _ time.Time) []doctor.Result {
-			out := append(diagnoseExchangeDiscovery(ctx, cfg, p, diagnoseDiscovery(ctx, p, cfg.ShownIssuer(), loopbackHTTP)), withCredential(p.DiagnoseClient(ctx, oidcDiagnosis(cfg)), credentialDesc, refused))
+			out := append(diagnoseExchangeDiscovery(ctx, cfg, p, diagnoseDiscovery(ctx, p, cfg.ShownIssuer(), loopbackHTTP)), p.DiagnoseKeys(ctx))
+			out = append(out, withCredential(p.DiagnoseClient(ctx, oidcDiagnosis(cfg)), credentialDesc, refused))
 			return append(out, diagnoseIDJAG(ctx, cfg, p)...)
 		}}
 	if oidc.Presets[preset].HostedDomains {

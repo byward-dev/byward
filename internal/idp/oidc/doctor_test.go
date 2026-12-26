@@ -313,3 +313,64 @@ func (c recordForm) RoundTrip(r *http.Request) (*http.Response, error) {
 	*c.forms = append(*c.forms, r.PostForm)
 	return answering{status: http.StatusBadRequest, body: `{"error":"invalid_grant"}`}.RoundTrip(r)
 }
+
+// Doctor reads the IdP's key set at the jwks_uri its discovery document names, as sign-in does
+// (#1149): each way the set cannot serve sign-in fails, naming the cause, and a key the proxy cannot
+// use is skipped (RFC 7517 §5).
+func TestDoctorChecksTheIdPsKeySet(t *testing.T) {
+	const reach, rewrite = "check that the proxy's host reaches %s, the jwks_uri of the IdP's discovery document",
+		"check that %s serves the IdP's JWK Set, and that no proxy between rewrites responses"
+	for _, tc := range []struct {
+		name    string
+		opts    []fakeidp.Option
+		path    string // the jwks_uri's path, when not the fake's /keys
+		client  bool   // the IdP serves https that only the configured client trusts
+		status  doctor.Status
+		message string // the whole message, with %s for the jwks_uri
+		fix     string // the whole fix, with %s for the jwks_uri
+	}{
+		{name: "a key set with a signing key", status: doctor.Pass, message: "the IdP's key set has 1 signing key(s)"},
+		{name: "a key the proxy cannot use beside it", opts: []fakeidp.Option{fakeidp.WithUnusableJWKs(true)},
+			status: doctor.Pass, message: "the IdP's key set has 1 signing key(s)"},
+		{name: "a key set out of reach", opts: []fakeidp.Option{fakeidp.WithJWKSUnavailable(true)},
+			status: doctor.Fail, message: "cannot fetch the IdP's signing keys: GET %s: status 503", fix: reach},
+		{name: "a key set without a signing key", opts: []fakeidp.Option{fakeidp.WithEmptyJWKS(true)},
+			status: doctor.Fail, message: "the IdP's key set has no signing key", fix: rewrite},
+		{name: "an answer that is not a JWK Set", opts: []fakeidp.Option{fakeidp.WithJWKSNotAKeySet(true)},
+			status: doctor.Fail, message: "the IdP's key set is not a JWK Set: idp: JWKS: wrong JSON type at byte 24", fix: rewrite},
+		// The jwks_uri is discovery's, never derived from the issuer: one the fake does not serve fails.
+		{name: "the jwks_uri the discovery document names", path: "/elsewhere",
+			status: doctor.Fail, message: "cannot fetch the IdP's signing keys: GET %s: status 404", fix: reach},
+		// The key set is fetched with the client sign-in uses, as a private CA or an outbound proxy needs.
+		{name: "an IdP only the configured client reaches", opts: []fakeidp.Option{fakeidp.WithTLS()}, client: true,
+			status: doctor.Pass, message: "the IdP's key set has 1 signing key(s)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, Config{}, tc.opts...)
+			e.p.fetch.Backoff = 0
+			if tc.client {
+				e.p.fetch.Client = e.fake.HTTPClient()
+			}
+			jwks := e.fake.JWKSURL("")
+			if tc.path != "" {
+				jwks = e.fake.Issuer() + tc.path
+				e.fake.Set(fakeidp.WithDiscoveryMember("jwks_uri", jwks))
+			}
+			r := e.p.DiagnoseKeys(context.Background())
+			want := doctor.CheckSigningKeys.Result(tc.status, strings.ReplaceAll(tc.message, "%s", jwks), strings.ReplaceAll(tc.fix, "%s", jwks))
+			if r != want {
+				t.Fatalf("result %+v; want %+v", r, want)
+			}
+		})
+	}
+}
+
+// Without discovery there is no jwks_uri to read: the check is skipped, as the client check is.
+func TestDoctorSkipsTheKeySetWhenDiscoveryFails(t *testing.T) {
+	e := newEnv(t, Config{})
+	e.p.cfg.Issuer += "/other"
+	r := e.p.DiagnoseKeys(context.Background())
+	if want := doctor.CheckSigningKeys.Result(doctor.Skip, "not probed: discovery failed", ""); r != want {
+		t.Fatalf("result %+v; want %+v", r, want)
+	}
+}

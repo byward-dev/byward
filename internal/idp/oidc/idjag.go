@@ -129,20 +129,12 @@ func (p *Provider) DiagnoseIDJAG(ctx context.Context) doctor.Result {
 	if err != nil {
 		return check.Result(doctor.Fail, "ID-JAGs are redeemed from "+which+", whose discovery failed: "+err.Error(), fix)
 	}
-	set, err := idp.FetchJWKS(ctx, p.fetch, m.JWKSURI)
-	switch {
-	case errors.Is(err, idp.ErrX5CNeedsSHA1):
-		return check.Result(doctor.Fail, "the key set of "+which+" cannot be read: "+err.Error(), "set GODEBUG fips140=on, or leave it unset (docs/how-to/fips.md)")
-	case errors.Is(err, idp.ErrNotAKeySet):
-		return check.Result(doctor.Fail, "the key set of "+which+" is not a JWK Set: "+err.Error(), fix)
-	case err != nil:
-		return check.Result(doctor.Fail, "cannot fetch the signing keys of "+which+": "+err.Error(), fix)
+	keys := idp.KeySetCheck{Check: check, Set: "the key set of " + which, Keys: "the signing keys of " + which, ReachFix: fix, RewriteFix: fix}
+	r, n := keys.Diagnose(ctx, p.fetch, m.JWKSURI)
+	if r.Status == doctor.Pass {
+		r.Message = fmt.Sprintf("ID-JAGs are redeemed from %s: its discovery matches and its key set has %d signing key(s)", which, n)
 	}
-	n := idp.SigningKeys(set)
-	if n == 0 {
-		return check.Result(doctor.Fail, "the key set of "+which+" has no signing key", fix)
-	}
-	return check.Result(doctor.Pass, fmt.Sprintf("ID-JAGs are redeemed from %s: its discovery matches and its key set has %d signing key(s)", which, n), "")
+	return r
 }
 
 // idjagKeySet is the ID-JAG issuer's key set: the configured issuer's, or one of its own, from its

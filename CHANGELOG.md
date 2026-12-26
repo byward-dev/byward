@@ -15,6 +15,14 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **`byward doctor` loads an `oidc` IdP's key set** ([#1163](https://github.com/byward-dev/byward/pull/1163), [#1149](https://github.com/byward-dev/byward/issues/1149)):
+  a new `signing keys` check reads the key set at the `jwks_uri` of the IdP's discovery document as
+  sign-in does, and fails, naming the cause, when it cannot be fetched, is not a JWK Set, has no
+  signing key, or, under `GODEBUG=fips140=only`, holds a key with an `x5c` chain, so a key set
+  sign-in cannot read no longer passes doctor.
+
 ## [0.9.1] - 2026-12-26
 
 ### Breaking
