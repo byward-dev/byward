@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 )
 
@@ -240,87 +242,149 @@ func TestARevocationWhoseClientAuthenticationIsAStoreCallStillEndsItsGrant(t *te
 	}
 }
 
-// An operator's revoke-all or revoke-user that lands during a sign-in, after the IdP answered, ends
-// it (#1117): CreateGrant refuses the grant (store.ErrRevoked), or the grant is gone before its code
-// is stored (store.ErrNotFound). The client gets access_denied at its redirect URI, interactive or
-// prompt=none, with no code; no grant is left, and the operator's own action is logged at WARN,
-// never as an ERROR or a 500.
-func TestARevocationDuringASignInEndsIt(t *testing.T) {
-	revokeAll := func(e *env, _ context.Context) error {
-		now := e.b.cfg.Now()
-		return e.st.RevokeAll(context.Background(), now.Add(time.Second), now)
-	}
-	revokeUser := func(e *env, _ context.Context) error { // the subject of the grant just created
-		ids := e.st.GrantIDs()
-		g, err := e.st.Grant(context.Background(), ids[len(ids)-1])
-		if err != nil {
-			return err
-		}
-		now := e.b.cfg.Now()
-		return e.st.RevokeSubject(context.Background(), g.Subject, now.Add(time.Second), now)
-	}
-	// after is the store call the revocation lands after, by flow: the last before CreateGrant, or
-	// CreateGrant itself. A prompt=none sign-in reads its remembered consent just before CreateGrant,
-	// and a revocation before that read is its own refusal (consent_required).
+// An operator's revoke-all or revoke-user ends a sign-in in progress only inside one window of the
+// callback (#1117, #1126): from the callback's now, the grant's creation time, to PutCode. Each
+// revocation's cut-off is the instant it lands, as the commands record it (internal/server/revoke.go).
+//   - Before the window, during the IdP exchange or the access gate, its cut-off is older than the
+//     grant: a sign-in from the consent page still gets its code, and a prompt=none one finds its
+//     remembered consent revoked and is refused with consent_required. One after a prompt=none
+//     sign-in's consent read gets its code.
+//   - Inside it, CreateGrant refuses the grant (store.ErrRevoked), or the grant is gone before its code
+//     is stored (store.ErrNotFound). The client gets access_denied at its redirect URI with no code; no
+//     grant is left, and the operator's own action is logged at WARN, never as an ERROR or a 500.
+func TestARevocationDuringASignInEndsItOnlyInsideItsWindow(t *testing.T) {
+	const (
+		issued          = "" // the code is issued
+		consentRequired = "consent_required"
+		accessDenied    = "access_denied"
+	)
+	// Each point installs a hook that calls land, with the signing-in user's key, at the moment the
+	// revocation lands.
 	for _, point := range []struct {
-		name, warn string
-		after      map[string]string
-		revoke     func(*env, context.Context) error
+		name string
+		hook func(e *env, land func(subject string))
+		want map[string]string // the answer, by flow
+		warn string            // the WARN logged for an access_denied answer
 	}{
-		{"revoke-all before the grant", "creating a grant failed: the sign-in was revoked meanwhile",
-			map[string]string{"interactive": "SpendLogin", "prompt=none": "Consent"}, revokeAll},
-		{"revoke-user after the grant, before its code", "storing a code failed: the sign-in was revoked meanwhile",
-			map[string]string{"interactive": "CreateGrant", "prompt=none": "CreateGrant"}, revokeUser},
+		{name: "during the IdP exchange", want: map[string]string{"interactive": issued, "prompt=none": consentRequired},
+			hook: func(e *env, land func(string)) {
+				e.b.cfg.IdP = idpThen{e.b.cfg.IdP, func(id idp.Identity) { land(id.Subject) }}
+			}},
+		{name: "during the access gate", want: map[string]string{"interactive": issued, "prompt=none": consentRequired},
+			hook: func(e *env, land func(string)) {
+				e.b.cfg.Gate = gateFunc(func(_ context.Context, id idp.Identity) error { land(id.Subject); return nil })
+			}},
+		{name: "after the consent read, before the window", want: map[string]string{"prompt=none": issued},
+			hook: func(e *env, land func(string)) {
+				e.st.AfterCall("Consent", func(context.Context) { land(e.grantSubject(lastGrant(e.st))) })
+			}},
+		{name: "inside the window, before the grant", want: map[string]string{"interactive": accessDenied, "prompt=none": accessDenied},
+			warn: "creating a grant failed: the sign-in was revoked meanwhile",
+			hook: func(e *env, land func(string)) { e.st.OnCreateGrant(func(g *store.Grant) { land(g.Subject) }) }},
+		{name: "inside the window, after the grant, before its code", want: map[string]string{"interactive": accessDenied, "prompt=none": accessDenied},
+			warn: "storing a code failed: the sign-in was revoked meanwhile",
+			hook: func(e *env, land func(string)) {
+				e.st.AfterCall("CreateGrant", func(context.Context) { land(e.grantSubject(lastGrant(e.st))) })
+			}},
 	} {
-		for _, flow := range []string{"interactive", "prompt=none"} {
-			t.Run(point.name+", "+flow, func(t *testing.T) {
-				var e *env
-				var callback func() *http.Response
-				if flow == "prompt=none" {
-					var res *http.Response
-					e, res = silentLogin(t, nil)
-					callback = func() *http.Response { return e.finish(t, res) }
-				} else {
-					e = newEnv(t)
-					c, cb := e.startLogin(t, nil)
-					callback = func() *http.Response { return e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}) }
+		for _, kind := range []string{"revoke-all", "revoke-user"} {
+			for _, flow := range []string{"interactive", "prompt=none"} {
+				want, ok := point.want[flow]
+				if !ok {
+					continue
 				}
-				var once atomic.Bool
-				revoked := errors.New("the revocation never ran")
-				e.st.AfterCall(point.after[flow], func(ctx context.Context) {
-					if once.CompareAndSwap(false, true) {
-						revoked = point.revoke(e, ctx)
+				t.Run(kind+" "+point.name+", "+flow, func(t *testing.T) {
+					var e *env
+					var callback func() *http.Response
+					if flow == "prompt=none" {
+						var res *http.Response
+						e, res = silentLogin(t, nil)
+						callback = func() *http.Response { return e.finish(t, res) }
+					} else {
+						e = newEnv(t)
+						c, cb := e.startLogin(t, nil)
+						callback = func() *http.Response { return e.do(t, "GET", "/callback/entra?"+cb.RawQuery, nil, []*http.Cookie{c}) }
+					}
+					var once atomic.Bool
+					revoked := errors.New("the revocation never ran")
+					// land records the revocation at an instant of its own: every clock reading before it
+					// is earlier than its cut-off, and every one after is later.
+					point.hook(e, func(subject string) {
+						if !once.CompareAndSwap(false, true) {
+							return
+						}
+						e.now = e.now.Add(time.Millisecond)
+						at := e.now
+						if kind == "revoke-all" {
+							revoked = e.st.RevokeAll(context.Background(), at, at)
+						} else {
+							revoked = e.st.RevokeSubject(context.Background(), subject, at, at)
+						}
+						e.now = e.now.Add(time.Millisecond)
+					})
+					logins, silents := len(e.auditEvents(t, "login")), len(e.auditEvents(t, "consent_silent"))
+					got := answerOf(t, callback())
+					if revoked != nil {
+						t.Fatal(revoked)
+					}
+					if logs := e.logs.String(); strings.Contains(logs, `"level":"ERROR"`) {
+						t.Errorf("an ERROR was logged:\n%s", logs)
+					}
+					if want == issued {
+						if got.error != "" || got.code == "" || got.state != "client-state" || got.iss != e.b.cfg.Issuer {
+							t.Fatalf("answer %+v, want a code with state and iss: a revocation before the window does not end the sign-in", got)
+						}
+						if id := lastGrant(e.st); e.grantGone(t, id) {
+							t.Errorf("the sign-in's grant %s is gone", id)
+						}
+						return
+					}
+					if got != refused(e, want) {
+						t.Fatalf("answer %+v, want %s with state and iss, and no code", got, want)
+					}
+					for _, id := range e.st.GrantIDs() {
+						if !e.grantGone(t, id) {
+							t.Errorf("grant %s outlived the revocation", id)
+						}
+					}
+					if want != accessDenied {
+						return
+					}
+					if recs := e.logRecords(t, point.warn); len(recs) != 1 || recs[0]["level"] != "WARN" {
+						t.Errorf("want one WARN %q, got %v", point.warn, recs)
+					}
+					// audited as the sign-in's own end: an interactive one's failed login, a silent one's refusal
+					name, reason := "login", "the sign-in was revoked meanwhile"
+					recs := e.auditEvents(t, name)[logins:]
+					if flow == "prompt=none" {
+						name, reason, recs = "consent_silent", "access_denied", e.auditEvents(t, "consent_silent")[silents:]
+					}
+					if len(recs) != 1 || recs[0]["outcome"] != "failure" || recs[0]["reason"] != reason {
+						t.Errorf("audited %s %v, want one failure with reason %q", name, recs, reason)
 					}
 				})
-				logins, silents := len(e.auditEvents(t, "login")), len(e.auditEvents(t, "consent_silent"))
-				got := answerOf(t, callback())
-				if revoked != nil {
-					t.Fatal(revoked)
-				}
-				if got != refused(e, "access_denied") {
-					t.Fatalf("answer %+v, want access_denied with state and iss, and no code", got)
-				}
-				for _, id := range e.st.GrantIDs() {
-					if !e.grantGone(t, id) {
-						t.Errorf("grant %s outlived the revocation", id)
-					}
-				}
-				if logs := e.logs.String(); strings.Contains(logs, `"level":"ERROR"`) {
-					t.Errorf("an ERROR was logged:\n%s", logs)
-				}
-				if recs := e.logRecords(t, point.warn); len(recs) != 1 || recs[0]["level"] != "WARN" {
-					t.Errorf("want one WARN %q, got %v", point.warn, recs)
-				}
-				// audited as the sign-in's own end: an interactive one's failed login, a silent one's refusal
-				name, reason := "login", "the sign-in was revoked meanwhile"
-				recs := e.auditEvents(t, name)[logins:]
-				if flow == "prompt=none" {
-					name, reason, recs = "consent_silent", "access_denied", e.auditEvents(t, "consent_silent")[silents:]
-				}
-				if len(recs) != 1 || recs[0]["outcome"] != "failure" || recs[0]["reason"] != reason {
-					t.Errorf("audited %s %v, want one failure with reason %q", name, recs, reason)
-				}
-			})
+			}
 		}
 	}
+}
+
+// grantSubject is the user key of grant id, "" when there is none.
+func (e *env) grantSubject(id string) string {
+	g, _ := e.st.Grant(context.Background(), id)
+	return g.Subject
+}
+
+// idpThen is an IdP that runs then with the identity once the IdP answered the callback, as the IdP
+// exchange returns. A second wrapper of the IdP after noRefreshToken (refresh_test.go).
+type idpThen struct {
+	IdP
+	then func(idp.Identity)
+}
+
+func (i idpThen) Callback(ctx context.Context, q url.Values, l idp.Login) (idp.Identity, idp.Tokens, error) {
+	id, toks, err := i.IdP.Callback(ctx, q, l)
+	if err == nil {
+		i.then(id)
+	}
+	return id, toks, err
 }
