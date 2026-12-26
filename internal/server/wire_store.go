@@ -175,7 +175,7 @@ func openStoreFor(ctx context.Context, cfg *config.Config, log *slog.Logger, rec
 // verify-full TLS, which config lists among its relaxations. The log names the database, never the
 // DSN.
 func openPostgres(ctx context.Context, cfg *config.Config, log *slog.Logger, mustExist bool) (*postgres.Store, error) {
-	st, err := postgres.Open(ctx, postgres.Options{DSN: cfg.StorePostgresDSN, AllowPlaintext: cfg.Dev, MustExist: mustExist})
+	st, err := postgres.Open(ctx, postgres.Options{DSN: cfg.StorePostgresDSN, AllowPlaintext: cfg.Dev, MustExist: mustExist, Log: log})
 	if err != nil {
 		if fix := operatorFix(err); mustExist && fix != "" {
 			return nil, fmt.Errorf("%s: %w; %s (see docs/how-to/postgres.md)", cfg.Values.NameAsGiven("store-postgres-dsn"), err, fix)
