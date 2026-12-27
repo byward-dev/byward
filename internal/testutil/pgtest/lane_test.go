@@ -69,7 +69,7 @@ func postgresTests(t *testing.T, root string) []pgTest {
 		}
 		byDir[path.Dir(rel)] = append(byDir[path.Dir(rel)], file{f, built})
 	}
-	// The functions of pgtest's non-test files that reach PostgreSQL, unexported ones included, for
+	// The functions and variables of pgtest's non-test files that reach PostgreSQL, unexported ones included, for
 	// pgtest's own tests, which may call any of them.
 	reach := pgtestReach(t, filepath.Join(root, "internal", "testutil", "pgtest"))
 	var found []pgTest
@@ -98,27 +98,11 @@ func postgresTests(t *testing.T, root string) []pgTest {
 				})
 			}
 			for _, decl := range f.f.Decls {
-				switch d := decl.(type) {
-				case *ast.FuncDecl:
-					if d.Body == nil {
-						continue
-					}
-					if d.Recv == nil && strings.HasPrefix(d.Name.Name, "Test") {
-						tests[d.Name.Name] = tests[d.Name.Name] || f.built
-					}
-					read(d.Name.Name, d.Body)
-				case *ast.GenDecl: // a package variable such as var need = pgtest.Require
-					for _, spec := range d.Specs {
-						if v, ok := spec.(*ast.ValueSpec); ok {
-							for _, n := range v.Names {
-								for _, value := range v.Values {
-									read(n.Name, value)
-								}
-							}
-						}
-					}
+				if d, ok := decl.(*ast.FuncDecl); ok && d.Body != nil && d.Recv == nil && strings.HasPrefix(d.Name.Name, "Test") {
+					tests[d.Name.Name] = tests[d.Name.Name] || f.built
 				}
 			}
+			gosource.EachDecl(f.f, read) // functions, methods, and package variables such as var need = pgtest.Require
 		}
 		for changed := true; changed; { // a function needs PostgreSQL if one it refers to does
 			changed = false
@@ -147,7 +131,7 @@ func pgtestReach(t *testing.T, dir string) []string {
 	t.Helper()
 	refs := map[string][]string{}
 	needs := map[string]bool{"Require": true, "start": true}
-	methods := map[string]bool{}
+	methods, funcs := map[string]bool{}, map[string]bool{} // a method may share a function's name
 	read := func(name string, body ast.Node) {
 		ast.Inspect(body, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
@@ -162,27 +146,13 @@ func pgtestReach(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 		for _, decl := range f.Decls {
-			switch d := decl.(type) {
-			case *ast.FuncDecl:
-				if d.Body == nil {
-					continue
-				}
-				if d.Recv != nil {
-					methods[d.Name.Name] = true
-				}
-				read(d.Name.Name, d.Body)
-			case *ast.GenDecl: // var Dial = func(t testing.TB) { start(t) }
-				for _, spec := range d.Specs {
-					if v, ok := spec.(*ast.ValueSpec); ok {
-						for _, n := range v.Names {
-							for _, value := range v.Values {
-								read(n.Name, value)
-							}
-						}
-					}
-				}
+			if d, ok := decl.(*ast.FuncDecl); ok && d.Recv != nil {
+				methods[d.Name.Name] = true
+			} else if ok {
+				funcs[d.Name.Name] = true
 			}
 		}
+		gosource.EachDecl(f, read) // var Dial = func(t testing.TB) { start(t) } too
 	}
 	for changed := true; changed; {
 		changed = false
@@ -192,7 +162,7 @@ func pgtestReach(t *testing.T, dir string) []string {
 			}
 		}
 	}
-	out := slices.DeleteFunc(slices.Collect(maps.Keys(needs)), func(n string) bool { return methods[n] })
+	out := slices.DeleteFunc(slices.Collect(maps.Keys(needs)), func(n string) bool { return methods[n] && !funcs[n] })
 	slices.Sort(out)
 	return out
 }
@@ -291,7 +261,7 @@ func TestThePostgresLaneRunsEveryTestThatNeedsPostgreSQL(t *testing.T) {
 	run, dirs := laneSelection(t, string(mise))
 	gaps := laneGaps(tests, run, dirs)
 	if got := slices.DeleteFunc(pgtestReach(t, "."), func(n string) bool { return !ast.IsExported(n) }); !slices.Equal(got, pgCalls) {
-		gaps = append(gaps, fmt.Sprintf("pgtest's exported functions that reach PostgreSQL are %v, but pgCalls lists %v: list them all, so the scan finds a test that calls one", got, pgCalls))
+		gaps = append(gaps, fmt.Sprintf("pgtest's exported functions and variables that reach PostgreSQL are %v, but pgCalls lists %v: list them all, so the scan finds a test that calls one", got, pgCalls))
 	}
 	for _, rel := range pgtestImporters(t, root) {
 		gaps = append(gaps, rel+" imports pgtest outside a _test.go: keep PostgreSQL helpers in test files, which the scan reads")
@@ -400,12 +370,14 @@ func Open(t testing.TB) { open1(t) }
 func Boot(t testing.TB) { (&Server{}).boot(t) }
 func (s *Server) boot(t testing.TB) { start(t) }
 var Dial = func(t testing.TB) { start(t) }
+func DSN(t testing.TB) { Start(t) }
+func (s *Server) DSN() string { return "" }
 func open1(t testing.TB) { open2(t) }
 func open2(t testing.TB) { Start(t) }
 func ClearEnv(t testing.TB) {}
 func (s *Server) Pooler(t testing.TB) { start(t) }
 `)
-	if got, want := pgtestReach(t, filepath.Join(root, "internal", "testutil", "pgtest")), []string{"Boot", "Dial", "Open", "Require", "Start", "open1", "open2", "start", "startShort"}; !slices.Equal(got, want) {
+	if got, want := pgtestReach(t, filepath.Join(root, "internal", "testutil", "pgtest")), []string{"Boot", "DSN", "Dial", "Open", "Require", "Start", "open1", "open2", "start", "startShort"}; !slices.Equal(got, want) {
 		t.Fatalf("pgtest's functions that reach PostgreSQL: %v, want %v", got, want)
 	}
 	write("c/c_test.go", `package c

@@ -98,6 +98,26 @@ func StringConsts(t testing.TB, gd *ast.GenDecl) [][2]string {
 	return out
 }
 
+// EachDecl calls visit with each function or method body of f and each spec of its package-level
+// vars and consts, and their owner: the function's or method's name, or the spec's first name. The
+// source scans that credit what they find to a declaration share it.
+func EachDecl(f *ast.File, visit func(owner string, n ast.Node)) {
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				visit(d.Name.Name, d.Body)
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				if vs, ok := spec.(*ast.ValueSpec); ok {
+					visit(vs.Names[0].Name, vs)
+				}
+			}
+		}
+	}
+}
+
 // ImportName is the name f refers to the package at path by: its import's alias ("." for a dot
 // import, "_" for a blank one), or else the path's last element, which is the package name of every
 // package these scans look for. It is "" when f does not import path.

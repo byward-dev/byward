@@ -1,6 +1,7 @@
 package gosource
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -77,6 +78,28 @@ func TestStringConstsReadsAConstBlocksPlainStringLiterals(t *testing.T) {
 		if len(rep.Fatals) != 1 || !strings.Contains(rep.Fatals[0], "not a plain string literal") {
 			t.Errorf("%q: fatals %q, want one naming a constant that is not a plain string literal", src, rep.Fatals)
 		}
+	}
+}
+
+// EachDecl visits each function and method body, by its name, and each var or const spec, by its first
+// name; not imports, types, or a function without a body.
+func TestEachDeclVisitsEachBodyAndValueSpecByItsOwner(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", `package x
+import "fmt"
+type T struct{}
+func (T) M() { fmt.Println() }
+func F() {}
+func external()
+var V, W = 1, 2
+const C = "c"
+`, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	EachDecl(f, func(owner string, n ast.Node) { got = append(got, fmt.Sprintf("%s %T", owner, n)) })
+	if want := []string{"M *ast.BlockStmt", "F *ast.BlockStmt", "V *ast.ValueSpec", "C *ast.ValueSpec"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 

@@ -43,10 +43,12 @@ lane="$(dirname "$script")/postgres-lane.sh"
 mkdir "$tmp/bin"
 # case name | what the fake go prints | its exit | want exit | want output (grep -E)
 lanecase() {
-  printf '#!/bin/sh\nprintf "%%b" "%s"\nexit %s\n' "$2" "$3" > "$tmp/bin/go"
+  # go env GOFLAGS answers as go does: the variable, or else the go env file's value (FAKEGOENV).
+  # shellcheck disable=SC2016 # the fake go expands these, not this shell
+  printf '#!/bin/sh\n[ "$1" = env ] && { printf "%%s\\n" "${GOFLAGS:-${FAKEGOENV-}}"; exit 0; }\nprintf "%%b" "%s"\nexit %s\n' "$2" "$3" > "$tmp/bin/go"
   chmod +x "$tmp/bin/go"
   set +e
-  out=$(PATH="$tmp/bin:$PATH" GOFLAGS="$goflags" sh "$lane" test -v ./x/ 2>&1)
+  out=$(PATH="$tmp/bin:$PATH" GOFLAGS="$goflags" FAKEGOENV="$goenv" sh "$lane" test -v ./x/ 2>&1)
   code=$?
   set -e
   if [ "$code" -ne "$4" ] || ! printf '%s\n' "$out" | grep -Eq "$5"; then
@@ -55,13 +57,18 @@ lanecase() {
   fi
 }
 goflags=
+goenv=
 lanecase ran        '--- PASS: TestIntegrationA (1.00s)\\n' 0 0 'TestIntegrationA.*|1 tests ran'
 lanecase go-failed  '--- FAIL: TestIntegrationA (1.00s)\\n' 1 1 'FAIL: TestIntegrationA'
 lanecase silent     ''                                    0 2 'no test passed'
 lanecase all-skip   '--- SKIP: TestIntegrationA (0.00s)\\n' 0 1 'SKIP: TestIntegrationA'
-for goflags in -skip=TestIntegrationB -run=TestIntegrationA '-modcacherw -short' -test.skip=B; do
+for goflags in -skip=TestIntegrationB -run=TestIntegrationA '-modcacherw -short' -test.skip=B -list=.; do
   lanecase "GOFLAGS=$goflags" '--- PASS: TestIntegrationA (1.00s)\\n' 0 2 'GOFLAGS .* selects tests'
 done
+goflags=
+goenv=-skip=TestIntegrationB
+lanecase "go env -w GOFLAGS=$goenv" '--- PASS: TestIntegrationA (1.00s)\\n' 0 2 'GOFLAGS .* selects tests'
+goenv=
 goflags=-modcacherw
 lanecase "GOFLAGS=$goflags" '--- PASS: TestIntegrationA (1.00s)\\n' 0 0 '1 tests ran'
 goflags=

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // A variableNaming is a place in a function that names a setting by its variable whatever the
@@ -298,7 +300,7 @@ func TestOutsideConfigASecretTheEnvironmentMayHoldIsNamedAsGiven(t *testing.T) {
 		if strings.HasPrefix(rel, "internal/config/") {
 			return // TestNoRefusalNamesASettingByItsVariableWhateverTheSource
 		}
-		eachDecl(f, func(owner string, n ast.Node) {
+		gosource.EachDecl(f, func(owner string, n ast.Node) {
 			ast.Inspect(n, func(n ast.Node) bool {
 				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 					for _, v := range spelledVariables(t, lit.Value, names) {

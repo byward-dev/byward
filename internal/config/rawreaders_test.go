@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // rawReaders are the functions besides the parsers (parse… and Parse…) that may call raw: the shape's
@@ -128,6 +130,6 @@ func rawReadsOf(t *testing.T, name string, src any) []rawRead {
 			return true
 		})
 	}
-	eachDecl(f, scan)
+	gosource.EachDecl(f, scan)
 	return out
 }

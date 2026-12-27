@@ -510,7 +510,7 @@ func urlReadsOf(name string, src any) (urlReads, error) {
 			}
 		}
 	}
-	eachDecl(file, check)
+	gosource.EachDecl(file, check)
 	return reads, nil
 }
 

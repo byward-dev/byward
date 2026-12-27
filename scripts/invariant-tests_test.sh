@@ -30,14 +30,16 @@ repo() {
 # fake OUTPUT EXIT: a go that records its arguments and prints OUTPUT (printf %b), then exits EXIT.
 mkdir "$tmp/bin"
 fake() {
-  printf '#!/bin/sh\necho "$*" > "%s/args"\nprintf "%%b" "%s"\nexit %s\n' "$tmp" "$1" "$2" > "$tmp/bin/go"
+  # go env GOFLAGS answers as go does: the variable, or else the go env file's value (FAKEGOENV).
+  # shellcheck disable=SC2016 # the fake go expands these, not this shell
+  printf '#!/bin/sh\n[ "$1" = env ] && { printf "%%s\\n" "${GOFLAGS:-${FAKEGOENV-}}"; exit 0; }\necho "$*" > "%s/args"\nprintf "%%b" "%s"\nexit %s\n' "$tmp" "$1" "$2" > "$tmp/bin/go"
   chmod +x "$tmp/bin/go"
 }
 
 # check NAME WANT_EXIT WANT_OUTPUT: run the script on the fixture with the fake go.
 check() {
   set +e
-  out=$(PATH="$tmp/bin:$PATH" GOFLAGS="$goflags" sh "$script" "$tmp/r" 2>&1)
+  out=$(PATH="$tmp/bin:$PATH" GOFLAGS="$goflags" FAKEGOENV="$goenv" sh "$script" "$tmp/r" 2>&1)
   code=$?
   set -e
   if [ "$code" -ne "$2" ] || ! printf '%s\n' "$out" | grep -Eq "$3"; then
@@ -47,11 +49,17 @@ check() {
 }
 
 goflags=
+goenv=
 pass='--- PASS: TestA (0.01s)\\n--- PASS: TestB (0.01s)\\nok  \\tx\\t0.1s\\n'
 repo '^TestIntegrationP$' TestA TestB TestIntegrationP
 fake "$pass" 0
-goflags=-skip=TestB
-check "GOFLAGS drops a cited test" 2 'GOFLAGS .* selects tests'
+for goflags in -skip=TestB -run=TestA '-modcacherw -short' -test.skip=B -list=.; do
+  check "GOFLAGS=$goflags" 2 'GOFLAGS .* selects tests'
+done
+goflags=
+goenv=-skip=TestB
+check "GOFLAGS set with go env -w drops a cited test" 2 'GOFLAGS .* selects tests'
+goenv=
 goflags=-modcacherw
 check "GOFLAGS that selects nothing" 0 '2 cited tests passed'
 goflags=
