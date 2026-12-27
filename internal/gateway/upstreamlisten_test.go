@@ -120,7 +120,7 @@ func listenedGateway(t *testing.T, f http.Handler, ttl time.Duration, edit func(
 
 // upstreamListenBody is the body of every upstream listen: every list kind, and byward's own _meta,
 // never a client's.
-const upstreamListenBody = `{"id":1,"jsonrpc":"2.0","method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"notifications":{"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}}}`
+const upstreamListenBody = `{"id":1,"jsonrpc":"2.0","method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"byward-gateway","version":"1"},"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"notifications":{"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}}}`
 
 // opened opens subject's listen at srv and returns its stream's close.
 func opened(t *testing.T, srv *httptest.Server, subject string) (data <-chan string, closeIt func()) {

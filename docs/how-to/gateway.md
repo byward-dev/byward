@@ -312,7 +312,7 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
 - **A gateway resource in front of another byward's gateway resource refuses its parked calls'
   states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's
   answer is refused as `-32602` here and the call ends without the user's input
-  ([security posture](../security-posture.md#known-gaps)).
+  ([security posture](../security-posture.md#known-gaps), [#1207](https://github.com/byward-dev/byward/issues/1207)).
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
   8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.

@@ -25,11 +25,11 @@ type upstreamListen struct {
 }
 
 // upstreamListenParams are the params of an upstream listen: every list change byward tells clients
-// of (listenKeys), with the _meta of byward's own requests, never a client's (#1168): what one
-// client's stream asked for is not what the next one asks.
+// of (listenKeys), with the probe's _meta, byward's own, never a client's (#1168): what one client's
+// stream asked for is not what the next one asks.
 var upstreamListenParams = map[string]json.RawMessage{
 	"notifications": json.RawMessage(`{"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}`),
-	"_meta":         modernParams(nil, sessionState{})["_meta"],
+	"_meta":         probeMeta,
 }
 
 // errListenEnded is an upstream listen that ended without an error of its own.

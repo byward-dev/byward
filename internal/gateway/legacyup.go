@@ -207,7 +207,7 @@ var gatewayInfo = json.RawMessage(`{"name":"byward-gateway","version":"1"}`)
 // probeMeta is the _meta of the probe: byward's own, never the caller's, which an upstream may refuse
 // and so be taken for 2025-11-25 for every caller (#1168). It is the _meta modernParams gives a
 // 2025-11-25 caller's requests, with gatewayInfo; the stdio bridge's probe (stdio.probeRequest) sends
-// the same keys.
+// the same keys. An upstream listen sends it too (upstreamListenParams).
 var probeMeta = modernParams(nil, sessionState{Info: gatewayInfo})["_meta"]
 
 // probe sends a Version server/discover, with probeMeta. A result that lists Version is a modern upstream. A
