@@ -61,6 +61,8 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"EveryTableIsCollectedOrBounded", everyTableIsCollectedOrBounded},
 		{"CollectSkipsWhileAnotherReplicaCollects", collectSkipsWhileAnotherReplicaCollects},
 		{"ACollectionCutShortKeepsWhatItDeleted", aCollectionCutShortKeepsWhatItDeleted},
+		{"ARestartedReplicasCollectionMarksItForARestore", aRestartedReplicasCollectionMarksItForARestore},
+		{"ACollectionSkipsARowAWriteHolds", aCollectionSkipsARowAWriteHolds},
 		{"VerifyFullRefusesAnotherCAOrHostName", verifyFullRefusesAnotherCAOrHostName},
 		{"PingAnswersWhileOpenAndFailsAfterClose", pingAnswersWhileOpenAndFailsAfterClose},
 		{"EmptyIdPTokensReadBackAsNone", emptyIdPTokensReadBackAsNone},
@@ -499,8 +501,8 @@ func storeWrites(t *testing.T, c *pgx.Conn) (n int64) {
 }
 
 // Restore detection reads the store_writes sequence (ADR-0007 §9): every committed write takes a
-// value from it; a refused write commits nothing and takes none, and nor does a collection, whose
-// many passes on a backlog would push the sequence past a restore (#1180).
+// value from it, and so does a collection, once however many passes it runs (#1180); a refused
+// write commits nothing and takes none.
 func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	c := srv.conn(t, db)
@@ -509,14 +511,23 @@ func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 	_, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0)
 	must(t, err)
 	must(t, s.Collect(ctx, t0))
-	if got := writes(); got != start+1 {
-		t.Fatalf("store_writes = %d after a grant and a collection, want %d", got, start+1)
+	if got := writes(); got != start+2 {
+		t.Fatalf("store_writes = %d after a grant and a collection, want %d", got, start+2)
 	}
 	if _, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0); !errors.Is(err, store.ErrExists) {
 		t.Fatalf("second CreateGrant: %v, want ErrExists", err)
 	}
-	if got := writes(); got != start+1 {
-		t.Fatalf("store_writes = %d after a refused write, want %d", got, start+1)
+	if got := writes(); got != start+2 {
+		t.Fatalf("store_writes = %d after a refused write, want %d", got, start+2)
+	}
+	for i := range 5 {
+		must(t, s.SpendLogin(ctx, sha256.Sum256([]byte(fmt.Sprint("w", i))), t0, t0.Add(time.Minute)))
+	}
+	before := writes()
+	passes, err := s.collect(ctx, t0.Add(time.Hour), 2)
+	must(t, err)
+	if got := writes(); passes != 14 || got != before {
+		t.Fatalf("a collection's %d passes took %d store_writes values, want 14 passes and none", passes, got-before)
 	}
 }
 
@@ -781,6 +792,47 @@ func aReplicasFirstCheckFindsARestore(t *testing.T, srv *server) {
 	}
 	if _, found, err := s.FindRestore(ctx); err != nil || found {
 		t.Fatalf("the check after the new epoch: found=%v, %v; want none", found, err)
+	}
+}
+
+// A collection skips an expired row that a write holds, instead of waiting on it (#1180): the next
+// collection gets it.
+func aCollectionSkipsARowAWriteHolds(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	held := sha256.Sum256([]byte("held"))
+	must(t, s.SpendLogin(ctx, held, t0, t0.Add(time.Minute)))
+	must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("free")), t0, t0.Add(time.Minute)))
+	holder, c := srv.conn(t, db), srv.conn(t, db)
+	tx, err := holder.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT 1 FROM spent_logins WHERE hash = $1 FOR UPDATE", held[:])
+	must(t, err)
+
+	quick, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := s.collect(quick, t0.Add(time.Hour), collectBatch); err != nil {
+		t.Fatalf("collect with a row held: %v, want it skipped, not waited on", err)
+	}
+	if n := count(t, c, "spent_logins"); n != 1 {
+		t.Fatalf("%d spent logins left, want only the held one", n)
+	}
+}
+
+// A replica restarted after the copy, which has made no write of its own, still finds the restore:
+// its first collection gave it a mark (#1180). Without it, refresh tokens rotated or revoked after
+// the copy would work again, and no store_restored event would be recorded.
+func aRestartedReplicasCollectionMarksItForARestore(t *testing.T, srv *server) {
+	a, db := srv.open(t)
+	dump := copyOf(t, srv, db)
+	_, _, err := a.CreateGrant(ctx, grant("g", "tid:a"), 0)
+	must(t, err)
+	must(t, a.Close())
+	b := srv.openOn(t, db)      // the restarted replica
+	must(t, b.Collect(ctx, t0)) // runBackground collects at once
+	restoreCopy(t, srv, db, dump)
+	if restored, epoch, err := b.CheckRestore(ctx); err != nil || !restored || epoch != 2 {
+		t.Fatalf("a restore after a restarted replica's collection: restored=%v epoch=%d, %v; want epoch 2 started", restored, epoch, err)
 	}
 }
 

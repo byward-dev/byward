@@ -1,6 +1,6 @@
 # ADR-0007: State and storage — one store interface, embedded SQLite by default
 
-- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; clarified 2026-11-07 (#150); amended 2026-11-13 (#227), 2026-11-14 (#365), 2026-12-27 (#1180); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #6 (F5)
 
@@ -129,6 +129,12 @@ wiring, restore detection and docs).
    restore, recorded with the reason `operator new-epoch`; it also covers replicas that were not
    running during the restore. A per-replica counter file (`BYWARD_STORE_COUNTER_FILE`) for
    PostgreSQL was considered optional and is not built.
+   _Amended 2026-12-27 (#1180):_ not every transaction takes a `store_writes` value. A collection
+   deletes expired rows 10000 at a time, each pass committed on its own, and takes one value per
+   collection, not per pass. The shared rate limits' sweep (#902) runs every second and takes none.
+   A backlog runs many passes between two restore checks, and taking a value in each could push the
+   sequence back above a replica's mark after a restore, so the check would miss it. The one value per
+   collection stays: it is the mark of a replica that has made no write of its own since it started.
 6. **Several replicas.** All replicas share the sealing and assertion keys (§5 still holds: keys
    never live in the store). The JTI replay cache moves into the store. A stdio upstream with the
    PostgreSQL store is refused at startup (§4). Per-IP rate limits, and the On-Behalf-Of and CIMD

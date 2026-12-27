@@ -10,7 +10,7 @@ import (
 
 // Restore detection (ADR-0007 §9, amended for #227). Every write transaction takes a value from the
 // store_writes sequence (writes to UNLOGGED tables skip store_writes: the rate limits', ratelimit.go;
-// so do the collection's passes, which only delete expired rows: postgres.go collect),
+// so do the collection's passes, which only delete expired rows: each Collect takes one value),
 // and pg_dump saves the sequence with the data. Each replica keeps the highest
 // value of its own transactions that committed: a sequence that reads lower than that came back from
 // an older copy. Values of transactions that did not commit are never used: after a crash the

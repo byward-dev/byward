@@ -468,7 +468,14 @@ const collectBatch = 10000
 // Collect implements store.Collector. It runs READ COMMITTED: it deletes only expired rows, which no
 // SERIALIZABLE write depends on, so it needs no serialization and never aborts one. When another
 // replica holds the try-lock, it returns nil having deleted nothing.
+//
+// Each call first commits one store_writes value, even when another replica collects: it is the
+// mark of a replica that has made no write of its own since it started, so a restore after its
+// first collection is still found (ADR-0007 §9). One per call, not one per pass (collect).
 func (s *Store) Collect(ctx context.Context, now time.Time) error {
+	if err := s.inTx(ctx, pgx.ReadCommitted, func(pgx.Tx) error { return nil }); err != nil {
+		return fmt.Errorf("postgres store: collect: %w", err)
+	}
 	_, err := s.collect(ctx, now, collectBatch)
 	return err
 }
@@ -478,7 +485,8 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 // what it deleted, and the next one goes on from there. It stops when another replica holds
 // collectLock. It reports the passes run. A pass takes no store_writes value, as the rate limits'
 // sweep does not (ratelimit.go): a backlog's many passes would push the sequence past a restore
-// before CheckRestore sees it, and an expired row is no write a restore must find.
+// before CheckRestore sees it, and an expired row is no write a restore must find. Collect takes
+// the one value a collection needs.
 func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes int, err error) {
 	n := ts(now)
 	for _, q := range []struct {
