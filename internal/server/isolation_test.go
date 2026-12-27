@@ -163,8 +163,9 @@ func TestAnExtraPathMustExistAndIsAllowedWithItsAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []isolation.Rule{{Path: resolved(t, ro), Access: isolation.ReadExecUnix}, {Path: resolved(t, rw), Access: isolation.Full},
-		{Path: resolved(t, roFile), Access: isolation.ReadExecUnix}, {Path: resolved(t, rwFile), Access: isolation.Full}}
+	// Each is exact: the launcher follows no link in it, so a link planted later cannot move it (#1165).
+	want := []isolation.Rule{{Path: resolved(t, ro), Access: isolation.ReadExecUnix, Exact: true}, {Path: resolved(t, rw), Access: isolation.Full, Exact: true},
+		{Path: resolved(t, roFile), Access: isolation.ReadExecUnix, Exact: true}, {Path: resolved(t, rwFile), Access: isolation.Full, Exact: true}}
 	if !slices.Equal(iso.Paths, want) {
 		t.Fatalf("rules %v, want %v", iso.Paths, want)
 	}
@@ -172,6 +173,58 @@ func TestAnExtraPathMustExistAndIsAllowedWithItsAccess(t *testing.T) {
 	if _, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); err == nil || !strings.Contains(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: "+filepath.Join(ro, "missing")+" cannot be allowed: no such file or directory") {
 		t.Fatalf("a missing extra path: %v, want a refusal naming the setting and the entry", err)
 	}
+}
+
+// An extra path that is a read-write one or inside it is refused in every mode (#1165): an upstream
+// process could replace it with a link that the next process's rule would follow. A read-write path
+// inside a read-only one, or beside another, is not refused.
+func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
+	data := t.TempDir()
+	models, cache := filepath.Join(data, "models"), filepath.Join(data, "cache")
+	for _, d := range []string{models, cache} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkedModels, linkedData := linkTo(t, models), linkTo(t, data)
+	cases := []struct {
+		name  string
+		paths []config.IsolationPath
+		want  string // the refusal after the setting's name; "" for none
+	}{
+		{"read-only inside read-write", []config.IsolationPath{{Path: data, Write: true}, {Path: models}}, models + " is inside " + data + ", which is read-write"},
+		{"read-write inside read-write", []config.IsolationPath{{Path: data, Write: true}, {Path: cache, Write: true}}, cache + " is inside " + data + ", which is read-write"},
+		{"listed before the read-write one", []config.IsolationPath{{Path: models}, {Path: data, Write: true}}, models + " is inside " + data + ", which is read-write"},
+		{"the read-write path again, read-only", []config.IsolationPath{{Path: data, Write: true}, {Path: data}}, data + " is also listed read-write, as " + data},
+		{"a path inside it, through a link", []config.IsolationPath{{Path: data, Write: true}, {Path: linkedModels}}, linkedModels + " is inside " + data + ", which is read-write"},
+		{"the read-write path again, through a link", []config.IsolationPath{{Path: data, Write: true}, {Path: linkedData}}, linkedData + " is also listed read-write, as " + data},
+		{"read-write inside read-only", []config.IsolationPath{{Path: data}, {Path: cache, Write: true}}, ""},
+		{"read-write beside read-write", []config.IsolationPath{{Path: models, Write: true}, {Path: cache, Write: true}}, ""},
+	}
+	for _, mode := range []string{"auto", "on"} {
+		for _, c := range cases {
+			cfg := isolationCfg(t, mode)
+			cfg.Resources[0].Upstream.StdioIsolationPaths = c.paths
+			_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("%s, %s: %v, want it planned", mode, c.name, err)
+			case c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION_PATHS: ") || !strings.Contains(err.Error(), c.want) ||
+				!strings.HasSuffix(err.Error(), "an upstream process could replace it with a symbolic link, which the next process's rule would follow: remove one of them")):
+				t.Errorf("%s, %s: %v, want a refusal containing %q", mode, c.name, err, c.want)
+			}
+		}
+	}
+}
+
+// linkTo is a new symbolic link to p.
+func linkTo(t *testing.T, p string) string {
+	t.Helper()
+	l := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(p, l); err != nil {
+		t.Fatal(err)
+	}
+	return l
 }
 
 // fileIn writes x, readable by its owner only, to the file name in dir and returns its path.
@@ -324,9 +377,10 @@ func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A directory argument is added itself, never its parent.
-	want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec}, {Path: resolved(t, filepath.Dir(script)), Access: isolation.ReadExec},
-		{Path: resolved(t, data), Access: isolation.ReadExec}}
+	// A directory argument is added itself, never its parent. Each is exact, as an extra path is, so
+	// a link planted there fails the rule instead of moving it (#1165).
+	want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec, Exact: true},
+		{Path: resolved(t, filepath.Dir(script)), Access: isolation.ReadExec, Exact: true}, {Path: resolved(t, data), Access: isolation.ReadExec, Exact: true}}
 	if !slices.Equal(iso.Paths, want) {
 		t.Fatalf("rules %v, want the command's and the script's directories and the directory argument, %v", iso.Paths, want)
 	}
@@ -368,7 +422,7 @@ func TestACommandFoundOnTheOperatorsPathIsAddedWithoutShowingItsDirectory(t *tes
 	if err != nil || len(findings) != 2 {
 		t.Fatalf("findings %+v, err %v; want the pass and one added directory", findings, err)
 	}
-	if want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec}}; !slices.Equal(iso.Paths, want) {
+	if want := []isolation.Rule{{Path: resolved(t, filepath.Dir(cmd)), Access: isolation.ReadExec, Exact: true}}; !slices.Equal(iso.Paths, want) {
 		t.Fatalf("rules %v, want the hidden directory added, %v", iso.Paths, want)
 	}
 	if strings.Contains(findings[1].message, filepath.Dir(cmd)) || strings.Contains(findings[1].message, resolved(t, filepath.Dir(cmd))) ||

@@ -67,6 +67,17 @@ instead. Remove the query and fragment from the URL. If the upstream needs a fix
 as a read-only mode, set it in the upstream's own configuration, since any client can send a query
 to it through byward. Run `byward check --offline` with the new release's image before you switch.
 
+## v0.10: an extra path inside a `:rw` extra path stops startup
+
+With stdio isolation in effect, an entry of `BYWARD_STDIO_ISOLATION_PATHS` (or a resource's
+`stdio-isolation-paths`) that is a `:rw` entry or inside one stops startup, in every mode, and
+`byward check --offline` reports it, naming both entries (#1165). With `/srv/data:rw,/srv/data/models`,
+one upstream process could replace `/srv/data/models` with a symbolic link and the next process,
+another user's, would be allowed whatever the link points to. The `:rw` entry already allows reading
+everything inside it: drop the inner entry, or move the read-only directory beside the writable one
+and list both. A process whose extra path has since become a symbolic link now fails to start,
+naming the path, instead of being allowed the link's target.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

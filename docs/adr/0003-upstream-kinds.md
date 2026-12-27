@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846) and 2026-12-06 (#851), 2026-12-27 (#1166); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166) and 2026-12-27 (#1165); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -162,6 +162,18 @@ in the issue's Evidence section.
 
    - A default path that does not exist (`/lib32` on most images) is skipped.
    - An extra path must exist at startup, or startup refuses, naming the entry.
+   - **2026-12-27 (#1165):** an extra path that is a `:rw` one, or inside it, is refused in every
+     mode, naming both entries. byward resolves the extra paths once, at startup, but the launcher
+     opens each rule's path again for every process. A process could replace the inner path with a
+     symbolic link, and the next process, another user's, would be allowed the link's target. The
+     check compares one upstream's extra paths only; across upstreams the launcher's refusal of a
+     link is what holds (Known gaps).
+   - **2026-12-27 (#1165):** the launcher opens each extra path, and each directory `auto` adds for
+     the command and its absolute-path arguments, with `openat2` and `RESOLVE_NO_SYMLINKS`, so a link
+     in any component fails the rule (ELOOP) and the start with it. Both are resolved at startup. A socket or a device listed as an extra path still works. `O_NOFOLLOW` would not do: with
+     `O_PATH` it opens a final link itself, and it follows a link in an earlier component. The
+     default paths still follow links, since `/lib` and `/bin` are links on merged-usr hosts; no
+     process can write where they are.
    - `HOME` and `TMPDIR` are `{session_dir}/home` and `{session_dir}/tmp`. With isolation on, the
      operator's env file may not set them: startup refuses it, naming the variable. A `HOME` outside
      the rules would fail at a server's first write, in a way that names no cause.

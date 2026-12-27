@@ -17,6 +17,7 @@
 //	chmod PATH    make PATH mode 0666, print "ok" or "error <reason>"
 //	chtimes PATH  set PATH's access and modification times to the epoch, print "ok" or "error <reason>"
 //	chown PATH    give PATH to the process's own uid and gid, print "ok" or "error <reason>"
+//	relink PATH TARGET  remove PATH and make it a symbolic link to TARGET, print "ok" or "error <reason>"
 //	nonewprivs    print the NoNewPrivs line of /proc/self/status
 //	tokenat PATH  ask the token socket at PATH, as "token" asks its own
 //	kill PID      send signal 0 to PID, print "ok" or "error <reason>"
@@ -204,6 +205,13 @@ func main() {
 			reply(outcome(err))
 		case "write":
 			reply(outcome(os.WriteFile(arg, []byte("x"), 0o600)))
+		case "relink":
+			path, target, _ := strings.Cut(arg, " ")
+			err := os.RemoveAll(path)
+			if err == nil {
+				err = os.Symlink(target, path)
+			}
+			reply(outcome(err))
 		case "readlink":
 			_, err := os.Readlink(arg)
 			reply(outcome(err))
@@ -337,6 +345,7 @@ var probeTools bool
 //	closestdout  close stdout and keep reading stdin
 //	open         "ok" if params.path opens, else "error" and why
 //	tokenat      the answer of the token socket at params.path, or "error" and why
+//	relink       replace params.path with a symbolic link to params.target: "ok", or "error" and why
 //
 // A response from the client is matched to an "ask" or an "elicit" tools/call by id; others are kept for "last".
 // Notifications are ignored.
@@ -575,6 +584,14 @@ func serveMCP() {
 		case "open", "tokenat":
 			text, _ := probeTool(m.Method, m.Params)
 			result(m.ID, text)
+		case "relink":
+			var p struct{ Path, Target string }
+			_ = json.Unmarshal(m.Params, &p)
+			err := os.RemoveAll(p.Path)
+			if err == nil {
+				err = os.Symlink(p.Target, p.Path)
+			}
+			result(m.ID, outcome(err))
 		default:
 			write(message{ID: m.ID, Error: methodNotFound})
 		}

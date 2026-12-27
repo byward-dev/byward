@@ -295,3 +295,43 @@ func TestAnExtraPathTheLauncherCannotAddFailsTheStartNamingIt(t *testing.T) {
 	}
 	h.wantNothingLeft(t, tmp)
 }
+
+// An earlier process cannot move a later process's rule (#1165). With data read-write and data/models
+// read-only, a pair the start now refuses to plan, the first process replaces data/models with a link
+// to a directory outside the rules. The next process's start fails on that rule, naming it, instead
+// of allowing the link's target.
+func TestALinkAnEarlierProcessPlantsFailsTheNextProcesssRuleInsteadOfMovingIt(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir()) // as startup resolves an extra path; TMPDIR may be a link
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := filepath.Join(data, "models")
+	if err := os.Mkdir(models, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secret := secretFile(t, "k1")
+	tmp := t.TempDir()
+	h := isolatedHarness(t, func(c *Config) {
+		c.TempDir = tmp
+		c.Isolation.Paths = append(c.Isolation.Paths, isolation.Rule{Path: data, Access: isolation.Full, Exact: true},
+			isolation.Rule{Path: models, Access: isolation.ReadExecUnix, Exact: true})
+	})
+	first := h.get(t, "a1", alice)
+	if got := call(t, first, "open "+secret); !strings.HasPrefix(got, "error ") {
+		t.Fatalf("the first process read %s: %q, so isolation is not in effect", secret, got)
+	}
+	if got := call(t, first, "relink "+models+" "+filepath.Dir(secret)); got != "ok" {
+		t.Fatalf("relink %s: %q", models, got)
+	}
+	next, release, err := h.m.Get(t.Context(), "b1", bob)
+	if err == nil {
+		defer release()
+		t.Fatalf("the next process started; its read of %s: %q", secret, call(t, next, "open "+secret))
+	}
+	if !strings.Contains(err.Error(), "isolation: rule for "+models+":") || !errors.Is(err, syscall.ELOOP) {
+		t.Fatalf("Get: %v, want a start error naming the rule for %s and ELOOP", err, models)
+	}
+	if n := h.m.Len(); n != 1 {
+		t.Fatalf("%d processes, want the first one only", n)
+	}
+}

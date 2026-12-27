@@ -30,6 +30,10 @@ What changed in each byward release, for the operators who run it. The format fo
   send its own value in its place. byward now refuses a query or fragment there, as it does in the
   public URL, and `byward check --offline` reports it. See
   [upgrading](docs/how-to/upgrade.md#v010-a-query-or-fragment-in-the-upstream-url-stops-startup).
+- **An extra stdio isolation path inside a `:rw` one stops startup** ([#1165](https://github.com/byward-dev/byward/issues/1165)).
+  An entry of `BYWARD_STDIO_ISOLATION_PATHS`, or a resource's `stdio-isolation-paths`, that is a
+  `:rw` entry or inside one is refused in every mode, and `byward check --offline` reports it, naming
+  both entries. See [upgrading](docs/how-to/upgrade.md#v010-an-extra-path-inside-a-rw-extra-path-stops-startup).
 
 ### Added
 
@@ -65,6 +69,18 @@ What changed in each byward release, for the operators who run it. The format fo
   rows now name the resource; another resource's state gets `-32602` with reason `unreadable`.
   While replicas are upgraded, a call parked by v0.9 gets the same answer, and one whose answer
   reaches a v0.9 replica ends with its upstream unavailable; either way its client calls again.
+
+### Security
+
+- **A symbolic link an isolated stdio process plants no longer moves the next process's rule** ([#1165](https://github.com/byward-dev/byward/issues/1165)).
+  byward resolved the extra isolation paths once, at startup, but the launcher opened each one again
+  for every process and followed symbolic links. With a read-only extra path inside a `:rw` one, a
+  hostile upstream process could replace the inner path with a link, and the next process, another
+  user's, was allowed the link's target: byward's keys, its store or other users' session
+  directories. Besides refusing that configuration, the launcher now opens every extra path, and
+  every directory `auto` adds for the command and its absolute-path arguments, with `openat2` and
+  `RESOLVE_NO_SYMLINKS`: a link in any component fails that process's start, naming the path. This
+  holds across upstreams too, where one upstream's `:rw` path holds a directory another's command names.
 
 ## [0.9.1] - 2026-12-26
 

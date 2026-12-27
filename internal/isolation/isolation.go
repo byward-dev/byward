@@ -45,7 +45,15 @@ var accessCodes = map[Access]string{ReadExec: "r", ReadExecUnix: "u", ReadWriteF
 type Rule struct {
 	Path   string
 	Access Access
+	// Exact has the launcher open Path without following a symbolic link in any of its components,
+	// so a link an earlier process planted fails the rule instead of moving it (#1165). It is for the operator's extra paths, which byward
+	// resolved at start; the default rules are never exact, as /lib and /bin are links on merged-usr
+	// hosts.
+	Exact bool
 }
+
+// exactCode marks an exact rule in Args: it follows the access code.
+const exactCode = "x"
 
 // DefaultRules are the rules every isolated process gets besides its session directory and the
 // operator's extra paths (ADR-0003 as amended, decision 4).
@@ -66,7 +74,11 @@ func DefaultRules() []Rule {
 func Args(errFD int, rules []Rule, path string, argv []string) []string {
 	out := []string{LaunchArg, strconv.Itoa(errFD)}
 	for _, r := range rules {
-		out = append(out, accessCodes[r.Access]+":"+r.Path)
+		code := accessCodes[r.Access]
+		if r.Exact {
+			code += exactCode
+		}
+		out = append(out, code+":"+r.Path)
 	}
 	out = append(out, "--", path)
 	return append(out, argv...)
@@ -103,6 +115,7 @@ func parseArgs(args []string) (launch, error) {
 		}
 		code, path, _ := strings.Cut(a, ":")
 		r := Rule{Path: path}
+		code, r.Exact = strings.CutSuffix(code, exactCode)
 		for acc, c := range accessCodes {
 			if c == code {
 				r.Access = acc

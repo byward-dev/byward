@@ -7,7 +7,8 @@ import (
 )
 
 func TestTheLauncherReadsBackTheRulesAndCommandItWasGiven(t *testing.T) {
-	rules := []Rule{{"/usr", ReadExec}, {"/srv/sock dir", ReadExecUnix}, {"/dev/null", ReadWriteFile}, {"/tmp/s:1", Full}}
+	rules := []Rule{{Path: "/usr", Access: ReadExec}, {Path: "/srv/sock dir", Access: ReadExecUnix}, {Path: "/dev/null", Access: ReadWriteFile},
+		{Path: "/tmp/s:1", Access: Full}, {Path: "/srv/models", Access: ReadExecUnix, Exact: true}, {Path: "/srv/data", Access: Full, Exact: true}}
 	argv := []string{"server", "--flag", "--", "a:b"} // a -- in the command's own argv is the command's
 	args := Args(3, rules, "/usr/bin/server", argv)
 	if args[0] != LaunchArg {
@@ -36,6 +37,7 @@ func TestTheLauncherRefusesMalformedArgumentsButKeepsTheReportDescriptor(t *test
 		{"no argv", []string{"3", "--", "/bin/x"}, 3},
 		{"a relative executable", []string{"3", "--", "bin/x", "x"}, 3},
 		{"an unknown access", []string{"3", "w:/usr", "--", "/bin/x", "x"}, 3},
+		{"exact without an access", []string{"3", "x:/usr", "--", "/bin/x", "x"}, 3},
 		{"a relative rule path", []string{"3", "r:usr", "--", "/bin/x", "x"}, 3},
 	}
 	for _, c := range cases {

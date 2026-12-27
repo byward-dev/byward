@@ -99,7 +99,7 @@ func restrictAndExec(l launch) Failure {
 
 // addRule adds r, as rule i; a path that does not exist is skipped.
 func addRule(rfd, i int, r Rule, handled uint64) (Failure, bool) {
-	pfd, err := unix.Open(r.Path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	pfd, err := openRule(r)
 	if errors.Is(err, unix.ENOENT) {
 		return Failure{}, true
 	}
@@ -121,6 +121,16 @@ func addRule(rfd, i int, r Rule, handled uint64) (Failure, bool) {
 		return Failure{Step: StepRule, Rule: i, Errno: e}, false
 	}
 	return Failure{}, true
+}
+
+// openRule opens r's path for landlock_add_rule. An exact rule is opened with RESOLVE_NO_SYMLINKS,
+// which fails with ELOOP on a link in any component: O_NOFOLLOW would not do, as with O_PATH it opens
+// a final link itself and it follows a link in an earlier component (#1165).
+func openRule(r Rule) (int, error) {
+	if !r.Exact {
+		return unix.Open(r.Path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	}
+	return unix.Openat2(unix.AT_FDCWD, r.Path, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
 }
 
 // errno is err's error number; EINVAL when it has none.

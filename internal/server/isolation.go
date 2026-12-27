@@ -149,7 +149,10 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 		if p.Write {
 			access = isolation.Full
 		}
-		iso.Paths = append(iso.Paths, isolation.Rule{Path: r, Access: access})
+		iso.Paths = append(iso.Paths, isolation.Rule{Path: r, Access: access, Exact: true})
+	}
+	if err := nestedUnderReadWrite(u.StdioIsolationPaths, iso.Paths, pathsName); err != nil {
+		return nil, nil, err
 	}
 	defaults := resolvedDefaults(h)
 	allowed := append(append(deviceRules(), defaults...), iso.Paths...)
@@ -178,6 +181,27 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 		}
 	}
 	return iso, findings, nil
+}
+
+// nestedUnderReadWrite refuses an extra path that is a read-write one or inside it, in every mode
+// (#1165): a process could replace it with a symbolic link, and the next process's rule would allow
+// the link's target. given are the entries as listed, rules the same entries resolved, one rule per
+// entry in the same order. It sees one upstream's entries only (Known gaps).
+func nestedUnderReadWrite(given []config.IsolationPath, rules []isolation.Rule, pathsName string) error {
+	for i, r := range rules {
+		for j, w := range rules {
+			if i == j || w.Access != isolation.Full || !fspath.Within(w.Path, r.Path) {
+				continue
+			}
+			where := "is inside " + given[j].Path + ", which is read-write"
+			if r.Path == w.Path {
+				where = "is also listed read-write, as " + given[j].Path
+			}
+			return fmt.Errorf("%s: %s %s: an upstream process could replace it with a symbolic link, which the next process's rule would follow: remove one of them",
+				pathsName, given[i].Path, where)
+		}
+	}
+	return nil
 }
 
 // underDefault is decision 5's finding under auto: one of byward's own paths sits under a default
@@ -230,7 +254,7 @@ func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []iso
 		case u.StdioIsolation == "on":
 			return nil, nil, fmt.Errorf("%s is on, but the command runs from %s, which no isolation rule allows: add it to %s", modeName, shown, pathsName)
 		}
-		added = append(added, isolation.Rule{Path: dir, Access: isolation.ReadExec})
+		added = append(added, isolation.Rule{Path: dir, Access: isolation.ReadExec, Exact: true}) // resolved, as an extra path is (#1165)
 		findings = append(findings, isolationFinding{status: doctor.Fail, setting: pathsName,
 			message: "every isolated upstream process can also read and execute " + shown + ", which the command runs from and no rule allowed, so " + modeName + "=auto added it",
 			fix:     "list it there to allow it on purpose and silence this, or move the command under /usr or /opt"})

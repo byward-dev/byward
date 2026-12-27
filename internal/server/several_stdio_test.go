@@ -170,6 +170,63 @@ func TestAStdioProcessReachesOnlyItsOwnResourcesSecretsAndDownstreamToken(t *tes
 	}
 }
 
+// Invariant 24 across upstreams (#1165): under auto, the directory an upstream's command names is a
+// rule of its own, and a process of another upstream that may write there cannot move that rule. A's
+// process replaces /srv/shared/docs, which b's command names, with a link to byward's keys
+// directory; b's next process then fails to start (the launcher refuses a link where an exact rule
+// is), where before it was allowed the keys. Linux with Landlock only.
+func TestALinkOneUpstreamPlantsCannotMoveAnotherUpstreamsCommandDirectory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Landlock is Linux only")
+	}
+	if _, err := isolation.ABI(); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("Landlock is unavailable on this CI runner (%v); invariant 24 needs it", err)
+		}
+		t.Skipf("Landlock is unavailable here: %v", err)
+	}
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := filepath.Join(shared, "docs")
+	if err := os.Mkdir(docs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bin, err := fakeStdio()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := severalServerWith(t, severalOptions{stdio: true, keys: map[string]map[string]any{
+		"a": {"stdio-isolation-paths": []string{shared + ":rw"}},
+		"b": {"upstream-command": []string{bin, "-mcp", docs}},
+	}})
+	a, b := e.openStdio(resourceA), e.openStdio(resourceB)
+	// Controls: b's process reads the directory its command names, and not the keys.
+	if got := e.probe(b, "open", docs); got != "ok" {
+		t.Fatalf("b's process could not open %s, which its command names: %q", docs, got)
+	}
+	if got := e.probe(b, "open", e.cfg.KeysDir); !strings.HasPrefix(got, "error ") {
+		t.Fatalf("b's process opened byward's keys directory before any link: %q", got)
+	}
+	var got string
+	e.ask(a, "relink", map[string]string{"path": docs, "target": e.cfg.KeysDir}, &got)
+	if got != "ok" {
+		t.Fatalf("a's process could not replace %s, inside its :rw path, with a link: %q", docs, got)
+	}
+	w := e.rpcWith(resourceB, mcpHeader(b.access), initializeBody) // a new MCP session: b's next process
+	if w.Code == http.StatusOK {
+		next := stdioSession{res: resourceB, access: b.access, id: w.Header().Get(mcpsession.Header)}
+		t.Fatalf("b's next process started through the link a's process planted; it opens byward's keys directory: %q", e.probe(next, "open", e.cfg.KeysDir))
+	}
+	if w.Code != http.StatusBadGateway { // the launcher refuses the link: the start fails closed
+		t.Fatalf("b's next start: %d %s, want 502", w.Code, w.Body)
+	}
+	if logs := e.logs.String(); !strings.Contains(logs, "isolation: rule for "+docs+": too many levels of symbolic links") {
+		t.Errorf("b's next start failed, but no log names the link at %s as why:\n%s", docs, logs)
+	}
+}
+
 // Every stdio upstream's lifecycle is the proxy's (ADR-0035 §7): each is drained and killed, and
 // each is stopped at once, so one's stop does not wait for another's to end; their stop errors are
 // all returned. None is no lifecycle at all.

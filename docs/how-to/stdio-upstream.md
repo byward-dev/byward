@@ -243,6 +243,16 @@ A server that reads a file outside its paths fails with "permission denied" (`EA
 log. Add the directory it names. A `:rw` path is shared by every user's process; `{session_dir}`
 stays the only place that is one process's own.
 
+**Paths inside a `:rw` path.** byward refuses an extra path that is a `:rw` path of the same
+upstream or inside one, under `auto` and `on`, such as `/srv/data:rw,/srv/data/models`: a process could replace `/srv/data/models` with
+a symbolic link, and the next process would be allowed whatever it points to. The `:rw` path already
+allows reading everything inside it, so drop the inner entry; to keep the inner directory read-only,
+list it beside the writable one instead, for example `/srv/models,/srv/data:rw`. Each extra path,
+and each directory `auto` adds for the command, is opened without following symbolic links: a
+process start whose path has become a link fails, naming the path. Startup does not compare the
+paths of different upstreams, so don't list one upstream's path, or a directory its command names,
+inside another's `:rw` path: a process of the second could make every start of the first fail.
+
 **The command itself.** At startup byward checks the command, and each argument that is an absolute
 path to an existing file, such as `node /app/server.js`. Under `auto`, one outside every path above
 has its directory allowed, read and execute, with a warning at every start and a `doctor` failure

@@ -542,7 +542,7 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 				return nil
 			}
 			return u.c.Isolation.Paths
-		}, []isolation.Rule{{Path: extraResolved, Access: isolation.Full}}},
+		}, []isolation.Rule{{Path: extraResolved, Access: isolation.Full, Exact: true}}},
 		"upstream-env":                     {envFile, func(u built) any { return u.c.Env["WALK"] }, "732"},
 		"stdio-max-processes":              {"99", func(u built) any { n, _ := u.c.Pool.Caps(); return n }, 99},
 		"stdio-max-processes-per-user":     {"5", func(u built) any { _, n := u.c.Pool.Caps(); return n }, 5},
