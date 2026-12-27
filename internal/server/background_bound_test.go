@@ -25,7 +25,7 @@ type call struct {
 }
 
 // hungStore is a store that stops answering without closing its connection: each Revocations,
-// EventsSince, Collect, CheckRestore and SweepRateLimits blocks until its context ends, and is
+// EventsSince, Collect, FindRestore, StartEpoch and SweepRateLimits blocks until its context ends, and is
 // recorded. memstore.Hang covers store.Store's methods; the last two are outside it.
 type hungStore struct {
 	mu    sync.Mutex
@@ -60,9 +60,19 @@ func (h *hungStore) PublishEvent(context.Context, store.Event) (int64, error) { 
 
 func (h *hungStore) Collect(ctx context.Context, _ time.Time) error { return h.hang(ctx, "Collect") }
 
-func (h *hungStore) CheckRestore(ctx context.Context) (bool, int64, error) {
-	return false, 0, h.hang(ctx, "CheckRestore")
+func (h *hungStore) FindRestore(ctx context.Context) (int64, bool, error) {
+	return 0, false, h.hang(ctx, "FindRestore")
 }
+
+func (h *hungStore) StartEpoch(ctx context.Context, _ int64) (bool, int64, error) {
+	return false, 0, h.hang(ctx, "StartEpoch")
+}
+
+// restoreFound is a hungStore whose FindRestore finds a restore at once, so watchRestore goes on to
+// StartEpoch, which hangs.
+type restoreFound struct{ *hungStore }
+
+func (restoreFound) FindRestore(context.Context) (int64, bool, error) { return 1, true, nil }
 
 func (h *hungStore) SweepRateLimits(ctx context.Context) error { return h.hang(ctx, "SweepRateLimits") }
 
@@ -73,7 +83,7 @@ func (h *hungStore) Take(context.Context, string, string, float64, float64) (boo
 // Each of the server's background store loops bounds every call it makes (#1180): on a store that
 // stops answering, a call ends with context.DeadlineExceeded at the bound and is logged, and the
 // loop calls again at a later tick instead of staying on the silent connection. The bounds are literals, so moving
-// broker.StoreCallTimeout or collectTimeout fails here. Fake time in the bubble.
+// broker.StoreCallTimeout, collectTimeout or newEpochTimeout fails here. Fake time in the bubble.
 func TestEachBackgroundStoreCallEndsAtItsBound(t *testing.T) {
 	// Loaded here: a fixture's t.Fatal must not run on c.run's goroutine.
 	gatewayCfg := loadNoAuthResources(t, gatewayFile(t, map[string]any{"name": "a", "upstream-url": "http://127.0.0.1:1/mcp"}))
@@ -102,7 +112,12 @@ func TestEachBackgroundStoreCallEndsAtItsBound(t *testing.T) {
 			"Collect", 5 * time.Minute, time.Minute, "removing expired store rows failed"},
 		{"the restore check", func(_ *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) {
 			watchRestore(ctx, h, log, audit.New(discard, nil, time.Now), "BYWARD_STORE_POSTGRES_DSN_FILE", "host=db.example")
-		}, "CheckRestore", 5 * time.Second, 5 * time.Second, "checking the store for a restore failed"},
+		}, "FindRestore", 5 * time.Second, 5 * time.Second, "checking the store for a restore failed"},
+		// Forgetting every consent can take far longer than the read: a bound of 5 s would roll back
+		// each try on a large consents table, so the epoch never started.
+		{"starting a new epoch after a restore", func(_ *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) {
+			watchRestore(ctx, restoreFound{h}, log, audit.New(discard, nil, time.Now), "BYWARD_STORE_POSTGRES_DSN_FILE", "host=db.example")
+		}, "StartEpoch", 5 * time.Second, 30 * time.Second, "checking the store for a restore failed"},
 		{"the shared rate limits' sweep", func(_ *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) { sweepRateLimits(ctx, h, log) },
 			"SweepRateLimits", time.Second, 5 * time.Second, "sweeping the shared rate limits failed"},
 	} {

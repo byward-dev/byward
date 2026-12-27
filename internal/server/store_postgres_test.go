@@ -18,22 +18,31 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// check is one scripted CheckRestore answer.
+// check is one scripted restore check: FindRestore fails with err, or finds a restore when found;
+// StartEpoch then answers restored and epoch.
 type check struct {
-	restored bool
-	epoch    int64
-	err      error
+	found, restored bool
+	epoch           int64
+	err             error
 }
 
-// scriptedChecks answers CheckRestore from a script, then with its last entry.
-type scriptedChecks struct{ script []check }
+// scriptedChecks answers FindRestore from a script, then with its last entry, and StartEpoch with
+// the entry FindRestore last answered.
+type scriptedChecks struct {
+	script []check
+	last   check
+}
 
-func (s *scriptedChecks) CheckRestore(context.Context) (bool, int64, error) {
-	next := s.script[0]
+func (s *scriptedChecks) FindRestore(context.Context) (int64, bool, error) {
+	s.last = s.script[0]
 	if len(s.script) > 1 {
 		s.script = s.script[1:]
 	}
-	return next.restored, next.epoch, next.err
+	return 0, s.last.found, s.last.err
+}
+
+func (s *scriptedChecks) StartEpoch(context.Context, int64) (bool, int64, error) {
+	return s.last.restored, s.last.epoch, nil
 }
 
 // A restore found while running is logged and audited once, by the replica that started the epoch,
@@ -45,8 +54,8 @@ func TestARestoreFoundWhileRunningIsAuditedOnceAndAFailingCheckIsLoggedOncePerRu
 		log := slog.New(slog.NewJSONHandler(&logs, nil))
 		down := errors.New("store down")
 		// Failures, epoch 1, epoch 2 started here, epoch 3 adopted from another replica, a failure.
-		rc := &scriptedChecks{script: []check{{err: down}, {err: down}, {err: down}, {epoch: 1}, {restored: true, epoch: 2}, {epoch: 2},
-			{epoch: 3}, {err: down}, {epoch: 3}}}
+		rc := &scriptedChecks{script: []check{{err: down}, {err: down}, {err: down}, {}, {found: true, restored: true, epoch: 2}, {},
+			{found: true, epoch: 3}, {err: down}, {}}}
 		ctx, stop := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {

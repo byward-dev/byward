@@ -55,41 +55,61 @@ func (m *mark) reset(writes, epoch int64) {
 // restore together start one epoch. The bytes spell "byw:rest".
 const restoreLock int64 = 0x6279773a72657374
 
-// CheckRestore compares the store_writes sequence with this replica's mark; the server calls it as
-// often as it syncs the deny list. A sequence below the mark means a restore: under restoreLock,
-// unless another replica has started a new epoch since this one last looked, it starts one, as the
-// SQLite store does at Open. It reports whether this replica started one (refresh tokens of older
-// grants stopped working and every remembered consent was forgotten; the other replicas adopt the
-// epoch and report false) and the current epoch.
+// CheckRestore compares the store_writes sequence with this replica's mark and, when it went back,
+// starts a new epoch: FindRestore, then StartEpoch, under one ctx. A sequence below the mark means a
+// restore: under restoreLock, unless another replica has started a new epoch since this one last
+// looked, it starts one, as the SQLite store does at Open. It reports whether this replica started
+// one (refresh tokens of older grants stopped working and every remembered consent was forgotten;
+// the other replicas adopt the epoch and report false) and the current epoch.
 func (s *Store) CheckRestore(ctx context.Context) (restored bool, epoch int64, err error) {
-	r, err := s.checkRestore(ctx)
+	seen, found, epoch, err := s.findRestore(ctx)
+	if err != nil || !found {
+		return false, epoch, err
+	}
+	return s.StartEpoch(ctx, seen)
+}
+
+// FindRestore is CheckRestore's read: it reports whether the store_writes sequence went back below
+// this replica's mark, and the newest epoch this replica has seen, to pass to StartEpoch. The server
+// calls it as often as it syncs the deny list, and bounds it apart from StartEpoch, which can take
+// far longer (#1180).
+func (s *Store) FindRestore(ctx context.Context) (seen int64, found bool, err error) {
+	seen, found, _, err = s.findRestore(ctx)
+	return seen, found, err
+}
+
+// StartEpoch is CheckRestore's write, after FindRestore found a restore: newEpoch for seen.
+func (s *Store) StartEpoch(ctx context.Context, seen int64) (restored bool, epoch int64, err error) {
+	r, err := s.newEpoch(ctx, seen)
 	return r.restored, r.epoch, err
 }
 
-// restore is what a check or a new epoch found.
+// restore is what a new epoch found.
 type restore struct {
 	restored bool
 	epoch    int64
 }
 
-func (s *Store) checkRestore(ctx context.Context) (restore, error) {
+// findRestore reads the sequence: found is false, with the current epoch, when it did not go back;
+// true, with the epoch this replica has seen, when it did.
+func (s *Store) findRestore(ctx context.Context) (seen int64, found bool, epoch int64, err error) {
 	// The mark first: every value in it was taken from the sequence before the read below, so a
 	// sequence that was not restored reads at least as high. Taken after, a write committing in
 	// between would look like a restore.
 	writes, seen := s.mark.get()
-	var last, epoch int64
+	var last int64
 	var called bool
 	if err := s.pool.QueryRow(ctx, "SELECT last_value, is_called, "+epochSQL+" FROM store_writes").Scan(&last, &called, &epoch); err != nil {
-		return restore{}, fmt.Errorf("postgres store: restore check: %w", err)
+		return 0, false, 0, fmt.Errorf("postgres store: restore check: %w", err)
 	}
 	if !called {
 		last = 0 // a sequence nothing has taken from yet
 	}
 	if last >= writes {
 		s.mark.sawEpoch(epoch)
-		return restore{epoch: epoch}, nil
+		return seen, false, epoch, nil
 	}
-	return s.newEpoch(ctx, seen)
+	return seen, true, seen, nil
 }
 
 // NewEpoch starts a new epoch whatever the sequence says: `byward store new-epoch`, the step after

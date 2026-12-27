@@ -41,9 +41,11 @@ func storeRelay(cfg *config.Config, st openedStore) (store.Relay, error) {
 
 // restoreChecker is a store shared by replicas, which finds a restore while they run (PostgreSQL,
 // ADR-0007 §9 as amended for #227); SQLite finds one at Open. restored is true on the replica that
-// started the new epoch.
+// started the new epoch. FindRestore reads, StartEpoch writes after a restore was found: each has its
+// own bound (#1180).
 type restoreChecker interface {
-	CheckRestore(ctx context.Context) (restored bool, epoch int64, err error)
+	FindRestore(ctx context.Context) (seen int64, found bool, err error)
+	StartEpoch(ctx context.Context, seen int64) (restored bool, epoch int64, err error)
 }
 
 // wireStore is openStore; tests replace it to reach the wired store.
@@ -72,8 +74,14 @@ func runBackground(ctx context.Context, st store.Collector, deny *denylist.List,
 // the deny list, so a restore is found as soon as revocations made after the copy could be missed.
 const restoreCheckEvery = 5 * time.Second
 
-// watchRestore runs rc.CheckRestore every restoreCheckEvery, each check bounded by
-// broker.StoreCallTimeout (#1180), until ctx ends. The replica that starts
+// newEpochTimeout bounds starting a new epoch once a restore is found (#1180): far longer than
+// broker.StoreCallTimeout, since it forgets every remembered consent under the restore lock, and one
+// cut short is rolled back and tried again at the next check, so a bound it cannot meet would leave
+// the refresh tokens from before the restore working.
+const newEpochTimeout = 30 * time.Second
+
+// watchRestore runs rc.FindRestore every restoreCheckEvery, bounded by broker.StoreCallTimeout, and
+// after a restore it found rc.StartEpoch, bounded by newEpochTimeout (#1180), until ctx ends. The replica that starts
 // the new epoch logs and audits it, as a restore found at startup is; a failure is logged once until
 // a check succeeds again.
 // setting and value name the PostgreSQL store and its database in the log.
@@ -88,8 +96,15 @@ func watchRestore(ctx context.Context, rc restoreChecker, log *slog.Logger, rec 
 		case <-t.C:
 		}
 		checkCtx, cancel := context.WithTimeout(ctx, broker.StoreCallTimeout)
-		restored, epoch, err := rc.CheckRestore(checkCtx)
+		seen, found, err := rc.FindRestore(checkCtx)
 		cancel()
+		var restored bool
+		var epoch int64
+		if err == nil && found {
+			epochCtx, cancel := context.WithTimeout(ctx, newEpochTimeout)
+			restored, epoch, err = rc.StartEpoch(epochCtx, seen)
+			cancel()
+		}
 		switch {
 		case err != nil && ctx.Err() == nil && failing.First():
 			log.ErrorContext(ctx, "checking the store for a restore failed", "error", err.Error())
@@ -115,8 +130,9 @@ func logRestore(log *slog.Logger, rec *audit.Log, epoch int64, setting, value, r
 }
 
 // collectTimeout bounds one collection (#1180): longer than broker.StoreCallTimeout, since a
-// collection deletes every expired row in one transaction and one cut short is rolled back, yet short
-// enough that a silent store connection is given up well before the next collection.
+// collection deletes every expired row of a dozen tables, yet short enough that a silent store
+// connection is given up well before the next collection. The PostgreSQL store commits each batch
+// of rows on its own, so a collection cut short on a backlog keeps what it deleted.
 const collectTimeout = time.Minute
 
 // collect runs store.Collect now and every collectEvery, each bounded by collectTimeout, until ctx
