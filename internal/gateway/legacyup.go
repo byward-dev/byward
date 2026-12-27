@@ -797,7 +797,8 @@ func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 	if s.identity != nil {
 		ctx = resource.WithIdentity(ctx, *s.identity)
 	}
-	sub, err := legacyRequest(own(ctx), s, http.MethodDelete, nil)
+	// a refused DELETE is not why a list that ends s failed (answer.Unwatched)
+	sub, err := legacyRequest(own(answer.Unwatched(ctx)), s, http.MethodDelete, nil)
 	var w *capture
 	if err == nil {
 		w, err = c.captured(sub, maxControlBytes)

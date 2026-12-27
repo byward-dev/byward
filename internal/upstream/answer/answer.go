@@ -85,6 +85,11 @@ func WatchBusy(ctx context.Context) (_ context.Context, busy func() bool) {
 	return context.WithValue(ctx, busyKey{}, refused), refused.Load
 }
 
+// Unwatched returns ctx for a request of byward's own that a watched request sends on its way
+// (WatchBusy), such as the DELETE that ends a session whose initialize failed: its refusal is not
+// the watched request's.
+func Unwatched(ctx context.Context) context.Context { return context.WithValue(ctx, busyKey{}, nil) }
+
 // ListenComplete is the completion result of the 2026-07-28 subscriptions/listen with id, which ends
 // the subscription: it is named by the listen request's own id (2026-07-28 subscriptions).
 func ListenComplete(id json.RawMessage) []byte {
