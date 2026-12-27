@@ -545,3 +545,28 @@ func TestAnUpstreamListenGoesOnForItsCallersOtherStreamWhenOnesGrantIsRevoked(t 
 		})
 	}
 }
+
+// finish ends a listen at once, under st.mu, when no stream joined since its check: a stream that
+// opens next starts a listen of its own rather than joining the one ending. Since a join, it does
+// not end it.
+func TestFinishEndsAListenNoStreamJoinedSinceItsCheck(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = time.Hour })
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	st := g.states["a"]
+	st.mu.Lock()
+	l, joins := st.listens["user\x00alice"], st.listens["user\x00alice"].joins
+	st.mu.Unlock()
+	if st.finish("user\x00alice", l, joins-1) {
+		t.Fatal("finish ended a listen a stream joined since its check")
+	}
+	if !st.finish("user\x00alice", l, joins) {
+		t.Fatal("finish kept a listen no stream joined since its check")
+	}
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool {
+		subjects, open := f.state()
+		return open == 1 && slices.Equal(subjects, []string{"alice", "alice"})
+	})
+}
