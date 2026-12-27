@@ -45,7 +45,7 @@ var errListenEnded = errors.New("its listen ended")
 func (g *Gateway) holdListens(req request) (release func()) {
 	var releases []func()
 	for _, u := range g.c.Upstreams {
-		if g.c.Serves != nil && !g.c.Serves(req.r, u.Name) {
+		if !g.serves(req.r, u.Name) {
 			continue
 		}
 		releases = append(releases, u.st.holdListen(req))

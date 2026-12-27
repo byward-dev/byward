@@ -478,16 +478,28 @@ func TestAnUpstreamListenGoesOnWithTheCallersNewestToken(t *testing.T) {
 	}
 }
 
-// A stream that opens as its caller's listen ends at its token's expiry gets a listen of its own: it
-// never joins the one ending. The window is a few instructions wide; widened by a delay before the
-// listen ends (finish), this test fails without finish's check for a newer identity.
-func TestAStreamOpenedAsItsCallersListenEndsGetsAListen(t *testing.T) {
+// A stream that joins its caller's listen as the listen finds the caller's token revoked keeps it:
+// the listen goes on as the stream's newer identity, never ending under it. Revoked opens that
+// stream, at the moment the listen asks about the old token, outside st.mu.
+func TestAStreamThatJoinsItsCallersListenAsItEndsKeepsItOpen(t *testing.T) {
 	f := &listenedUpstream{}
-	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
-	holdAs(t, g, "alice-old", 80*time.Millisecond)
+	var armed atomic.Bool
+	var joined sync.Once
+	var g *Gateway
+	g, _ = listenedGateway(t, f, time.Hour, func(c *Config) {
+		c.keepAlive = time.Hour // only the check before each listen asks Revoked
+		c.Revoked = func(id resource.Identity) bool {
+			if !armed.Load() || id.Subject != "alice-old" {
+				return false
+			}
+			joined.Do(func() { holdAs(t, g, "alice-new", 2*time.Hour) }) // the client reconnects with a fresh token
+			return true
+		}
+	})
+	holdAs(t, g, "alice-old", time.Hour)
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
-	waitFor(t, func() bool { _, open := f.state(); return open == 0 })
-	holdAs(t, g, "alice-new", time.Hour) // the client reconnects with a fresh token
+	armed.Store(true)
+	sent(t, f.to("alice-old"), "") // the upstream ends the listen: the next check finds alice-old revoked
 	waitFor(t, func() bool {
 		subjects, open := f.state()
 		return open == 1 && slices.Equal(subjects, []string{"alice-old", "alice-new"})
