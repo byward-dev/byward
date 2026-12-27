@@ -286,15 +286,15 @@ func TestAnUpstreamThatRefusesAListenIsNotAskedAgain(t *testing.T) {
 	}
 }
 
-// Once EraFor has passed since an upstream refused a listen, the next stream asks it again, even one
-// of a caller whose stream from before is still open: it may have learnt to listen meanwhile.
+// Once EraFor has passed since an upstream refused a listen, it is asked again for the caller's
+// streams that stayed open, a stream opened meanwhile among them: it may have learnt to listen.
 func TestAnUpstreamThatRefusedAListenIsAskedAgainAfterEraFor(t *testing.T) {
 	f := &listenedUpstream{refuse: http.StatusMethodNotAllowed}
 	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
-	opened(t, srv, "alice")
+	_, closeFirst := opened(t, srv, "alice")
 	waitFor(t, func() bool { return !refusedAt(g).IsZero() })
-	time.Sleep(150 * time.Millisecond)
-	opened(t, srv, "alice") // alice's first stream is still open: its refused listen was forgotten (unhold)
+	opened(t, srv, "alice") // within EraFor: it joins the listen waiting it out
+	closeFirst()
 	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "alice"}) })
 }
 
@@ -374,10 +374,10 @@ func TestAReplacedListensEndKeepsItsReplacement(t *testing.T) {
 	}
 }
 
-// A caller's upstream listen ends once its token is revoked, both when its stream ends at the
-// revocation and when only the listen itself asks the deny list (holdListen without a stream), and
-// is not opened again.
-func TestARevokedCallersUpstreamListenEnds(t *testing.T) {
+// No upstream listen is open for a caller whose token is revoked, whether its client stream holds the
+// listen or only holdListen does (with no stream): the listen's own check closes it, and none is open
+// while the token stays revoked.
+func TestNoUpstreamListenIsOpenForARevokedCaller(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		hold func(t *testing.T, g *Gateway, srv *httptest.Server)
@@ -448,9 +448,9 @@ func TestCloseEndsTheUpstreamListens(t *testing.T) {
 	}
 }
 
-// A listen held with no client stream ends by its own check once its caller's token has expired,
-// and is not opened again.
-func TestAnUpstreamListenEndsAtItsCallersTokenExpiry(t *testing.T) {
+// No upstream listen is open past its caller's token's expiry: with no client stream to end, the
+// listen's own check closes it, and none is opened for the expired token.
+func TestNoUpstreamListenIsOpenPastItsCallersTokenExpiry(t *testing.T) {
 	f := &listenedUpstream{}
 	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
 	holdAs(t, g, "alice", 300*time.Millisecond)
@@ -481,10 +481,10 @@ func TestAnUpstreamListenGoesOnWithTheCallersNewestToken(t *testing.T) {
 	}
 }
 
-// A stream that joins its caller's listen as the listen finds the caller's token revoked keeps it:
-// the listen goes on as the stream's newer identity, never ending under it. Revoked opens that
-// stream, at the moment the listen asks about the old token, outside st.mu (acting).
-func TestAStreamThatJoinsItsCallersListenAsItEndsKeepsItOpen(t *testing.T) {
+// A stream that joins as its caller's token is found revoked gets a listen: the hold goes on, and
+// the next listen carries the stream's identity. Revoked opens that stream, at the moment the listen
+// asks about the old token, outside st.mu (acting).
+func TestAStreamThatJoinsAsItsCallersTokenIsFoundRevokedGetsAListen(t *testing.T) {
 	f := &listenedUpstream{}
 	var armed atomic.Bool
 	var joined sync.Once
@@ -551,7 +551,7 @@ func TestAnUpstreamListenGoesOnForItsCallersOtherStreamWhenOnesGrantIsRevoked(t 
 
 // A deny list that says a caller's token is revoked for a moment, as Revoked does when it cannot be
 // read, ends the open listen but not the caller's listening: once byward acts for the token again,
-// the stream that still holds it gets a listen, without opening again. Meanwhile it is asked again
+// the stream that still holds it gets a listen, without the client reconnecting. Meanwhile it is asked again
 // after each backoff, not in a busy loop.
 func TestAnUpstreamListenComesBackAfterADenyListBlip(t *testing.T) {
 	f := &listenedUpstream{}

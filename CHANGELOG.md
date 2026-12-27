@@ -141,7 +141,8 @@ What changed in each byward release, for the operators who run it. The format fo
   to each 2026-07-28 HTTP upstream that serves the caller, and a `list_changed` the upstream sends on
   it reaches the caller's streams on every replica, as a 2025-11-25 upstream's does. Before, a client
   saw such a change only once its cached list expired. Each listen counts against the upstream's
-  stream cap, and ends with the caller's last stream or once its token has expired or is revoked.
+  stream cap and ends with the caller's last stream there. It carries a token of one of those
+  streams that byward still acts for; while there is none, no listen is open.
   An upstream's request for input (`input_required`) already reached the client, and its retry the
   upstream with its own `requestState`; the [gateway how-to](docs/how-to/gateway.md) now says both.
 - **A replica warns when its store relay's LISTEN connection receives no notifications** ([#1155](https://github.com/byward-dev/byward/pull/1155), [#1121](https://github.com/byward-dev/byward/issues/1121)).

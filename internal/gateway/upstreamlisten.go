@@ -59,17 +59,21 @@ func (g *Gateway) holdListens(req request) (release func()) {
 
 // holdListen holds req's caller's listen to the upstream, starting it unless it runs, and returns
 // its release. A stdio upstream gets none, as it gets no GET listener (listener.go): its list changes
-// reach clients when their lists expire. Nor does an upstream that refused a listen within eraFor,
-// nor any once Close began.
+// reach clients when their lists expire. Nor does a caller with none running at an upstream that
+// refused a listen within eraFor (one running waits out eraFor, and a stream joins it), nor any once
+// Close began.
 func (st *upstreamState) holdListen(req request) (release func()) {
 	id, authed := resource.IdentityFrom(req.r.Context())
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.shut || st.heard == nil || st.c.u.stdio() || !st.noListenAt.IsZero() && st.now().Sub(st.noListenAt) < st.eraFor {
+	if st.shut || st.heard == nil || st.c.u.stdio() {
 		return func() {}
 	}
 	l := st.listens[req.caller]
 	if l == nil {
+		if !st.noListenAt.IsZero() && st.now().Sub(st.noListenAt) < st.eraFor {
+			return func() {}
+		}
 		// The caller's identity, past the stream that started it, as listDetached's (retry.go); this
 		// is the 2nd copy.
 		base := context.WithoutCancel(req.r.Context())
@@ -119,7 +123,8 @@ func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 }
 
 // listenUpstream runs l, req's caller's listen to the upstream, until ctx ends (its last stream's
-// release, Close, or shutdown), the upstream is no longer a 2026-07-28 one, or refuses listens. Each
+// release, Close, or shutdown) or the upstream is no longer a 2026-07-28 one; one that refuses
+// listens is asked again after eraFor, so a stream that stays open is not cut off for good. Each
 // listen carries a token of the caller's streams that byward acts for (acting), and ends at the
 // keepAlive after that token does. While byward acts for none, none is opened, and acting is asked
 // again after the backoff: those streams end of themselves, and a deny list that could not be read
@@ -152,8 +157,11 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 			st.mu.Lock()
 			st.noListenAt = st.now()
 			st.mu.Unlock()
-			st.c.log.Info("a gateway upstream refused subscriptions/listen; its list changes reach clients when their lists expire", "upstream", st.c.u.Name)
-			return
+			st.c.log.Info("a gateway upstream refused subscriptions/listen; its list changes reach clients when their lists expire until it is asked again", "upstream", st.c.u.Name)
+			if !pause(ctx, st.eraFor) {
+				return
+			}
+			continue
 		}
 		if time.Since(began) >= st.retryMax {
 			wait.reset()
