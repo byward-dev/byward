@@ -20,19 +20,20 @@ import (
 
 // listenedUpstream is a 2026-07-28 upstream that holds each subscriptions/listen open, acknowledged,
 // and sends on a subject's open listen each message send gives it ("" ends that listen instead).
-// refuse answers a listen with that HTTP status; notFound, with a JSON-RPC "Method not found" (on an
-// event stream with notFoundOnStream). It
+// refuse answers a listen with that HTTP status; answer, with that JSON-RPC message, as JSON or, with
+// onStream, on an event stream. seen, when set, is told of each listen as it arrives. It
 // records the subject and the body of each listen.
 type listenedUpstream struct {
-	refuse           int
-	notFound         bool
-	notFoundOnStream bool
-	legacy           bool // it answers server/discover HTTP 400, as a 2025-11-25 server
-	mu               sync.Mutex
-	notices          map[string]chan string
-	subjects         []string
-	bodies           []string
-	open             int
+	refuse   int
+	answer   string
+	onStream bool
+	seen     func(r *http.Request)
+	legacy   bool // it answers server/discover HTTP 400, as a 2025-11-25 server
+	mu       sync.Mutex
+	notices  map[string]chan string
+	subjects []string
+	bodies   []string
+	open     int
 }
 
 // to is the channel of subject's listens.
@@ -62,6 +63,9 @@ func (f *listenedUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","tools":[]}}`))
 		return
 	}
+	if f.seen != nil {
+		f.seen(r)
+	}
 	id, _ := resource.IdentityFrom(r.Context())
 	f.mu.Lock()
 	f.subjects, f.bodies = append(f.subjects, id.Subject), append(f.bodies, string(body))
@@ -70,12 +74,12 @@ func (f *listenedUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case f.refuse != 0:
 		http.Error(w, "no", f.refuse)
 		return
-	case f.notFound && f.notFoundOnStream:
+	case f.answer != "" && f.onStream:
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("event: message\ndata: " + string(answer.Error(json.RawMessage(subID), -32601, "Method not found")) + "\n\n"))
+		_, _ = w.Write([]byte("event: message\ndata: " + f.answer + "\n\n"))
 		return
-	case f.notFound:
-		writeJSON(w, http.StatusOK, answer.Error(json.RawMessage(subID), -32601, "Method not found"))
+	case f.answer != "":
+		_, _ = w.Write([]byte(f.answer))
 		return
 	}
 	notices := f.to(id.Subject)
@@ -134,12 +138,14 @@ func opened(t *testing.T, srv *httptest.Server, subject string) (data <-chan str
 }
 
 // holdAs holds g's caller alice's listen to upstream a with no client stream, for the identity of
-// subject whose token lives for exp, until the test ends.
-func holdAs(t *testing.T, g *Gateway, subject string, exp time.Duration) {
+// subject whose token lives for exp, until release or the end of the test.
+func holdAs(t *testing.T, g *Gateway, subject string, exp time.Duration) (release func()) {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	r = r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: subject, PrincipalType: "user", ExpiresAt: time.Now().Add(exp)}))
-	t.Cleanup(g.states["a"].holdListen(request{r: r, caller: "user\x00alice", version: Version}))
+	release = g.states["a"].holdListen(request{r: r, caller: "user\x00alice", version: Version})
+	t.Cleanup(release)
+	return release
 }
 
 // refusedAt is when g's upstream a last refused a listen; zero for never.
@@ -263,8 +269,8 @@ func TestAnUpstreamThatRefusesAListenIsNotAskedAgain(t *testing.T) {
 	}{
 		{"405", &listenedUpstream{refuse: http.StatusMethodNotAllowed}},
 		{"404", &listenedUpstream{refuse: http.StatusNotFound}},
-		{"Method not found", &listenedUpstream{notFound: true}},
-		{"Method not found on the stream", &listenedUpstream{notFound: true, notFoundOnStream: true}},
+		{"Method not found", &listenedUpstream{answer: methodNotFound}},
+		{"Method not found on the stream", &listenedUpstream{answer: methodNotFound, onStream: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g, srv := listenedGateway(t, c.f, time.Hour, nil)
@@ -293,12 +299,76 @@ func TestAnUpstreamThatRefusedAListenIsAskedAgainAfterEraFor(t *testing.T) {
 	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "bob"}) })
 }
 
-// A listen that fails otherwise, here with HTTP 503, is asked again after a backoff.
-func TestAnUpstreamListenThatFailsIsAskedAgain(t *testing.T) {
-	f := &listenedUpstream{refuse: http.StatusServiceUnavailable}
-	_, srv := listenedGateway(t, f, time.Hour, nil)
-	opened(t, srv, "alice")
-	waitFor(t, func() bool { subjects, _ := f.state(); return len(subjects) >= 3 })
+// A listen that fails otherwise, or that the upstream completes at once, as JSON or on its stream,
+// is asked again after a backoff: none of those refuses listens.
+func TestAnUpstreamListenThatFailsOrCompletesIsAskedAgain(t *testing.T) {
+	complete := `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete"}}`
+	for _, c := range []struct {
+		name string
+		f    *listenedUpstream
+	}{
+		{"503", &listenedUpstream{refuse: http.StatusServiceUnavailable}},
+		{"another error", &listenedUpstream{answer: string(answer.Error(json.RawMessage(subID), -32603, "Internal error"))}},
+		{"completed", &listenedUpstream{answer: complete}},
+		{"completed on the stream", &listenedUpstream{answer: complete, onStream: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g, srv := listenedGateway(t, c.f, time.Hour, nil)
+			opened(t, srv, "alice")
+			waitFor(t, func() bool { subjects, _ := c.f.state(); return len(subjects) >= 3 })
+			if !refusedAt(g).IsZero() {
+				t.Error("the upstream was taken to refuse listens")
+			}
+		})
+	}
+}
+
+// methodNotFound is a listen's JSON-RPC "Method not found".
+var methodNotFound = string(answer.Error(json.RawMessage(subID), -32601, "Method not found"))
+
+// A listen's context goes through Detach, as a background retry's does (listDetached): what belongs
+// to the stream that started it, such as its audit record, is not the listen's.
+func TestAnUpstreamListenIsDetachedFromTheStreamThatStartedIt(t *testing.T) {
+	type streamOnly struct{}
+	var detached, kept atomic.Int32
+	f := &listenedUpstream{seen: func(r *http.Request) {
+		if r.Context().Value(streamOnly{}) == nil {
+			detached.Add(1)
+		} else {
+			kept.Add(1)
+		}
+	}}
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) {
+		c.Detach = func(ctx context.Context) context.Context { return context.WithValue(ctx, streamOnly{}, nil) }
+	})
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r = r.WithContext(context.WithValue(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", PrincipalType: "user"}), streamOnly{}, "the stream's"))
+	t.Cleanup(g.states["a"].holdListen(request{r: r, caller: "user\x00alice", version: Version}))
+	waitFor(t, func() bool { return detached.Load() == 1 })
+	if kept.Load() != 0 {
+		t.Error("a listen kept the stream's own value")
+	}
+}
+
+// A stream that closes as another of its caller's opens leaves one listen: the first one's end never
+// forgets the listen that took its place, and a second release of one stream ends nothing another
+// stream holds.
+func TestAReplacedListensEndKeepsItsReplacement(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, nil)
+	first := holdAs(t, g, "alice-1", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	first()
+	holdAs(t, g, "alice-2", time.Hour)
+	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
+	time.Sleep(50 * time.Millisecond) // the first listen's goroutine has ended by now
+	third := holdAs(t, g, "alice-3", time.Hour)
+	third()
+	third()
+	time.Sleep(50 * time.Millisecond)
+	if subjects, open := f.state(); open != 1 || len(subjects) != 2 {
+		t.Errorf("listens of %v, %d open; want alice-2's alone, held by its stream", subjects, open)
+	}
 }
 
 // A caller's upstream listen ends once its token is revoked, both when its stream ends at the
