@@ -459,22 +459,22 @@ func TestAnUpstreamListenEndsAtItsCallersTokenExpiry(t *testing.T) {
 	}
 }
 
-// A caller's newer token keeps its upstream listen past the first token's expiry, and the listen
-// opened again carries the newer identity (holdListen with no client stream, as each stream holds it).
+// A caller's newer token keeps its upstream listen past the first token's expiry: the listen, which
+// carried the first identity, is opened again as the newer one (holdListen with no client stream, as
+// each stream holds it).
 func TestAnUpstreamListenGoesOnWithTheCallersNewestToken(t *testing.T) {
 	f := &listenedUpstream{}
 	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
 	holdAs(t, g, "alice-old", 300*time.Millisecond)
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
 	holdAs(t, g, "alice-new", time.Hour)
-	time.Sleep(400 * time.Millisecond)
-	if _, open := f.state(); open != 1 {
-		t.Fatalf("%d listens open past the first token's expiry, want 1", open)
-	}
-	sent(t, f.to("alice-old"), "") // the upstream ends the first listen: the next carries the newer identity
-	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
-	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice-old", "alice-new"}) {
-		t.Errorf("listens of %v, want the first token's, then the newer one's", subjects)
+	waitFor(t, func() bool {
+		subjects, open := f.state()
+		return open == 1 && slices.Equal(subjects, []string{"alice-old", "alice-new"})
+	})
+	time.Sleep(50 * time.Millisecond) // five keepAlives
+	if subjects, open := f.state(); open != 1 || len(subjects) != 2 {
+		t.Errorf("listens of %v, %d open; want the first token's, then one open of the newer one's", subjects, open)
 	}
 }
 
@@ -504,4 +504,44 @@ func TestAStreamThatJoinsItsCallersListenAsItEndsKeepsItOpen(t *testing.T) {
 		subjects, open := f.state()
 		return open == 1 && slices.Equal(subjects, []string{"alice-old", "alice-new"})
 	})
+}
+
+// Two clients of one user hold one listen: when one's grant is revoked, the listen goes on for the
+// other's, whose token byward still acts for, whichever identity carried it, and is opened again as
+// the other's while the revoked stream has yet to end.
+func TestAnUpstreamListenGoesOnForItsCallersOtherStreamWhenOnesGrantIsRevoked(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		open                bool // the revoked stream stays open, and the upstream ends the listen
+		want                []string
+	}{
+		{"the revoked stream joined it last", "alice-b", "alice-a", false, []string{"alice-b"}},
+		{"the revoked stream's identity carried it", "alice-a", "alice-b", false, []string{"alice-a", "alice-b"}},
+		{"the revoked stream is open as it is opened again", "alice-b", "alice-a", true, []string{"alice-b", "alice-b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &listenedUpstream{}
+			var revoked atomic.Bool
+			g, _ := listenedGateway(t, f, time.Hour, func(c *Config) {
+				c.keepAlive = 10 * time.Millisecond
+				c.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.Subject == "alice-a" }
+			})
+			releaseFirst := holdAs(t, g, tc.first, time.Hour)
+			waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+			releaseSecond := holdAs(t, g, tc.second, 2*time.Hour) // the newest token
+			revoked.Store(true)
+			if tc.open {
+				sent(t, f.to("alice-b"), "")
+			} else {
+				map[string]func(){tc.first: releaseFirst, tc.second: releaseSecond}["alice-a"]() // its stream ends
+			}
+			held := func() bool { subjects, open := f.state(); return open == 1 && slices.Equal(subjects, tc.want) }
+			waitFor(t, held)
+			time.Sleep(50 * time.Millisecond) // five keepAlives
+			if !held() {
+				subjects, open := f.state()
+				t.Fatalf("listens of %v, %d open; want %v, 1 open", subjects, open, tc.want)
+			}
+		})
+	}
 }
