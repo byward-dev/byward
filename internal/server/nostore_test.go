@@ -91,6 +91,11 @@ func TestEveryMCPEndpointAnswerIsNoStore(t *testing.T) {
 // #811: the 503 byward answers when every request slot is taken is no-store too. Filling the slots
 // follows TestAdmitCapsRequestsAndStreamsSeparately.
 func TestABusyMCPEndpointsRefusalIsNoStore(t *testing.T) {
+	// The cap is filled from the constant, so the documented cap is pinned as a literal here: an
+	// edit cannot quietly raise the 64 ADR-0018 §7 gives (#1176).
+	if MaxInFlight != 64 {
+		t.Fatalf("MaxInFlight %d, want 64 (ADR-0018 §7)", MaxInFlight)
+	}
 	e := start(t)
 	release := make(chan struct{})
 	entered := make(chan struct{}, MaxInFlight)

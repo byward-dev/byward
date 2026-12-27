@@ -313,7 +313,7 @@ func TestNewConfiguresHardenedLimitsAndLoopbackBind(t *testing.T) {
 			"ReadHeaderTimeout": {srv.ReadHeaderTimeout, 10 * time.Second},
 			"ReadTimeout":       {srv.ReadTimeout, 30 * time.Second},
 			"IdleTimeout":       {srv.IdleTimeout, 120 * time.Second},
-			"WriteTimeout":      {srv.WriteTimeout, 0}, // 0 so streams run; mcpstream bounds each event's write
+			"WriteTimeout":      {srv.WriteTimeout, 0}, // 0 so streams run (ADR-0018 §4)
 		} {
 			if d.got != d.want {
 				t.Errorf("%s listener: %s %v, want %v", name, field, d.got, d.want)

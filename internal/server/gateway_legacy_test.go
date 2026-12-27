@@ -457,6 +457,11 @@ func openListen(t *testing.T, client *http.Client, bearer string) *http.Response
 // more, of either kind, is answered 503 with Retry-After and counted, another opens once a stream
 // ends, and a call beside the full cap is answered: the streams take no upstream's request slots.
 func TestAGatewayResourcesClientStreamsAreCappedApartFromItsCalls(t *testing.T) {
+	// The streams are opened up to the constant, so the documented cap is pinned as a literal here
+	// (ADR-0035, #1176).
+	if MaxStreams != 256 {
+		t.Fatalf("MaxStreams %d, want 256 (ADR-0035)", MaxStreams)
+	}
 	for _, c := range []struct {
 		name       string
 		fill, over func(t *testing.T, client *http.Client, access, sid string) *http.Response
