@@ -119,7 +119,7 @@ func TestEveryParserNamesItsSettingAsGiven(t *testing.T) {
 		{"an Entra client ID", "entra-client-id", "nope", one(func(v Value) error { _, err := parseEntraClientID(v); return err })},
 		{"a key algorithm", "oidc-client-key-alg", "XX256", one(func(v Value) error { _, err := parseKeyAlg(v); return err })},
 		{"a claim name", "oidc-subject-claim", " sub", one(func(v Value) error { _, err := parseClaimName(v, "sub"); return err })},
-		{"a gate claim the token always holds", "oidc-roles-claim", "aud", one(func(v Value) error { _, err := parseGateClaimName(v, "roles"); return err })},
+		{"a gate claim the token always holds", "oidc-roles-claim", "aud", one(func(v Value) error { _, err := parseUserClaimName(v, "roles", gateClaim); return err })},
 		{"a secret expiry", "entra-client-secret-expires-at", "soon", one(func(v Value) error { _, err := parseSecretExpiry(v); return err })},
 		{"an issuer that is no URL", "oidc-issuer", "ftp://sso.example.com", one(func(v Value) error { _, err := parseIssuer(v); return err })},
 		{"an issuer on http elsewhere", "oidc-issuer", "http://sso.example.com", one(func(v Value) error { _, err := parseIssuer(v); return err })},

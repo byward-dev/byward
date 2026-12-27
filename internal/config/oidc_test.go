@@ -167,14 +167,44 @@ func TestTheRolesAndGroupsClaimSettingsAreReadAsNamed(t *testing.T) {
 	}
 }
 
-// A claim about the sign-in itself is never roles: aud and azp hold the proxy's client ID, so a
-// gate on either would admit every user of the IdP. The list is the test's own, not the code's.
-func TestAClaimOfTheSignInItselfIsRefusedAsTheRolesClaim(t *testing.T) {
-	for _, claim := range []string{"iss", "sub", "aud", "azp", "exp", "iat", "nbf", "jti", "nonce", "auth_time", "acr", "amr", "sid", "at_hash", "c_hash"} {
+// A claim about the sign-in itself is never one about the user, for any claim setting. As roles or
+// groups, aud and azp hold the proxy's client ID, so a gate on either would admit every user of the
+// IdP. As the subject, iss or aud would make every user of the IdP one user, and exp, iat or nonce
+// would give a user a new identity at each sign-in (#1106); sub is the subject claim's default. The
+// list is the test's own, not the code's.
+func TestAClaimOfTheSignInItselfIsRefusedByEveryClaimSetting(t *testing.T) {
+	signIn := []string{"iss", "sub", "aud", "azp", "exp", "iat", "nbf", "jti", "nonce", "auth_time", "acr", "amr", "sid", "at_hash", "c_hash"}
+	gate := "it is a claim of the sign-in itself, not roles or groups; name the claim the IdP sends them in"
+	for _, setting := range []struct{ name, example, allowed, why string }{
+		{"BYWARD_OIDC_SUBJECT_CLAIM", "sub", "sub", "it is a claim of the sign-in itself, not the user's own; name the claim the IdP identifies each user by, such as sub or oid"},
+		{"BYWARD_OIDC_ROLES_CLAIM", "https://example.com/roles", "", gate},
+		{"BYWARD_OIDC_GROUPS_CLAIM", "https://example.com/groups", "", gate},
+	} {
+		for _, claim := range signIn {
+			t.Run(setting.name+"="+claim, func(t *testing.T) {
+				c, err := loadOIDC(t, with(setting.name+"="+claim))
+				if claim == setting.allowed {
+					if err != nil || c.OIDCSubjectClaim != claim {
+						t.Fatalf("err = %v, subject claim %q; want %s accepted", err, c.OIDCSubjectClaim, claim)
+					}
+					return
+				}
+				if want := setting.name + ": want a claim name such as " + setting.example + "; got " + claim + ": " + setting.why; !isConfigError(err) || !strings.Contains(err.Error(), want) {
+					t.Fatalf("err = %v, want a configuration error containing %q", err, want)
+				}
+			})
+		}
+	}
+}
+
+// A claim of the user is read as the subject as the operator names it: an IdP's own ID claim, an
+// address (which only warns, being one users can change) or a namespaced URL.
+func TestTheSubjectClaimSettingIsReadAsNamed(t *testing.T) {
+	for _, claim := range []string{"sub", "oid", "email", "https://byward.dev/user_id"} {
 		t.Run(claim, func(t *testing.T) {
-			_, err := loadOIDC(t, with("BYWARD_OIDC_ROLES_CLAIM="+claim))
-			if want := "BYWARD_OIDC_ROLES_CLAIM: want a claim name such as https://example.com/roles; got " + claim + ": it is a claim of the sign-in itself, not roles or groups; name the claim the IdP sends them in"; !isConfigError(err) || !strings.Contains(err.Error(), want) {
-				t.Fatalf("err = %v, want a configuration error containing %q", err, want)
+			c, err := loadOIDC(t, with("BYWARD_OIDC_SUBJECT_CLAIM="+claim))
+			if err != nil || c.OIDCSubjectClaim != claim {
+				t.Fatalf("err = %v, subject claim %q; want %s", err, c.OIDCSubjectClaim, claim)
 			}
 		})
 	}

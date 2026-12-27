@@ -175,13 +175,13 @@ func (c *Config) oidcIdP(v *Values) []error {
 	c.OIDCScopes, scopeErrs = parseChecked(v.value("oidc-scopes"), oidcScopeEntries)
 	errs = append(errs, scopeErrs...)
 	var err error
-	if c.OIDCSubjectClaim, err = parseClaimName(v.value("oidc-subject-claim"), "sub"); err != nil {
+	if c.OIDCSubjectClaim, err = parseUserClaimName(v.value("oidc-subject-claim"), "sub", subjectClaim); err != nil {
 		errs = append(errs, err)
 	}
-	if c.OIDCRolesClaim, err = parseGateClaimName(v.value("oidc-roles-claim"), "https://example.com/roles"); err != nil {
+	if c.OIDCRolesClaim, err = parseUserClaimName(v.value("oidc-roles-claim"), "https://example.com/roles", gateClaim); err != nil {
 		errs = append(errs, err)
 	}
-	if c.OIDCGroupsClaim, err = parseGateClaimName(v.value("oidc-groups-claim"), "https://example.com/groups"); err != nil {
+	if c.OIDCGroupsClaim, err = parseUserClaimName(v.value("oidc-groups-claim"), "https://example.com/groups", gateClaim); err != nil {
 		errs = append(errs, err)
 	}
 	if c.OIDCName, err = parseWording(v.value("oidc-name"), 80); err != nil {
@@ -246,14 +246,25 @@ func parseClaimName(val Value, example string) (string, error) {
 	return raw, nil
 }
 
-// parseGateClaimName reads the claim the gate reads roles or groups from: a claim name, and never one
-// of the sign-in itself (protocolClaims), which is shown, since it is one of that fixed list.
-func parseGateClaimName(val Value, example string) (string, error) {
+// A userClaim is what a claim setting reads about the user: the one protocol claim it may name, and
+// why the others are refused.
+type userClaim struct{ allowed, why string }
+
+var (
+	// aud holds our client ID, so a gate on it would admit every user of the IdP.
+	gateClaim = userClaim{why: "not roles or groups; name the claim the IdP sends them in"}
+	// iss or aud would make every user of the IdP one user, sharing grants, consent and stdio
+	// processes; exp, iat or nonce would give a user a new identity at each sign-in (#1106).
+	subjectClaim = userClaim{allowed: "sub", why: "not the user's own; name the claim the IdP identifies each user by, such as sub or oid"}
+)
+
+// parseUserClaimName reads a claim about the user (the subject, roles or groups): a claim name, and
+// never one of the sign-in itself (protocolClaims) but the one the setting allows, which is shown,
+// since it is one of that fixed list.
+func parseUserClaimName(val Value, example string, claim userClaim) (string, error) {
 	name, err := parseClaimName(val, example)
-	if err == nil && slices.Contains(protocolClaims, name) {
-		// aud holds our client ID, so a gate on it would admit every user of the IdP.
-		return "", refusedMeaning(val, whole, name, "a claim name such as "+example,
-			"it is a claim of the sign-in itself, not roles or groups; name the claim the IdP sends them in")
+	if err == nil && name != claim.allowed && slices.Contains(protocolClaims, name) {
+		return "", refusedMeaning(val, whole, name, "a claim name such as "+example, "it is a claim of the sign-in itself, "+claim.why)
 	}
 	return name, err
 }

@@ -129,6 +129,17 @@ silently, end it: the user is signed out of a session in use. The replicas' down
 With the Helm chart on PostgreSQL, which rolls its replicas, scale the release to zero first
 (`kubectl -n mcp scale deployment/byward --replicas=0`), then `helm upgrade`.
 
+## v0.10: a subject claim of the sign-in itself stops startup
+
+`BYWARD_OIDC_SUBJECT_CLAIM` set to a claim about the sign-in rather than the user (`iss`, `aud`,
+`azp`, `exp`, `iat`, `nbf`, `jti`, `nonce`, `auth_time`, `acr`, `amr`, `sid`, `at_hash` or `c_hash`)
+stops startup, and `byward check --offline` reports it (#1106), as the roles and groups claims
+already did. Such a claim never identified a user: with `iss` or `aud` every user of the IdP was one
+user, and with `exp`, `iat` or `nonce` a user had a new identity, and lost their grants, at each
+sign-in. Set it back to `sub`, the default, or to the claim your IdP identifies each user by, such as
+`oid`. Users keyed by the old claim sign in again under the new one. Run `byward check --offline`
+with the new release's image before you switch.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

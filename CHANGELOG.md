@@ -41,6 +41,12 @@ What changed in each byward release, for the operators who run it. The format fo
   (`/token`), answered 401 on every one-segment path (`/{x}`), or was served at another path than the one
   advertised (`/a%2Fb`). `byward check --offline` reports it. See
   [upgrading](docs/how-to/upgrade.md#v010-a-public-url-whose-path-no-resource-can-have-stops-startup).
+- **A subject claim that is a claim of the sign-in itself stops startup** ([#1106](https://github.com/byward-dev/byward/issues/1106)).
+  `BYWARD_OIDC_SUBJECT_CLAIM` accepted `iss`, `aud`, `exp` and the other claims about the sign-in
+  rather than the user. With `iss` or `aud` every user of the IdP was one user, sharing grants,
+  consent and stdio processes; with `exp`, `iat` or `nonce` a user had a new identity at each sign-in.
+  It now refuses them, as the roles and groups claims do, except `sub`, its default. See
+  [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-of-the-sign-in-itself-stops-startup).
 
 ### Fixed
 
