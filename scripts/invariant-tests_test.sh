@@ -37,7 +37,7 @@ fake() {
 # check NAME WANT_EXIT WANT_OUTPUT: run the script on the fixture with the fake go.
 check() {
   set +e
-  out=$(PATH="$tmp/bin:$PATH" sh "$script" "$tmp/r" 2>&1)
+  out=$(PATH="$tmp/bin:$PATH" GOFLAGS="$goflags" sh "$script" "$tmp/r" 2>&1)
   code=$?
   set -e
   if [ "$code" -ne "$2" ] || ! printf '%s\n' "$out" | grep -Eq "$3"; then
@@ -46,9 +46,15 @@ check() {
   fi
 }
 
+goflags=
 pass='--- PASS: TestA (0.01s)\\n--- PASS: TestB (0.01s)\\nok  \\tx\\t0.1s\\n'
 repo '^TestIntegrationP$' TestA TestB TestIntegrationP
 fake "$pass" 0
+goflags=-skip=TestB
+check "GOFLAGS drops a cited test" 2 'GOFLAGS .* selects tests'
+goflags=-modcacherw
+check "GOFLAGS that selects nothing" 0 '2 cited tests passed'
+goflags=
 check "every cited test passed" 0 '2 cited tests passed, none skipped'
 grep -q -- "-v -run ^(TestA|TestB)\$ ./internal/x/" "$tmp/args" || { echo "FAIL the run's arguments: $(cat "$tmp/args")"; failures=$((failures + 1)); }
 

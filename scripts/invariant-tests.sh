@@ -11,6 +11,13 @@
 set -eu
 # A developer's CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
 unset CDPATH
+# As in postgres-lane.sh: GOFLAGS reaches go test too, and a -run, -skip, -short or -list there
+# drops a selected test without a --- SKIP line, so no check of the log would see it go.
+case " ${GOFLAGS-} " in *run* | *skip* | *short* | *list*)
+  echo "invariant-tests: GOFLAGS (${GOFLAGS}) selects tests; unset it, so that only the arguments given do" >&2
+  exit 2
+  ;;
+esac
 root=${1:-.}
 here=$(cd "$(dirname "$0")" && pwd)
 names=$(sh "$here/posture-tests-check.sh" --list "$root")

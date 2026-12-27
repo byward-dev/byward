@@ -46,7 +46,7 @@ lanecase() {
   printf '#!/bin/sh\nprintf "%%b" "%s"\nexit %s\n' "$2" "$3" > "$tmp/bin/go"
   chmod +x "$tmp/bin/go"
   set +e
-  out=$(PATH="$tmp/bin:$PATH" sh "$lane" test -v ./x/ 2>&1)
+  out=$(PATH="$tmp/bin:$PATH" GOFLAGS="$goflags" sh "$lane" test -v ./x/ 2>&1)
   code=$?
   set -e
   if [ "$code" -ne "$4" ] || ! printf '%s\n' "$out" | grep -Eq "$5"; then
@@ -54,10 +54,17 @@ lanecase() {
     failures=$((failures + 1))
   fi
 }
+goflags=
 lanecase ran        '--- PASS: TestIntegrationA (1.00s)\\n' 0 0 'TestIntegrationA.*|1 tests ran'
 lanecase go-failed  '--- FAIL: TestIntegrationA (1.00s)\\n' 1 1 'FAIL: TestIntegrationA'
 lanecase silent     ''                                    0 2 'no test passed'
 lanecase all-skip   '--- SKIP: TestIntegrationA (0.00s)\\n' 0 1 'SKIP: TestIntegrationA'
+for goflags in -skip=TestIntegrationB -run=TestIntegrationA '-modcacherw -short' -test.skip=B; do
+  lanecase "GOFLAGS=$goflags" '--- PASS: TestIntegrationA (1.00s)\\n' 0 2 'GOFLAGS .* selects tests'
+done
+goflags=-modcacherw
+lanecase "GOFLAGS=$goflags" '--- PASS: TestIntegrationA (1.00s)\\n' 0 0 '1 tests ran'
+goflags=
 
 [ "$failures" -eq 0 ] || { echo "postgres-lane-check_test: $failures case(s) failed" >&2; exit 1; }
 echo "postgres-lane-check_test: ok"

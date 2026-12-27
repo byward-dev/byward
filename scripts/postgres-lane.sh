@@ -6,6 +6,13 @@
 # A developer's CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
 unset CDPATH
 set -u
+# GOFLAGS reaches go test too, and a -run, -skip, -short or -list there drops a selected test without
+# a --- SKIP line, so no check of the log would see it go.
+case " ${GOFLAGS-} " in *run* | *skip* | *short* | *list*)
+  echo "postgres-lane: GOFLAGS (${GOFLAGS}) selects tests; unset it, so that only the arguments given do" >&2
+  exit 2
+  ;;
+esac
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 { go test "$@" 2>&1; echo $? > "$tmp/status"; } | tee "$tmp/log"
