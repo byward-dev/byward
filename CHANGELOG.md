@@ -17,7 +17,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Breaking
 
-- **A CIMD client ID whose host is not ASCII is refused, and so is a client-denylist entry with one** ([#PRNUM](https://github.com/byward-dev/byward/pull/PRNUM), [#1172](https://github.com/byward-dev/byward/issues/1172)).
+- **A CIMD client ID whose host is not ASCII is refused, and so is a client-denylist entry with one** ([#1188](https://github.com/byward-dev/byward/pull/1188), [#1172](https://github.com/byward-dev/byward/issues/1172)).
   A percent-encoded Unicode host, such as `https://g%C4%B0thub.com/client.json`, passed: its host
   was compared with `BYWARD_CIMD_TRUSTED_HOSTS` and `BYWARD_CIMD_ALLOWED_HOSTS` lowered, so `İ` matched
   `github.com`'s `i`, while the document was fetched from its IDNA form, `xn--github-qyd.com`. Such a
