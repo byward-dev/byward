@@ -317,6 +317,105 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 	}
 }
 
+// An upstream that refuses every initialize as a 2026-07-28 server would (here -32602, which many
+// servers older than 2025-11-25 also send) while its probe finds it 2025-11-25 is probed once per
+// eraDropFloor, not at every request (#1205): the first refusal drops the verdict, the probe after
+// it finds the upstream 2025-11-25 again, and refusals within the floor of that drop keep it.
+func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
+	l := &fakelegacy.Upstream{Init: func(w http.ResponseWriter, id json.RawMessage) {
+		rpcError(w, http.StatusOK, id, -32602, "unsupported protocol version")
+	}}
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, l, onlyL)
+	lists := func(n int, want int) {
+		t.Helper()
+		for range n {
+			post(g, "tools/list", "", time.Time{})
+		}
+		if _, _, probes := l.Record(); probes != want {
+			t.Errorf("%d probes, want %d", probes, want)
+		}
+	}
+	lists(1, 1) // its refused initialize drops the verdict at once
+	lists(5, 2) // the next list probes; within the floor of that drop, refusals keep the verdict
+	clock.Advance(eraDropFloor - time.Second)
+	lists(5, 2)
+	clock.Advance(time.Second)
+	lists(1, 2) // the first refusal past the floor drops it
+	lists(5, 3) // the next list probes, and the floor starts again
+}
+
+// Requests that find no verdict while a probe runs wait for it rather than each probing (#1205): n
+// lists at once make one probe, and each lists the upstream's tools from its verdict.
+func TestConcurrentRequestsWithNoVerdictMakeOneProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // Wait: every request blocked, on the probe or waiting for it
+		const n = 5
+		hold, entered := make(chan struct{}), make(chan string, n)
+		l := &fakelegacy.Upstream{Hold: hold, HoldOn: "server/discover", Entered: entered}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, onlyL)
+		got := make(chan []string, n)
+		for range n {
+			go func() {
+				_, out := post(g, "tools/list", "", time.Time{})
+				got <- listed(t, Tools, out)
+			}()
+		}
+		synctest.Wait()
+		if len(entered) != 1 {
+			t.Errorf("%d probes sent while one was held, want 1", len(entered))
+		}
+		close(hold)
+		for range n {
+			if names := <-got; !slices.Equal(names, []string{"l_x"}) {
+				t.Errorf("listed %v, want l_x", names)
+			}
+		}
+		if _, _, probes := l.Record(); probes != 1 {
+			t.Errorf("%d probes answered, want 1", probes)
+		}
+	})
+}
+
+// A probe whose caller gave up says nothing of the upstream to the requests waiting for it (#1205):
+// one of them probes in its place, and each lists the upstream's tools.
+func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeInItsPlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const n = 3
+		hold, entered := make(chan struct{}), make(chan string, 1)
+		defer close(hold)
+		l := &fakelegacy.Upstream{Hold: hold, HoldOn: "server/discover", Entered: entered}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, onlyL)
+		ctx, cancel := context.WithCancel(context.Background())
+		first := make(chan struct{})
+		go func() {
+			defer close(first)
+			post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		}()
+		<-entered
+		got := make(chan []string, n)
+		for range n {
+			go func() {
+				_, out := post(g, "tools/list", "", time.Time{})
+				got <- listed(t, Tools, out)
+			}()
+		}
+		synctest.Wait() // each waits for the held probe
+		l.Lock()
+		l.Hold = nil // the held probe stays held; the next is answered
+		l.Unlock()
+		cancel()
+		<-first
+		for range n {
+			if names := <-got; !slices.Equal(names, []string{"l_x"}) {
+				t.Errorf("a waiting request listed %v, want l_x: the given-up probe is not its verdict", names)
+			}
+		}
+		if _, _, probes := l.Record(); probes != 1 {
+			t.Errorf("%d probes answered, want 1: one waiting request probed for the rest", probes)
+		}
+	})
+}
+
 // Upstream sessions are keyed by the principal type, the user, the resource and the upstream: never
 // shared between users, nor between a user and an app with the same subject (ADR-0022), nor between
 // two gateway resources that share one upstream URL (§3).

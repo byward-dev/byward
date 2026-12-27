@@ -38,7 +38,9 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   upstream `server/discover` before its first request and keeps the answer for 10 minutes; an
   upstream that gives no verdict (no answer, an unreadable one, or an HTTP status other than `200`,
   `400`, `404` or `405`, such as a `5xx`, `401`, `403` or `429`) is unavailable for that request,
-  and the next one asks again. A 2025-11-25 client's sessions with the 2025-11-25 upstreams are
+  and the next one asks again. Requests that arrive while byward asks wait for its answer. An
+  upstream taken for 2025-11-25 whose `initialize` is answered as a 2026-07-28 server would is asked
+  again at the next request, then at most once every 30 seconds. A 2025-11-25 client's sessions with the 2025-11-25 upstreams are
   opened at its `initialize`, all at once within 10 seconds, and sealed into its own session, so any
   replica serves them without opening another. Each is bound to its upstream's name and URL: once an
   upstream is pointed at another URL, its sealed session is never sent there. No replica sends such

@@ -32,6 +32,11 @@ const (
 	defaultMaxSessions = 1000
 )
 
+// eraDropFloor is how long after one drop of a 2025-11-25 verdict (dropLegacyVerdict) no other
+// counts: an upstream that refuses every initialize, and whose probe finds it 2025-11-25 again, is
+// probed at most once per floor rather than at every request (#1205).
+const eraDropFloor = 30 * time.Second
+
 // maxControlBytes bounds an answer to a message of the adapter's own: the probe, initialize, the
 // initialized notification, an answer to the upstream's request, and a DELETE.
 const maxControlBytes = 1 << 20
@@ -73,6 +78,8 @@ type upstreamState struct {
 	mu                   sync.Mutex
 	verdict              era
 	verdictAt            time.Time
+	droppedAt            time.Time                                    // the last drop of a 2025-11-25 verdict that counted
+	probing              *eraProbe                                    // the probe running, which the requests that find no verdict meanwhile wait for
 	sessions             map[string]*legacySession                    // by caller (callerOf), and whether it declared elicitation (legacySession.key), or adoptKey for an adopted one
 	urlHash              string                                       // hashURL of the upstream's URL, which binds its sealed sessions
 	elicit               bool                                         // parks are on (Parks): a client that answers elicitation gets a session that declares it
@@ -108,25 +115,63 @@ type legacySession struct {
 	noStream      bool      // the upstream answered its GET 405 or 404: it offers no GET stream
 }
 
+// eraProbe is one probe of an upstream's era, which the requests that find no verdict while it runs
+// wait for rather than each probing (#1205). done closes once v and err are set; gaveUp is a probe
+// whose own caller gave up, which says nothing of the upstream to the requests waiting for it.
+type eraProbe struct {
+	done   chan struct{}
+	v      era
+	err    error
+	gaveUp bool
+}
+
 // isLegacy reports whether the upstream speaks LegacyVersion, probing it when no verdict is kept.
 // A probe that gets no answer, an HTTP 5xx or an answer that says nothing of the era gives no
 // verdict, and is an error: the request finds the upstream unavailable, and the next one probes
-// again (§3 as amended: a verdict from an upstream that was down is never kept).
+// again (§3 as amended: a verdict from an upstream that was down is never kept). One probe runs at
+// a time: a request that finds one running waits for it, within its own context, and takes its
+// verdict or its error, or probes itself when that probe's caller gave up.
 func (st *upstreamState) isLegacy(c conn, req request) (bool, error) {
-	st.mu.Lock()
-	v, at := st.verdict, st.verdictAt
-	st.mu.Unlock()
-	if v != eraUnknown && st.now().Sub(at) < st.eraFor {
-		return v == eraLegacy, nil
+	for {
+		st.mu.Lock()
+		v, at, p := st.verdict, st.verdictAt, st.probing
+		if v != eraUnknown && st.now().Sub(at) < st.eraFor {
+			st.mu.Unlock()
+			return v == eraLegacy, nil
+		}
+		if p == nil {
+			p = &eraProbe{done: make(chan struct{}), gaveUp: true} // as given up, should the probe panic
+			st.probing = p
+			st.mu.Unlock()
+			st.runProbe(c, req, p)
+			return p.v == eraLegacy, p.err
+		}
+		st.mu.Unlock()
+		select {
+		case <-p.done:
+		case <-req.r.Context().Done():
+			return false, fmt.Errorf("its era is unknown: %w", context.Cause(req.r.Context()))
+		}
+		if !p.gaveUp {
+			return p.v == eraLegacy, p.err
+		}
 	}
-	v, err := st.probe(c, req)
-	if err != nil {
-		return false, err
-	}
-	st.mu.Lock()
-	st.verdict, st.verdictAt = v, st.now()
-	st.mu.Unlock()
-	return v == eraLegacy, nil
+}
+
+// runProbe probes for p, stores its verdict, and ends p, even when the probe panics: the requests
+// waiting for p then probe in its place.
+func (st *upstreamState) runProbe(c conn, req request, p *eraProbe) {
+	defer func() {
+		st.mu.Lock()
+		if p.err == nil && !p.gaveUp {
+			st.verdict, st.verdictAt = p.v, st.now()
+		}
+		st.probing = nil
+		st.mu.Unlock()
+		close(p.done)
+	}()
+	p.v, p.err = st.probe(c, req)
+	p.gaveUp = p.err != nil && req.r.Context().Err() != nil
 }
 
 // gatewayInfo is the client info of the gateway's own requests to an upstream: its probe and its
@@ -487,11 +532,14 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 // as probe reads it, the JSON-RPC error and the version are defensive. A failure that says nothing of the era (the caller giving up, no answer,
 // another HTTP status, another JSON-RPC error, another version, a refused initialized notification)
 // keeps it: one caller's failure cannot make every caller's next request probe, and fail when that
-// probe gets no verdict. A modern verdict another request stored meanwhile is kept.
+// probe gets no verdict. A modern verdict another request stored meanwhile is kept, and so is a
+// 2025-11-25 one within eraDropFloor of the last drop: the probe after it found the upstream
+// 2025-11-25 again, so one that refuses every initialize is probed once per floor, not at every
+// request (#1205). The first drop counts at once: one mistaken verdict hides no upstream for a floor.
 func (st *upstreamState) dropLegacyVerdict() {
 	st.mu.Lock()
-	if st.verdict == eraLegacy {
-		st.verdict = eraUnknown
+	if now := st.now(); st.verdict == eraLegacy && (st.droppedAt.IsZero() || now.Sub(st.droppedAt) >= eraDropFloor) {
+		st.verdict, st.droppedAt = eraUnknown, now
 	}
 	st.mu.Unlock()
 }

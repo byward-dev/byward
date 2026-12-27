@@ -171,6 +171,13 @@ What changed in each byward release, for the operators who run it. The format fo
   no client capabilities. A 2025-11-25 `initialize` answered as a 2026-07-28 server would (HTTP 400 or
   404, and defensively 405, method not found, invalid params or the 2026-07-28 version) drops the
   verdict, so the next request probes again; any other failure keeps it.
+- **One caller, or an upstream refusing every `initialize`, no longer makes the gateway probe an upstream's era at each request** ([#1205](https://github.com/byward-dev/byward/issues/1205)).
+  A session sealed for a 2025-11-25 client declared its client's own `elicitation` values, so a
+  caller declaring `"form":"junk"` to a strict upstream had its `initialize` refused, dropping the
+  era every caller shares; and an upstream that refused every `initialize` was probed again at each
+  request, as were concurrent requests each. The sealed session now declares each mode the client
+  declared as `{}`. One probe runs at a time, and the requests that find no era meanwhile wait for
+  it. After a drop, no other counts for 30 seconds, so such an upstream is probed once per 30 seconds.
 
 - **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
   An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the

@@ -170,14 +170,17 @@ func TestSessionsAdoptedForAnAnswerStayWithinMaxSessions(t *testing.T) {
 }
 
 // A session sealed for a 2025-11-25 client declares to its upstream the client's own elicitation,
-// its form and url modes as declared, and nothing else: never sampling or roots (§3). A client that
-// declared no elicitation gets a session that declares none.
+// each form or url mode it declared as {}, and nothing else: never sampling or roots (§3), nor the
+// client's own value for a mode, which a strict upstream could refuse and so drop the era verdict
+// every caller shares (#1205). A client that declared no elicitation gets a session that declares none.
 func TestASealedSessionDeclaresOnlyTheClientsElicitation(t *testing.T) {
 	for _, c := range []struct{ client, want string }{
 		{`{"elicitation":{"form":{},"url":{},"other":{}},"sampling":{},"roots":{"listChanged":true}}`, `{"elicitation":{"form":{},"url":{}}}`},
 		{`{"elicitation":{}}`, `{"elicitation":{}}`},
 		{`{"sampling":{}}`, `{}`},
 		{`{"elicitation":null}`, `{}`},
+		{`{"elicitation":{"form":"junk","url":{"x":[1]}}}`, `{"elicitation":{"form":{},"url":{}}}`},
+		{`{"elicitation":{"form":null,"url":true}}`, `{"elicitation":{"url":{}}}`},
 	} {
 		l := &fakelegacy.Upstream{}
 		g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l)

@@ -163,6 +163,13 @@ decides something):
        2025-11-25 by every caller for the verdict's lifetime (spoken to as 2025-11-25 when it serves
        both eras, its tools hidden when it serves only 2026-07-28); and dropping the
        verdict on any failure would let one caller giving up make every caller's next request probe.
+       _Amended 2026-12-28 (#1205):_ one probe runs at a time: a request that finds no verdict while
+       it runs waits for it, and probes in its place only if its caller gave up. After a drop, no
+       other counts for a floor of 30 seconds; the first counts at once. A session sealed for a
+       2025-11-25 client declares each elicitation mode its client declared as `{}`, never the
+       client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
+       its `initialize` fail and so drop the verdict for every caller, an upstream that refused every
+       `initialize` was probed again at each request, and concurrent requests each probed.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the
