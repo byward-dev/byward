@@ -40,7 +40,7 @@ func parseDSN(dsn string, allowPlaintext bool) (*pgxpool.Config, error) {
 	if cfg.ConnConfig.RuntimeParams["application_name"] == "" {
 		cfg.ConnConfig.RuntimeParams["application_name"] = "byward"
 	}
-	if cfg.PingTimeout == 0 { // pool_ping_timeout not given
+	if cfg.PingTimeout == 0 { // pool_ping_timeout not given, or 0
 		cfg.PingTimeout = pingTimeout
 	}
 	return cfg, nil
