@@ -136,7 +136,7 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 	if caps := upstreamCaps(st.Caps); caps != nil && acceptsStream(r) {
 		relay = declares(caps["elicitation"], out.relay)
 	}
-	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up, relay: relay})
+	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up, relay: relay, client: w})
 	legacyAnswer(out, held, env.Method, env.ID)
 }
 

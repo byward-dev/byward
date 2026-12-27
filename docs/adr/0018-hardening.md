@@ -210,9 +210,16 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
     (`server.WriteDeadline`), through `ResponseController`. Over HTTP/2 it bounds the stream's whole
     time, so the routes it covers answer well inside it: their IdP calls and client metadata fetches
     have shorter bounds of their own.
-  - An MCP request admitted to its upstream has the deadline lifted just before the upstream answers,
-    so a relayed stream or a slow answer is not cut. Every refusal before that point (Host, Origin,
-    authentication, body size, capacity) stays bounded. A stream bounds each of its own writes
-    (`mcpstream.WriteTimeout`); a relayed one is held by an authenticated caller, within the in-flight
-    caps of §7.
+  - At a direct resource, an MCP request admitted to its upstream has the deadline lifted just before
+    the upstream answers, so a relayed stream or a slow answer is not cut. Every refusal before that
+    point (Host, Origin, authentication, body size, capacity) stays bounded.
+  - A gateway resource's mount admits no request (it admits per upstream, ADR-0036 §10), so the mount
+    lifts nothing. The gateway lifts the deadline itself where it relays to an upstream (a call, a
+    2025-11-25 client's call, the resume of a parked call) or holds a stream open (a listen, a
+    session's GET stream). Its own answers stay bounded: its refusals, `server/discover`, `ping`, its
+    lists and an unknown name's answer.
+  - A stream bounds each of its own writes (`mcpstream.WriteTimeout`). Once the deadline is lifted, the
+    call or stream is held by its caller: at a direct resource within the in-flight caps of §7; at a
+    gateway resource, a call within its upstream's in-flight cap and a stream within the resource's
+    stream cap.
   - `WriteTimeout` stays 0: it would cut the relayed streams and slow answers too.

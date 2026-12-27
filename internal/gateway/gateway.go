@@ -266,6 +266,19 @@ type request struct {
 	// relay passes a 2025-11-25 upstream's request, sent in a sealed session during the call, to the
 	// 2025-11-25 client on its POST stream (§3's last build step); nil when nothing can carry it.
 	relay func(upstream string, msg []byte) error
+	// client is the writer of the client's own request, whose write deadline unbounded lifts; nil in
+	// a request the gateway makes itself.
+	client http.ResponseWriter
+}
+
+// unbounded lifts the write deadline (ADR-0018 §4 as amended, #1171) from req's answer once the
+// gateway relays it to an upstream or starts a stream: the server bounds every answer of its own,
+// this resource's refusals and lists included, but no call to an upstream nor a stream it holds
+// open. A second copy of server.unbounded, which a direct resource's mount applies.
+func (req request) unbounded() {
+	if req.client != nil {
+		_ = http.NewResponseController(req.client).SetWriteDeadline(time.Time{})
+	}
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +345,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeInvalidRequest, "Invalid Request: ambiguous message"))
 		return
 	}
-	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version, optIn: optIn})
+	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version, optIn: optIn, client: w})
 }
 
 // dispatch serves req, a request in the core's 2026-07-28 terms, whichever era's client sent it: a
@@ -502,6 +515,7 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 	}
 	params := maps.Clone(req.params)
 	params[k.key()], _ = json.Marshal(e.original)
+	req.unbounded() // the call, and a park on its answer, run as long as the upstream takes
 	res, err := g.upstream(e.upstream).send(req, k.call, params, e.original, g.c.MaxCallBytes)
 	if err != nil {
 		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", e.upstream, "error", err)

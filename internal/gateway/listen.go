@@ -33,6 +33,7 @@ func (g *Gateway) serveListen(w http.ResponseWriter, req request) {
 		writeJSON(w, http.StatusOK, answer.Error(req.id, mcpmessage.CodeMethodNotFound, "Method not found"))
 		return
 	}
+	req.unbounded()
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, req.caller) // before the acknowledgement: no change is missed after it
 	defer cancel()
 	meta := map[string]any{"io.modelcontextprotocol/subscriptionId": req.id}

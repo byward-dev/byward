@@ -266,6 +266,7 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 			return
 		}
 	}
+	req.unbounded() // the call goes on at its upstream, here or at the replica holding it
 	if c.Replica != g.replica {
 		if g.c.Relay == nil {
 			g.refuseState(w, req, StateExpired)

@@ -33,6 +33,7 @@ func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "unsupported "+mcpheader.ProtocolVersion+": this session speaks "+st.Version, http.StatusBadRequest)
 		return true
 	}
+	request{client: w}.unbounded()
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, st.Caller)
 	defer cancel()
 	g.streamChanges(r, mcpstream.Start(r.Context(), w), changes, func(c ListChange) [][]byte { return notices(c, kinds, nil) })
