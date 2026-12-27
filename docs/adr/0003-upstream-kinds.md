@@ -175,9 +175,13 @@ in the issue's Evidence section.
      default paths still follow links, since `/lib` and `/bin` are links on merged-usr hosts; no
      process can write where they are.
    - **2026-12-27 (#1198):** a command, or an absolute-path argument that is code, inside any
-     upstream's `:rw` extra path is refused in every mode, naming the path, why it is code and the
-     setting. Any upstream's, of any resource: one process could rewrite the file, no link needed,
-     and the next process, another user's, would run it with its own rules and tokens. An argument
+     isolated upstream's `:rw` extra path is refused, naming the path, why it is code and the
+     setting. Any isolated upstream's, of any resource: one process could rewrite the file, no link
+     needed, and the next process, another user's, would run it with its own rules and tokens. The
+     check covers every upstream's command, one with isolation `off` included, since a confined
+     process rewriting code that runs unconfined escapes its rules. An `off` upstream grants nothing,
+     so its own `:rw` entries impose nothing; without Landlock nothing is confined and nothing is
+     checked. An argument
      is code when it has an execute bit or one fixed list of script and module extensions, in any
      case (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar` or `.wasm`). Any other file is data, as a database the server
      writes under `:rw` must be, and still works, as does a directory argument. byward cannot tell

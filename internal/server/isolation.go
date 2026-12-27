@@ -119,6 +119,11 @@ func (o ownPath) named() string {
 func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*stdio.Isolation, []isolationFinding, error) {
 	modeName, pathsName := cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation"), cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-paths")
 	if u.StdioIsolation == "off" {
+		if _, err := h.abi(); err == nil { // without Landlock no process is confined, so none can rewrite more than another
+			if err := refuseRewritable(u, h, writablePaths(cfg, h)); err != nil {
+				return nil, nil, err
+			}
+		}
 		return nil, []isolationFinding{{status: doctor.Warn, setting: modeName,
 			message: "stdio upstream processes are not isolated: each can read the others' session directories and environment, and byward's keys, store and secret files",
 			fix:     "set it to auto or on (ADR-0003, docs/how-to/stdio-upstream.md)"}}, nil
@@ -156,9 +161,12 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	if err := nestedUnderReadWrite(u.StdioIsolationPaths, iso.Paths, pathsName); err != nil {
 		return nil, nil, err
 	}
+	if err := refuseRewritable(u, h, writablePaths(cfg, h)); err != nil {
+		return nil, nil, err
+	}
 	defaults := resolvedDefaults(h)
 	allowed := append(append(deviceRules(), defaults...), iso.Paths...)
-	added, addFindings, err := commandDirs(u, h, own, allowed, writablePaths(cfg, h), modeName, pathsName)
+	added, addFindings, err := commandDirs(u, h, own, allowed, modeName, pathsName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -222,12 +230,16 @@ func underDefault(o ownPath, def, modeName string) isolationFinding {
 // writablePath is a read-write extra path of any upstream, resolved, with the setting that lists it.
 type writablePath struct{ path, given, setting string }
 
-// writablePaths are the read-write extra paths of every upstream, of every resource (#1198): a
-// process of any of them can rewrite a file there. One that cannot be resolved is its own upstream's
+// writablePaths are the read-write extra paths of every isolated upstream, of every resource
+// (#1198): a confined process of any of them can rewrite a file there. An upstream with isolation off
+// grants nothing, so its paths impose nothing. One that cannot be resolved is its own upstream's
 // start refusal.
 func writablePaths(cfg *config.Config, h isolationHost) []writablePath {
 	var out []writablePath
 	for _, u := range cfg.Upstreams() {
+		if u.StdioIsolation == "off" {
+			continue
+		}
 		for _, p := range u.StdioIsolationPaths {
 			if r, err := h.resolve(p.Path); err == nil && p.Write {
 				out = append(out, writablePath{r, p.Path, cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-paths")})
@@ -240,22 +252,18 @@ func writablePaths(cfg *config.Config, h isolationHost) []writablePath {
 // commandDirs checks that the command and each absolute-path argument are under a rule (decision 4,
 // and the user's decision of 2026-12-04): under auto, each one outside is allowed by its directory,
 // read and execute, with a finding; under on, startup refuses. A directory that is / or overlaps one
-// of byward's own paths is refused in every mode, and so is a file inside any upstream's read-write
-// extra path (writable, #1198): one process could rewrite it, and the next, another user's, would run it.
-func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []isolation.Rule, writable []writablePath, modeName, pathsName string) ([]isolation.Rule, []isolationFinding, error) {
+// of byward's own paths is refused in every mode.
+func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []isolation.Rule, modeName, pathsName string) ([]isolation.Rule, []isolationFinding, error) {
 	paths, err := stdio.CommandPaths(u.Command, u.Env, h.lookup)
 	if err != nil {
 		return nil, nil, nil // the manager refuses the command itself, naming its settings
 	}
 	var added []isolation.Rule
 	var findings []isolationFinding
-	for i, cp := range paths {
+	for _, cp := range paths {
 		resolved, err := h.resolve(cp.Path)
 		if err != nil {
 			continue
-		}
-		if err := rewritable(h, cp, i == 0, resolved, writable); err != nil { // CommandPaths puts the command first
-			return nil, nil, err
 		}
 		if covered(resolved, rules) || covered(resolved, added) {
 			continue
@@ -284,6 +292,24 @@ func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []iso
 			fix:     "list it there to allow it on purpose and silence this, or move the command under /usr or /opt"})
 	}
 	return added, findings, nil
+}
+
+// refuseRewritable refuses u's command, or a code argument, inside any isolated upstream's read-write
+// extra path (writable, #1198), whatever u's own mode: one confined process could rewrite it, and the
+// next, another user's or an unconfined one, would run it.
+func refuseRewritable(u *config.Upstream, h isolationHost, writable []writablePath) error {
+	paths, err := stdio.CommandPaths(u.Command, u.Env, h.lookup)
+	if err != nil {
+		return nil // the manager refuses the command itself, naming its settings
+	}
+	for i, cp := range paths {
+		if resolved, err := h.resolve(cp.Path); err == nil {
+			if err := rewritable(h, cp, i == 0, resolved, writable); err != nil { // CommandPaths puts the command first
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // codeExtensions name the scripts and modules an interpreter runs (#1198): an argument with one, or

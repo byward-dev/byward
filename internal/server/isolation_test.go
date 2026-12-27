@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -246,14 +247,18 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 	// Links inside the :rw path to code outside it, which any process there could repoint: to a
 	// script, to the shell as the command, and a directory on the script's path.
 	elsewhere := resolved(t, t.TempDir())
-	scriptLink, shellLink, libLink := filepath.Join(tools, "run.sh"), filepath.Join(bin, "sh"), filepath.Join(shared, "lib")
-	for link, target := range map[string]string{scriptLink: fileIn(t, elsewhere, "real.sh"), shellLink: "/bin/sh", libLink: elsewhere} {
+	scriptLink, shellLink, libLink, current := filepath.Join(tools, "run.sh"), filepath.Join(bin, "sh"), filepath.Join(shared, "lib"), filepath.Join(tools, "current")
+	for link, target := range map[string]string{scriptLink: fileIn(t, elsewhere, "real.sh"), shellLink: "/bin/sh", libLink: elsewhere, current: fileIn(t, elsewhere, "app.js")} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
 	}
 	fileIn(t, elsewhere, "lib.js")
-	sharedLink, linkIntoShared := linkTo(t, shared), filepath.Join(linkTo(t, tools), "server.js") // the :rw path, and a script in it, each named through a link outside it
+	sharedLink, linkIntoShared := linkTo(t, shared), filepath.Join(linkTo(t, tools), "server.js")     // the :rw path, and a script in it, each named through a link outside it
+	entry, linkToLink := filepath.Join(beside, "entry.js"), filepath.Join(linkTo(t, tools), "run.sh") // a link outside to a script inside; a linked directory to a link inside
+	if err := os.Symlink(script, entry); err != nil {
+		t.Fatal(err)
+	}
 	rw := []config.IsolationPath{{Path: shared, Write: true}}
 	const suffix = " lists read-write: one upstream process could rewrite it, and the next, another user's, would run it: move code to a read-only path and keep :rw for data"
 	inShared := ", which is inside " + shared + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix
@@ -277,6 +282,9 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 		{"found on the operator's PATH, in another's :rw path", nil, rw, false, []string{"shared-server"}, map[string]string{"PATH": bin},
 			"the command, found on the PATH from the upstream environment (not shown), is inside a path BYWARD_STDIO_ISOLATION_PATHS" + suffix},
 		{"a script through a link in a :rw path", rw, nil, false, []string{"/bin/sh", scriptLink}, nil, "the argument " + scriptLink + " is named as a script (.sh)" + inShared},
+		{"a link without an extension to a script", rw, nil, false, []string{"/bin/sh", current}, nil, "the argument " + current + " is named as a script (.js)" + inShared},
+		{"a link outside a :rw path to a script inside it", rw, nil, false, []string{"/bin/sh", entry}, nil, "the argument " + entry + " is named as a script (.js)" + inShared},
+		{"a linked directory to a link in a :rw path", rw, nil, false, []string{"/bin/sh", linkToLink}, nil, "the argument " + linkToLink + " is named as a script (.sh)" + inShared},
 		{"the command through a link in a :rw path", rw, nil, false, []string{shellLink}, nil, "the command runs " + shellLink + inShared},
 		{"a script under a linked directory in a :rw path", nil, rw, false, []string{"/bin/sh", filepath.Join(libLink, "lib.js")}, nil,
 			"the argument " + filepath.Join(libLink, "lib.js") + " is named as a script (.js)" + inShared},
@@ -287,7 +295,9 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 		{"a directory argument in a :rw path", nil, rw, false, []string{"/bin/sh", "-c", "true", tools}, nil, ""},
 		{"code under a read-only extra path", []config.IsolationPath{{Path: shared}}, nil, false, []string{"/bin/sh", script, tool}, nil, ""},
 	}
-	for _, ext := range append(slices.Clone(codeExtensions), ".PY", ".Js") { // every extension, and in another case
+	// Every extension the docs list, written out rather than read from codeExtensions, so one dropped
+	// there fails its row; and two in another case.
+	for _, ext := range []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".pyc", ".pyz", ".sh", ".bash", ".zsh", ".rb", ".pl", ".php", ".jar", ".wasm", ".PY", ".Js"} {
 		named := fileIn(t, tools, "code"+ext)
 		cases = append(cases, row{"an argument named " + ext, nil, rw, false, []string{"/bin/sh", named}, nil,
 			"the argument " + named + " is named as a script (" + ext + ")" + inShared})
@@ -317,6 +327,50 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 			case c.want != "" && (err == nil || err.Error() != c.want):
 				t.Errorf("%s, %s: %v,\nwant %s", mode, c.name, err, c.want)
 			}
+		}
+	}
+}
+
+// An upstream with isolation off is refused too when its command or script is inside an isolated
+// upstream's :rw path: a confined process could rewrite code that runs unconfined. Its own paths, and
+// another unisolated upstream's, grant nothing; without Landlock nothing is confined.
+func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefused(t *testing.T) {
+	shared, beside := resolved(t, t.TempDir()), resolved(t, t.TempDir())
+	script, server, outside := fileIn(t, shared, "server.js"), executableIn(t, shared, "shared-server"), fileIn(t, beside, "server.js")
+	rw := []config.IsolationPath{{Path: shared, Write: true}}
+	inShared := ", which is inside " + shared + ", which BYWARD_STDIO_ISOLATION_PATHS lists read-write: one upstream process could rewrite it, and the next, another user's, would run it: move code to a read-only path and keep :rw for data"
+	noLandlock := testHost(t, 9)
+	noLandlock.abi = func() (int, error) { return 0, errors.New("unsupported") }
+	cases := []struct {
+		name      string
+		own       []config.IsolationPath // the off upstream's own extra paths
+		otherMode string                 // the other resource's mode, which lists rw
+		command   []string
+		host      isolationHost
+		want      string // the whole refusal; "" for planned
+	}{
+		{"a script in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
+		{"the command in an isolated upstream's :rw path", nil, "on", []string{server}, testHost(t, 9), "the command runs " + server + inShared},
+		{"a script outside every :rw path", nil, "auto", []string{"/bin/sh", outside}, testHost(t, 9), ""},
+		{"a script in its own :rw path", rw, "off", []string{"/bin/sh", script}, testHost(t, 9), ""},
+		{"a script in another unisolated upstream's :rw path", nil, "off", []string{"/bin/sh", script}, testHost(t, 9), ""},
+		{"without Landlock", nil, "auto", []string{"/bin/sh", script}, noLandlock, ""},
+	}
+	for _, c := range cases {
+		cfg := isolationCfg(t, "off")
+		u := &cfg.Resources[0].Upstream
+		u.Command, u.StdioIsolationPaths = c.command, c.own
+		otherPaths := rw
+		if c.own != nil {
+			otherPaths = nil
+		}
+		cfg.Resources = append(cfg.Resources, config.Resource{Upstream: config.Upstream{Command: []string{"/bin/sh"}, StdioIsolation: c.otherMode, StdioIsolationPaths: otherPaths}})
+		_, _, err := planIsolation(cfg, u, c.host)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v, want it planned", c.name, err)
+		case c.want != "" && (err == nil || err.Error() != c.want):
+			t.Errorf("%s: %v,\nwant %s", c.name, err, c.want)
 		}
 	}
 }
