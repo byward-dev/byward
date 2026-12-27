@@ -70,7 +70,7 @@ What changed in each byward release, for the operators who run it. The format fo
   While replicas are upgraded, a call parked by v0.9 gets the same answer, and one whose answer
   reaches a v0.9 replica ends with its upstream unavailable; either way its client calls again.
 
-- **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1175](https://github.com/byward-dev/byward/issues/1175)).
+- **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
   An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the
   session ID, which byward's session binding never checked; the relay now drops every `_` spelling
   of a header the proxy, the transport or MCP relies on. An upstream's `Clear-Site-Data` could clear
