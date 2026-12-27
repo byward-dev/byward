@@ -63,6 +63,7 @@ var samples = []Event{
 	{Name: MCPRequestHandled, Outcome: Success, ClientID: "app-1", UserKey: "tid:app-oid", PrincipalType: "client", IdP: "entra",
 		AssertionID: "AAECAwQFBgcICQoLDA0ODw", Status: 200, DurationMS: 1200, ErrorType: "client_closed"},
 	{Name: UpstreamOmitted, Outcome: Failure, Reason: "timeout", Resource: "tools", Upstream: "weather", MCPMethod: "tools/list"},
+	{Name: UpstreamOmitted, Outcome: Failure, Reason: "busy", Resource: "tools", Upstream: "weather", MCPMethod: "tools/list"},
 	{Name: UpstreamRequestRefused, Outcome: Failure, Reason: "park_cap", UserKey: "tid:oid", Resource: "tools", Upstream: "weather", MCPMethod: "elicitation/create"},
 	{Name: ToolHidden, Outcome: Success, Resource: "tools", Upstream: "weather", MCPTool: "forecast with spaces"},
 	{Name: PromptHidden, Outcome: Success, Resource: "tools", Upstream: "weather", MCPPrompt: "summary with spaces"},

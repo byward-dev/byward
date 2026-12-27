@@ -226,6 +226,7 @@ const (
 	OmittedError       = "error"       // it answered with a JSON-RPC error
 	OmittedInvalid     = "invalid"     // its result is not a list of the kind asked for
 	OmittedOverBound   = "over_bound"  // its list is over a byte, item or page bound
+	OmittedBusy        = "busy"        // byward's own admission or stdio process cap refused it, before the upstream (answer.Busy)
 )
 
 // listError is why an upstream's list failed, with its reason.
@@ -244,6 +245,7 @@ func failed(reason string, err error) error { return &listError{reason: reason, 
 func (g *Gateway) list(req request, k *Kind, u Upstream) ([]item, error) {
 	ctx, cancel := context.WithTimeoutCause(req.r.Context(), g.c.ListTimeout, fmt.Errorf("its %s timed out", k.list))
 	defer cancel()
+	ctx, busy := answer.WatchBusy(ctx)
 	sub := req
 	sub.r = req.r.WithContext(ctx)
 	c := conn{u: u, log: g.c.Log}
@@ -260,6 +262,8 @@ func (g *Gateway) list(req request, k *Kind, u Upstream) ([]item, error) {
 				return nil, failed(OmittedTimeout, context.Cause(ctx))
 			case errors.Is(err, errOverLimit):
 				return nil, failed(OmittedOverBound, err)
+			case busy():
+				return nil, failed(OmittedBusy, err)
 			}
 			return nil, failed(OmittedUnavailable, err)
 		}

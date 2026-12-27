@@ -13,7 +13,8 @@
   cap's startup check, and stdio upstream sessions never sealed); amended 2026-12-17 (#980: §§22, 23,
   where tool groups place a tool, the instructions, the name-length warning); amended 2026-12-18
   (#971, after #970: §14, no GET listener in a stdio upstream's session); amended 2026-12-18 (#1011:
-  §6, resource URIs inside results); amended 2026-12-18 (#978: §3, the last build step)
+  §6, resource URIs inside results); amended 2026-12-18 (#978: §3, the last build step); amended
+  2026-12-27 (#1053: §14, a cap refusal's reason is `busy`)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -691,6 +692,9 @@ decides something):
       of the same resource included.
     - **Caps** keep their three tiers; the per-resource tier counts all of the resource's upstreams.
       Processes start lazily. A cap refusal leaves the upstream out as in §5, with the cap's audit reason.
+      _Amended 2026-12-27 (#1053):_ that reason is `busy`, for a full process cap and for a full HTTP
+      admission alike: byward's own cap refused the list before any upstream saw it. `unavailable`
+      stays the upstream's own failure.
     - _Amended 2026-12-13 (#907, phase 4, finding Q4):_ a first list waits for each stdio upstream's
       process to start, up to the list timeout (§5). A slower upstream is left out of that list and
       recovers through `list_changed`, degraded by design; the docs say so. The prototype timed it with

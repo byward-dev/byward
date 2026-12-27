@@ -54,7 +54,7 @@ const (
 	// 2026-12-04, #773). BYWARD_AUDIT_MCP_METHODS chooses the methods recorded.
 	MCPRequestHandled = "mcp_request_handled"
 	// UpstreamOmitted: a gateway resource left an upstream out of a caller's list (ADR-0036 §5); the
-	// reason is the class (timeout, unavailable, error, invalid, over_bound), never the upstream's text.
+	// reason is the class (timeout, unavailable, error, invalid, over_bound, busy), never the upstream's text.
 	UpstreamOmitted = "upstream_omitted"
 	// UpstreamRequestRefused: a gateway resource refused a request a 2025-11-25 upstream sent during a
 	// call, or on a session's GET stream (ADR-0036 §3 as amended); the reason is not_declared (an

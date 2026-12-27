@@ -549,6 +549,48 @@ func TestOneGatewayUpstreamsAdmissionDoesNotStallAnother(t *testing.T) {
 	}
 }
 
+// An upstream whose admission is full is left out of another caller's list as busy, not unavailable
+// (#1053): byward's own cap refused the list before the upstream saw it, and the audit record and the
+// metric say so. The stdio process cap's row is in gateway_stdio_test.go.
+func TestAListRefusedByAFullAdmissionLeavesItsUpstreamOutAsBusy(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, env: []string{internalListen}})
+	release, held := make(chan struct{}), make(chan struct{}, MaxInFlight)
+	a := gatewayUpstream(e.down[resourceA], "x")
+	e.ups[resourceA].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"tools/call"`) {
+			held <- struct{}{}
+			<-release
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		a(w, r)
+	})
+	access, _ := e.tokenFor(gatewayResource)
+	readAnswer(t, e.modern(access, "tools/list", "")) // this caller's list, which its calls resolve through
+	var wg sync.WaitGroup
+	for range MaxInFlight {
+		wg.Go(func() { e.modern(access, "tools/call", "a_x") })
+	}
+	t.Cleanup(func() { close(release); wg.Wait() })
+	for range MaxInFlight {
+		<-held
+	}
+	other := e.fake.User()
+	other.OID = fakeidp.NewGUID()
+	e.fake.Set(fakeidp.WithUser(other))
+	second, _ := e.tokenFor(gatewayResource)
+	if got := readAnswer(t, e.modern(second, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"b_y"}) {
+		t.Fatalf("another caller's list beside a full a: %v, want b_y alone", got)
+	}
+	omitted := auditRecords(t, e.logs.String(), audit.UpstreamOmitted)
+	if len(omitted) != 1 || omitted[0]["upstream"] != "a" || omitted[0]["reason"] != gateway.OmittedBusy {
+		t.Errorf("upstream_omitted records %v, want one for a, busy", omitted)
+	}
+	if got := internalMetrics(t, e.internal); !strings.Contains(got, `byward_gateway_upstream_omitted_total{reason="busy",resource="g",upstream="a"} 1`) {
+		t.Errorf("/metrics does not count a's busy omission:\n%s", grepLines(got, "upstream_omitted"))
+	}
+}
+
 // A gateway resource's access tokens seal every claim any of its upstreams opts into, so each
 // upstream's minter can pick its own (#956): one opted in by either upstream alone, the first or
 // another.

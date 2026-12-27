@@ -219,8 +219,7 @@ func (b *Bridge) delete(w http.ResponseWriter, r *http.Request, id Identity, key
 func (b *Bridge) startFailed(w http.ResponseWriter, r *http.Request, id Identity, err error) {
 	if errors.Is(err, errBusy) {
 		b.c.Log.WarnContext(r.Context(), "stdio process cap full: every process is in use", "reason", "process_cap", "user_key", id.Subject)
-		w.Header().Set("Retry-After", busyRetryAfter)
-		http.Error(w, "upstream busy", http.StatusServiceUnavailable)
+		answer.Busy(w, r, busyRetryAfter)
 		return
 	}
 	upstreamFailed(w, r, b.c.Log, "cannot start the upstream process", err)

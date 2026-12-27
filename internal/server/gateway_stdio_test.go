@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -253,4 +255,32 @@ func TestACallParkedOnAStdioUpstreamHoldsItsProcessUntilItEnds(t *testing.T) {
 		t.Errorf("the resumed call answered %v, want the process's result, the client's answer", out)
 	}
 	inFlight("0")
+}
+
+// A stdio upstream whose process cap is full is left out of a caller's list as busy, not unavailable
+// (#1053, ADR-0036 §14): with BYWARD_STDIO_MAX_PROCESSES at 2, one user's call parked on each
+// upstream holds both processes, so no process can be evicted for another user's list.
+func TestAListRefusedByAFullProcessCapLeavesItsUpstreamOutAsBusy(t *testing.T) {
+	e := severalServerWith(t, severalOptions{stdio: true, gateway: true, env: []string{internalListen, "BYWARD_STDIO_MAX_PROCESSES=2", "BYWARD_STDIO_MAX_PROCESSES_PER_USER=2"}})
+	access, _ := e.tokenFor(gatewayResource)
+	readAnswer(t, e.modern(access, "tools/list", ""))
+	for _, tool := range []string{"a_elicit", "b_elicit"} {
+		parkedState(t, answerMap(t, e.modern(access, "tools/call", tool, declaresElicitation)))
+	}
+	other := e.fake.User()
+	other.OID = fakeidp.NewGUID()
+	e.fake.Set(fakeidp.WithUser(other))
+	second, _ := e.tokenFor(gatewayResource)
+	if got := readAnswer(t, e.modern(second, "tools/list", "")).toolNames(); len(got) != 0 {
+		t.Fatalf("another user's list with every process held: %v, want none", got)
+	}
+	omitted := auditRecords(t, e.logs.String(), audit.UpstreamOmitted)
+	if len(omitted) != 2 || omitted[0]["reason"] != gateway.OmittedBusy || omitted[1]["reason"] != gateway.OmittedBusy {
+		t.Errorf("upstream_omitted records %v, want two, both busy", omitted)
+	}
+	for _, up := range []string{"a", "b"} {
+		if got := internalMetrics(t, e.internal); !strings.Contains(got, `byward_gateway_upstream_omitted_total{reason="busy",resource="g",upstream="`+up+`"} 1`) {
+			t.Errorf("/metrics does not count %s's busy omission:\n%s", up, grepLines(got, "upstream_omitted"))
+		}
+	}
 }
