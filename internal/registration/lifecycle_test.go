@@ -47,20 +47,21 @@ func cmpWant(want error) any {
 	return want
 }
 
-// idle fails t unless the registry has let go of every fetch: none in flight, no slot held (so
-// the leader's goroutine has finished: it deletes its call before it releases its waiters).
+// idle fails t unless the registry has let go of every fetch: none in flight, no slot held and no
+// site left in the counters, which would grow with every site ever fetched (so the leader's
+// goroutine has finished: it deletes its call before it releases its waiters).
 func idle(t *testing.T, r *CIMDRegistry) {
 	t.Helper()
-	var n, slots int
+	var n, sites int
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		r.mu.Lock()
-		n, slots = len(r.inflight), r.total()
+		n, sites = len(r.inflight), len(r.fetching)
 		r.mu.Unlock()
-		if n == 0 && slots == 0 {
+		if n == 0 && sites == 0 {
 			return
 		}
 	}
-	t.Fatalf("the registry still holds %d fetches and %d slots", n, slots)
+	t.Fatalf("the registry still holds %d fetches and counts fetches for %d sites", n, sites)
 }
 
 // gated is a registry whose fetches wait for open, closed at the latest when t ends, so no

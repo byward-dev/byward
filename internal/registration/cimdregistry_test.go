@@ -505,7 +505,7 @@ func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
 		"the bare domain shares it too":   {busy: "https://a%d.slow.example/c.json", other: "https://slow.example/c.json", shared: true},
 		"under a multi-label suffix":      {busy: "https://a%d.x.co.uk/c.json", other: "https://y.co.uk/c.json"},
 		"another domain has its own":      {busy: "https://a%d.slow.example/c.json", other: "https://fast.example/c.json"},
-		"an IP address is its own site":   {busy: "https://203.0.113.7/c%d.json", other: "https://198.51.113.7/c.json"}, // the list's default rule would make both "113.7"
+		"an IP address is its own site":   {busy: "https://203.0.113.7/c%d.json", other: "https://198.51.113.7/c.json"}, // EffectiveTLDPlusOne refuses both; neither is "113.7"
 		"a public suffix is its own site": {busy: "https://github.io/c%d.json", other: "https://co.uk/c.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -579,10 +579,13 @@ func TestALookupWithoutFetchUsesOnlyAHeldCopy(t *testing.T) {
 	if _, err := r.Client(context.Background(), held); err != nil {
 		t.Fatal(err)
 	}
-	for name, after := range map[string]time.Duration{"fresh": 0, "stale": time.Minute + MinCIMDRetry} {
-		c.Advance(after)
+	for _, step := range []struct { // in order: the clock only moves forward
+		name  string
+		after time.Duration
+	}{{"fresh", 0}, {"stale", time.Minute + MinCIMDRetry}} {
+		c.Advance(step.after)
 		if cl, err := r.Client(WithoutFetch(context.Background()), held); err != nil || cl.ID() != held {
-			t.Errorf("%s copy: %v, %v; want it served", name, cl, err)
+			t.Errorf("%s copy: %v, %v; want it served", step.name, cl, err)
 		}
 	}
 	if _, err := r.Client(WithoutFetch(context.Background()), unheld); !errors.Is(err, ErrUnavailable) {
@@ -593,6 +596,24 @@ func TestALookupWithoutFetchUsesOnlyAHeldCopy(t *testing.T) {
 	}
 	if cl, err := r.Client(context.Background(), unheld); err != nil || cl.ID() != unheld {
 		t.Fatalf("an ordinary lookup after it: %v, %v; want it fetched, not rate-limited", cl, err)
+	}
+}
+
+// A lookup under WithoutFetch never waits on a fetch already running for its URL: with no copy held
+// it is ErrUnavailable at once, so a throttled /authorize answers without waiting on the document
+// host (#1173).
+func TestALookupWithoutFetchDoesNotWaitOnAFetchInFlight(t *testing.T) {
+	r, f, open := gated(t, ok(""))
+	done := make(chan error, 1)
+	go func() { _, err := r.Client(context.Background(), cimdID); done <- err }()
+	waitForFetches(t, f, 1)
+	_, err := r.Client(WithoutFetch(context.Background()), cimdID) // the gate is still shut
+	open()
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v while the fetch is in flight; want ErrUnavailable at once", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the ordinary lookup: %v", err)
 	}
 }
 
