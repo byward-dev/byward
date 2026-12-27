@@ -443,7 +443,7 @@ func TestWideningAGateListOrChangingTheIdPAppIsNewAccess(t *testing.T) {
 // holds no credential the URL carries.
 func TestAGrantsTargetHoldsNoCredentialOfTheUpstreamURL(t *testing.T) {
 	const secret = "s3cr3t-value"
-	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_UPSTREAM_URL=http://up:9000/mcp?key="+secret), baseFiles)
+	c, _, err := Load(nil, append(slices.Clone(base), "BYWARD_UPSTREAM_URL=http://up:9000/mcp;key="+secret), baseFiles)
 	if err != nil {
 		t.Fatal(err)
 	}

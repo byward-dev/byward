@@ -146,6 +146,7 @@ const (
 	wantPublicAsURL   = `BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value `
 	wantUpstreamURL   = `BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value `
 	orUpstreamCommand = ` (or BYWARD_UPSTREAM_COMMAND, or a command after --)`
+	wantUpstreamQuery = `BYWARD_UPSTREAM_URL: want a URL without a query or fragment, such as http://127.0.0.1:9000/mcp; got a query or fragment, not shown: remove it`
 	wantHosts         = `BYWARD_ALLOWED_HOSTS: want a host[:port] such as mcp.example.com or 127.0.0.1:8080; got entry 1 of 1 `
 	wantOrigins       = `BYWARD_ALLOWED_ORIGINS: want an origin (scheme://host[:port]) such as https://app.example; got entry 1 of 1 `
 	wantDenylist      = `BYWARD_CLIENT_DENYLIST: want a CIMD client ID (an https URL) or a host name such as app.example; got entry 1 of 1 `
@@ -175,6 +176,11 @@ func TestAURLOrHostRefusedForItsFormSaysWhereAndWhyNeverWhat(t *testing.T) {
 		{"documentation not a URL", "BYWARD_RESOURCE_DOCUMENTATION=javascript:x", `BYWARD_RESOURCE_DOCUMENTATION: want an absolute http(s) URL such as https://docs.example.com/mcp; got a value (12 characters, not shown): it has a scheme other than http or https`},
 		{"query", "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp?x=1", `BYWARD_PUBLIC_URL: want a URL without a query or fragment, such as https://mcp.example.com/mcp; got a query or fragment, not shown: remove it`},
 		{"fragment", "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp#f", `BYWARD_PUBLIC_URL: want a URL without a query or fragment, such as https://mcp.example.com/mcp; got a query or fragment, not shown: remove it`},
+		// The relay sends the client's query, never the upstream URL's: kept, it would be dropped and the
+		// client would choose it (#1170).
+		{"upstream query", "BYWARD_UPSTREAM_URL=http://upstream:9000/mcp?read_only=true", wantUpstreamQuery + orUpstreamCommand},
+		{"upstream fragment", "BYWARD_UPSTREAM_URL=http://upstream:9000/mcp#f", wantUpstreamQuery + orUpstreamCommand},
+		{"upstream query and fragment", "BYWARD_UPSTREAM_URL=http://upstream:9000/mcp?read_only=true#f", wantUpstreamQuery + orUpstreamCommand},
 		{"http public", "BYWARD_PUBLIC_URL=http://mcp.example.com/mcp", `BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host`},
 		// #344: the public host joins the public Host allow-list, so it follows the browser-matched host
 		// name rule BYWARD_ALLOWED_HOSTS does (hostPort, ADR-0032 §3), in the same words.
@@ -1417,7 +1423,7 @@ func TestTheUpstreamURLIsShownAsParsedThroughItsShapeOrAsHiddenForAStdioUpstream
 		name, want string
 		env        []string
 	}{
-		{"its query left out", "https://up.example/mcp?…", []string{"BYWARD_UPSTREAM_URL=HTTPS://up.example/mcp?api_key=" + canaryText}},
+		{"its path parameters left out", "https://up.example/mcp;…", []string{"BYWARD_UPSTREAM_URL=HTTPS://up.example/mcp;api_key=" + canaryText}},
 		{"a stdio upstream, which has no URL", logging.Hidden, []string{"BYWARD_UPSTREAM_URL=", `BYWARD_UPSTREAM_COMMAND=["/usr/bin/server"]`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

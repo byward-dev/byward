@@ -465,9 +465,9 @@ func TestInitRefusesAURLItWouldPrintWithASecretInIt(t *testing.T) {
 		args, env            []string
 	}{
 		{"--public-url, a token in its path", "BYWARD_PUBLIC_URL", "a GitHub token", []string{"--public-url", "https://m.example/" + ghp + "/mcp"}, nil},
-		{"--upstream-url, a token in its query", "BYWARD_UPSTREAM_URL", "a GitHub token", []string{"--public-url", "https://m.example/mcp", "--upstream-url", "https://up.example/mcp?key=" + ghp}, nil},
+		{"--upstream-url, a token in its path parameters", "BYWARD_UPSTREAM_URL", "a GitHub token", []string{"--public-url", "https://m.example/mcp", "--upstream-url", "https://up.example/mcp;key=" + ghp}, nil},
 		{"--upstream-url, a JWT in its path", "BYWARD_UPSTREAM_URL", "a JWT", []string{"--public-url", "https://m.example/mcp", "--upstream-url", "https://up.example/" + jwt}, nil},
-		{"BYWARD_UPSTREAM_URL, a token in its query", "BYWARD_UPSTREAM_URL", "a GitHub token", []string{"--public-url", "https://m.example/mcp"}, []string{"BYWARD_UPSTREAM_URL=https://up.example/mcp?key=" + ghp}},
+		{"BYWARD_UPSTREAM_URL, a token in its path parameters", "BYWARD_UPSTREAM_URL", "a GitHub token", []string{"--public-url", "https://m.example/mcp"}, []string{"BYWARD_UPSTREAM_URL=https://up.example/mcp;key=" + ghp}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, stdout, stderr := runWith(append([]string{"init", "entra", "--tenant", tenant}, tc.args...), tc.env...)
@@ -480,7 +480,7 @@ func TestInitRefusesAURLItWouldPrintWithASecretInIt(t *testing.T) {
 			}
 		})
 	}
-	if code, stdout, _ := runWith([]string{"init", "entra", "--tenant", tenant, "--public-url", "https://m.example/mcp", "--upstream-url", "https://up.example/mcp?team=ghp-docs"}); code != exitOK || !strings.Contains(stdout, "team=ghp-docs") {
+	if code, stdout, _ := runWith([]string{"init", "entra", "--tenant", tenant, "--public-url", "https://m.example/mcp", "--upstream-url", "https://up.example/mcp;team=ghp-docs"}); code != exitOK || !strings.Contains(stdout, "team=ghp-docs") {
 		t.Errorf("exit %d; want a URL with no secret's kind printed in the script", code)
 	}
 }

@@ -24,6 +24,12 @@ What changed in each byward release, for the operators who run it. The format fo
   client ID is now refused before any fetch, as a redirect URI's host is, along with a host holding a
   character no host name holds. A `BYWARD_CLIENT_DENYLIST` entry with such a host stops startup. See
   [upgrading](docs/how-to/upgrade.md#v010-a-client-denylist-entry-with-a-non-ascii-host-stops-startup).
+- **A query or fragment in the upstream URL stops startup** ([#1187](https://github.com/byward-dev/byward/pull/1187), [#1170](https://github.com/byward-dev/byward/issues/1170)).
+  The relay sends an upstream the client's query, never the query in `BYWARD_UPSTREAM_URL`
+  or a resources file's `upstream-url`: such a query never reached the upstream, and a client could
+  send its own value in its place. byward now refuses a query or fragment there, as it does in the
+  public URL, and `byward check --offline` reports it. See
+  [upgrading](docs/how-to/upgrade.md#v010-a-query-or-fragment-in-the-upstream-url-stops-startup).
 
 ### Added
 

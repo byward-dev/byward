@@ -255,7 +255,7 @@ func walkSurfaces(t *testing.T) []walkSurface {
 		{"init entra --public-url, in its path", "init", "public-url", cli(func(v string) []string {
 			return []string{"init", "entra", "--tenant", tenant, "--public-url", "https://m.example/" + v}
 		})},
-		{"init entra --upstream-url, in its query", "init", "upstream-url", cli(initWith("--upstream-url=https://up.example/mcp?k=@v@"))},
+		{"init entra --upstream-url, in its path parameters", "init", "upstream-url", cli(initWith("--upstream-url=https://up.example/mcp;k=@v@"))},
 		{"init entra --secret-years", "init", "secret-years", cli(initWith("--secret-years=@v@"))},
 		{"init entra --credential", "init", "credential", cli(initWith("--credential=@v@"))},
 		{"revoke-user under oidc, the user key", "revoke-user", "", cli(func(v string) []string { return []string{"revoke-user", v} }, revokeEnv...)},

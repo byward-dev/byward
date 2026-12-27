@@ -134,8 +134,8 @@ func parseResourceDocumentation(val Value) (string, error) {
 
 // ParseUpstreamURL validates the HTTP upstream's URL as the proxy reads BYWARD_UPSTREAM_URL, as
 // `byward init entra` also needs it: an absolute http(s) URL whose host name has letters, digits, - .
-// and _ only (host.NameCharReason, ADR-0032 §3), and no IPv6 address with a zone (urlZoneReason); the rest
-// of the host is left to Go's dialer.
+// and _ only (host.NameCharReason, ADR-0032 §3), no IPv6 address with a zone (urlZoneReason), and no
+// query or fragment (#1170); the rest of the host is left to Go's dialer.
 // It names the setting by its variable: its caller (`byward init`) passes only the text.
 func ParseUpstreamURL(raw string) (*url.URL, error) {
 	return parseUpstreamURL(Value{Setting: lookup("upstream-url"), Given: NewOpaque(raw)})
@@ -151,6 +151,11 @@ func parseUpstreamURL(val Value) (*url.URL, error) {
 	}
 	if reason := host.NameCharReason(u.Hostname()); reason != "" {
 		return nil, refusedForm(val, whole, raw, "an absolute http(s) URL such as "+example, "its host "+reason)
+	}
+	// The relay sends the client's query, never the URL's, so a query here would be dropped and the
+	// client would choose it (#1170); a fragment is never sent. Refused as parsePublicURLAs refuses them.
+	if u.RawQuery != "" || u.Fragment != "" {
+		return nil, refusedMeaning(val, whole, "a query or fragment, not shown", "a URL without a query or fragment, such as "+example, "remove it")
 	}
 	return u, nil
 }

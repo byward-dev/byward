@@ -58,6 +58,15 @@ So does a client ID entry whose host holds a character no host name has, such as
 only a client ID with that literal `*`, which byward now refuses anyway. Remove it, or list the hosts it was meant for as host entries (`app.example.com`), which
 deny every app that returns to them.
 
+## v0.10: a query or fragment in the upstream URL stops startup
+
+An upstream URL with a query or a fragment, in `BYWARD_UPSTREAM_URL` or a resources file's
+`upstream-url` (a gateway's upstreams too), stops startup, and `byward check --offline` reports it
+(#1170). Earlier releases accepted it but never sent its query: the upstream got the client's query
+instead. Remove the query and fragment from the URL. If the upstream needs a fixed parameter, such
+as a read-only mode, set it in the upstream's own configuration, since any client can send a query
+to it through byward. Run `byward check --offline` with the new release's image before you switch.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

@@ -200,8 +200,8 @@ func TestAValueOfEachHidingShapeIsShownThroughItInPrintConfigAndTheStartupLog(t 
 	}{
 		{"secret", entraSecret, false, nil, nil,
 			"BYWARD_ENTRA_CLIENT_SECRET=<redacted> (file)", `"setting":"BYWARD_ENTRA_CLIENT_SECRET","value":"<redacted>","source":"file"}`},
-		{"URL", "S3CRET-api-key", false, []string{"BYWARD_UPSTREAM_URL=http://127.0.0.1:9/mcp?api_key=S3CRET-api-key"}, nil,
-			"BYWARD_UPSTREAM_URL=http://127.0.0.1:9/mcp?… (env)", `"setting":"BYWARD_UPSTREAM_URL","value":"http://127.0.0.1:9/mcp?…","source":"env"}`},
+		{"URL", "S3CRET-api-key", false, []string{"BYWARD_UPSTREAM_URL=http://127.0.0.1:9/mcp;api_key=S3CRET-api-key"}, nil,
+			"BYWARD_UPSTREAM_URL=http://127.0.0.1:9/mcp;… (env)", `"setting":"BYWARD_UPSTREAM_URL","value":"http://127.0.0.1:9/mcp;…","source":"env"}`},
 		{"URL list", "S3CRET-list", false, []string{"BYWARD_CLIENT_DENYLIST=https://evil.example/c.json;k=S3CRET-list, bad.example"}, nil,
 			"BYWARD_CLIENT_DENYLIST=https://evil.example/c.json;…, bad.example (env)", `"setting":"BYWARD_CLIENT_DENYLIST","value":"https://evil.example/c.json;…, bad.example","source":"env"}`},
 		{"command", "S3CRET-token", true, nil, []string{"--", "/bin/cat", "--token", "S3CRET-token"},

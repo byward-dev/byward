@@ -140,10 +140,10 @@ refused because:
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80; BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
 
-## upstream-url: 745 pass, 21517 refused, of 22262
+## upstream-url: 665 pass, 21597 refused, of 22262
 by family:
   name                     pass   108  refused  1944
-  name edge                pass   244  refused  4772
+  name edge                pass   168  refused  4848
   near miss                pass    72  refused  1296
   idn                      pass    12  refused  1356
   ipv4                     pass    60  refused  1080
@@ -155,22 +155,22 @@ by family:
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
   percent-encoded          pass     0  refused   912
-  url shape                pass     7  refused    11
+  url shape                pass     3  refused    15
   default-ignorable        pass     0  refused    18
 by wrap:
-  bare                     pass   566  refused  3118
+  bare                     pass   528  refused  3156
   [h]                      pass   120  refused  3566
   [h                       pass    14  refused  3670
-  h]                       pass    38  refused  3686
+  h]                       pass     0  refused  3724
   [h]]                     pass     0  refused  3724
   [h]x                     pass     0  refused  3724
   scheme in upper case     pass     1  refused     0
   user and password        pass     0  refused     1
   empty user info          pass     0  refused     1
-  query                    pass     1  refused     0
-  empty query              pass     1  refused     0
-  fragment                 pass     1  refused     0
-  empty fragment           pass     1  refused     0
+  query                    pass     0  refused     1
+  empty query              pass     0  refused     1
+  fragment                 pass     0  refused     1
+  empty fragment           pass     0  refused     1
   trailing slash           pass     1  refused     0
   no //                    pass     0  refused     1
   one /                    pass     0  refused     1
@@ -186,26 +186,26 @@ by wrap:
   in a query               pass     0  refused     6
   in a fragment            pass     0  refused     6
 by port:
-  none                     pass   112  refused  1054
-  :                        pass     4  refused  1166
-  :443                     pass   112  refused  1058
-  :80                      pass   112  refused  1058
-  :8080                    pass   112  refused  1058
-  :9090                    pass   112  refused  1058
-  :65535                   pass   112  refused  1058
-  :0                       pass     4  refused  1166
-  :65536                   pass     4  refused  1166
-  :123456                  pass     4  refused  1166
-  :080                     pass     4  refused  1166
-  :+80                     pass     4  refused  1166
-  :-1                      pass     4  refused  1166
-  :0x50                    pass     4  refused  1166
-  :8a                      pass     4  refused  1166
-  :８０                      pass     4  refused  1166
-  :80:80                   pass     4  refused  1166
-  :80:443                  pass     4  refused  1166
-  :80]                     pass    18  refused  1152
-  -                        pass     7  refused    29
+  none                     pass   108  refused  1058
+  :                        pass     0  refused  1170
+  :443                     pass   108  refused  1062
+  :80                      pass   108  refused  1062
+  :8080                    pass   108  refused  1062
+  :9090                    pass   108  refused  1062
+  :65535                   pass   108  refused  1062
+  :0                       pass     0  refused  1170
+  :65536                   pass     0  refused  1170
+  :123456                  pass     0  refused  1170
+  :080                     pass     0  refused  1170
+  :+80                     pass     0  refused  1170
+  :-1                      pass     0  refused  1170
+  :0x50                    pass     0  refused  1170
+  :8a                      pass     0  refused  1170
+  :８０                      pass     0  refused  1170
+  :80:80                   pass     0  refused  1170
+  :80:443                  pass     0  refused  1170
+  :80]                     pass    14  refused  1156
+  -                        pass     3  refused    33
 refused because:
    6159  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a port that is not a number
    3740  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
@@ -221,6 +221,7 @@ refused because:
     134  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it holds a user name or password
      96  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has a %-escape in its host, which a host name cannot hold
      84  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has an IPv6 zone, which a URL cannot carry; give the address without its %zone
+     80  BYWARD_UPSTREAM_URL: want a URL without a query or fragment, such as http://127.0.0.1:9000/mcp; got a query or fragment, not shown: remove it
      20  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has no host before its port
       3  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has no host
       2  BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (N characters, not shown): it has no "//" after its scheme

@@ -277,7 +277,7 @@
                 "type": "string"
               },
               "upstream-url": {
-                "description": "URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only; or set a stdio upstream with upstream-command",
+                "description": "URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only, with no query or fragment: the upstream gets the client's query, never one in this URL; or set a stdio upstream with upstream-command",
                 "minLength": 1,
                 "type": "string"
               }
@@ -659,7 +659,7 @@
                       "type": "string"
                     },
                     "upstream-url": {
-                      "description": "URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only; or set a stdio upstream with upstream-command",
+                      "description": "URL of the HTTP upstream MCP server, its host name of letters, digits, - . and _ only, with no query or fragment: the upstream gets the client's query, never one in this URL; or set a stdio upstream with upstream-command",
                       "minLength": 1,
                       "type": "string"
                     }

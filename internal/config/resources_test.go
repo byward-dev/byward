@@ -129,6 +129,7 @@ func TestTheFlatSettingsMakeOneUnnamedResourceAtThePublicURLsPath(t *testing.T) 
 
 func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 	const ok = `{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp"}`
+	const noUpstreamQuery = "want a URL without a query or fragment, such as http://127.0.0.1:9000/mcp; got a query or fragment, not shown: remove it"
 	file := func(entries ...string) string { return `{"resources": [` + strings.Join(entries, ",") + `]}` }
 	cases := []struct {
 		name, file string
@@ -219,6 +220,15 @@ func TestAResourcesFileIsRefusedNamingWhereAndWhy(t *testing.T) {
 		{"no upstream", file(`{"name": "a", "path": "/a"}`), nil, "BYWARD_RESOURCES_FILE: resource a: upstream-url is required (or BYWARD_RESOURCES_FILE: resource a: upstream-command)"},
 		{"a bad URL, named by its key", file(`{"name": "a", "path": "/a", "upstream-url": "ftp://a/x?key=S3CRET"}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: upstream-url: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (20 characters, not shown)"},
+		// A query or fragment, which the relay never sends (#1170): in a resource and in a gateway's upstream.
+		{"a query in a resource's upstream URL", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp?read_only=true"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-url: " + noUpstreamQuery},
+		{"a fragment in a resource's upstream URL", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp#f"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-url: " + noUpstreamQuery},
+		{"a query and a fragment in a resource's upstream URL", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp?read_only=true#f"}`), nil,
+			"BYWARD_RESOURCES_FILE: resource a: upstream-url: " + noUpstreamQuery},
+		{"a query in a gateway upstream's URL", file(`{"name": "g", "path": "/g", "upstreams": [{"name": "u", "upstream-url": "http://u:9000/mcp?read_only=true"}]}`), nil,
+			"BYWARD_RESOURCES_FILE: resource g: upstream u: upstream-url: " + noUpstreamQuery},
 		{"both upstreams", file(`{"name": "a", "path": "/a", "upstream-url": "http://a:9000/mcp", "upstream-command": ["/bin/x"]}`), nil,
 			"BYWARD_RESOURCES_FILE: resource a: upstream-url and BYWARD_RESOURCES_FILE: resource a: upstream-command are both set: an upstream is either HTTP or stdio"},
 		{"an HTTP key beside a stdio upstream, advised in the file's terms", file(`{"name": "a", "path": "/a", "upstream-command": ["/bin/x"], "upstream-credential-file": "/run/secrets/entra"}`), nil,

@@ -374,31 +374,31 @@ init entra --public-url, in its path | password cut across JSON, a password trim
 init entra --public-url, in its path | U+034F combining grapheme joiner | refused
 init entra --public-url, in its path | U+FE0F variation selector-16 | refused
 init entra --public-url, in its path | U+3164 Hangul filler | refused
-init entra --upstream-url, in its query | userinfo | refused
-init entra --upstream-url, in its query | DSN key=value | refused
-init entra --upstream-url, in its query | GitHub token | refused
-init entra --upstream-url, in its query | Slack token | refused
-init entra --upstream-url, in its query | JWT | refused
-init entra --upstream-url, in its query | GitHub token after a line break | refused
-init entra --upstream-url, in its query | GitHub token percent-escaped | refused
-init entra --upstream-url, in its query | opaque Bearer credential | refused
-init entra --upstream-url, in its query | DSN in a JSON line | refused
-init entra --upstream-url, in its query | password key after a vertical tab | refused
-init entra --upstream-url, in its query | byward access token | refused
-init entra --upstream-url, in its query | byward authorization code | refused
-init entra --upstream-url, in its query | byward refresh token | refused
-init entra --upstream-url, in its query | password key after an escaped backslash in a JSON line | refused
-init entra --upstream-url, in its query | DSN with JSON-escaped slashes, outside JSON | shown
-init entra --upstream-url, in its query | JSON line naming an origin, then an email | refused
-init entra --upstream-url, in its query | password cut across JSON before the : | refused
-init entra --upstream-url, in its query | password cut across JSON at the : | refused
-init entra --upstream-url, in its query | password cut across JSON after an all-digit part | refused
-init entra --upstream-url, in its query | password cut across JSON, text before the scheme | refused
-init entra --upstream-url, in its query | password cut across JSON, a percent-encoded @ | refused
-init entra --upstream-url, in its query | password cut across JSON, a password trimmed away | refused
-init entra --upstream-url, in its query | U+034F combining grapheme joiner | refused
-init entra --upstream-url, in its query | U+FE0F variation selector-16 | refused
-init entra --upstream-url, in its query | U+3164 Hangul filler | refused
+init entra --upstream-url, in its path parameters | userinfo | refused
+init entra --upstream-url, in its path parameters | DSN key=value | refused
+init entra --upstream-url, in its path parameters | GitHub token | refused
+init entra --upstream-url, in its path parameters | Slack token | refused
+init entra --upstream-url, in its path parameters | JWT | refused
+init entra --upstream-url, in its path parameters | GitHub token after a line break | refused
+init entra --upstream-url, in its path parameters | GitHub token percent-escaped | refused
+init entra --upstream-url, in its path parameters | opaque Bearer credential | refused
+init entra --upstream-url, in its path parameters | DSN in a JSON line | refused
+init entra --upstream-url, in its path parameters | password key after a vertical tab | refused
+init entra --upstream-url, in its path parameters | byward access token | refused
+init entra --upstream-url, in its path parameters | byward authorization code | refused
+init entra --upstream-url, in its path parameters | byward refresh token | refused
+init entra --upstream-url, in its path parameters | password key after an escaped backslash in a JSON line | refused
+init entra --upstream-url, in its path parameters | DSN with JSON-escaped slashes, outside JSON | shown
+init entra --upstream-url, in its path parameters | JSON line naming an origin, then an email | refused
+init entra --upstream-url, in its path parameters | password cut across JSON before the : | refused
+init entra --upstream-url, in its path parameters | password cut across JSON at the : | refused
+init entra --upstream-url, in its path parameters | password cut across JSON after an all-digit part | refused
+init entra --upstream-url, in its path parameters | password cut across JSON, text before the scheme | refused
+init entra --upstream-url, in its path parameters | password cut across JSON, a percent-encoded @ | refused
+init entra --upstream-url, in its path parameters | password cut across JSON, a password trimmed away | refused
+init entra --upstream-url, in its path parameters | U+034F combining grapheme joiner | refused
+init entra --upstream-url, in its path parameters | U+FE0F variation selector-16 | refused
+init entra --upstream-url, in its path parameters | U+3164 Hangul filler | refused
 init entra --secret-years | userinfo | refused
 init entra --secret-years | DSN key=value | refused
 init entra --secret-years | GitHub token | refused

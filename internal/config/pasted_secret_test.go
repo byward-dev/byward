@@ -206,7 +206,7 @@ func TestAHeaderLinePastedIntoAHeaderSettingIsNeverShown(t *testing.T) {
 // #458: a URL setting is shown in the startup log and --print-config as logging.MarkedURL shows it,
 // with a marker for each part left out, while the proxy keeps the whole URL.
 func TestAURLSettingIsShownWithoutItsQueryButUsedWhole(t *testing.T) {
-	c, err := load(t, nil, "BYWARD_UPSTREAM_URL=https://up.example/mcp?api_key="+pasted,
+	c, err := load(t, nil, "BYWARD_UPSTREAM_URL=https://up.example/mcp;api_key="+pasted,
 		"BYWARD_RESOURCE_DOCUMENTATION=https://docs.example/mcp;s="+pasted+"?k="+pasted+"#"+pasted)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestAURLSettingIsShownWithoutItsQueryButUsedWhole(t *testing.T) {
 		shown[v.Setting.Name] = v.Display()
 	}
 	for name, want := range map[string]string{
-		"upstream-url":           "https://up.example/mcp?…",
+		"upstream-url":           "https://up.example/mcp;…",
 		"resource-documentation": "https://docs.example/mcp;…?…#…",
 		"public-url":             "https://mcp.example.com/mcp",
 		"oidc-issuer":            "", // unset: shown empty, as every unset setting is
@@ -225,7 +225,7 @@ func TestAURLSettingIsShownWithoutItsQueryButUsedWhole(t *testing.T) {
 			t.Errorf("%s is shown as %q, want %q", name, shown[name], want)
 		}
 	}
-	if got := c.Resources[0].Upstream.URL.String(); got != "https://up.example/mcp?api_key="+pasted {
+	if got := c.Resources[0].Upstream.URL.String(); got != "https://up.example/mcp;api_key="+pasted {
 		t.Errorf("the proxy's upstream URL is %q, want it whole", got)
 	}
 	if c.Resources[0].ResourceDocumentation != "https://docs.example/mcp;s="+pasted+"?k="+pasted+"#"+pasted {

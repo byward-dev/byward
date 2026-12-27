@@ -115,7 +115,7 @@ func TestTheStartingFileRefusesWhatLoadRefusesWithoutShowingIt(t *testing.T) {
 		{"a name given twice", []InitUpstream{{Name: "a", URL: "http://a/mcp"}, {Name: "a", URL: "http://b/mcp"}}, "--upstream 2: name: a is given twice", ""},
 		{"a URL with a password", []InitUpstream{{Name: "a", URL: "http://u:hunter2@a/mcp"}}, "--upstream 1: url: want an absolute http(s) URL", "hunter2"},
 		{"a URL that is not http", []InitUpstream{{Name: "a", URL: "ftp://a/mcp"}}, "--upstream 1: url: want an absolute http(s) URL", "ftp"},
-		{"a URL holding a token", []InitUpstream{{Name: "a", URL: "http://a/mcp?t=" + token}}, "--upstream 1: url: want a value that is not a secret", token},
+		{"a URL holding a token", []InitUpstream{{Name: "a", URL: "http://a/mcp;t=" + token}}, "--upstream 1: url: want a value that is not a secret", token},
 		{"the variable's URL", []InitUpstream{{Name: "main", URL: "http://u:hunter2@a/mcp", From: "BYWARD_UPSTREAM_URL"}}, "BYWARD_UPSTREAM_URL: want an absolute http(s) URL", "hunter2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
