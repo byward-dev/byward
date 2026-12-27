@@ -101,8 +101,9 @@ func (r Report) WriteText(w io.Writer) {
 		if len(of) > 0 {
 			name += " (" + strings.Join(of, ", ") + ")"
 		}
-		// A message can quote what answered at the public URL, which may not be the proxy: a bidi,
-		// C1 or invisible character there is escaped, never sent to the operator's terminal (#1176).
+		// A message can quote what a remote answered (the IdP, or what answered at the public URL, which
+		// may not be the proxy): a bidi, C1 or invisible character there is escaped, never sent to the
+		// operator's terminal (#1176).
 		_, _ = fmt.Fprintf(w, "%-4s  %-5s  %s: %s\n", c.Status, c.Class, name, logging.Printable(c.Message))
 		if c.Fix != "" {
 			_, _ = fmt.Fprintf(w, "             fix: %s\n", logging.Printable(c.Fix))

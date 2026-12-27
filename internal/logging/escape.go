@@ -17,24 +17,27 @@ import (
 // escape only what it reports, so a rune only shownAsItself refused would stay raw between the quotes.
 func shownAsItself(r rune) bool { return strconv.IsPrint(r) && !invisible.DefaultIgnorable(r) }
 
+// lowerHex is the digits of a \x, \u or \U escape, lower case as strconv and slog write them.
+const lowerHex = "0123456789abcdef"
+
 // Printable is s as a terminal line may show it: each rune not shown as itself (shownAsItself), a
 // control character, C1 included, a format character such as a bidi override, or another
 // default-ignorable rune such as U+3164, is written as its Go escape (\u202e, \x1b), and the rest as
-// given. Doctor's text report prints what answered at the public URL through it, so that text cannot
-// reorder or hide part of the line (#1176). Unlike quote, it adds no quotes and leaves a backslash
-// as it is: the line is for reading, never read back. A byte that is not UTF-8 is written as \xNN:
-// raw, 0x9b is a terminal's 8-bit CSI.
+// given. Doctor's text report prints its checks' text through it, which can quote what a remote
+// answered (the IdP, or what answered at the public URL), so that text cannot reorder or hide part of
+// the line (#1176). It decides with AsGiven's test and escapes as AsGiven does (quote), but adds no
+// quotes and leaves a backslash or a double quote as it is: the line is for reading, never read back.
+// A byte that is not UTF-8 is written as \xNN: raw, 0x9b is a terminal's 8-bit CSI.
 func Printable(s string) string {
 	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !shownAsItself(r) }) {
 		return s
 	}
-	const hex = "0123456789abcdef"
 	b := make([]byte, 0, len(s)+16)
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
 		case r == utf8.RuneError && size == 1:
-			b = append(b, '\\', 'x', hex[s[i]>>4], hex[s[i]&0xf])
+			b = append(b, '\\', 'x', lowerHex[s[i]>>4], lowerHex[s[i]&0xf])
 		case shownAsItself(r):
 			b = append(b, s[i:i+size]...)
 		case !strconv.IsPrint(r): // strconv's own escape, without its quotes
@@ -63,7 +66,6 @@ func quote(s string) string {
 // appendEscapingIgnorable appends p, a quoted string's bytes, with each default-ignorable rune as
 // its strconv escape.
 func appendEscapingIgnorable(b, p []byte) []byte {
-	const hex = "0123456789abcdef"
 	for len(p) > 0 {
 		r, size := utf8.DecodeRune(p)
 		switch {
@@ -72,7 +74,7 @@ func appendEscapingIgnorable(b, p []byte) []byte {
 		case r <= 0xffff: // below U+10000, JSON's escape is strconv's
 			b = appendJSONEscape(b, r)
 		default:
-			b = append(b, '\\', 'U', '0', '0', hex[r>>20&0xf], hex[r>>16&0xf], hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
+			b = append(b, '\\', 'U', '0', '0', lowerHex[r>>20&0xf], lowerHex[r>>16&0xf], lowerHex[r>>12&0xf], lowerHex[r>>8&0xf], lowerHex[r>>4&0xf], lowerHex[r&0xf])
 		}
 		p = p[size:]
 	}
@@ -123,12 +125,11 @@ func (e jsonEscaper) Write(p []byte) (int, error) {
 // appendJSONEscape appends r as JSON writes it escaped: \u and four lowercase hex digits, as slog
 // writes U+2028, or a UTF-16 surrogate pair above U+FFFF.
 func appendJSONEscape(b []byte, r rune) []byte {
-	const hex = "0123456789abcdef"
 	if r1, r2 := utf16.EncodeRune(r); r1 != utf8.RuneError {
 		b = appendJSONEscape(b, r1)
 		r = r2
 	}
-	return append(b, '\\', 'u', hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
+	return append(b, '\\', 'u', lowerHex[r>>12&0xf], lowerHex[r>>8&0xf], lowerHex[r>>4&0xf], lowerHex[r&0xf])
 }
 
 // textEscaper writes each text log line with every default-ignorable rune escaped (#739). slog's text

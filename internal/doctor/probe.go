@@ -260,8 +260,8 @@ func (p *prober) challenge(resource *url.URL, accepted ...string) Result {
 	}
 	if !slices.Contains(accepted, m[1]) {
 		// What answered may not be the proxy, so the URL it names is shown as a URL setting is: its
-		// query and path parameters left out but marked, so a URL that differs only there still reads
-		// as different from the one wanted (#1176).
+		// query, fragment and path parameters left out but marked, so a URL that differs only there still
+		// reads as different from the one wanted (#1176). Its user information is left out unmarked.
 		return check.Result(Fail, fmt.Sprintf("the 401 points at %s, want %s", logging.MarkedURL(m[1]), accepted[0]), "set the public URL to the URL users enter")
 	}
 	if res := p.resourceMetadata(check, m[1], resource); res.Status != Pass {

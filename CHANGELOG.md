@@ -81,12 +81,12 @@ What changed in each byward release, for the operators who run it. The format fo
   every directory `auto` adds for the command and its absolute-path arguments, with `openat2` and
   `RESOLVE_NO_SYMLINKS`: a link in any component fails that process's start, naming the path. This
   holds across upstreams too, where one upstream's `:rw` path holds a directory another's command names.
-- **`byward doctor` no longer prints what answered at the public URL raw** ([#1201](https://github.com/byward-dev/byward/pull/1201), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+- **`byward doctor` no longer prints a remote's text raw** ([#1201](https://github.com/byward-dev/byward/pull/1201), [#1176](https://github.com/byward-dev/byward/issues/1176)).
   Its text report escapes each character a terminal would not show as itself, such as a bidi
   override, a C1 control, an escape sequence, an invisible letter or a byte that is not UTF-8, so
-  whatever answers at the public URL cannot reorder or hide part of the report. A 401 that names
-  another `resource_metadata` URL is shown without its query, fragment or path parameters, marked
-  as left out.
+  neither the IdP nor whatever answers at the public URL can reorder or hide part of the report.
+  A 401 that names another `resource_metadata` URL is shown without its query, fragment or path
+  parameters, marked as left out.
 
 ## [0.9.1] - 2026-12-26
 

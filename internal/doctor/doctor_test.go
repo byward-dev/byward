@@ -76,8 +76,8 @@ func TestWriteTextShowsStatusClassNameAndFix(t *testing.T) {
 	}
 }
 
-// A message or fix can quote what answered at the public URL, which may not be the proxy: the text
-// report escapes a bidi override, a control character and an invisible letter in it (#1176).
+// A message or fix can quote what a remote answered (the IdP, or what answered at the public URL): the
+// text report escapes a bidi override, a control character and an invisible letter in it (#1176).
 func TestWriteTextEscapesWhatATerminalWouldNotShowAsItself(t *testing.T) {
 	var b bytes.Buffer
 	Report{Checks: []Result{{Class: ClassProxy, Name: "metadata", Status: Fail,
