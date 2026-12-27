@@ -390,7 +390,7 @@ func (w onAck) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-func (w onAck) Flush() { http.NewResponseController(w.ResponseWriter).Flush() } //nolint:errcheck // as http.Flusher's
+func (w onAck) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
 
 // #1122: a real 2026-07-28 upstream, go-sdk's, hears the gateway's listen as one of its clients', and
 // the list change it then sends, as its tools change, reaches the caller's client, go-sdk's too,

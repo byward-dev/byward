@@ -24,7 +24,7 @@ func listeningUpstream(h http.HandlerFunc, opened chan<- struct{}, notices <-cha
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{}}\n\n"))
-		http.NewResponseController(w).Flush() //nolint:errcheck // a test upstream's flush
+		_ = http.NewResponseController(w).Flush()
 		opened <- struct{}{}
 		for {
 			select {
@@ -32,7 +32,7 @@ func listeningUpstream(h http.HandlerFunc, opened chan<- struct{}, notices <-cha
 				return
 			case msg := <-notices:
 				_, _ = w.Write([]byte("event: message\ndata: " + msg + "\n\n"))
-				http.NewResponseController(w).Flush() //nolint:errcheck // a test upstream's flush
+				_ = http.NewResponseController(w).Flush()
 			}
 		}
 	}
