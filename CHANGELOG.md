@@ -76,7 +76,7 @@ What changed in each byward release, for the operators who run it. The format fo
   30 seconds old ([upgrade guide](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s)).
 
 - **Sign-ins nobody redeems no longer sign a user out, and abandoned ones no longer fill the
-  browser with cookies** ([#1179](https://github.com/byward-dev/byward/issues/1179)). A third-party
+  browser with cookies** ([#1202](https://github.com/byward-dev/byward/pull/1202), [#1179](https://github.com/byward-dev/byward/issues/1179)). A third-party
   page could start about 100 silent sign-ins in a user's browser within 10 minutes; their grants
   counted against the cap of 100 live sign-in grants per user, so the user's real sessions were
   evicted as `grant_cap`. Only redeemed grants count toward the 100 now, from their redemption, and
