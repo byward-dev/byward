@@ -179,6 +179,28 @@ func readAnswer(t *testing.T, w *httptest.ResponseRecorder) rpcAnswer {
 	return a
 }
 
+// answerMap is w's JSON-RPC answer as a map, the test failing on another status or an unreadable body.
+func answerMap(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+		t.Fatalf("answer %d %s", w.Code, w.Body)
+	}
+	return out
+}
+
+// parkedState is the requestState of out, a call's answer, the test failing unless the call parked:
+// input_required, with byward's requestState.
+func parkedState(t *testing.T, out map[string]any) string {
+	t.Helper()
+	res, _ := out["result"].(map[string]any)
+	state, _ := res["requestState"].(string)
+	if res["resultType"] != "input_required" || !strings.HasPrefix(state, "byw_rs_") {
+		t.Fatalf("the call answered %v, want input_required with byward's requestState", out)
+	}
+	return state
+}
+
 func (a rpcAnswer) toolNames() []string {
 	var names []string
 	for _, tl := range a.Result.Tools {

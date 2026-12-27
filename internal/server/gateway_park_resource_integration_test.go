@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/gateway"
@@ -36,6 +37,17 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 	legacy := &fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create"}
 	upL := httptest.NewServer(legacy)
 	t.Cleanup(upL.Close)
+	var s *Servers
+	t.Cleanup(func() { // before upL closes: the call refused at h is still parked at g, holding its request there
+		if s == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.closeUpstream(ctx); err != nil {
+			t.Errorf("closeUpstream: %v", err)
+		}
+	})
 	upM := httptest.NewServer(gatewayUpstream(new(atomic.Bool), "z"))
 	t.Cleanup(upM.Close)
 
@@ -52,14 +64,21 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 		}})
 	cfg := loadResourcesFile(t, env, fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
 	logs := &logsink.Buffer{}
-	s, err := New(t.Context(), cfg, logging.New(logs, "json"))
+	var err error
+	s, err = New(t.Context(), cfg, logging.New(logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); s.background(ctx) }()
-	t.Cleanup(func() { stop(); <-done; _ = s.closeStore() }) // as run.go: the store closes after the background work
+	t.Cleanup(func() { // as run.go: the store closes after the background work
+		stop()
+		<-done
+		if err := s.closeStore(); err != nil {
+			t.Errorf("closeStore: %v", err)
+		}
+	})
 	h := httptest.NewServer(s.Public.Handler)
 	t.Cleanup(h.Close)
 	e := &severalEnv{t: t, fake: fake, srv: s, b: newTestBrowser(t, h.URL, severalPublic), public: s.Public.Handler, logs: logs, cfg: cfg}
@@ -67,22 +86,12 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 
 	call := func(res, bearer string, extra map[string]any) map[string]any {
 		t.Helper()
-		w := e.modernAt(res, bearer, "tools/call", map[string]any{"elicitation": map[string]any{}}, map[string]any{"name": "l_y", "arguments": map[string]any{}},
-			func(p map[string]any) { maps.Copy(p, extra) })
-		var out map[string]any
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
-			t.Fatalf("%s: %d %s", res, w.Code, w.Body)
-		}
-		return out
+		return answerMap(t, e.modernAt(res, bearer, "tools/call", map[string]any{"elicitation": map[string]any{}}, map[string]any{"name": "l_y", "arguments": map[string]any{}},
+			func(p map[string]any) { maps.Copy(p, extra) }))
 	}
-	park := func(bearer string) string { // as TestAGatewayCallParkedOnAnElicitationHoldsItsSlotUntilItEnds's park, at g
+	park := func(bearer string) string { // a call at g
 		t.Helper()
-		res, _ := call(resG, bearer, nil)["result"].(map[string]any)
-		st, _ := res["requestState"].(string)
-		if res["resultType"] != "input_required" || !strings.HasPrefix(st, "byw_rs_") {
-			t.Fatalf("the call at g answered %v, want input_required with byward's requestState", res)
-		}
-		return st
+		return parkedState(t, call(resG, bearer, nil))
 	}
 	answer := map[string]any{"elicitation": map[string]any{"action": "accept", "content": map[string]any{"n": 1}}}
 	refusal := func(out map[string]any) (code any, reason any) {

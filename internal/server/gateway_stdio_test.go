@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -230,18 +229,9 @@ func TestACallParkedOnAStdioUpstreamHoldsItsProcessUntilItEnds(t *testing.T) {
 	readAnswer(t, e.modern(access, "tools/list", "")) // a and b, the cap
 	call := func(edit func(map[string]any)) map[string]any {
 		t.Helper()
-		w := e.modern(access, "tools/call", "a_elicit", declaresElicitation, edit)
-		var out map[string]any
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
-			t.Fatalf("answer %d %s", w.Code, w.Body)
-		}
-		return out
+		return answerMap(t, e.modern(access, "tools/call", "a_elicit", declaresElicitation, edit))
 	}
-	res, _ := call(func(map[string]any) {})["result"].(map[string]any)
-	state, _ := res["requestState"].(string)
-	if res["resultType"] != "input_required" || !strings.HasPrefix(state, "byw_rs_") {
-		t.Fatalf("a_elicit answered %v, want input_required with byward's requestState", res)
-	}
+	state := parkedState(t, call(func(map[string]any) {}))
 	inFlight := func(n string) {
 		t.Helper()
 		want := `byward_upstream_in_flight{kind="request",resource="g",upstream="a"} ` + n
