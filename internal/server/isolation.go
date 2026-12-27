@@ -304,7 +304,7 @@ func refuseRewritable(u *config.Upstream, h isolationHost, writable []writablePa
 	}
 	for i, cp := range paths {
 		if resolved, err := h.resolve(cp.Path); err == nil {
-			if err := rewritable(h, cp, i == 0, resolved, writable); err != nil { // CommandPaths puts the command first
+			if err := rewritable(cp, i == 0, resolved, writable); err != nil { // CommandPaths puts the command first
 				return err
 			}
 		}
@@ -321,9 +321,9 @@ var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py
 // argument file that is code, executable or named as a script (codeExtensions). One process could
 // rewrite it, and the next, another user's, would run it. A directory, and any other file, is data,
 // as a filesystem server's root or a database is; a directory's rule is exact, so it cannot be moved
-// (#1165). Inside means the file itself, or any component on its path as the launcher reaches it
-// (entries): a link there, to code outside, could be repointed.
-func rewritable(h isolationHost, cp stdio.CommandPath, command bool, resolved string, writable []writablePath) error {
+// (#1165). Inside means the file itself, or any entry the kernel passes through to reach it
+// (reachedEntries): a link there, to code outside, could be repointed.
+func rewritable(cp stdio.CommandPath, command bool, resolved string, writable []writablePath) error {
 	fi, err := os.Stat(resolved)
 	if err != nil || fi.IsDir() {
 		return nil
@@ -335,7 +335,7 @@ func rewritable(h isolationHost, cp stdio.CommandPath, command bool, resolved st
 			return nil
 		}
 	}
-	reached := append(entries(h, cp.Path), resolved)
+	reached := reachedEntries(cp.Path)
 	for _, w := range writable {
 		if !slices.ContainsFunc(reached, func(e string) bool { return fspath.Within(w.path, e) }) {
 			continue
@@ -349,15 +349,44 @@ func rewritable(h isolationHost, cp stdio.CommandPath, command bool, resolved st
 	return nil
 }
 
-// entries are where each component of the absolute path p sits: its parent resolved, with its own
-// name joined on. A component that is a link has its own entry there, wherever it points.
-func entries(h isolationHost, p string) []string {
+// maxLinks is how many links reachedEntries follows, as Linux's path walk does (MAXSYMLINKS).
+const maxLinks = 40
+
+// reachedEntries are the entries the kernel passes through to resolve the absolute path p: each
+// component where it sits in its resolved parent, a link followed one hop at a time, so every link of
+// a chain has its own entry wherever it points (#1198). A relative target is walked from the link's
+// directory, and ".." in it steps up from what is reached so far, not from the text.
+func reachedEntries(p string) []string {
 	var out []string
-	for a := p; a != filepath.Dir(a); a = filepath.Dir(a) {
-		if d, err := h.resolve(filepath.Dir(a)); err == nil {
-			out = append(out, filepath.Join(d, filepath.Base(a)))
+	links := 0
+	var walk func(dir string, target string) string
+	walk = func(dir string, target string) string {
+		for _, c := range strings.Split(target, "/") {
+			switch c {
+			case "", ".":
+				continue
+			case "..":
+				dir = filepath.Dir(dir)
+				continue
+			}
+			next := filepath.Join(dir, c)
+			out = append(out, next)
+			to, err := os.Readlink(next)
+			if err != nil { // not a link, or missing
+				dir = next
+				continue
+			}
+			if links++; links > maxLinks {
+				return next
+			}
+			if filepath.IsAbs(to) {
+				dir = "/"
+			}
+			dir = walk(dir, to)
 		}
+		return dir
 	}
+	walk("/", p)
 	return out
 }
 

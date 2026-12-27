@@ -259,6 +259,17 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 	if err := os.Symlink(script, entry); err != nil {
 		t.Fatal(err)
 	}
+	// Chains whose middle link is in the :rw path: to a script, relative, to the shell, to a directory.
+	argChain, relChain, cmdChain, dirChain := filepath.Join(beside, "a.js"), filepath.Join(beside, "rel.js"), filepath.Join(beside, "cmd"), filepath.Join(beside, "dl")
+	relTarget, err := filepath.Rel(beside, scriptLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{argChain: scriptLink, relChain: relTarget, cmdChain: shellLink, dirChain: libLink} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rw := []config.IsolationPath{{Path: shared, Write: true}}
 	const suffix = " lists read-write: one upstream process could rewrite it, and the next, another user's, would run it: move code to a read-only path and keep :rw for data"
 	inShared := ", which is inside " + shared + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix
@@ -285,6 +296,10 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 		{"a link without an extension to a script", rw, nil, false, []string{"/bin/sh", current}, nil, "the argument " + current + " is named as a script (.js)" + inShared},
 		{"a link outside a :rw path to a script inside it", rw, nil, false, []string{"/bin/sh", entry}, nil, "the argument " + entry + " is named as a script (.js)" + inShared},
 		{"a linked directory to a link in a :rw path", rw, nil, false, []string{"/bin/sh", linkToLink}, nil, "the argument " + linkToLink + " is named as a script (.sh)" + inShared},
+		{"a chain of links whose middle one is in a :rw path", rw, nil, false, []string{"/bin/sh", argChain}, nil, "the argument " + argChain + " is named as a script (.js)" + inShared},
+		{"a relative chain of links whose middle one is in a :rw path", rw, nil, false, []string{"/bin/sh", relChain}, nil, "the argument " + relChain + " is named as a script (.js)" + inShared},
+		{"the command through a chain of links via a :rw path", rw, nil, false, []string{cmdChain}, nil, "the command runs " + cmdChain + inShared},
+		{"a script under a chain of directory links via a :rw path", rw, nil, false, []string{"/bin/sh", filepath.Join(dirChain, "lib.js")}, nil, "the argument " + filepath.Join(dirChain, "lib.js") + " is named as a script (.js)" + inShared},
 		{"the command through a link in a :rw path", rw, nil, false, []string{shellLink}, nil, "the command runs " + shellLink + inShared},
 		{"a script under a linked directory in a :rw path", nil, rw, false, []string{"/bin/sh", filepath.Join(libLink, "lib.js")}, nil,
 			"the argument " + filepath.Join(libLink, "lib.js") + " is named as a script (.js)" + inShared},
