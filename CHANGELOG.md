@@ -25,6 +25,15 @@ What changed in each byward release, for the operators who run it. The format fo
   character no host name holds. A `BYWARD_CLIENT_DENYLIST` entry with such a host stops startup. See
   [upgrading](docs/how-to/upgrade.md#v010-a-client-denylist-entry-with-a-non-ascii-host-stops-startup).
 
+### Fixed
+
+- **One slow host can no longer hold every CIMD fetch slot** ([#PRNUM](https://github.com/byward-dev/byward/pull/PRNUM), [#1173](https://github.com/byward-dev/byward/issues/1173)).
+  An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
+  slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
+  further 10 s, because a lookup answered "busy" counted as a fetch attempt. One host now holds at
+  most 2 fetches, a busy answer records no attempt, and a rate-limited `/authorize` fetches no
+  document: it uses only a copy already held.
+
 ### Added
 
 - **A replica warns when its store relay's LISTEN connection receives no notifications** ([#1155](https://github.com/byward-dev/byward/pull/1155), [#1121](https://github.com/byward-dev/byward/issues/1121)).

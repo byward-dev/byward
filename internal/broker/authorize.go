@@ -129,8 +129,9 @@ func (b *Broker) authorize(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if retry, limited := b.throttled(w, r, ratelimit.Authorize); limited {
 		// RFC 6749 §4.1.2.1: with a client and redirect URI we trust, tell the MCP client at once;
-		// otherwise there is nowhere safe to send it, so the user sees the page.
-		if c, err := b.cfg.Clients.Client(ctx, q.Get("client_id")); err == nil && c.RedirectAllowed(q.Get("redirect_uri")) == nil {
+		// otherwise there is nowhere safe to send it, so the user sees the page. The lookup fetches
+		// no CIMD document, so the rate limit bounds the fetches too (#1173).
+		if c, err := b.cfg.Clients.Client(registration.WithoutFetch(ctx), q.Get("client_id")); err == nil && c.RedirectAllowed(q.Get("redirect_uri")) == nil {
 			b.redirectError(w, r, q.Get("redirect_uri"), q.Get("state"), "temporarily_unavailable",
 				"too many sign-in attempts from this network; retry after "+strconv.Itoa(retry)+" s")
 			return

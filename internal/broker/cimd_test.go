@@ -67,6 +67,28 @@ func TestRealCIMDClientsSignInAndRedeem(t *testing.T) {
 	}
 }
 
+// A throttled /authorize fetches no client metadata document (#1173): a CIMD client with no copy
+// held gets the page, and one with a copy, from an earlier lookup, is told at its redirect URI.
+func TestAThrottledAuthorizeFetchesNoCIMDDocument(t *testing.T) {
+	d := clientdocs.Load(t, "claude-ai")
+	srv := clientdocs.Serve(t, d)
+	e := newEnv(t, withCIMD(srv))
+	e.b.cfg.Limiter = stubLimiter{endpoints: map[string]bool{"authorize": true}}
+	q := authorizeQuery(url.Values{"client_id": {d.ClientID}, "redirect_uri": {d.Redirect}})
+	res := e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil)
+	if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Location") != "" || srv.Hits(d.ClientID) != 0 {
+		t.Fatalf("no copy held: status %d, Location %q, fetches %d; want the 429 page and no fetch", res.StatusCode, res.Header.Get("Location"), srv.Hits(d.ClientID))
+	}
+	if _, err := e.b.cfg.Clients.Client(context.Background(), d.ClientID); err != nil { // an unthrottled lookup caches it
+		t.Fatal(err)
+	}
+	res = e.do(t, "GET", "/authorize?"+q.Encode(), nil, nil)
+	loc, _ := res.Location()
+	if res.StatusCode != http.StatusFound || loc == nil || loc.Query().Get("error") != "temporarily_unavailable" || srv.Hits(d.ClientID) != 1 {
+		t.Fatalf("copy held: status %d to %v, fetches %d; want temporarily_unavailable at the redirect URI and no further fetch", res.StatusCode, loc, srv.Hits(d.ClientID))
+	}
+}
+
 func TestCIMDClientCannotUseAnUnregisteredRedirect(t *testing.T) {
 	d := clientdocs.Load(t, "claude-ai")
 	srv := clientdocs.Serve(t, d)
