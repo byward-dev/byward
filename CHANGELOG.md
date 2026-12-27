@@ -24,6 +24,15 @@ What changed in each byward release, for the operators who run it. The format fo
   seconds, logs a WARN line, once per replica, with `"reason":"listen_no_notifications"` that
   points to [the PostgreSQL how-to](docs/how-to/postgres.md#parked-gateway-calls).
 
+### Fixed
+
+- **A parked gateway call resumes only at the gateway resource that parked it** ([#1185](https://github.com/byward-dev/byward/pull/1185), [#1167](https://github.com/byward-dev/byward/issues/1167)).
+  With PostgreSQL and two or more gateway resources, a caller could resume a call parked at one
+  resource through another with that resource's token, so the call went on at the first resource's
+  upstream after its tool permissions had withdrawn it. The `requestState` and the store relay's
+  rows now name the resource; another resource's state gets `-32602` with reason `unreadable`.
+  A call parked by v0.9 when the replica is upgraded gets the same answer, and its client calls again.
+
 ## [0.9.1] - 2026-12-26
 
 ### Breaking
