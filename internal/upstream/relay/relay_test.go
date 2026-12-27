@@ -297,11 +297,12 @@ func sendWithTrailer(t *testing.T, srv *httptest.Server, name, body string) int 
 // An upstream's cache headers never reach the MCP client (#811): the proxy's Cache-Control: no-store,
 // set before the relay runs, is the only one, on a success, a failure and a stream alike. The
 // upstream's Expires, Pragma, CDN-Cache-Control (RFC 9213) and Surrogate-Control are dropped too: a
-// cache that reads one of them could otherwise store the answer. Built like
-// TestAnUpstreamsStrictTransportSecurityNeverReachesTheClient.
-func TestAnUpstreamsCacheHeadersNeverReachTheClient(t *testing.T) {
+// cache that reads one of them could otherwise store the answer. Nor does its Clear-Site-Data
+// (#1175): from byward's origin it would clear byward's own cookies, which an upstream may neither
+// set nor clear (invariant 16). Built like TestAnUpstreamsStrictTransportSecurityNeverReachesTheClient.
+func TestAnUpstreamsCacheHeadersAndClearSiteDataNeverReachTheClient(t *testing.T) {
 	upstreams := map[string]string{"Cache-Control": "public, max-age=600", "Expires": "Thu, 01 Dec 2099 16:00:00 GMT",
-		"Pragma": "cache", "CDN-Cache-Control": "max-age=600", "Surrogate-Control": "max-age=600"}
+		"Pragma": "cache", "CDN-Cache-Control": "max-age=600", "Surrogate-Control": "max-age=600", "Clear-Site-Data": `"cookies", "storage"`}
 	for _, tc := range []struct {
 		name        string
 		status      int
@@ -1469,45 +1470,5 @@ func TestAnUnderscoreSpellingOfAHeaderTheProxyReliesOnNeverReachesTheUpstream(t 
 		if vs := got.Header.Values(h); !slices.Equal(vs, []string{v}) {
 			t.Errorf("%s = %q at the upstream, want %q", h, vs, v)
 		}
-	}
-}
-
-// #1175: an upstream's Clear-Site-Data never reaches the client, on an answer, a failure or a
-// stream: from byward's origin it would clear byward's own cookies, which an upstream may neither
-// set nor clear (invariant 16).
-func TestAnUpstreamsClearSiteDataNeverReachesTheClient(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		status      int
-		contentType string
-	}{
-		{"an answer", http.StatusOK, "application/json"},
-		{"a failure", http.StatusInternalServerError, "application/json"},
-		{"a stream", http.StatusOK, "text/event-stream"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			up := fakeupstream.New()
-			t.Cleanup(up.Close)
-			up.Handler = func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
-				w.Header().Set("Content-Type", tc.contentType)
-				w.WriteHeader(tc.status)
-				_, _ = io.WriteString(w, "{}")
-			}
-			srv := httptest.NewServer(relayTo(t, up, "/mcp"))
-			t.Cleanup(srv.Close)
-			res, err := srv.Client().Post(srv.URL+"/mcp", "application/json", strings.NewReader(`{}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, _ = io.ReadAll(res.Body)
-			_ = res.Body.Close()
-			if res.StatusCode != tc.status || res.Header.Get("Content-Type") != tc.contentType {
-				t.Fatalf("status %d, Content-Type %q; want the upstream's %d and %q", res.StatusCode, res.Header.Get("Content-Type"), tc.status, tc.contentType)
-			}
-			if got := res.Header.Values("Clear-Site-Data"); got != nil {
-				t.Fatalf("the upstream's Clear-Site-Data %q reached the client", got)
-			}
-		})
 	}
 }
