@@ -286,17 +286,16 @@ func TestAnUpstreamThatRefusesAListenIsNotAskedAgain(t *testing.T) {
 	}
 }
 
-// Once EraFor has passed since an upstream refused a listen, the next stream asks it again: it may
-// have learnt to listen meanwhile.
+// Once EraFor has passed since an upstream refused a listen, the next stream asks it again, even one
+// of a caller whose stream from before is still open: it may have learnt to listen meanwhile.
 func TestAnUpstreamThatRefusedAListenIsAskedAgainAfterEraFor(t *testing.T) {
 	f := &listenedUpstream{refuse: http.StatusMethodNotAllowed}
 	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
-	_, closeIt := opened(t, srv, "alice")
+	opened(t, srv, "alice")
 	waitFor(t, func() bool { return !refusedAt(g).IsZero() })
-	closeIt()
 	time.Sleep(150 * time.Millisecond)
-	opened(t, srv, "bob")
-	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "bob"}) })
+	opened(t, srv, "alice") // alice's first stream is still open: its refused listen was forgotten (unhold)
+	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "alice"}) })
 }
 
 // A listen that fails otherwise, or that the upstream completes at once, as JSON or on its stream,
@@ -351,8 +350,8 @@ func TestAnUpstreamListenIsDetachedFromTheStreamThatStartedIt(t *testing.T) {
 }
 
 // A stream that closes as another of its caller's opens leaves one listen: the first one's end never
-// forgets the listen that took its place, and a second release of one stream ends nothing another
-// stream holds.
+// forgets the listen that took its place, so the caller's next stream joins it, and a second release
+// of one stream ends nothing another stream holds.
 func TestAReplacedListensEndKeepsItsReplacement(t *testing.T) {
 	f := &listenedUpstream{}
 	g, _ := listenedGateway(t, f, time.Hour, nil)
@@ -363,6 +362,10 @@ func TestAReplacedListensEndKeepsItsReplacement(t *testing.T) {
 	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
 	time.Sleep(50 * time.Millisecond) // the first listen's goroutine has ended by now
 	third := holdAs(t, g, "alice-3", time.Hour)
+	time.Sleep(50 * time.Millisecond)
+	if subjects, open := f.state(); open != 1 || len(subjects) != 2 {
+		t.Fatalf("listens of %v, %d open; want alice-2's alone, which alice-3 joined", subjects, open)
+	}
 	third()
 	third()
 	time.Sleep(50 * time.Millisecond)
@@ -587,5 +590,22 @@ func TestAReopenedUpstreamListenCarriesTheNewestToken(t *testing.T) {
 	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
 	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice-old", "alice-new"}) {
 		t.Errorf("listens of %v, want the first one's, then the newest token's", subjects)
+	}
+}
+
+// Without authentication, a caller's listen carries no identity and asks no deny list: it stays open
+// while its stream holds it (a gateway with no auth).
+func TestAnUnauthenticatedCallersUpstreamListenStaysOpen(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) {
+		c.keepAlive = 10 * time.Millisecond
+		c.Revoked = func(resource.Identity) bool { return true }
+	})
+	release := g.states["a"].holdListen(request{r: httptest.NewRequest(http.MethodPost, "/mcp", nil), caller: "anonymous", version: Version})
+	t.Cleanup(release)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	time.Sleep(50 * time.Millisecond) // five keepAlives
+	if subjects, open := f.state(); open != 1 || !slices.Equal(subjects, []string{""}) {
+		t.Errorf("listens of %v, %d open; want one, open, with no identity", subjects, open)
 	}
 }
