@@ -24,6 +24,11 @@ import (
 // shutdown, then FlushReserve for the tracing flush. Every step Run waits for has its own bound,
 // and each fits inside Run's part, while the store is still open.
 func TestEveryShutdownStepFitsInsideTheExitBudget(t *testing.T) {
+	// The documented values, as literals (ADR-0018 §9, docs/how-to/deploy.md): 25 s fits a
+	// Kubernetes pod's 30 s grace, and the relation below alone would let both stretch (#1176).
+	if ShutdownTimeout != 25*time.Second || FlushReserve != 2*time.Second {
+		t.Fatalf("ShutdownTimeout %s, FlushReserve %s; want 25s and 2s", ShutdownTimeout, FlushReserve)
+	}
 	if stopBudget+FlushReserve != ShutdownTimeout || FlushReserve <= 0 {
 		t.Fatalf("Run's budget %s + FlushReserve %s, want ShutdownTimeout %s with a reserve above 0", stopBudget, FlushReserve, ShutdownTimeout)
 	}

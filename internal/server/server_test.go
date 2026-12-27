@@ -209,6 +209,11 @@ func TestAllowedHostsAccepted(t *testing.T) {
 }
 
 func TestBodyOverLimitIs413AndAtLimitPasses(t *testing.T) {
+	// The cases below are sized from the constant, so the documented limit is pinned as a literal
+	// here: an edit cannot quietly stretch the 8 MiB ADR-0018 §5 gives (#1176).
+	if MaxMCPBody != 8<<20 {
+		t.Fatalf("MaxMCPBody %d, want 8 MiB (ADR-0018 §5)", MaxMCPBody)
+	}
 	cases := []struct {
 		name    string
 		size    int
@@ -304,14 +309,14 @@ func TestNewConfiguresHardenedLimitsAndLoopbackBind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, srv := range map[string]*http.Server{"public": s.Public, "internal": s.Internal} {
-		for field, got := range map[string][2]time.Duration{
+		for field, d := range map[string]struct{ got, want time.Duration }{
 			"ReadHeaderTimeout": {srv.ReadHeaderTimeout, 10 * time.Second},
 			"ReadTimeout":       {srv.ReadTimeout, 30 * time.Second},
 			"IdleTimeout":       {srv.IdleTimeout, 120 * time.Second},
-			"WriteTimeout":      {srv.WriteTimeout, 0}, // streams run; each answer sets its own deadline
+			"WriteTimeout":      {srv.WriteTimeout, 0}, // 0 so streams run; mcpstream bounds each event's write
 		} {
-			if got[0] != got[1] {
-				t.Errorf("%s listener: %s %v, want %v", name, field, got[0], got[1])
+			if d.got != d.want {
+				t.Errorf("%s listener: %s %v, want %v", name, field, d.got, d.want)
 			}
 		}
 		if srv.MaxHeaderBytes != 64<<10 {
