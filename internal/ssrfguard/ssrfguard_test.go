@@ -78,6 +78,9 @@ func server(t *testing.T, h http.HandlerFunc, timeout time.Duration) *Fetcher {
 }
 
 func TestOnlyA200WithinTheLimitIsReturnedAndOnlyRetryableStatusesAreTransient(t *testing.T) {
+	if DefaultTimeout != 5*time.Second {
+		t.Fatalf("DefaultTimeout %s, want the 5 s docs/quality-lenses.md gives a CIMD fetch", DefaultTimeout)
+	}
 	for name, tc := range map[string]struct {
 		h         http.HandlerFunc
 		limit     int64

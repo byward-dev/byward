@@ -325,6 +325,9 @@ func TestLookingUpAProcessNeverStartsOneAndRefusesAnotherUser(t *testing.T) {
 }
 
 func TestStartThatOverrunsTheSpawnTimeoutKillsTheProcessAndLeavesNothingBehind(t *testing.T) {
+	if DefaultSpawnTimeout != 30*time.Second {
+		t.Fatalf("DefaultSpawnTimeout %s, want the 30 s docs/quality-lenses.md gives", DefaultSpawnTimeout)
+	}
 	tmp := t.TempDir()
 	h := newHarness(t, func(c *Config) {
 		c.Command = []string{fakeBin, "{session_dir}"}

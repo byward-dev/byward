@@ -564,6 +564,9 @@ func TestTokenCheckErrorDropsTheHintOnlyWhenKeysAreUnavailable(t *testing.T) {
 }
 
 func TestFetcherBudgetCoversItsRetries(t *testing.T) {
+	if DefaultTimeout != 5*time.Second || DefaultRetries != 2 {
+		t.Fatalf("DefaultTimeout %s, DefaultRetries %d; want the 5 s and 2 retries docs/quality-lenses.md gives an IdP fetch", DefaultTimeout, DefaultRetries)
+	}
 	f := NewFetcher(&http.Client{Timeout: 2 * time.Second})
 	f.Retries, f.Backoff = 3, time.Second
 	// Worst case: 4 attempts, and before retry a a sleep under Backoff*a + Backoff (a = 1..3).
