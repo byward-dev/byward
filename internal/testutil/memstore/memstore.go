@@ -44,15 +44,20 @@ var methods = func() map[string]bool {
 	return m
 }()
 
+// mustBeMethods panics, naming setter, unless every name is a store.Store method.
+func mustBeMethods(setter string, names ...string) {
+	for _, m := range names {
+		if !methods[m] {
+			panic("memstore: " + setter + ": " + m + " is not a store.Store method")
+		}
+	}
+}
+
 // Fail makes the named methods return err (store.ErrReused for RotateRefreshToken reports reuse
 // without recording it, as when another replica won the race); a nil err clears them. A name that
 // is not a store.Store method panics.
 func (s *Store) Fail(err error, names ...string) {
-	for _, m := range names {
-		if !methods[m] {
-			panic("memstore: Fail: " + m + " is not a store.Store method")
-		}
-	}
+	mustBeMethods("Fail", names...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, m := range names {
@@ -69,11 +74,7 @@ func (s *Store) Fail(err error, names ...string) {
 // answer first. A call under a context that never ends blocks for good. A name that is not a
 // store.Store method panics.
 func (s *Store) Hang(names ...string) {
-	for _, m := range names {
-		if !methods[m] {
-			panic("memstore: Hang: " + m + " is not a store.Store method")
-		}
-	}
+	mustBeMethods("Hang", names...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, m := range names {
@@ -85,11 +86,7 @@ func (s *Store) Hang(names ...string) {
 // still waits for its context, as on a connection that stays silent. A name that is not a
 // store.Store method panics.
 func (s *Store) Resume(names ...string) {
-	for _, m := range names {
-		if !methods[m] {
-			panic("memstore: Resume: " + m + " is not a store.Store method")
-		}
-	}
+	mustBeMethods("Resume", names...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, m := range names {
@@ -102,9 +99,7 @@ func (s *Store) Resume(names ...string) {
 // there, between the call that detects a misuse and the revocation that follows, or checks the
 // context a call was given. A name that is not a store.Store method panics.
 func (s *Store) AfterCall(name string, f func(context.Context)) {
-	if !methods[name] {
-		panic("memstore: AfterCall: " + name + " is not a store.Store method")
-	}
+	mustBeMethods("AfterCall", name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.after[name] = f
