@@ -71,7 +71,9 @@ What changed in each byward release, for the operators who run it. The format fo
   seconds (the collection at 1 minute), and the pool's `pool_ping_timeout` is 2 seconds unless the
   connection string sets one, so silent connections are given up quickly. A database whose ping
   takes 2 seconds or more now fails at startup instead of running slowly: set
-  `pool_ping_timeout` longer, or to `-1s` for none ([upgrade guide](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s)).
+  `pool_ping_timeout` longer, or to `-1s` for none. A store whose revocation reads take 5 to 10
+  seconds, which once kept the list fresh, now starts and then refuses every token once the list is
+  30 seconds old ([upgrade guide](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s)).
 
 ### Added
 

@@ -108,6 +108,12 @@ or more now fails every store call, and byward fails at startup, where v0.9 ran 
 that slow, set `pool_ping_timeout` in the connection string to a longer duration, or to `-1s` for
 none ([PostgreSQL](postgres.md)).
 
+The replica's background store calls are bounded too: each revocation list sync ends at 5 seconds.
+A store whose revocation reads steadily took 5 to 30 seconds kept the list fresh on v0.9; it now
+fails at startup if a read takes 10 seconds or more (the first sync's bound, as before), and
+otherwise starts and then refuses every access token once the list is 30 seconds old. Both fail
+closed: speed up the database, or its network path, before upgrading.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

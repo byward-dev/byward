@@ -195,7 +195,8 @@ func aPoolOfSilentConnectionsDoesNotKeepTheDenyListStale(t *testing.T, srv *serv
 	must(t, l.Sync(ctx))
 	runCtx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	// At the server's bound (broker.StoreCallTimeout): each sync gives up five silent connections.
+	// At the server's bound (broker.StoreCallTimeout): with 2 s pings, each sync gives up two or
+	// three silent connections.
 	go func() { l.Run(runCtx, slog.New(slog.NewTextHandler(io.Discard, nil)), 5*time.Second); close(done) }()
 	t.Cleanup(func() { stop(); <-done })
 
