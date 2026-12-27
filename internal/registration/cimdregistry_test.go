@@ -494,6 +494,52 @@ func TestOneSlowHostHoldsAtMostItsShareOfTheFetchSlots(t *testing.T) {
 	}
 }
 
+// The per-host cap is per site: subdomains of one registrable domain share it, and two
+// registrable domains under one multi-label public suffix do not (#1173).
+func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		busy, other string // the first fills the cap, the second's host shares it or not
+		shared      bool
+	}{
+		"subdomains share one cap":      {busy: "https://a%d.slow.example/c.json", other: "https://b.slow.example/c.json", shared: true},
+		"the bare domain shares it too": {busy: "https://a%d.slow.example/c.json", other: "https://slow.example/c.json", shared: true},
+		"under a multi-label suffix":    {busy: "https://a%d.x.co.uk/c.json", other: "https://y.co.uk/c.json"},
+		"another domain has its own":    {busy: "https://a%d.slow.example/c.json", other: "https://fast.example/c.json"},
+		"an IP address is its own site": {busy: "https://203.0.113.7/c%d.json", other: "https://198.51.113.7/c.json"}, // the list's default rule would make both "113.7"
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{})}
+			ids := docIDsAt(f, MaxCIMDInFlightPerHost, "", tc.busy)
+			other := tc.other
+			f.replies[other] = []reply{{body: doc(map[string]any{"client_id": other})}}
+			r := newReg(f, newClock(), nil, nil)
+			var wg sync.WaitGroup
+			for _, id := range ids {
+				wg.Add(1)
+				go func() { defer wg.Done(); _, _ = r.Client(context.Background(), id) }()
+			}
+			waitForFetches(t, f, MaxCIMDInFlightPerHost)
+			done := make(chan error, 1)
+			go func() { _, err := r.Client(context.Background(), other); done <- err }()
+			var err error
+			if tc.shared {
+				err = <-done // busy at once, with no fetch
+			} else {
+				waitForFetches(t, f, MaxCIMDInFlightPerHost+1) // its own cap: it fetches
+			}
+			calls := f.calls.Load()
+			close(f.gate)
+			wg.Wait()
+			if !tc.shared {
+				err = <-done
+			}
+			if tc.shared != errors.Is(err, ErrUnavailable) || tc.shared != (calls == MaxCIMDInFlightPerHost) {
+				t.Fatalf("%s: err %v after %d fetches; want shared cap %v", other, err, calls, tc.shared)
+			}
+		})
+	}
+}
+
 // A lookup answered busy never fetched, so it records no attempt: once a slot frees, the next
 // lookup fetches at once instead of being rate-limited for MinCIMDRetry (#1173).
 func TestABusyLookupDoesNotLockTheURLOut(t *testing.T) {

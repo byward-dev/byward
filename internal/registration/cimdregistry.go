@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/ssrfguard"
+	"golang.org/x/net/publicsuffix"
 )
 
 // ErrUnavailable means a client's metadata, or the keys at its jwks_uri, could not be fetched for
@@ -55,8 +57,8 @@ const (
 	// MinCIMDRetry is the shortest interval between fetch attempts for one URL.
 	MinCIMDRetry = 10 * time.Second
 	// MaxCIMDEntries bounds the cache; MaxCIMDInFlight the concurrent fetches, and
-	// MaxCIMDInFlightPerHost those from one host, so that one slow host cannot hold every fetch
-	// slot (#1173).
+	// MaxCIMDInFlightPerHost those from one site (fetchSite), so that one slow host, or the
+	// subdomains wildcard DNS gives it for free, cannot hold every fetch slot (#1173).
 	MaxCIMDEntries         = 1000
 	MaxCIMDInFlight        = 16
 	MaxCIMDInFlightPerHost = 2
@@ -102,7 +104,7 @@ type CIMDRegistry struct {
 	entries  map[string]*cimdEntry
 	attempts map[string]attempt // last fetch attempt per URL, for URLs with no valid copy
 	inflight map[string]*cimdCall
-	fetching map[string]int // fetches running per host (cimdHost), at most MaxCIMDInFlightPerHost each
+	fetching map[string]int // fetches running per site (fetchSite), at most MaxCIMDInFlightPerHost each
 }
 
 type cimdEntry struct {
@@ -208,7 +210,8 @@ func (r *CIMDRegistry) Client(ctx context.Context, id string) (Client, error) {
 	}
 	// A busy answer records no attempt: the URL is fetched as soon as a slot frees, not locked out
 	// for MinCIMDRetry by a lookup that never fetched (#1173).
-	if r.total() >= MaxCIMDInFlight || r.fetching[host] >= MaxCIMDInFlightPerHost {
+	site := fetchSite(host)
+	if r.total() >= MaxCIMDInFlight || r.fetching[site] >= MaxCIMDInFlightPerHost {
 		r.mu.Unlock()
 		r.cfg.Observe(FetchBusy)
 		if c := stale(e, now); c != nil {
@@ -216,7 +219,7 @@ func (r *CIMDRegistry) Client(ctx context.Context, id string) (Client, error) {
 		}
 		return nil, fmt.Errorf("%w: too many client metadata fetches in flight", ErrUnavailable)
 	}
-	r.fetching[host]++
+	r.fetching[site]++
 	call := &cimdCall{done: make(chan struct{})}
 	r.inflight[id] = call
 	if e != nil {
@@ -230,14 +233,14 @@ func (r *CIMDRegistry) Client(ctx context.Context, id string) (Client, error) {
 	// The fetch runs on its own, detached from cancellation, and the leader waits for it like any
 	// other caller: a leader whose request ends leaves at once, and the shared fetch still finishes
 	// for the others (as idp.KeySet and downstream do).
-	go r.lead(context.WithoutCancel(ctx), call, id, host, now)
+	go r.lead(context.WithoutCancel(ctx), call, id, host, site, now)
 	return wait(ctx, call)
 }
 
 // lead runs the shared fetch for call and releases its waiters. No HTTP handler's recover protects
 // this goroutine, so a panic while fetching or parsing becomes a fetch error instead of ending the
 // process.
-func (r *CIMDRegistry) lead(ctx context.Context, call *cimdCall, id, host string, now time.Time) {
+func (r *CIMDRegistry) lead(ctx context.Context, call *cimdCall, id, host, site string, now time.Time) {
 	defer func() {
 		if p := recover(); p != nil {
 			// A transient failure like any other: a copy inside the stale window still serves.
@@ -245,8 +248,8 @@ func (r *CIMDRegistry) lead(ctx context.Context, call *cimdCall, id, host string
 		}
 		r.mu.Lock()
 		delete(r.inflight, id)
-		if r.fetching[host]--; r.fetching[host] == 0 {
-			delete(r.fetching, host)
+		if r.fetching[site]--; r.fetching[site] == 0 {
+			delete(r.fetching, site)
 		}
 		r.mu.Unlock()
 		close(call.done)
@@ -323,6 +326,19 @@ func (r *CIMDRegistry) drop(id string, err error) error {
 	a.err = err
 	r.attempts[id] = a
 	return err
+}
+
+// fetchSite is the key of a CIMD host's per-site fetch cap: its registrable domain, so a.slow.example
+// and b.slow.example share one cap while x.co.uk and y.co.uk do not; an IP address, a public
+// suffix or a single label is its own. It follows the broker's consent page (site, consentpage.go).
+func fetchSite(host string) string {
+	if net.ParseIP(host) != nil {
+		return host // the public suffix list's default rule would make 203.0.113.7 "113.7"
+	}
+	if s, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		return s
+	}
+	return host
 }
 
 // total is the number of fetches running. Callers hold r.mu.
