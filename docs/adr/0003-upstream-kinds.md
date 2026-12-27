@@ -295,8 +295,9 @@ Left open by every layer:
 - **A descendant that calls `setsid`** (#1166). byward kills process groups (`kill(-pid)`), so a
   descendant in its own session outlives `Shutdown`, the idle stop and every other stop, outside
   the process caps. It stays in its process's Landlock domain, so it reads nothing more than its
-  process could. A container's PID 1 exiting ends it, and so does systemd's default
-  `KillMode=control-group`. A reaper for such descendants is #1183.
+  process could. A container's PID 1 exiting ends it, and so does stopping a systemd unit under
+  `KillMode=mixed` (the deploy guide's setting) or `control-group`. A reaper for such descendants
+  is #1183.
 - **Abstract Unix sockets below ABI 6.**
 - **In `auto`, one of byward's own paths under a default path** (decision 5): that file or
   directory stays readable by every upstream process. If it is the temporary directory, every

@@ -963,11 +963,7 @@ func (c *endsOnceWatched) end() { close(c.done) }
 func TestPipesHeldByAProcessOutsideTheGroupAreClosedAfterTheGrace(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Clock, c.KillGrace = realClock{}, 50*time.Millisecond })
 	p := h.get(t, "s1", alice)
-	pid, err := strconv.Atoi(call(t, p, "detach"))
-	if err != nil {
-		t.Fatalf("fake did not start a detached grandchild: %v", err)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	detached(t, p)
 	if err := p.Send(context.Background(), []byte("crash")); err != nil {
 		t.Fatal(err)
 	}
@@ -1007,17 +1003,13 @@ func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 func TestADescendantInItsOwnSessionOutlivesShutdown(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Clock, c.KillGrace = realClock{}, 50*time.Millisecond })
 	p := h.get(t, "s1", alice)
-	pid, err := strconv.Atoi(call(t, p, "detach"))
-	if err != nil {
-		t.Fatalf("fake did not start a detached grandchild: %v", err)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	pid := detached(t, p)
 	if err := h.m.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitDone(t, p)
 	if pidGone(pid) {
-		t.Fatalf("the detached grandchild %d ended with Shutdown; update ADR-0003 and the security posture (#1166)", pid)
+		t.Fatalf("the detached grandchild %d ended with Shutdown; update ADR-0003, the security posture and the stdio how-to (#1166)", pid)
 	}
 }
 

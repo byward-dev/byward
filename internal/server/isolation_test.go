@@ -131,7 +131,7 @@ func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
 		if err != nil || iso == nil {
 			t.Fatalf("ABI %d: %v", c.abi, err)
 		}
-		pass := "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(c.abi) + "), which leaves file metadata open: an upstream process can change the mode, times and group of files it cannot read"
+		pass := "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(c.abi) + "), which leaves file metadata open: an upstream process can change the mode and times of files it cannot read"
 		if findings[0].status != doctor.Pass || findings[0].message != pass {
 			t.Errorf("ABI %d: first finding %+v, want a pass naming the ABI and the metadata it leaves open", c.abi, findings[0])
 		}

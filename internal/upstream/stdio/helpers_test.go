@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -145,6 +146,18 @@ func (h *harness) lease(t *testing.T, key string, id Identity) (*Process, func()
 		t.Fatalf("Get(%q): %v", key, err)
 	}
 	return p, release
+}
+
+// detached has p start a grandchild in its own session, outside the process group byward kills,
+// and returns its PID; the test kills it at cleanup.
+func detached(t *testing.T, p *Process) int {
+	t.Helper()
+	pid, err := strconv.Atoi(call(t, p, "detach"))
+	if err != nil {
+		t.Fatalf("fake did not start a detached grandchild: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	return pid
 }
 
 // call sends msg and returns the next stdout message.

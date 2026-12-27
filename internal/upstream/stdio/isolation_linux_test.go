@@ -142,8 +142,9 @@ func TestAnIsolatedProcessCannotReadBywardsKeysStoreOrEnvironment(t *testing.T) 
 	}
 }
 
-// Landlock handles no metadata rights, so a process denied reading byward's key file and its
-// directory can still change their mode, times and group (#1166). This pins today's gap: the
+// Landlock handles no metadata rights, so a process denied opening byward's key file can still
+// change the mode and times of the file and its directory (#1166). chown, to the process's own uid
+// and gid, changes nothing: it shows only that the call is allowed. This pins today's gap: the
 // launcher's seccomp filter (#1183) is to turn every one of these into an error.
 func TestAnIsolatedProcessCanStillChangeTheMetadataOfBywardsFiles(t *testing.T) {
 	key := secretFile(t, "sealing-key")
@@ -155,7 +156,7 @@ func TestAnIsolatedProcessCanStillChangeTheMetadataOfBywardsFiles(t *testing.T) 
 	for _, path := range []string{key, filepath.Dir(key)} {
 		for _, change := range []string{"chown", "chtimes", "chmod"} {
 			if got := call(t, p, change+" "+path); got != "ok" {
-				t.Errorf("%s %s: %q; Landlock now covers it, so update ADR-0003, the security posture and the start line (#1166)", change, path, got)
+				t.Errorf("%s %s: %q; the launcher now refuses it, so update ADR-0003, the security posture, the stdio how-to and the start line (#1166)", change, path, got)
 			}
 		}
 		st, err := os.Stat(path)

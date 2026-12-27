@@ -215,12 +215,13 @@ seccomp profile. A confined process reaches only:
 
 Everything else is denied, so the process cannot read another process's `{session_dir}`,
 environment, file descriptors or memory, nor byward's keys, store and secret files. The network is
-not restricted, and neither is file metadata. A process can change the mode, times and group of
+not restricted, and neither is file metadata. A process can change the mode and times of
 byward's key directory and secret files. byward then refuses its next start, and until then
 other local users can read them. Mount the keys and secret files read-only, which closes it
-(#1166). A descendant that starts its own session (`setsid`) outlives byward's stop of its
-process. Run byward as a container's PID 1, or under systemd's default `KillMode=control-group`, so
-it ends with byward. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
+(#1166); a read-only keys directory needs `BYWARD_STORE_COUNTER_FILE` set elsewhere
+([Deploy](deploy.md)). A descendant that starts its own session (`setsid`) outlives byward's stop
+of its process. Run byward as a container's PID 1, or under systemd with `KillMode=mixed`
+([Deploy](deploy.md)), so it ends with byward. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
 file may not set `HOME` or `TMPDIR`.
 
 | `BYWARD_STDIO_ISOLATION` | Landlock available | Landlock unavailable |

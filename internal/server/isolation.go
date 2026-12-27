@@ -70,7 +70,7 @@ func isolationResults(findings []isolationFinding) []doctor.Result {
 
 // metadataGap ends the pass line: Landlock handles no metadata rights at any ABI (#1166), so the
 // line that says processes are isolated names it.
-const metadataGap = "which leaves file metadata open: an upstream process can change the mode, times and group of files it cannot read"
+const metadataGap = "which leaves file metadata open: an upstream process can change the mode and times of files it cannot read"
 
 // The ABI gaps of decision 8, each reported at every start where the running ABI leaves it open.
 var abiGaps = []struct {

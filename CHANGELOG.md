@@ -32,10 +32,10 @@ What changed in each byward release, for the operators who run it. The format fo
 ### Security
 
 - **The isolation docs and start line name two gaps Landlock leaves open** ([#1166](https://github.com/byward-dev/byward/issues/1166)):
-  an isolated stdio process can still change the mode, times and group of byward's key directory and
+  an isolated stdio process can still change the mode and times of byward's key directory and
   secret files, which makes the next start refuse them, and a descendant that calls `setsid`
   outlives byward's stop of its process. Mount the keys and secret files read-only, and run byward as
-  a container's PID 1 or under systemd's default `KillMode=control-group`
+  a container's PID 1 or under systemd with `KillMode=mixed`
   ([stdio upstream](docs/how-to/stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
   The start line `stdio upstream processes are isolated with Landlock (ABI N)` now goes on to name
   the metadata, so a log search for the whole old line no longer matches.
