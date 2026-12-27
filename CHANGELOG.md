@@ -70,7 +70,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
-- **A gateway resource's cached lists age out, and its once-only warnings are capped** ([#PRNUM](https://github.com/byward-dev/byward/pull/PRNUM), [#1169](https://github.com/byward-dev/byward/issues/1169)).
+- **A gateway resource's cached lists age out, and its once-only warnings are capped** ([#1208](https://github.com/byward-dev/byward/pull/1208), [#1169](https://github.com/byward-dev/byward/issues/1169)).
   A caller's cached list of an upstream, up to 1000 items and 4 MiB, was dropped only past 10,000
   lists, so the cache grew with distinct callers and never shrank: a list is now dropped an hour
   after it was last fetched. The names an upstream gives that are hidden, or too long for some
