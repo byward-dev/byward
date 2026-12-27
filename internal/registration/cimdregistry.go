@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -329,12 +328,10 @@ func (r *CIMDRegistry) drop(id string, err error) error {
 }
 
 // fetchSite is the key of a CIMD host's per-site fetch cap: its registrable domain, so a.slow.example
-// and b.slow.example share one cap while x.co.uk and y.co.uk do not; an IP address, a public
-// suffix or a single label is its own. It follows the broker's consent page (site, consentpage.go).
+// and b.slow.example share one cap while x.co.uk and y.co.uk do not. An IP address, a public suffix
+// or a single label, which EffectiveTLDPlusOne refuses, is its own key. It follows the broker's
+// consent page (site, consentpage.go).
 func fetchSite(host string) string {
-	if net.ParseIP(host) != nil {
-		return host // the public suffix list's default rule would make 203.0.113.7 "113.7"
-	}
 	if s, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
 		return s
 	}

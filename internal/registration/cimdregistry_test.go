@@ -501,11 +501,12 @@ func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
 		busy, other string // the first fills the cap, the second's host shares it or not
 		shared      bool
 	}{
-		"subdomains share one cap":      {busy: "https://a%d.slow.example/c.json", other: "https://b.slow.example/c.json", shared: true},
-		"the bare domain shares it too": {busy: "https://a%d.slow.example/c.json", other: "https://slow.example/c.json", shared: true},
-		"under a multi-label suffix":    {busy: "https://a%d.x.co.uk/c.json", other: "https://y.co.uk/c.json"},
-		"another domain has its own":    {busy: "https://a%d.slow.example/c.json", other: "https://fast.example/c.json"},
-		"an IP address is its own site": {busy: "https://203.0.113.7/c%d.json", other: "https://198.51.113.7/c.json"}, // the list's default rule would make both "113.7"
+		"subdomains share one cap":        {busy: "https://a%d.slow.example/c.json", other: "https://b.slow.example/c.json", shared: true},
+		"the bare domain shares it too":   {busy: "https://a%d.slow.example/c.json", other: "https://slow.example/c.json", shared: true},
+		"under a multi-label suffix":      {busy: "https://a%d.x.co.uk/c.json", other: "https://y.co.uk/c.json"},
+		"another domain has its own":      {busy: "https://a%d.slow.example/c.json", other: "https://fast.example/c.json"},
+		"an IP address is its own site":   {busy: "https://203.0.113.7/c%d.json", other: "https://198.51.113.7/c.json"}, // the list's default rule would make both "113.7"
+		"a public suffix is its own site": {busy: "https://github.io/c%d.json", other: "https://co.uk/c.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{})}
