@@ -157,6 +157,9 @@ func detached(t *testing.T, p *Process) int {
 		t.Fatalf("fake did not start a detached grandchild: %v", err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid { // its own session leads its own group
+		t.Fatalf("grandchild %d: process group %d (%v), want its own: not detached", pid, pgid, err)
+	}
 	return pid
 }
 

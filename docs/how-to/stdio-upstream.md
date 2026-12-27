@@ -220,8 +220,8 @@ byward's key directory and secret files. byward then refuses its next start, and
 other local users can read them. Mount the keys and secret files read-only, which closes it
 (#1166); a read-only keys directory needs `BYWARD_STORE_COUNTER_FILE` set elsewhere
 ([Deploy](deploy.md)). A descendant that starts its own session (`setsid`) outlives byward's stop
-of its process. Run byward as a container's PID 1, or under systemd with `KillMode=mixed`
-([Deploy](deploy.md)), so it ends with byward. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
+of its process. Run byward in a container, as PID 1 or under the init `--init` adds, which exits with byward, or
+under systemd with `KillMode=mixed` ([Deploy](deploy.md)), so it ends with byward. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
 file may not set `HOME` or `TMPDIR`.
 
 | `BYWARD_STDIO_ISOLATION` | Landlock available | Landlock unavailable |
