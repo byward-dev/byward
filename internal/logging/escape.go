@@ -17,6 +17,37 @@ import (
 // escape only what it reports, so a rune only shownAsItself refused would stay raw between the quotes.
 func shownAsItself(r rune) bool { return strconv.IsPrint(r) && !invisible.DefaultIgnorable(r) }
 
+// Printable is s as a terminal line may show it: each rune not shown as itself (shownAsItself), a
+// control character, C1 included, a format character such as a bidi override, or another
+// default-ignorable rune such as U+3164, is written as its Go escape (\u202e, \x1b), and the rest as
+// given. Doctor's text report prints what answered at the public URL through it, so that text cannot
+// reorder or hide part of the line (#1176). Unlike quote, it adds no quotes and leaves a backslash
+// as it is: the line is for reading, never read back. A byte that is not UTF-8 is written as \xNN:
+// raw, 0x9b is a terminal's 8-bit CSI.
+func Printable(s string) string {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !shownAsItself(r) }) {
+		return s
+	}
+	const hex = "0123456789abcdef"
+	b := make([]byte, 0, len(s)+16)
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			b = append(b, '\\', 'x', hex[s[i]>>4], hex[s[i]&0xf])
+		case shownAsItself(r):
+			b = append(b, s[i:i+size]...)
+		case !strconv.IsPrint(r): // strconv's own escape, without its quotes
+			q := strconv.QuoteRune(r)
+			b = append(b, q[1:len(q)-1]...)
+		default: // default-ignorable, which strconv writes as itself
+			b = appendEscapingIgnorable(b, []byte(s[i:i+size]))
+		}
+		i += size
+	}
+	return string(b)
+}
+
 // quote is strconv.Quote with every default-ignorable rune escaped too: strconv.Quote escapes only
 // what IsPrint rejects, so it writes U+034F as itself, invisible between the quotes. The escape is
 // strconv.Quote's own form (\u and four hex digits, or \U and eight), so strconv.Unquote still reads

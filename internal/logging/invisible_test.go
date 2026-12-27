@@ -58,8 +58,8 @@ func TestTheIgnorableListIsUnicode17sWhereIsPrintAccepts(t *testing.T) {
 }
 
 // Every code point is shown as given or escaped, decided one by one over the whole of Unicode (#739):
-// a default-ignorable one that strconv.IsPrint accepts is escaped by AsGiven, the JSON log and the
-// text log, and so is one IsPrint rejects; any other is shown as itself. An escaped value reads back
+// a default-ignorable one that strconv.IsPrint accepts is escaped by AsGiven, the JSON log, the
+// text log and Printable, and so is one IsPrint rejects; any other is shown as itself. An escaped value reads back
 // to the value given.
 func TestEveryDefaultIgnorableRuneIsEscaped(t *testing.T) {
 	for r := rune(0); r <= unicode.MaxRune; r++ {
@@ -79,6 +79,10 @@ func TestEveryDefaultIgnorableRuneIsEscaped(t *testing.T) {
 			if back, err := strconv.Unquote(got); err != nil || back != v {
 				t.Errorf("U+%04X: AsGiven = %q reads back as %q, %v", r, got, back, err)
 			}
+		}
+		// Doctor's text report (#1176): shown as given exactly when the rune is, and never raw otherwise.
+		if p := Printable(v); shown != (p == v) || !shown && strings.ContainsRune(p, r) {
+			t.Errorf("U+%04X: Printable = %q", r, p)
 		}
 		if !hidden {
 			continue // the log escapers' other runes: TestAFormatCharacterIsLoggedEscapedAndTheValueIsKept

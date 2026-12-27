@@ -76,6 +76,19 @@ func TestWriteTextShowsStatusClassNameAndFix(t *testing.T) {
 	}
 }
 
+// A message or fix can quote what answered at the public URL, which may not be the proxy: the text
+// report escapes a bidi override, a control character and an invisible letter in it (#1176).
+func TestWriteTextEscapesWhatATerminalWouldNotShowAsItself(t *testing.T) {
+	var b bytes.Buffer
+	Report{Checks: []Result{{Class: ClassProxy, Name: "metadata", Status: Fail,
+		Message: "resource is \"https://a.example/\u202emcp\u3164\x1b[2J\"", Fix: "route\u0085 it"}}}.WriteText(&b)
+	got := b.String()
+	if !strings.Contains(got, `resource is "https://a.example/\u202emcp\u3164\x1b[2J"`) || !strings.Contains(got, `fix: route\u0085 it`) ||
+		strings.ContainsAny(got, "\u202e\u3164\x1b\u0085") {
+		t.Fatalf("text %q", got)
+	}
+}
+
 func TestSecretExpiryWarnsWithin30DaysAndFailsOnceExpired(t *testing.T) {
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 	cases := []struct {

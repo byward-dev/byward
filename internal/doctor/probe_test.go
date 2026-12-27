@@ -302,6 +302,10 @@ func TestSelfProbeNamesTheFixForEachMisconfiguration(t *testing.T) {
 		{"Host refused, on metadata", proxy{misdirect: true}, prmInserted, "answered 421", "HOSTS_SETTING"},
 		{"401 without WWW-Authenticate", proxy{noChallenge: true}, challenge, "no resource_metadata", "WWW-Authenticate"},
 		{"401 points elsewhere", proxy{challengeURL: "https://other.example/.well-known/oauth-protected-resource"}, challenge, "points at https://other.example", "public URL"},
+		// What answered names the URL, so it is shown as a URL setting is (#1176): its parts marked, not
+		// shown, and its path escaped, so a bidi override never reaches the terminal raw.
+		{"401 points elsewhere, its parts marked", proxy{challengeURL: "https://other.example/prm;s=S3CRET?code=S3CRET#S3CRET"}, challenge, "points at https://other.example/prm;…?…#…, want", "public URL"},
+		{"401 points elsewhere, its path escaped", proxy{challengeURL: "https://other.example/m\u202ecp"}, challenge, "points at https://other.example/m%E2%80%AEcp, want", "public URL"},
 		{"MCP endpoint open", proxy{openMCP: true}, challenge, "answered 200, want 401", "not the upstream directly"},
 		{"metadata too large", proxy{hugeMetadata: true}, prmInserted, "larger than", "pass this path through unchanged"},
 		{"server metadata too large", proxy{hugeMetadata: true}, asRFC8414, "larger than", "pass this path through unchanged"},
@@ -312,7 +316,7 @@ func TestSelfProbeNamesTheFixForEachMisconfiguration(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := probe(t, tc.p)[tc.check]
-			if r.Status != Fail || !strings.Contains(r.Message, tc.inMessage) || !strings.Contains(r.Fix, tc.inFix) {
+			if r.Status != Fail || !strings.Contains(r.Message, tc.inMessage) || !strings.Contains(r.Fix, tc.inFix) || strings.Contains(r.Message, "S3CRET") {
 				t.Fatalf("%s = %+v\nwant fail, message with %q, fix with %q", tc.check, r, tc.inMessage, tc.inFix)
 			}
 		})

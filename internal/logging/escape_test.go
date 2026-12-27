@@ -155,3 +155,25 @@ func TestAFailedWriteReportsItsError(t *testing.T) {
 		}
 	}
 }
+
+// Printable writes each rune a terminal would not show as itself as its Go escape, and the rest as
+// given (#1176): a bidi override, a C1 control, an escape sequence and an invisible letter cannot
+// reorder, recolour or hide part of doctor's line.
+func TestPrintableEscapesWhatATerminalWouldNotShowAsItself(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain, é ✓ \\ \"quoted\"": "plain, é ✓ \\ \"quoted\"",
+		"a\u202eb":                 `a\u202eb`,
+		"\x1b[2Jcleared":           `\x1b[2Jcleared`,
+		"a\u0085b":                 `a\u0085b`,
+		"a\tb":                     `a\tb`,
+		"a\u3164b":                 `a\u3164b`,
+		"a\u034fb":                 `a\u034fb`,
+		"a\U000e0001b":             `a\U000e0001b`,
+		"a\xffb\x9b":               `a\xffb\x9b`, // not UTF-8: each byte escaped, never raw (0x9b is an 8-bit CSI)
+		"\ufffd":                   "\ufffd",     // the replacement character itself is shown
+	} {
+		if got := Printable(in); got != want {
+			t.Errorf("Printable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
