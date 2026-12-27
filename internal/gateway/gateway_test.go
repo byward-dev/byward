@@ -23,6 +23,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // fakeUpstream is a 2026-07-28 upstream: server/discover answers 2026-07-28, tools/list its tools, a
@@ -42,9 +43,9 @@ type fakeUpstream struct {
 	// without that kind does.
 	listError map[string]int
 	// strictMeta refuses a request, the era probe included, whose _meta does not give the protocol
-	// version and the client capabilities as an object, with HTTP 400 and -32602: as strict as
-	// 2026-07-28 lets a server be. A 2025-11-25 initialize, with no _meta, gets it too, as a 2026-07-28
-	// server answers one (2026-07-28 versioning, compatibility matrix).
+	// version and the client capabilities as an object, with HTTP 400 and -32602 (go-sdk's code): as
+	// strict as 2026-07-28 lets a server be. A 2025-11-25 initialize, with no _meta, gets it too: HTTP
+	// 400, as the 2026-07-28 compatibility matrix gives it, whose code (-32020) the gateway never reads.
 	strictMeta bool
 	// results answers a call of a tool or prompt, by its name, or a read of a resource, by its URI,
 	// with the raw result given, in place of the one above.
@@ -57,9 +58,7 @@ type fakeUpstream struct {
 
 // rpcError answers a request with id with a JSON-RPC error of code, with HTTP status.
 func rpcError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":%q}}`, id, code, message)
+	writeJSON(w, status, answer.Error(id, code, message))
 }
 
 func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -153,10 +153,10 @@ decides something):
        its background retries (§5) then spoke the wrong era to it.
        _Amended 2026-12-27 (#1168):_ the probe carries byward's own `_meta` (the protocol version, its
        client info and no client capabilities), never the caller's. A 2025-11-25 verdict whose
-       `initialize` gets an answer a 2026-07-28 server gives (HTTP 400, 404 or 405, a JSON-RPC
-       method-not-found or invalid-params error, or the 2026-07-28 version) is dropped, so the next
+       `initialize` gets an answer a 2026-07-28 server gives (HTTP 400 or 404; defensively also 405, a
+       JSON-RPC method-not-found or invalid-params error, or the 2026-07-28 version) is dropped, so the next
        request probes again; a failure that says nothing of the era (the caller giving up, no answer,
-       another status or error, an older version) keeps it. _Why:_ the caller's `_meta`
+       another status or error, another version) keeps it. _Why:_ the caller's `_meta`
        went to the probe, so one caller whose `_meta` a strict upstream refused had it taken for
        2025-11-25 by every caller for the verdict's lifetime (spoken to as 2025-11-25 when it serves
        both eras, its tools hidden when it serves only 2026-07-28); and dropping the
