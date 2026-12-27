@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/byward-dev/byward/internal/config"
@@ -247,12 +249,12 @@ func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []iso
 	}
 	var added []isolation.Rule
 	var findings []isolationFinding
-	for _, cp := range paths {
+	for i, cp := range paths {
 		resolved, err := h.resolve(cp.Path)
 		if err != nil {
 			continue
 		}
-		if err := rewritable(cp, resolved, writable); err != nil {
+		if err := rewritable(h, cp, i == 0, resolved, writable); err != nil { // CommandPaths puts the command first
 			return nil, nil, err
 		}
 		if covered(resolved, rules) || covered(resolved, added) {
@@ -284,23 +286,67 @@ func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []iso
 	return added, findings, nil
 }
 
-// rewritable refuses a command path that is a file inside one of writable (#1198). A directory is
-// data, as a filesystem server's root is: its rule is exact, so it cannot be moved (#1165).
-func rewritable(cp stdio.CommandPath, resolved string, writable []writablePath) error {
-	if fi, err := os.Stat(resolved); err != nil || fi.IsDir() {
+// codeExtensions name the scripts and modules an interpreter runs (#1198): an argument with one, or
+// with an execute bit, inside a read-write extra path is refused. Any other file there is data, such
+// as a database the server writes. Compared without case.
+var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".pyc", ".pyz", ".sh", ".bash", ".zsh", ".rb", ".pl", ".php", ".jar", ".wasm"}
+
+// rewritable refuses a command path inside one of writable (#1198): the command itself, or an
+// argument file that is code, executable or named as a script (codeExtensions). One process could
+// rewrite it, and the next, another user's, would run it. A directory, and any other file, is data,
+// as a filesystem server's root or a database is; a directory's rule is exact, so it cannot be moved
+// (#1165). Inside means the file itself, or any component on its path as the launcher reaches it
+// (entries): a link there, to code outside, could be repointed.
+func rewritable(h isolationHost, cp stdio.CommandPath, command bool, resolved string, writable []writablePath) error {
+	fi, err := os.Stat(resolved)
+	if err != nil || fi.IsDir() {
 		return nil
 	}
+	what := "the command runs " + cp.Path
+	if !command {
+		what = codeArgument(cp.Path, resolved, fi)
+		if what == "" {
+			return nil
+		}
+	}
+	reached := append(entries(h, cp.Path), resolved)
 	for _, w := range writable {
-		if !fspath.Within(w.path, resolved) {
+		if !slices.ContainsFunc(reached, func(e string) bool { return fspath.Within(w.path, e) }) {
 			continue
 		}
-		what := "the command runs " + cp.Path + ", which is inside " + w.given + ", which " + w.setting + " lists read-write"
+		where := what + ", which is inside " + w.given + ", which " + w.setting + " lists read-write"
 		if cp.Hidden { // w.given would show part of the hidden PATH entry (security invariant 2)
-			what = "the command, found on the PATH from the upstream environment (not shown), is inside a path " + w.setting + " lists read-write"
+			where = "the command, found on the PATH from the upstream environment (not shown), is inside a path " + w.setting + " lists read-write"
 		}
-		return fmt.Errorf("%s: one upstream process could rewrite it, and the next, another user's, would run it: move the code to a read-only path and keep :rw for data", what)
+		return fmt.Errorf("%s: one upstream process could rewrite it, and the next, another user's, would run it: move code to a read-only path and keep :rw for data", where)
 	}
 	return nil
+}
+
+// entries are where each component of the absolute path p sits: its parent resolved, with its own
+// name joined on. A component that is a link has its own entry there, wherever it points.
+func entries(h isolationHost, p string) []string {
+	var out []string
+	for a := p; a != filepath.Dir(a); a = filepath.Dir(a) {
+		if d, err := h.resolve(filepath.Dir(a)); err == nil {
+			out = append(out, filepath.Join(d, filepath.Base(a)))
+		}
+	}
+	return out
+}
+
+// codeArgument names why the argument file at p (resolved to resolved) is code, or is "" for data:
+// it is executable, or its name, or its target's, has one of codeExtensions.
+func codeArgument(p, resolved string, fi fs.FileInfo) string {
+	if fi.Mode()&0o111 != 0 {
+		return "the argument " + p + " is executable"
+	}
+	for _, name := range []string{p, resolved} {
+		if ext := filepath.Ext(name); slices.Contains(codeExtensions, strings.ToLower(ext)) {
+			return "the argument " + p + " is named as a script (" + ext + ")"
+		}
+	}
+	return ""
 }
 
 // deviceRules are the default rules on device files, which allow those files alone.

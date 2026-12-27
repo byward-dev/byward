@@ -259,13 +259,17 @@ has its directory allowed, read and execute, with a warning at every start and a
 naming it; list the directory in `BYWARD_STDIO_ISOLATION_PATHS` to accept it and silence them.
 Under `on`, startup refuses. Files the server reads only once it runs are not checked.
 
-**Code never under a `:rw` path.** byward refuses, under `auto` and `on`, a command or a script
-argument inside any upstream's `:rw` extra path, another resource's included, such as
+**Code never under a `:rw` path.** byward refuses, under `auto` and `on`, a command, or an argument
+that is code, inside any upstream's `:rw` extra path, another resource's included, such as
 `node /srv/shared/tools/server.js` with `/srv/shared:rw`: one upstream process could rewrite the
-file, and the next process, another user's, would run what it wrote. Keep code on a read-only
-path, such as `/opt/tools`, and `:rw` for data. A directory argument inside a `:rw` path, such as a
-filesystem server's root, is data and is allowed. A module the server loads from its own directory
-once it runs is not checked, so don't keep that under a `:rw` path either.
+file, and the next process, another user's, would run what it wrote. An argument is code when it is
+executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar` or `.wasm`, in any case. Any other file is data
+and is allowed, such as `--db-path /srv/shared/app.db` for a server that writes its database, and
+so is a directory argument, such as a filesystem server's root. Keep code on a read-only path, such
+as `/opt/tools`, and `:rw` for data. byward cannot tell code from data in general, so it does not
+catch a script with another name and no execute bit, an argument that is not a bare absolute path
+(`--script=/srv/shared/x.js`), or a module the server loads once it runs: don't keep any of those
+under a `:rw` path either.
 
 **byward's own files.** byward refuses an extra path, or a command directory, that holds or sits
 inside its keys, store, secret files or temporary directory. The secret files include each static

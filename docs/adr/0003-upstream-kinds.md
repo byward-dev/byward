@@ -174,12 +174,16 @@ in the issue's Evidence section.
      `O_PATH` it opens a final link itself, and it follows a link in an earlier component. The
      default paths still follow links, since `/lib` and `/bin` are links on merged-usr hosts; no
      process can write where they are.
-   - **2026-12-27 (#1198):** a command, or an absolute-path argument that is an existing file, inside
-     any upstream's `:rw` extra path is refused in every mode, naming the path and the setting. Any
-     upstream's, of any resource: one process could rewrite the file, no link needed, and the next
-     process, another user's, would run it with its own rules and tokens. A directory argument there
-     is data, as a filesystem server's root is, and still works. Code goes on a read-only path;
-     `:rw` is for data. A file the server loads only once it runs is not checked.
+   - **2026-12-27 (#1198):** a command, or an absolute-path argument that is code, inside any
+     upstream's `:rw` extra path is refused in every mode, naming the path, why it is code and the
+     setting. Any upstream's, of any resource: one process could rewrite the file, no link needed,
+     and the next process, another user's, would run it with its own rules and tokens. An argument
+     is code when it has an execute bit or one fixed list of script and module extensions, in any
+     case (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar` or `.wasm`). Any other file is data, as a database the server
+     writes under `:rw` must be, and still works, as does a directory argument. byward cannot tell
+     code from data in general: a script with another name and no execute bit, an argument that is
+     not a bare absolute path (`--script=/srv/x.js`), and a file the server loads once it runs are
+     not checked (Known gaps). Code goes on a read-only path; `:rw` is for data.
    - `HOME` and `TMPDIR` are `{session_dir}/home` and `{session_dir}/tmp`. With isolation on, the
      operator's env file may not set them: startup refuses it, naming the variable. A `HOME` outside
      the rules would fail at a server's first write, in a way that names no cause.

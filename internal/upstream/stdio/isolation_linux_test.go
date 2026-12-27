@@ -347,7 +347,7 @@ func TestAScriptOneProcessRewritesUnderAReadWritePathIsWhatTheNextProcessRuns(t 
 		t.Fatal(err)
 	}
 	script := filepath.Join(data, "server.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec "+fakeBin+" \"$@\"\n"), 0o700); err != nil { //nolint:gosec // G306: the script the command runs
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec '"+fakeBin+"' \"$@\"\n"), 0o700); err != nil { //nolint:gosec // G306: the script the command runs
 		t.Fatal(err)
 	}
 	h := isolatedHarness(t, func(c *Config) {

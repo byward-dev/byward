@@ -35,10 +35,11 @@ What changed in each byward release, for the operators who run it. The format fo
   `:rw` entry or inside one is refused in every mode, and `byward check --offline` reports it, naming
   both entries. See [upgrading](docs/how-to/upgrade.md#v010-an-extra-path-inside-a-rw-extra-path-stops-startup).
 - **A stdio command or script inside a `:rw` isolation path stops startup** ([#1198](https://github.com/byward-dev/byward/issues/1198)).
-  A command, or an absolute-path argument that is an existing file, inside any upstream's `:rw`
-  extra path, another resource's included, is refused wherever stdio isolation is in effect, and
-  `byward check --offline` reports it. One upstream process could rewrite the file and the next
-  process, another user's, would run it. See
+  A command, or an absolute-path argument that is code (executable, or named as a script or module,
+  such as `.js`, `.py` or `.sh`), inside any upstream's `:rw` extra path, another resource's
+  included, is refused wherever stdio isolation is in effect, and `byward check --offline` reports
+  it. One upstream process could rewrite the file and the next process, another user's, would run
+  it. A data file there, such as a database, still works. See
   [upgrading](docs/how-to/upgrade.md#v010-a-stdio-command-or-script-inside-a-rw-isolation-path-stops-startup).
 - **A public URL whose path no resource can have stops startup** ([#1195](https://github.com/byward-dev/byward/pull/1195), [#1174](https://github.com/byward-dev/byward/issues/1174)).
   `BYWARD_PUBLIC_URL`'s path is now checked as a resources file's `path` is: segments of letters,
