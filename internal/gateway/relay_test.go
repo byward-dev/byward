@@ -297,8 +297,8 @@ func TestAResumeWithdrawnAtAnotherReplicaEndsTheCallWhereItIsHeld(t *testing.T) 
 
 // A relay row names the gateway resource that put it, and the gateway holding a call takes only its
 // own resource's (invariant 27). Every resource seals its rows with the same box, so a row another
-// resource put for this replica's park and round, or one naming no resource (as a replica before
-// rows named theirs puts), is not taken as the call's answer: the call ends unavailable at its
+// resource put for this replica's park and round, or one naming no resource (as one put by a
+// replica from before rows named their resource), is not taken as the call's answer: the call ends unavailable at its
 // upstream, which is never sent the answer. Another replica of the same resource still resumes the
 // next call through the relay.
 func TestARelayedAnswerOfAnotherGatewayResourceIsNotTaken(t *testing.T) {

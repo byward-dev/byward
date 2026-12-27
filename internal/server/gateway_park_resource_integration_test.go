@@ -29,7 +29,7 @@ import (
 // governs no tool. A reader parks a call at g, then leaves the group g's tool rule allows. g's state
 // resumed at h, with h's own current token, is unreadable: the call does not complete at g's
 // upstream, which is never sent the answer, and h's record of the request names neither g's
-// upstream nor the tool, and no permission rule. At g, the same caller's other parked call is
+// upstream nor the tool, and no permission rule or assertion. At g, the same caller's other parked call is
 // withdrawn, as the rule now has it.
 func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *testing.T) {
 	pgtest.Require(t)
@@ -37,17 +37,6 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 	legacy := &fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create"}
 	upL := httptest.NewServer(legacy)
 	t.Cleanup(upL.Close)
-	var s *Servers
-	t.Cleanup(func() { // before upL closes: the call refused at h is still parked at g, holding its request there
-		if s == nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := s.closeUpstream(ctx); err != nil {
-			t.Errorf("closeUpstream: %v", err)
-		}
-	})
 	upM := httptest.NewServer(gatewayUpstream(new(atomic.Bool), "z"))
 	t.Cleanup(upM.Close)
 
@@ -64,8 +53,7 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 		}})
 	cfg := loadResourcesFile(t, env, fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600))
 	logs := &logsink.Buffer{}
-	var err error
-	s, err = New(t.Context(), cfg, logging.New(logs, "json"))
+	s, err := New(t.Context(), cfg, logging.New(logs, "json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +65,13 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 		<-done
 		if err := s.closeStore(); err != nil {
 			t.Errorf("closeStore: %v", err)
+		}
+	})
+	t.Cleanup(func() { // as run.go, before the store closes; and before upL closes: the call refused at h is still parked at g, holding its request there
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.closeUpstream(ctx); err != nil {
+			t.Errorf("closeUpstream: %v", err)
 		}
 	})
 	h := httptest.NewServer(s.Public.Handler)

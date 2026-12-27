@@ -207,17 +207,9 @@ func TestAParkedCallsAnswerNeedsNoInFlightSlotOfItsOwn(t *testing.T) {
 		r.Header.Set("Mcp-Name", "b_y")
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, r)
-		var out map[string]any
-		if json.Unmarshal(w.Body.Bytes(), &out) != nil {
-			t.Fatalf("answer %d %s", w.Code, w.Body)
-		}
-		return out
+		return answerMap(t, w)
 	}
-	res, _ := call("")["result"].(map[string]any)
-	state, _ := res["requestState"].(string)
-	if res["resultType"] != "input_required" {
-		t.Fatalf("b_y answered %v, want input_required", res)
-	}
+	state := parkedState(t, call(""))
 	out := call(`,"requestState":"` + state + `","inputResponses":{"elicitation":{"action":"decline"}}`)
 	if b, _ := json.Marshal(out); !strings.Contains(string(b), `\"action\":\"decline\"`) {
 		t.Errorf("the answer with the upstream's one slot held by its call answered %s, want the call's result holding the answer", b)
