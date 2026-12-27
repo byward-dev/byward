@@ -53,6 +53,11 @@ percent-decoded, such as `https://b%C3%BCcher.example/client.json`, stops startu
 (`https://xn--bcher-kva.example/client.json`), which denies the same client: byward now refuses
 such a client ID before fetching it, so only the `xn--` form can still sign in.
 
+So does a client ID entry whose host holds a character no host name has, such as
+`https://*.example.com/client.json`: the denylist never read `*` as a wildcard, so the entry denied
+only a client ID with that literal `*`, which byward now refuses anyway. Remove it, or list the hosts it was meant for as host entries (`app.example.com`), which
+deny every app that returns to them.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`
