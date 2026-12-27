@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -370,5 +371,72 @@ func TestAGoSDKUpstreamStaysModernAfterACallerWhoseMetaItRefuses(t *testing.T) {
 	defer mu.Unlock()
 	if slices.Contains(methods, "initialize") {
 		t.Errorf("the upstream got %v, want no initialize: it was taken for 2025-11-25", methods)
+	}
+}
+
+// askingState is the requestState sdkAsking's tool answers with: characters a rewrite or a second
+// encoding would change.
+const askingState = "opaque/+=~ \u00e9:1"
+
+// sdkAsking is a go-sdk 2026-07-28 MCP server with the one tool ask, which asks for a name (an
+// elicitation, as an input request) with askingState, and answers "hello <name>" to the retry that
+// echoes askingState and carries an accepted name; any other retry asks again. It records the
+// requestState of each call it gets.
+func sdkAsking(t *testing.T, mu *sync.Mutex, states *[]string) http.Handler {
+	t.Helper()
+	s := mcp.NewServer(&mcp.Implementation{Name: "asking", Version: "1"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "ask"}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		mu.Lock()
+		*states = append(*states, req.Params.RequestState)
+		mu.Unlock()
+		if r, ok := req.Params.InputResponses["name"].(*mcp.ElicitResult); ok && req.Params.RequestState == askingState && r.Action == "accept" {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("hello %v", r.Content["name"])}}}, nil, nil
+		}
+		return &mcp.CallToolResult{RequestState: askingState, InputRequests: mcp.InputRequestMap{"name": &mcp.ElicitParams{
+			Message:         "your name?",
+			RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}},
+		}}}, nil, nil
+	})
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+}
+
+// A 2026-07-28 upstream's request for input reaches a 2026-07-28 client through the gateway, and the
+// client's retry reaches that upstream with its requestState as the upstream wrote it (#1122): go-sdk's
+// client answers the elicitation and retries, go-sdk's server sees its own state back and completes.
+// The gateway keeps no state for it, so any replica forwards the retry.
+func TestAGoSDKUpstreamsRequestForInputReachesTheClientAndItsRetryTheUpstream(t *testing.T) {
+	var mu sync.Mutex
+	var states []string
+	g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: sdkAsking(t, &mu, &states)}},
+		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
+	srv := sdkServer(t, g)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	asked := 0
+	c := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, &mcp.ClientOptions{
+		ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			asked++
+			if req.Params.Message != "your name?" {
+				t.Errorf("the client was asked %q, want the upstream's question", req.Params.Message)
+			}
+			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"name": "ann"}}, nil
+		},
+	})
+	cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "a_ask", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("tools/call: %v", err)
+	}
+	if res.IsError || len(res.Content) != 1 || res.Content[0].(*mcp.TextContent).Text != "hello ann" {
+		t.Errorf("the call answered %+v, want the upstream's hello ann", res)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if asked != 1 || !slices.Equal(states, []string{"", askingState}) {
+		t.Errorf("the client was asked %d times and the upstream got requestStates %q; want one question, then the upstream's own state back", asked, states)
 	}
 }
