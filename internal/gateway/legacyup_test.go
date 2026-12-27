@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -197,94 +196,113 @@ func TestAVerdictIsKeptForEraForThenAskedAgain(t *testing.T) {
 	}
 }
 
-// strictUpstream is a 2026-07-28 upstream, f, as strict as the protocol lets one be: a request
-// whose _meta does not give the protocol version and the client capabilities as an object gets
-// -32602, so a 2025-11-25 initialize does too. The first badProbes server/discovers get the 400 of
-// a server outside a session; probes is the _meta of each.
-type strictUpstream struct {
-	f         *fakeUpstream
-	mu        sync.Mutex
-	badProbes int
-	probes    []string
-}
-
-func (s *strictUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
-	var m struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-		Params struct {
-			Meta map[string]json.RawMessage `json:"_meta"`
-		} `json:"params"`
-	}
-	_ = json.Unmarshal(body, &m)
-	if m.Method == "server/discover" {
-		b, _ := json.Marshal(m.Params.Meta)
-		s.mu.Lock()
-		s.probes = append(s.probes, string(b))
-		bad := len(s.probes) <= s.badProbes
-		s.mu.Unlock()
-		if bad {
-			http.Error(w, "no session", http.StatusBadRequest)
-			return
-		}
-	}
-	var caps map[string]json.RawMessage
-	if m.ID != nil && (string(m.Params.Meta[metaPrefix+"protocolVersion"]) != `"`+Version+`"` ||
-		json.Unmarshal(m.Params.Meta[metaPrefix+"clientCapabilities"], &caps) != nil || caps == nil) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: _meta"}}`, m.ID)
-		return
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	s.f.ServeHTTP(w, r)
-}
-
-// strictGateway is a gateway resource over one upstream, a strict 2026-07-28 one listing the tool x.
-func strictGateway(t *testing.T, clock *fakeclock.Clock, up *strictUpstream) *Gateway {
+// probedGateway is a gateway resource over one upstream, a, served by h, whose era it probes.
+func probedGateway(t *testing.T, h http.Handler) *Gateway {
 	t.Helper()
-	g, _ := newGateway(t, clock.Now)
+	g, _ := newGateway(t, fakeclock.New(time.Now()).Now)
 	c := g.c
-	c.Upstreams = []Upstream{{Name: "a", Handler: up, URL: "https://a.example/mcp"}}
+	c.Upstreams = []Upstream{{Name: "a", Handler: h, URL: "https://a.example/mcp"}}
 	return New(c)
 }
 
 // The era probe is byward's own (#1168): its _meta is the protocol version, byward's client info and
 // no client capabilities, as the stdio bridge's probe has it, never the caller's. A caller whose
-// _meta a strict 2026-07-28 upstream refuses gets that for its own request, and the upstream stays
-// modern for every caller: another caller still lists its tools.
+// _meta a strict 2026-07-28 upstream refuses gets that refusal for its own request, and the upstream
+// stays modern for every caller: another caller still lists its tools.
 func TestTheEraProbeSendsBywardsOwnMetaNeverTheCallers(t *testing.T) {
-	up := &strictUpstream{f: &fakeUpstream{name: "a", tools: []string{"x"}}}
-	g := strictGateway(t, fakeclock.New(time.Now()), up)
+	rec := &recorder{name: "a", h: &fakeUpstream{name: "a", tools: []string{"x"}, strictMeta: true}}
+	g := probedGateway(t, rec)
 	junk := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":"junk","x-junk":{"a":1}}`
-	postMeta(g, resource.Identity{Subject: "tid:mallory", PrincipalType: resource.PrincipalUser}, junk, "tools/list", "")
+	var out map[string]any
+	if err := json.Unmarshal(postMeta(g, resource.Identity{Subject: "tid:mallory", PrincipalType: resource.PrincipalUser}, junk, "tools/list", "").Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed(t, Tools, out)) != 0 {
+		t.Errorf("the caller whose _meta the upstream refuses listed %v, want nothing", listed(t, Tools, out))
+	}
 	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"a_x"}) {
 		t.Errorf("another caller listed %v, want a_x", listed(t, Tools, out))
 	}
-	up.mu.Lock()
-	defer up.mu.Unlock()
+	var probes []string
+	for _, b := range rec.got() {
+		var m struct {
+			Method string
+			Params struct {
+				Meta map[string]json.RawMessage `json:"_meta"`
+			}
+		}
+		if json.Unmarshal(b, &m) == nil && m.Method == "server/discover" {
+			meta, _ := json.Marshal(m.Params.Meta)
+			probes = append(probes, string(meta))
+		}
+	}
 	want := `{"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"byward-gateway","version":"1"},"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`
-	if len(up.probes) != 1 || up.probes[0] != want {
-		t.Errorf("probes with _meta %v, want one, with %s", up.probes, want)
+	if len(probes) != 1 || probes[0] != want {
+		t.Errorf("probes with _meta %v, want one, with %s", probes, want)
 	}
 }
 
-// A 2025-11-25 verdict whose initialize the upstream refuses is dropped (#1168): the request finds
-// the upstream unavailable, and the next one probes again within EraFor, so one mistaken verdict
-// does not hide a 2026-07-28 upstream's tools for the whole of EraFor.
+// A 2025-11-25 verdict whose initialize a 2026-07-28 upstream refuses is dropped (#1168): the request
+// finds the upstream unavailable, and the next one probes again within EraFor, so one mistaken
+// verdict, here from a probe refused with 400, does not hide its tools for the whole of EraFor.
 func TestARefusedInitializeDropsTheVerdict(t *testing.T) {
-	up := &strictUpstream{f: &fakeUpstream{name: "a", tools: []string{"x"}}, badProbes: 1}
-	g := strictGateway(t, fakeclock.New(time.Now()), up)
+	up := &recovering{up: &fakeUpstream{name: "a", tools: []string{"x"}, strictMeta: true}, method: "server/discover", status: http.StatusBadRequest, fails: 1}
+	g := probedGateway(t, up)
 	if _, out := post(g, "tools/list", "", time.Time{}); len(listed(t, Tools, out)) != 0 {
 		t.Fatalf("listed %v after a probe the upstream refused with 400, want nothing", listed(t, Tools, out))
 	}
 	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"a_x"}) {
 		t.Errorf("the next list, within EraFor, listed %v; want a_x", listed(t, Tools, out))
 	}
-	up.mu.Lock()
-	defer up.mu.Unlock()
-	if len(up.probes) != 2 {
-		t.Errorf("%d probes, want 2: the refused initialize drops the verdict", len(up.probes))
+	if probes := len(up.listedAt()); probes != 2 {
+		t.Errorf("%d probes, want 2: the refused initialize drops the verdict", probes)
+	}
+}
+
+// Only an initialize answer a 2026-07-28 server gives drops a 2025-11-25 verdict (#1168): HTTP 400,
+// a JSON-RPC error or another version. A failure that says nothing of the era keeps it, so one
+// caller, a busy upstream or a caller giving up, does not make every caller's next request probe
+// again, and fail if that probe gets no verdict.
+func TestOnlyAnInitializeAnswerOfAnotherEraDropsTheVerdict(t *testing.T) {
+	refuse := func(status int) func(http.ResponseWriter, json.RawMessage) {
+		return func(w http.ResponseWriter, _ json.RawMessage) { http.Error(w, "refused", status) }
+	}
+	for _, tc := range []struct {
+		name    string
+		init    func(http.ResponseWriter, json.RawMessage) // the upstream's answer to initialize; a session's when nil
+		version string                                     // the version a session's initialize answers
+		giveUp  bool
+		probes  int
+	}{
+		{name: "HTTP 400", init: refuse(http.StatusBadRequest), probes: 2},
+		{name: "a JSON-RPC error", init: func(w http.ResponseWriter, id json.RawMessage) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}`, id)
+		}, probes: 2},
+		{name: "another version", version: Version, probes: 2},
+		{name: "HTTP 503", init: refuse(http.StatusServiceUnavailable), probes: 1},
+		{name: "HTTP 401", init: refuse(http.StatusUnauthorized), probes: 1},
+		{name: "the caller giving up", giveUp: true, probes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &fakelegacy.Upstream{Init: tc.init, Version: tc.version}
+			g := probedGateway(t, l)
+			var edit []func(*http.Request)
+			if tc.giveUp {
+				hold, entered := make(chan struct{}), make(chan string, 1)
+				defer close(hold)
+				l.Hold, l.HoldOn, l.Entered = hold, "initialize", entered
+				edit = append(edit, givenUpOnce(entered))
+			}
+			post(g, "tools/list", "", time.Time{}, edit...)
+			l.Lock()
+			l.Hold = nil
+			l.Unlock()
+			post(g, "tools/list", "", time.Time{})
+			if _, _, probes := l.Record(); probes != tc.probes {
+				t.Errorf("%d probes after two lists, want %d", probes, tc.probes)
+			}
+		})
 	}
 }
 

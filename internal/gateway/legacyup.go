@@ -129,11 +129,15 @@ func (st *upstreamState) isLegacy(c conn, req request) (bool, error) {
 	return v == eraLegacy, nil
 }
 
+// gatewayInfo is the client info of the gateway's own requests to an upstream: its probe and its
+// 2025-11-25 initialize.
+var gatewayInfo = json.RawMessage(`{"name":"byward-gateway","version":"1"}`)
+
 // probeMeta is the _meta of the probe: byward's own, never the caller's, which an upstream may refuse
-// and so be taken for 2025-11-25 for every caller (#1168). It is the stdio bridge's probe's
-// (stdio.probeRequest), with the client info of the gateway's own initialize.
-var probeMeta = json.RawMessage(`{"` + metaPrefix + `protocolVersion":"` + Version + `","` + metaPrefix +
-	`clientInfo":{"name":"byward-gateway","version":"1"},"` + metaPrefix + `clientCapabilities":{}}`)
+// and so be taken for 2025-11-25 for every caller (#1168). It is the _meta of the gateway's other
+// 2026-07-28 requests (modernParams), with gatewayInfo, as the stdio bridge's probe has it
+// (stdio.probeRequest).
+var probeMeta = modernParams(nil, sessionState{Info: gatewayInfo})["_meta"]
 
 // probe sends a Version server/discover, with probeMeta. A result that lists Version is a modern upstream. A
 // JSON-RPC error, a result without Version, or HTTP 400, 404 or 405 (a 2025-11-25 server refusing a
@@ -419,17 +423,8 @@ func (st *upstreamState) forget(s *legacySession) {
 // (upstreamCaps), whose requests its POST streams carry; nil for a session of the replica's own,
 // which offers no roots or sampling (§3), and elicitation only when its key's client answers one, its
 // calls parking on it (§3 as amended). An upstream that answers another version is unavailable.
-// Any failure drops the era verdict, so the next request probes again: an upstream that refuses
-// 2025-11-25's initialize may have been taken for 2025-11-25 by mistake, and is not kept so for the
-// rest of EraFor (#1168).
-func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps map[string]json.RawMessage) (err error) {
-	defer func() {
-		if err != nil {
-			st.mu.Lock()
-			st.verdict = eraUnknown
-			st.mu.Unlock()
-		}
-	}()
+// An answer a 2026-07-28 server gives 2025-11-25's initialize drops the era verdict (misjudged).
+func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps map[string]json.RawMessage) error {
 	s.url, s.host, s.remote = req.r.URL.String(), req.r.Host, req.r.RemoteAddr
 	if caps == nil {
 		caps = map[string]json.RawMessage{}
@@ -437,25 +432,30 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 			caps["elicitation"] = json.RawMessage(`{}`) // form mode, as 2025-11-25 reads an empty one
 		}
 	}
-	init := map[string]any{"protocolVersion": LegacyVersion, "capabilities": caps,
-		"clientInfo": map[string]any{"name": "byward-gateway", "version": "1"}}
+	init := map[string]any{"protocolVersion": LegacyVersion, "capabilities": caps, "clientInfo": gatewayInfo}
 	id := s.nextID()
 	w, err := st.post(c, req.r.Context(), s, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize", "params": init}))
 	if err != nil {
 		return err
 	}
 	if w.status != http.StatusOK {
+		switch w.status {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed: // as probe reads them
+			st.misjudged()
+		}
 		return fmt.Errorf("it answered initialize with HTTP %d", w.status)
 	}
 	s.id = w.header.Get(mcpsession.Header)
 	res, err := readAnswer(w.header.Get("Content-Type"), &w.body, id, nil)
 	if err == nil && res.Error != nil {
+		st.misjudged()
 		err = errors.New("it answered initialize with an error")
 	}
 	var r struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
 	if err == nil && (json.Unmarshal(res.Result, &r) != nil || r.ProtocolVersion != LegacyVersion) {
+		st.misjudged()
 		err = fmt.Errorf("it answered initialize with protocol version %q, not %s", r.ProtocolVersion, LegacyVersion)
 	}
 	if err == nil {
@@ -472,6 +472,21 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	}
 	s.open = true
 	return nil
+}
+
+// misjudged drops a 2025-11-25 verdict, so the next request probes again (#1168): initialize got an
+// answer a 2026-07-28 server gives a 2025-11-25 request (HTTP 400, 404 or 405, a JSON-RPC error, or
+// another version), so the upstream may have been taken for 2025-11-25 by mistake, and is not kept
+// so for the rest of EraFor. A failure that says nothing of the era (the caller giving up, no
+// answer, another HTTP status, a refused initialized notification) keeps it, as probe gives no
+// verdict for those: one caller cannot make every caller's next request probe. A modern verdict
+// another request stored meanwhile is kept.
+func (st *upstreamState) misjudged() {
+	st.mu.Lock()
+	if st.verdict == eraLegacy {
+		st.verdict = eraUnknown
+	}
+	st.mu.Unlock()
 }
 
 // call sends one request in s and reads its answer as it streams, passing on or answering any request

@@ -63,6 +63,8 @@ type Upstream struct {
 	ListPad int
 	CallPad int
 	Trail   int
+	// Init, when set, answers initialize, given its ID, instead: no session opens.
+	Init func(http.ResponseWriter, json.RawMessage)
 	// Own reports whether a request is the proxy's own rather than a caller's; when nil, Owns and
 	// Gets record none as own.
 	Own func(context.Context) bool
@@ -258,6 +260,12 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case m.Method == "initialize" && session != "" && !f.Live[session]:
 		f.Unlock()
 		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	case m.Method == "initialize" && f.Init != nil:
+		f.Inits = append(f.Inits, id.Subject)
+		answer := f.Init
+		f.Unlock()
+		answer(w, m.ID)
 		return
 	case m.Method == "initialize":
 		f.n++

@@ -41,6 +41,10 @@ type fakeUpstream struct {
 	// listError answers a list method with a JSON-RPC error of its code: -32601 as a server
 	// without that kind does.
 	listError map[string]int
+	// strictMeta refuses a request, the era probe included, whose _meta does not give the protocol
+	// version and the client capabilities as an object, with -32602: as strict as 2026-07-28 lets a
+	// server be. A 2025-11-25 initialize, with no _meta, gets it too.
+	strictMeta bool
 	// results answers a call of a tool or prompt, by its name, or a read of a resource, by its URI,
 	// with the raw result given, in place of the one above.
 	results map[string]string
@@ -58,7 +62,7 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		f.got, f.bodies = append(f.got, r.Clone(context.Background())), append(f.bodies, string(body))
 	}
-	down := f.down
+	down, strict := f.down, f.strictMeta
 	f.mu.Unlock()
 	if down {
 		http.Error(w, "unavailable", http.StatusBadGateway)
@@ -68,13 +72,21 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params struct {
-			Name      string          `json:"name"`
-			URI       string          `json:"uri"`
-			Arguments json.RawMessage `json:"arguments"`
-			Cursor    string          `json:"cursor"`
+			Name      string                     `json:"name"`
+			URI       string                     `json:"uri"`
+			Arguments json.RawMessage            `json:"arguments"`
+			Cursor    string                     `json:"cursor"`
+			Meta      map[string]json.RawMessage `json:"_meta"`
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &m)
+	var caps map[string]json.RawMessage
+	if strict && m.ID != nil && (string(m.Params.Meta[metaPrefix+"protocolVersion"]) != `"`+Version+`"` ||
+		json.Unmarshal(m.Params.Meta[metaPrefix+"clientCapabilities"], &caps) != nil || caps == nil) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: _meta"}}`, m.ID)
+		return
+	}
 	if code, ok := f.listError[m.Method]; ok {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"refused"}}`, m.ID, code)
