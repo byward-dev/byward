@@ -295,6 +295,8 @@ func TestOnlyStreamableHTTPMethodsReachTheUpstream(t *testing.T) {
 	}
 }
 
+// Each listener has the limits ADR-0018 §4 and docs/quality-lenses.md give, as literals, not the
+// constants New reads: an edit to a constant cannot quietly stretch a bound the docs promise (#1176).
 func TestNewConfiguresHardenedLimitsAndLoopbackBind(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp")
 	s, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -302,11 +304,18 @@ func TestNewConfiguresHardenedLimitsAndLoopbackBind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, srv := range map[string]*http.Server{"public": s.Public, "internal": s.Internal} {
-		for field, unset := range map[string]bool{"ReadHeaderTimeout": srv.ReadHeaderTimeout == 0, "ReadTimeout": srv.ReadTimeout == 0,
-			"IdleTimeout": srv.IdleTimeout == 0, "MaxHeaderBytes": srv.MaxHeaderBytes == 0} {
-			if unset {
-				t.Errorf("%s listener: %s is unset", name, field)
+		for field, got := range map[string][2]time.Duration{
+			"ReadHeaderTimeout": {srv.ReadHeaderTimeout, 10 * time.Second},
+			"ReadTimeout":       {srv.ReadTimeout, 30 * time.Second},
+			"IdleTimeout":       {srv.IdleTimeout, 120 * time.Second},
+			"WriteTimeout":      {srv.WriteTimeout, 0}, // streams run; each answer sets its own deadline
+		} {
+			if got[0] != got[1] {
+				t.Errorf("%s listener: %s %v, want %v", name, field, got[0], got[1])
 			}
+		}
+		if srv.MaxHeaderBytes != 64<<10 {
+			t.Errorf("%s listener: MaxHeaderBytes %d, want 64 KiB", name, srv.MaxHeaderBytes)
 		}
 	}
 	if s.Internal.Addr != "127.0.0.1:9090" {
