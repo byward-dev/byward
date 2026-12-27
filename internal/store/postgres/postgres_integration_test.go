@@ -60,6 +60,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"CollectDropsExpiredSpentRecords", collectDropsExpiredSpentRecords},
 		{"EveryTableIsCollectedOrBounded", everyTableIsCollectedOrBounded},
 		{"CollectSkipsWhileAnotherReplicaCollects", collectSkipsWhileAnotherReplicaCollects},
+		{"ACollectionCutShortKeepsWhatItDeleted", aCollectionCutShortKeepsWhatItDeleted},
 		{"VerifyFullRefusesAnotherCAOrHostName", verifyFullRefusesAnotherCAOrHostName},
 		{"PingAnswersWhileOpenAndFailsAfterClose", pingAnswersWhileOpenAndFailsAfterClose},
 		{"EmptyIdPTokensReadBackAsNone", emptyIdPTokensReadBackAsNone},
@@ -498,7 +499,8 @@ func storeWrites(t *testing.T, c *pgx.Conn) (n int64) {
 }
 
 // Restore detection reads the store_writes sequence (ADR-0007 §9): every committed write takes a
-// value from it; a refused write commits nothing and takes none.
+// value from it; a refused write commits nothing and takes none, and nor does a collection, whose
+// many passes on a backlog would push the sequence past a restore (#1180).
 func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	c := srv.conn(t, db)
@@ -507,14 +509,14 @@ func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 	_, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0)
 	must(t, err)
 	must(t, s.Collect(ctx, t0))
-	if got := writes(); got != start+2 {
-		t.Fatalf("store_writes = %d after a grant and a collection, want %d", got, start+2)
+	if got := writes(); got != start+1 {
+		t.Fatalf("store_writes = %d after a grant and a collection, want %d", got, start+1)
 	}
 	if _, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0); !errors.Is(err, store.ErrExists) {
 		t.Fatalf("second CreateGrant: %v, want ErrExists", err)
 	}
-	if got := writes(); got != start+2 {
-		t.Fatalf("store_writes = %d after a refused write, want %d", got, start+2)
+	if got := writes(); got != start+1 {
+		t.Fatalf("store_writes = %d after a refused write, want %d", got, start+1)
 	}
 }
 
@@ -567,6 +569,46 @@ func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 	must(t, s.Collect(ctx, t0.Add(time.Hour)))
 	if n := count(t, c, "spent_logins"); n != 0 {
 		t.Fatalf("%d spent logins after Collect, want 0", n)
+	}
+}
+
+// A collection deletes batch rows a pass, each pass committed on its own (#1180): one cut short at
+// its bound, here held on the last table, keeps the rows its earlier passes deleted, so a backlog
+// still shrinks; the next one finishes.
+func aCollectionCutShortKeepsWhatItDeleted(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	for i := range 5 {
+		must(t, s.SpendLogin(ctx, sha256.Sum256([]byte(fmt.Sprint("l", i))), t0, t0.Add(time.Minute)))
+	}
+	holder, c := srv.conn(t, db), srv.conn(t, db)
+	tx, err := holder.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "LOCK TABLE clients IN ACCESS EXCLUSIVE MODE")
+	must(t, err)
+
+	bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := s.collect(bounded, t0.Add(time.Hour), 2); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("collect with clients locked: %v, want context.DeadlineExceeded", err)
+	}
+	if n := count(t, c, "spent_logins"); n != 0 {
+		t.Fatalf("%d spent logins after a collection cut short on clients, want 0: their passes committed", n)
+	}
+	must(t, tx.Rollback(ctx))
+	passes, err := s.collect(ctx, t0.Add(time.Hour), 2)
+	must(t, err)
+	if passes != 12 {
+		t.Fatalf("%d passes, want one for each of the 12 statements, none with a full batch left", passes)
+	}
+	for i := range 5 {
+		must(t, s.SpendLogin(ctx, sha256.Sum256([]byte(fmt.Sprint("m", i))), t0, t0.Add(time.Minute)))
+	}
+	if passes, err := s.collect(ctx, t0.Add(time.Hour), 2); err != nil || passes != 14 || count(t, c, "spent_logins") != 0 {
+		t.Fatalf("%d passes, %v; want 14 (spent_logins in 2, 2, then 1 row) and no spent login left", passes, err)
+	}
+	if collectBatch != 10000 {
+		t.Fatalf("collectBatch %d; want 10000 rows a pass", collectBatch)
 	}
 }
 

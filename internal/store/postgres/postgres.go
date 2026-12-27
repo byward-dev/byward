@@ -461,42 +461,72 @@ func (s *Store) Revocations(ctx context.Context) ([]store.Revocation, error) {
 // skip. The bytes spell "byw:coll".
 const collectLock int64 = 0x6279773a636f6c6c
 
+// collectBatch is the most rows one collection pass deletes from a table, so a backlog, as after an
+// outage, never makes one transaction too big to finish within the server's bound (#1180).
+const collectBatch = 10000
+
 // Collect implements store.Collector. It runs READ COMMITTED: it deletes only expired rows, which no
 // SERIALIZABLE write depends on, so it needs no serialization and never aborts one. When another
 // replica holds the try-lock, it returns nil having deleted nothing.
 func (s *Store) Collect(ctx context.Context, now time.Time) error {
+	_, err := s.collect(ctx, now, collectBatch)
+	return err
+}
+
+// collect deletes the expired rows of each table batch rows a pass, each pass committed in its own
+// transaction, until a pass deletes fewer than batch; so a collection cut short at its bound keeps
+// what it deleted, and the next one goes on from there. It stops when another replica holds
+// collectLock. It reports the passes run. A pass takes no store_writes value, as the rate limits'
+// sweep does not (ratelimit.go): a backlog's many passes would push the sequence past a restore
+// before CheckRestore sees it, and an expired row is no write a restore must find.
+func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes int, err error) {
 	n := ts(now)
-	return s.inTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {
-		var mine bool
-		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", collectLock).Scan(&mine); err != nil {
-			return fmt.Errorf("collect: %w", err)
-		}
-		if !mine {
-			return nil
-		}
-		for _, q := range []struct {
-			sql string
-			arg time.Time
-		}{
-			{"DELETE FROM grants WHERE expires_at <= $1", n}, // cascades to codes and refresh tokens
-			{"DELETE FROM codes WHERE expires_at <= $1", n},
-			{"DELETE FROM refresh_tokens WHERE idle_expires_at <= $1", n},
-			{"DELETE FROM revocations WHERE at <= $1", ts(now.Add(-store.RevocationRetention))},
-			{"DELETE FROM consents WHERE expires_at <= $1", n},
-			{"DELETE FROM spent_logins WHERE expires_at <= $1", n},
-			{"DELETE FROM spent_assertions WHERE expires_at <= $1", n},
-			{"DELETE FROM consent_answers WHERE expires_at <= $1", n},
-			{"DELETE FROM gateway_events WHERE at <= $1", ts(now.Add(-store.EventRetention))},
-			{"DELETE FROM gateway_relay WHERE expires_at <= $1", n},
-			{"DELETE FROM clients WHERE expires_at <= $1", n},
-			{"DELETE FROM clients WHERE used_at IS NULL AND created_at <= $1", ts(now.Add(-store.UnusedClientLifetime))},
-		} {
-			if _, err := tx.Exec(ctx, q.sql, q.arg); err != nil {
-				return fmt.Errorf("collect: %w", err)
+	for _, q := range []struct {
+		table, where string
+		arg          time.Time
+	}{
+		{"grants", "expires_at <= $1", n}, // cascades to codes and refresh tokens
+		{"codes", "expires_at <= $1", n},
+		{"refresh_tokens", "idle_expires_at <= $1", n},
+		{"revocations", "at <= $1", ts(now.Add(-store.RevocationRetention))},
+		{"consents", "expires_at <= $1", n},
+		{"spent_logins", "expires_at <= $1", n},
+		{"spent_assertions", "expires_at <= $1", n},
+		{"consent_answers", "expires_at <= $1", n},
+		{"gateway_events", "at <= $1", ts(now.Add(-store.EventRetention))},
+		{"gateway_relay", "expires_at <= $1", n},
+		{"clients", "expires_at <= $1", n},
+		{"clients", "used_at IS NULL AND created_at <= $1", ts(now.Add(-store.UnusedClientLifetime))},
+	} {
+		// ctid = ANY(ARRAY(...)) is a TID scan of the rows the subquery locked.
+		del := "DELETE FROM " + q.table + " WHERE ctid = ANY(ARRAY(SELECT ctid FROM " + q.table +
+			" WHERE " + q.where + " LIMIT $2 FOR UPDATE SKIP LOCKED))"
+		for {
+			var mine bool
+			var deleted int64
+			err := retryLostRaces(ctx, func() error {
+				return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+					if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", collectLock).Scan(&mine); err != nil || !mine {
+						return err
+					}
+					tag, err := tx.Exec(ctx, del, q.arg, batch)
+					deleted = tag.RowsAffected()
+					return err
+				})
+			})
+			if err != nil {
+				return passes, fmt.Errorf("postgres store: collect: %w", err)
+			}
+			passes++
+			if !mine {
+				return passes, nil
+			}
+			if deleted < int64(batch) {
+				break
 			}
 		}
-		return nil
-	})
+	}
+	return passes, nil
 }
 
 // SpendLogin implements store.Logins.
