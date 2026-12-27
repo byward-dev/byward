@@ -191,7 +191,10 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   drops every inbound header with a `_` whose name, folded as the upstream may read it
   (`config.CanonicalHeader`), is one the proxy, the transport or MCP relies on: the list that no
   upstream header setting may name (`config.ReliedOn`). Any other header with a `_` passes as the
-  client sent it.
+  client sent it, as does a `_` after `Mcp-Param-`: that part is the parameter's own name (its
+  `x-mcp-header`), a token character an intermediary must pass on.
 - **§6 reverse proxy, outbound:** an upstream's `Clear-Site-Data` is dropped beside its
   `Strict-Transport-Security`. From byward's origin it would clear byward's own cookies, which an
-  upstream may neither set nor clear (the 2026-12-18 amendment).
+  upstream may neither set nor clear by name (the 2026-12-18 amendment). An upstream can still
+  crowd them out of the browser's cookie jar with cookies of its own (Known gaps in
+  `docs/security-posture.md`).

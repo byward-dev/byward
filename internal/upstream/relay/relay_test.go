@@ -1441,18 +1441,20 @@ func TestAnUpstreamsSetCookieOfTheProxysOwnCookieNeverReachesTheClient(t *testin
 // #1175: a spelling with "_" of a header the proxy, the transport or MCP relies on never reaches
 // the upstream. Go keeps Mcp_Session_Id apart from Mcp-Session-Id, so session binding never reads
 // it, but an upstream that folds "_" into "-" (Python's wsgiref) would serve it as the session. The
-// "-" spellings, and a header of the client's own with a "_", still reach it.
+// "-" spellings, a header of the client's own with a "_", and an Mcp-Param- header whose parameter's
+// name has one (its "x-mcp-header", in any case), still reach it.
 func TestAnUnderscoreSpellingOfAHeaderTheProxyReliesOnNeverReachesTheUpstream(t *testing.T) {
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
 	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader("{}"))
 	forged := []string{"Mcp_Session_Id", "mcp_session_id", "Mcp-Session_Id", "Mcp_Method", "Mcp_Name", "Mcp_Protocol_Version",
-		"Mcp_Param_Region", "Last_Event_Id", "Transfer_Encoding", "Content_Length", "Content_Type",
+		"Mcp_Param_Region", "Mcp_Param-Region", "Mcp-Param_Region", "Last_Event_Id", "Transfer_Encoding", "Content_Length", "Content_Type",
 		"Accept_Encoding", "Access_Control_Request_Method", "X_Forwarded_Host", "Sec_Fetch_Site", "Proxy_Authorization"}
 	for _, h := range forged {
 		r.Header[h] = []string{"forged"}
 	}
-	kept := map[string]string{"Mcp-Session-Id": "the client's", "Mcp-Method": "tools/call", "X_Tenant_Hint": "the client's own"}
+	kept := map[string]string{"Mcp-Session-Id": "the client's", "Mcp-Method": "tools/call", "X_Tenant_Hint": "the client's own",
+		"Mcp-Param-user_id": "42", "mcp-param-repo_name": "byward"}
 	for h, v := range kept {
 		r.Header[h] = []string{v}
 	}
@@ -1461,8 +1463,12 @@ func TestAnUnderscoreSpellingOfAHeaderTheProxyReliesOnNeverReachesTheUpstream(t 
 	if !ok {
 		t.Fatal("nothing reached the upstream")
 	}
+	keptAs := map[string]bool{} // as the upstream reads them
+	for h := range kept {
+		keptAs[textproto.CanonicalMIMEHeaderKey(h)] = true
+	}
 	for k, v := range got.Header {
-		if strings.Contains(k, "_") && k != textproto.CanonicalMIMEHeaderKey("X_Tenant_Hint") {
+		if strings.Contains(k, "_") && !keptAs[k] {
 			t.Errorf("%s = %q reached the upstream", k, v)
 		}
 	}
