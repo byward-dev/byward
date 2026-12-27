@@ -22,8 +22,8 @@ type call struct {
 }
 
 // hungStore is a store that stops answering without closing its connection: each Revocations,
-// Collect, CheckRestore and SweepRateLimits blocks until its context ends, and is recorded.
-// memstore.Hang covers store.Store's methods; the last two are outside it.
+// EventsSince, Collect, CheckRestore and SweepRateLimits blocks until its context ends, and is
+// recorded. memstore.Hang covers store.Store's methods; the last two are outside it.
 type hungStore struct {
 	mu    sync.Mutex
 	calls []call
@@ -49,6 +49,12 @@ func (h *hungStore) Revocations(ctx context.Context) ([]store.Revocation, error)
 	return nil, h.hang(ctx, "Revocations")
 }
 
+func (h *hungStore) EventsSince(ctx context.Context, _ int64, _ int) ([]store.Event, int64, error) {
+	return nil, 0, h.hang(ctx, "EventsSince")
+}
+
+func (h *hungStore) PublishEvent(context.Context, store.Event) (int64, error) { return 0, nil }
+
 func (h *hungStore) Collect(ctx context.Context, _ time.Time) error { return h.hang(ctx, "Collect") }
 
 func (h *hungStore) CheckRestore(ctx context.Context) (bool, int64, error) {
@@ -68,26 +74,37 @@ func (h *hungStore) Take(context.Context, string, string, float64, float64) (boo
 func TestEachBackgroundStoreCallEndsAtItsBound(t *testing.T) {
 	for _, c := range []struct {
 		name         string
-		run          func(context.Context, *hungStore)
+		run          func(*testing.T, context.Context, *hungStore)
 		method       string
 		every, bound time.Duration
 	}{
 		// Through runBackground, which passes the deny list its bound.
-		{"the deny list's sync", func(ctx context.Context, h *hungStore) {
+		{"the deny list's sync", func(_ *testing.T, ctx context.Context, h *hungStore) {
 			runBackground(ctx, h, denylist.New(h, time.Now), discard)
 		}, "Revocations", 5 * time.Second, 5 * time.Second},
-		{"the collection", func(ctx context.Context, h *hungStore) { collect(ctx, h, discard) }, "Collect", 5 * time.Minute, time.Minute},
-		{"the restore check", func(ctx context.Context, h *hungStore) {
+		// Through buildMounts, which passes gateway.Follow its bound.
+		{"the gateway's reading of the other replicas' changes", func(t *testing.T, ctx context.Context, h *hungStore) {
+			cfg := loadNoAuthResources(t, gatewayFile(t, map[string]any{"name": "a", "upstream-url": "http://127.0.0.1:1/mcp"}))
+			_, up, follow, err := buildMounts(ctx, cfg, make([]*unit, 1), h, discard, Observability{})
+			if err != nil {
+				t.Error(err) // not Fatal: run is on its own goroutine
+				return
+			}
+			defer up.kill()
+			follow(ctx)
+		}, "EventsSince", 2 * time.Second, 5 * time.Second},
+		{"the collection", func(_ *testing.T, ctx context.Context, h *hungStore) { collect(ctx, h, discard) }, "Collect", 5 * time.Minute, time.Minute},
+		{"the restore check", func(_ *testing.T, ctx context.Context, h *hungStore) {
 			watchRestore(ctx, h, discard, audit.New(discard, nil, time.Now), "BYWARD_STORE_POSTGRES_DSN_FILE", "host=db.example")
 		}, "CheckRestore", 5 * time.Second, 5 * time.Second},
-		{"the shared rate limits' sweep", func(ctx context.Context, h *hungStore) { sweepRateLimits(ctx, h, discard) }, "SweepRateLimits", time.Second, 5 * time.Second},
+		{"the shared rate limits' sweep", func(_ *testing.T, ctx context.Context, h *hungStore) { sweepRateLimits(ctx, h, discard) }, "SweepRateLimits", time.Second, 5 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := &hungStore{}
 				ctx, stop := context.WithCancel(context.Background())
 				done := make(chan struct{})
-				go func() { defer close(done); c.run(ctx, h) }()
+				go func() { defer close(done); c.run(t, ctx, h) }()
 				time.Sleep(2*(c.every+c.bound) + time.Second)
 				stop()
 				<-done
