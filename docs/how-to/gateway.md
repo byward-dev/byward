@@ -191,7 +191,8 @@ store staying where they are.
 - **Per caller.** Each caller's lists are fetched with that caller's identity and kept for 1 minute
   to route their calls; one caller's list never resolves another's call. A list stays on the replica
   for an hour after it was last fetched, so a call still resolves through an upstream left out of a
-  list; a caller who lists nothing for an hour frees its lists.
+  list; a caller who lists nothing for an hour frees the lists its upstreams answered. A failed list
+  is kept, so the caller hears when that upstream answers again; the replica keeps at most 10,000 lists.
 - **Resource templates** list as empty: a read made from a template cannot be routed by exact lookup.
 - **Long names.** A tool whose prefixed name is over 64 characters stays listed, but some clients
   refuse such names. byward logs a WARN and writes a `tool_name_long` audit record once per upstream
