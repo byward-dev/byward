@@ -84,7 +84,7 @@ var runCases = []struct {
 	{"ClientIDsAreUniqueAndIncompleteClientsInvalid", clientIDsAreUniqueAndIncompleteClientsInvalid},
 	{"CreateClientEnforcesTheCapOnLiveClients", createClientEnforcesTheCapOnLiveClients},
 	{"ConcurrentCreateClientNeverExceedsTheCap", concurrentCreateClientNeverExceedsTheCap},
-	{"CreateGrantEvictsTheSubjectsOldestGrantPastTheCap", createGrantEvictsTheSubjectsOldestGrantPastTheCap},
+	{"CreateGrantEvictsTheSubjectsOldestUnredeemedGrantPastTheCap", createGrantEvictsTheSubjectsOldestUnredeemedGrantPastTheCap},
 	{"CreateGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst", createGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst},
 	{"AGrantWithoutIdPTokensIsNeitherCappedNorCounted", aGrantWithoutIdPTokensIsNeitherCappedNorCounted},
 	{"ConcurrentCreateGrantNeverLeavesMoreThanTheCap", concurrentCreateGrantNeverLeavesMoreThanTheCap},
@@ -1143,10 +1143,11 @@ func grantAt(id, subject string, n int) store.Grant {
 	return g
 }
 
-// A new grant past the cap ends its subject's oldest live grant as of the new grant's creation: its
-// code and refresh tokens go and a revocation refuses its access tokens, but the user's consent stays,
-// and another subject's grant, older still, is not touched. Within the cap nothing is evicted.
-func createGrantEvictsTheSubjectsOldestGrantPastTheCap(t *testing.T, s store.Store) {
+// A new grant past the cap ends its subject's oldest live unredeemed grant as of the new grant's
+// creation: its code and refresh tokens go and a revocation refuses its access tokens, but the user's
+// consent stays, and another subject's grant, older still, is not touched. Within the cap nothing is
+// evicted.
+func createGrantEvictsTheSubjectsOldestUnredeemedGrantPastTheCap(t *testing.T, s store.Store) {
 	const limit = 3
 	mustCreate(t, s, grantAt("b1", "tid:bob", -1))
 	for i, id := range []string{"g1", "g2", "g3"} {
@@ -1185,7 +1186,7 @@ func createGrantEvictsTheSubjectsOldestGrantPastTheCap(t *testing.T, s store.Sto
 	}
 }
 
-// Only live grants count: one that has expired by the new grant's creation neither counts nor is
+// Only live unredeemed grants count: one that has expired by the new grant's creation neither counts nor is
 // evicted. A tie on CreatedAt evicts the lower ID first, whatever the order of creation. Past the cap
 // (as after a lower one), every grant down to one below it goes, oldest first. A cap of 0 is none.
 func createGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst(t *testing.T, s store.Store) {

@@ -3,10 +3,12 @@ package broker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -773,14 +775,22 @@ func (j jar) logins() []string {
 	return names
 }
 
-// The caps are the numbers the docs give (security-posture.md, ADR-0006's 2026-12-27 amendment):
-// the other tests read the constants, so a changed value would pass them while the docs go stale.
+// The caps are the numbers security-posture.md gives: the other tests read the constants, so a changed
+// value would pass them while the docs go stale.
 // maxLogins login cookies, each under a browser's 4096 bytes, stay far below the server's 64 KiB of
 // headers; about 16 of them would reach it.
 func TestTheGrantAndLoginCapsAreTheDocumentedOnes(t *testing.T) {
-	if MaxGrantsPerSubject != 100 || MaxPendingGrantsPerSubject != 20 || maxLogins != 5 {
-		t.Fatalf("caps %d redeemed, %d unredeemed, %d login cookies; the docs say 100, 20 and 5: update them with the constants",
-			MaxGrantsPerSubject, MaxPendingGrantsPerSubject, maxLogins)
+	b, err := os.ReadFile("../../docs/security-posture.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, claim := range []string{
+		fmt.Sprintf("at most %d live redeemed sign-in grants and %d unredeemed ones", MaxGrantsPerSubject, MaxPendingGrantsPerSubject),
+		fmt.Sprintf("at most %d login cookies", maxLogins),
+	} {
+		if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), claim) {
+			t.Errorf("security-posture.md does not state the cap %q: update it with the constant", claim)
+		}
 	}
 }
 

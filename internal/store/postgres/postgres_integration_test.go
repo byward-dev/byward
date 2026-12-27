@@ -249,6 +249,7 @@ func createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt(t *testing.T, srv *se
 // counts B's and evicts alice's oldest redeemed grant (store.Grants.RedeemGrant).
 func redemptionsRacingAtTheCapAcrossReplicasNeverExceedIt(t *testing.T, srv *server) {
 	const limit = 3
+	// at is createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt's: change both.
 	at := func(id string, n int) store.Grant {
 		g := grant(id, "tid:alice")
 		g.CreatedAt = t0.Add(time.Duration(n) * time.Second)
