@@ -144,6 +144,9 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 				h.kind, h.upstream, h.routed, h.rule, h.refused = k, upstream, name, permission.Denied, true
 			})
 		},
+		StateRefused: func(req *http.Request, k *gateway.Kind, reason string) {
+			withHandled(req.Context(), func(h *handled) { h.refusedState(k, reason) })
+		},
 		Unknown: func(req *http.Request, k *gateway.Kind) {
 			withHandled(req.Context(), func(h *handled) { h.kind, h.unknown = k, true })
 		},

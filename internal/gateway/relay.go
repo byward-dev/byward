@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -109,7 +110,7 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	err := g.putRelayed(ctx, c, relayAnswer{Result: result})
 	switch {
 	case errors.Is(err, store.ErrConsumed):
-		g.refuseState(w, req, StateExpired)
+		g.refuseState(w, req, k, StateExpired)
 		return
 	case err != nil:
 		g.c.Log.WarnContext(ctx, "gateway relay: an answer not put", "upstream", c.Upstream, "error", err)
@@ -121,7 +122,11 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	}
 	out, ok := g.awaitOutcome(ctx, c)
 	if !ok {
-		g.refuseState(w, req, StateExpired)
+		g.refuseState(w, req, k, StateExpired)
+		return
+	}
+	if bytes.Equal(out, stateRefusal(nil, StateExpired)) { // resumeRelayed's: the call was gone there (#1184)
+		g.refuseState(w, req, k, StateExpired)
 		return
 	}
 	// The replica holding the call answered a request it never saw: the answer is this request's.

@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/memory"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/poll"
 	"github.com/byward-dev/byward/internal/token"
@@ -280,4 +281,65 @@ func askOnGetStream(t *testing.T, up *fakelegacy.Upstream, msg string) (string, 
 		return body != ""
 	})
 	return body, header
+}
+
+// A call whose requestState of byward's resumes nothing is audited as a failure with the reason
+// request_state_<reason> (#1184): a tampered state (unreadable, as another resource's is, #1167),
+// another caller's, another tool's, or one already spent (expired). Its record names the tool the
+// client called, as it claims it, but no upstream and no routed tool: the call reached none.
+func TestARefusedRequestStateIsAuditedAsAFailureWithItsReason(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	e.ups[resourceB].Handler = legacyUpstream().ServeHTTP
+	access, _ := e.tokenFor(gatewayResource)
+	other := e.fake.User()
+	other.OID = fakeidp.NewGUID()
+	e.fake.Set(fakeidp.WithUser(other))
+	another, _ := e.tokenFor(gatewayResource)
+	call := func(bearer, name string, extra map[string]any) map[string]any {
+		t.Helper()
+		return answerMap(t, e.modern(bearer, "tools/call", name, func(params map[string]any) {
+			params["_meta"].(map[string]any)["io.modelcontextprotocol/clientCapabilities"] = map[string]any{"elicitation": map[string]any{}}
+			maps.Copy(params, extra)
+		}))
+	}
+	readAnswer(t, e.modern(access, "tools/list", ""))
+	readAnswer(t, e.modern(another, "tools/list", ""))
+	resume := func(state string) map[string]any {
+		return map[string]any{"requestState": state, "inputResponses": map[string]any{"elicitation": map[string]any{"action": "decline"}}}
+	}
+	state := parkedState(t, call(access, "b_y", nil))
+	tampered := state[:len(state)-2] + map[bool]string{true: "AA", false: "AB"}[strings.HasSuffix(state, "AB")]
+	spent := parkedState(t, call(access, "b_y", nil))
+	if out := call(access, "b_y", resume(spent)); out["error"] != nil {
+		t.Fatalf("the call's own answer: %v, want its result", out)
+	}
+	for _, c := range []struct {
+		name, bearer, tool, state, reason string
+	}{
+		{"a tampered state", access, "b_y", tampered, "request_state_unreadable"},
+		{"another caller's", another, "b_y", state, "request_state_other_caller"},
+		{"another tool's", access, "a_x", state, "request_state_other_tool"},
+		{"a spent state", access, "b_y", spent, "request_state_expired"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			before := len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled))
+			out := call(c.bearer, c.tool, resume(c.state))
+			if errObj, _ := out["error"].(map[string]any); errObj["code"] != float64(-32602) {
+				t.Fatalf("answered %v, want -32602", out)
+			}
+			recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)[before:]
+			if len(recs) != 1 {
+				t.Fatalf("%d mcp_request_handled records, want 1: %v", len(recs), recs)
+			}
+			r := recs[0]
+			if r["outcome"] != audit.Failure || r["reason"] != c.reason || r["mcp_name"] != c.tool {
+				t.Errorf("record %v, want a failure, reason %s, mcp_name %s", r, c.reason, c.tool)
+			}
+			for _, field := range []string{"upstream", "mcp_tool", "permission_rule"} {
+				if v, ok := r[field]; ok {
+					t.Errorf("record has %s %v, want none: the call reached no upstream", field, v)
+				}
+			}
+		})
+	}
 }

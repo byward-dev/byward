@@ -23,6 +23,7 @@ type reasonSet struct {
 	byEvent    bool     // the metric's row names the event's reasons rather than each value but notEvent
 	event      string   // its audit event, whose observability.md row names every value but notEvent
 	notEvent   []string // values only the metric counts (successes, outcomes the event never records)
+	prefix     string   // what the event's reason puts before each value; "" for none
 	skip       []string // values of the block that are no reason
 }
 
@@ -31,6 +32,9 @@ type reasonSet struct {
 var reasonSets = []reasonSet{
 	{dir: "internal/gateway", first: "OmittedTimeout", metric: "byward_gateway_upstream_omitted_total", event: "upstream_omitted"},
 	{dir: "internal/gateway", first: "AskNotDeclared", metric: "byward_gateway_upstream_request_refused_total", event: "upstream_request_refused"},
+	// handled.fill (#1184); its other reasons, refused_ and unknown_ before the routed kind's noun (tool,
+	// prompt, resource), are no const block.
+	{dir: "internal/gateway", first: "StateUnreadable", event: "mcp_request_handled", prefix: "request_state_"},
 	{dir: "internal/idp", first: "AlertCredentialUnusable", metric: "byward_idp_alerts_total"},
 	{dir: "internal/apptoken", first: "Accepted", metric: "byward_app_tokens_total", byEvent: true, event: "app_token_rejected", notEvent: []string{"accepted"},
 		skip: []string{"denied_"}}, // the prefix of the gate's refusals, denied_<rule>
@@ -57,7 +61,6 @@ var reasonExempt = map[string]string{
 	"process_evicted":       "literals at the stdio eviction site (user_cap, resource_cap, upstream_cap)",
 	"key_loaded":            "the key's use, signing or verification, at its one call site",
 	"access_token_rejected": "literals, invalid or expired, at its one call site",
-	"mcp_request_handled":   "refused_ or unknown_ and the routed kind's noun (tool, prompt, resource), set in handled.fill",
 }
 
 // reasonUnnamed is the event whose Reason code under a path sets on an audit.Event with no Name
@@ -182,8 +185,8 @@ func TestEachReasonIsListedWhereItIsCounted(t *testing.T) {
 		if s.event != "" {
 			row := referenceRow(t, "### Events and OCSF mapping", s.event)
 			for _, v := range values {
-				if !slices.Contains(s.notEvent, v) && !strings.Contains(row, "`"+v+"`") {
-					t.Errorf("observability.md's %s row does not name `%s` (%s.%s's set)", s.event, v, s.dir, s.first)
+				if !slices.Contains(s.notEvent, v) && !strings.Contains(row, "`"+s.prefix+v+"`") {
+					t.Errorf("observability.md's %s row does not name `%s` (%s.%s's set)", s.event, s.prefix+v, s.dir, s.first)
 				}
 			}
 		}

@@ -136,6 +136,10 @@ type Config struct {
 	// with the upstream and its own name (§15: audited as refused).
 	Permit  func(r *http.Request, k *Kind, upstream, name string) (rule string, ok bool)
 	Refused func(r *http.Request, k *Kind, upstream, name string)
+	// StateRefused is told of a call of kind k whose requestState of byward's resumed nothing, and
+	// why (a State* reason): the call reached no upstream, and is audited as request_state_<reason>
+	// (#1184).
+	StateRefused func(r *http.Request, k *Kind, reason string)
 	// Changes hands list changes to this replica's open streams; Events carries them to the other
 	// replicas, which Follow applies, and Replica is this replica's ID on them (§10). Nil Changes: no
 	// stream hears a change. Nil Events: one replica, as without authentication, where no store is.

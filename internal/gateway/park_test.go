@@ -229,15 +229,32 @@ func refusedState(out map[string]any) string {
 
 // A requestState of byward's resumes only the call it names, for the caller it was given to: another
 // caller's, another tool's or another method's, a tampered one, or one a gateway without parks gets,
-// is -32602 with its reason over HTTP 200, and no upstream is asked anything. The parked call still
-// waits for its own client.
+// is -32602 with its reason over HTTP 200, and no upstream is asked anything. StateRefused is told
+// the call's kind and that reason, once, for the audit (#1184); a malformed answer or the call's own
+// is no state refusal. The parked call still waits for its own client.
 func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-	g := legacyUpGateway(t, clock, l, withParks(t, clock))
+	var mu sync.Mutex
+	var told []string
+	tell := func(c *Config) {
+		c.StateRefused = func(_ *http.Request, k *Kind, reason string) {
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, k.Noun+" "+reason)
+		}
+	}
+	taken := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := told
+		told = nil
+		return got
+	}
+	g := legacyUpGateway(t, clock, l, withParks(t, clock), tell)
 	state := park(t, g, "tid:oid")
 	tampered := state[:len(state)-2] + map[bool]string{true: "AA", false: "AB"}[strings.HasSuffix(state, "AB")]
-	noParks := legacyUpGateway(t, clock, l)
+	noParks := legacyUpGateway(t, clock, l, tell)
 	for _, c := range []struct {
 		name    string
 		g       http.Handler
@@ -245,19 +262,23 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 		method  string
 		params  string
 		reason  string
+		told    string
 	}{
-		{"another caller", g, "tid:other", "tools/call", resumeParams(state, "1"), StateOtherCaller},
-		{"another tool", g, "tid:oid", "tools/call", strings.Replace(resumeParams(state, "1"), "l_x", "a_x", 1), StateOtherCall},
-		{"another method", g, "tid:oid", "prompts/get", resumeParams(state, "1"), StateOtherCall},
-		{"a tampered state", g, "tid:oid", "tools/call", resumeParams(tampered, "1"), StateUnreadable},
-		{"a state that is not one", g, "tid:oid", "tools/call", resumeParams("byw_rs_x", "1"), StateUnreadable},
-		{"a gateway without parks", noParks, "tid:oid", "tools/call", resumeParams(state, "1"), StateUnreadable},
+		{"another caller", g, "tid:other", "tools/call", resumeParams(state, "1"), StateOtherCaller, "tool other_caller"},
+		{"another tool", g, "tid:oid", "tools/call", strings.Replace(resumeParams(state, "1"), "l_x", "a_x", 1), StateOtherCall, "tool other_tool"},
+		{"another method", g, "tid:oid", "prompts/get", resumeParams(state, "1"), StateOtherCall, "prompt other_tool"},
+		{"a tampered state", g, "tid:oid", "tools/call", resumeParams(tampered, "1"), StateUnreadable, "tool unreadable"},
+		{"a state that is not one", g, "tid:oid", "tools/call", resumeParams("byw_rs_x", "1"), StateUnreadable, "tool unreadable"},
+		{"a gateway without parks", noParks, "tid:oid", "tools/call", resumeParams(state, "1"), StateUnreadable, "tool unreadable"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sent := len(l.SentFrom(0))
 			code, out := postAs(c.g, "user", c.subject, c.method, c.params, time.Time{}, elicits(`{}`))
 			if reason := refusedState(out); code != http.StatusOK || reason != c.reason {
 				t.Errorf("answered %d %v, want 200 and -32602 with reason %s", code, out, c.reason)
+			}
+			if got := taken(); !slices.Equal(got, []string{c.told}) {
+				t.Errorf("StateRefused was told %q, want [%s]", got, c.told)
 			}
 			if len(l.SentFrom(sent)) != 0 {
 				t.Errorf("the upstream was sent %d requests, want none", len(l.SentFrom(sent)))
@@ -273,6 +294,9 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 	}
 	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"n":1`) {
 		t.Errorf("the caller's own answer, after the refusals, answered %s; want the call's result", text)
+	}
+	if got := taken(); len(got) != 0 {
+		t.Errorf("StateRefused was told %q of malformed answers and the call's own, want nothing", got)
 	}
 }
 

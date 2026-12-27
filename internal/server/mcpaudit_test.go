@@ -14,6 +14,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/resource"
@@ -421,5 +422,19 @@ func TestAssertionsMintedConcurrentlyForOneRequestAreAuditedOnceWithOneOfThem(t 
 	}
 	if got, _ := events[0]["assertion_id"].(string); !slices.Contains(jtis, got) {
 		t.Errorf("assertion_id %q; want one of %v", got, jtis)
+	}
+}
+
+// A relayed answer is routed before the replica holding its call refuses its requestState: the
+// record of that refusal names no upstream, routed tool or permission rule, as a refusal at the
+// replica the answer reached does not (#1184).
+func TestARequestStateRefusedAfterItsRelayedAnswerWasRoutedRecordsNoRouting(t *testing.T) {
+	h := &handled{kind: gateway.Tools, upstream: "b", routed: "y", rule: "b.tools[0]"} // as Routed left it
+	h.refusedState(gateway.Tools, gateway.StateExpired)
+	var e audit.Event
+	h.fill(&e)
+	if e.Outcome != audit.Failure || e.Reason != "request_state_expired" || e.Upstream != "" || e.MCPTool != "" || e.PermissionRule != "" {
+		t.Errorf("the record has outcome %q, reason %q, upstream %q, mcp_tool %q, permission_rule %q; want a failure, request_state_expired and no routing",
+			e.Outcome, e.Reason, e.Upstream, e.MCPTool, e.PermissionRule)
 	}
 }

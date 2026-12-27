@@ -229,21 +229,21 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, sealed string) {
 	var c stateClaims
 	if g.c.Parks.Box == nil {
-		g.refuseState(w, req, StateUnreadable)
+		g.refuseState(w, req, k, StateUnreadable)
 		return
 	}
 	switch err := g.c.Parks.Box.OpenJSON(sealed, &c); {
 	case errors.Is(err, token.ErrBoxExpired):
-		g.refuseState(w, req, StateExpired)
+		g.refuseState(w, req, k, StateExpired)
 		return
 	case err != nil, c.Resource != g.c.Resource:
-		g.refuseState(w, req, StateUnreadable)
+		g.refuseState(w, req, k, StateUnreadable)
 		return
 	case c.Caller != req.caller:
-		g.refuseState(w, req, StateOtherCaller)
+		g.refuseState(w, req, k, StateOtherCaller)
 		return
 	case c.Method != k.call || c.Name != name:
-		g.refuseState(w, req, StateOtherCall)
+		g.refuseState(w, req, k, StateOtherCall)
 		return
 	}
 	var responses map[string]json.RawMessage
@@ -269,19 +269,19 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 	req.unbounded() // the call goes on at its upstream, here or at the replica holding it
 	if c.Replica != g.replica {
 		if g.c.Relay == nil {
-			g.refuseState(w, req, StateExpired)
+			g.refuseState(w, req, k, StateExpired)
 			return
 		}
 		g.relayAnswer(w, req, k, c, rule, result) // relay.go
 		return
 	}
 	if !g.spend(req.r.Context(), c) {
-		g.refuseState(w, req, StateExpired)
+		g.refuseState(w, req, k, StateExpired)
 		return
 	}
 	p := g.parks.take(c.Park, c.Round)
 	if p == nil {
-		g.refuseState(w, req, StateExpired)
+		g.refuseState(w, req, k, StateExpired)
 		return
 	}
 	p.timer.Stop()
@@ -339,8 +339,11 @@ func (g *Gateway) withdraw(ctx context.Context, c stateClaims) {
 
 // refuseState answers a requestState of byward's that resumes nothing: -32602 with the reason and a
 // hint to call again, over HTTP 200. Never -32020, which makes the SDKs restart the call and ask the
-// user again, nor a 5xx or a 429 (§3 as amended, research Q1).
-func (g *Gateway) refuseState(w http.ResponseWriter, req request, reason string) {
+// user again, nor a 5xx or a 429 (§3 as amended, research Q1). StateRefused is told, for the audit.
+func (g *Gateway) refuseState(w http.ResponseWriter, req request, k *Kind, reason string) {
+	if g.c.StateRefused != nil {
+		g.c.StateRefused(req.r, k, reason)
+	}
 	writeJSON(w, http.StatusOK, stateRefusal(req.id, reason))
 }
 

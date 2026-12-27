@@ -252,15 +252,37 @@ func TestALateAnswerAtAnotherReplicaGetsItsResultPastTheRoundsExpiry(t *testing.
 
 // An answer relayed for a call no longer parked at its replica (ended past its park time, or at
 // shutdown) gets the expired refusal from that replica at once: its client does not wait for the
-// round to expire.
+// round to expire. The waiting replica tells StateRefused, as for a refusal of its own: the call
+// reached no upstream, though it was routed before the answer was relayed (#1184).
 func TestAnAnswerForACallNoLongerParkedIsRefusedAtOnce(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-	owner, other := replicas(t, clock, l, memory.New())
+	var mu sync.Mutex
+	var told []string
+	owner, other := replicas(t, clock, l, memory.New(), func(c *Config) {
+		c.Routed = func(_ *http.Request, _ *Kind, u, name, _ string) {
+			mu.Lock()
+			told = append(told, "routed "+u+"/"+name)
+			mu.Unlock()
+		}
+		c.StateRefused = func(_ *http.Request, k *Kind, reason string) {
+			mu.Lock()
+			told = append(told, k.Noun+" "+reason)
+			mu.Unlock()
+		}
+	})
 	state := park(t, owner, "tid:oid")
 	owner.closeParks() // as at shutdown: the call ends, and its replica still takes answers
+	mu.Lock()
+	told = nil // the call's routing where it parked
+	mu.Unlock()
 	if reason := refusedState(served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
 		t.Errorf("an answer for an ended call: reason %q, want %s", reason, StateExpired)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"routed l/x", "tool expired"}; !slices.Equal(told, want) {
+		t.Errorf("the waiting replica told %q, want %q", told, want)
 	}
 }
 
