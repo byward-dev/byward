@@ -97,3 +97,18 @@ func StringConsts(t testing.TB, gd *ast.GenDecl) [][2]string {
 	}
 	return out
 }
+
+// ImportName is the name f refers to the package at path by: its import's alias ("." for a dot
+// import, "_" for a blank one), or else the path's last element, which is the package name of every
+// package these scans look for. It is "" when f does not import path.
+func ImportName(f *ast.File, path string) string {
+	for _, imp := range f.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err == nil && p == path {
+			if imp.Name != nil {
+				return imp.Name.Name
+			}
+			return path[strings.LastIndex(path, "/")+1:]
+		}
+	}
+	return ""
+}

@@ -2,120 +2,152 @@ package pgtest
 
 import (
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // pgCalls are the functions that make a test need PostgreSQL: it skips without BYWARD_POSTGRES=1
-// (Require), or starts a container (Start, StartPooler, and this package's own start).
-var pgCalls = []string{"Require", "Start", "StartPooler"}
+// (Require), or starts a container (Start, and this package's own start). A pooler is a *Server's
+// method (StartPooler), so its test has called Start already.
+var pgCalls = []string{"Require", "Start"}
 
-// postgresTests returns, for each package directory under root, the Test functions of its _test.go
-// files that call pgtest's Require, Start or StartPooler, directly or through a function of the same
-// directory (a helper such as requirePostgres), as "dir TestName" with dir relative to root.
-func postgresTests(t *testing.T, root string) []string {
+// pgtestPath is this package's import path.
+const pgtestPath = "github.com/byward-dev/byward/internal/testutil/pgtest"
+
+// laneBuild is what the postgres lane builds: CI's Linux runner, with -tags=integration.
+var laneBuild = func() build.Context {
+	c := build.Default
+	c.GOOS, c.GOARCH, c.BuildTags = "linux", "amd64", []string{"integration"}
+	return c
+}()
+
+// pgTest is a Test function that needs PostgreSQL: its package directory, relative to the root, and
+// whether the lane builds its file at all.
+type pgTest struct {
+	dir, name string
+	built     bool
+}
+
+// postgresTests returns the Test functions of the _test.go files under root that need PostgreSQL:
+// that refer to pgtest's Require or Start, as a call, a value or an argument, or to any
+// function or method of the same directory that does (a helper such as requirePostgres, or a
+// harness's method). It matches a function by name alone, so it may find a test that does not need
+// PostgreSQL, which the lane check then names; it never misses one that does.
+func postgresTests(t *testing.T, root string) []pgTest {
 	t.Helper()
-	byDir := map[string][]*ast.File{}
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			switch d.Name() {
-			case ".git", ".claude", "node_modules", "testdata", "build":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		dir, _ := filepath.Rel(root, filepath.Dir(path))
-		byDir[filepath.ToSlash(dir)] = append(byDir[filepath.ToSlash(dir)], f)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	type file struct {
+		f     *ast.File
+		built bool
 	}
-	var found []string
+	byDir := map[string][]file{}
+	fset := token.NewFileSet()
+	for _, rel := range gosource.TestTree(t, root) {
+		name := filepath.Join(root, filepath.FromSlash(rel))
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		built, err := laneBuild.MatchFile(filepath.Dir(name), filepath.Base(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		byDir[path.Dir(rel)] = append(byDir[path.Dir(rel)], file{f, built})
+	}
+	var found []pgTest
 	for dir, files := range byDir {
 		own := dir == "internal/testutil/pgtest"
-		calls := map[string][]string{} // function name -> same-directory functions it calls
-		needs := map[string]bool{}     // function name -> it calls pgtest directly
-		tests := map[string]bool{}
+		refs := map[string][]string{} // function or method name -> the names its body refers to
+		needs := map[string]bool{}    // function or method name -> it refers to pgtest's directly
+		tests := map[string]bool{}    // Test name -> the lane builds its file
 		for _, f := range files {
-			local := pgtestName(f) // what this file imports pgtest as; "" if it does not
-			for _, decl := range f.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				name := fn.Name.Name
-				if fn.Recv == nil && strings.HasPrefix(name, "Test") {
-					tests[name] = true
-				}
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					switch fun := call.Fun.(type) {
+			local := gosource.ImportName(f.f, pgtestPath) // "" if it does not import it
+			// read records what name's body or value refers to.
+			read := func(name string, body ast.Node) {
+				ast.Inspect(body, func(n ast.Node) bool {
+					switch n := n.(type) {
 					case *ast.SelectorExpr:
-						if x, ok := fun.X.(*ast.Ident); ok && local != "" && x.Name == local && slices.Contains(pgCalls, fun.Sel.Name) {
+						if x, ok := n.X.(*ast.Ident); ok && local != "" && x.Name == local && slices.Contains(pgCalls, n.Sel.Name) {
 							needs[name] = true
 						}
-					case *ast.Ident:
-						if own && (slices.Contains(pgCalls, fun.Name) || fun.Name == "start") {
+					case *ast.Ident: // pgtest's own tests, or a file that dot-imports it
+						if (own && n.Name == "start") || ((own || local == ".") && slices.Contains(pgCalls, n.Name)) {
 							needs[name] = true
 						}
-						calls[name] = append(calls[name], fun.Name)
+						refs[name] = append(refs[name], n.Name)
 					}
 					return true
 				})
 			}
+			for _, decl := range f.f.Decls {
+				switch d := decl.(type) {
+				case *ast.FuncDecl:
+					if d.Body == nil {
+						continue
+					}
+					if d.Recv == nil && strings.HasPrefix(d.Name.Name, "Test") {
+						tests[d.Name.Name] = tests[d.Name.Name] || f.built
+					}
+					read(d.Name.Name, d.Body)
+				case *ast.GenDecl: // a package variable such as var need = pgtest.Require
+					for _, spec := range d.Specs {
+						if v, ok := spec.(*ast.ValueSpec); ok {
+							for _, n := range v.Names {
+								for _, value := range v.Values {
+									read(n.Name, value)
+								}
+							}
+						}
+					}
+				}
+			}
 		}
-		for changed := true; changed; { // a function needs PostgreSQL if one it calls does
+		for changed := true; changed; { // a function needs PostgreSQL if one it refers to does
 			changed = false
-			for name, callees := range calls {
-				if !needs[name] && slices.ContainsFunc(callees, func(c string) bool { return needs[c] }) {
+			for name, names := range refs {
+				if !needs[name] && slices.ContainsFunc(names, func(c string) bool { return needs[c] }) {
 					needs[name], changed = true, true
 				}
 			}
 		}
-		for name := range tests {
+		for name, built := range tests {
 			if needs[name] {
-				found = append(found, dir+" "+name)
+				found = append(found, pgTest{dir, name, built})
 			}
 		}
 	}
-	slices.Sort(found)
+	slices.SortFunc(found, func(a, b pgTest) int { return strings.Compare(a.dir+" "+a.name, b.dir+" "+b.name) })
 	return found
 }
 
-// pgtestName is the name f imports this package by, or "" when it does not import it.
-func pgtestName(f *ast.File) string {
-	for _, imp := range f.Imports {
-		if p, _ := strconv.Unquote(imp.Path.Value); p == "github.com/byward-dev/byward/internal/testutil/pgtest" {
-			if imp.Name != nil {
-				return imp.Name.Name
-			}
-			return "pgtest"
+// pgtestImporters is each non-test .go file under root, outside pgtest, that imports pgtest: a
+// helper there could reach PostgreSQL for a test the scan, which reads only _test.go files, would
+// not see.
+func pgtestImporters(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	for _, rel := range gosource.Tree(t, root) {
+		if path.Dir(rel) == "internal/testutil/pgtest" {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, filepath.FromSlash(rel)), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gosource.ImportName(f, pgtestPath) != "" {
+			out = append(out, rel)
 		}
 	}
-	return ""
+	return out
 }
 
 // laneSelection is test:postgres's -run pattern and package directories, read from mise.toml.
@@ -145,18 +177,19 @@ func laneSelection(t *testing.T, mise string) (*regexp.Regexp, []string) {
 // laneGaps names each PostgreSQL test the lane would not run: its package is not one the lane
 // tests, or its name does not match the lane's -run. No test at all is a gap too: the scan is
 // broken or the tests moved, and a check of nothing must not pass.
-func laneGaps(tests []string, run *regexp.Regexp, dirs []string) []string {
+func laneGaps(tests []pgTest, run *regexp.Regexp, dirs []string) []string {
 	if len(tests) == 0 {
 		return []string{"found no test that needs PostgreSQL: the scan is broken, or the tests moved"}
 	}
 	var gaps []string
 	for _, tc := range tests {
-		dir, name, _ := strings.Cut(tc, " ")
 		switch {
-		case !slices.Contains(dirs, dir):
-			gaps = append(gaps, name+" in ./"+dir+": test:postgres does not test that package")
-		case !run.MatchString(name):
-			gaps = append(gaps, name+" in ./"+dir+": test:postgres's -run does not match it")
+		case !tc.built:
+			gaps = append(gaps, tc.name+" in ./"+tc.dir+": its file's build constraints keep it out of the lane (linux, -tags=integration)")
+		case !slices.Contains(dirs, tc.dir):
+			gaps = append(gaps, tc.name+" in ./"+tc.dir+": test:postgres does not test that package")
+		case !run.MatchString(tc.name):
+			gaps = append(gaps, tc.name+" in ./"+tc.dir+": test:postgres's -run does not match it")
 		}
 	}
 	return gaps
@@ -164,7 +197,7 @@ func laneGaps(tests []string, run *regexp.Regexp, dirs []string) []string {
 
 // Every test that needs PostgreSQL skips unless BYWARD_POSTGRES=1, which only the postgres CI job
 // sets, through test:postgres's -run. So a PostgreSQL test the lane does not select never runs in
-// CI: #978's, cited for invariant 27, did not (#1196). It also fails when it finds no PostgreSQL
+// CI: #978's, cited for invariant 13, did not (#1196). It also fails when it finds no PostgreSQL
 // test at all, so it cannot pass by checking nothing.
 func TestThePostgresLaneRunsEveryTestThatNeedsPostgreSQL(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
@@ -175,6 +208,9 @@ func TestThePostgresLaneRunsEveryTestThatNeedsPostgreSQL(t *testing.T) {
 	tests := postgresTests(t, root)
 	run, dirs := laneSelection(t, string(mise))
 	gaps := laneGaps(tests, run, dirs)
+	for _, rel := range pgtestImporters(t, root) {
+		gaps = append(gaps, rel+" imports pgtest outside a _test.go: keep PostgreSQL helpers in test files, which the scan reads")
+	}
 	for _, gap := range gaps {
 		t.Error(gap)
 	}
@@ -207,12 +243,44 @@ import (
 	"testing"
 	pg "github.com/byward-dev/byward/internal/testutil/pgtest"
 )
+type harness struct{}
+func (harness) setup(t *testing.T) { pg.Require(t) }
+var need = pg.Require
 func requirePostgres(t *testing.T) { pg.Require(t) }
 func startIt(t *testing.T) { requirePostgres(t) }
+func with(t *testing.T, f func(testing.TB)) { f(t) }
+func generic[T any](t *testing.T) { pg.Require(t) }
 func TestIntegrationDirect(t *testing.T) { pg.Start(t, "") }
 func TestIntegrationThroughTwoHelpers(t *testing.T) { startIt(t) }
-func TestIntegrationInAClosure(t *testing.T) { t.Run("x", func(t *testing.T) { pg.StartPooler(t, nil) }) }
+func TestIntegrationInAClosure(t *testing.T) { t.Run("x", func(t *testing.T) { pg.Start(t, "") }) }
+func TestIntegrationThroughAMethod(t *testing.T) { harness{}.setup(t) }
+func TestIntegrationThroughAVariable(t *testing.T) { need(t) }
+func TestIntegrationAsAnArgument(t *testing.T) { with(t, pg.Require) }
+func TestIntegrationThroughAGeneric(t *testing.T) { generic[int](t) }
 func TestUnitNoPostgres(t *testing.T) { _ = "pg.Require" }
+`)
+	write("a/export_test.go", `package a
+import (
+	"testing"
+	"github.com/byward-dev/byward/internal/testutil/pgtest"
+)
+func RequirePG(t *testing.T) { pgtest.Require(t) }
+`)
+	write("a/ext_test.go", `package a_test
+import (
+	"testing"
+	"example.com/a"
+)
+func TestIntegrationFromTheExternalPackage(t *testing.T) { a.RequirePG(t) }
+`)
+	write("a/load_test.go", `//go:build load
+
+package a
+import (
+	"testing"
+	"github.com/byward-dev/byward/internal/testutil/pgtest"
+)
+func TestIntegrationUnderAnotherTag(t *testing.T) { pgtest.Require(t) }
 `)
 	write("b/b_test.go", `package b
 import (
@@ -227,18 +295,46 @@ func TestAnotherPackagesRequireIsNotPgtests(t *testing.T) { require.Require(t) }
 import "testing"
 func TestIntegrationOwnPackage(t *testing.T) { start(t, "", 0) }
 `)
-	got := postgresTests(t, root)
-	want := []string{"a TestIntegrationDirect", "a TestIntegrationInAClosure", "a TestIntegrationThroughTwoHelpers", "internal/testutil/pgtest TestIntegrationOwnPackage"}
+	write("c/c_test.go", `package c
+import (
+	"testing"
+	. "github.com/byward-dev/byward/internal/testutil/pgtest"
+)
+func TestIntegrationDotImport(t *testing.T) { Require(t) }
+`)
+	var got []string
+	for _, tc := range postgresTests(t, root) {
+		got = append(got, tc.dir+" "+tc.name)
+	}
+	want := []string{
+		"a TestIntegrationAsAnArgument", "a TestIntegrationDirect", "a TestIntegrationFromTheExternalPackage",
+		"a TestIntegrationInAClosure", "a TestIntegrationThroughAGeneric", "a TestIntegrationThroughAMethod",
+		"a TestIntegrationThroughAVariable", "a TestIntegrationThroughTwoHelpers", "a TestIntegrationUnderAnotherTag",
+		"c TestIntegrationDotImport", "internal/testutil/pgtest TestIntegrationOwnPackage",
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	gaps := laneGaps(got, regexp.MustCompile(`^TestIntegrationDirect$|^TestIntegrationThrough`), []string{"a"})
+	gaps := laneGaps(postgresTests(t, root), regexp.MustCompile(`^TestIntegration(Direct|Through|As|From|UnderAnother|Dot)`), []string{"a", "c"})
 	wantGaps := []string{
 		"TestIntegrationInAClosure in ./a: test:postgres's -run does not match it",
+		"TestIntegrationUnderAnotherTag in ./a: its file's build constraints keep it out of the lane (linux, -tags=integration)",
 		"TestIntegrationOwnPackage in ./internal/testutil/pgtest: test:postgres does not test that package",
 	}
 	if !slices.Equal(gaps, wantGaps) {
 		t.Fatalf("gaps %q, want %q", gaps, wantGaps)
+	}
+	if got := pgtestImporters(t, root); len(got) != 0 {
+		t.Fatalf("importers %v in a tree of test files only", got)
+	}
+	write("internal/testutil/pgwrap/wrap.go", `package pgwrap
+import "github.com/byward-dev/byward/internal/testutil/pgtest"
+var Require = pgtest.Require
+`)
+	write("internal/testutil/pgtest/pgtest.go", `package pgtest
+`)
+	if got := pgtestImporters(t, root); !slices.Equal(got, []string{"internal/testutil/pgwrap/wrap.go"}) {
+		t.Fatalf("importers %v, want the wrapper", got)
 	}
 }
 

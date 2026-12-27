@@ -3,7 +3,7 @@
 // made for the test, so tests connect with sslmode=verify-full as production must (#227), and
 // StartPooler a PgBouncer in front of one (#1121); it needs
 // Docker and runs only when BYWARD_POSTGRES=1 (Require, `mise run test:postgres`). A test that calls
-// Require, Start or StartPooler must be in that task's -run, or the unit suite fails
+// Require or Start, directly or through a helper, must be in that task's -run, or the unit suite fails
 // (TestThePostgresLaneRunsEveryTestThatNeedsPostgreSQL); the lane fails when one skips (#1196).
 package pgtest
 

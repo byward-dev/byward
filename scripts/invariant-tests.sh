@@ -9,6 +9,8 @@
 # postgres lane. Exit 2: nothing is cited, or the run left no output.
 # Usage: sh scripts/invariant-tests.sh [repository root]
 set -eu
+# A developer's CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
+unset CDPATH
 root=${1:-.}
 here=$(cd "$(dirname "$0")" && pwd)
 names=$(sh "$here/posture-tests-check.sh" --list "$root")
@@ -16,7 +18,8 @@ names=$(sh "$here/posture-tests-check.sh" --list "$root")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# "NAME DIR TAG" for each Test… or Fuzz… func in a _test.go, TAG integration or -.
+# "NAME DIR TAG" for each Test… or Fuzz… func in a _test.go, TAG integration or -: the scan
+# posture-tests-check.sh's defined= makes, with each name's directory and tag.
 find "$root" \( -name .git -o -name .claude -o -name node_modules -o -name testdata \) -prune -o -name '*_test.go' -type f -print |
   while read -r f; do
     tag=-
@@ -25,15 +28,20 @@ find "$root" \( -name .git -o -name .claude -o -name node_modules -o -name testd
     LC_ALL=C grep -oE '^func (Test|Fuzz)[A-Za-z0-9_]+\(' "$f" | sed 's/^func //; s/($//' | awk -v d="${d#"$root"/}" -v t="$tag" '{ print $0, d, t }'
   done > "$tmp/defined"
 
-lane=$(sed -n '/^\[tasks."test:postgres"\]/,/^\[/p' "$root/mise.toml" | sed -n "s/^run = \".*-run '\([^']*\)'.*/\1/p")
+# test:postgres's -run and package directories, read from its run line as pgtest's laneSelection
+# (lane_test.go) reads them.
+runline=$(sed -n '/^\[tasks."test:postgres"\]/,/^\[/p' "$root/mise.toml" | grep '^run = ' || true)
+lane=$(printf '%s\n' "$runline" | sed -n "s/^run = \".*-run '\([^']*\)'.*/\1/p")
+lanedirs=" $(printf '%s\n' "$runline" | sed -n "s/^run = \".*-run '[^']*' \([^\"]*\)\"\$/\1/p") "
 outside=
 units=
 dirs=
 for n in $names; do
   rows=$(awk -v n="$n" '$1 == n' "$tmp/defined")
-  if printf '%s\n' "$rows" | grep -q ' integration$'; then
-    if [ -z "$lane" ] || ! printf '%s\n' "$n" | grep -Eq "$lane"; then outside="$outside $n"; fi
-  fi
+  for d in $(printf '%s\n' "$rows" | awk '$3 == "integration" { print $2 }'); do
+    case $lanedirs in *" ./$d/ "*) inlane=1 ;; *) inlane= ;; esac
+    if [ -z "$lane" ] || [ -z "$inlane" ] || ! printf '%s\n' "$n" | grep -Eq "$lane"; then outside="$outside $n"; fi
+  done
   if printf '%s\n' "$rows" | grep -q ' -$'; then
     units="$units${units:+|}$n"
     for d in $(printf '%s\n' "$rows" | awk '$3 == "-" { print $2 }'); do
@@ -42,16 +50,21 @@ for n in $names; do
   fi
 done
 if [ -n "$outside" ]; then
-  for n in $outside; do echo "invariant-tests: $n is cited and needs PostgreSQL, but test:postgres's -run does not select it"; done
+  for n in $outside; do echo "invariant-tests: $n is cited from an integration-tagged file, but test:postgres, the one Docker lane whose skips are checked, does not run it: add it to that lane, or cite a test the unit suite runs"; done
   exit 1
 fi
 [ -n "$units" ] || { echo "invariant-tests: no cited test outside the postgres lane" >&2; exit 2; }
 
 # Streams go test's output as it runs, as postgres-lane.sh does.
 # shellcheck disable=SC2086 # $dirs is a list of package paths
-{ (cd "$root" && go test -count=1 -v -run "^($units)\$" $dirs) 2>&1; echo $? > "$tmp/status"; } | tee "$tmp/log"
+# The status is written whether go test passes or fails: under set -e a bare go test would end the
+# group before it could be.
+{ if (cd "$root" && go test -count=1 -v -run "^($units)\$" $dirs) 2>&1; then s=0; else s=$?; fi; echo "$s" > "$tmp/status"; } | tee "$tmp/log"
 [ -s "$tmp/log" ] || { echo "invariant-tests: go test printed nothing" >&2; exit 2; }
 bad=
+if grep -Fq 'testing: warning: no tests to run' "$tmp/log"; then bad="
+a package ran none of its cited tests (testing: warning: no tests to run)"
+fi
 for n in $(printf '%s\n' "$units" | tr '|' ' '); do
   if grep -Eq "^[[:space:]]*--- SKIP: $n( |/|\$)" "$tmp/log"; then bad="$bad
 $n skipped"

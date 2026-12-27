@@ -1,6 +1,8 @@
 #!/bin/sh
 # Table test for postgres-lane-check.sh against fixture go test -v logs (no Docker).
 set -eu
+# A developer's CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
+unset CDPATH
 script="$(cd "$(dirname "$0")" && pwd)/postgres-lane-check.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

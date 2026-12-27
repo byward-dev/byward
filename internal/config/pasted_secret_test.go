@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/testutil/gosource"
 )
 
 // pasted stands for a secret an operator pasted into a setting that is not secret.
@@ -423,21 +425,8 @@ func urlReadsOf(name string, src any) (urlReads, error) {
 	if err != nil {
 		return reads, err
 	}
-	urlPkg, hostPkg := "", "" // net/url's and internal/host's names in the file, if it imports them
-	for _, imp := range file.Imports {
-		switch imp.Path.Value {
-		case `"net/url"`:
-			urlPkg = "url"
-			if imp.Name != nil {
-				urlPkg = imp.Name.Name
-			}
-		case `"github.com/byward-dev/byward/internal/host"`:
-			hostPkg = "host"
-			if imp.Name != nil {
-				hostPkg = imp.Name.Name
-			}
-		}
-	}
+	// net/url's and internal/host's names in the file, if it imports them
+	urlPkg, hostPkg := gosource.ImportName(file, "net/url"), gosource.ImportName(file, "github.com/byward-dev/byward/internal/host")
 	isParse := func(e ast.Expr) (*ast.SelectorExpr, bool) {
 		sel, ok := e.(*ast.SelectorExpr)
 		if !ok {

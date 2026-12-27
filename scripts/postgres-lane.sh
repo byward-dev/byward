@@ -3,6 +3,8 @@
 # runs, then fails unless the output shows the PostgreSQL tests ran: a lane whose tests all skip, or
 # whose -run matches nothing, would otherwise pass (#1196). go test's own failure comes first.
 # Usage: sh scripts/postgres-lane.sh <go test arguments>
+# A developer's CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
+unset CDPATH
 set -u
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT

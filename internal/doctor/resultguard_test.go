@@ -48,13 +48,8 @@ func namingsOf(f *ast.File) []finding {
 	if f.Name.Name == "doctor" {
 		doctorQualifier = "."
 	}
-	for _, imp := range f.Imports {
-		if strings.Trim(imp.Path.Value, `"`) == "github.com/byward-dev/byward/internal/doctor" {
-			doctorQualifier = "doctor"
-			if imp.Name != nil {
-				doctorQualifier = imp.Name.Name
-			}
-		}
+	if name := gosource.ImportName(f, "github.com/byward-dev/byward/internal/doctor"); name != "" {
+		doctorQualifier = name
 	}
 	if doctorQualifier == "" {
 		return nil

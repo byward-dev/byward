@@ -62,12 +62,20 @@ fake '--- PASS: TestA (0.01s)\\n--- FAIL: TestB (0.01s)\\nFAIL\\n' 1
 check "a cited test failed" 1 'TestB did not pass'
 fake '' 0
 check "go test printed nothing" 2 'printed nothing'
+fake "$pass" 1
+check "go test failed though each cited test passed" 1 'PASS: TestA'
+fake "${pass}testing: warning: no tests to run\\nok  \\ty\\t0.1s [no tests to run]\\n" 0
+check "a package ran none of its cited tests" 1 'no tests to run'
 fake '--- PASS: TestAB (0.01s)\\n--- PASS: TestB (0.01s)\\n' 0
 check "a longer name is not the cited one" 1 'TestA did not pass'
 
 repo '^TestIntegrationQ$' TestA TestIntegrationP
 fake "$pass" 0
-check "a cited PostgreSQL test the lane misses" 1 'TestIntegrationP is cited and needs PostgreSQL'
+check "a cited PostgreSQL test the lane misses" 1 'TestIntegrationP is cited from an integration-tagged file'
+repo '^TestIntegrationP$' TestA TestIntegrationP
+sed -i.bak 's| ./internal/y/"| ./internal/z/"|' "$tmp/r/mise.toml"
+fake "$pass" 0
+check "a cited integration test whose package the lane does not test" 1 'TestIntegrationP is cited from an integration-tagged file'
 repo '^TestIntegrationP$' TestIntegrationP
 check "only PostgreSQL tests cited" 2 'no cited test outside the postgres lane'
 rm "$tmp/r/docs/security-posture.md"

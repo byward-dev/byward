@@ -79,3 +79,27 @@ func TestStringConstsReadsAConstBlocksPlainStringLiterals(t *testing.T) {
 		}
 	}
 }
+
+// ImportName is the name a file uses for an import: its alias, or else the path's last element, and
+// "" when the file does not import the path.
+func TestImportNameIsAnImportsAliasOrItsPathsLastElement(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", `package x
+import (
+	"net/url"
+	h "example.com/internal/host"
+	. "example.com/pgtest"
+	_ "example.com/driver"
+)
+`, parser.ImportsOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"net/url": "url", "example.com/internal/host": "h", "example.com/pgtest": ".", "example.com/driver": "_",
+		"example.com/other": "", "url": "",
+	} {
+		if got := ImportName(f, path); got != want {
+			t.Errorf("ImportName(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
