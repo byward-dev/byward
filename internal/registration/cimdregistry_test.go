@@ -94,9 +94,6 @@ type step struct {
 }
 
 func TestCIMDCacheFollowsTheDocumentAndTheDraft(t *testing.T) {
-	if MaxCIMDDocBytes != 5<<10 {
-		t.Fatalf("MaxCIMDDocBytes %d, want the 5 KiB docs/quality-lenses.md gives (CIMD -03 §10.11: 5 KB)", MaxCIMDDocBytes)
-	}
 	for name, tc := range map[string]struct {
 		replies []reply
 		steps   []step
@@ -797,8 +794,8 @@ func TestPruningKeepsAttemptsInsideTheRetryGap(t *testing.T) {
 	}
 }
 
-// Documents are fetched with the draft's 5 KB limit (§10.11); the guard enforces whatever limit it
-// is given, so the registry's value is what matters.
+// Documents are fetched with the draft's 5 KB limit (§10.11), as docs/quality-lenses.md gives it; the
+// guard enforces whatever limit it is given, so the registry's value is what matters.
 func TestDocumentsAreFetchedWithTheFiveKilobyteLimit(t *testing.T) {
 	f := &fakeFetch{replies: map[string][]reply{cimdID: {ok("")}}}
 	if _, err := newReg(f, newClock(), nil, nil).Client(context.Background(), cimdID); err != nil {

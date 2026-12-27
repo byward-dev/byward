@@ -78,9 +78,6 @@ func server(t *testing.T, h http.HandlerFunc, timeout time.Duration) *Fetcher {
 }
 
 func TestOnlyA200WithinTheLimitIsReturnedAndOnlyRetryableStatusesAreTransient(t *testing.T) {
-	if DefaultTimeout != 5*time.Second {
-		t.Fatalf("DefaultTimeout %s, want the 5 s docs/quality-lenses.md gives a CIMD fetch", DefaultTimeout)
-	}
 	for name, tc := range map[string]struct {
 		h         http.HandlerFunc
 		limit     int64
@@ -221,6 +218,9 @@ func TestRefusedAddressIsTheGuardsRefusalAlone(t *testing.T) {
 // the HTTP client puts the full request URL in a fetch error, which the guard shows as logs may
 // (logging.URLError), and a body read error quotes none.
 func TestAStallingServerTimesOutWithoutLeakingTheQuery(t *testing.T) {
+	if got := New(Config{}).timeout; got != 5*time.Second {
+		t.Fatalf("a fetcher without a timeout set bounds a fetch at %s, want the 5 s docs/quality-lenses.md gives a CIMD fetch", got)
+	}
 	for name, stall := range map[string]func(http.ResponseWriter, <-chan struct{}){
 		"headers never come": func(_ http.ResponseWriter, release <-chan struct{}) { <-release },
 		"the body stalls": func(w http.ResponseWriter, release <-chan struct{}) {

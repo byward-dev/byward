@@ -337,7 +337,7 @@ func TestGetJSONRetriesOnlyTransientStatuses(t *testing.T) {
 		"503 then 200":    {statuses: []int{503, 200}, calls: 2},
 		"429 twice, 200":  {statuses: []int{429, 429, 200}, calls: 3},
 		"408 then 200":    {statuses: []int{408, 200}, calls: 2},
-		"always 500":      {statuses: []int{500, 500, 500, 500}, wantErr: true, calls: 3},
+		"always 500":      {statuses: []int{500, 500, 500, 500}, wantErr: true, calls: 3}, // 2 retries, as docs/quality-lenses.md gives
 		"404 not retried": {statuses: []int{404, 200}, wantErr: true, calls: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -396,7 +396,7 @@ func TestFetcherBoundsBodiesAndRefusesRedirects(t *testing.T) {
 		t.Errorf("a success without tokens: %#v, want Fatal with an operator alert", err)
 	}
 	if c := NewHTTPClient(); c.Timeout != 5*time.Second {
-		t.Errorf("timeout = %v", c.Timeout)
+		t.Errorf("timeout = %v, want the 5 s docs/quality-lenses.md gives an IdP fetch", c.Timeout)
 	}
 }
 
@@ -564,9 +564,6 @@ func TestTokenCheckErrorDropsTheHintOnlyWhenKeysAreUnavailable(t *testing.T) {
 }
 
 func TestFetcherBudgetCoversItsRetries(t *testing.T) {
-	if DefaultTimeout != 5*time.Second || DefaultRetries != 2 {
-		t.Fatalf("DefaultTimeout %s, DefaultRetries %d; want the 5 s and 2 retries docs/quality-lenses.md gives an IdP fetch", DefaultTimeout, DefaultRetries)
-	}
 	f := NewFetcher(&http.Client{Timeout: 2 * time.Second})
 	f.Retries, f.Backoff = 3, time.Second
 	// Worst case: 4 attempts, and before retry a a sleep under Backoff*a + Backoff (a = 1..3).
