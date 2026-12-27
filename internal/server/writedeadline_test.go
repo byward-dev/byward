@@ -321,10 +321,11 @@ func stillOpen(t *testing.T, s io.Reader) {
 }
 
 // #1171: a gateway resource bounds its own answers (the zero-window test's gateway row), but lifts
-// the write deadline where it relays to an upstream or holds a stream open (or a listen's writes set
-// a deadline of their own), over HTTP/2 and
-// HTTP/1.1: a call its upstream answers three deadlines late is answered whole, and a listen and a
-// 2025-11-25 session's GET stream are still open three deadlines after they start.
+// the write deadline where it relays to an upstream or holds a stream open (a listen's writes set a
+// deadline of their own): a call its upstream answers three deadlines late is answered whole, and a
+// listen and a 2025-11-25 session's GET stream are still open three deadlines after they start.
+// Over HTTP/1.1 a passed deadline fails only the next write, and a quiet stream writes nothing until
+// its first keep-alive, so there only the call can fail; HTTP/2 resets a stream when it passes.
 func TestAGatewayResourcesCallsAndStreamsRunPastTheWriteDeadline(t *testing.T) {
 	shortenWriteDeadline(t, time.Second)
 	next := make(chan struct{})

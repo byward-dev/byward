@@ -9,8 +9,8 @@ import (
 
 // Recorder is an http.ResponseWriter that keeps every write deadline set on it, in order, and
 // passes the rest of the answer to the writer it wraps, which Unwrap gives to http.ResponseController
-// for a flush. mcpstream_test.go's failingWriter and the stdio bridge's brokenWriter record
-// deadlines too, as writers that also fail.
+// for a flush. mcpstream_test.go's failingWriter records write deadlines too, as a writer that also
+// fails.
 type Recorder struct {
 	http.ResponseWriter
 	Set []time.Time
