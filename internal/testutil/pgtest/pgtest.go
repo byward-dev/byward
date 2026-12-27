@@ -2,7 +2,9 @@
 // out of any test. Start runs a container per pinned image, with TLS on and a certificate from a CA
 // made for the test, so tests connect with sslmode=verify-full as production must (#227), and
 // StartPooler a PgBouncer in front of one (#1121); it needs
-// Docker and runs only when BYWARD_POSTGRES=1 (Require, `mise run test:postgres`).
+// Docker and runs only when BYWARD_POSTGRES=1 (Require, `mise run test:postgres`). A test that calls
+// Require, Start or StartPooler must be in that task's -run, or the unit suite fails
+// (TestThePostgresLaneRunsEveryTestThatNeedsPostgreSQL); the lane fails when one skips (#1196).
 package pgtest
 
 import (
