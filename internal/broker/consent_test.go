@@ -402,13 +402,12 @@ func TestAnAllowWithoutTheConfirmationShowsThePageAgainHoweverLateItComes(t *tes
 // Nothing on the consent page is a fragment target (#1178, ADR-0010 §7: nothing is auto-focused):
 // whoever builds the /authorize URL could append #confirm, or the id of a button, and the browser
 // would scroll to it and focus it, at a spot the attacker's window decides.
+// It reads the template's source, so every branch (a notice, a CIMD publisher, another site, a
+// remembered consent) is covered, not only the one a render shows.
 func TestTheConsentPageHasNoFragmentTarget(t *testing.T) {
-	e := newEnv(t)
-	body := strings.ToLower(e.showConsent(t, nil).body)
-	for _, target := range []string{" id=", "<a name="} {
-		if strings.Contains(body, target) {
-			t.Errorf("the consent page holds a fragment target (%q): %s", target, body)
-		}
+	target := regexp.MustCompile(`(?i)\sid\s*=|<a\s[^>]*\bname\s*=`)
+	if m := target.FindString(consentTemplate.Tree.Root.String()); m != "" {
+		t.Errorf("the consent page's template holds a fragment target: %q", m)
 	}
 }
 
