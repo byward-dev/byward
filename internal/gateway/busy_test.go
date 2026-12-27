@@ -3,6 +3,7 @@ package gateway
 import (
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,14 +43,19 @@ func TestOnlyBywardsOwnCapLeavesAnUpstreamOutAsBusy(t *testing.T) {
 // refuses the DELETE that ends the session: that refusal is not why the list failed.
 func TestAListTheUpstreamFailedIsUnavailableWhenItsSessionsEndIsRefusedAsBusy(t *testing.T) {
 	fl := &fakelegacy.Upstream{Version: "2025-06-18"}
+	var refused atomic.Int32
 	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
+			refused.Add(1)
 			answer.Busy(w, r, "1")
 			return
 		}
 		fl.ServeHTTP(w, r)
 	}))
 	post(g, "tools/list", "", time.Time{})
+	if n := refused.Load(); n != 1 {
+		t.Fatalf("%d session DELETEs refused, want 1", n)
+	}
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
 	if !slices.Equal(ev.omitted, []string{"l: " + OmittedUnavailable}) {

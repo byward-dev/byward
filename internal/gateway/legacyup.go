@@ -797,7 +797,7 @@ func (st *upstreamState) end(c conn, ctx context.Context, s *legacySession) {
 	if s.identity != nil {
 		ctx = resource.WithIdentity(ctx, *s.identity)
 	}
-	// a refused DELETE is not why a list that ends s failed (answer.Unwatched)
+	// byward's own cap refusing this DELETE is not why the request that ends s failed (answer.Unwatched)
 	sub, err := legacyRequest(own(answer.Unwatched(ctx)), s, http.MethodDelete, nil)
 	var w *capture
 	if err == nil {
