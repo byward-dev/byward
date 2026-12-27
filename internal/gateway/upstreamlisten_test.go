@@ -480,7 +480,7 @@ func TestAnUpstreamListenGoesOnWithTheCallersNewestToken(t *testing.T) {
 
 // A stream that joins its caller's listen as the listen finds the caller's token revoked keeps it:
 // the listen goes on as the stream's newer identity, never ending under it. Revoked opens that
-// stream, at the moment the listen asks about the old token, outside st.mu.
+// stream, at the moment the listen asks about the old token, outside st.mu (acting).
 func TestAStreamThatJoinsItsCallersListenAsItEndsKeepsItOpen(t *testing.T) {
 	f := &listenedUpstream{}
 	var armed atomic.Bool
@@ -546,25 +546,28 @@ func TestAnUpstreamListenGoesOnForItsCallersOtherStreamWhenOnesGrantIsRevoked(t 
 	}
 }
 
-// finish ends a listen at once, under st.mu, when no stream joined since its check: a stream that
-// opens next starts a listen of its own rather than joining the one ending. Since a join, it does
-// not end it.
-func TestFinishEndsAListenNoStreamJoinedSinceItsCheck(t *testing.T) {
+// A deny list that says a caller's token is revoked for a moment, as Revoked does when it cannot be
+// read, ends the open listen but not the caller's listening: once byward acts for the token again,
+// the stream that still holds it gets a listen, without opening again. Meanwhile it is asked again
+// after each backoff, not in a busy loop.
+func TestAnUpstreamListenComesBackAfterADenyListBlip(t *testing.T) {
 	f := &listenedUpstream{}
-	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = time.Hour })
+	var blip atomic.Bool
+	var asked atomic.Int64
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) {
+		c.keepAlive = 10 * time.Millisecond
+		c.Revoked = func(resource.Identity) bool { asked.Add(1); return blip.Load() }
+	})
 	holdAs(t, g, "alice", time.Hour)
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
-	st := g.states["a"]
-	st.mu.Lock()
-	l, joins := st.listens["user\x00alice"], st.listens["user\x00alice"].joins
-	st.mu.Unlock()
-	if st.finish("user\x00alice", l, joins-1) {
-		t.Fatal("finish ended a listen a stream joined since its check")
+	blip.Store(true)
+	waitFor(t, func() bool { _, open := f.state(); return open == 0 })
+	before := asked.Load()
+	time.Sleep(50 * time.Millisecond) // five keepAlives, and the backoff's checks in between
+	if n := asked.Load() - before; n > 20 {
+		t.Errorf("Revoked asked %d times in 50 ms with no listen open, want a few, one per backoff", n)
 	}
-	if !st.finish("user\x00alice", l, joins) {
-		t.Fatal("finish kept a listen no stream joined since its check")
-	}
-	holdAs(t, g, "alice", time.Hour)
+	blip.Store(false)
 	waitFor(t, func() bool {
 		subjects, open := f.state()
 		return open == 1 && slices.Equal(subjects, []string{"alice", "alice"})

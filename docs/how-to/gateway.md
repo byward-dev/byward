@@ -73,9 +73,11 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   replica holds one `subscriptions/listen` of its own, as the caller, to each 2026-07-28 HTTP upstream
   that serves the caller: one per caller and upstream, however many streams the caller opens. It
   asks for every list kind, with byward's own `_meta`, and counts against the upstream's stream cap.
-  It ends with the caller's last stream there, at shutdown, or once the tokens of all the caller's
-  streams there have expired or are revoked (checked every 15 s): one client's revoked grant ends
-  its own stream, not another client's listen. One the upstream ends or fails is opened again after 1 second,
+  It ends with the caller's last stream there or at shutdown. It carries the token of one of those
+  streams that has not expired or been revoked, and ends within 15 s of that token doing so; the
+  next one carries another stream's, so one client's revoked grant does not cut off another
+  client of the same user. While no such token is left, no listen is open. One the upstream ends
+  or fails is opened again after 1 second,
   then twice as long each time, up to 30 seconds. An upstream that answers it `404`, `405` or
   `-32601` is not asked again for 10 minutes, and its changes reach clients when their lists expire.
   Each replica with a stream of the caller holds its own, so a change may reach a stream on another

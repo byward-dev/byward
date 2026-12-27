@@ -80,7 +80,8 @@ type Config struct {
 	Detach               func(context.Context) context.Context
 	// Revoked reports whether id's token is revoked by now, as its validator's deny-list check would
 	// judge it on its next use: its grant revoked, or its subject, or every subject, cut off at or
-	// after its issue. A retry listing for id then ends. Nil: never.
+	// after its issue. A retry listing for id, a client stream and an upstream listen as id then end.
+	// Nil: never.
 	Revoked func(id resource.Identity) bool
 	// MaxListBytes and MaxListItems bound what is read of one upstream's list, MaxCallBytes of one
 	// call's answer (#917 G7).

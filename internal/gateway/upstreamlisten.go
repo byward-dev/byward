@@ -21,7 +21,6 @@ import (
 // or a 2025-11-25 GET stream, and hears the upstream's list changes for the caller's lists.
 type upstreamListen struct {
 	ids    []*resource.Identity // one per client stream of the caller's on this replica that holds it; no credential
-	joins  int                  // the streams that ever joined it, so finish tells one that joined since
 	authed bool                 // the caller has an identity: without authentication, none
 	stop   context.CancelFunc
 }
@@ -90,7 +89,6 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 	}
 	held := &id
 	l.ids = append(l.ids, held)
-	l.joins++
 	released := false
 	return func() {
 		st.mu.Lock()
@@ -112,20 +110,6 @@ func (st *upstreamState) unhold(caller string, l *upstreamListen) {
 	st.endListen(caller, l)
 }
 
-// finish ends l, the caller's listen, once acting found that byward acts for none of its streams'
-// identities as of joins, and reports whether it did: not when a stream joined it since, whose
-// identity acting judges next. Checked under st.mu, where holdListen joins it, so a stream never
-// joins a listen that has ended: one that opens later finds none and starts its own.
-func (st *upstreamState) finish(caller string, l *upstreamListen, joins int) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if l.joins != joins {
-		return false
-	}
-	st.endListen(caller, l)
-	return true
-}
-
 // endListen stops l, the caller's listen, and forgets it unless another took its place. st.mu is held.
 func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 	l.stop()
@@ -134,17 +118,20 @@ func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 	}
 }
 
-// listenUpstream runs l, req's caller's listen to the upstream, until ctx ends, the upstream is no
-// longer a 2026-07-28 one, refuses listens, or the caller's newest token has expired or is revoked:
-// that is asked before each listen, and every keepAlive while one is open of the identity it carries. A listen that ends or fails
-// is opened again after a backoff from RetryFirst, doubling up to RetryMax while listens fail in a row
+// listenUpstream runs l, req's caller's listen to the upstream, until ctx ends (its last stream's
+// release, Close, or shutdown), the upstream is no longer a 2026-07-28 one, or refuses listens. Each
+// listen carries a token of the caller's streams that byward acts for (acting), and ends at the
+// keepAlive after that token does. While byward acts for none, none is opened, and acting is asked
+// again after the backoff: those streams end of themselves, and a deny list that could not be read
+// for a moment does not leave the others without a listen. A listen that ends or fails is opened
+// again after a backoff from RetryFirst, doubling up to RetryMax while listens fail in a row
 // (backoff); one that held for RetryMax was no failure in a row.
 func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *upstreamListen) {
 	wait := newBackoff(st.retryFirst, st.retryMax)
 	for {
-		id, authed, ok, joins := st.acting(l)
+		id, authed, ok := st.acting(l)
 		if !ok {
-			if st.finish(req.caller, l, joins) {
+			if !pause(ctx, wait.failed()) {
 				return
 			}
 			continue
@@ -180,18 +167,18 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 
 // acting is the newest identity among l's streams' that byward still acts for (ended), and ok when
 // there is one: two clients of one user hold one listen, and one's revoked grant does not end the
-// other's. joins is l's as the identities were read, for finish. Without authentication, there is
-// none, and byward acts. Revoked is asked outside st.mu.
-func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed, ok bool, joins int) {
+// other's. Without authentication, there is none, and byward acts. Revoked is asked outside st.mu,
+// where a stream may join l.
+func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed, ok bool) {
 	st.mu.Lock()
 	ids := make([]resource.Identity, 0, len(l.ids))
 	for _, i := range l.ids {
 		ids = append(ids, *i)
 	}
-	authed, joins = l.authed, l.joins
+	authed = l.authed
 	st.mu.Unlock()
 	if !authed {
-		return id, false, true, joins
+		return id, false, true
 	}
 	now := st.now()
 	for _, i := range ids {
@@ -199,7 +186,7 @@ func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed
 			id, ok = i, true
 		}
 	}
-	return id, true, ok, joins
+	return id, true, ok
 }
 
 // listenOnce holds one subscriptions/listen to the upstream for req's caller, as id when authed (from
