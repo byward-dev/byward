@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/byward-dev/byward/internal/idp"
+	"github.com/byward-dev/byward/internal/ratelimit"
 	"github.com/byward-dev/byward/internal/ssrfguard"
 	"golang.org/x/net/publicsuffix"
 )
@@ -328,10 +330,15 @@ func (r *CIMDRegistry) drop(id string, err error) error {
 }
 
 // fetchSite is the key of a CIMD host's per-site fetch cap: its registrable domain, so a.slow.example
-// and b.slow.example share one cap while x.co.uk and y.co.uk do not. An IP address, a public suffix
-// or a single label, which EffectiveTLDPlusOne refuses, is its own key. It follows the broker's
-// consent page (site, consentpage.go).
+// and b.slow.example share one cap while x.co.uk and y.co.uk do not. It follows the broker's consent
+// page (site, consentpage.go). An IP address is keyed by the address dialled, not by its spelling, as
+// a per-address rate limit is (ratelimit.Key): [::ffff:1.1.1.1] is dialled as 1.1.1.1, and an IPv6
+// sender holds its whole /64. A public suffix or a single label, which EffectiveTLDPlusOne refuses,
+// is its own key.
 func fetchSite(host string) string {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return ratelimit.Key(host)
+	}
 	if s, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
 		return s
 	}

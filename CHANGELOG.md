@@ -27,12 +27,15 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
-- **One slow site can no longer hold every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
+- **One slow site no longer holds every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
   An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
   slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
-  further 10 s, because a lookup answered "busy" counted as a fetch attempt. One registrable domain,
-  its subdomains included, now holds at most 2 fetches, a busy answer records no attempt, and a rate-limited `/authorize` fetches no
-  document: it uses only a copy already held.
+  further 10 s, because a lookup answered "busy" counted as a fetch attempt. One site now holds at
+  most 2 fetches: a registrable domain with its subdomains, or an IP address however it is spelt
+  (an IPv4-mapped address as the IPv4 one, an IPv6 address by its /64). A busy answer records no
+  attempt, and a rate-limited `/authorize` fetches no document: it uses only a copy already held.
+  This narrows the attack and does not close it: 8 slow sites still fill the 16 slots
+  ([Known gaps](docs/security-posture.md#known-gaps)); `BYWARD_CIMD_ALLOWED_HOSTS` closes it.
 
 ### Added
 

@@ -456,7 +456,7 @@ func TestFetchesInFlightAreCapped(t *testing.T) {
 	_, err := r.Client(context.Background(), ids[MaxCIMDInFlight])
 	close(f.gate)
 	wg.Wait()
-	if !errors.Is(err, ErrUnavailable) || f.calls.Load() != MaxCIMDInFlight || !slices.Contains(outcomes(), FetchBusy) {
+	if !errors.Is(err, ErrUnavailable) || f.calls.Load() != 16 || !slices.Contains(outcomes(), FetchBusy) { // the documented cap
 		t.Fatalf("err = %v, fetches = %d, outcomes %v", err, f.calls.Load(), outcomes())
 	}
 }
@@ -489,8 +489,8 @@ func TestOneSlowHostHoldsAtMostItsShareOfTheFetchSlots(t *testing.T) {
 	if err != nil || cl.ID() != other {
 		t.Fatalf("the other host's client: %v, %v; want it resolved while the slow host is fetching", cl, err)
 	}
-	if calls != MaxCIMDInFlightPerHost+1 || !busy {
-		t.Fatalf("%d fetches, busy seen %v; want %d from the slow host and 1 from the other, and busy outcomes", calls, busy, MaxCIMDInFlightPerHost)
+	if calls != 3 || !busy { // the documented cap (outbound-connections.md): 2 per site
+		t.Fatalf("%d fetches, busy seen %v; want 2 from the slow host and 1 from the other, and busy outcomes", calls, busy)
 	}
 }
 
@@ -507,6 +507,16 @@ func TestTheFetchCapIsSharedBySubdomainsOfOneSite(t *testing.T) {
 		"another domain has its own":      {busy: "https://a%d.slow.example/c.json", other: "https://fast.example/c.json"},
 		"an IP address is its own site":   {busy: "https://203.0.113.7/c%d.json", other: "https://198.51.113.7/c.json"}, // EffectiveTLDPlusOne refuses both; neither is "113.7"
 		"a public suffix is its own site": {busy: "https://github.io/c%d.json", other: "https://co.uk/c.json"},
+		// An IP address is keyed by the address dialled, not its spelling: an IPv4-mapped IPv6 address
+		// is dialled as the IPv4 one, and an IPv6 address shares its /64 (ratelimit.Key).
+		"an IPv6 address spelt another way":     {busy: "https://[2001:db8::1]/c%d.json", other: "https://[2001:db8:0::1]/c.json", shared: true},
+		"an IPv6 address with leading zeros":    {busy: "https://[2001:db8::1]/c%d.json", other: "https://[2001:0db8::1]/c.json", shared: true},
+		"an IPv6 address in the same /64":       {busy: "https://[2001:db8::1]/c%d.json", other: "https://[2001:db8::2]/c.json", shared: true},
+		"an IPv6 address in another /64":        {busy: "https://[2001:db8::1]/c%d.json", other: "https://[2001:db8:0:1::1]/c.json"},
+		"an IPv4-mapped address":                {busy: "https://203.0.113.7/c%d.json", other: "https://[::ffff:203.0.113.7]/c.json", shared: true},
+		"an IPv4-mapped address in full":        {busy: "https://203.0.113.7/c%d.json", other: "https://[0:0:0:0:0:ffff:cb00:7107]/c.json", shared: true},
+		"an IPv4-mapped address in hex":         {busy: "https://[::ffff:cb00:7107]/c%d.json", other: "https://203.0.113.7/c.json", shared: true},
+		"an IPv4-mapped address spelt two ways": {busy: "https://[::ffff:203.0.113.7]/c%d.json", other: "https://[::ffff:cb00:7107]/c.json", shared: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeFetch{replies: map[string][]reply{}, gate: make(chan struct{})}
