@@ -47,12 +47,14 @@ func parseDSN(dsn string, allowPlaintext bool) (*pgxpool.Config, error) {
 }
 
 // pingTimeout is how long the pool waits for the ping it sends a connection idle for over a second
-// before handing it out, unless the DSN gives a non-zero pool_ping_timeout. pgx's default, none,
-// lets the ping on a silent connection take the caller's whole bound, so one call gives up one
-// silent connection: after a failover a pool of many idle connections then outlasts the deny
-// list's MaxStaleness, and every token is refused. With it, one call gives up several and acquires
-// a new one (#1180).
-const pingTimeout = time.Second
+// (a new one included, its handshake counting as idle) before handing it out, unless the DSN gives
+// a non-zero pool_ping_timeout; a negative one means none. pgx's default, none, lets the ping on a
+// silent connection take the caller's whole bound, so one call gives up one silent connection:
+// after a failover a pool of many idle connections then outlasts the deny list's MaxStaleness, and
+// every token is refused. With it, one call gives up two or three (#1180). The price: a database
+// whose ping takes longer fails every acquire, at startup too, instead of answering slowly; 2 s
+// leaves a database that is slow, not failing, its connections.
+const pingTimeout = 2 * time.Second
 
 // requireVerifyFull accepts only sslmode=verify-full, for the first host and every fallback. pgx
 // v5.12.0 (pgconn/config.go, configTLS L904-1097, and its caller L600-618) turns each sslmode into

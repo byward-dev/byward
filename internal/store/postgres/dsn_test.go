@@ -85,15 +85,15 @@ func TestDevelopmentModeAcceptsEveryWeakerDSN(t *testing.T) {
 	}
 }
 
-// The pool pings a connection idle for over a second within 1 s, so a silent one is given up in
-// time for the call to try another (#1180); a DSN's own non-zero pool_ping_timeout wins. 1 s as a
-// literal.
-func TestThePoolsPingTimeoutIsASecondUnlessTheDSNGivesOne(t *testing.T) {
+// The pool pings a connection idle for over a second within 2 s, so a silent one is given up in
+// time for the call to try another (#1180); a DSN's own non-zero pool_ping_timeout wins, and a
+// negative one means none. Through the real DSN parsing; 2 s as a literal.
+func TestThePoolsPingTimeoutIsTwoSecondsUnlessTheDSNGivesOne(t *testing.T) {
 	for dsn, want := range map[string]time.Duration{
-		dsnBase + "sslmode=disable":                       time.Second,
+		dsnBase + "sslmode=disable":                       2 * time.Second,
 		dsnBase + "sslmode=disable pool_ping_timeout=3s":  3 * time.Second,
-		dsnBase + "sslmode=disable pool_ping_timeout=0":   time.Second,  // pgx's "none" reads as unset
-		dsnBase + "sslmode=disable pool_ping_timeout=-1s": -time.Second, // none, as an operator asks for it
+		dsnBase + "sslmode=disable pool_ping_timeout=0":   2 * time.Second, // pgx's "none" reads as unset
+		dsnBase + "sslmode=disable pool_ping_timeout=-1s": -time.Second,    // none, as an operator asks for it
 	} {
 		cfg, err := parseDSN(dsn, true)
 		if err != nil {

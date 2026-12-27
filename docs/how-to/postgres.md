@@ -61,10 +61,14 @@ BYWARD_STORE_POSTGRES_DSN_FILE=/run/secrets/byward-postgres
   to start, unless `--dev` is set or it is on a read-only mount; the message names the file and where it was
   named. Client and root certificates (`sslcert`, `sslrootcert`) are public and not checked.
 - **Pool settings go in the string:** `pool_max_conns` (default: 4, or the number of CPUs if that
-  is larger), `pool_max_conn_lifetime` and so on. `pool_ping_timeout` is 1s unless the string
-  sets another (0, pgx's "none", is taken as unset): a connection idle for over a second that
-  does not answer its ping within that is dropped, so after a failover the pool's silent
-  connections are given up quickly (#1180).
+  is larger), `pool_max_conn_lifetime` and so on.
+- **`pool_ping_timeout` is 2s unless the string sets another.** Before it hands out a connection
+  idle for over a second, a new one included, the pool pings it; one that does not answer within
+  the timeout is dropped, and the next is tried. After a failover, the pool's silent connections
+  are given up two or three per call instead of one, so the revocation list is fresh again within
+  its 30 seconds (#1180). A database whose ping takes 2 seconds or more then fails every call, and
+  byward fails at startup, instead of answering slowly: set a longer timeout, or
+  `pool_ping_timeout=-1s` for none (0 is taken as unset).
 - **The string is never logged.** The startup log names the host, port, database and TLS mode, and
   an error about the string never repeats it.
 
