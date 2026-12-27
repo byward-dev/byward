@@ -85,8 +85,10 @@ func TestEveryAnswerButTheUpstreamsHasAWriteDeadline(t *testing.T) {
 			if w.Code != tc.status {
 				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body)
 			}
-			if len(rec.Set) == 0 || rec.Set[0].Before(start.Add(WriteDeadline)) || rec.Set[0].After(time.Now().Add(WriteDeadline)) {
-				t.Fatalf("deadlines %v, want the first %s after the request's start", rec.Set, WriteDeadline)
+			// 30 s as a literal, as ADR-0018 §4 (amended 2026-12-27) gives it, so moving WriteDeadline or the
+			// value boundsWrites applies fails here (#1213).
+			if len(rec.Set) == 0 || rec.Set[0].Before(start.Add(30*time.Second)) || rec.Set[0].After(time.Now().Add(30*time.Second)) {
+				t.Fatalf("deadlines %v, want the first 30 s after the request's start", rec.Set)
 			}
 			want := 1
 			if tc.lifted {
