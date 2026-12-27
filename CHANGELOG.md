@@ -65,6 +65,11 @@ What changed in each byward release, for the operators who run it. The format fo
   rows now name the resource; another resource's state gets `-32602` with reason `unreadable`.
   While replicas are upgraded, a call parked by v0.9 gets the same answer, and one whose answer
   reaches a v0.9 replica ends with its upstream unavailable; either way its client calls again.
+- **A gateway upstream's era is probed with byward's own `_meta`, not a caller's** ([#1194](https://github.com/byward-dev/byward/pull/1194), [#1168](https://github.com/byward-dev/byward/issues/1168)).
+  The probe forwarded the first caller's `_meta`, so one caller whose `_meta` a strict 2026-07-28
+  upstream refused had that upstream taken for 2025-11-25, and its tools hidden from every caller
+  for ten minutes. The probe now sends the protocol version, byward's client info and no client
+  capabilities, and a refused 2025-11-25 `initialize` drops the verdict, so the next request probes again.
 
 ## [0.9.1] - 2026-12-26
 
