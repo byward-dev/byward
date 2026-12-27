@@ -439,7 +439,8 @@ func strip(h http.Header, extra map[string]bool) {
 // apart from Mcp-Session-Id, so session binding never reads it, but an upstream that folds "_" into
 // "-" (Python's wsgiref, Rack) reads the two as one (#1175). A "_" after the Mcp-Param- prefix is the
 // parameter's own name (Mcp-Param-user_id, for "x-mcp-header": "user_id"): a token character an
-// intermediary passes on (2026-07-28 streamable-http), so only one within the prefix counts.
+// intermediary passes on (2026-07-28 streamable-http), so only one within the prefix counts. The
+// first such prefix check, on a preflight's names, is in origin.paramHeaders.
 func underscoreSpelling(k, n string) bool {
 	if !strings.Contains(k, "_") || !config.ReliedOn(n) {
 		return false
