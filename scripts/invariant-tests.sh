@@ -29,7 +29,8 @@ find "$root" \( -name .git -o -name .claude -o -name node_modules -o -name testd
   done > "$tmp/defined"
 
 # test:postgres's -run and package directories, read from its run line as pgtest's laneSelection
-# (lane_test.go) reads them.
+# (lane_test.go) reads them. That test, in the same CI job, refuses a run line with a flag that
+# could drop a test -run selects (-skip), or anything but packages after -run.
 runline=$(sed -n '/^\[tasks."test:postgres"\]/,/^\[/p' "$root/mise.toml" | grep '^run = ' || true)
 lane=$(printf '%s\n' "$runline" | sed -n "s/^run = \".*-run '\([^']*\)'.*/\1/p")
 lanedirs=" $(printf '%s\n' "$runline" | sed -n "s/^run = \".*-run '[^']*' \([^\"]*\)\"\$/\1/p") "

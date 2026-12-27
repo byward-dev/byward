@@ -1,6 +1,7 @@
 package pgtest
 
 import (
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -14,20 +15,23 @@ import (
 	"testing"
 
 	"github.com/byward-dev/byward/internal/testutil/gosource"
+	"github.com/byward-dev/byward/internal/testutil/recordtb"
 )
 
 // pgCalls are the functions that make a test need PostgreSQL: it skips without BYWARD_POSTGRES=1
 // (Require), or starts a container (Start, and this package's own start). A pooler is a *Server's
-// method (StartPooler), so its test has called Start already.
+// method (StartPooler), so its test has called Start already. pgtestEntries checks the list against
+// pgtest's own functions.
 var pgCalls = []string{"Require", "Start"}
 
 // pgtestPath is this package's import path.
 const pgtestPath = "github.com/byward-dev/byward/internal/testutil/pgtest"
 
-// laneBuild is what the postgres lane builds: CI's Linux runner, with -tags=integration.
+// laneBuild is what the postgres lane builds: CI's Linux runner, with -race, which sets the race
+// tag, and -tags=integration.
 var laneBuild = func() build.Context {
 	c := build.Default
-	c.GOOS, c.GOARCH, c.BuildTags = "linux", "amd64", []string{"integration"}
+	c.GOOS, c.GOARCH, c.BuildTags = "linux", "amd64", []string{"integration", "race"}
 	return c
 }()
 
@@ -42,7 +46,8 @@ type pgTest struct {
 // that refer to pgtest's Require or Start, as a call, a value or an argument, or to any
 // function or method of the same directory that does (a helper such as requirePostgres, or a
 // harness's method). It matches a function by name alone, so it may find a test that does not need
-// PostgreSQL, which the lane check then names; it never misses one that does.
+// PostgreSQL, which the lane check then names. It misses one only through a function value assigned
+// inside a function body (need = pgtest.Require in an init), which no test here does.
 func postgresTests(t *testing.T, root string) []pgTest {
 	t.Helper()
 	type file struct {
@@ -129,6 +134,54 @@ func postgresTests(t *testing.T, root string) []pgTest {
 	return found
 }
 
+// pgtestEntries is each exported function of the pgtest package in dir that reaches PostgreSQL:
+// Require, or start, directly or through another function of the package. pgCalls must list them
+// all, or the scan misses a test that calls one.
+func pgtestEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := map[string][]string{}
+	needs := map[string]bool{"Require": true, "start": true}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, e.Name()), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			if d, ok := decl.(*ast.FuncDecl); ok && d.Recv == nil && d.Body != nil {
+				ast.Inspect(d.Body, func(n ast.Node) bool {
+					if id, ok := n.(*ast.Ident); ok {
+						refs[d.Name.Name] = append(refs[d.Name.Name], id.Name)
+					}
+					return true
+				})
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for name, names := range refs {
+			if !needs[name] && slices.ContainsFunc(names, func(c string) bool { return needs[c] }) {
+				needs[name], changed = true, true
+			}
+		}
+	}
+	var out []string
+	for name := range needs {
+		if ast.IsExported(name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // pgtestImporters is each non-test .go file under root, outside pgtest, that imports pgtest: a
 // helper there could reach PostgreSQL for a test the scan, which reads only _test.go files, would
 // not see.
@@ -150,28 +203,42 @@ func pgtestImporters(t *testing.T, root string) []string {
 	return out
 }
 
-// laneSelection is test:postgres's -run pattern and package directories, read from mise.toml.
-func laneSelection(t *testing.T, mise string) (*regexp.Regexp, []string) {
+// laneFlag is a go test flag the lane's run line may carry before -run: one that runs no fewer
+// tests. A -skip filters tests out without a --- SKIP line, so no check of the lane's log would
+// see them go.
+var laneFlag = regexp.MustCompile(`^(-race|-v|-count=1|-timeout|[0-9]+[smh]|-tags=integration)$`)
+
+// laneSelection is test:postgres's -run pattern and package directories, read from mise.toml. It
+// refuses a run line whose flags could drop a test the pattern selects, since invariant-tests.sh,
+// which reads the same line, relies on this.
+func laneSelection(t testing.TB, mise string) (*regexp.Regexp, []string) {
 	t.Helper()
 	_, task, ok := strings.Cut(mise, "\n[tasks.\"test:postgres\"]\n")
 	if !ok {
 		t.Fatal(`mise.toml has no [tasks."test:postgres"]`)
 	}
 	task, _, _ = strings.Cut(task, "\n[")
-	m := regexp.MustCompile(`(?m)^run = "sh scripts/postgres-lane\.sh .*-run '([^']+)' ([^"]+)"$`).FindStringSubmatch(task)
+	m := regexp.MustCompile(`(?m)^run = "sh scripts/postgres-lane\.sh (.*?)-run '([^']+)' ([^"]+)"$`).FindStringSubmatch(task)
 	if m == nil {
 		t.Fatalf("test:postgres's run line is not scripts/postgres-lane.sh, whose check fails a lane that skipped, with -run '…' followed by its packages:\n%s", task)
 	}
-	if strings.Contains(m[1], "/") {
-		t.Fatalf("test:postgres's -run %q has a /, which go test reads as a subtest pattern", m[1])
-	}
-	var dirs []string
-	for _, p := range strings.Fields(m[2]) {
-		if p, ok := strings.CutPrefix(p, "./"); ok {
-			dirs = append(dirs, strings.TrimSuffix(p, "/"))
+	for _, f := range strings.Fields(m[1]) {
+		if !laneFlag.MatchString(f) {
+			t.Fatalf("test:postgres's run line has %q before -run; only %s may be there, so that no flag drops a test -run selects", f, laneFlag)
 		}
 	}
-	return regexp.MustCompile(m[1]), dirs
+	if strings.Contains(m[2], "/") {
+		t.Fatalf("test:postgres's -run %q has a /, which go test reads as a subtest pattern", m[2])
+	}
+	var dirs []string
+	for _, p := range strings.Fields(m[3]) {
+		d, ok := strings.CutPrefix(p, "./")
+		if !ok {
+			t.Fatalf("test:postgres's run line has %q after -run; only ./ package directories may be there", p)
+		}
+		dirs = append(dirs, strings.TrimSuffix(d, "/"))
+	}
+	return regexp.MustCompile(m[2]), dirs
 }
 
 // laneGaps names each PostgreSQL test the lane would not run: its package is not one the lane
@@ -185,7 +252,7 @@ func laneGaps(tests []pgTest, run *regexp.Regexp, dirs []string) []string {
 	for _, tc := range tests {
 		switch {
 		case !tc.built:
-			gaps = append(gaps, tc.name+" in ./"+tc.dir+": its file's build constraints keep it out of the lane (linux, -tags=integration)")
+			gaps = append(gaps, tc.name+" in ./"+tc.dir+": its file's build constraints keep it out of the lane (linux, -race, -tags=integration)")
 		case !slices.Contains(dirs, tc.dir):
 			gaps = append(gaps, tc.name+" in ./"+tc.dir+": test:postgres does not test that package")
 		case !run.MatchString(tc.name):
@@ -208,6 +275,9 @@ func TestThePostgresLaneRunsEveryTestThatNeedsPostgreSQL(t *testing.T) {
 	tests := postgresTests(t, root)
 	run, dirs := laneSelection(t, string(mise))
 	gaps := laneGaps(tests, run, dirs)
+	if got := pgtestEntries(t, "."); !slices.Equal(got, pgCalls) {
+		gaps = append(gaps, fmt.Sprintf("pgtest's exported functions that reach PostgreSQL are %v, but pgCalls lists %v: list them all, so the scan finds a test that calls one", got, pgCalls))
+	}
 	for _, rel := range pgtestImporters(t, root) {
 		gaps = append(gaps, rel+" imports pgtest outside a _test.go: keep PostgreSQL helpers in test files, which the scan reads")
 	}
@@ -282,6 +352,15 @@ import (
 )
 func TestIntegrationUnderAnotherTag(t *testing.T) { pgtest.Require(t) }
 `)
+	write("a/race_test.go", `//go:build integration && !race
+
+package a
+import (
+	"testing"
+	"github.com/byward-dev/byward/internal/testutil/pgtest"
+)
+func TestIntegrationNotUnderRace(t *testing.T) { pgtest.Require(t) }
+`)
 	write("b/b_test.go", `package b
 import (
 	"testing"
@@ -308,7 +387,7 @@ func TestIntegrationDotImport(t *testing.T) { Require(t) }
 	}
 	want := []string{
 		"a TestIntegrationAsAnArgument", "a TestIntegrationDirect", "a TestIntegrationFromTheExternalPackage",
-		"a TestIntegrationInAClosure", "a TestIntegrationThroughAGeneric", "a TestIntegrationThroughAMethod",
+		"a TestIntegrationInAClosure", "a TestIntegrationNotUnderRace", "a TestIntegrationThroughAGeneric", "a TestIntegrationThroughAMethod",
 		"a TestIntegrationThroughAVariable", "a TestIntegrationThroughTwoHelpers", "a TestIntegrationUnderAnotherTag",
 		"c TestIntegrationDotImport", "internal/testutil/pgtest TestIntegrationOwnPackage",
 	}
@@ -318,7 +397,8 @@ func TestIntegrationDotImport(t *testing.T) { Require(t) }
 	gaps := laneGaps(postgresTests(t, root), regexp.MustCompile(`^TestIntegration(Direct|Through|As|From|UnderAnother|Dot)`), []string{"a", "c"})
 	wantGaps := []string{
 		"TestIntegrationInAClosure in ./a: test:postgres's -run does not match it",
-		"TestIntegrationUnderAnotherTag in ./a: its file's build constraints keep it out of the lane (linux, -tags=integration)",
+		"TestIntegrationNotUnderRace in ./a: its file's build constraints keep it out of the lane (linux, -race, -tags=integration)",
+		"TestIntegrationUnderAnotherTag in ./a: its file's build constraints keep it out of the lane (linux, -race, -tags=integration)",
 		"TestIntegrationOwnPackage in ./internal/testutil/pgtest: test:postgres does not test that package",
 	}
 	if !slices.Equal(gaps, wantGaps) {
@@ -332,17 +412,42 @@ import "github.com/byward-dev/byward/internal/testutil/pgtest"
 var Require = pgtest.Require
 `)
 	write("internal/testutil/pgtest/pgtest.go", `package pgtest
+import "testing"
+func Require(t testing.TB) {}
+func start(t testing.TB) {}
+func Start(t testing.TB) { start(t) }
+func Open(t testing.TB) { Start(t) }
+func ClearEnv(t testing.TB) {}
+func (s *Server) Pooler(t testing.TB) { start(t) }
 `)
+	if got := pgtestEntries(t, filepath.Join(root, "internal", "testutil", "pgtest")); !slices.Equal(got, []string{"Open", "Require", "Start"}) {
+		t.Fatalf("pgtest entries %v, want Open, Require and Start", got)
+	}
 	if got := pgtestImporters(t, root); !slices.Equal(got, []string{"internal/testutil/pgwrap/wrap.go"}) {
 		t.Fatalf("importers %v, want the wrapper", got)
 	}
 }
 
-// The lane's selection is read from the run line as mise.toml writes it.
+// The lane's selection is read from the run line as mise.toml writes it, and a run line with a flag
+// that could drop a selected test, or with anything but packages after -run, is refused.
 func TestTheLaneSelectionIsReadFromTheTask(t *testing.T) {
-	mise := "[tasks.x]\nrun = \"other\"\n\n[tasks.\"test:postgres\"]\nenv = { BYWARD_POSTGRES = \"1\" }\nrun = \"sh scripts/postgres-lane.sh -v -tags=integration -run '^TestA$|^TestB' ./a/ ./b/c/\"\nextends = \"go-test\"\n\n[tasks.y]\nrun = \"z\"\n"
-	run, dirs := laneSelection(t, mise)
+	task := func(run string) string {
+		return "[tasks.x]\nrun = \"other\"\n\n[tasks.\"test:postgres\"]\nenv = { BYWARD_POSTGRES = \"1\" }\nrun = \"sh scripts/postgres-lane.sh " + run + "\"\nextends = \"go-test\"\n\n[tasks.y]\nrun = \"z\"\n"
+	}
+	run, dirs := laneSelection(t, task("-race -count=1 -v -timeout 10m -tags=integration -run '^TestA$|^TestB' ./a/ ./b/c/"))
 	if run.String() != "^TestA$|^TestB" || !slices.Equal(dirs, []string{"a", "b/c"}) {
 		t.Fatalf("got %q %v", run, dirs)
+	}
+	for name, line := range map[string]string{
+		"a -skip before -run":  "-v -skip '^TestA$' -run '^TestA$|^TestB' ./a/",
+		"a -skip after -run":   "-v -run '^TestA$|^TestB' -skip '^TestA$' ./a/",
+		"a -short":             "-short -run '^TestA$' ./a/",
+		"a second -run":        "-run '^TestA$' ./a/ -run '^TestB$' ./b/",
+		"a subtest pattern":    "-run '^TestA$/x' ./a/",
+		"a package without ./": "-run '^TestA$' a/",
+	} {
+		if rep := recordtb.Run(t, func(tb testing.TB) { laneSelection(tb, task(line)) }); len(rep.Fatals) != 1 {
+			t.Errorf("%s: %v, want the run line refused", name, rep)
+		}
 	}
 }
