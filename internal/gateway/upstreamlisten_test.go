@@ -610,3 +610,96 @@ func TestAnUnauthenticatedCallersUpstreamListenStaysOpen(t *testing.T) {
 		t.Errorf("listens of %v, %d open; want one, open, with no identity", subjects, open)
 	}
 }
+
+// A listen opens once the upstream's era can be told: a probe that fails is no verdict, and the
+// listen is asked again after the backoff, not given up while the caller's stream stays open.
+func TestAnUpstreamListenIsOpenedAfterAFailedProbe(t *testing.T) {
+	f := &listenedUpstream{}
+	var probes atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"server/discover"`)) && probes.Add(1) == 1 {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		f.ServeHTTP(w, r)
+	})
+	g, _ := listenedGateway(t, h, time.Hour, nil)
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+}
+
+// A listen that keeps failing is asked again once per backoff, never in a busy loop against the
+// upstream.
+func TestAFailingUpstreamListenIsAskedAgainOncePerBackoff(t *testing.T) {
+	f := &listenedUpstream{refuse: http.StatusServiceUnavailable}
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.RetryFirst, c.RetryMax = 20*time.Millisecond, 20*time.Millisecond })
+	start := time.Now()
+	holdAs(t, g, "alice", time.Hour)
+	time.Sleep(200 * time.Millisecond)
+	if subjects, _ := f.state(); len(subjects) > int(time.Since(start)/(20*time.Millisecond))+2 {
+		t.Errorf("%d listens in %v with a 20 ms backoff", len(subjects), time.Since(start))
+	}
+}
+
+// A listen passes over an event it cannot use, one that is not JSON or a list change of a kind
+// byward does not know, and goes on: the next change still reaches the caller.
+func TestAnUpstreamListenPassesOverEventsItCannotUse(t *testing.T) {
+	for _, c := range []struct{ name, event string }{
+		{"not JSON", "not json"},
+		{"an unknown list kind", notice("widgets")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &listenedUpstream{}
+			_, srv := listenedGateway(t, f, time.Hour, nil)
+			data, _ := opened(t, srv, "alice")
+			waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+			sent(t, f.to("alice"), c.event)
+			sent(t, f.to("alice"), notice("tools"))
+			if got := next(t, data); got != listenNotice("tools") {
+				t.Errorf("the stream got %s, want %s", got, listenNotice("tools"))
+			}
+			if subjects, open := f.state(); open != 1 || !slices.Equal(subjects, []string{"alice"}) {
+				t.Errorf("listens of %v, %d open; want one, kept open", subjects, open)
+			}
+		})
+	}
+}
+
+// No listen opens once Close began, for a stream that holds one after it.
+func TestNoUpstreamListenOpensAfterClose(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, nil)
+	if err := g.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	holdAs(t, g, "alice", time.Hour)
+	time.Sleep(50 * time.Millisecond)
+	if subjects, _ := f.state(); len(subjects) != 0 {
+		t.Errorf("listens of %v after Close", subjects)
+	}
+}
+
+// An upstream that answers a listen with an error on its stream and keeps the stream open is asked
+// again: the listen ends with its answer, whatever the upstream does with the connection.
+func TestAnUpstreamListenAnsweredWithAnErrorOnItsOpenStreamIsAskedAgain(t *testing.T) {
+	var listens atomic.Int32
+	f := &listenedUpstream{}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(body, []byte(`"subscriptions/listen"`)) {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			f.ServeHTTP(w, r)
+			return
+		}
+		listens.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: message\ndata: " + string(answer.Error(json.RawMessage(subID), -32603, "Internal error")) + "\n\n"))
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	})
+	g, _ := listenedGateway(t, h, time.Hour, nil)
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool { return listens.Load() >= 3 })
+}
