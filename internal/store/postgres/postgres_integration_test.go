@@ -547,7 +547,7 @@ func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
 	storetest.CheckCollected(t, tables, true, slices.Collect(maps.Keys(sweptBy))...)
 }
 
-// While another replica collects (it holds the collect lock), Collect returns at once having
+// While another replica collects (it holds the collect lock), Collect returns after one pass having
 // deleted nothing; once it is done, Collect deletes.
 func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 	s, db := srv.open(t)
@@ -561,9 +561,10 @@ func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 
 	quick, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	must(t, s.Collect(quick, t0.Add(time.Hour)))
-	if n := count(t, c, "spent_logins"); n != 1 {
-		t.Fatalf("Collect deleted %d rows while another replica held the lock", 1-n)
+	passes, err := s.collect(quick, t0.Add(time.Hour), collectBatch)
+	must(t, err)
+	if n := count(t, c, "spent_logins"); n != 1 || passes != 1 {
+		t.Fatalf("Collect deleted %d rows in %d passes while another replica held the lock; want none in 1", 1-n, passes)
 	}
 	must(t, tx.Rollback(ctx))
 	must(t, s.Collect(ctx, t0.Add(time.Hour)))
