@@ -78,6 +78,17 @@ everything inside it: drop the inner entry, or move the read-only directory besi
 and list both. A process whose extra path has since become a symbolic link now fails to start,
 naming the path, instead of being allowed the link's target.
 
+## v0.10: a stdio command or script inside a `:rw` isolation path stops startup
+
+With stdio isolation in effect, a stdio command, or an argument that is an absolute path to an
+existing file, inside any upstream's `:rw` extra path stops startup, and `byward check --offline`
+reports it, naming the path and the setting that lists it read-write (#1198). This holds for any
+upstream's `:rw` path, another resource's or a gateway upstream's included. With
+`/srv/shared:rw` and `node /srv/shared/tools/server.js`, one upstream process could rewrite
+`server.js` and the next process, another user's, would run it. Move the code to a path listed
+read-only, or to `/usr` or `/opt`, and keep `:rw` for data. A directory argument there, such as a
+filesystem server's root, still works.
+
 ## v0.10: a public URL whose path no resource can have stops startup
 
 `BYWARD_PUBLIC_URL`'s path is now held to the rules of a resources file's `path` (#1174): segments of

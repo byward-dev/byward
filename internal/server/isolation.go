@@ -156,7 +156,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	}
 	defaults := resolvedDefaults(h)
 	allowed := append(append(deviceRules(), defaults...), iso.Paths...)
-	added, addFindings, err := commandDirs(u, h, own, allowed, modeName, pathsName)
+	added, addFindings, err := commandDirs(u, h, own, allowed, writablePaths(cfg, h), modeName, pathsName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -217,11 +217,30 @@ func underDefault(o ownPath, def, modeName string) isolationFinding {
 	return f
 }
 
+// writablePath is a read-write extra path of any upstream, resolved, with the setting that lists it.
+type writablePath struct{ path, given, setting string }
+
+// writablePaths are the read-write extra paths of every upstream, of every resource (#1198): a
+// process of any of them can rewrite a file there. One that cannot be resolved is its own upstream's
+// start refusal.
+func writablePaths(cfg *config.Config, h isolationHost) []writablePath {
+	var out []writablePath
+	for _, u := range cfg.Upstreams() {
+		for _, p := range u.StdioIsolationPaths {
+			if r, err := h.resolve(p.Path); err == nil && p.Write {
+				out = append(out, writablePath{r, p.Path, cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-paths")})
+			}
+		}
+	}
+	return out
+}
+
 // commandDirs checks that the command and each absolute-path argument are under a rule (decision 4,
 // and the user's decision of 2026-12-04): under auto, each one outside is allowed by its directory,
 // read and execute, with a finding; under on, startup refuses. A directory that is / or overlaps one
-// of byward's own paths is refused in every mode.
-func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []isolation.Rule, modeName, pathsName string) ([]isolation.Rule, []isolationFinding, error) {
+// of byward's own paths is refused in every mode, and so is a file inside any upstream's read-write
+// extra path (writable, #1198): one process could rewrite it, and the next, another user's, would run it.
+func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []isolation.Rule, writable []writablePath, modeName, pathsName string) ([]isolation.Rule, []isolationFinding, error) {
 	paths, err := stdio.CommandPaths(u.Command, u.Env, h.lookup)
 	if err != nil {
 		return nil, nil, nil // the manager refuses the command itself, naming its settings
@@ -232,6 +251,9 @@ func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []iso
 		resolved, err := h.resolve(cp.Path)
 		if err != nil {
 			continue
+		}
+		if err := rewritable(cp, resolved, writable); err != nil {
+			return nil, nil, err
 		}
 		if covered(resolved, rules) || covered(resolved, added) {
 			continue
@@ -260,6 +282,25 @@ func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []iso
 			fix:     "list it there to allow it on purpose and silence this, or move the command under /usr or /opt"})
 	}
 	return added, findings, nil
+}
+
+// rewritable refuses a command path that is a file inside one of writable (#1198). A directory is
+// data, as a filesystem server's root is: its rule is exact, so it cannot be moved (#1165).
+func rewritable(cp stdio.CommandPath, resolved string, writable []writablePath) error {
+	if fi, err := os.Stat(resolved); err != nil || fi.IsDir() {
+		return nil
+	}
+	for _, w := range writable {
+		if !fspath.Within(w.path, resolved) {
+			continue
+		}
+		what := "the command runs " + cp.Path + ", which is inside " + w.given + ", which " + w.setting + " lists read-write"
+		if cp.Hidden { // w.given would show part of the hidden PATH entry (security invariant 2)
+			what = "the command, found on the PATH from the upstream environment (not shown), is inside a path " + w.setting + " lists read-write"
+		}
+		return fmt.Errorf("%s: one upstream process could rewrite it, and the next, another user's, would run it: move the code to a read-only path and keep :rw for data", what)
+	}
+	return nil
 }
 
 // deviceRules are the default rules on device files, which allow those files alone.

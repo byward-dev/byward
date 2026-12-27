@@ -217,6 +217,75 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 	}
 }
 
+// A command, or a script given as an absolute-path argument, inside any upstream's read-write extra
+// path is refused in every mode (#1198): one process could rewrite it, and the next, another user's,
+// would run it. That holds for the upstream's own :rw path and for another resource's, a gateway
+// upstream's included. A directory argument there is data and is still planned, as is code under a
+// read-only extra path or beside the read-write one. Found on the operator's PATH, the refusal shows
+// neither the command nor the read-write path, which is a prefix of the hidden directory.
+func TestACommandOrScriptInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *testing.T) {
+	shared, beside := resolved(t, t.TempDir()), resolved(t, t.TempDir())
+	tools, bin := filepath.Join(shared, "tools"), filepath.Join(shared, "bin")
+	for _, d := range []string{tools, bin} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, besideScript := fileIn(t, tools, "server.js"), fileIn(t, beside, "server.js")
+	server := filepath.Join(bin, "shared-server")
+	if err := os.WriteFile(server, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: an executable the plan looks up
+		t.Fatal(err)
+	}
+	rw := []config.IsolationPath{{Path: shared, Write: true}}
+	const suffix = "lists read-write: one upstream process could rewrite it, and the next, another user's, would run it: move the code to a read-only path and keep :rw for data"
+	inShared := ", which is inside " + shared + ", which BYWARD_STDIO_ISOLATION_PATHS " + suffix
+	cases := []struct {
+		name       string
+		own, other []config.IsolationPath // the upstream's extra paths, and another resource's
+		gateway    bool                   // the other resource is a gateway, its upstream the one with other
+		command    []string
+		env        map[string]string
+		want       string // the whole refusal; "" for planned
+	}{
+		{"a script in its own :rw path", rw, nil, false, []string{"/bin/sh", script}, nil, "the command runs " + script + inShared},
+		{"the command in its own :rw path", rw, nil, false, []string{server}, nil, "the command runs " + server + inShared},
+		{"a script in another resource's :rw path", nil, rw, false, []string{"/bin/sh", script}, nil, "the command runs " + script + inShared},
+		{"a script in a gateway upstream's :rw path", nil, rw, true, []string{"/bin/sh", script}, nil, "the command runs " + script + inShared},
+		{"a script listed :rw itself", []config.IsolationPath{{Path: script, Write: true}}, nil, false, []string{"/bin/sh", script}, nil,
+			"the command runs " + script + ", which is inside " + script + ", which BYWARD_STDIO_ISOLATION_PATHS " + suffix},
+		{"found on the operator's PATH, in another's :rw path", nil, rw, false, []string{"shared-server"}, map[string]string{"PATH": bin},
+			"the command, found on the PATH from the upstream environment (not shown), is inside a path BYWARD_STDIO_ISOLATION_PATHS " + suffix},
+		{"a directory argument in a :rw path", nil, rw, false, []string{"/bin/sh", "-c", "true", tools}, nil, ""},
+		{"a script under a read-only extra path", []config.IsolationPath{{Path: shared}}, nil, false, []string{"/bin/sh", script}, nil, ""},
+		{"a script beside the :rw path", nil, rw, false, []string{"/bin/sh", besideScript}, nil, ""},
+	}
+	for _, mode := range []string{"auto", "on"} {
+		for _, c := range cases {
+			cfg := isolationCfg(t, mode)
+			u := &cfg.Resources[0].Upstream
+			u.Command, u.Env, u.StdioIsolationPaths = c.command, c.env, c.own
+			if mode == "on" { // on refuses a command no rule allows; allow each, read-only, to reach the check
+				u.StdioIsolationPaths = append(slices.Clone(c.own), config.IsolationPath{Path: beside})
+				if c.own == nil {
+					u.StdioIsolationPaths = append(u.StdioIsolationPaths, config.IsolationPath{Path: shared})
+				}
+			}
+			other := config.Resource{Upstream: config.Upstream{Command: []string{"/bin/sh"}, StdioIsolation: mode, StdioIsolationPaths: c.other}}
+			if c.gateway {
+				other = config.Resource{Gateway: []config.Upstream{{Name: "g", Command: []string{"/bin/sh"}, StdioIsolation: mode, StdioIsolationPaths: c.other}}}
+			}
+			cfg.Resources = append(cfg.Resources, other)
+			_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("%s, %s: %v, want it planned", mode, c.name, err)
+			case c.want != "" && (err == nil || err.Error() != c.want):
+				t.Errorf("%s, %s: %v,\nwant %s", mode, c.name, err, c.want)
+			}
+		}
+	}
+}
+
 // linkTo is a new symbolic link to p.
 func linkTo(t *testing.T, p string) string {
 	t.Helper()

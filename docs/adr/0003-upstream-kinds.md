@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166) and 2026-12-27 (#1165); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846), 2026-12-06 (#851), 2026-12-27 (#1166), 2026-12-27 (#1165) and 2026-12-27 (#1198); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -174,6 +174,12 @@ in the issue's Evidence section.
      `O_PATH` it opens a final link itself, and it follows a link in an earlier component. The
      default paths still follow links, since `/lib` and `/bin` are links on merged-usr hosts; no
      process can write where they are.
+   - **2026-12-27 (#1198):** a command, or an absolute-path argument that is an existing file, inside
+     any upstream's `:rw` extra path is refused in every mode, naming the path and the setting. Any
+     upstream's, of any resource: one process could rewrite the file, no link needed, and the next
+     process, another user's, would run it with its own rules and tokens. A directory argument there
+     is data, as a filesystem server's root is, and still works. Code goes on a read-only path;
+     `:rw` is for data. A file the server loads only once it runs is not checked.
    - `HOME` and `TMPDIR` are `{session_dir}/home` and `{session_dir}/tmp`. With isolation on, the
      operator's env file may not set them: startup refuses it, naming the variable. A `HOME` outside
      the rules would fail at a server's first write, in a way that names no cause.

@@ -259,6 +259,14 @@ has its directory allowed, read and execute, with a warning at every start and a
 naming it; list the directory in `BYWARD_STDIO_ISOLATION_PATHS` to accept it and silence them.
 Under `on`, startup refuses. Files the server reads only once it runs are not checked.
 
+**Code never under a `:rw` path.** byward refuses, under `auto` and `on`, a command or a script
+argument inside any upstream's `:rw` extra path, another resource's included, such as
+`node /srv/shared/tools/server.js` with `/srv/shared:rw`: one upstream process could rewrite the
+file, and the next process, another user's, would run what it wrote. Keep code on a read-only
+path, such as `/opt/tools`, and `:rw` for data. A directory argument inside a `:rw` path, such as a
+filesystem server's root, is data and is allowed. A module the server loads from its own directory
+once it runs is not checked, so don't keep that under a `:rw` path either.
+
 **byward's own files.** byward refuses an extra path, or a command directory, that holds or sits
 inside its keys, store, secret files or temporary directory. The secret files include each static
 client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace exporter's client key

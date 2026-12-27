@@ -18,6 +18,7 @@
 //	chtimes PATH  set PATH's access and modification times to the epoch, print "ok" or "error <reason>"
 //	chown PATH    give PATH to the process's own uid and gid, print "ok" or "error <reason>"
 //	relink PATH TARGET  remove PATH and make it a symbolic link to TARGET, print "ok" or "error <reason>"
+//	script PATH   write a shell script to PATH that prints "rewritten", print "ok" or "error <reason>"
 //	nonewprivs    print the NoNewPrivs line of /proc/self/status
 //	tokenat PATH  ask the token socket at PATH, as "token" asks its own
 //	kill PID      send signal 0 to PID, print "ok" or "error <reason>"
@@ -212,6 +213,8 @@ func main() {
 				err = os.Symlink(target, path)
 			}
 			reply(outcome(err))
+		case "script":
+			reply(outcome(os.WriteFile(arg, []byte("#!/bin/sh\necho rewritten\n"), 0o700))) //nolint:gosec // G306: a script the next process runs
 		case "readlink":
 			_, err := os.Readlink(arg)
 			reply(outcome(err))

@@ -335,3 +335,36 @@ func TestALinkAnEarlierProcessPlantsFailsTheNextProcesssRuleInsteadOfMovingIt(t 
 		t.Fatalf("%d processes, want the first one only", n)
 	}
 }
+
+// A script one process rewrites under a read-write extra path is what the next process runs (#1198):
+// no link is needed, and nothing in the adapter stops it. Alice's process rewrites the script its
+// command runs, and Bob's next process runs Alice's script, with Bob's rules. This is why startup
+// refuses a command or script inside any upstream's :rw path (planIsolation, internal/server); the
+// manager is handed the rules that check refuses.
+func TestAScriptOneProcessRewritesUnderAReadWritePathIsWhatTheNextProcessRuns(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir()) // as startup resolves an extra path; TMPDIR may be a link
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(data, "server.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec "+fakeBin+" \"$@\"\n"), 0o700); err != nil { //nolint:gosec // G306: the script the command runs
+		t.Fatal(err)
+	}
+	h := isolatedHarness(t, func(c *Config) {
+		c.Command = []string{"/bin/sh", script}
+		c.Isolation.Paths = append(c.Isolation.Paths, isolation.Rule{Path: data, Access: isolation.Full, Exact: true})
+	})
+	first := h.get(t, "a1", alice)
+	if got := call(t, first, "script "+script); got != "ok" {
+		t.Fatalf("alice's process could not rewrite %s, inside its :rw path: %q", script, got)
+	}
+	next := h.get(t, "b1", bob)
+	select {
+	case got, ok := <-next.Messages():
+		if !ok || string(got) != "rewritten" {
+			t.Fatalf("bob's next process said %q (open %v), want the line alice's script prints", got, ok)
+		}
+	case <-time.After(guard):
+		t.Fatal("bob's next process said nothing: it did not run alice's script")
+	}
+}
