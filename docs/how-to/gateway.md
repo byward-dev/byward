@@ -186,13 +186,17 @@ store staying where they are.
 - **Hidden names.** A tool or prompt whose prefixed name is over 128 characters, or outside
   `A`–`Z`, `a`–`z`, `0`–`9`, `_`, `-` and `.`, and a resource whose URI is not absolute, is never
   listed, and a call to it is unknown (`-32602`). byward logs a WARN and writes a `tool_hidden`,
-  `prompt_hidden` or `resource_hidden` audit record once per upstream and name on each replica.
+  `prompt_hidden` or `resource_hidden` audit record once per upstream and name on each replica,
+  for its first 1000 such names; past them, one WARN line says it warns of no further names.
 - **Per caller.** Each caller's lists are fetched with that caller's identity and kept for 1 minute
-  to route their calls; one caller's list never resolves another's call.
+  to route their calls; one caller's list never resolves another's call. A list stays on the replica
+  for an hour after it was last fetched, so a call still resolves through an upstream left out of a
+  list; a caller who lists nothing for an hour frees its lists.
 - **Resource templates** list as empty: a read made from a template cannot be routed by exact lookup.
 - **Long names.** A tool whose prefixed name is over 64 characters stays listed, but some clients
   refuse such names. byward logs a WARN and writes a `tool_name_long` audit record once per upstream
-  and tool on each replica, only for a tool some caller may see. Rename the upstream shorter.
+  and tool on each replica, only for a tool some caller may see, for its first 1000 such tools.
+  Rename the upstream shorter.
 - **Instructions.** `server/discover` and a 2025-11-25 `initialize` carry `instructions`: how names
   are prefixed, and the upstreams the caller's tool permissions give anything of, so an upstream
   whose every tool the caller is refused is not named. An upstream's own instructions are never

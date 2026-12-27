@@ -322,11 +322,16 @@ type listKey struct {
 type upstreamList struct {
 	at    time.Time
 	items []item
-	ok    bool // the upstream answered it; else items are its last good list, for calls only
+	ok    bool      // the upstream answered it; else items are its last good list, for calls only
+	kept  time.Time // when the cache was given it, for listAge; expire keeps it, though it zeroes at
 }
 
-// maxCachedLists bounds the cache; past it, lists older than an hour are dropped, then the oldest.
-const maxCachedLists = 10000
+// maxCachedLists bounds the cache; past it, the oldest list is dropped. listAge is how long a list is
+// kept from its last put, below the cap too (#1169): a caller who stops listing frees its lists.
+const (
+	maxCachedLists = 10000
+	listAge        = time.Hour
+)
 
 // listCache is the callers' last lists, replica-local (ReplicaLocal).
 type listCache struct {
@@ -348,15 +353,14 @@ func (c *listCache) get(k listKey) *upstreamList {
 func (c *listCache) put(k listKey, l *upstreamList) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.now()
+	l.kept = now
 	c.m[k] = l
-	if len(c.m) <= maxCachedLists {
-		return
-	}
 	var oldest listKey
 	for key, v := range c.m {
-		if c.now().Sub(v.at) > time.Hour {
+		if now.Sub(v.kept) > listAge {
 			delete(c.m, key)
-		} else if oldest == (listKey{}) || v.at.Before(c.m[oldest].at) {
+		} else if oldest == (listKey{}) || v.kept.Before(c.m[oldest].kept) {
 			oldest = key
 		}
 	}
@@ -373,7 +377,7 @@ func (c *listCache) expire(caller, upstream string, k *Kind) {
 	defer c.mu.Unlock()
 	for key, l := range c.m {
 		if key.upstream == upstream && key.kind == k && (caller == "" || key.caller == caller) {
-			c.m[key] = &upstreamList{items: l.items, ok: l.ok} // at zero: older than any CacheFor
+			c.m[key] = &upstreamList{items: l.items, ok: l.ok, kept: l.kept} // at zero: older than any CacheFor
 		}
 	}
 }
@@ -391,10 +395,35 @@ func (c *listCache) failed(upstream string, k *Kind) []string {
 	return callers
 }
 
-// onceSet reports each key's first time only.
-type onceSet struct{ m sync.Map }
+// maxOnce bounds a onceSet: an upstream that varies its names cannot grow it, nor the warnings and
+// audit records each new name brings, without bound (#1169). It is the server's bound on the hidden
+// names doctor reads (maxHiddenNames, internal/server/hidden.go), so a name doctor counts as dropped
+// was not warned about either.
+const maxOnce = 1000
+
+// onceSet reports each key's first time only, for at most maxOnce keys. Past them, a new key is never
+// first and is counted in dropped; full is called at the first one.
+type onceSet struct {
+	mu      sync.Mutex
+	m       map[string]struct{}
+	dropped int
+	full    func()
+}
+
+func newOnceSet(full func()) *onceSet { return &onceSet{m: map[string]struct{}{}, full: full} }
 
 func (s *onceSet) first(key string) bool {
-	_, seen := s.m.LoadOrStore(key, true)
-	return !seen
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, seen := s.m[key]; seen {
+		return false
+	}
+	if len(s.m) >= maxOnce {
+		if s.dropped++; s.dropped == 1 {
+			s.full()
+		}
+		return false
+	}
+	s.m[key] = struct{}{}
+	return true
 }
