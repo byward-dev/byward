@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
 
@@ -228,7 +230,8 @@ func TestRunEndsAHungSyncAtItsBoundAndSyncsAgain(t *testing.T) {
 		ms.Hang("Revocations")
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { l.Run(runCtx, slog.New(slog.NewTextHandler(io.Discard, nil)), 2*time.Second); close(done) }()
+		var logs logsink.Buffer
+		go func() { l.Run(runCtx, slog.New(slog.NewTextHandler(&logs, nil)), 2*time.Second); close(done) }()
 		t.Cleanup(func() { cancel(); <-done })
 
 		time.Sleep(MaxStaleness + 3*time.Second)
@@ -255,6 +258,9 @@ func TestRunEndsAHungSyncAtItsBoundAndSyncsAgain(t *testing.T) {
 		}
 		if hung < 2 {
 			t.Errorf("%d hung syncs, want Run to sync again after a hung sync ended", hung)
+		}
+		if out := logs.String(); !strings.Contains(out, "revocation list sync failed") || !strings.Contains(out, context.DeadlineExceeded.Error()) {
+			t.Errorf("logs %q, want the failed sync with the deadline", out)
 		}
 	})
 }

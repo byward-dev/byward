@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -12,6 +14,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/denylist"
 	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // call is one store call a background loop made: which, how long it took and how it ended.
@@ -68,47 +71,54 @@ func (h *hungStore) Take(context.Context, string, string, float64, float64) (boo
 }
 
 // Each of the server's background store loops bounds every call it makes (#1180): on a store that
-// stops answering, a call ends with context.DeadlineExceeded at the bound, and the loop calls again
-// at a later tick instead of staying on the silent connection. The bounds are literals, so moving
+// stops answering, a call ends with context.DeadlineExceeded at the bound and is logged, and the
+// loop calls again at a later tick instead of staying on the silent connection. The bounds are literals, so moving
 // broker.StoreCallTimeout or collectTimeout fails here. Fake time in the bubble.
 func TestEachBackgroundStoreCallEndsAtItsBound(t *testing.T) {
 	// Loaded here: a fixture's t.Fatal must not run on c.run's goroutine.
 	gatewayCfg := loadNoAuthResources(t, gatewayFile(t, map[string]any{"name": "a", "upstream-url": "http://127.0.0.1:1/mcp"}))
 	for _, c := range []struct {
 		name         string
-		run          func(*testing.T, context.Context, *hungStore)
+		run          func(*testing.T, context.Context, *hungStore, *slog.Logger)
 		method       string
 		every, bound time.Duration
+		logged       string // the failure the loop logs
 	}{
 		// Through runBackground, which passes the deny list its bound.
-		{"the deny list's sync", func(_ *testing.T, ctx context.Context, h *hungStore) {
-			runBackground(ctx, h, denylist.New(h, time.Now), discard)
-		}, "Revocations", 5 * time.Second, 5 * time.Second},
+		{"the deny list's sync", func(_ *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) {
+			runBackground(ctx, h, denylist.New(h, time.Now), log)
+		}, "Revocations", 5 * time.Second, 5 * time.Second, "revocation list sync failed"},
 		// Through buildMounts, which passes gateway.Follow its bound.
-		{"the gateway's reading of the other replicas' changes", func(t *testing.T, ctx context.Context, h *hungStore) {
-			_, up, follow, err := buildMounts(ctx, gatewayCfg, make([]*unit, 1), h, discard, Observability{})
+		{"the gateway's reading of the other replicas' changes", func(t *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) {
+			_, up, follow, err := buildMounts(ctx, gatewayCfg, make([]*unit, 1), h, log, Observability{})
 			if err != nil {
 				t.Error(err) // not Fatal: run is on its own goroutine
 				return
 			}
 			defer up.kill()
 			follow(ctx)
-		}, "EventsSince", 2 * time.Second, 5 * time.Second},
-		{"the collection", func(_ *testing.T, ctx context.Context, h *hungStore) { collect(ctx, h, discard) }, "Collect", 5 * time.Minute, time.Minute},
-		{"the restore check", func(_ *testing.T, ctx context.Context, h *hungStore) {
-			watchRestore(ctx, h, discard, audit.New(discard, nil, time.Now), "BYWARD_STORE_POSTGRES_DSN_FILE", "host=db.example")
-		}, "CheckRestore", 5 * time.Second, 5 * time.Second},
-		{"the shared rate limits' sweep", func(_ *testing.T, ctx context.Context, h *hungStore) { sweepRateLimits(ctx, h, discard) }, "SweepRateLimits", time.Second, 5 * time.Second},
+		}, "EventsSince", 2 * time.Second, 5 * time.Second, "reading the gateway list changes of the other replicas failed"},
+		{"the collection", func(_ *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) { collect(ctx, h, log) },
+			"Collect", 5 * time.Minute, time.Minute, "removing expired store rows failed"},
+		{"the restore check", func(_ *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) {
+			watchRestore(ctx, h, log, audit.New(discard, nil, time.Now), "BYWARD_STORE_POSTGRES_DSN_FILE", "host=db.example")
+		}, "CheckRestore", 5 * time.Second, 5 * time.Second, "checking the store for a restore failed"},
+		{"the shared rate limits' sweep", func(_ *testing.T, ctx context.Context, h *hungStore, log *slog.Logger) { sweepRateLimits(ctx, h, log) },
+			"SweepRateLimits", time.Second, 5 * time.Second, "sweeping the shared rate limits failed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := &hungStore{}
+				var logs logsink.Buffer
 				ctx, stop := context.WithCancel(context.Background())
 				done := make(chan struct{})
-				go func() { defer close(done); c.run(t, ctx, h) }()
+				go func() { defer close(done); c.run(t, ctx, h, slog.New(slog.NewTextHandler(&logs, nil))) }()
 				time.Sleep(2*(c.every+c.bound) + time.Second)
 				stop()
 				<-done
+				if out := logs.String(); !strings.Contains(out, c.logged) || !strings.Contains(out, context.DeadlineExceeded.Error()) {
+					t.Errorf("logs %q, want %q with the deadline", out, c.logged)
+				}
 				calls := h.of(c.method)
 				if len(calls) < 2 {
 					t.Fatalf("%d calls, want the loop to call again after a hung call ended", len(calls))
