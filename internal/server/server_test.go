@@ -28,6 +28,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/clientsim"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
@@ -998,7 +999,7 @@ func TestTheServerShowsTheOperatorsConsentPageAndDenyReturnsToTheApp(t *testing.
 	if cres.StatusCode != http.StatusOK || cres.Header.Get("Content-Type") != "text/css; charset=utf-8" {
 		t.Errorf("stylesheet through the server: %d %q", cres.StatusCode, cres.Header.Get("Content-Type"))
 	}
-	form := url.Values{"flow": {html.UnescapeString(string(m[1]))}, "action": {"deny"}}
+	form := clientsim.ConsentForm(html.UnescapeString(string(m[1])), "deny")
 	r, _ = http.NewRequest("POST", ts.URL+"/consent", strings.NewReader(form.Encode()))
 	r.Host = "mcp.example.com"
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

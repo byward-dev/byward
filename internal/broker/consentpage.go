@@ -43,7 +43,7 @@ type consentView struct {
 	ContinueURL string
 }
 
-func (b *Broker) renderConsent(w http.ResponseWriter, r *http.Request, status int, client registration.Client, l login, sealed, notice string) {
+func (b *Broker) renderConsent(w http.ResponseWriter, r *http.Request, client registration.Client, l login, sealed, notice string) {
 	res, ok := b.loginResource(l)
 	if !ok {
 		b.refuseAuthorization(r, audit.Event{Reason: "invalid_target", ClientID: l.ClientID})
@@ -63,7 +63,7 @@ func (b *Broker) renderConsent(w http.ResponseWriter, r *http.Request, status in
 	}
 	v.Raw = requestedScopes(l.Scopes, b.cfg.IdPScopes)
 	pageHeaders(w)
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 	_ = consentTemplate.Execute(w, v)
 }
 

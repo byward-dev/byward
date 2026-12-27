@@ -93,7 +93,7 @@ func (b *Broker) showConsent(w http.ResponseWriter, r *http.Request, client regi
 	b.cfg.Audit.RecordUnauthenticated(r, audit.Event{Name: audit.ConsentShown, Outcome: audit.Success, ClientID: client.ID(),
 		ClientTrust: string(client.Trust())})
 	b.cfg.ObserveConsent(string(client.Trust()), ConsentOutcomeShown)
-	b.renderConsent(w, r, http.StatusOK, client, l, sealed, "")
+	b.renderConsent(w, r, client, l, sealed, "")
 }
 
 // consent handles the page's answer.
@@ -150,7 +150,7 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == actionReview { // Enter in the box: no answer, so nothing is recorded or refused
-		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "Choose Allow or Deny. To allow, first tick the box that says you want to allow this app.")
+		b.renderConsent(w, r, client, l, sealed, "Choose Allow or Deny. To allow, first tick the box that says you want to allow this app.")
 		return
 	}
 	prev, answered, err := b.cfg.Store.PriorAnswer(ctx, hash, now)
@@ -165,13 +165,13 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 	if allow && r.PostForm.Get(confirmField) != confirmValue { // however long the page has been shown
 		known.Reason = refusedUnconfirmed
 		b.refuseAuthorization(r, known)
-		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "To allow, first tick the box that says you want to allow this app, then choose Allow.")
+		b.renderConsent(w, r, client, l, sealed, "To allow, first tick the box that says you want to allow this app, then choose Allow.")
 		return
 	}
 	if allow && now.Sub(time.UnixMilli(f.Shown)) < ConsentDelay {
 		known.Reason = refusedTooSoon
 		b.refuseAuthorization(r, known)
-		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "Take a moment to check the details, then choose again.")
+		b.renderConsent(w, r, client, l, sealed, "Take a moment to check the details, then choose again.")
 		return
 	}
 	// PriorAnswer was a fast path; this records the answer, or returns the one another request (at

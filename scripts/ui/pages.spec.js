@@ -142,7 +142,10 @@ test('Enter in the confirmation box answers nothing, ticked or not', async ({ pa
   await advance(page, '1s');
   for (const tick of [false, true]) {
     await confirmBox(page).focus();
-    if (tick) await page.keyboard.press('Space');
+    if (tick) {
+      await page.keyboard.press('Space');
+      await expect(confirmBox(page)).toBeChecked();
+    }
     const answer = page.waitForResponse((r) => r.url().endsWith('/consent'));
     await page.keyboard.press('Enter');
     const res = await answer;

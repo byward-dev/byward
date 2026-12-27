@@ -849,7 +849,7 @@ func TestConsentRejectsAnUnreadableAnswer(t *testing.T) {
 // A flow that expires between its opening and the answer's record is refused as expired, not as a
 // proxy failure: the flow opens on the consent box's clock, the answer is recorded at a later reading.
 func TestAnAnswerAsItsFlowExpiresIsRefusedAsExpired(t *testing.T) {
-	for _, action := range []string{"allow", "deny"} {
+	for _, action := range []string{"allow", "deny", actionReview} {
 		t.Run(action, func(t *testing.T) {
 			var e *env
 			var skew time.Duration // the broker's clock ahead of the consent box's
