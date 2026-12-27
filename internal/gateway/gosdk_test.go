@@ -374,24 +374,6 @@ func TestAGoSDKUpstreamStaysModernAfterACallerWhoseMetaItRefuses(t *testing.T) {
 	}
 }
 
-// onAck tells acked, once, as a listen's acknowledgement is written.
-type onAck struct {
-	http.ResponseWriter
-	acked chan<- struct{}
-}
-
-func (w onAck) Write(b []byte) (int, error) {
-	if strings.Contains(string(b), "notifications/subscriptions/acknowledged") {
-		select {
-		case w.acked <- struct{}{}:
-		default:
-		}
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-func (w onAck) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
-
 // #1122: a real 2026-07-28 upstream, go-sdk's, hears the gateway's listen as one of its clients', and
 // the list change it then sends, as its tools change, reaches the caller's client, go-sdk's too,
 // through the client's own listen. The wire shapes of both listens are the SDK's.
@@ -402,7 +384,14 @@ func TestAGoSDKUpstreamsListChangeReachesTheGoSDKClient(t *testing.T) {
 	})
 	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true})
 	acked := make(chan struct{}, 1)
-	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sdk.ServeHTTP(onAck{w, acked}, r) })
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // go-sdk flushes through Unwrap
+		sdk.ServeHTTP(changeOnAck{w, func() {
+			select {
+			case acked <- struct{}{}:
+			default:
+			}
+		}}, r)
+	})
 	g := New(Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: up}},
 		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
 	g.c.Resource, g.c.Changes = "g", NewHub()

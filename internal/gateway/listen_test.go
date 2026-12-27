@@ -60,15 +60,22 @@ func listen(t *testing.T, srv *httptest.Server, subject, filter string) *http.Re
 // returns its later events as they come.
 func openListen(t *testing.T, srv *httptest.Server, subject, filter, ack string) <-chan string {
 	t.Helper()
+	data, _ := openedListen(t, srv, subject, filter, ack)
+	return data
+}
+
+// openedListen is openListen, with the close of the listen's stream.
+func openedListen(t *testing.T, srv *httptest.Server, subject, filter, ack string) (data <-chan string, closeIt func()) {
+	t.Helper()
 	resp := listen(t, srv, subject, filter)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" || resp.Header.Get("X-Accel-Buffering") != "no" {
 		t.Fatalf("listen: %d %v", resp.StatusCode, resp.Header)
 	}
-	data := ssedata.Read(resp.Body)
+	data = ssedata.Read(resp.Body)
 	if got := next(t, data); got != acknowledged(ack) {
 		t.Fatalf("first event %s, want the acknowledgement %s", got, acknowledged(ack))
 	}
-	return data
+	return data, func() { _ = resp.Body.Close() }
 }
 
 // listenGateway is a gateway with a hub, served to callers whose tokens live for ttl.

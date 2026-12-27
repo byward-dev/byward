@@ -12,6 +12,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // upstreamListen is a caller's subscriptions/listen to one 2026-07-28 upstream (ADR-0036 §10 as
@@ -27,10 +28,13 @@ type upstreamListen struct {
 // upstreamListenParams are the params of an upstream listen: every list change byward tells clients
 // of (listenKeys), with the probe's _meta, byward's own, never a client's (#1168): what one client's
 // stream asked for is not what the next one asks.
-var upstreamListenParams = map[string]json.RawMessage{
-	"notifications": json.RawMessage(`{"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}`),
-	"_meta":         probeMeta,
-}
+var upstreamListenParams = func() map[string]json.RawMessage {
+	every := map[string]bool{}
+	for _, l := range listenKeys {
+		every[l.key] = true
+	}
+	return map[string]json.RawMessage{"notifications": answer.Encode(every), "_meta": probeMeta}
+}()
 
 // errListenEnded is an upstream listen that ended without an error of its own.
 var errListenEnded = errors.New("its listen ended")
@@ -66,7 +70,9 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 	}
 	l := st.listens[req.caller]
 	if l == nil {
-		base := context.WithoutCancel(req.r.Context()) // the caller's identity, past the stream that started it
+		// The caller's identity, past the stream that started it, as listDetached's (retry.go); this
+		// is the 2nd copy.
+		base := context.WithoutCancel(req.r.Context())
 		if st.detach != nil {
 			base = st.detach(base)
 		}
@@ -105,6 +111,20 @@ func (st *upstreamState) unhold(caller string, l *upstreamListen) {
 	st.endListen(caller, l)
 }
 
+// finish ends l, the caller's listen, for the identity id that has ended, and reports whether it did:
+// not when a stream with a newer identity joined it since id was read, which goes on. Checked under
+// st.mu, where holdListen joins it, so a stream never joins a listen that has ended: one that opens
+// later finds none and starts its own.
+func (st *upstreamState) finish(caller string, l *upstreamListen, id resource.Identity) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !l.id.ExpiresAt.Equal(id.ExpiresAt) {
+		return false
+	}
+	st.endListen(caller, l)
+	return true
+}
+
 // endListen stops l, the caller's listen, and forgets it unless another took its place. st.mu is held.
 func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 	l.stop()
@@ -121,8 +141,11 @@ func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *upstreamListen) {
 	wait := newBackoff(st.retryFirst, st.retryMax)
 	for {
-		if _, _, ok := st.acting(l); !ok {
-			return
+		if id, _, ok := st.acting(l); !ok {
+			if st.finish(req.caller, l, id) {
+				return
+			}
+			continue
 		}
 		legacy, err := st.isLegacy(st.c, req)
 		if err == nil && legacy { // a 2025-11-25 upstream: its sessions' GET listeners hear it (listener.go)
@@ -176,13 +199,7 @@ func (st *upstreamState) listenOnce(ctx context.Context, req request, l *upstrea
 	}
 	lctx, cancel := context.WithCancel(sub.Context()) // ctx's, through subContext
 	defer cancel()
-	sub = sub.WithContext(lctx)
-	sw := newStream(maxListenBytes)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		sw.end(st.c.serve(sw, sub))
-	}()
+	sw, done := st.c.streamed(sub.WithContext(lctx), maxListenBytes)
 	watch := make(chan struct{})
 	go func() { // the deny list is asked every keepAlive while the listen is open, as a client's stream asks it
 		t := time.NewTicker(st.keepAlive)
@@ -222,7 +239,7 @@ func (st *upstreamState) listenOnce(ctx context.Context, req request, l *upstrea
 		case res.Error == nil: // completed at once, as a server that holds no listen does
 			return false, errListenEnded
 		}
-		return methodNotFound(res.Error), fmt.Errorf("it answered the listen with %s", res.Error)
+		return errorCode(res.Error) == mcpmessage.CodeMethodNotFound, fmt.Errorf("it answered the listen with %s", res.Error)
 	}
 	if ct != "text/event-stream" {
 		return false, fmt.Errorf("it answered the listen with %q, not an event stream", ct)
@@ -234,11 +251,11 @@ func (st *upstreamState) listenOnce(ctx context.Context, req request, l *upstrea
 		}
 		switch e.Kind() {
 		case mcpmessage.KindResponse: // the listen's own answer: its completion, or an error
-			if methodNotFound(e.Error) {
+			if errorCode(e.Error) == mcpmessage.CodeMethodNotFound {
 				refused = true
 			}
 			return false
-		case mcpmessage.KindNotification:
+		case mcpmessage.KindNotification: // as hear reads one (listener.go); this is the 2nd copy
 			noun, ok := strings.CutPrefix(e.Method, "notifications/")
 			noun, ok2 := strings.CutSuffix(noun, "/list_changed")
 			if k := kindNamed(noun); ok && ok2 && k != nil {
@@ -254,12 +271,4 @@ func (st *upstreamState) listenOnce(ctx context.Context, req request, l *upstrea
 		err = errListenEnded
 	}
 	return false, err
-}
-
-// methodNotFound reports whether a JSON-RPC error is "Method not found".
-func methodNotFound(raw json.RawMessage) bool {
-	var e struct {
-		Code int `json:"code"`
-	}
-	return raw != nil && json.Unmarshal(raw, &e) == nil && e.Code == mcpmessage.CodeMethodNotFound
 }

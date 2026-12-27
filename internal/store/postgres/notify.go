@@ -111,9 +111,9 @@ func (l *listener) wake(replica string) {
 	}
 }
 
-// run LISTENs until ctx ends, connecting again after a loss. It backs off as the gateway's retries
-// do (gateway/retry.go; gateway/listener.go is the 2nd copy, this the 3rd: one min and a select
-// each, in two packages, so not shared).
+// run LISTENs until ctx ends, connecting again after a loss. It backs off as the gateway's loops do
+// (gateway/backoff.go, which they share; this copy is in another package, one min and a select, so
+// not shared).
 func (l *listener) run(ctx context.Context) {
 	wait := listenRetryFirst
 	for {

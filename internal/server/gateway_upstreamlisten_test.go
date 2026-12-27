@@ -13,7 +13,9 @@ import (
 )
 
 // listeningUpstream is h, a 2026-07-28 upstream, that also holds a subscriptions/listen open: it
-// acknowledges it, tells opened, and then sends each message of notices on it.
+// acknowledges it, tells opened, and then sends each message of notices on it. It is the gateway
+// package's listenedUpstream (internal/gateway/upstreamlisten_test.go) over a real handler; this is
+// the 2nd copy.
 func listeningUpstream(h http.HandlerFunc, opened chan<- struct{}, notices <-chan string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)

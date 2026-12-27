@@ -629,17 +629,14 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		return response{}, false, err
 	}
 	x := &exchange{st: st, c: c, s: s, id: id, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
-		sw: newStream(limit), limit: limit, handled: make(chan struct{}), events: make(chan event, 2), resume: make(chan struct{}, 1)}
+		limit: limit, events: make(chan event, 2), resume: make(chan struct{}, 1)}
 	if mayPark {
 		x.unbind = context.AfterFunc(req.r.Context(), cancel)
 	}
 	if s.adopted {
 		x.relay = req.relay
 	}
-	go func() {
-		defer close(x.handled)
-		x.sw.end(c.serve(x.sw, sub))
-	}()
+	x.sw, x.handled = c.streamed(sub, limit)
 	<-x.sw.ready
 	switch {
 	case x.sw.status == http.StatusNotFound && s.id != "":
@@ -1126,6 +1123,19 @@ type stream struct {
 	pw        *io.PipeWriter
 	limit, n  int64
 	over      atomic.Bool
+}
+
+// streamed runs c's handler for sub on a goroutine of its own, into a new stream of at most limit
+// bytes, and returns the stream and a channel closed once the handler has returned. The caller reads
+// it from <-sw.ready on, and ends it with sw.abandon, then sub's cancellation, then <-done: a call
+// (call), a session's GET (hear) and an upstream listen (listenOnce).
+func (c conn) streamed(sub *http.Request, limit int64) (sw *stream, done chan struct{}) {
+	sw, done = newStream(limit), make(chan struct{})
+	go func() {
+		defer close(done)
+		sw.end(c.serve(sw, sub))
+	}()
+	return sw, done
 }
 
 func newStream(limit int64) *stream {

@@ -164,18 +164,13 @@ func (st *upstreamState) hear(ctx context.Context, s *legacySession, id *resourc
 	if id != nil {
 		ctx = resource.WithIdentity(ctx, *id)
 	}
-	sub, err := legacyRequest(ctx, s, http.MethodGet, nil) // the stream scaffold is call's (legacyup.go); this is the 2nd copy
+	sub, err := legacyRequest(ctx, s, http.MethodGet, nil)
 	if err != nil {
 		return 0, err
 	}
 	sub.Header.Set("Accept", "text/event-stream")
 	gctx, cancel := context.WithCancel(sub.Context())
-	sw := newStream(maxListenBytes)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		sw.end(st.c.serve(sw, sub.WithContext(gctx)))
-	}()
+	sw, done := st.c.streamed(sub.WithContext(gctx), maxListenBytes)
 	defer func() {
 		sw.abandon()
 		cancel()
