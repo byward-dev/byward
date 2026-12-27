@@ -90,7 +90,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"CloseEndsTheListeningConnection", closeEndsTheListeningConnection},
 		{"OnlyBehindATransactionPoolerAReplicaWarnsThatNoNotificationArrives", onlyBehindATransactionPoolerAReplicaWarnsThatNoNotificationArrives},
 		{"ABoundedCallToAStalledServerEndsAtItsBound", aBoundedCallToAStalledServerEndsAtItsBound},
-		{"ASilentConnectionDoesNotKeepTheDenyListStale", aSilentConnectionDoesNotKeepTheDenyListStale},
+		{"APoolOfSilentConnectionsDoesNotKeepTheDenyListStale", aPoolOfSilentConnectionsDoesNotKeepTheDenyListStale},
 	}
 	// A swept table's case must run, or the walk would pass on a sweep nothing tests.
 	ours := map[string]bool{}

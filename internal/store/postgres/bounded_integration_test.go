@@ -169,7 +169,7 @@ func (c *countingRevocations) Revocations(ctx context.Context) ([]store.Revocati
 // MaxStaleness old: it keeps accepting tokens throughout, instead of refusing every token from then
 // on (#1180). The pool holds poolConns idle connections at the cut, as after a burst on a replica
 // with many cores: each must be given up quickly, not one per sync.
-func aSilentConnectionDoesNotKeepTheDenyListStale(t *testing.T, srv *server) {
+func aPoolOfSilentConnectionsDoesNotKeepTheDenyListStale(t *testing.T, srv *server) {
 	db := srv.newDatabase(t)
 	p := stallingProxy(t, net.JoinHostPort(srv.Host, srv.Port))
 	u, err := url.Parse(srv.dsn(db))

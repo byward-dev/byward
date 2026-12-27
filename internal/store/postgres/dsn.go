@@ -47,7 +47,7 @@ func parseDSN(dsn string, allowPlaintext bool) (*pgxpool.Config, error) {
 }
 
 // pingTimeout is how long the pool waits for the ping it sends a connection idle for over a second
-// before handing it out, unless the DSN's pool_ping_timeout says otherwise. pgx's default, none,
+// before handing it out, unless the DSN gives a non-zero pool_ping_timeout. pgx's default, none,
 // lets the ping on a silent connection take the caller's whole bound, so one call gives up one
 // silent connection: after a failover a pool of many idle connections then outlasts the deny
 // list's MaxStaleness, and every token is refused. With it, one call gives up several and acquires

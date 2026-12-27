@@ -113,8 +113,11 @@ func TestEveryMethodHonoursHang(t *testing.T) {
 				}
 				s.Fail(nil, name)
 				s.Resume(name)
-				if err := call(s, name); errors.Is(err, context.DeadlineExceeded) {
-					t.Errorf("%s after Resume: %v, want it to answer", name, err)
+				again, cancelAgain := context.WithTimeout(context.Background(), time.Minute)
+				defer cancelAgain()
+				start = time.Now()
+				if err := callIn(s, again, name); errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 0 {
+					t.Errorf("%s after Resume: %v after %v, want it to answer at once", name, err, time.Since(start))
 				}
 			})
 		})
