@@ -90,8 +90,10 @@ func TestDevelopmentModeAcceptsEveryWeakerDSN(t *testing.T) {
 // literal.
 func TestThePoolsPingTimeoutIsASecondUnlessTheDSNGivesOne(t *testing.T) {
 	for dsn, want := range map[string]time.Duration{
-		dsnBase + "sslmode=disable":                      time.Second,
-		dsnBase + "sslmode=disable pool_ping_timeout=3s": 3 * time.Second,
+		dsnBase + "sslmode=disable":                       time.Second,
+		dsnBase + "sslmode=disable pool_ping_timeout=3s":  3 * time.Second,
+		dsnBase + "sslmode=disable pool_ping_timeout=0":   time.Second,  // pgx's "none" reads as unset
+		dsnBase + "sslmode=disable pool_ping_timeout=-1s": -time.Second, // none, as an operator asks for it
 	} {
 		cfg, err := parseDSN(dsn, true)
 		if err != nil {
