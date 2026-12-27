@@ -122,7 +122,9 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    Enter in the box submits the form with its default button (implicit submission), which would be
    Deny, the first: the form's first button is a hidden one with `action=review`, which byward takes
    as no answer and answers with the page again. A disabled default button would not do: Chromium
-   then presses the next one. It keeps `script-src 'none'`. It does not stop a lure that leads the user to click at both
+   then presses the next one. The box sits inside its label with no `id`, and nothing on the page is
+   a fragment target, so an `/authorize` URL ending `#confirm` neither scrolls to the box nor focuses
+   it. It keeps `script-src 'none'`. It does not stop a lure that leads the user to click at both
    positions in turn; security-posture.md lists that under Known gaps.
 8. **Deny** returns `access_denied` with `state` and `iss` to a validated redirect URI only; anything
    else gets an error page.
@@ -139,7 +141,7 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
 - **Known gap:** ASVS 10.7.3 (L2, user review and revocation) is met only through the operator until
   the v0.2 page; the security-posture page says so.
 - **Known gap (#1178):** the confirmation box stops one click and a double click at one spot from
-  allowing; a lure that leads the user to click at the box and then at Allow still can.
+  allowing; a lure that leads the user to click at the box or its label and then at Allow still can.
 - Users in ephemeral or mobile browser sessions may see the page more often; that is the safe outcome.
 - Without tenant-wide admin consent, users see Entra's consent after ours; the Entra setup guide (F10)
   recommends admin consent and covers publisher verification and user assignment.
