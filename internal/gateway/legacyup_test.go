@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 )
@@ -191,6 +194,97 @@ func TestAVerdictIsKeptForEraForThenAskedAgain(t *testing.T) {
 	post(g, "tools/call", `"name":"l_x"`, time.Time{})
 	if _, _, probes := l.Record(); probes != 2 {
 		t.Errorf("%d probes once EraFor ran out, want 2", probes)
+	}
+}
+
+// strictUpstream is a 2026-07-28 upstream, f, as strict as the protocol lets one be: a request
+// whose _meta does not give the protocol version and the client capabilities as an object gets
+// -32602, so a 2025-11-25 initialize does too. The first badProbes server/discovers get the 400 of
+// a server outside a session; probes is the _meta of each.
+type strictUpstream struct {
+	f         *fakeUpstream
+	mu        sync.Mutex
+	badProbes int
+	probes    []string
+}
+
+func (s *strictUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"params"`
+	}
+	_ = json.Unmarshal(body, &m)
+	if m.Method == "server/discover" {
+		b, _ := json.Marshal(m.Params.Meta)
+		s.mu.Lock()
+		s.probes = append(s.probes, string(b))
+		bad := len(s.probes) <= s.badProbes
+		s.mu.Unlock()
+		if bad {
+			http.Error(w, "no session", http.StatusBadRequest)
+			return
+		}
+	}
+	var caps map[string]json.RawMessage
+	if m.ID != nil && (string(m.Params.Meta[metaPrefix+"protocolVersion"]) != `"`+Version+`"` ||
+		json.Unmarshal(m.Params.Meta[metaPrefix+"clientCapabilities"], &caps) != nil || caps == nil) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: _meta"}}`, m.ID)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	s.f.ServeHTTP(w, r)
+}
+
+// strictGateway is a gateway resource over one upstream, a strict 2026-07-28 one listing the tool x.
+func strictGateway(t *testing.T, clock *fakeclock.Clock, up *strictUpstream) *Gateway {
+	t.Helper()
+	g, _ := newGateway(t, clock.Now)
+	c := g.c
+	c.Upstreams = []Upstream{{Name: "a", Handler: up, URL: "https://a.example/mcp"}}
+	return New(c)
+}
+
+// The era probe is byward's own (#1168): its _meta is the protocol version, byward's client info and
+// no client capabilities, as the stdio bridge's probe has it, never the caller's. A caller whose
+// _meta a strict 2026-07-28 upstream refuses gets that for its own request, and the upstream stays
+// modern for every caller: another caller still lists its tools.
+func TestTheEraProbeSendsBywardsOwnMetaNeverTheCallers(t *testing.T) {
+	up := &strictUpstream{f: &fakeUpstream{name: "a", tools: []string{"x"}}}
+	g := strictGateway(t, fakeclock.New(time.Now()), up)
+	junk := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":"junk","x-junk":{"a":1}}`
+	postMeta(g, resource.Identity{Subject: "tid:mallory", PrincipalType: resource.PrincipalUser}, junk, "tools/list", "")
+	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"a_x"}) {
+		t.Errorf("another caller listed %v, want a_x", listed(t, Tools, out))
+	}
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	want := `{"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"byward-gateway","version":"1"},"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`
+	if len(up.probes) != 1 || up.probes[0] != want {
+		t.Errorf("probes with _meta %v, want one, with %s", up.probes, want)
+	}
+}
+
+// A 2025-11-25 verdict whose initialize the upstream refuses is dropped (#1168): the request finds
+// the upstream unavailable, and the next one probes again within EraFor, so one mistaken verdict
+// does not hide a 2026-07-28 upstream's tools for the whole of EraFor.
+func TestARefusedInitializeDropsTheVerdict(t *testing.T) {
+	up := &strictUpstream{f: &fakeUpstream{name: "a", tools: []string{"x"}}, badProbes: 1}
+	g := strictGateway(t, fakeclock.New(time.Now()), up)
+	if _, out := post(g, "tools/list", "", time.Time{}); len(listed(t, Tools, out)) != 0 {
+		t.Fatalf("listed %v after a probe the upstream refused with 400, want nothing", listed(t, Tools, out))
+	}
+	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"a_x"}) {
+		t.Errorf("the next list, within EraFor, listed %v; want a_x", listed(t, Tools, out))
+	}
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if len(up.probes) != 2 {
+		t.Errorf("%d probes, want 2: the refused initialize drops the verdict", len(up.probes))
 	}
 }
 
