@@ -33,7 +33,10 @@ Gateway mode is being built in slices. What v0.9.0 serves:
     list key that is not `true` or `false`, gets `-32602`. The listen ends when the client closes it,
     or with its completion result (`"resultType":"complete"`) once the caller's token expires, once
     it is revoked (checked at each change and each 15 s keep-alive), or at shutdown;
-  - a 2025-11-25 client's `subscriptions/listen` gets `-32601`: its session's `GET` stream listens.
+  - a 2025-11-25 client's `subscriptions/listen` gets `-32601`: its session's `GET` stream listens;
+  - a 2026-07-28 upstream's answer that asks the client for input (`input_required`) reaches the
+    client as the upstream gave it, and the client's retry, at any replica, reaches the upstream with
+    the upstream's `requestState` untouched.
 - **2026-07-28 and 2025-11-25 HTTP upstreams,** to clients of either version. byward asks each
   upstream `server/discover` before its first request and keeps the answer for 10 minutes; an
   upstream that gives no verdict (no answer, an unreadable one, or an HTTP status other than `200`,
@@ -65,6 +68,17 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   upstream sends on that stream is answered in the session: a `ping` with its empty result, an
   `elicitation/create` with `-32602`, since no call waits on that stream to route it to, and any other
   request with `-32601`.
+- **A 2026-07-28 upstream's list changes, heard through a listen.** While a caller has a client
+  stream open at a replica, a 2025-11-25 session's `GET` stream or a `subscriptions/listen`, that
+  replica holds one `subscriptions/listen` of its own, as the caller, to each 2026-07-28 HTTP upstream
+  that serves the caller: one per caller and upstream, however many streams the caller opens. It
+  asks for every list kind, with byward's own `_meta`, and counts against the upstream's stream cap.
+  It ends with the caller's last stream there, at shutdown, or once the caller's token has expired or
+  is revoked (checked every 15 s); one the upstream ends or fails is opened again after 1 second,
+  then twice as long each time, up to 30 seconds. An upstream that answers it `404`, `405` or
+  `-32601` is not asked again for 10 minutes, and its changes reach clients when their lists expire.
+  Each replica with a stream of the caller holds its own, so a change may reach a stream on another
+  replica twice.
 - **A 2025-11-25 upstream's elicitation, passed to a 2025-11-25 client.** In a sealed session, the
   upstream is offered elicitation as the client declared it (`form`, `url`), and never roots or
   sampling. An `elicitation/create` it sends during a call reaches the client on that call's event
@@ -84,11 +98,11 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   one that does not hold the call hands it over through the store
   ([parked gateway calls](postgres.md#parked-gateway-calls)).
 - **List changes on every replica.** A change one replica hears, from a 2025-11-25 upstream or from
-  a left-out upstream that answers again, reaches the caller's 2025-11-25 sessions and 2026-07-28
-  listens on every replica within a few seconds, through the store. Without authentication there is no store, so a change
-  reaches only the replica that heard it. A 2026-07-28 upstream's change is not heard, nor a stdio
-  upstream's: a client's list of it is fetched anew when it expires (see the known gaps in the
-  [security posture](../security-posture.md#known-gaps)).
+  a 2026-07-28 upstream (above), or from a left-out upstream that answers again, reaches the
+  caller's 2025-11-25 sessions and 2026-07-28 listens on every replica within a few seconds, through
+  the store. Without authentication there is no store, so a change reaches only the replica that
+  heard it. A stdio upstream's change is not heard: a client's list of it is fetched anew when it
+  expires.
 - **Its own streams capped:** at most 256 open at once per gateway resource and process, a session's
   `GET` stream or a `subscriptions/listen`, beside each upstream's own caps
   ([rate limits](../reference/rate-limits.md#mcp-in-flight-caps)).
@@ -122,7 +136,6 @@ Gateway mode is being built in slices. What v0.9.0 serves:
 
 | Planned | Issue |
 |---|---|
-| `list_changed` and requests for input from 2026-07-28 upstreams | [#1122](https://github.com/byward-dev/byward/issues/1122) |
 | The search view (`tools-view: search`) | [#981](https://github.com/byward-dev/byward/issues/981) |
 
 ## 1. Write the resources file
@@ -296,6 +309,10 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   over 256 characters, or it ended the sealed one), the client's answer could reach another replica,
   which does not hold that session, so the elicitation gets `-32602`
   ([security posture](../security-posture.md#known-gaps), [#978](https://github.com/byward-dev/byward/issues/978)).
+- **A gateway resource in front of another byward's gateway resource refuses its parked calls'
+  states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's
+  answer is refused as `-32602` here and the call ends without the user's input
+  ([security posture](../security-posture.md#known-gaps)).
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
   8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.

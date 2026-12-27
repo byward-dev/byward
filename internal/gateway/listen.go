@@ -22,7 +22,8 @@ var listenKeys = []struct {
 // kinds of list change it honours, then tells the stream of each change to one of those lists of its
 // caller, or to a public list, until the client closes the stream. Byward ends it with its completion
 // result when the caller's token expires or is revoked, or at shutdown. A gateway without a hub hears
-// no change, so it serves no listen.
+// no change, so it serves no listen. While it is open, its caller holds a listen to each 2026-07-28
+// upstream (holdListens), whose list changes it hears.
 func (g *Gateway) serveListen(w http.ResponseWriter, req request) {
 	kinds, honoured, ok := listenFilter(req.params["notifications"])
 	if !ok {
@@ -35,6 +36,7 @@ func (g *Gateway) serveListen(w http.ResponseWriter, req request) {
 	}
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, req.caller) // before the acknowledgement: no change is missed after it
 	defer cancel()
+	defer g.holdListens(req)() // its caller's listens to 2026-07-28 upstreams, which hear their changes
 	meta := map[string]any{"io.modelcontextprotocol/subscriptionId": req.id}
 	s := mcpstream.Start(req.r.Context(), w)
 	ack := answer.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",

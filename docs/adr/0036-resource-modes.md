@@ -14,8 +14,9 @@
   where tool groups place a tool, the instructions, the name-length warning); amended 2026-12-18
   (#971, after #970: §14, no GET listener in a stdio upstream's session); amended 2026-12-18 (#1011:
   §6, resource URIs inside results); amended 2026-12-18 (#978: §3, the last build step); amended
-  2026-12-27 (#1053: §14, a cap refusal's reason is `busy`); amended 2026-12-28 (#1184: §15, a
-  refused `requestState` is audited as a failure)
+  2026-12-27 (#1053: §14, a cap refusal's reason is `busy`); amended 2026-12-27 (#1122: §10, the
+  core's listens to 2026-07-28 upstreams); amended 2026-12-28 (#1184: §15, a refused
+  `requestState` is audited as a failure)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -609,6 +610,24 @@ decides something):
         resource (finding P2, phase 2).
       - A modern client hears `list_changed` through `subscriptions/listen`, which the prototype does
         not serve. (Status: served since #979.)
+      - _Amended 2026-12-27 (#1122):_ **the core holds a `subscriptions/listen` to each modern HTTP
+        upstream per caller with a client stream open on the replica,** a legacy client's GET stream
+        or a modern client's listen, to hear that upstream's `list_changed` as a legacy session's GET
+        listener hears a legacy one's. One per caller and upstream, however many streams the caller
+        opens, so a caller holds no more upstream listens than client streams; started by the first
+        stream and stopped with the last, at shutdown, or once the caller's newest token has expired
+        or is revoked, which it asks before each listen and at each keep-alive. It is the caller's
+        request, with byward's own `_meta` and every list kind, and counts against the upstream's
+        stream cap (§15). One that ends or fails is opened again after the retries' backoff (§5); an
+        upstream that refuses it (`404`, `405`, `-32601`) is not asked again within the era verdict's
+        time. A stdio upstream gets none (§14 as amended). What it hears is announced as a legacy
+        upstream's change is: the replica drops the caller's list, tells its own streams and publishes
+        the event. Each replica with a stream of the caller holds its own listen, so a stream may be
+        told of one change twice, once by its replica and once through the store: a `list_changed` is
+        a hint to list again, so a second one costs a list. _Rejected:_ one listen per upstream for
+        every caller (an upstream's list is per caller, §20, and the listen carries the caller's
+        identity); a listen per client stream (an upstream's stream slots would follow the clients'
+        count).
       - **The events cursor** (the structure review at acceptance): events are read so that one
         committed out of order is not missed (§17's requirements, P5-7), and a replica whose events
         went back (its cursor above the newest event's number, or a number it read now holding

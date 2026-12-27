@@ -36,6 +36,7 @@ func (g *Gateway) serveStream(w *clientWriter, r *http.Request) bool {
 	w.unbounded() // quiet until its first change or keep-alive, whose write sets its own deadline
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, st.Caller)
 	defer cancel()
+	defer g.holdListens(request{r: r, caller: st.Caller, version: Version})() // as a listen's (serveListen)
 	g.streamChanges(r, mcpstream.Start(r.Context(), w), changes, func(c ListChange) [][]byte { return notices(c, kinds, nil) })
 	return true
 }

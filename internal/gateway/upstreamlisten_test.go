@@ -1,0 +1,371 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/ssedata"
+	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/upstream/answer"
+)
+
+// listenedUpstream is a 2026-07-28 upstream that holds each subscriptions/listen open, acknowledged,
+// and sends on a subject's open listen each message send gives it ("" ends that listen instead).
+// refuse answers a listen with that HTTP status; notFound, with a JSON-RPC "Method not found". It
+// records the subject and the body of each listen.
+type listenedUpstream struct {
+	refuse   int
+	notFound bool
+	legacy   bool // it answers server/discover HTTP 400, as a 2025-11-25 server
+	mu       sync.Mutex
+	notices  map[string]chan string
+	subjects []string
+	bodies   []string
+	open     int
+}
+
+// to is the channel of subject's listens.
+func (f *listenedUpstream) to(subject string) chan string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.notices == nil {
+		f.notices = map[string]chan string{}
+	}
+	if f.notices[subject] == nil {
+		f.notices[subject] = make(chan string)
+	}
+	return f.notices[subject]
+}
+
+func (f *listenedUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case bytes.Contains(body, []byte(`"server/discover"`)) && f.legacy:
+		http.Error(w, "no session", http.StatusBadRequest)
+		return
+	case bytes.Contains(body, []byte(`"server/discover"`)):
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"]}}`))
+		return
+	case !bytes.Contains(body, []byte(`"subscriptions/listen"`)):
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","tools":[]}}`))
+		return
+	}
+	id, _ := resource.IdentityFrom(r.Context())
+	f.mu.Lock()
+	f.subjects, f.bodies = append(f.subjects, id.Subject), append(f.bodies, string(body))
+	f.mu.Unlock()
+	switch {
+	case f.refuse != 0:
+		http.Error(w, "no", f.refuse)
+		return
+	case f.notFound:
+		writeJSON(w, http.StatusOK, answer.Error(json.RawMessage(subID), -32601, "Method not found"))
+		return
+	}
+	notices := f.to(id.Subject)
+	f.mu.Lock()
+	f.open++
+	f.mu.Unlock()
+	defer func() { f.mu.Lock(); f.open--; f.mu.Unlock() }()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{}}\n\n"))
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg := <-notices:
+			if msg == "" {
+				return
+			}
+			if _, err := w.Write([]byte("event: message\ndata: " + msg + "\n\n")); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// state is the subjects of the listens f got, and how many are open now.
+func (f *listenedUpstream) state() (subjects []string, open int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.subjects), f.open
+}
+
+// listenedGateway is a gateway over f, upstream a, with a hub, served to callers whose tokens live
+// for ttl; edit changes its configuration first.
+func listenedGateway(t *testing.T, f http.Handler, ttl time.Duration, edit func(*Config)) (*Gateway, *httptest.Server) {
+	t.Helper()
+	c := Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: f}}, Resource: "g", Changes: NewHub(),
+		ListTimeout: time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100,
+		RetryFirst: time.Millisecond, RetryMax: 20 * time.Millisecond, EraFor: time.Hour}
+	if edit != nil {
+		edit(&c)
+	}
+	g := New(c)
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	return g, streamServer(t, g, ttl)
+}
+
+// upstreamListenBody is the body of every upstream listen: every list kind, and byward's own _meta,
+// never a client's.
+const upstreamListenBody = `{"id":1,"jsonrpc":"2.0","method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"notifications":{"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}}}`
+
+// opened opens subject's listen at srv and returns its stream's close.
+func opened(t *testing.T, srv *httptest.Server, subject string) (data <-chan string, closeIt func()) {
+	t.Helper()
+	resp := listen(t, srv, subject, allLists)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("listen: %d", resp.StatusCode)
+	}
+	data = ssedata.Read(resp.Body)
+	if got := next(t, data); got != acknowledged(allListsAck) {
+		t.Fatalf("first event %s, want the acknowledgement", got)
+	}
+	return data, func() { _ = resp.Body.Close() }
+}
+
+// ADR-0036 §10 as amended (#1122): a caller with a client stream open holds one listen to each
+// 2026-07-28 HTTP upstream, as the caller, with byward's own params: however many streams it opens,
+// one; it ends with the caller's last stream. Each caller holds its own.
+func TestACallerHoldsOneUpstreamListenWhileItsStreamsAreOpen(t *testing.T) {
+	f := &listenedUpstream{}
+	g, srv := listenedGateway(t, f, time.Hour, nil)
+	_, closeA1 := opened(t, srv, "alice")
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	_, closeA2 := opened(t, srv, "alice")
+	_, closeB := opened(t, srv, "bob")
+	waitFor(t, func() bool { _, open := f.state(); return open == 2 })
+	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice", "bob"}) {
+		t.Errorf("listens of %v, want one of alice's, one of bob's", subjects)
+	}
+	f.mu.Lock()
+	for _, b := range f.bodies {
+		if b != upstreamListenBody {
+			t.Errorf("listen body %s, want %s", b, upstreamListenBody)
+		}
+	}
+	f.mu.Unlock()
+	closeA1()
+	waitFor(t, func() bool { return g.c.Changes.subscribers() == 2 }) // alice's first stream has ended
+	time.Sleep(50 * time.Millisecond)
+	if _, open := f.state(); open != 2 {
+		t.Errorf("%d listens open after one of alice's two streams closed, want 2", open)
+	}
+	closeA2()
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 }) // bob's
+	closeB()
+	waitFor(t, func() bool { _, open := f.state(); return open == 0 })
+	if subjects, _ := f.state(); len(subjects) != 2 {
+		t.Errorf("listens of %v, want no more", subjects)
+	}
+}
+
+// A 2025-11-25 client's GET stream holds its caller's upstream listens too, and shares them with the
+// caller's 2026-07-28 listens.
+func TestALegacyClientsGetStreamHoldsItsCallersUpstreamListen(t *testing.T) {
+	f := &listenedUpstream{}
+	ring := legacyRing(t)
+	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) {
+		box, err := token.NewBox(ring, token.PurposeGatewaySession, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Sessions = Sessions{Box: box, Lifetime: time.Hour}
+	})
+	resp := get(t, srv, "alice", initialized(t, g, "alice"))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET: %d", resp.StatusCode)
+	}
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	_, closeL := opened(t, srv, "alice")
+	closeL()
+	time.Sleep(50 * time.Millisecond)
+	if subjects, open := f.state(); open != 1 || len(subjects) != 1 {
+		t.Errorf("listens of %v, %d open; want the GET stream's one alone", subjects, open)
+	}
+	_ = resp.Body.Close()
+	waitFor(t, func() bool { _, open := f.state(); return open == 0 })
+}
+
+// What a 2026-07-28 upstream sends on a caller's listen is that caller's change (ADR-0036 §10,
+// invariant 13): its list_changed reaches the caller's streams, never another caller's; an
+// unknown notification is passed over.
+func TestAnUpstreamListensChangeReachesItsCallersStreamsOnly(t *testing.T) {
+	f := &listenedUpstream{}
+	_, srv := listenedGateway(t, f, time.Hour, nil)
+	alice, _ := opened(t, srv, "alice")
+	bob, _ := opened(t, srv, "bob")
+	waitFor(t, func() bool { _, open := f.state(); return open == 2 })
+	f.to("alice") <- `{"jsonrpc":"2.0","method":"notifications/message","params":{}}`
+	f.to("alice") <- notice("tools")
+	f.to("bob") <- notice("prompts")
+	if got := next(t, alice); got != listenNotice("tools") {
+		t.Errorf("alice: %s, want %s", got, listenNotice("tools"))
+	}
+	if got := next(t, bob); got != listenNotice("prompts") {
+		t.Errorf("bob: %s, want %s", got, listenNotice("prompts"))
+	}
+}
+
+// A listen the upstream ends is opened again after a backoff, as long as the caller's stream is open.
+func TestAnUpstreamListenThatEndsIsOpenedAgain(t *testing.T) {
+	f := &listenedUpstream{}
+	_, srv := listenedGateway(t, f, time.Hour, nil)
+	opened(t, srv, "alice")
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	f.to("alice") <- ""
+	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
+}
+
+// An upstream that refuses a listen, with HTTP 404 or 405 or a JSON-RPC "Method not found", is not
+// asked again within EraFor: its list changes reach clients when their lists expire.
+func TestAnUpstreamThatRefusesAListenIsNotAskedAgain(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		f    *listenedUpstream
+	}{
+		{"405", &listenedUpstream{refuse: http.StatusMethodNotAllowed}},
+		{"404", &listenedUpstream{refuse: http.StatusNotFound}},
+		{"Method not found", &listenedUpstream{notFound: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, srv := listenedGateway(t, c.f, time.Hour, nil)
+			_, closeIt := opened(t, srv, "alice")
+			waitFor(t, func() bool { subjects, _ := c.f.state(); return len(subjects) == 1 })
+			time.Sleep(50 * time.Millisecond)
+			closeIt()
+			opened(t, srv, "bob")
+			time.Sleep(50 * time.Millisecond)
+			if subjects, _ := c.f.state(); len(subjects) != 1 {
+				t.Errorf("listens of %v, want alice's alone", subjects)
+			}
+		})
+	}
+}
+
+// A listen that fails otherwise, here with HTTP 503, is asked again after a backoff.
+func TestAnUpstreamListenThatFailsIsAskedAgain(t *testing.T) {
+	f := &listenedUpstream{refuse: http.StatusServiceUnavailable}
+	_, srv := listenedGateway(t, f, time.Hour, nil)
+	opened(t, srv, "alice")
+	waitFor(t, func() bool { subjects, _ := f.state(); return len(subjects) >= 3 })
+}
+
+// A caller's upstream listen ends within one keep-alive of its token's revocation, both when its
+// stream ends at the revocation and when only the listen itself asks the deny list (holdListen
+// without a stream), and is not opened again.
+func TestARevokedCallersUpstreamListenEnds(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		hold func(t *testing.T, g *Gateway, srv *httptest.Server)
+	}{
+		{"through its stream", func(t *testing.T, _ *Gateway, srv *httptest.Server) { opened(t, srv, "alice") }},
+		{"by the listen's own check", func(t *testing.T, g *Gateway, _ *httptest.Server) {
+			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			r = r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}))
+			t.Cleanup(g.states["a"].holdListen(request{r: r, caller: "user\x00alice", version: Version}))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &listenedUpstream{}
+			var revoked atomic.Bool
+			g, srv := listenedGateway(t, f, time.Hour, func(cf *Config) {
+				cf.keepAlive = 10 * time.Millisecond
+				cf.Revoked = func(resource.Identity) bool { return revoked.Load() }
+			})
+			c.hold(t, g, srv)
+			waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+			revoked.Store(true)
+			waitFor(t, func() bool { _, open := f.state(); return open == 0 })
+			time.Sleep(50 * time.Millisecond)
+			if subjects, _ := f.state(); len(subjects) != 1 {
+				t.Errorf("listens of %v, want none after the revocation", subjects)
+			}
+		})
+	}
+}
+
+// Only a 2026-07-28 HTTP upstream that serves the caller gets its listen: not a stdio one (no URL),
+// nor one Serves refuses the caller, nor a 2025-11-25 one, whose sessions' GET listeners hear it.
+func TestOnlyAnHTTPUpstreamThatServesTheCallerGetsItsListen(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		legacy bool
+		edit   func(*Config)
+	}{
+		{"stdio", false, func(c *Config) { c.Upstreams[0].URL = "" }},
+		{"not serving the caller", false, func(c *Config) { c.Serves = func(*http.Request, string) bool { return false } }},
+		{"2025-11-25", true, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &listenedUpstream{legacy: c.legacy}
+			g, srv := listenedGateway(t, f, time.Hour, c.edit)
+			opened(t, srv, "alice")
+			time.Sleep(50 * time.Millisecond)
+			if subjects, _ := f.state(); len(subjects) != 0 {
+				t.Errorf("listens of %v, want none", subjects)
+			}
+			if st := g.states["a"]; c.legacy {
+				st.mu.Lock()
+				v := st.verdict
+				st.mu.Unlock()
+				if v != eraLegacy {
+					t.Errorf("verdict %v, want the upstream probed and found 2025-11-25", v)
+				}
+			}
+		})
+	}
+}
+
+// Close ends the upstream listens, and returns once they have, though their client streams are open.
+func TestCloseEndsTheUpstreamListens(t *testing.T) {
+	f := &listenedUpstream{}
+	g, srv := listenedGateway(t, f, time.Hour, nil)
+	opened(t, srv, "alice")
+	opened(t, srv, "bob")
+	waitFor(t, func() bool { _, open := f.state(); return open == 2 })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := g.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, open := f.state(); open != 0 {
+		t.Errorf("%d listens open after Close, want none", open)
+	}
+}
+
+// A caller's stream opened with a newer token keeps its upstream listen past the first token's
+// expiry, and the listen opened again carries the newer identity.
+func TestAnUpstreamListenGoesOnWithTheCallersNewestToken(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
+	hold := func(subject string, exp time.Duration) {
+		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		r = r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: subject, PrincipalType: "user", ExpiresAt: time.Now().Add(exp)}))
+		t.Cleanup(g.states["a"].holdListen(request{r: r, caller: "user\x00alice", version: Version}))
+	}
+	hold("alice-old", 100*time.Millisecond)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	hold("alice-new", time.Hour)
+	time.Sleep(150 * time.Millisecond)
+	if _, open := f.state(); open != 1 {
+		t.Fatalf("%d listens open past the first token's expiry, want 1", open)
+	}
+	f.to("alice-old") <- "" // the upstream ends the first listen: the next carries the newer identity
+	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
+	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice-old", "alice-new"}) {
+		t.Errorf("listens of %v, want the first token's, then the newer one's", subjects)
+	}
+}

@@ -374,6 +374,65 @@ func TestAGoSDKUpstreamStaysModernAfterACallerWhoseMetaItRefuses(t *testing.T) {
 	}
 }
 
+// onAck tells acked, once, as a listen's acknowledgement is written.
+type onAck struct {
+	http.ResponseWriter
+	acked chan<- struct{}
+}
+
+func (w onAck) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), "notifications/subscriptions/acknowledged") {
+		select {
+		case w.acked <- struct{}{}:
+		default:
+		}
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w onAck) Flush() { http.NewResponseController(w.ResponseWriter).Flush() } //nolint:errcheck // as http.Flusher's
+
+// #1122: a real 2026-07-28 upstream, go-sdk's, hears the gateway's listen as one of its clients', and
+// the list change it then sends, as its tools change, reaches the caller's client, go-sdk's too,
+// through the client's own listen. The wire shapes of both listens are the SDK's.
+func TestAGoSDKUpstreamsListChangeReachesTheGoSDKClient(t *testing.T) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "a", Version: "1"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "x"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{}, nil, nil
+	})
+	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true})
+	acked := make(chan struct{}, 1)
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sdk.ServeHTTP(onAck{w, acked}, r) })
+	g := New(Config{Upstreams: []Upstream{{Name: "a", URL: "https://a.example/mcp", Handler: up}},
+		ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
+	g.c.Resource, g.c.Changes = "g", NewHub()
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	heard := make(chan struct{}, 8)
+	client := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { heard <- struct{}{} },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: sdkServer(t, g).URL}, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	select {
+	case <-acked: // the gateway's listen to the upstream
+	case <-ctx.Done():
+		t.Fatal("the upstream heard no listen")
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "y"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{}, nil, nil
+	})
+	select {
+	case <-heard:
+	case <-ctx.Done():
+		t.Fatal("the client heard no tools list change")
+	}
+}
+
 // askingState is the requestState sdkAsking's tool answers with: characters a rewrite or a second
 // encoding would change.
 const askingState = "opaque/+=~ \u00e9:1"

@@ -187,9 +187,10 @@ var ReplicaLocal = map[string]replica.Local{
 		Across: "a state naming another replica's ID is relayed there through the store (relay.go)"},
 	"Gateway.relayed": {Holds: "the goroutines resuming calls whose answers came through the store relay",
 		Across: "each resumes a call parked on this replica; its outcome goes back through the store"},
-	"Gateway.states": {Holds: "each upstream's era, and the callers' sessions with a 2025-11-25 upstream (§3)",
+	"Gateway.states": {Holds: "each upstream's era, the callers' sessions with a 2025-11-25 upstream (§3), and the callers' listens to a 2026-07-28 one (§10)",
 		Across: "a modern client's legacy upstream sessions are each replica's own (§3 as amended): another replica probes and opens its own; " +
-			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10); a stdio upstream's never are (§14)"},
+			"a legacy client's are sealed into its session at initialize, and any replica adopts them, numbering its requests under a random prefix drawn at each adoption (§10); a stdio upstream's never are (§14); " +
+			"each replica holds its own listens, for the callers with a stream open there, and what one hears reaches the others through the store (§10)"},
 }
 
 // Gateway is the handler of a gateway resource.
@@ -235,7 +236,8 @@ func New(c Config) *Gateway {
 		u := &c.Upstreams[i]
 		u.st = &upstreamState{eraFor: c.EraFor, idleFor: c.SessionIdle, maxSessions: c.MaxSessions, now: c.Now, sessions: map[string]*legacySession{},
 			urlHash: hashURL(u.URL), retryFirst: c.RetryFirst, retryMax: c.RetryMax, lifetime: c.Lifetime, revoked: c.Revoked, contended: c.Contended,
-			elicit: c.Parks.Box != nil, perCaller: max(c.Parks.PerCaller, 1), parked: map[string]int{}}
+			elicit: c.Parks.Box != nil, perCaller: max(c.Parks.PerCaller, 1), parked: map[string]int{},
+			listens: map[string]*upstreamListen{}, detach: c.Detach, keepAlive: c.keepAlive}
 		if c.AskRefused != nil {
 			name := u.Name
 			u.st.refused = func(r *http.Request, method, reason string) { c.AskRefused(r, name, method, reason) }
