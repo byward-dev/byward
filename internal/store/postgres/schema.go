@@ -185,6 +185,12 @@ var migrations = []string{
 	);
 	CREATE INDEX gateway_relay_answers ON gateway_relay (owner, n) WHERE state = 'answered';
 	CREATE INDEX gateway_relay_expires ON gateway_relay (expires_at);`,
+
+	// v9: redeemed grants (#1179). redeemed is true once the grant's authorization code is redeemed;
+	// the cap on a user's grants counts unredeemed and redeemed grants apart, so sign-ins nobody
+	// redeems never end a grant in use. Every grant from before this version counts as redeemed, as
+	// it did against the one cap then; a grant whose code is still unredeemed lives LoginLifetime.
+	`ALTER TABLE grants ADD COLUMN redeemed boolean NOT NULL DEFAULT true;`,
 }
 
 // schemaVersion is the schema this binary writes.

@@ -209,12 +209,12 @@ func (s *Store) RevokeGrant(ctx context.Context, id string, at time.Time) error 
 	return s.Store.RevokeGrant(ctx, id, at)
 }
 
-func (s *Store) UpdateGrant(ctx context.Context, id string, expiresAt time.Time) error {
-	if err := s.err(ctx, "UpdateGrant"); err != nil {
-		return err
+func (s *Store) RedeemGrant(ctx context.Context, id string, at, expiresAt time.Time, limit int) ([]string, error) {
+	if err := s.err(ctx, "RedeemGrant"); err != nil {
+		return nil, err
 	}
-	defer s.ran("UpdateGrant", ctx)
-	return s.Store.UpdateGrant(ctx, id, expiresAt)
+	defer s.ran("RedeemGrant", ctx)
+	return s.Store.RedeemGrant(ctx, id, at, expiresAt, limit)
 }
 
 func (s *Store) SetIdPTokens(ctx context.Context, id string, sealed []byte) error {

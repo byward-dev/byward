@@ -44,9 +44,16 @@ const (
 	// MaxRefreshGrace bounds the reuse grace window (ADR-0006 §4); its default is the
 	// refresh-grace setting's.
 	MaxRefreshGrace = 60 * time.Second
-	// MaxGrantsPerSubject caps a user's live sign-in grants, those holding IdP tokens (ADR-0006,
-	// amendment 2026-12-18): a sign-in past it ends the user's oldest, never the sign-in.
+	// MaxGrantsPerSubject caps a user's live redeemed sign-in grants, those holding IdP tokens whose
+	// code was redeemed (ADR-0006, amendments 2026-12-18 and 2026-12-27): a redemption past it ends
+	// the user's oldest, never the redemption.
 	MaxGrantsPerSubject = 100
+	// MaxPendingGrantsPerSubject caps a user's live sign-in grants whose code is not yet redeemed
+	// (#1179): a sign-in past it ends the user's oldest unredeemed one, never a redeemed one, so
+	// sign-ins a third-party page forces (a silent sign-in it starts, whose code goes to the real
+	// client's redirect URI) never sign the user out. A code lives CodeLifetime, so a user rarely
+	// has more than a few in flight.
+	MaxPendingGrantsPerSubject = 20
 )
 
 // ReasonGrantCap is grant_revoked's reason for a grant ended by MaxGrantsPerSubject.

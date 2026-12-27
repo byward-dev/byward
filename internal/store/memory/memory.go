@@ -195,28 +195,37 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (stor
 	}
 	var evicted []string
 	if limit > 0 && len(g.IdPTokens) > 0 {
-		var live []store.Grant
-		for _, o := range s.grants {
-			if o.Subject == g.Subject && o.ExpiresAt.After(g.CreatedAt) && len(o.IdPTokens) > 0 {
-				live = append(live, o)
-			}
-		}
-		slices.SortFunc(live, func(a, b store.Grant) int {
-			if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
-				return c
-			}
-			return strings.Compare(a.ID, b.ID)
-		})
-		for _, o := range live[:max(0, len(live)-limit+1)] {
-			// The user's consents stay: an eviction is not a security event (store.Grants.CreateGrant).
-			s.endGrantLocked(o.ID, g.CreatedAt)
-			evicted = append(evicted, o.ID)
-		}
+		evicted = s.capLocked(g.Subject, g.ID, false, g.CreatedAt, limit)
 	}
 	g = g.Clone()
-	g.Epoch = epoch
+	g.Epoch, g.Redeemed = epoch, false
 	s.grants[g.ID] = g
 	return g.Clone(), evicted, nil
+}
+
+// capLocked ends subject's oldest live grants holding IdP tokens with Redeemed equal to redeemed,
+// other than id, as of at, while subject holds limit or more of them, and returns their IDs oldest
+// first (store.Grants.CreateGrant, RedeemGrant). The user's consents stay: an eviction is not a
+// security event.
+func (s *Store) capLocked(subject, id string, redeemed bool, at time.Time, limit int) []string {
+	var live []store.Grant
+	for _, o := range s.grants {
+		if o.Subject == subject && o.ID != id && o.Redeemed == redeemed && o.ExpiresAt.After(at) && len(o.IdPTokens) > 0 {
+			live = append(live, o)
+		}
+	}
+	slices.SortFunc(live, func(a, b store.Grant) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	var evicted []string
+	for _, o := range live[:max(0, len(live)-limit+1)] {
+		s.endGrantLocked(o.ID, at)
+		evicted = append(evicted, o.ID)
+	}
+	return evicted
 }
 
 // Grant implements store.Grants.
@@ -248,23 +257,27 @@ func (s *Store) RevokeGrant(ctx context.Context, id string, at time.Time) error 
 	return nil
 }
 
-// UpdateGrant implements store.Grants.
-func (s *Store) UpdateGrant(ctx context.Context, id string, expiresAt time.Time) error {
+// RedeemGrant implements store.Grants.
+func (s *Store) RedeemGrant(ctx context.Context, id string, at, expiresAt time.Time, limit int) ([]string, error) {
 	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
-		return err
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g, ok := s.grants[id]
 	if !ok {
-		return store.ErrNotFound
+		return nil, store.ErrNotFound
 	}
 	if !expiresAt.After(g.CreatedAt) {
-		return store.ErrInvalid
+		return nil, store.ErrInvalid
 	}
-	g.ExpiresAt = expiresAt
+	var evicted []string
+	if limit > 0 && len(g.IdPTokens) > 0 {
+		evicted = s.capLocked(g.Subject, id, true, at, limit)
+	}
+	g.ExpiresAt, g.Redeemed = expiresAt, true
 	s.grants[id] = g
-	return nil
+	return evicted, nil
 }
 
 // SetIdPTokens implements store.Grants.

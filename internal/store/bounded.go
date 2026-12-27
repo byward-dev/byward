@@ -45,10 +45,10 @@ func (b bounded) RevokeGrant(ctx context.Context, id string, at time.Time) error
 	return b.Store.RevokeGrant(ctx, id, at)
 }
 
-func (b bounded) UpdateGrant(ctx context.Context, id string, expiresAt time.Time) error {
+func (b bounded) RedeemGrant(ctx context.Context, id string, at, expiresAt time.Time, max int) ([]string, error) {
 	ctx, cancel := b.bound(ctx)
 	defer cancel()
-	return b.Store.UpdateGrant(ctx, id, expiresAt)
+	return b.Store.RedeemGrant(ctx, id, at, expiresAt, max)
 }
 
 func (b bounded) SetIdPTokens(ctx context.Context, id string, sealed []byte) error {

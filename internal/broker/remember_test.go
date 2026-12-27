@@ -103,7 +103,7 @@ func (e *env) toCallback(t *testing.T, res *http.Response) (*http.Cookie, *url.U
 	t.Helper()
 	var login *http.Cookie
 	for _, c := range res.Cookies() {
-		if strings.Contains(c.Name, "byw_login_") {
+		if strings.Contains(c.Name, "byw_login_") && c.MaxAge >= 0 { // not an older login it expired
 			login = c
 		}
 	}
@@ -739,5 +739,81 @@ func TestARememberedConsentCoversNoLongerLifetimeThanItsPageShowed(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+// jar is a browser's cookies for byward, in the order it stores them, which is the order it sends
+// them in (RFC 6265 §5.4): a Set-Cookie of a new name goes last, one of a held name replaces it in
+// place, and one with a negative Max-Age deletes it.
+type jar []*http.Cookie
+
+func (j jar) apply(res *http.Response) jar {
+	for _, c := range res.Cookies() {
+		i := slices.IndexFunc(j, func(h *http.Cookie) bool { return h.Name == c.Name })
+		switch {
+		case c.MaxAge < 0 && i >= 0:
+			j = slices.Delete(j, i, i+1)
+		case c.MaxAge < 0:
+		case i >= 0:
+			j[i] = c
+		default:
+			j = append(j, c)
+		}
+	}
+	return j
+}
+
+func (j jar) logins() []string {
+	var names []string
+	for _, c := range j {
+		if strings.Contains(c.Name, "byw_login_") {
+			names = append(names, c.Name)
+		}
+	}
+	return names
+}
+
+// Sign-ins a browser starts and abandons, as a third-party page can make it start them (#1179),
+// never leave it more than maxLogins login cookies: each /authorize expires the oldest beyond the
+// newest maxLogins-1, so the browser's Cookie header stays far below the server's limit. The newest
+// sign-in and the oldest one kept still complete; one whose cookie went does not.
+func TestAbandonedSignInsLeaveTheBrowserAtMostMaxLoginsLoginCookies(t *testing.T) {
+	e := newEnv(t, withRemember(t, nil))
+	h := e.remember(t, nil)
+	if h == nil {
+		t.Fatal("no hint cookie")
+	}
+	browser := jar{h}
+	var names []string     // each sign-in's login cookie, oldest first
+	var callbacks []string // and the IdP's redirect back to byward
+	for i := range 3 * maxLogins {
+		res := e.do(t, "GET", "/authorize?"+authorizeQuery(nil).Encode(), nil, browser)
+		if !skipped(res) {
+			t.Fatalf("sign-in %d: %d %s, want straight to the IdP", i, res.StatusCode, res.Header.Get("Location"))
+		}
+		browser = browser.apply(res)
+		login, cb := e.toCallback(t, res)
+		names, callbacks = append(names, login.Name), append(callbacks, "/callback/entra?"+cb.RawQuery)
+		if n := len(browser.logins()); n > maxLogins {
+			t.Fatalf("after sign-in %d the browser holds %d login cookies, want at most %d", i, n, maxLogins)
+		}
+	}
+	if got, want := browser.logins(), names[len(names)-maxLogins:]; !slices.Equal(got, want) {
+		t.Fatalf("the browser holds the login cookies %v, want the newest %d %v", got, maxLogins, want)
+	}
+	for _, c := range []struct {
+		name     string
+		i        int
+		complete bool
+	}{
+		{"the newest", len(names) - 1, true},
+		{"the oldest kept", len(names) - maxLogins, true},
+		{"the newest expired", len(names) - maxLogins - 1, false},
+	} {
+		res := e.do(t, "GET", callbacks[c.i], nil, browser)
+		if got := res.StatusCode == http.StatusFound && strings.Contains(res.Header.Get("Location"), "code="); got != c.complete {
+			t.Fatalf("%s sign-in: %d %s; completes %v, want %v", c.name, res.StatusCode, res.Header.Get("Location"), got, c.complete)
+		}
+		browser = browser.apply(res)
 	}
 }

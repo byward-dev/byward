@@ -75,6 +75,17 @@ What changed in each byward release, for the operators who run it. The format fo
   seconds, which once kept the list fresh, now starts and then refuses every token once the list is
   30 seconds old ([upgrade guide](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s)).
 
+- **Sign-ins nobody redeems no longer sign a user out, and abandoned ones no longer fill the
+  browser with cookies** ([#1179](https://github.com/byward-dev/byward/issues/1179)). A third-party
+  page could start about 100 silent sign-ins in a user's browser within 10 minutes; their grants
+  counted against the cap of 100 live sign-in grants per user, so the user's real sessions were
+  evicted as `grant_cap`. Only redeemed grants count toward the 100 now, from their redemption, and
+  unredeemed ones have a cap of 20 of their own: neither ends a grant of the other. Each sign-in a
+  browser starts also expires its login cookies beyond the newest 4, so about 50 abandoned sign-ins
+  no longer push its Cookie header past the limit and get every request answered 431. SQLite
+  schema v12 and PostgreSQL schema v9 add the column `grants.redeemed`, migrated on first start;
+  see [upgrading](docs/how-to/upgrade.md#v010-schema-migration).
+
 ### Added
 
 - **A replica warns when its store relay's LISTEN connection receives no notifications** ([#1155](https://github.com/byward-dev/byward/pull/1155), [#1121](https://github.com/byward-dev/byward/issues/1121)).

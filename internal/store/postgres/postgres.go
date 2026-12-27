@@ -153,57 +153,60 @@ func (s *Store) CreateGrant(ctx context.Context, g store.Grant, limit int) (stor
 			return store.ErrRevoked
 		}
 		if limit > 0 && len(g.IdPTokens) > 0 {
-			ids, err := oldestLive(ctx, tx, g, limit)
+			ids, err := capPool(ctx, tx, g.Subject, g.ID, false, g.CreatedAt, limit)
 			if err != nil {
 				return err
-			}
-			for _, id := range ids {
-				// The user's consents stay: an eviction is not a security event (store.Grants.CreateGrant).
-				if err := endGrant(ctx, tx, id, g.CreatedAt); err != nil {
-					return err
-				}
 			}
 			evicted = ids
 		}
 		return tx.QueryRow(ctx, `INSERT INTO grants
-			(id, client_id, subject, issuer, resource, scopes, idp_tokens, created_at, expires_at, epoch)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+epochSQL+`) RETURNING epoch`,
+			(id, client_id, subject, issuer, resource, scopes, idp_tokens, created_at, expires_at, epoch, redeemed)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+epochSQL+`, false) RETURNING epoch`,
 			g.ID, g.ClientID, g.Subject, g.Issuer, g.Resource, nonNil(g.Scopes), nilIfEmpty(g.IdPTokens),
 			ts(g.CreatedAt), ts(g.ExpiresAt)).Scan(&epoch)
 	})
 	if err != nil {
 		return store.Grant{}, nil, err
 	}
-	g.Epoch = epoch
+	g.Epoch, g.Redeemed = epoch, false
 	return g.Clone(), evicted, nil
 }
 
-// oldestLive is the IDs of g's subject's oldest live grants holding IdP tokens (by created_at, then id) that must go
-// for g to be within limit, oldest first: none while the subject holds fewer than limit. sqlite's
-// oldestLive is its twin.
-func oldestLive(ctx context.Context, tx pgx.Tx, g store.Grant, limit int) ([]string, error) {
+// capPool ends subject's oldest live grants holding IdP tokens (by created_at, then id) with
+// redeemed as given, other than id, as of at, while subject holds limit or more of them, and
+// returns their IDs oldest first (store.Grants.CreateGrant, RedeemGrant). The user's consents stay:
+// an eviction is not a security event. sqlite's capPool is its twin.
+func capPool(ctx context.Context, tx pgx.Tx, subject, id string, redeemed bool, at time.Time, limit int) ([]string, error) {
+	const pool = "FROM grants WHERE subject = $1 AND id <> $2 AND redeemed = $3 AND expires_at > $4 AND octet_length(idp_tokens) > 0"
 	var n int
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM grants WHERE subject = $1 AND expires_at > $2 AND octet_length(idp_tokens) > 0",
-		g.Subject, ts(g.CreatedAt)).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(*) "+pool, subject, id, redeemed, ts(at)).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n < limit {
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, "SELECT id FROM grants WHERE subject = $1 AND expires_at > $2 AND octet_length(idp_tokens) > 0 ORDER BY created_at, id LIMIT $3",
-		g.Subject, ts(g.CreatedAt), n-limit+1)
+	rows, err := tx.Query(ctx, "SELECT id "+pool+" ORDER BY created_at, id LIMIT $5", subject, id, redeemed, ts(at), n-limit+1)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if err := endGrant(ctx, tx, id, at); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
 }
 
 // Grant implements store.Grants.
 func (s *Store) Grant(ctx context.Context, id string) (store.Grant, error) {
 	var g store.Grant
 	err := s.pool.QueryRow(ctx, `SELECT id, client_id, subject, issuer, resource, scopes, idp_tokens,
-		created_at, expires_at, epoch FROM grants WHERE id = $1`, id).
-		Scan(&g.ID, &g.ClientID, &g.Subject, &g.Issuer, &g.Resource, &g.Scopes, &g.IdPTokens, &g.CreatedAt, &g.ExpiresAt, &g.Epoch)
+		created_at, expires_at, epoch, redeemed FROM grants WHERE id = $1`, id).
+		Scan(&g.ID, &g.ClientID, &g.Subject, &g.Issuer, &g.Resource, &g.Scopes, &g.IdPTokens, &g.CreatedAt, &g.ExpiresAt, &g.Epoch, &g.Redeemed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Grant{}, store.ErrNotFound
 	}
@@ -220,11 +223,15 @@ func (s *Store) RevokeGrant(ctx context.Context, id string, at time.Time) error 
 	return s.write(ctx, func(tx pgx.Tx) error { return revokeGrant(ctx, tx, id, at) })
 }
 
-// UpdateGrant implements store.Grants.
-func (s *Store) UpdateGrant(ctx context.Context, id string, expiresAt time.Time) error {
-	return s.write(ctx, func(tx pgx.Tx) error {
+// RedeemGrant implements store.Grants.
+func (s *Store) RedeemGrant(ctx context.Context, id string, at, expiresAt time.Time, limit int) ([]string, error) {
+	var evicted []string
+	err := s.write(ctx, func(tx pgx.Tx) error {
+		evicted = nil // a retried attempt starts afresh
 		var created time.Time
-		err := tx.QueryRow(ctx, "SELECT created_at FROM grants WHERE id = $1", id).Scan(&created)
+		var subject string
+		var tokens []byte
+		err := tx.QueryRow(ctx, "SELECT created_at, subject, idp_tokens FROM grants WHERE id = $1", id).Scan(&created, &subject, &tokens)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.ErrNotFound
 		}
@@ -234,9 +241,18 @@ func (s *Store) UpdateGrant(ctx context.Context, id string, expiresAt time.Time)
 		if !ts(expiresAt).After(created) {
 			return store.ErrInvalid
 		}
-		_, err = tx.Exec(ctx, "UPDATE grants SET expires_at = $1 WHERE id = $2", ts(expiresAt), id)
+		if limit > 0 && len(tokens) > 0 {
+			if evicted, err = capPool(ctx, tx, subject, id, true, at, limit); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, "UPDATE grants SET expires_at = $1, redeemed = true WHERE id = $2", ts(expiresAt), id)
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return evicted, nil
 }
 
 // SetIdPTokens implements store.Grants.

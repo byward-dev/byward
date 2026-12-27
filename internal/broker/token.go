@@ -280,10 +280,12 @@ func (b *Broker) redeemCode(w http.ResponseWriter, r *http.Request) {
 		}
 		b.storeFailed(w, r, what, err, cannotIssue)
 	}
-	if err := b.cfg.Store.UpdateGrant(ctx, claims.GrantID, expires); err != nil {
+	evicted, err := b.cfg.Store.RedeemGrant(ctx, claims.GrantID, now, expires, MaxGrantsPerSubject)
+	if err != nil {
 		failed("extending a grant failed", err)
 		return
 	}
+	b.evicted(r, claims.Subject, evicted)
 	var refresh string
 	if offline {
 		var hash [sha256.Size]byte
@@ -435,8 +437,9 @@ func (b *Broker) revoked(r *http.Request, clientID, grantID, why string) {
 	b.cfg.Audit.Record(r, audit.Event{Name: audit.GrantRevoked, Outcome: audit.Success, Reason: why, ClientID: clientID, GrantID: grantID})
 }
 
-// evicted ends, on this replica, the grants CreateGrant ended for user's new grant under
-// MaxGrantsPerSubject (the store has revoked them): the deny list stops their access tokens now, the
+// evicted ends, on this replica, the grants the store ended for user's new grant under
+// MaxPendingGrantsPerSubject (CreateGrant) or for a redemption under MaxGrantsPerSubject
+// (RedeemGrant); the store has revoked them: the deny list stops their access tokens now, the
 // audit stream records each, and the metric counts it. Other replicas stop them at their next sync.
 // It is revoked's second copy: the store names no client for an evicted grant, so the record keys
 // the user instead.

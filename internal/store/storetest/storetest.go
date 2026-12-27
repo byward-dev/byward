@@ -59,7 +59,7 @@ var runCases = []struct {
 	{"RefreshTokenRoundTripsAndIdleExpires", refreshTokenRoundTripsAndIdleExpires},
 	{"RefreshTokenNeedsAGrantAndAUniqueHash", refreshTokenNeedsAGrantAndAUniqueHash},
 	{"RevokeGrantDeletesItsRowsAndRecordsARevocation", revokeGrantDeletesItsRowsAndRecordsARevocation},
-	{"UpdateGrantSetsExpiryAndRefusesBadInput", updateGrantSetsExpiryAndRefusesBadInput},
+	{"RedeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput", redeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput},
 	{"SetIdPTokensReplacesALiveGrantsTokensOnly", setIdPTokensReplacesALiveGrantsTokensOnly},
 	{"SetIdPTokensAndRevokeSubjectNeverRestoreAGrant", setIdPTokensAndRevokeSubjectNeverRestoreAGrant},
 	{"RotateMakesTheNextTokenCurrent", rotateMakesTheNextTokenCurrent},
@@ -88,6 +88,9 @@ var runCases = []struct {
 	{"CreateGrantCountsLiveGrantsAndEvictsOldestFirst", createGrantCountsLiveGrantsAndEvictsOldestFirst},
 	{"AGrantWithoutIdPTokensIsNeitherCappedNorCounted", aGrantWithoutIdPTokensIsNeitherCappedNorCounted},
 	{"ConcurrentCreateGrantNeverLeavesMoreThanTheCap", concurrentCreateGrantNeverLeavesMoreThanTheCap},
+	{"ASignInNeverCountsOrEvictsARedeemedGrant", aSignInNeverCountsOrEvictsARedeemedGrant},
+	{"RedeemGrantEvictsTheSubjectsOldestRedeemedGrantPastTheCap", redeemGrantEvictsTheSubjectsOldestRedeemedGrantPastTheCap},
+	{"ConcurrentRedeemGrantNeverLeavesMoreThanTheCap", concurrentRedeemGrantNeverLeavesMoreThanTheCap},
 	{"UseClientMarksUseAndExtendsWithoutShortening", useClientMarksUseAndExtendsWithoutShortening},
 	{"CollectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay", collectRemovesExpiredClientsAndClientsUnusedForTheirFirstDay},
 	{"ConsentRoundTripsAsACopyAndIsReplaced", consentRoundTripsAsACopyAndIsReplaced},
@@ -790,17 +793,33 @@ func rotation(old, next store.RefreshToken, now time.Time) store.RotateRequest {
 	return store.RotateRequest{Old: old.Hash, Next: next, Now: now, Grace: grace}
 }
 
-func updateGrantSetsExpiryAndRefusesBadInput(t *testing.T, s store.Store) {
+// A grant is stored unredeemed, whatever the caller's Redeemed says; RedeemGrant marks it redeemed
+// and sets its expiry. An unknown grant is ErrNotFound and an expiry at CreatedAt is ErrInvalid, and
+// neither changes the grant.
+func redeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput(t *testing.T, s store.Store) {
 	g := grant("g1", "tid:alice")
 	g.ExpiresAt = t0.Add(10 * time.Minute) // a login whose code is not redeemed yet
-	mustCreate(t, s, g)
-	later := t0.Add(30 * 24 * time.Hour)
-	must(t, s.UpdateGrant(ctx, "g1", later))
-	if got, _ := s.Grant(ctx, "g1"); !got.ExpiresAt.Equal(later) {
-		t.Fatalf("ExpiresAt = %v, want %v", got.ExpiresAt, later)
+	g.Redeemed = true
+	if got := mustCreate(t, s, g); got.Redeemed {
+		t.Fatal("CreateGrant returned the grant redeemed")
 	}
-	wantErr(t, "UpdateGrant of an unknown grant", s.UpdateGrant(ctx, "nope", later), store.ErrNotFound)
-	wantErr(t, "UpdateGrant to CreatedAt", s.UpdateGrant(ctx, "g1", g.CreatedAt), store.ErrInvalid)
+	if got, err := s.Grant(ctx, "g1"); err != nil || got.Redeemed || !got.ExpiresAt.Equal(g.ExpiresAt) {
+		t.Fatalf("the new grant = %+v, %v; want it unredeemed, expiring %v", got, err, g.ExpiresAt)
+	}
+	later := t0.Add(30 * 24 * time.Hour)
+	_, err := s.RedeemGrant(ctx, "nope", t0, later, 0)
+	wantErr(t, "RedeemGrant of an unknown grant", err, store.ErrNotFound)
+	_, err = s.RedeemGrant(ctx, "g1", t0, g.CreatedAt, 0)
+	wantErr(t, "RedeemGrant to CreatedAt", err, store.ErrInvalid)
+	if got, _ := s.Grant(ctx, "g1"); got.Redeemed || !got.ExpiresAt.Equal(g.ExpiresAt) {
+		t.Fatalf("after a refused RedeemGrant: %+v, want it unchanged", got)
+	}
+	if evicted, err := s.RedeemGrant(ctx, "g1", t0, later, 0); err != nil || evicted != nil {
+		t.Fatalf("RedeemGrant: evicted %v, err %v; want neither", evicted, err)
+	}
+	if got, _ := s.Grant(ctx, "g1"); !got.Redeemed || !got.ExpiresAt.Equal(later) {
+		t.Fatalf("redeemed grant = %+v, want it redeemed, expiring %v", got, later)
+	}
 }
 
 // SetIdPTokens replaces a live grant's sealed IdP tokens with a copy; an unknown or revoked grant is
@@ -1238,6 +1257,149 @@ func concurrentCreateGrantNeverLeavesMoreThanTheCap(t *testing.T, s store.Store)
 		wg.Go(func() {
 			<-start
 			_, evicted[i], errs[i] = s.CreateGrant(ctx, grantAt(fmt.Sprintf("new-%d", i), "tid:alice", 100+i), limit)
+		})
+	}
+	close(start)
+	wg.Wait()
+	gone := map[string]bool{}
+	for i, err := range errs {
+		must(t, err)
+		for _, id := range evicted[i] {
+			if gone[id] {
+				t.Fatalf("grant %s evicted twice", id)
+			}
+			gone[id] = true
+		}
+	}
+	live := 0
+	for _, id := range ids {
+		_, err := s.Grant(ctx, id)
+		switch {
+		case err == nil:
+			live++
+		case !errors.Is(err, store.ErrNotFound):
+			t.Fatal(err)
+		case !gone[id]:
+			t.Fatalf("grant %s is gone but no call evicted it", id)
+		}
+	}
+	if live != limit || len(gone) != len(ids)-limit {
+		t.Fatalf("%d live and %d evicted of %d, want %d live", live, len(gone), len(ids), limit)
+	}
+}
+
+// redeemedAt is grantAt's grant, created and then redeemed with no cap, so it lives 30 days from t0.
+func redeemedAt(t *testing.T, s store.Store, id, subject string, n int) {
+	t.Helper()
+	mustCreate(t, s, grantAt(id, subject, n))
+	if _, err := s.RedeemGrant(ctx, id, t0, t0.Add(30*24*time.Hour), 0); err != nil {
+		t.Fatalf("RedeemGrant(%s): %v", id, err)
+	}
+}
+
+// A sign-in's cap counts and ends only unredeemed grants (#1179): sign-ins nobody redeems, however
+// many, never end a redeemed grant, even one older than every unredeemed one.
+func aSignInNeverCountsOrEvictsARedeemedGrant(t *testing.T, s store.Store) {
+	for i, id := range []string{"r1", "r2", "r3"} {
+		redeemedAt(t, s, id, "tid:alice", i)
+	}
+	for i, id := range []string{"p1", "p2"} {
+		if _, evicted, err := s.CreateGrant(ctx, grantAt(id, "tid:alice", 10+i), 2); err != nil || evicted != nil {
+			t.Fatalf("CreateGrant(%s) with three redeemed grants and a cap of 2: evicted %v, err %v; want neither", id, evicted, err)
+		}
+	}
+	_, evicted, err := s.CreateGrant(ctx, grantAt("p3", "tid:alice", 12), 2)
+	must(t, err)
+	if !slices.Equal(evicted, []string{"p1"}) {
+		t.Fatalf("evicted %v, want [p1]: the oldest unredeemed grant, not the older redeemed ones", evicted)
+	}
+	for _, id := range []string{"r1", "r2", "r3", "p2", "p3"} {
+		if _, err := s.Grant(ctx, id); err != nil {
+			t.Fatalf("grant %s: %v, want it kept", id, err)
+		}
+	}
+}
+
+// A redemption past the cap ends its subject's oldest live redeemed grant as of the redemption, as a
+// sign-in's cap does: an unredeemed grant, older still, is neither counted nor ended, nor is a
+// redeemed grant expired by then, one without IdP tokens, or another subject's. Within the cap
+// nothing is evicted. Redeeming a grant without IdP tokens caps nothing; a cap of 0 is none.
+func redeemGrantEvictsTheSubjectsOldestRedeemedGrantPastTheCap(t *testing.T, s store.Store) {
+	at := t0.Add(time.Hour)
+	mustCreate(t, s, grantAt("p0", "tid:alice", -2)) // unredeemed, the oldest of all
+	expired := grantAt("x0", "tid:alice", -1)
+	mustCreate(t, s, expired)
+	if _, err := s.RedeemGrant(ctx, "x0", t0, at, 0); err != nil { // redeemed, expired exactly at the redemption: not live
+		t.Fatal(err)
+	}
+	tokenless := grantAt("j0", "tid:alice", -1)
+	tokenless.IdPTokens = nil
+	mustCreate(t, s, tokenless)
+	if _, err := s.RedeemGrant(ctx, "j0", t0, at.Add(time.Hour), 0); err != nil {
+		t.Fatal(err)
+	}
+	redeemedAt(t, s, "b1", "tid:bob", -1)
+	for i, id := range []string{"r1", "r2", "r3"} {
+		mustCreate(t, s, grantAt(id, "tid:alice", i))
+	}
+	for _, id := range []string{"r1", "r2"} {
+		if evicted, err := s.RedeemGrant(ctx, id, at, at.Add(time.Hour), 2); err != nil || evicted != nil {
+			t.Fatalf("RedeemGrant(%s) within the cap: evicted %v, err %v; want neither", id, evicted, err)
+		}
+	}
+	evicted, err := s.RedeemGrant(ctx, "r3", at, at.Add(time.Hour), 2)
+	must(t, err)
+	if !slices.Equal(evicted, []string{"r1"}) {
+		t.Fatalf("evicted %v, want [r1], alice's oldest live redeemed grant", evicted)
+	}
+	_, err = s.Grant(ctx, "r1")
+	wantErr(t, "the evicted grant", err, store.ErrNotFound)
+	for _, id := range []string{"p0", "x0", "j0", "b1", "r2", "r3"} {
+		if _, err := s.Grant(ctx, id); err != nil {
+			t.Fatalf("grant %s: %v, want it kept", id, err)
+		}
+	}
+	revs, err := s.Revocations(ctx)
+	must(t, err)
+	if want := (store.Revocation{GrantID: "r1", Before: at, At: at}); len(revs) != 1 || !revEqual(revs[0], want) {
+		t.Fatalf("revocations = %+v, want [%+v]", revs, want)
+	}
+	// A grant redeemed again counts once: r2 and r3 are the two at the cap, so nothing goes.
+	if evicted, err := s.RedeemGrant(ctx, "r3", at, at.Add(2*time.Hour), 2); err != nil || evicted != nil {
+		t.Fatalf("redeeming r3 again at the cap: evicted %v, err %v; want neither", evicted, err)
+	}
+	tokenless.ID = "j1"
+	mustCreate(t, s, tokenless)
+	if evicted, err := s.RedeemGrant(ctx, "j1", at, at.Add(time.Hour), 1); err != nil || evicted != nil {
+		t.Fatalf("redeeming a grant without IdP tokens at a cap of 1: evicted %v, err %v; want neither", evicted, err)
+	}
+	mustCreate(t, s, grantAt("r4", "tid:alice", 4))
+	if evicted, err := s.RedeemGrant(ctx, "r4", at, at.Add(time.Hour), 0); err != nil || evicted != nil {
+		t.Fatalf("a cap of 0: evicted %v, err %v; want neither", evicted, err)
+	}
+}
+
+// Concurrent redemptions of one subject at the cap never leave more than the cap redeemed and live:
+// each counts the grants the others redeemed, and no grant is evicted twice.
+func concurrentRedeemGrantNeverLeavesMoreThanTheCap(t *testing.T, s store.Store) {
+	const n, limit = 32, 5
+	var ids []string
+	for i := range limit - 1 {
+		ids = append(ids, fmt.Sprintf("old-%d", i))
+		redeemedAt(t, s, ids[i], "tid:alice", i)
+	}
+	for i := range n {
+		ids = append(ids, fmt.Sprintf("new-%d", i))
+		mustCreate(t, s, grantAt(fmt.Sprintf("new-%d", i), "tid:alice", 100+i))
+	}
+	evicted := make([][]string, n)
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			evicted[i], errs[i] = s.RedeemGrant(ctx, fmt.Sprintf("new-%d", i), t0, t0.Add(time.Hour), limit)
 		})
 	}
 	close(start)

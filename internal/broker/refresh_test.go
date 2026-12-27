@@ -275,7 +275,7 @@ func TestIdleExpiryOfRefreshTokens(t *testing.T) {
 		rt := e.offline(t)["refresh_token"].(string)
 		g, _ := e.st.Store.Grant(context.Background(), firstGrant(e.st))
 		g.ExpiresAt = e.now.Add(90 * time.Minute) // shorter than one idle window and than one access token after the refresh
-		if err := e.st.UpdateGrant(context.Background(), g.ID, g.ExpiresAt); err != nil {
+		if _, err := e.st.RedeemGrant(context.Background(), g.ID, e.now, g.ExpiresAt, 0); err != nil {
 			t.Fatal(err)
 		}
 		e.now = e.now.Add(time.Hour)
@@ -296,7 +296,7 @@ func TestIdleExpiryOfRefreshTokens(t *testing.T) {
 		e := newEnv(t)
 		rt := e.offline(t)["refresh_token"].(string)
 		g, _ := e.st.Store.Grant(context.Background(), firstGrant(e.st))
-		if err := e.st.UpdateGrant(context.Background(), g.ID, e.now.Add(time.Minute)); err != nil {
+		if _, err := e.st.RedeemGrant(context.Background(), g.ID, e.now, e.now.Add(time.Minute), 0); err != nil {
 			t.Fatal(err)
 		}
 		e.now = e.now.Add(time.Minute) // the refresh token itself is still within its idle window
@@ -1486,11 +1486,12 @@ func TestARefreshOfAGrantForAResourceNoLongerServedIsRefused(t *testing.T) {
 	}
 }
 
-// A sign-in past MaxGrantsPerSubject ends the user's oldest grant, never the sign-in: that grant's
-// access token is refused on this replica at once, before the deny list syncs, and its refresh token
-// is refused. The eviction is audited as grant_revoked with reason grant_cap and the user's key, and
-// counted; the new sign-in's code redeems.
-func TestASignInPastTheGrantCapEndsTheUsersOldestGrant(t *testing.T) {
+// A redemption past MaxGrantsPerSubject ends the user's oldest redeemed grant, never the
+// redemption: that grant's access token is refused on this replica at once, before the deny list
+// syncs, and its refresh token is refused. The eviction is audited as grant_revoked with reason
+// grant_cap and the user's key, and counted; the new redemption gets its tokens. The sign-in before
+// it ends nothing: only a redemption counts toward this cap (#1179).
+func TestARedemptionPastTheGrantCapEndsTheUsersOldestRedeemedGrant(t *testing.T) {
 	evictions := 0
 	e := newEnv(t, func(c *Config) { c.ObserveEviction = func() { evictions++ } })
 	first := e.offline(t)
@@ -1501,7 +1502,7 @@ func TestASignInPastTheGrantCapEndsTheUsersOldestGrant(t *testing.T) {
 	}
 	for range MaxGrantsPerSubject - 1 {
 		e.now = e.now.Add(time.Millisecond) // each grant its own CreatedAt, so the oldest is the first
-		e.signIn(t, nil)
+		e.offline(t)
 	}
 	if err := e.b.Deny().Sync(context.Background()); err != nil { // fresh, so validNow sees only local adds from here
 		t.Fatal(err)
@@ -1510,7 +1511,13 @@ func TestASignInPastTheGrantCapEndsTheUsersOldestGrant(t *testing.T) {
 		t.Fatalf("%d evictions at the cap, first token valid %v; want none and valid", evictions, e.validNow(t, first["access_token"].(string)))
 	}
 	e.now = e.now.Add(time.Millisecond)
-	code := e.signIn(t, nil).Query().Get("code")
+	code := e.signIn(t, url.Values{"scope": {"mcp offline_access"}}).Query().Get("code")
+	if evictions != 0 || e.grantGone(t, oldest) {
+		t.Fatalf("the sign-in past the cap: %d evictions, oldest grant gone %v; want none and kept", evictions, e.grantGone(t, oldest))
+	}
+	if res, body := e.redeem(t, code, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("the new sign-in's code: %d %v", res.StatusCode, body)
+	}
 	if evictions != 1 || !e.grantGone(t, oldest) {
 		t.Fatalf("%d evictions, oldest grant gone %v; want 1 and gone", evictions, e.grantGone(t, oldest))
 	}
@@ -1520,6 +1527,66 @@ func TestASignInPastTheGrantCapEndsTheUsersOldestGrant(t *testing.T) {
 	res, body := e.refresh(t, first["refresh_token"].(string), "")
 	wantOAuthError(t, res, body, http.StatusBadRequest, "invalid_grant")
 	e.oneAuditEvent(t, "grant_revoked", map[string]any{"reason": "grant_cap", "grant_id": oldest, "user_key": g.Subject})
+}
+
+// Sign-ins nobody redeems never end the user's redeemed grant (#1179), however many: a third-party
+// page can force them (a silent sign-in it starts, whose code goes to the real client), but only
+// MaxPendingGrantsPerSubject of them live at once, and each past it ends the oldest unredeemed one.
+// The user's grant in use keeps its access token and refreshes.
+func TestUnredeemedSignInsNeverEndTheUsersRedeemedGrant(t *testing.T) {
+	e := newEnv(t)
+	first := e.offline(t)
+	kept := e.st.GrantIDs()[0]
+	for range MaxGrantsPerSubject + 5 {
+		e.now = e.now.Add(time.Millisecond)
+		e.signIn(t, nil)
+	}
+	if err := e.b.Deny().Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if e.grantGone(t, kept) || !e.validNow(t, first["access_token"].(string)) {
+		t.Fatalf("after %d unredeemed sign-ins: grant gone %v, access token valid %v; want kept and valid", MaxGrantsPerSubject+5, e.grantGone(t, kept), e.validNow(t, first["access_token"].(string)))
+	}
+	for _, rec := range e.auditEvents(t, "grant_revoked") {
+		if rec["grant_id"] == kept {
+			t.Fatalf("the redeemed grant was revoked: %v", rec)
+		}
+	}
+	if n := len(e.auditEvents(t, "grant_revoked")); n != MaxGrantsPerSubject+5-MaxPendingGrantsPerSubject {
+		t.Fatalf("%d grant_revoked records, want %d: one for each unredeemed sign-in past the pending cap", n, MaxGrantsPerSubject+5-MaxPendingGrantsPerSubject)
+	}
+	if res, body := e.refresh(t, first["refresh_token"].(string), ""); res.StatusCode != http.StatusOK {
+		t.Fatalf("refresh of the redeemed grant: %d %v", res.StatusCode, body)
+	}
+}
+
+// A sign-in past MaxPendingGrantsPerSubject ends the user's oldest unredeemed sign-in, never the new
+// one: the old code then redeems to invalid_grant, the eviction is audited as grant_revoked with
+// reason grant_cap, and the new code redeems.
+func TestASignInPastThePendingCapEndsTheUsersOldestUnredeemedSignIn(t *testing.T) {
+	evictions := 0
+	e := newEnv(t, func(c *Config) { c.ObserveEviction = func() { evictions++ } })
+	oldCode := e.signIn(t, nil).Query().Get("code")
+	oldest := e.st.GrantIDs()[0]
+	g, err := e.st.Store.Grant(context.Background(), oldest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range MaxPendingGrantsPerSubject - 1 {
+		e.now = e.now.Add(time.Millisecond)
+		e.signIn(t, nil)
+	}
+	if evictions != 0 || e.grantGone(t, oldest) {
+		t.Fatalf("at the pending cap: %d evictions, oldest gone %v; want none and kept", evictions, e.grantGone(t, oldest))
+	}
+	e.now = e.now.Add(time.Millisecond)
+	code := e.signIn(t, nil).Query().Get("code")
+	if evictions != 1 || !e.grantGone(t, oldest) {
+		t.Fatalf("%d evictions, oldest unredeemed grant gone %v; want 1 and gone", evictions, e.grantGone(t, oldest))
+	}
+	e.oneAuditEvent(t, "grant_revoked", map[string]any{"reason": "grant_cap", "grant_id": oldest, "user_key": g.Subject})
+	res, body := e.redeem(t, oldCode, nil)
+	wantOAuthError(t, res, body, http.StatusBadRequest, "invalid_grant")
 	if res, body := e.redeem(t, code, nil); res.StatusCode != http.StatusOK {
 		t.Fatalf("the new sign-in's code: %d %v", res.StatusCode, body)
 	}

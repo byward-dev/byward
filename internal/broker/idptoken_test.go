@@ -28,7 +28,7 @@ func TestIdPAccessTokenIsTheGrantsStoredToken(t *testing.T) {
 		e.fake.Set(fakeidp.WithTokenLifetime(idpLife))
 		e.offline(t)
 		ends := e.now.Add(5 * time.Minute) // before the IdP token's expiry
-		if err := e.st.UpdateGrant(context.Background(), lastGrant(e.st), ends); err != nil {
+		if _, err := e.st.RedeemGrant(context.Background(), lastGrant(e.st), e.now, ends, 0); err != nil {
 			t.Fatal(err)
 		}
 		if _, exp, err := e.b.IdPAccessToken(context.Background(), lastGrant(e.st)); err != nil || !exp.Equal(ends) {
@@ -47,7 +47,7 @@ func TestIdPAccessTokenIsTheGrantsStoredToken(t *testing.T) {
 		})
 		e.offline(t)
 		ends := e.now.Add(5 * time.Minute)
-		if err := e.st.UpdateGrant(context.Background(), lastGrant(e.st), ends); err != nil {
+		if _, err := e.st.RedeemGrant(context.Background(), lastGrant(e.st), e.now, ends, 0); err != nil {
 			t.Fatal(err)
 		}
 		if _, exp, err := e.b.IdPAccessToken(context.Background(), lastGrant(e.st)); err != nil || !exp.Equal(ends) {

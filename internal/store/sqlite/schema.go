@@ -140,6 +140,11 @@ var migrations = []string{
 		at       INTEGER NOT NULL
 	) STRICT;
 	CREATE INDEX gateway_events_at ON gateway_events (at);`,
+	// v12: redeemed grants (#1179). redeemed is 1 once the grant's authorization code is redeemed;
+	// the cap on a user's grants counts unredeemed and redeemed grants apart, so sign-ins nobody
+	// redeems never end a grant in use. Every grant from before this version counts as redeemed, as
+	// it did against the one cap then; a grant whose code is still unredeemed lives LoginLifetime.
+	`ALTER TABLE grants ADD COLUMN redeemed INTEGER NOT NULL DEFAULT 1 CHECK (redeemed IN (0, 1));`,
 }
 
 // schemaVersion is the schema this binary writes.

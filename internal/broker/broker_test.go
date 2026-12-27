@@ -962,7 +962,7 @@ func TestFailedBindingAfterConsumeRevokesTheGrant(t *testing.T) {
 // the refresh token, reading the grant's identity claims) is a server error, not the client's fault.
 func TestStoreOutageAtRedemptionIsAServerError(t *testing.T) {
 	for _, c := range []struct{ step, method string }{
-		{"spending the code", "ConsumeCode"}, {"extending the grant", "UpdateGrant"}, {"storing the refresh token", "PutRefreshToken"},
+		{"spending the code", "ConsumeCode"}, {"extending the grant", "RedeemGrant"}, {"storing the refresh token", "PutRefreshToken"},
 		{"reading the grant's identity claims", "Grant"},
 	} {
 		t.Run(c.step, func(t *testing.T) {
@@ -985,7 +985,7 @@ func TestStoreOutageAtRedemptionIsAServerError(t *testing.T) {
 func TestConcurrentRedemptionsOfOneCodeBothAnswerInvalidGrant(t *testing.T) {
 	for _, c := range []struct{ after, failsAt string }{
 		{"ConsumeCode", "extending a grant failed"},
-		{"UpdateGrant", "storing a refresh token failed"},
+		{"RedeemGrant", "storing a refresh token failed"},
 		{"PutRefreshToken", "reading a grant's identity claims failed"},
 	} {
 		t.Run("second redemption after the first's "+c.after, func(t *testing.T) {

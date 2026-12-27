@@ -42,7 +42,7 @@ func aBoundedCallToAStalledServerEndsAtItsBound(t *testing.T, srv *server) {
 	p.stall()
 	for name, call := range map[string]func() error{
 		"a read":  func() error { _, err := b.Grant(ctx, "g1"); return err },
-		"a write": func() error { return b.UpdateGrant(ctx, "g1", t0.Add(2*time.Hour)) },
+		"a write": func() error { _, err := b.RedeemGrant(ctx, "g1", t0, t0.Add(2*time.Hour), 0); return err },
 	} {
 		start := time.Now()
 		if err := call(); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 10*bound {

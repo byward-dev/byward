@@ -20,6 +20,7 @@ var (
 		ID: "fixture-grant", ClientID: "fixture-client", Subject: "tid:fixture", Issuer: "https://idp.example/v2.0",
 		Resource: "https://mcp.example.com/mcp", Scopes: []string{"mcp"}, IdPTokens: []byte("sea"),
 		CreatedAt: FixtureCreated, ExpiresAt: FixtureExpires, Epoch: 1,
+		Redeemed: true, // every grant from before the redeemed mark (#1179) counts as redeemed
 	}
 )
 

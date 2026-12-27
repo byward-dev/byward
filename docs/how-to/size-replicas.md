@@ -156,7 +156,7 @@ each row takes, table and indexes together (`pg_total_relation_size`), measured 
 
 | Table | Bytes per row | Rows | Kept until |
 |---|---|---|---|
-| `grants` | 6,164 for a sign-in, with a 4 KiB sealed IdP token set; 614 for an ID-JAG exchange, which holds none | one per sign-in, at most 100 live per user; one per ID-JAG exchange | the refresh-token lifetime (30 days by default) for a sign-in; one access lifetime (1 h) for an ID-JAG exchange |
+| `grants` | 6,164 for a sign-in, with a 4 KiB sealed IdP token set; 614 for an ID-JAG exchange, which holds none | one per sign-in, at most 100 redeemed and 20 unredeemed live per user; one per ID-JAG exchange | the refresh-token lifetime (30 days by default) for a sign-in; one access lifetime (1 h) for an ID-JAG exchange |
 | `refresh_tokens` | 286 | one per refresh, rotated ones included | their idle expiry (14 days by default), kept to detect reuse |
 | `consents` | 876 | one per user, client, redirect and resource | 30 days after the Allow |
 | `clients` | 434 | one per registered client | 90 days after its last use; at most 10,000 |

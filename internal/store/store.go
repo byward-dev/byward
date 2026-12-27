@@ -21,7 +21,7 @@ var (
 	// ErrExists: a grant ID, a grant's code or a refresh-token hash is already stored.
 	ErrExists = errors.New("store: already exists")
 	// ErrInvalid: an argument the contract refuses: a grant, client or consent missing a field or a
-	// lifetime (CheckNew), a spend expiring by now (CheckSpend), an UpdateGrant expiry not after the
+	// lifetime (CheckNew), a spend expiring by now (CheckSpend), a RedeemGrant expiry not after the
 	// grant's creation, empty IdP tokens for SetIdPTokens, a rotation whose next token is for another
 	// grant, or a subject cut-off without a subject. An empty subject in a Revocation must never reach
 	// the deny list.
@@ -106,6 +106,10 @@ type Grant struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time // absolute lifetime (ADR-0006 §5)
 	Epoch     int64     // ADR-0007 §9; set by the store on create
+	// Redeemed is set by RedeemGrant, when the grant's authorization code is redeemed; CreateGrant
+	// stores every grant unredeemed. The cap on a user's grants counts the two apart (#1179), so
+	// sign-ins nobody redeems never end a grant in use.
+	Redeemed bool
 }
 
 // Clone is g sharing no slice with the caller, as the stores pass and return grants.
@@ -139,14 +143,17 @@ type Grants interface {
 	// pg_advisory_xact_lock(<revoke-all key>); or run all three SERIALIZABLE and retry on 40001.
 	// SQLite: one writer, and all three start with BEGIN IMMEDIATE.
 	//
-	// With max > 0 and g holding IdP tokens (a sign-in's grant), it caps g's subject at max live
-	// grants that hold IdP tokens (ExpiresAt after g.CreatedAt, IdPTokens not empty), g included: in
-	// the same atomic step, while the subject holds max or more, it ends the oldest (by CreatedAt,
-	// then ID) as RevokeGrant would, as of g.CreatedAt, except that the user's consents stay: an
-	// eviction is not a security event, and the consent is often the one just given for g's
-	// sign-in. A grant without IdP tokens (an ID-JAG's) is neither counted nor ended, nor is one
-	// capped. It returns the IDs of the grants it ended, oldest first, and never refuses g for the
-	// cap. max <= 0 is no cap. Concurrent calls for one subject never leave more than max live.
+	// g is stored unredeemed, whatever g.Redeemed says. With max > 0 and g holding IdP tokens (a
+	// sign-in's grant), it caps g's subject at max live unredeemed grants that hold IdP tokens
+	// (ExpiresAt after g.CreatedAt, IdPTokens not empty, not Redeemed), g included: in the same
+	// atomic step, while the subject holds max or more, it ends the oldest (by CreatedAt, then ID)
+	// as RevokeGrant would, as of g.CreatedAt, except that the user's consents stay: an eviction is
+	// not a security event, and the consent is often the one just given for g's sign-in. A redeemed
+	// grant is neither counted nor ended (RedeemGrant caps those), so sign-ins nobody redeems, which
+	// a third-party page can force (#1179), never end a grant in use. A grant without IdP tokens (an
+	// ID-JAG's) is neither counted nor ended, nor is one capped. It returns the IDs of the grants it
+	// ended, oldest first, and never refuses g for the cap. max <= 0 is no cap. Concurrent calls for
+	// one subject never leave more than max live.
 	CreateGrant(ctx context.Context, g Grant, max int) (Grant, []string, error)
 	// Grant returns the grant, or ErrNotFound. It does not check ExpiresAt.
 	Grant(ctx context.Context, id string) (Grant, error)
@@ -154,9 +161,15 @@ type Grants interface {
 	// Revocation{GrantID: id, Before: at, At: at}. An unknown grant is ErrNotFound and records
 	// nothing.
 	RevokeGrant(ctx context.Context, id string, at time.Time) error
-	// UpdateGrant sets a grant's ExpiresAt, for example when its authorization code is redeemed.
-	// An unknown grant is ErrNotFound; an ExpiresAt not after CreatedAt is ErrInvalid.
-	UpdateGrant(ctx context.Context, id string, expiresAt time.Time) error
+	// RedeemGrant marks a grant Redeemed and sets its ExpiresAt, when its authorization code is
+	// redeemed. An unknown grant is ErrNotFound; an ExpiresAt not after CreatedAt is ErrInvalid. With
+	// max > 0 and the grant holding IdP tokens, it caps the grant's subject at max live redeemed
+	// grants that hold IdP tokens (ExpiresAt after at), the grant included: in the same atomic step,
+	// while the subject holds max or more others, it ends the oldest of them (by CreatedAt, then ID)
+	// as CreateGrant does, as of at. It returns the IDs of the grants it ended, oldest first, and
+	// never refuses the redemption for the cap. max <= 0 is no cap. Concurrent calls for one subject
+	// never leave more than max live.
+	RedeemGrant(ctx context.Context, id string, at, expiresAt time.Time, max int) ([]string, error)
 	// SetIdPTokens replaces a grant's sealed IdP tokens, for a refresh that renewed them at the IdP
 	// but failed afterwards (the IdP may have revoked the old refresh token). An unknown or revoked
 	// grant is ErrNotFound and nothing is written, so it never restores a deleted grant; empty

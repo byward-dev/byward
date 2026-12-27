@@ -298,6 +298,7 @@ func (b *Broker) startLogin(w http.ResponseWriter, r *http.Request, l login, now
 		b.idpFailure(w, r, l.ClientID, err)
 		return
 	}
+	b.expireOldLogins(w, r)
 	b.setCookie(w, b.cookieName(l.IdPState), sealed, int(LoginLifetime.Seconds()))
 	w.Header().Set("Cache-Control", "no-store")
 	// 303: the browser follows the consent form's answer with a GET.
@@ -542,7 +543,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 	g, evicted, err := b.cfg.Store.CreateGrant(ctx, store.Grant{ID: randomID(), ClientID: l.ClientID, Subject: id.Subject, Issuer: id.Issuer,
 		// Short-lived until the code is redeemed (token.go extends it), so an abandoned login does
 		// not leave a 30-day grant holding IdP tokens.
-		Resource: res.URL.String(), Scopes: grantScopes, IdPTokens: []byte(sealedTokens), CreatedAt: now, ExpiresAt: now.Add(LoginLifetime)}, MaxGrantsPerSubject)
+		Resource: res.URL.String(), Scopes: grantScopes, IdPTokens: []byte(sealedTokens), CreatedAt: now, ExpiresAt: now.Add(LoginLifetime)}, MaxPendingGrantsPerSubject)
 	if errors.Is(err, store.ErrRevoked) {
 		ended("creating a grant failed", err)
 		return
@@ -601,6 +602,29 @@ func (b *Broker) spendLogin(r *http.Request, l login) error {
 
 // expireLogin deletes a login cookie, so the login it holds cannot be used again.
 func (b *Broker) expireLogin(w http.ResponseWriter, c *http.Cookie) { b.setCookie(w, c.Name, "", -1) }
+
+// maxLogins bounds the sign-ins one browser holds in flight (#1179). Each keeps a login cookie of
+// about 1.4 KB for LoginLifetime, so without a bound some 50 abandoned sign-ins, which a third-party
+// page can start, push the browser's Cookie header past the server's header limit, and every
+// request that browser sends byward gets 431 until they expire.
+const maxLogins = 5
+
+// expireOldLogins deletes the login cookies r carries beyond the newest maxLogins-1, so with the one
+// startLogin sets the browser holds at most maxLogins. Browsers send cookies of one path oldest
+// first (RFC 6265 §5.4, step 2), so the first ones go; their sign-ins end at the callback as any
+// login without its cookie.
+func (b *Broker) expireOldLogins(w http.ResponseWriter, r *http.Request) {
+	prefix := b.hostPrefixed(loginPrefix)
+	var logins []*http.Cookie
+	for _, c := range r.Cookies() {
+		if strings.HasPrefix(c.Name, prefix) {
+			logins = append(logins, c)
+		}
+	}
+	for _, c := range logins[:max(0, len(logins)-maxLogins+1)] {
+		b.expireLogin(w, c)
+	}
+}
 
 func withQuery(base string, v url.Values) string {
 	sep := "?"

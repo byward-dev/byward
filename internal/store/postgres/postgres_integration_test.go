@@ -48,6 +48,7 @@ func TestIntegrationPostgres(t *testing.T) {
 	}{
 		{"RevocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant", revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant},
 		{"CreateGrantsRacingAtTheCapAcrossReplicasNeverExceedIt", createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt},
+		{"RedemptionsRacingAtTheCapAcrossReplicasNeverExceedIt", redemptionsRacingAtTheCapAcrossReplicasNeverExceedIt},
 		{"SizeOfEachRow", sizeOfEachRow},
 		{"AConcurrentInsertOfTheSameIDIsErrExists", aConcurrentInsertOfTheSameIDIsErrExists},
 		{"MigrationsRunOneAtATime", migrationsRunOneAtATime},
@@ -239,6 +240,67 @@ func createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt(t *testing.T, srv *se
 	}
 	if live != limit {
 		t.Fatalf("%d of alice's grants live, want %d", live, limit)
+	}
+}
+
+// The same write skew at the cap on redeemed grants (#1179): replica A's RedeemGrant of g has
+// counted alice's redeemed grants, one below the cap, and waits to mark g (a row lock another
+// transaction holds on g keeps it) while replica B redeems the grant that reaches the cap. A's retry
+// counts B's and evicts alice's oldest redeemed grant (store.Grants.RedeemGrant).
+func redemptionsRacingAtTheCapAcrossReplicasNeverExceedIt(t *testing.T, srv *server) {
+	const limit = 3
+	at := func(id string, n int) store.Grant {
+		g := grant(id, "tid:alice")
+		g.CreatedAt = t0.Add(time.Duration(n) * time.Second)
+		g.IdPTokens = []byte("sealed") // a sign-in's grant: the cap counts only these
+		return g
+	}
+	a, db := srv.open(t)
+	b := srv.openOn(t, db)
+	for i, id := range []string{"old-0", "old-1", "b", "g"} {
+		_, _, err := a.CreateGrant(ctx, at(id, i), 0)
+		must(t, err)
+	}
+	for _, id := range []string{"old-0", "old-1"} {
+		_, err := a.RedeemGrant(ctx, id, t0, t0.Add(time.Hour), limit)
+		must(t, err)
+	}
+	holder, watch := srv.conn(t, db), srv.conn(t, db)
+	tx, err := holder.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SELECT 1 FROM grants WHERE id = 'g' FOR UPDATE")
+	must(t, err)
+
+	type result struct {
+		evicted []string
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		evicted, err := a.RedeemGrant(ctx, "g", t0, t0.Add(time.Hour), limit)
+		done <- result{evicted, err}
+	}()
+	waitFor(t, watch, "A's update to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE grants%')`)
+	if evicted, err := b.RedeemGrant(ctx, "b", t0, t0.Add(time.Hour), limit); err != nil || evicted != nil {
+		t.Fatalf("B's redemption, the third: evicted %v, err %v; want neither", evicted, err)
+	}
+	must(t, tx.Rollback(ctx))
+
+	r := <-done
+	must(t, r.err)
+	if !slices.Equal(r.evicted, []string{"old-0"}) {
+		t.Fatalf("A evicted %v, want [old-0]: its retry counts B's redemption", r.evicted)
+	}
+	live := 0
+	for _, id := range []string{"old-0", "old-1", "b", "g"} {
+		if g, err := b.Grant(ctx, id); err == nil && g.Redeemed {
+			live++
+		}
+	}
+	if live != limit {
+		t.Fatalf("%d of alice's grants redeemed and live, want %d", live, limit)
 	}
 }
 

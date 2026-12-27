@@ -95,7 +95,7 @@ func TestEveryCookieTheBrokerSetsIsNamedInCookieNames(t *testing.T) {
 					}
 				case sel.Sel.Name == "hostPrefixed":
 					calls["hostPrefixed"]++
-					var first *ast.Ident // of a concatenation
+					first, _ := call.Args[0].(*ast.Ident) // a const alone (a prefix to match), or the first of a concatenation
 					if bin, ok := call.Args[0].(*ast.BinaryExpr); ok && bin.Op == token.ADD {
 						first, _ = bin.X.(*ast.Ident)
 					}

@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938) and 2026-12-14 (#985)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075) and 2026-12-27 (#1179)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -225,7 +225,9 @@ of byward's own. Registered clients are capped (ADR-0008 §3); grants were not.
 1. **At most 100 live sign-in grants per user**, by the user key alone, as revocation keys a user.
    A sign-in grant is one that holds IdP tokens: every grant of the IdP callback does, and only
    those. A grant is live until its `ExpiresAt`; a sign-in's grant counts from the callback, before
-   its code is redeemed. The cap is a constant (`MaxGrantsPerSubject` in
+   its code is redeemed.
+   _Amended 2026-12-27 (#1179):_ only redeemed grants count toward the 100, from their redemption;
+   unredeemed ones have a cap of their own (amendment 2026-12-27 below). The cap is a constant (`MaxGrantsPerSubject` in
    `internal/broker/broker.go`), not a setting: no legitimate user holds 100 sign-ins at once (one
    per client and device), and nothing shows an operator needing another value.
 2. **An ID-JAG's grant is not capped** (ADR-0034). It holds no IdP tokens and no refresh token and
@@ -253,9 +255,54 @@ with new ones), so a sign-in grant counts for its whole life. A user
 with more than 100 live sign-ins loses the oldest without notice: an idle device's client must sign
 in again, and the audit record says why. A scripted user can sign their own oldest devices out,
 nobody else's.
+_Amended 2026-12-27 (#1179):_ that last claim was wrong. A third-party page could sign anyone out:
+a silent sign-in it starts in the user's browser creates a grant, which counted, though its code
+goes to the real client and is never redeemed. Since the amendment below, only a redemption, which
+needs the client's PKCE verifier, can end a grant in use.
 
 **Considered.** Refusing the new sign-in at the cap (the client cap's way): rejected, it locks the
 user out until a grant expires, up to 30 days, and the sign-in in front of them is the one they
 want. A setting: rejected until an operator shows a need. Counting per user and client: rejected,
 a scripted user can name any number of clients by CIMD. Counting every grant, an ID-JAG's
 included: rejected, an agent exchanging per task would sign the user's devices out.
+
+## Amendment 2026-12-27 (unredeemed sign-ins capped apart, and at most 5 login cookies, #1179)
+
+**Context.** The remembered-consent hint cookie is SameSite=Lax, so a third-party page's top-level
+navigation to `/authorize` carries it, and with `prompt=none` or a single IdP session the sign-in
+is silent. Its grant is created at the callback, before any code is redeemed, and counted against
+the cap of 100: about 100 such navigations in 10 minutes ended the user's real sessions as
+`grant_cap` evictions. Each `/authorize` also left a 1,421-byte login cookie for 10 minutes, so about
+50 abandoned sign-ins pushed the browser's `Cookie` header past the 64 KiB header limit, and byward
+answered every request from that browser 431.
+
+**Decision.**
+
+1. **A grant records its redemption.** The store marks a grant redeemed when its code is redeemed
+   (`RedeemGrant`, which replaces `UpdateGrant`; SQLite schema v12 and PostgreSQL v9 add the column).
+   Every grant from before the column counts as redeemed, as it counted against the one cap then.
+2. **Two pools per user, each capped as the 2026-12-18 amendment caps.** A redemption past 100 live
+   redeemed sign-in grants (`MaxGrantsPerSubject`) ends the user's oldest redeemed one, in the write
+   that marks the redemption. A sign-in past 20 live unredeemed ones (`MaxPendingGrantsPerSubject`)
+   ends the user's oldest unredeemed one, in the write that creates the grant. Neither pool's cap
+   ever ends a grant of the other. A code lives 60 s, so a user rarely has more than a few sign-ins
+   in flight; 20 leaves room for a client that starts several at once.
+3. **At most 5 login cookies per browser.** Each `/authorize` that starts a sign-in expires the
+   login cookies the request carries beyond the newest 4, so with its own the browser holds at most
+   5. Browsers send cookies of one path oldest first (RFC 6265 §5.4, step 2), so the oldest go;
+   their sign-ins end at the callback as any login without its cookie.
+
+**Consequences.** A user holds at most 120 live sign-in grants: 100 redeemed and 20 unredeemed. A
+page that forces sign-ins can end only the user's sign-ins still in flight, the oldest of the 20
+unredeemed, which the user starts again; it cannot end a grant in use. A user who starts more than
+5 sign-ins in one browser within 10 minutes and finishes the oldest first sees that one fail and
+signs in again. byward's login cookies add at most 5 cookies of at most 4 KiB each to the Cookie
+header, far below its 64 KiB limit.
+
+**Considered.** Evicting unredeemed grants first from one pool of 100: rejected, a user already at
+100 redeemed grants would still lose one to each forced sign-in. Telling redeemed grants by their expiry or their code: rejected, the
+expiry of a redeemed grant can equal a pending one's, and spent codes are collected after 60 s while
+the pending grant lives 10 minutes. Creating the grant at redemption instead of at the callback:
+rejected, the callback is where the IdP tokens arrive and the sealed grant ID goes into the code.
+Bounding login cookies by opening each to read its time: rejected, the box's expiry is in whole
+seconds, and the Cookie header's order already says it.
