@@ -91,6 +91,14 @@ refuses yours, choose a path of those characters, such as `/mcp`, and give clien
 the resource they hold. The issuer and the IdP's redirect URI are built from the origin alone, so
 they stay. Run `byward check --offline` with the new release's image before you switch.
 
+## v0.10: Allow needs the consent page's confirmation box
+
+Allow on the consent page needs the box "I want to allow … as me" ticked first (#1178). Users
+tick it; MCP clients are not affected. A script that drives the consent page, a browser test of
+your own say, ticks the box before Allow, or, if it posts the form itself, sends `confirm=yes` with
+`action=allow`: without it byward shows the page again and the sign-in never finishes
+([running byward](run-byward.md)).
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

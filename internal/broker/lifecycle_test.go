@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/clientdocs"
+	"github.com/byward-dev/byward/internal/testutil/clientsim"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 )
@@ -493,7 +494,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				p := e.showConsent(t, nil)
 				e.now = e.now.Add(ConsentDelay)
 				lm, am := e.marks()
-				body := lifecycle.NewCutBody(url.Values{"flow": {p.flow}, "action": {"allow"}, "confirm": {"yes"}}.Encode())
+				body := lifecycle.NewCutBody(clientsim.ConsentForm(p.flow, "allow").Encode())
 				r := formRequest("/consent", body)
 				r.AddCookie(p.binding)
 				e.endedAnswer(t, end, e.cutIn(t, end, r, body), lm, am)

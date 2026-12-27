@@ -47,6 +47,12 @@ const (
 // half a page byward does not control took (double-clickjacking), cannot allow.
 const confirmField, confirmValue = "confirm", "yes"
 
+// actionReview is the answer of the form's default button, which Enter in the confirmation box
+// presses (implicit submission): no answer, the page again (#1178). Without that button, Enter
+// would press Deny, the form's first; a disabled one does not stop Chromium, which then presses
+// the next.
+const actionReview = "review"
+
 // flow is the sealed consent flow, carried in the page's form. It already holds the IdP login
 // (state, nonce, verifier), so a repeated Allow sends the browser to the identical IdP request.
 type flow struct {
@@ -102,10 +108,11 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	f, sealed, allow, ok := b.readAnswer(w, r)
+	f, sealed, action, ok := b.readAnswer(w, r)
 	if !ok {
 		return
 	}
+	allow := action == "allow"
 	l := f.Login
 	if res, ok := b.loginResource(l); ok {
 		r = forResource(r, res)
@@ -140,6 +147,10 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 		known.Reason = refusedExpired
 		b.refuseAuthorization(r, known)
 		b.page(w, r, http.StatusBadRequest, "This consent page has expired.", "Start again from your app.") // as readAnswer
+		return
+	}
+	if action == actionReview { // Enter in the box: no answer, so nothing is recorded or refused
+		b.renderConsent(w, r, http.StatusOK, client, l, sealed, "Choose Allow or Deny. To allow, first tick the box that says you want to allow this app.")
 		return
 	}
 	prev, answered, err := b.cfg.Store.PriorAnswer(ctx, hash, now)
@@ -199,11 +210,11 @@ func (b *Broker) consent(w http.ResponseWriter, r *http.Request) {
 // an intact unexpired flow, and the browser the flow was shown in. Otherwise it writes the error
 // page, records authorization_refused with the check that failed, and returns ok false. The flow is
 // unexpired on the consent box's clock; consent checks it again when it reads the broker's.
-func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sealed string, allow, ok bool) {
+func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sealed, action string, ok bool) {
 	if !b.fromConsentPage(r) {
 		b.refuseAuthorization(r, audit.Event{Reason: refusedOrigin, Origin: audit.SentOrigin(r)})
 		b.page(w, r, http.StatusForbidden, "This answer did not come from the proxy's consent page.", "Start again from your app.")
-		return f, "", false, false
+		return f, "", "", false
 	}
 	unreadable := func() {
 		b.refuseAuthorization(r, audit.Event{Reason: refusedInvalidRequest})
@@ -211,18 +222,16 @@ func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sea
 	}
 	if err := r.ParseForm(); err != nil {
 		if shutdown.AnswerIfEnded(w, r) { // a request that ended as its body was read is answered by how it ended, and is no failed request (#672)
-			return f, "", false, false
+			return f, "", "", false
 		}
 		unreadable()
-		return f, "", false, false
+		return f, "", "", false
 	}
-	switch r.PostForm.Get("action") {
-	case "allow":
-		allow = true
-	case "deny":
+	switch action = r.PostForm.Get("action"); action {
+	case "allow", "deny", actionReview:
 	default:
 		unreadable()
-		return f, "", false, false
+		return f, "", "", false
 	}
 	sealed = r.PostForm.Get("flow")
 	if err := b.cfg.ConsentBox.OpenJSON(sealed, &f); err != nil {
@@ -233,15 +242,15 @@ func (b *Broker) readAnswer(w http.ResponseWriter, r *http.Request) (f flow, sea
 		b.refuseAuthorization(r, audit.Event{Reason: reason})
 		// The same page either way: the client is never told an expired flow from a forged one.
 		b.page(w, r, http.StatusBadRequest, "This consent page has expired.", "Start again from your app.")
-		return f, "", false, false
+		return f, "", "", false
 	}
 	c, err := r.Cookie(b.bindingCookie())
 	if err != nil || subtle.ConstantTimeCompare([]byte(bindingHash(c.Value)), []byte(f.Binding)) != 1 {
 		b.refuseAuthorization(r, audit.Event{Reason: refusedBinding, ClientID: f.Login.ClientID}) // from the opened flow, not request text
 		b.page(w, r, http.StatusForbidden, "This consent page was opened in another browser.", "Start again from your app, in the browser it opens.")
-		return f, "", false, false
+		return f, "", "", false
 	}
-	return f, sealed, allow, true
+	return f, sealed, action, true
 }
 
 // fromConsentPage is the CSRF check (ADR-0010 §5): exactly one Origin, our own, never derived from

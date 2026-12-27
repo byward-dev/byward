@@ -119,7 +119,10 @@ admin grants tenant-wide consent, and labels unverified publishers "Unverified".
    notice, and is audited as `authorization_refused` with reason `unconfirmed`. Deny needs no tick
    (`formnovalidate`), and the form does not restore the tick (`autocomplete="off"`). The box is a
    native checkbox with a label, so it works by keyboard (Tab, Space) and is announced as required.
-   It keeps `script-src 'none'`. It does not stop a lure that leads the user to click at both
+   Enter in the box submits the form with its default button (implicit submission), which would be
+   Deny, the first: the form's first button is a hidden one with `action=review`, which byward takes
+   as no answer and answers with the page again. A disabled default button would not do: Chromium
+   then presses the next one. It keeps `script-src 'none'`. It does not stop a lure that leads the user to click at both
    positions in turn; security-posture.md lists that under Known gaps.
 8. **Deny** returns `access_denied` with `state` and `iss` to a validated redirect URI only; anything
    else gets an error page.

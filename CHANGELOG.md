@@ -56,12 +56,14 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
-- **Allow on the consent page needs its confirmation box ticked** ([#1178](https://github.com/byward-dev/byward/issues/1178)):
+- **Allow on the consent page needs its confirmation box ticked** ([#1189](https://github.com/byward-dev/byward/pull/1189), [#1178](https://github.com/byward-dev/byward/issues/1178)):
   the 1 s delay counted from the page's render, so a page that opened byward's consent page under
   its own could wait it out and have the second half of a double click land on Allow
   (double-clickjacking). Allow now also needs the box above the buttons ticked, checked by byward:
   an Allow without it shows the page again, audited as `authorization_refused` with reason
-  `unconfirmed`. Deny needs no tick. Remembered consent shows no page and is unchanged.
+  `unconfirmed`. Deny needs no tick. Remembered consent shows no page and is unchanged. A script
+  that answers the consent page ticks the box, or posts `confirm=yes` with `action=allow`
+  ([upgrading](docs/how-to/upgrade.md#v010-allow-needs-the-consent-pages-confirmation-box)).
 
 ### Added
 

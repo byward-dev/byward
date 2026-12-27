@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -11,6 +12,16 @@ import (
 // ConsentTooSoon is the hint of the consent page the broker shows again to an Allow it got before
 // the consent delay had passed.
 const ConsentTooSoon = "Take a moment to check the details, then choose again."
+
+// ConsentForm is the consent page's form post of action ("allow" or "deny") for flow, as the page's
+// form sends it: Allow with the confirmation box ticked, as a user must (#1178).
+func ConsentForm(flow, action string) url.Values {
+	form := url.Values{"flow": {flow}, "action": {action}}
+	if action == "allow" {
+		form.Set("confirm", "yes")
+	}
+	return form
+}
 
 // AnswerAllow sends Allow with post once the consent delay has passed, as a user does, and returns
 // the answer, a 303 with a Location; any other answer is an error with its status and body. The

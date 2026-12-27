@@ -134,6 +134,29 @@ test('Allow without the box ticked sends nothing and points at the box', async (
   await page.screenshot({ path: `${shots}/consent-unconfirmed-browser.png`, fullPage: true });
 });
 
+// Enter in the box answers nothing, ticked or not (#1178): it presses the form's default button,
+// a hidden one whose answer byward takes as none, and the page comes again. Without it, Enter would
+// press Deny, the form's first button. The user can still allow after it.
+test('Enter in the confirmation box answers nothing, ticked or not', async ({ page }) => {
+  await page.goto(desktop);
+  await advance(page, '1s');
+  for (const tick of [false, true]) {
+    await confirmBox(page).focus();
+    if (tick) await page.keyboard.press('Space');
+    const answer = page.waitForResponse((r) => r.url().endsWith('/consent'));
+    await page.keyboard.press('Enter');
+    const res = await answer;
+    expect(res.request().postData()).toContain('action=review');
+    expect(res.status()).toBe(200);
+    await expect(page.getByRole('status')).toContainText('Choose Allow or Deny');
+    await expect(confirmBox(page)).not.toBeChecked();
+  }
+  await noViolations(page);
+  await confirmBox(page).check();
+  await page.getByRole('button', { name: 'Allow' }).click();
+  await page.waitForURL('**/stub-idp**');
+});
+
 // A browser that ignores required (the attribute removed here) still allows nothing: byward shows
 // the page again with a notice.
 test('an Allow posted without the box gets the page again with a notice', async ({ page }) => {

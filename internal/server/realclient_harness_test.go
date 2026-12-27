@@ -343,7 +343,7 @@ func (e *realClientEnv) browse(authorize string) (string, error) {
 	if page.StatusCode != http.StatusOK || flow == nil {
 		return "", fmt.Errorf("consent page: %d %s", page.StatusCode, body)
 	}
-	form := url.Values{"flow": {html.UnescapeString(string(flow[1]))}, "action": {"allow"}, "confirm": {"yes"}} // the box ticked, as the user must
+	form := clientsim.ConsentForm(html.UnescapeString(string(flow[1])), "allow")
 	allowed, err := clientsim.AnswerAllow(broker.ConsentDelay, func() (*http.Response, error) {
 		req, _ := http.NewRequest(http.MethodPost, e.public+"/consent", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

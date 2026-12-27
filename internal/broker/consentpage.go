@@ -241,6 +241,7 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype htm
 <details><summary>Technical details</summary><p>Requested permissions:</p><ul>{{range .Raw}}<li><code>{{.}}</code></li>{{end}}</ul></details>
 <form method="post" action="{{.ContinueURL}}" autocomplete="off">
 <input type="hidden" name="flow" value="{{.Flow}}">
+{{/* The form's default button, which Enter in the box presses (implicit submission): the page again, never Deny (consent.go actionReview, #1178). */}}<button type="submit" name="action" value="review" formnovalidate hidden aria-hidden="true" tabindex="-1"></button>
 <p class="confirm"><input type="checkbox" id="confirm" name="confirm" value="yes" required><label for="confirm">I want to allow {{.Client}} to use {{.Upstream}} as me</label></p>
 <div class="actions"><button type="submit" name="action" value="deny" formnovalidate>Deny</button><button type="submit" name="action" value="allow">Allow</button></div>
 </form>

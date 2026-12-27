@@ -354,6 +354,7 @@ func TestAnAllowWithoutTheConfirmationShowsThePageAgainHoweverLateItComes(t *tes
 		confirm []string // the confirm field as posted; nil: not posted, as a browser sends an unticked box
 		after   time.Duration
 	}{
+		{"box not ticked, at once", nil, 0}, // the double click's timing: unconfirmed, not too soon
 		{"box not ticked, at the end of the delay", nil, ConsentDelay},
 		{"box not ticked, as the page expires", nil, FlowLifetime - time.Second},
 		{"an empty value", []string{""}, ConsentDelay},
@@ -373,8 +374,8 @@ func TestAnAllowWithoutTheConfirmationShowsThePageAgainHoweverLateItComes(t *tes
 			if res.StatusCode != http.StatusOK || !strings.Contains(visibleText(string(body)), "To allow, first tick the box") || len(res.Cookies()) != 0 || res.Header.Get("Location") != "" {
 				t.Fatalf("allow without the confirmation: %d, cookies %v, Location %q, %s", res.StatusCode, res.Cookies(), res.Header.Get("Location"), body)
 			}
-			if !unticked.Match(body) {
-				t.Fatalf("the page shown again has no unticked confirmation box: %s", body)
+			if !unticked.Match(body) || !strings.Contains(string(body), `<form method="post" action="/consent" autocomplete="off">`) {
+				t.Fatalf("the page shown again has no unticked confirmation box in a form that restores none: %s", body)
 			}
 			if len(e.idpOps) != 0 {
 				t.Fatalf("IdP contacted on an unconfirmed Allow: %v", e.idpOps)
@@ -382,11 +383,62 @@ func TestAnAllowWithoutTheConfirmationShowsThePageAgainHoweverLateItComes(t *tes
 			e.noAuditEvent(t, "consent_granted") // no decision
 			e.oneAuditEvent(t, "authorization_refused", map[string]any{"reason": "unconfirmed", "client_id": clientID})
 			again := consentPage{flow: flowOf(t, string(body)), binding: p.binding}
+			e.now = e.now.Add(max(0, ConsentDelay-tc.after)) // past the delay, and the flow still live
 			if res := e.answer(t, again, "allow", nil); res.StatusCode != http.StatusSeeOther {
 				t.Fatalf("allow with the box ticked, from the page shown again: %d", res.StatusCode)
 			}
+			// The unconfirmed Allow recorded no answer: this one is the user's decision.
+			e.oneAuditEvent(t, "consent_granted", map[string]any{"client_id": clientID})
 		})
 	}
+}
+
+// Enter in the confirmation box presses the form's default button, action=review (#1178): no
+// answer, ticked or not. The page comes again with a notice, nothing is recorded, refused or sent to
+// the IdP, and the user can still deny (an answer recorded as Allow would make Deny a 409).
+func TestEnterInTheConfirmationBoxGivesNoAnswer(t *testing.T) {
+	for _, confirm := range []string{"", "yes"} {
+		t.Run("confirm="+confirm, func(t *testing.T) {
+			e := newEnv(t)
+			p := e.showConsent(t, nil)
+			e.now = e.now.Add(ConsentDelay)
+			form := url.Values{"flow": {p.flow}, "action": {"review"}}
+			if confirm != "" {
+				form.Set("confirm", confirm)
+			}
+			res := e.send(t, e.formAnswer(p, form, nil))
+			body, _ := io.ReadAll(res.Body)
+			if res.StatusCode != http.StatusOK || !strings.Contains(visibleText(string(body)), "Choose Allow or Deny") || len(res.Cookies()) != 0 || res.Header.Get("Location") != "" {
+				t.Fatalf("review: %d, cookies %v, Location %q, %s", res.StatusCode, res.Cookies(), res.Header.Get("Location"), body)
+			}
+			if len(e.idpOps) != 0 {
+				t.Fatalf("IdP contacted on a review: %v", e.idpOps)
+			}
+			for _, name := range []string{"consent_granted", "consent_denied", "authorization_refused"} {
+				e.noAuditEvent(t, name)
+			}
+			again := consentPage{flow: flowOf(t, string(body)), binding: p.binding}
+			if loc, _ := url.Parse(e.answer(t, again, "deny", nil).Header.Get("Location")); loc == nil || loc.Query().Get("error") != "access_denied" {
+				t.Fatalf("deny after a review: %v, want access_denied", loc)
+			}
+		})
+	}
+}
+
+// An Allow without the box after a Deny is a different answer to an answered request: 409, as a
+// ticked one gets, not the page again.
+func TestAnUnconfirmedAllowAfterADenyIsAlreadyAnswered(t *testing.T) {
+	e := newEnv(t)
+	p := e.showConsent(t, nil)
+	e.now = e.now.Add(ConsentDelay)
+	if res := e.answer(t, p, "deny", nil); res.StatusCode != http.StatusFound {
+		t.Fatalf("deny: %d", res.StatusCode)
+	}
+	res := e.send(t, e.formAnswer(p, url.Values{"flow": {p.flow}, "action": {"allow"}}, nil))
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("unconfirmed allow after a deny: %d, want 409", res.StatusCode)
+	}
+	e.oneAuditEvent(t, "authorization_refused", map[string]any{"reason": "answered"})
 }
 
 func TestAllowSendsTheUserToTheIdPAndAudits(t *testing.T) {

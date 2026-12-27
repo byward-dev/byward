@@ -229,6 +229,9 @@ If you script the browser too:
 
 - byward refuses an **Allow** clicked less than a second after the consent page appeared, and shows
   the page again ([ADR-0010](../adr/0010-consent-screen.md) §7), so wait a second before clicking;
+- **Allow** needs the box "I want to allow … as me" ticked first (#1178): a script that clicks
+  Allow without it sends nothing, and one that posts the consent form itself sends `confirm=yes`
+  with `action=allow`, or gets the page again;
 - a script that posts the consent form itself must send the proxy's own `Origin`, as a browser does;
 - a user the [access gate](access-gate.md) refuses sees byward's "You don't have access" page, and
   the client receives no error redirect: it waits until its own sign-in times out (`mcp-check.py`
