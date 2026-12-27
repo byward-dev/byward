@@ -362,8 +362,8 @@ init entra --public-url, in its path | password key after a vertical tab | refus
 init entra --public-url, in its path | byward access token | refused
 init entra --public-url, in its path | byward authorization code | refused
 init entra --public-url, in its path | byward refresh token | refused
-init entra --public-url, in its path | password key after an escaped backslash in a JSON line | shown
-init entra --public-url, in its path | DSN with JSON-escaped slashes, outside JSON | shown
+init entra --public-url, in its path | password key after an escaped backslash in a JSON line | refused
+init entra --public-url, in its path | DSN with JSON-escaped slashes, outside JSON | refused
 init entra --public-url, in its path | JSON line naming an origin, then an email | refused
 init entra --public-url, in its path | password cut across JSON before the : | refused
 init entra --public-url, in its path | password cut across JSON at the : | refused

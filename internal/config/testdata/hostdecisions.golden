@@ -3,7 +3,7 @@
 # which is edited by hand; a denylist's lines there are the inputs it stops. A Go version that reads
 # a URL or an address differently changes these lines: that is a decision change too.
 
-## public-url: 147 pass, 22115 refused, of 22262
+## public-url: 145 pass, 22117 refused, of 22262
 by family:
   name                     pass    40  refused  2012
   name edge                pass     0  refused  5016
@@ -18,7 +18,7 @@ by family:
   not UTF-8                pass     0  refused   912
   unicode fold             pass     0  refused   912
   percent-encoded          pass     0  refused   912
-  url shape                pass     3  refused    15
+  url shape                pass     1  refused    17
   default-ignorable        pass     0  refused    18
 by wrap:
   bare                     pass   110  refused  3574
@@ -34,14 +34,14 @@ by wrap:
   empty query              pass     0  refused     1
   fragment                 pass     0  refused     1
   empty fragment           pass     0  refused     1
-  trailing slash           pass     1  refused     0
+  trailing slash           pass     0  refused     1
   no //                    pass     0  refused     1
   one /                    pass     0  refused     1
   another scheme           pass     0  refused     1
   no scheme                pass     0  refused     1
   zone and user            pass     0  refused     1
   zone and query           pass     0  refused     1
-  zone in a path           pass     1  refused     0
+  zone in a path           pass     0  refused     1
   escaped bracket          pass     0  refused     1
   white space              pass     0  refused     1
   backslash                pass     0  refused     1
@@ -68,7 +68,7 @@ by port:
   :80:80                   pass     0  refused  1170
   :80:443                  pass     0  refused  1170
   :80]                     pass     4  refused  1166
-  -                        pass     3  refused    33
+  -                        pass     1  refused    35
 refused because:
    6159  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a port that is not a number
    3740  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has brackets that do not enclose an IPv6 address alone
@@ -139,6 +139,8 @@ refused because:
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its IPv6 address is not in the form browsers write it; write it as [::ffff:808:808]; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80; BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80; BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
+      1  BYWARD_PUBLIC_URL: want the MCP endpoint's path of segments of letters, digits, - . _ and ~, such as https://mcp.example.com/mcp; got a path no resource can have, not shown: it has a character other than letters, digits, - . _ and ~
+      1  BYWARD_PUBLIC_URL: want the MCP endpoint's path of segments of letters, digits, - . _ and ~, such as https://mcp.example.com/mcp; got a path no resource can have, not shown: it has an empty segment (//)
 
 ## upstream-url: 665 pass, 21597 refused, of 22262
 by family:
@@ -953,7 +955,7 @@ refused because:
     228  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a control character, which a URL cannot hold
     134  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it holds a user name or password
     108  BYWARD_PUBLIC_URL: want the MCP endpoint's URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host:port has an empty label (a leading, double or trailing dot); drop the extra dot
-    107  BYWARD_INSECURE_NO_AUTH: BYWARD_PUBLIC_URL must be a loopback URL, e.g. http://localhost:8080/mcp
+    105  BYWARD_INSECURE_NO_AUTH: BYWARD_PUBLIC_URL must be a loopback URL, e.g. http://localhost:8080/mcp
     104  BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
      96  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has a %-escape in its host, which a host name cannot hold
      84  BYWARD_PUBLIC_URL: want an absolute http(s) URL such as https://mcp.example.com/mcp; got a value (N characters, not shown): it has an IPv6 zone, which a URL cannot carry; give the address without its %zone
@@ -1010,6 +1012,8 @@ refused because:
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its IPv6 address is not in the form browsers write it; write it as [::ffff:808:808]; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80; BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80
       1  BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its host as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its host name has upper-case letters; write it in lower case, as browsers do; BYWARD_PUBLIC_URL: want the MCP endpoint's URL with its port as browsers write it, such as https://mcp.example.com/mcp; got a value (N characters, not shown): its port 80 is http's default, which browsers drop; write the URL without :80; BYWARD_PUBLIC_URL: want https (http only on a loopback host, with --dev), such as https://mcp.example.com/mcp; got http: give https, or a loopback host
+      1  BYWARD_PUBLIC_URL: want the MCP endpoint's path of segments of letters, digits, - . _ and ~, such as https://mcp.example.com/mcp; got a path no resource can have, not shown: it has a character other than letters, digits, - . _ and ~
+      1  BYWARD_PUBLIC_URL: want the MCP endpoint's path of segments of letters, digits, - . _ and ~, such as https://mcp.example.com/mcp; got a path no resource can have, not shown: it has an empty segment (//)
 
 ## no-auth listen: 56 pass, 11057 refused, of 11113
 by family:

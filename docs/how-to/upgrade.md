@@ -78,6 +78,19 @@ everything inside it: drop the inner entry, or move the read-only directory besi
 and list both. A process whose extra path has since become a symbolic link now fails to start,
 naming the path, instead of being allowed the link's target.
 
+## v0.10: a public URL whose path no resource can have stops startup
+
+`BYWARD_PUBLIC_URL`'s path is now held to the rules of a resources file's `path` (#1174): segments of
+letters, digits, `-`, `.`, `_` and `~`, with no `%`-escape, no empty, `.` or `..` segment, and not
+equal to or under a path byward serves itself (`/.well-known`, `/authorize`, `/token`, `/metrics` and
+the others the [resources file reference](../reference/settings.md#resources-file) lists). Some such
+paths never worked: `/token` made startup panic, `/{x}` answered 401 on every one-segment path, and `/a%2Fb` was
+served at `/a/b` while its metadata named `/a%2Fb`. A path such as `/mcp` needs no change; one with
+another character is refused too, such as `;` path parameters, even where it worked. If startup now
+refuses yours, choose a path of those characters, such as `/mcp`, and give clients the new URL: it is
+the resource they hold. The issuer and the IdP's redirect URI are built from the origin alone, so
+they stay. Run `byward check --offline` with the new release's image before you switch.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

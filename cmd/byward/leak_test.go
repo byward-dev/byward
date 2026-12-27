@@ -214,10 +214,18 @@ func TestNoCommandShowsAHiddenOrARefusedValue(t *testing.T) {
 			t.Errorf("config refused no form of %s, so no refusal of it was checked: give it a context in contextOf, or list it in acceptsEveryForm", s.Name)
 		}
 	}
+	// The public URL's shape hides a URL's parts, but config refuses every form that has one: its path
+	// is a resource's (#1174), and a query, a fragment and userinfo were refused before. Each form is
+	// then checked as a refusal.
+	refusesEveryHiddenForm := []string{"public-url"}
 	for _, name := range hidingSettings {
 		switch {
 		case !slices.ContainsFunc(settings, func(s config.Setting) bool { return s.Name == name }):
 			t.Errorf("hidingSettings names %s, which is not a setting", name)
+		case slices.Contains(refusesEveryHiddenForm, name):
+			if tried[name] > 0 {
+				t.Errorf("config accepted a form for %s, which refusesEveryHiddenForm lists: remove it, so its accepted forms stay checked", name)
+			}
 		case tried[name] == 0:
 			t.Errorf("config accepted no form for %s, so the test checked nothing of it: give it a context in contextOf (and leakContexts)", name)
 		}

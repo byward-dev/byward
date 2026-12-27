@@ -102,6 +102,23 @@ func parsePublicURLAs(val Value, origin bool) (*url.URL, error) {
 	case u.Path == "" || strings.HasSuffix(u.Path, "/"):
 		errs = append(errs, refusedMeaning(val, whole, "a path that is empty or ends in /", "the MCP endpoint's path without a trailing slash, such as "+exampleMCPURL,
 			"give the endpoint's path, without the trailing slash"))
+	default:
+		// The flat resource's path, by a resource's path rules: the second copy of resourcePath's
+		// (resources.go), so it cites the first. server.New mounts it as one ServeMux pattern, so a
+		// path the public listener serves, such as /token, panicked there, and a brace or a space
+		// changed what it matched (#1174). Its escaped form is read, so a %-escape, which the mux
+		// would decode (/a%2Fb as /a/b), is refused too.
+		p := u.EscapedPath()
+		reason := resourcePathReason(p)
+		for _, r := range ReservedPaths {
+			if reason == "" && (p == r || strings.HasPrefix(p, r+"/")) {
+				reason = "byward serves " + r + " itself; choose another path"
+			}
+		}
+		if reason != "" {
+			errs = append(errs, refusedMeaning(val, whole, "a path no resource can have, not shown",
+				"the MCP endpoint's path of segments of letters, digits, - . _ and ~, such as "+exampleMCPURL, reason))
+		}
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
 		errs = append(errs, refusedMeaning(val, whole, "a query or fragment, not shown", "a URL without a query or fragment, such as "+exampleMCPURL, "remove it"))

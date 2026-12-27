@@ -42,8 +42,6 @@ startup log, a resources file's free-text key | password cut across JSON, a perc
 startup log, a resources file's free-text key | password cut across JSON, a password trimmed away | shown
 --print-config, the stdio upstream's program | opaque Bearer credential | shown
 --print-config, the stdio upstream's program | DSN with JSON-escaped slashes, outside JSON | shown
-init entra --public-url, in its path | password key after an escaped backslash in a JSON line | shown
-init entra --public-url, in its path | DSN with JSON-escaped slashes, outside JSON | shown
 init entra --upstream-url, in its path parameters | DSN with JSON-escaped slashes, outside JSON | shown
 revoke-user under oidc, the user key | DSN with JSON-escaped slashes, outside JSON | shown
 revoke-user under oidc, the user key | JSON line naming an origin, then an email | shown

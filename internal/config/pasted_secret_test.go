@@ -231,13 +231,10 @@ func TestAURLSettingIsShownWithoutItsQueryButUsedWhole(t *testing.T) {
 	if c.Resources[0].ResourceDocumentation != "https://docs.example/mcp;s="+pasted+"?k="+pasted+"#"+pasted {
 		t.Errorf("the resource documentation is %q, want it whole", c.Resources[0].ResourceDocumentation)
 	}
-	// The public URL and the issuer refuse a query and a fragment, but take path parameters.
-	c, err = load(t, nil, "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp;s="+pasted)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := displayed(c, "public-url"); got != "https://mcp.example.com/mcp;…" || c.PublicURL.String() != "https://mcp.example.com/mcp;s="+pasted {
-		t.Errorf("public-url is shown as %q and used as %q, want https://mcp.example.com/mcp;… and the whole URL", got, c.PublicURL)
+	// The issuer refuses a query and a fragment, but takes path parameters. The public URL refuses
+	// them too, its path being a resource's (#1174), without showing them.
+	if _, err = load(t, nil, "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp;s="+pasted); err == nil || strings.Contains(err.Error(), "S3CRETPW") {
+		t.Errorf("a public URL with path parameters: got %v, want it refused without the secret", err)
 	}
 	c, err = loadOIDC(t, with("BYWARD_OIDC_ISSUER=https://idp.example/realms/acme;k="+pasted))
 	if err != nil {
@@ -593,11 +590,12 @@ func TestARelaxationLineShowsAURLSettingWithoutItsParts(t *testing.T) {
 	if !slices.ContainsFunc(c.Relaxations, func(r string) bool { return strings.HasPrefix(r, want) }) || strings.Contains(strings.Join(c.Relaxations, "\n"), "S3CRETPW") {
 		t.Errorf("relaxations %q, want one starting %q and never the secret", c.Relaxations, want)
 	}
-	c, _, err = Load(nil, noAuthEnv("BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp;k="+pasted), nil)
+	// The public URL holds no parts to leave out: its path is a resource's (#1174).
+	c, _, err = Load(nil, noAuthEnv("BYWARD_PUBLIC_URL=http://127.0.0.1:8080/mcp"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = "AUTHENTICATION IS OFF: anyone who can reach http://127.0.0.1:8080/mcp;… can use the upstream, and the upstream receives no identity"
+	want = "AUTHENTICATION IS OFF: anyone who can reach http://127.0.0.1:8080/mcp can use the upstream, and the upstream receives no identity"
 	if !slices.Contains(c.Relaxations, want) || strings.Contains(strings.Join(c.Relaxations, "\n"), "S3CRETPW") {
 		t.Errorf("relaxations %q, want %q and never the secret", c.Relaxations, want)
 	}

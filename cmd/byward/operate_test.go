@@ -643,7 +643,7 @@ func TestInitResourcesPrintsAGatewayAtThePublicURLsPathOrAtMCP(t *testing.T) {
 		"no public URL": {env: []string{"BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitConfig,
 			inStderr: "BYWARD_PUBLIC_URL is required (the resource keeps BYWARD_PUBLIC_URL's path so that its URL stays"},
 		"a path no resource can have": {env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/tick%2Fets", "BYWARD_UPSTREAM_URL=http://up:3001/mcp"}, code: exitConfig,
-			inStderr: "BYWARD_PUBLIC_URL: path: want an absolute path"},
+			inStderr: "BYWARD_PUBLIC_URL: want the MCP endpoint's path of segments of letters, digits, - . _ and ~"},
 		"the variable's URL refused, named as given": {env: []string{"BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_UPSTREAM_URL=ftp://up/mcp"}, code: exitConfig,
 			inStderr: "BYWARD_UPSTREAM_URL: want an absolute http(s) URL"},
 		"an --upstream without =": {args: []string{"--upstream", "a"}, code: exitConfig, inStderr: "(each --upstream is a name, =, and a URL)"},

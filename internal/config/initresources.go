@@ -31,15 +31,15 @@ func SchemaURL(version string) (string, bool) {
 
 // DirectPath is the path a direct deployment at publicURL serves: the URL's own path as it is
 // escaped on the wire, which `byward init resources` keeps so that the URL stays (ADR-0036 §16). A
-// path no resource can have, such as / or one ending in /, is refused, since the URL could not stay;
-// the refusal names the setting and why, and never shows the path, but for a path byward serves
-// itself, which it names.
+// path no resource can have, such as / or one ending in /, is refused, since the URL could not stay:
+// ParsePublicURL holds the path to a resource's path rules (#1174), so its refusal names the setting
+// and why, and never shows the path.
 func DirectPath(publicURL string) (string, error) {
 	u, err := ParsePublicURL(publicURL)
 	if err != nil {
 		return "", err
 	}
-	return resourcePath(lookup("public-url").Env(), map[string]json.RawMessage{"path": jsonString(u.EscapedPath())})
+	return u.EscapedPath(), nil
 }
 
 // InitResources is the starting resources file `byward init resources` prints (ADR-0036 §9, §16):

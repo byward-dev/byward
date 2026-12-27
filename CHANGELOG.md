@@ -34,6 +34,13 @@ What changed in each byward release, for the operators who run it. The format fo
   An entry of `BYWARD_STDIO_ISOLATION_PATHS`, or a resource's `stdio-isolation-paths`, that is a
   `:rw` entry or inside one is refused in every mode, and `byward check --offline` reports it, naming
   both entries. See [upgrading](docs/how-to/upgrade.md#v010-an-extra-path-inside-a-rw-extra-path-stops-startup).
+- **A public URL whose path no resource can have stops startup** ([#1195](https://github.com/byward-dev/byward/pull/1195), [#1174](https://github.com/byward-dev/byward/issues/1174)).
+  `BYWARD_PUBLIC_URL`'s path is now checked as a resources file's `path` is: segments of letters,
+  digits, `-`, `.`, `_` and `~`, with no `%`-escape, no empty, `.` or `..` segment, and not a path
+  byward serves itself, such as `/token` or `/.well-known/…`. Before, such a path made startup panic
+  (`/token`), answered 401 on every one-segment path (`/{x}`), or was served at another path than the one
+  advertised (`/a%2Fb`). `byward check --offline` reports it. See
+  [upgrading](docs/how-to/upgrade.md#v010-a-public-url-whose-path-no-resource-can-have-stops-startup).
 
 ### Added
 
