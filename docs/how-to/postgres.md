@@ -167,6 +167,8 @@ handled as one: those users sign in again.
 ## Upgrades
 
 Migrations run at startup, forward only, one replica at a time under a lock. Within a minor version
-they only add, so replicas still on the older version keep working during a rolling upgrade. A
+they only add, so replicas still on the older version keep working during a rolling upgrade. Across
+minor versions, follow the [upgrade guide](upgrade.md): v0.10 needs every v0.9 replica stopped
+before its first replica starts. A
 database migrated by a newer version is refused by an older one: downgrading needs the backup taken
 before the upgrade.
