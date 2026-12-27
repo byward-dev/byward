@@ -70,7 +70,8 @@ What changed in each byward release, for the operators who run it. The format fo
   upstream refused had that upstream taken for 2025-11-25, and its tools hidden from every caller
   for ten minutes. The probe now sends the protocol version, byward's client info and no client
   capabilities. A 2025-11-25 `initialize` the upstream refuses as a 2026-07-28 server would (HTTP 400,
-  404 or 405, a JSON-RPC error, or another version) drops the verdict, so the next request probes again.
+  404 or 405, method not found or invalid params, or the 2026-07-28 version) drops the verdict, so the
+  next request probes again; any other failure keeps it.
 
 ## [0.9.1] - 2026-12-26
 
