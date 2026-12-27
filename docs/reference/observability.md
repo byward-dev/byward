@@ -304,7 +304,10 @@ when byward stops it, and `upstream process exited` with `exit_code` (and `signa
 gone; one that exits without being stopped logs `upstream process exited unexpectedly` as a warning instead. Each
 line carries `upstream`, `process` (the process ID) and `user_key`. A stop closes the process's stdin, then sends
 SIGTERM and finally SIGKILL to its process group, each after 5 s; the process holds its slot under the caps until it
-has exited. When byward shuts down, a process group still there at the shutdown's deadline is killed at once.
+has exited. When byward shuts down, a process group still there at the shutdown's deadline is killed at once. On
+Linux, a descendant that left its process group (`setsid`) becomes byward's child when its parent ends; once every
+process has exited, the shutdown kills those descendants and logs `killed upstream descendants outside their process
+group` with `upstream` and `descendants`, how many (#1183).
 
 ### stdio upstream stop reasons
 

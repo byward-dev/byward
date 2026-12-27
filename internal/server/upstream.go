@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/byward-dev/byward/internal/assertion"
@@ -19,6 +20,7 @@ import (
 	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/envproxy"
 	"github.com/byward-dev/byward/internal/gateway"
+	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/tokensocket"
@@ -76,6 +78,7 @@ func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *
 		f.log(log)
 	}
 	sc.Isolation, sc.TempDir = iso, host.tempDir // the plan checked the session directories' parent
+	sc.Reaper = processReaper()
 	m, err := newStdioManager(cfg, u, sc)
 	if err != nil {
 		return nil, err
@@ -106,6 +109,15 @@ func stdioConfig(u *config.Upstream, pool *stdio.Pool, name string, log *slog.Lo
 func stdioBridgeConfig(cfg *config.Config, u *config.Upstream, m *stdio.Manager, log *slog.Logger) stdio.BridgeConfig {
 	return stdio.BridgeConfig{Manager: m, Identity: stdioIdentity(cfg), Log: log, RequestTimeout: u.StdioRequestTimeout}
 }
+
+// processReaper is the Reaper every stdio upstream of the process shares (#1183), once byward's
+// main has made the process a child subreaper; nil otherwise, as in a test binary.
+var processReaper = sync.OnceValue(func() *stdio.Reaper {
+	if !isolation.IsChildSubreaper() {
+		return nil
+	}
+	return stdio.NewReaper()
+})
 
 // newStdio and newStdioBridge are stdio.New and stdio.NewBridge; tests replace them to see the wired
 // configuration.

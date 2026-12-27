@@ -70,9 +70,10 @@ func isolationResults(findings []isolationFinding) []doctor.Result {
 	return out
 }
 
-// metadataGap ends the pass line: Landlock handles no metadata rights at any ABI (#1166), so the
-// line that says processes are isolated names it.
-const metadataGap = "which leaves file metadata open: an upstream process can change the mode and times of files it cannot read"
+// metadataFilter ends the pass line: Landlock handles no metadata rights at any ABI, so the
+// launcher's seccomp filter refuses every metadata change (#1183), and the line that says processes
+// are isolated names it.
+const metadataFilter = "and a seccomp filter refuses every change to file metadata (mode, owner, times, extended attributes)"
 
 // The ABI gaps of decision 8, each reported at every start where the running ABI leaves it open.
 var abiGaps = []struct {
@@ -183,7 +184,10 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			findings = append(findings, underDefault(o, d.Path, modeName))
 		}
 	}
-	findings = append([]isolationFinding{{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + "), " + metadataGap}}, findings...)
+	findings = append([]isolationFinding{{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + "), " + metadataFilter}}, findings...)
+	if f, ok := installsAtStart(cfg, u); ok {
+		findings = append(findings, f)
+	}
 	for _, g := range abiGaps {
 		if abi < g.below {
 			findings = append(findings, isolationFinding{status: doctor.Warn, message: g.line, setting: modeName,
@@ -191,6 +195,19 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 		}
 	}
 	return iso, findings, nil
+}
+
+// installsAtStart is the warning for a command run through npx or uvx under isolation: each installs
+// the server into the process's HOME at every start, and the seccomp filter refuses the metadata
+// changes the install makes (#1183), so the process fails to start.
+func installsAtStart(cfg *config.Config, u *config.Upstream) (isolationFinding, bool) {
+	launcher := filepath.Base(u.Command[0])
+	if launcher != "npx" && launcher != "uvx" {
+		return isolationFinding{}, false
+	}
+	return isolationFinding{status: doctor.Warn, setting: cfg.ValuesOfUpstream(u).CommandNameAsGiven(),
+		message: "the stdio upstream's command runs " + launcher + ", which installs the server at every start; under isolation that install fails, as the seccomp filter refuses the file metadata changes it makes",
+		fix:     "install the server in the image and run it directly (docs/how-to/stdio-upstream.md)"}, true
 }
 
 // nestedUnderReadWrite refuses an extra path that is a read-write one or inside it, in every mode

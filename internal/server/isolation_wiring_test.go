@@ -115,7 +115,7 @@ func TestTheIsolationPlanReachesTheStartupLogCheckAndDoctor(t *testing.T) {
 // and in doctor, beside the pass.
 func TestWithLandlockThePassIsInformationAndEachGapAWarning(t *testing.T) {
 	withABI(t, func() (int, error) { return 5, nil })
-	const pass = "stdio upstream processes are isolated with Landlock (ABI 5), which leaves file metadata open: an upstream process can change the mode and times of files it cannot read"
+	const pass = "stdio upstream processes are isolated with Landlock (ABI 5), and a seccomp filter refuses every change to file metadata (mode, owner, times, extended attributes)"
 	gaps := []string{
 		"an upstream process can signal byward and other upstream processes, and connect to abstract Unix sockets (Landlock ABI < 6)",
 		"an upstream process can connect to Unix sockets outside its rules (Landlock ABI < 9); token sockets still refuse other processes",

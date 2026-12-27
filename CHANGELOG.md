@@ -55,6 +55,14 @@ What changed in each byward release, for the operators who run it. The format fo
   every user of the IdP was one user, sharing grants, consent and stdio processes.
   It now refuses them, as the roles and groups claims do, except `sub`, its default. See
   [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-of-the-sign-in-itself-stops-startup).
+- **An isolated stdio process cannot change file metadata, so `npx -y` and `uvx` that install at start fail** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
+  Landlock handles no metadata rights, so a process could change the mode, owner and times of any
+  file of byward's uid it could name, byward's keys and another user's `{session_dir}` among them.
+  The isolation launcher now installs a seccomp filter that refuses every such change with `EPERM`,
+  the process's own files included. A server installed at each start no longer starts under
+  isolation: `npx -y` stops with `npm error code ECOMPROMISED` ("Lock compromised"), `uvx` with
+  "Operation not permitted". Startup and `doctor` warn when an isolated command runs `npx` or
+  `uvx`. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
 
 ### Fixed
 
@@ -68,6 +76,11 @@ What changed in each byward release, for the operators who run it. The format fo
   then worked silently for more than 30 s was reset with `INTERNAL_ERROR`, and its result was lost:
   each event's write deadline stayed set after the write. It is now lifted once each write returns.
   HTTP/1.1 was not affected.
+- **A stdio process's descendant in a session of its own ends with byward's shutdown** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
+  byward kills process groups, so a descendant that called `setsid` outlived the shutdown. On Linux
+  byward is now a child subreaper: such a descendant becomes byward's child when its parent ends,
+  is reaped when it exits, and is killed at shutdown, which logs `killed upstream descendants outside
+  their process group`. It still outlives its own process's stop until then.
 - **One slow site no longer holds every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
   An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
   slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
@@ -150,14 +163,15 @@ What changed in each byward release, for the operators who run it. The format fo
   replica, and one more; no further ones are, so an upstream that varies its names grows neither the
   sets nor the log. `doctor`'s count of hidden names past the 1000 it shows is now a floor. A failed
   list is kept until the cap, so its caller is still told when its upstream answers again.
-- **The isolation docs and start line name two gaps Landlock leaves open** ([#1166](https://github.com/byward-dev/byward/issues/1166)):
-  an isolated stdio process can still change the mode and times of byward's key directory and
-  secret files, which makes the next start refuse them, and a descendant that calls `setsid`
-  outlives byward's stop of its process. Mount the keys and secret files read-only, and run byward in
-  a container, as PID 1 or under its init, or under systemd with `KillMode=mixed`
+- **The isolation docs name the two gaps Landlock leaves open** ([#1166](https://github.com/byward-dev/byward/issues/1166)):
+  file metadata, which an isolated stdio process could change on any file of byward's uid, and a
+  descendant that calls `setsid`, which outlived byward's stop of its process. This release closes
+  the first with a seccomp filter and ends the second at byward's shutdown (#1183, under Breaking and
+  Fixed). Run byward in a container, as PID 1 or under its init, or under systemd with
+  `KillMode=mixed`, so such a descendant also ends with byward when a shutdown cannot wait for it
   ([stdio upstream](docs/how-to/stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
   The start line `stdio upstream processes are isolated with Landlock (ABI N)` now goes on to name
-  the metadata, so a log search for the whole old line no longer matches.
+  the seccomp filter, so a log search for the whole old line no longer matches.
 
 ### Fixed
 

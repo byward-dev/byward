@@ -597,6 +597,33 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 	}
 }
 
+// Every stdio upstream's Manager gets the process's one Reaper (#1183), which ends the descendants
+// that left their process group; in a test binary, which is no child subreaper, there is none.
+func TestEveryStdioUpstreamGetsTheProcesssReaper(t *testing.T) {
+	if processReaper() != nil {
+		t.Fatal("a test binary has a Reaper: it would take the children other tests start for orphans")
+	}
+	shared := &stdio.Reaper{}
+	origReaper, origManager := processReaper, newStdio
+	var got []*stdio.Reaper
+	processReaper = func() *stdio.Reaper { return shared }
+	newStdio = func(c stdio.Config) (*stdio.Manager, error) { got = append(got, c.Reaper); return origManager(c) }
+	t.Cleanup(func() { processReaper, newStdio = origReaper, origManager })
+	env := append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", `BYWARD_UPSTREAM_COMMAND=["/bin/sh"]`)
+	cfg, _, err := config.Load(nil, env, os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, up, _, err := buildMounts(context.Background(), cfg, make([]*unit, 1), nil, slog.New(slog.DiscardHandler), Observability{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { up.kill() })
+	if len(got) != 1 || got[0] != shared {
+		t.Fatalf("the Managers got %v, want the process's Reaper", got)
+	}
+}
+
 // A stdio eviction is audited with the evicted process's user and open streams, and, for a gateway
 // upstream's process, its resource and upstream by their configured names; a direct resource's names
 // no upstream (observability.md).

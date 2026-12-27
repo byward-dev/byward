@@ -86,6 +86,9 @@ type Config struct {
 	DownstreamToken func(ctx context.Context, id Identity) tokensocket.DownstreamToken
 	// Isolation, when set, confines every process with Landlock (ADR-0003 as amended for #182).
 	Isolation *Isolation
+	// Reaper, when set, registers every process started and ends, at Shutdown, the descendants that
+	// left their process group (#1183). Every Manager of a process shares the one Reaper.
+	Reaper *Reaper
 }
 
 // Eviction is one process stopped to make room under a cap.
@@ -638,9 +641,11 @@ func (m *Manager) entriesLocked() []*entry {
 	return out
 }
 
-// Shutdown stops every process and waits for them, or for ctx. Get fails afterwards. When ctx
-// ends first, every process group still there is killed (SIGKILL), so none outlives the proxy on a
-// host; their exits are not waited for.
+// Shutdown stops every process and waits for them, or for ctx. Get fails afterwards. With a
+// Reaper, it then kills the descendants that left their process group and waits for them (#1183):
+// each became byward's child when its parent ended, before Done. When ctx ends first, every process
+// group still there is killed (SIGKILL), and every such descendant already byward's, so none
+// outlives the proxy on a host; their exits are not waited for.
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true
@@ -648,6 +653,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Unlock()
 	giveUp := func() error {
 		kill(entries)
+		_ = m.killOrphans(ctx) // ctx has ended: one round, and its error is ctx's
 		return ctx.Err()
 	}
 	for _, e := range entries {
@@ -670,7 +676,19 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 			return giveUp()
 		}
 	}
+	if err := m.killOrphans(ctx); err != nil {
+		return giveUp()
+	}
 	return nil
+}
+
+// killOrphans is the Reaper's killOrphans, logged.
+func (m *Manager) killOrphans(ctx context.Context) error {
+	n, err := m.cfg.Reaper.killOrphans(ctx)
+	if n > 0 {
+		m.log.Info("killed upstream descendants outside their process group", "descendants", n)
+	}
+	return err
 }
 
 // Kill ends every process group at once (SIGKILL), without waiting for the exits: for a stop that
@@ -834,7 +852,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 		cmd.Path, cmd.Args = launcher, append([]string{launcher}, isolation.Args(3, rules, m.cmd.path, cmd.Args)...)
 		cmd.ExtraFiles = []*os.File{repW} // descriptor 3; the launcher closes it on exec
 	}
-	if err = m.start(cmd); err != nil {
+	if err = m.cfg.Reaper.start(cmd, m.start); err != nil {
 		return nil, fmt.Errorf("stdio: start %s: %w", m.cmd.name, m.cmd.startError(err))
 	}
 	_ = inR.Close()
@@ -854,6 +872,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 	if err != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
+		m.cfg.Reaper.forget(cmd.Process.Pid)
 		return nil, err
 	}
 
@@ -861,11 +880,13 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 		log: m.log.With("process", cmd.Process.Pid, "user_key", id.Subject), clock: m.cfg.Clock,
 		idleFor: m.cfg.IdleTimeout, grace: m.cfg.KillGrace, maxMsg: m.cfg.MaxMessageBytes,
 	}
+	pid := cmd.Process.Pid
+	opts.reaped = func() { m.cfg.Reaper.forget(pid) }
 	if sock != nil {
 		// Closed as soon as the process is reaped: a descendant that still holds its pipes must not
 		// keep a socket whose root's PID may already be reused.
-		opts.reaped = sock.Close
-		go sock.Serve(cmd.Process.Pid)
+		opts.reaped = func() { sock.Close(); m.cfg.Reaper.forget(pid) }
+		go sock.Serve(pid)
 	}
 	return startProcess(cmd, inW, outR, errR, dir, opts, onExit), nil
 }

@@ -140,7 +140,7 @@ func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
 		if err != nil || iso == nil {
 			t.Fatalf("ABI %d: %v", c.abi, err)
 		}
-		pass := "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(c.abi) + "), which leaves file metadata open: an upstream process can change the mode and times of files it cannot read"
+		pass := "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(c.abi) + "), and a seccomp filter refuses every change to file metadata (mode, owner, times, extended attributes)"
 		if findings[0].status != doctor.Pass || findings[0].message != pass {
 			t.Errorf("ABI %d: first finding %+v, want a pass naming the ABI and the metadata it leaves open", c.abi, findings[0])
 		}
@@ -715,6 +715,44 @@ func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) 
 	cfg.Resources[0].Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Dir(cmd)}, {Path: filepath.Dir(script)}, {Path: data}}
 	if _, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); err != nil || len(findings) != 1 {
 		t.Fatalf("with all three listed: %v, findings %+v; want a start with only the pass", err, findings)
+	}
+}
+
+// npx and uvx install the server at every start, which the seccomp filter makes fail (#1183): the
+// plan warns, naming the command's setting, under auto and on alike, and only for those two.
+func TestACommandRunThroughNpxOrUvxIsAWarningUnderIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		launcher string
+		warns    bool
+	}{{"npx", true}, {"uvx", true}, {"node", false}, {"uv", false}, {"npx.sh", false}} {
+		for _, mode := range []string{"auto", "on"} {
+			cfg := isolationCfg(t, mode)
+			cmd := executable(t, tc.launcher)
+			cfg.Resources[0].Upstream.Command = []string{cmd, "-y", "server"}
+			cfg.Resources[0].Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Dir(cmd)}} // on refuses a command no rule allows
+			_, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
+			if err != nil {
+				t.Fatalf("%s under %s: %v", tc.launcher, mode, err)
+			}
+			var warned []isolationFinding
+			for _, f := range findings {
+				if strings.Contains(f.message, "installs the server at every start") {
+					warned = append(warned, f)
+				}
+			}
+			switch {
+			case !tc.warns && len(warned) > 0:
+				t.Errorf("%s under %s: warned %+v", tc.launcher, mode, warned)
+			case tc.warns && (len(warned) != 1 || warned[0].status != doctor.Warn || warned[0].setting != "BYWARD_UPSTREAM_COMMAND" ||
+				!strings.HasPrefix(warned[0].message, "the stdio upstream's command runs "+tc.launcher+",") || !strings.Contains(warned[0].fix, "install the server in the image")):
+				t.Errorf("%s under %s: findings %+v, want one warning naming %s and BYWARD_UPSTREAM_COMMAND", tc.launcher, mode, findings, tc.launcher)
+			}
+		}
+	}
+	cfg := isolationCfg(t, "off") // no filter, no install failure: only the off warning
+	cfg.Resources[0].Upstream.Command = []string{executable(t, "npx")}
+	if _, findings, _ := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); len(findings) != 1 || strings.Contains(findings[0].message, "npx") {
+		t.Errorf("off: findings %+v, want only the off warning", findings)
 	}
 }
 

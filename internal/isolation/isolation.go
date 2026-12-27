@@ -170,6 +170,7 @@ const (
 	StepRule     = "rule"    // opening a rule's path, or landlock_add_rule
 	StepNoNew    = "nonewprivs"
 	StepRestrict = "restrict" // landlock_restrict_self
+	StepSeccomp  = "seccomp"  // installing the metadata filter (#1183)
 	StepExec     = "exec"     // execve of the command
 )
 

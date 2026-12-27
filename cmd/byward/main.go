@@ -55,6 +55,12 @@ func main() {
 	// byward re-runs itself as the stdio launcher (ADR-0003 as amended for #182): dispatch it before
 	// anything else, so the launcher reads no configuration and opens nothing before it confines itself.
 	isolation.LaunchIfAsked(os.Args)
+	// Here, not in run: a test binary runs run, and starts children of its own, which a reaper
+	// would take for orphans (#1183).
+	if err := isolation.ChildSubreaper(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "byward: %v\n", err)
+		os.Exit(exitRuntime)
+	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	ctx, stop := context.WithCancel(context.Background())

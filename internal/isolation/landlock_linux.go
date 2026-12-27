@@ -92,6 +92,12 @@ func restrictAndExec(l launch) Failure {
 		return Failure{Step: StepRestrict, Errno: e}
 	}
 	_ = unix.Close(int(rfd))
+	if refusedCalls == nil { // an arch without a syscall table: never run the command unfiltered
+		return Failure{Step: StepSeccomp, Errno: unix.ENOSYS}
+	}
+	if err := installFilter(metadataFilter(filterArch, refusedCalls, filterX32)); err != nil {
+		return Failure{Step: StepSeccomp, Errno: errno(err)}
+	}
 	unix.CloseOnExec(l.errFD)                        // a successful exec closes it, which byward reads as success
 	err = syscall.Exec(l.path, l.argv, os.Environ()) //nolint:gosec // G204: the upstream command byward resolved and passed; never through a shell
 	return Failure{Step: StepExec, Errno: errno(err)}

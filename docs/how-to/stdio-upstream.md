@@ -133,7 +133,7 @@ notifications, and long 2026-07-28 requests, still hold their slots: one user ca
 that is 8 users. If your users keep busy streams open, raise the upstream limit or lower the
 per-user one; watch `byward_stdio_processes` and the log line above. Size the limits by memory: a Node or Python
 server is 120–240 MB per process, about 40 % of it the `npx`/`uvx` launcher. Install the server in
-the image and run it directly where you can.
+the image and run it directly; under isolation, an install at each start fails ([§7](#7-isolate-processes-from-each-other-and-from-byward)).
 
 Some clients start a new session for almost every tool call (claude.ai chat) and few ever end one,
 so per-user processes pile up until the idle timeout or the per-user limit reclaims them.
@@ -214,15 +214,31 @@ seccomp profile. A confined process reaches only:
 | each path in `BYWARD_STDIO_ISOLATION_PATHS` | read and execute; with `:rw`, also write |
 
 Everything else is denied, so the process cannot read another process's `{session_dir}`,
-environment, file descriptors or memory, nor byward's keys, store and secret files. The network is
-not restricted, and neither is file metadata. A process can change the mode and times of
-byward's key directory and secret files. byward then refuses its next start, and until then
-other local users can read them. Mount the keys and secret files read-only, which closes it
-(#1166); a read-only keys directory needs `BYWARD_STORE_COUNTER_FILE` set elsewhere
-([Deploy](deploy.md)). A descendant that starts its own session (`setsid`) outlives byward's stop
-of its process. Run byward in a container, as PID 1 or under the init `--init` adds, which exits with byward, or
-under systemd with `KillMode=mixed` ([Deploy](deploy.md)), so it ends with byward. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
-file may not set `HOME` or `TMPDIR`.
+environment, file descriptors or memory, nor byward's keys, store and secret files. A seccomp filter
+refuses every change to file metadata (mode, owner, times, extended attributes) with "operation not
+permitted" (`EPERM`), the process's own files included (#1183). The network is not restricted. Every
+process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env file may not set
+`HOME` or `TMPDIR`.
+
+**Install the server in the image.** An install changes file metadata, so a launcher that installs
+the server at each start fails under isolation. Measured 2026-12-28 on Linux 7.0 (arm64):
+
+| Server | Installed in the image, run directly | Installed at each start |
+|---|---|---|
+| server-filesystem 2.6.0, server-everything 2.5.1 (Node) | starts (`npm install -g`) | `npx -y` fails: `npm error code ECOMPROMISED`, "Lock compromised" |
+| mcp-server-fetch, mcp-server-time (Python) | starts (`uv pip install`, or `uv tool install` as in [§6](#6-container-image)) | `uvx` fails: "Operation not permitted (os error 1)" |
+| a go-sdk v1.9.1 server (Go) | starts (`go build`) | `go run pkg@version` starts, with `GOPATH` and `GOCACHE` in `HOME` |
+
+Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. An install at each start
+also downloads the server again into every process's own `HOME`.
+
+**Descendants outside the process group.** byward stops a process's group, so a descendant that
+starts its own session (`setsid`) or group outlives the stop of its process. On Linux byward is a
+child subreaper: such a descendant becomes byward's child when its parent ends, and byward's
+shutdown kills it (#1183). Until the shutdown it keeps running; at the shutdown's deadline, or on a
+second stop signal, the shutdown does not wait for it. Run byward in a container, as PID 1 or under
+the init `--init` adds, which exits with byward, or under systemd with `KillMode=mixed`
+([Deploy](deploy.md)), so whatever remains ends with byward.
 
 | `BYWARD_STDIO_ISOLATION` | Landlock available | Landlock unavailable |
 |---|---|---|
@@ -230,9 +246,10 @@ file may not set `HOME` or `TMPDIR`.
 | `on` | isolates; refuses to start when one of byward's own files sits under a path above | refuses to start, naming why |
 | `off` | does not isolate; a warning at every start | the same |
 
-**Servers that read files elsewhere.** These ran unchanged under the paths above, as uid 65532:
-server-everything and server-memory (`npx`), mcp-server-time, mcp-server-fetch and mcp-clickhouse
-(`uvx`), mongodb-mcp-server, server-sequential-thinking, and github-mcp-server. Others need a path:
+**Servers that read files elsewhere.** These read nothing outside the paths above, as uid 65532
+(measured before the seccomp filter, through `npx` and `uvx`; install them in the image now):
+server-everything, server-memory, mcp-server-time, mcp-server-fetch, mcp-clickhouse,
+mongodb-mcp-server, server-sequential-thinking, and github-mcp-server. Others need a path:
 
 ```sh
 BYWARD_STDIO_ISOLATION_PATHS=/ms-playwright,/dev/shm:rw   # Playwright's browsers and shared memory

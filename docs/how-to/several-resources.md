@@ -157,7 +157,7 @@ timeouts and isolation (ADR-0036 §14):
 ```json
 {"name": "tools", "path": "/mcp", "stdio-max-processes-per-resource": "40", "upstreams": [
   {"name": "files", "upstream-command": ["/usr/local/bin/files-mcp"], "upstream-env-file": "files.env"},
-  {"name": "notes", "upstream-command": ["uvx", "notes-mcp"]},
+  {"name": "notes", "upstream-command": ["/usr/local/bin/notes-mcp"]},
   {"name": "weather", "upstream-url": "http://weather:9000/mcp"}]}
 ```
 

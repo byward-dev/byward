@@ -142,30 +142,78 @@ func TestAnIsolatedProcessCannotReadBywardsKeysStoreOrEnvironment(t *testing.T) 
 	}
 }
 
-// Landlock handles no metadata rights, so a process denied opening byward's key file can still
-// change the mode and times of the file and its directory (#1166). chown, to the process's own uid
-// and gid, changes nothing: it shows only that the call is allowed. This pins today's gap: the
-// launcher's seccomp filter (#1183) is to turn every one of these into an error.
-func TestAnIsolatedProcessCanStillChangeTheMetadataOfBywardsFiles(t *testing.T) {
-	key := secretFile(t, "sealing-key")
-	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(key), 0o700) }) //nolint:gosec // G302: a directory needs x; restored before t.TempDir removes it
-	p := isolatedHarness(t, nil).get(t, "a1", alice)
-	if got := call(t, p, "open "+key); !strings.HasPrefix(got, "error ") {
-		t.Fatalf("an isolated process opened byward's key: %q; the pin proves nothing", got)
+// Landlock handles no metadata rights; the launcher's seccomp filter refuses every call that
+// changes them, with EPERM (#1183). So a process denied opening byward's key file cannot change the
+// mode, owner or times of the file or its directory either, nor of its own files. The control:
+// without isolation the same process changes them all.
+func TestAnIsolatedProcessCannotChangeTheMetadataOfAnyFile(t *testing.T) {
+	type state struct {
+		mode os.FileMode
+		mod  time.Time
 	}
-	for _, path := range []string{key, filepath.Dir(key)} {
-		for _, change := range []string{"chown", "chtimes", "chmod"} {
-			if got := call(t, p, change+" "+path); got != "ok" {
-				t.Errorf("%s %s: %q; the launcher now refuses it, so update ADR-0003, the security posture, the stdio how-to and the start line (#1166)", change, path, got)
-			}
-		}
+	stat := func(t *testing.T, path string) state {
+		t.Helper()
 		st, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode().Perm() != 0o666 || st.ModTime().Unix() != 0 {
-			t.Errorf("%s is %v, modified %v after the process changed it, want 0666 at the epoch", path, st.Mode().Perm(), st.ModTime())
+		return state{st.Mode().Perm(), st.ModTime()}
+	}
+	changes := []string{"chown", "chtimes", "chmod"}
+	plainKey := secretFile(t, "sealing-key")
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(plainKey), 0o700) }) //nolint:gosec // G302: a directory needs x; restored before t.TempDir removes it
+	plain := newHarness(t, nil).get(t, "a1", alice)
+	for _, change := range changes {
+		if got := call(t, plain, change+" "+plainKey); got != "ok" {
+			t.Fatalf("without isolation, %s %s: %q; the probe proves nothing", change, plainKey, got)
 		}
+	}
+
+	key := secretFile(t, "sealing-key")
+	p := isolatedHarness(t, nil).get(t, "a1", alice)
+	if got := call(t, p, "open "+key); !strings.HasPrefix(got, "error ") {
+		t.Fatalf("an isolated process opened byward's key: %q; the probe proves nothing", got)
+	}
+	own := filepath.Join(sessionDir(t, p), "own")
+	if got := call(t, p, "write "+own); got != "ok" {
+		t.Fatalf("the process could not write its own file: %q", got)
+	}
+	for _, path := range []string{key, filepath.Dir(key), own} {
+		before := stat(t, path)
+		for _, change := range changes {
+			if got := call(t, p, change+" "+path); !strings.HasSuffix(got, "operation not permitted") {
+				t.Errorf("%s %s: %q, want EPERM", change, path, got)
+			}
+		}
+		if after := stat(t, path); after != before {
+			t.Errorf("%s changed from %v to %v", path, before, after)
+		}
+	}
+}
+
+// Every metadata call the filter names gets EPERM, each made with every argument invalid, so that
+// without the filter it fails otherwise (EFAULT, EBADF or EINVAL), as the control shows. The calls
+// are this file's literals, per arch (metadataCalls), not the launcher's own list.
+func TestTheFilterRefusesEachMetadataCallWithEPERM(t *testing.T) {
+	plain := newHarness(t, nil).get(t, "a1", alice)
+	p := isolatedHarness(t, nil).get(t, "a1", alice)
+	eperm := strconv.Itoa(int(syscall.EPERM))
+	for name, nr := range metadataCalls {
+		probe := "rawsyscall " + strconv.FormatUint(uint64(nr), 10)
+		switch got := call(t, plain, probe); {
+		case got == eperm && name == "io_uring_setup":
+			// Docker's default seccomp profile refuses it too, and so does io_uring_disabled=2.
+			t.Logf("the host refuses %s without isolation: the probe proves nothing for it here", name)
+			continue
+		case got == eperm || got == "0":
+			t.Errorf("without isolation, %s answered errno %s; the probe proves nothing", name, got)
+		}
+		if got := call(t, p, probe); got != eperm {
+			t.Errorf("%s under isolation: errno %s, want EPERM (%s)", name, got, eperm)
+		}
+	}
+	if got := call(t, p, "rawsyscall "+strconv.Itoa(syscall.SYS_GETPID)); got != "0" { // an allowed call still runs
+		t.Errorf("getpid under isolation: errno %s, want 0", got)
 	}
 }
 

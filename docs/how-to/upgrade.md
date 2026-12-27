@@ -155,6 +155,22 @@ user (an `aud` sent as a list let nobody sign in). Set it back to `sub`, the def
 claim your IdP identifies each user by, such as `oid`. Users keyed by the old claim sign in again
 under the new one. Run `byward check --offline` with the new release's image before you switch.
 
+## v0.10: an isolated stdio process cannot change file metadata
+
+Under stdio isolation (`BYWARD_STDIO_ISOLATION` `auto` with Landlock, or `on`), a seccomp filter
+refuses every change to file metadata (mode, owner, times, extended attributes) with "operation not
+permitted" (#1183). A server installed at each start fails, as its install changes metadata:
+
+- `npx -y <package>` stops with `npm error code ECOMPROMISED` and `npm error Lock compromised`;
+- `uvx <package>` stops with `Operation not permitted (os error 1)`.
+
+Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. Install the server in the
+image and run it directly, as the [stdio guide](stdio-upstream.md#6-container-image) shows:
+`npm install -g <package>@<version>`, `uv tool install <package>==<version>` (or `uv pip install`),
+or `go build`, then set the command to the installed program. A server that changes the metadata of
+its own files while it runs gets the same error; run it with `BYWARD_STDIO_ISOLATION=off` only if
+you accept that its processes are not isolated.
+
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 
 With tracing on (`OTEL_TRACES_EXPORTER=otlp`), an `http://` endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`

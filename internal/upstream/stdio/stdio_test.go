@@ -1004,9 +1004,10 @@ func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 	}
 }
 
-// The pool kills process groups only, so a descendant that starts its own session outlives
-// Shutdown (#1166). This pins today's gap: a reaper for such descendants (#1183) is to end it.
-func TestADescendantInItsOwnSessionOutlivesShutdown(t *testing.T) {
+// The pool kills process groups only, so without a Reaper a descendant that starts its own session
+// outlives Shutdown (#1166): the control for the Reaper's tests (reaper_linux_test.go), and what
+// macOS, which has no child subreaper, keeps.
+func TestWithoutAReaperADescendantInItsOwnSessionOutlivesShutdown(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Clock, c.KillGrace = realClock{}, 50*time.Millisecond })
 	p := h.get(t, "s1", alice)
 	pid := detached(t, p)
@@ -1015,7 +1016,7 @@ func TestADescendantInItsOwnSessionOutlivesShutdown(t *testing.T) {
 	}
 	waitDone(t, p)
 	if pidGone(pid) {
-		t.Fatalf("the detached grandchild %d ended with Shutdown; update ADR-0003, the security posture and the stdio how-to (#1166)", pid)
+		t.Fatalf("the detached grandchild %d ended with Shutdown without a Reaper: the Reaper's tests prove nothing", pid)
 	}
 }
 

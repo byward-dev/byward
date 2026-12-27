@@ -8,6 +8,9 @@
 //	closestdin    close stdin, print "closed", then hang: a write to the process then fails
 //	child         start a grandchild in the same process group, print its PID
 //	detach        start a grandchild in its own session (outside the group), print its PID
+//	rawsyscall N  make system call N with every argument invalid (all bits set), print its errno
+//	detachtree    start a grandchild in its own session that starts a great-grandchild in another,
+//	              print both PIDs
 //	block         print "blocking", then never read stdin again
 //	pause         print "paused", then read no stdin until SIGUSR1
 //	crash         exit with status 3
@@ -72,6 +75,16 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "sleep" {
 		signal.Ignore(syscall.SIGTERM)
+		hang()
+	}
+	if len(os.Args) > 1 && os.Args[1] == "detachsleep" { // detachtree's child
+		signal.Ignore(syscall.SIGTERM)
+		pid, err := startDetached(os.Stderr)
+		if err != nil {
+			fmt.Println("error " + err.Error())
+		} else {
+			fmt.Println(pid)
+		}
 		hang()
 	}
 	if len(os.Args) > 1 && os.Args[1] == "token" { // a child asking the token socket
@@ -183,6 +196,8 @@ func main() {
 				continue
 			}
 			reply(strconv.Itoa(c.Process.Pid))
+		case "detachtree":
+			reply(detachTree())
 		case "token":
 			reply(askToken())
 		case "tokenchild":
@@ -228,6 +243,15 @@ func main() {
 			reply(askTokenAt(arg))
 		case "nonewprivs":
 			reply(noNewPrivs())
+		case "rawsyscall": // the call numbered arg, every argument invalid; answers its errno
+			nr, err := strconv.ParseUint(arg, 0, 32) // every call number, x32's included, fits 32 bits
+			if err != nil {
+				reply("error " + err.Error())
+				continue
+			}
+			const bad = ^uintptr(0)
+			_, _, e := syscall.Syscall6(uintptr(nr), bad, bad, bad, bad, bad, bad)
+			reply(strconv.Itoa(int(e)))
 		case "kill":
 			pid, err := strconv.Atoi(arg)
 			if err == nil {
@@ -291,6 +315,38 @@ func readN(n string) {
 	}
 	fmt.Fprintf(os.Stderr, "rest %d %q\n", len(rest), last)
 	hang()
+}
+
+// startDetached starts this binary's "sleep" mode in a session of its own, with stderr as given,
+// and returns its PID.
+func startDetached(stderr io.Writer) (int, error) {
+	c := exec.Command(os.Args[0], "sleep") //nolint:gosec // G204: re-runs this test binary
+	c.Stderr = stderr
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		return 0, err
+	}
+	return c.Process.Pid, nil
+}
+
+// detachTree starts a child in a session of its own that starts a grandchild in another, and
+// answers "CHILD GRANDCHILD", their PIDs.
+func detachTree() string {
+	c := exec.Command(os.Args[0], "detachsleep") //nolint:gosec // G204: re-runs this test binary
+	c.Stderr = os.Stderr
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := c.StdoutPipe()
+	if err != nil {
+		return "error " + err.Error()
+	}
+	if err := c.Start(); err != nil {
+		return "error " + err.Error()
+	}
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		return "error " + err.Error()
+	}
+	return strconv.Itoa(c.Process.Pid) + " " + strings.TrimSpace(line)
 }
 
 // hang blocks forever. A bare select{} would let the runtime's deadlock detector end the
