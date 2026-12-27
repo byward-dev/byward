@@ -62,7 +62,8 @@ func (u Upstream) stdio() bool { return u.URL == "" }
 // Config is a gateway resource's.
 type Config struct {
 	Upstreams []Upstream
-	// Resource is the gateway resource's name, which its 2025-11-25 sessions are bound to (invariant 21).
+	// Resource is the gateway resource's name, which its 2025-11-25 sessions are bound to (invariant 21),
+	// and its parked calls' requestStates and relay rows (invariant 27).
 	Resource string
 	// Sessions seals its 2025-11-25 client sessions; without a Box, only 2026-07-28 clients are served.
 	Sessions Sessions

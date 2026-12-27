@@ -116,6 +116,12 @@ func (e *severalEnv) modern(bearer, method, name string, edit ...func(params map
 // caps is not nil. Each edit then changes the params, _meta included.
 func (e *severalEnv) modernWith(bearer, method string, caps, params map[string]any, edit ...func(params map[string]any)) *httptest.ResponseRecorder {
 	e.t.Helper()
+	return e.modernAt(gatewayResource, bearer, method, caps, params, edit...)
+}
+
+// modernAt is modernWith at the resource res.
+func (e *severalEnv) modernAt(res, bearer, method string, caps, params map[string]any, edit ...func(params map[string]any)) *httptest.ResponseRecorder {
+	e.t.Helper()
 	meta := map[string]any{"io.modelcontextprotocol/protocolVersion": gateway.Version}
 	if caps != nil {
 		meta["io.modelcontextprotocol/clientCapabilities"] = caps
@@ -136,7 +142,7 @@ func (e *severalEnv) modernWith(bearer, method string, caps, params map[string]a
 		ed(p)
 	}
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": method, "params": p})
-	return e.rpcWith(gatewayResource, h, string(body))
+	return e.rpcWith(res, h, string(body))
 }
 
 // rpcAnswer is a JSON-RPC answer as the tests read it.

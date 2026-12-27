@@ -3,7 +3,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,7 +17,6 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/logging"
-	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -41,12 +42,7 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 	app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{severalPublic + "/callback/entra"}}
 	fake := fakeidp.New(t, fakeidp.Entra, fakeidp.WithClient(app), fakeidp.WithUser(ada(readers)))
 	useFakeEntra(t, fake, app)
-	env := []string{"BYWARD_AUDIT_MCP_METHODS=tools/call"}
-	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
-		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
-			env = append(env, kv)
-		}
-	}
+	env := append(gatewayPostgresEnv(t, srv), "BYWARD_AUDIT_MCP_METHODS=tools/call")
 	raw, _ := json.Marshal(map[string]any{
 		"callers": map[string]any{"readers": map[string]any{"groups": []string{strings.ToLower(readers)}}},
 		"resources": []any{
@@ -60,8 +56,10 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.closeStore() })
-	go s.background(t.Context())
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.background(ctx) }()
+	t.Cleanup(func() { stop(); <-done; _ = s.closeStore() }) // as run.go: the store closes after the background work
 	h := httptest.NewServer(s.Public.Handler)
 	t.Cleanup(h.Close)
 	e := &severalEnv{t: t, fake: fake, srv: s, b: newTestBrowser(t, h.URL, severalPublic), public: s.Public.Handler, logs: logs, cfg: cfg}
@@ -69,24 +67,15 @@ func TestIntegrationAParkedCallsStateDoesNotResumeAtAnotherGatewayResource(t *te
 
 	call := func(res, bearer string, extra map[string]any) map[string]any {
 		t.Helper()
-		p := map[string]any{"name": "l_y", "arguments": map[string]any{}, "_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": gateway.Version,
-			"io.modelcontextprotocol/clientCapabilities": map[string]any{"elicitation": map[string]any{}}}}
-		for k, v := range extra {
-			p[k] = v
-		}
-		hd := mcpHeader(bearer)
-		hd.Set("MCP-Protocol-Version", gateway.Version)
-		hd.Set("Mcp-Method", "tools/call")
-		hd.Set("Mcp-Name", mcpheader.HeaderValue("l_y"))
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": p})
-		w := e.rpcWith(res, hd, string(body))
+		w := e.modernAt(res, bearer, "tools/call", map[string]any{"elicitation": map[string]any{}}, map[string]any{"name": "l_y", "arguments": map[string]any{}},
+			func(p map[string]any) { maps.Copy(p, extra) })
 		var out map[string]any
 		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
 			t.Fatalf("%s: %d %s", res, w.Code, w.Body)
 		}
 		return out
 	}
-	park := func(bearer string) string {
+	park := func(bearer string) string { // as TestAGatewayCallParkedOnAnElicitationHoldsItsSlotUntilItEnds's park, at g
 		t.Helper()
 		res, _ := call(resG, bearer, nil)["result"].(map[string]any)
 		st, _ := res["requestState"].(string)

@@ -26,6 +26,19 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
+// gatewayPostgresEnv is postgresEnv on a new database of srv, for a gateway resource from a
+// resources file: without the flat BYWARD_PUBLIC_URL and BYWARD_UPSTREAM_URL, which the caller sets.
+func gatewayPostgresEnv(t *testing.T, srv *pgtest.Server) []string {
+	t.Helper()
+	var env []string
+	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
+		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
 // #967, ADR-0036 §10 (a 2025-11-25 client with 2026-07-28 upstreams): two replicas on one PostgreSQL
 // store, with the same keys, serve one 2025-11-25 session with no affinity. Opened at one, it lists
 // and calls at the other, since its state is sealed in its ID; a tampered ID gets 404 at either.
@@ -41,12 +54,7 @@ func TestIntegrationALegacyGatewaySessionMovesBetweenReplicas(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{
 		map[string]any{"name": "a", "upstream-url": upA.URL + "/mcp"}, map[string]any{"name": "b", "upstream-url": upB.URL + "/mcp"}}}}})
 	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
-	var env []string
-	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
-		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
-			env = append(env, kv)
-		}
-	}
+	env := gatewayPostgresEnv(t, srv)
 	cfg, _, err := config.Load(nil, append(env, "BYWARD_PUBLIC_URL="+replicaPublic, "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
 	if err != nil {
 		t.Fatal(err)
@@ -86,12 +94,7 @@ func TestIntegrationALegacyUpstreamSessionIsSealedAndAdoptedAcrossReplicas(t *te
 	legacy := legacyUpstream() // it refuses another session with 404 and a reused request ID with 400, so neither call answers
 	up := httptest.NewServer(legacy)
 	t.Cleanup(up.Close)
-	var env []string
-	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
-		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
-			env = append(env, kv)
-		}
-	}
+	env := gatewayPostgresEnv(t, srv)
 	at := func(url string) *config.Config { // the gateway resource with l at url, on one store and one set of keys
 		raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{
 			map[string]any{"name": "l", "upstream-url": url + "/mcp"}}}}})
@@ -160,12 +163,7 @@ func TestIntegrationAListChangeReachesItsCallersStreamsOnBothReplicas(t *testing
 	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{
 		map[string]any{"name": "a", "upstream-url": upA.URL + "/mcp"}, map[string]any{"name": "b", "upstream-url": b.URL + "/mcp"}}}}})
 	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
-	var env []string
-	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
-		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
-			env = append(env, kv)
-		}
-	}
+	env := gatewayPostgresEnv(t, srv)
 	cfg, _, err := config.Load(nil, append(env, "BYWARD_PUBLIC_URL="+replicaPublic, "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
 	if err != nil {
 		t.Fatal(err)
@@ -347,12 +345,7 @@ func TestIntegrationAnElicitationsAnswerReachesTheUpstreamThroughAnotherReplica(
 	raw, _ := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "g", "path": "/mcp", "upstreams": []any{
 		map[string]any{"name": "l", "upstream-url": up.URL + "/mcp"}}}}})
 	file := fileAt(t, filepath.Join(t.TempDir(), "resources.json"), string(raw), 0o600)
-	var env []string
-	for _, kv := range postgresEnv(t, srv.DSN(srv.NewDatabase(t)), "unused") {
-		if !strings.HasPrefix(kv, "BYWARD_PUBLIC_URL=") && !strings.HasPrefix(kv, "BYWARD_UPSTREAM_URL=") {
-			env = append(env, kv)
-		}
-	}
+	env := gatewayPostgresEnv(t, srv)
 	cfg, _, err := config.Load(nil, append(env, "BYWARD_PUBLIC_URL="+replicaPublic, "BYWARD_RESOURCES_FILE="+file), os.ReadFile)
 	if err != nil {
 		t.Fatal(err)

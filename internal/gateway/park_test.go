@@ -277,10 +277,11 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 }
 
 // A requestState resumes only at the gateway resource that parked its call (invariant 27), though
-// every resource seals with the same box and has the same caller and name: at another, it is
+// every resource seals with the same box and has the same caller and tool name: at another, it is
 // unreadable before that resource's tool permissions decide anything, with or without a store relay
 // and whatever those permissions say. It reaches no upstream and ends nothing, so the call stays
-// parked for its own resource, whose answer still resumes it.
+// parked for its own resource, whose answer still resumes it. A state that names no resource, as
+// one sealed before states named theirs, is unreadable at a named one.
 func TestAStateResumesOnlyAtTheGatewayResourceThatParkedIt(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
@@ -338,6 +339,18 @@ func TestAStateResumesOnlyAtTheGatewayResourceThatParkedIt(t *testing.T) {
 				t.Errorf("the tool permissions decided %v, want nothing decided", decided)
 			}
 		})
+	}
+	var c stateClaims
+	if err := g.c.Parks.Box.OpenJSON(strings.TrimPrefix(state, statePrefix), &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Resource = ""
+	unnamed, err := g.c.Parks.Box.SealJSON(c, c.expires())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reason := refusedState(served(g, "tid:oid", "tools/call", resumeParams(statePrefix+unnamed, "1"), elicits(`{}`))); reason != StateUnreadable {
+		t.Errorf("a state naming no resource, at g, refused with reason %q; want %s", reason, StateUnreadable)
 	}
 	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"n":1`) {
 		t.Errorf("g's own resume, after the refusals at h, answered %s; want the call's result", text)
