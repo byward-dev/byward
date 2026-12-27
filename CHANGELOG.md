@@ -27,7 +27,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
-- **One slow site can no longer hold every CIMD fetch slot** ([#PRNUM](https://github.com/byward-dev/byward/pull/PRNUM), [#1173](https://github.com/byward-dev/byward/issues/1173)).
+- **One slow site can no longer hold every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
   An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
   slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
   further 10 s, because a lookup answered "busy" counted as a fetch attempt. One registrable domain,
