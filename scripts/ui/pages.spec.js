@@ -93,6 +93,16 @@ test('nothing is focused on load and Allow and Deny carry equal weight', async (
 
 // The unit tests check the parameters; this proves a real browser's Origin and Sec-Fetch-Site pass
 // the CSRF check (it caught Referrer-Policy: no-referrer turning Origin into "null").
+// Whoever builds the /authorize URL chooses its fragment: no part of the page is a fragment target,
+// so #confirm (or a button's name) neither focuses the box nor scrolls it to a chosen spot (#1178).
+test('a fragment in the URL focuses nothing', async ({ page }) => {
+  for (const fragment of ['confirm', 'allow', 'deny', 'action', 'flow']) {
+    await page.goto(`${desktop}#${fragment}`);
+    await expect(confirmBox(page)).toBeVisible();
+    expect(await page.evaluate(() => document.activeElement === document.body), `#${fragment}`).toBe(true);
+  }
+});
+
 test('a real browser can Deny back to the app', async ({ page }) => {
   await page.goto(desktop); // the box unticked: Deny needs no tick
   // The app's callback is not listening; the redirect itself is what matters.

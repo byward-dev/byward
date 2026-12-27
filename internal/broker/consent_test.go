@@ -348,28 +348,34 @@ func TestAnEarlyAllowDoesNotStopTheUserFromDenying(t *testing.T) {
 // over it) allows nothing, however long after the page was shown. The page is shown again with the
 // box unticked, and the user can still tick it and allow.
 func TestAnAllowWithoutTheConfirmationShowsThePageAgainHoweverLateItComes(t *testing.T) {
-	unticked := regexp.MustCompile(`<input type="checkbox" id="confirm" name="confirm" value="yes" required>`)
+	unticked := regexp.MustCompile(`<input type="checkbox" name="confirm" value="yes" required>`)
 	for _, tc := range []struct {
 		name    string
 		confirm []string // the confirm field as posted; nil: not posted, as a browser sends an unticked box
 		after   time.Duration
+		inQuery bool // confirm in the URL's query, not the posted form
 	}{
-		{"box not ticked, at once", nil, 0}, // the double click's timing: unconfirmed, not too soon
-		{"box not ticked, at the end of the delay", nil, ConsentDelay},
-		{"box not ticked, as the page expires", nil, FlowLifetime - time.Second},
-		{"an empty value", []string{""}, ConsentDelay},
-		{"another value", []string{"on"}, ConsentDelay},
-		{"the value in capitals", []string{"YES"}, ConsentDelay},
+		{"box not ticked, at once", nil, 0, false}, // the double click's timing: unconfirmed, not too soon
+		{"box not ticked, at the end of the delay", nil, ConsentDelay, false},
+		{"box not ticked, as the page expires", nil, FlowLifetime - time.Second, false},
+		{"an empty value", []string{""}, ConsentDelay, false},
+		{"another value", []string{"on"}, ConsentDelay, false},
+		{"the value in capitals", []string{"YES"}, ConsentDelay, false},
+		{"ticked in the query only", []string{"yes"}, ConsentDelay, true}, // the box is a form field
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			p := e.showConsent(t, nil)
 			e.now = e.now.Add(tc.after)
 			form := url.Values{"flow": {p.flow}, "action": {"allow"}}
-			if tc.confirm != nil {
+			if tc.confirm != nil && !tc.inQuery {
 				form["confirm"] = tc.confirm
 			}
-			res := e.send(t, e.formAnswer(p, form, nil))
+			req := e.formAnswer(p, form, nil)
+			if tc.inQuery {
+				req.URL.RawQuery = url.Values{"confirm": tc.confirm}.Encode()
+			}
+			res := e.send(t, req)
 			body, _ := io.ReadAll(res.Body)
 			if res.StatusCode != http.StatusOK || !strings.Contains(visibleText(string(body)), "To allow, first tick the box") || len(res.Cookies()) != 0 || res.Header.Get("Location") != "" {
 				t.Fatalf("allow without the confirmation: %d, cookies %v, Location %q, %s", res.StatusCode, res.Cookies(), res.Header.Get("Location"), body)
@@ -390,6 +396,19 @@ func TestAnAllowWithoutTheConfirmationShowsThePageAgainHoweverLateItComes(t *tes
 			// The unconfirmed Allow recorded no answer: this one is the user's decision.
 			e.oneAuditEvent(t, "consent_granted", map[string]any{"client_id": clientID})
 		})
+	}
+}
+
+// Nothing on the consent page is a fragment target (#1178, ADR-0010 §7: nothing is auto-focused):
+// whoever builds the /authorize URL could append #confirm, or the id of a button, and the browser
+// would scroll to it and focus it, at a spot the attacker's window decides.
+func TestTheConsentPageHasNoFragmentTarget(t *testing.T) {
+	e := newEnv(t)
+	body := strings.ToLower(e.showConsent(t, nil).body)
+	for _, target := range []string{" id=", "<a name="} {
+		if strings.Contains(body, target) {
+			t.Errorf("the consent page holds a fragment target (%q): %s", target, body)
+		}
 	}
 }
 
