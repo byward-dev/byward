@@ -615,9 +615,10 @@ decides something):
         or a modern client's listen, to hear that upstream's `list_changed` as a legacy session's GET
         listener hears a legacy one's. One per caller and upstream, however many streams the caller
         opens, so a caller holds no more upstream listens than client streams; started by the first
-        stream and stopped with the last, at shutdown, or once the caller's newest token has expired
-        or is revoked, which it asks before each listen and at each keep-alive. It is the caller's
-        request, with byward's own `_meta` and every list kind, and counts against the upstream's
+        stream and stopped with the last, at shutdown, or once every token of the caller's streams
+        there has expired or is revoked, which it asks before each listen; an open listen ends at
+        the keep-alive after the token it carries does, and the next carries another's. It is the
+        caller's request, with byward's own `_meta` and every list kind, and counts against the upstream's
         stream cap (§15). One that ends or fails is opened again after the retries' backoff (§5); an
         upstream that refuses it (`404`, `405`, `-32601`) is not asked again within the era verdict's
         time. A stdio upstream gets none (§14 as amended). What it hears is announced as a legacy
