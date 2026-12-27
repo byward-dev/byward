@@ -1,0 +1,68 @@
+#!/bin/sh
+# Runs every test the security posture's invariants cite (posture-tests-check.sh --list), with -v,
+# and fails unless each one passed: a cited test that skipped, such as a Landlock test where
+# Landlock is unavailable, or that did not run at all, is evidence that was never produced (#1196).
+# A cited test in an integration-tagged file needs PostgreSQL, so it must be one test:postgres's
+# -run selects; that lane fails when any of its tests skips (postgres-lane-check.sh). For CI's Linux
+# `test` job: elsewhere the Linux-only tests are not built and count as not run.
+# Exit 1: a cited test failed, skipped or did not run, or a cited integration test is outside the
+# postgres lane. Exit 2: nothing is cited, or the run left no output.
+# Usage: sh scripts/invariant-tests.sh [repository root]
+set -eu
+root=${1:-.}
+here=$(cd "$(dirname "$0")" && pwd)
+names=$(sh "$here/posture-tests-check.sh" --list "$root")
+[ -n "$names" ] || { echo "invariant-tests: the security posture cites no test" >&2; exit 2; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# "NAME DIR TAG" for each Test… or Fuzz… func in a _test.go, TAG integration or -.
+find "$root" \( -name .git -o -name .claude -o -name node_modules -o -name testdata \) -prune -o -name '*_test.go' -type f -print |
+  while read -r f; do
+    tag=-
+    head -n 1 "$f" | grep -q '^//go:build integration' && tag=integration
+    d=${f%/*}
+    LC_ALL=C grep -oE '^func (Test|Fuzz)[A-Za-z0-9_]+\(' "$f" | sed 's/^func //; s/($//' | awk -v d="${d#"$root"/}" -v t="$tag" '{ print $0, d, t }'
+  done > "$tmp/defined"
+
+lane=$(sed -n '/^\[tasks."test:postgres"\]/,/^\[/p' "$root/mise.toml" | sed -n "s/^run = \".*-run '\([^']*\)'.*/\1/p")
+outside=
+units=
+dirs=
+for n in $names; do
+  rows=$(awk -v n="$n" '$1 == n' "$tmp/defined")
+  if printf '%s\n' "$rows" | grep -q ' integration$'; then
+    if [ -z "$lane" ] || ! printf '%s\n' "$n" | grep -Eq "$lane"; then outside="$outside $n"; fi
+  fi
+  if printf '%s\n' "$rows" | grep -q ' -$'; then
+    units="$units${units:+|}$n"
+    for d in $(printf '%s\n' "$rows" | awk '$3 == "-" { print $2 }'); do
+      case " $dirs " in *" ./$d/ "*) ;; *) dirs="$dirs ./$d/" ;; esac
+    done
+  fi
+done
+if [ -n "$outside" ]; then
+  for n in $outside; do echo "invariant-tests: $n is cited and needs PostgreSQL, but test:postgres's -run does not select it"; done
+  exit 1
+fi
+[ -n "$units" ] || { echo "invariant-tests: no cited test outside the postgres lane" >&2; exit 2; }
+
+# Streams go test's output as it runs, as postgres-lane.sh does.
+# shellcheck disable=SC2086 # $dirs is a list of package paths
+{ (cd "$root" && go test -count=1 -v -run "^($units)\$" $dirs) 2>&1; echo $? > "$tmp/status"; } | tee "$tmp/log"
+[ -s "$tmp/log" ] || { echo "invariant-tests: go test printed nothing" >&2; exit 2; }
+bad=
+for n in $(printf '%s\n' "$units" | tr '|' ' '); do
+  if grep -Eq "^[[:space:]]*--- SKIP: $n( |/|\$)" "$tmp/log"; then bad="$bad
+$n skipped"
+  elif ! grep -Eq "^--- PASS: $n " "$tmp/log"; then bad="$bad
+$n did not pass"
+  fi
+done
+status=$(cat "$tmp/status" 2>/dev/null || echo 2)
+if [ -n "$bad" ]; then
+  printf 'invariant-tests: a cited test is evidence only when it runs:%s\n' "$bad" >&2
+  exit 1
+fi
+[ "$status" -eq 0 ] || exit "$status"
+echo "invariant-tests: $(printf '%s\n' "$units" | tr '|' '\n' | wc -l | tr -d ' ') cited tests passed, none skipped"

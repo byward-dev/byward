@@ -8,8 +8,11 @@
 # worktrees and node_modules do not count. Part of `mise run check` (lint:docs).
 # Exit 1: a cited test does not exist. Exit 2: the page, the section's rows or their test names are
 # missing.
-# Usage: sh scripts/posture-tests-check.sh [repository root]
+# With --list, it then prints each cited name once, for invariant-tests.sh to run.
+# Usage: sh scripts/posture-tests-check.sh [--list] [repository root]
 set -eu
+list=
+if [ "${1:-}" = --list ]; then list=1; shift; fi
 root=${1:-.}
 posture="$root/docs/security-posture.md"
 [ -f "$posture" ] || { echo "posture-tests-check: $posture is missing" >&2; exit 2; }
@@ -44,3 +47,4 @@ if [ -n "$missing" ]; then
   echo "posture-tests-check: cite a test that exists: a func Test… or Fuzz… in a _test.go" >&2
   exit 1
 fi
+if [ -n "$list" ]; then printf '%s\n' "$cited" | awk '{ print $3 }' | sort -u; fi

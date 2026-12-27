@@ -137,6 +137,15 @@ check "a heading that only starts like the section" 2 "# Security posture
 
 $(row_citing TestGone)" internal/x/x_test.go "$defines" 'no invariant rows'
 
+# --list prints each cited name once, after the same checks, for invariant-tests.sh to run.
+mkdir -p "$tmp/list/docs" "$tmp/list/internal/x"
+printf '%s\n%s\n' "$head" "$(row_citing TestTheTokenIsChecked TestTheTokenIsChecked)" > "$tmp/list/docs/security-posture.md"
+printf '%s\n' "$defines" > "$tmp/list/internal/x/x_test.go"
+listed=$(sh "$script" --list "$tmp/list" 2>&1) || true
+[ "$listed" = TestTheTokenIsChecked ] || { echo "FAIL --list: got $listed"; failures=$((failures + 1)); }
+set +e; sh "$script" --list "$tmp/missing" >/dev/null 2>&1; code=$?; set -e
+[ "$code" -eq 2 ] || { echo "FAIL --list without a page: exit $code (want 2)"; failures=$((failures + 1)); }
+
 if [ "$failures" -ne 0 ]; then
   echo "posture-tests-check_test: $failures failed"
   exit 1
