@@ -24,8 +24,8 @@ import (
 // replica holds anything for it.
 
 // upstreamCaps are the capabilities a session sealed for a 2025-11-25 client declares to its upstream:
-// the client's own elicitation, and of its form and url modes those the client declared (any value
-// but null), each as {}, and nothing else. Sampling and roots are never offered (§3). The client's
+// the client's own elicitation, and of its form and url modes those the client declared (any value,
+// as canElicit reads a 2026-07-28 client's), each as {}, and nothing else. Sampling and roots are never offered (§3). The client's
 // own values are never sent: 2025-11-25 defines no member of either mode, and a value a strict
 // upstream refuses would fail the sealed initialize and drop the era verdict every caller shares
 // (#1205).
@@ -40,7 +40,7 @@ func upstreamCaps(client json.RawMessage) map[string]json.RawMessage {
 	}
 	kept := map[string]json.RawMessage{}
 	for _, mode := range []string{"form", "url"} {
-		if v, ok := modes[mode]; ok && string(v) != "null" {
+		if _, ok := modes[mode]; ok {
 			kept[mode] = json.RawMessage(`{}`)
 		}
 	}

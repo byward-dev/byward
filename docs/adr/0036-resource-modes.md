@@ -164,10 +164,11 @@ decides something):
        both eras, its tools hidden when it serves only 2026-07-28); and dropping the
        verdict on any failure would let one caller giving up make every caller's next request probe.
        _Amended 2026-12-28 (#1205):_ one probe runs at a time: a request that finds no verdict while
-       it runs waits for it, and probes in its place only if its caller gave up. After a drop, no
-       other counts for a floor of 30 seconds; the first counts at once. A session sealed for a
-       2025-11-25 client declares each elicitation mode its client declared as `{}`, never the
-       client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
+       it runs waits for it and takes its verdict. A probe that failed is no other caller's answer:
+       it goes through its own caller's admission and token exchange, so each request waiting for
+       it probes on its own. After a drop, no other counts for a floor of 30 seconds; the first
+       counts at once. A session sealed for a 2025-11-25 client declares each elicitation mode its
+       client declared as `{}`, never the client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
        its `initialize` fail and so drop the verdict for every caller, an upstream that refused every
        `initialize` was probed again at each request, and concurrent requests each probed.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get

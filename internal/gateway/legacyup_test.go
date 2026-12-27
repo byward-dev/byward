@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -336,9 +337,9 @@ func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
 			t.Errorf("%d probes, want %d", probes, want)
 		}
 	}
-	lists(1, 1) // its refused initialize drops the verdict at once
-	lists(5, 2) // the next list probes; within the floor of that drop, refusals keep the verdict
-	clock.Advance(eraDropFloor - time.Second)
+	lists(1, 1)                     // its refused initialize drops the verdict at once
+	lists(5, 2)                     // the next list probes; within the floor of that drop, refusals keep the verdict
+	clock.Advance(29 * time.Second) // the floor the docs give: 30 s
 	lists(5, 2)
 	clock.Advance(time.Second)
 	lists(1, 2) // the first refusal past the floor drops it
@@ -377,8 +378,8 @@ func TestConcurrentRequestsWithNoVerdictMakeOneProbe(t *testing.T) {
 }
 
 // A probe whose caller gave up says nothing of the upstream to the requests waiting for it (#1205):
-// one of them probes in its place, and each lists the upstream's tools.
-func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeInItsPlace(t *testing.T) {
+// each probes on its own, and lists the upstream's tools.
+func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeOnTheirOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const n = 3
 		hold, entered := make(chan struct{}), make(chan string, 1)
@@ -401,7 +402,7 @@ func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeInItsPlace(t *testing.T) 
 		}
 		synctest.Wait() // each waits for the held probe
 		l.Lock()
-		l.Hold = nil // the held probe stays held; the next is answered
+		l.Hold = nil // the held probe stays held; the next ones are answered
 		l.Unlock()
 		cancel()
 		<-first
@@ -410,8 +411,53 @@ func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeInItsPlace(t *testing.T) 
 				t.Errorf("a waiting request listed %v, want l_x: the given-up probe is not its verdict", names)
 			}
 		}
+		if _, _, probes := l.Record(); probes != n {
+			t.Errorf("%d probes answered, want %d: each waiting request probed on its own", probes, n)
+		}
+	})
+}
+
+// A probe refused for its own caller alone, here with 429 (its rate limit at the upstream), is not
+// the answer of another caller waiting for it (#1205): the probe goes through its caller's
+// admission and token exchange, so the waiting caller probes on its own and lists the upstream.
+func TestAProbeRefusedForItsOwnCallerIsNotAnotherCallersAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{}
+		hold, entered := make(chan struct{}), make(chan struct{}, 1)
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id, _ := resource.IdentityFrom(r.Context())
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if id.Subject == "tid:mallory" && bytes.Contains(body, []byte(`"server/discover"`)) {
+				entered <- struct{}{}
+				<-hold
+				http.Error(w, "slow down", http.StatusTooManyRequests)
+				return
+			}
+			l.ServeHTTP(w, r)
+		})
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+		done := make(chan []string, 1)
+		go func() {
+			_, out := postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
+			done <- listed(t, Tools, out)
+		}()
+		<-entered
+		got := make(chan []string, 1)
+		go func() {
+			_, out := post(g, "tools/list", "", time.Time{})
+			got <- listed(t, Tools, out)
+		}()
+		synctest.Wait() // the other caller waits for mallory's probe
+		close(hold)
+		if names := <-done; len(names) != 0 {
+			t.Errorf("mallory, refused, listed %v; want nothing", names)
+		}
+		if names := <-got; !slices.Equal(names, []string{"l_x"}) {
+			t.Errorf("the waiting caller listed %v, want l_x: it took mallory's own 429", names)
+		}
 		if _, _, probes := l.Record(); probes != 1 {
-			t.Errorf("%d probes answered, want 1: one waiting request probed for the rest", probes)
+			t.Errorf("%d probes answered, want 1: the waiting caller's own", probes)
 		}
 	})
 }

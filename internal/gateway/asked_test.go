@@ -180,7 +180,7 @@ func TestASealedSessionDeclaresOnlyTheClientsElicitation(t *testing.T) {
 		{`{"sampling":{}}`, `{}`},
 		{`{"elicitation":null}`, `{}`},
 		{`{"elicitation":{"form":"junk","url":{"x":[1]}}}`, `{"elicitation":{"form":{},"url":{}}}`},
-		{`{"elicitation":{"form":null,"url":true}}`, `{"elicitation":{"url":{}}}`},
+		{`{"elicitation":{"form":null,"url":true}}`, `{"elicitation":{"form":{},"url":{}}}`},
 	} {
 		l := &fakelegacy.Upstream{}
 		g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l)

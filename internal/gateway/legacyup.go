@@ -34,7 +34,8 @@ const (
 
 // eraDropFloor is how long after one drop of a 2025-11-25 verdict (dropLegacyVerdict) no other
 // counts: an upstream that refuses every initialize, and whose probe finds it 2025-11-25 again, is
-// probed at most once per floor rather than at every request (#1205).
+// probed at most once per floor rather than at every request (#1205). It is fixed, not a backoff:
+// unlike Config.RetryMax, which bounds the waits of failing retries (retry.go), it times no retry.
 const eraDropFloor = 30 * time.Second
 
 // maxControlBytes bounds an answer to a message of the adapter's own: the probe, initialize, the
@@ -116,62 +117,69 @@ type legacySession struct {
 }
 
 // eraProbe is one probe of an upstream's era, which the requests that find no verdict while it runs
-// wait for rather than each probing (#1205). done closes once v and err are set; gaveUp is a probe
-// whose own caller gave up, which says nothing of the upstream to the requests waiting for it.
+// wait for rather than each probing (#1205); done closes once v and err are set. The pattern is
+// downstream.call's, idp.KeySet.running's and registration.cimdCall's, run here on the first
+// caller's own request rather than detached: the probe goes through that caller's admission and
+// token exchange, so only its verdict is shared, never its error.
 type eraProbe struct {
-	done   chan struct{}
-	v      era
-	err    error
-	gaveUp bool
+	done chan struct{}
+	v    era
+	err  error
 }
+
+// errNoProbeAnswer is a probe's error until it ends: one that panicked never set another.
+var errNoProbeAnswer = errors.New("its era is unknown: the probe ended without an answer")
 
 // isLegacy reports whether the upstream speaks LegacyVersion, probing it when no verdict is kept.
 // A probe that gets no answer, an HTTP 5xx or an answer that says nothing of the era gives no
 // verdict, and is an error: the request finds the upstream unavailable, and the next one probes
 // again (§3 as amended: a verdict from an upstream that was down is never kept). One probe runs at
 // a time: a request that finds one running waits for it, within its own context, and takes its
-// verdict or its error, or probes itself when that probe's caller gave up.
+// verdict. A probe that failed says nothing to the requests waiting for it: its caller may have
+// given up, or been refused on its own account (the probe goes through its admission and token
+// exchange), so each probes on its own, as every request did before #1205.
 func (st *upstreamState) isLegacy(c conn, req request) (bool, error) {
-	for {
-		st.mu.Lock()
-		v, at, p := st.verdict, st.verdictAt, st.probing
-		if v != eraUnknown && st.now().Sub(at) < st.eraFor {
-			st.mu.Unlock()
-			return v == eraLegacy, nil
-		}
-		if p == nil {
-			p = &eraProbe{done: make(chan struct{}), gaveUp: true} // as given up, should the probe panic
-			st.probing = p
-			st.mu.Unlock()
-			st.runProbe(c, req, p)
-			return p.v == eraLegacy, p.err
-		}
+	st.mu.Lock()
+	v, at, p := st.verdict, st.verdictAt, st.probing
+	if v != eraUnknown && st.now().Sub(at) < st.eraFor {
+		st.mu.Unlock()
+		return v == eraLegacy, nil
+	}
+	if p != nil {
 		st.mu.Unlock()
 		select {
 		case <-p.done:
 		case <-req.r.Context().Done():
 			return false, fmt.Errorf("its era is unknown: %w", context.Cause(req.r.Context()))
 		}
-		if !p.gaveUp {
-			return p.v == eraLegacy, p.err
+		if p.err == nil {
+			return p.v == eraLegacy, nil
 		}
+		p = &eraProbe{done: make(chan struct{}), err: errNoProbeAnswer} // on its own: never st.probing
+	} else {
+		p = &eraProbe{done: make(chan struct{}), err: errNoProbeAnswer}
+		st.probing = p
+		st.mu.Unlock()
 	}
+	st.runProbe(c, req, p)
+	return p.v == eraLegacy, p.err
 }
 
 // runProbe probes for p, stores its verdict, and ends p, even when the probe panics: the requests
-// waiting for p then probe in its place.
+// waiting for p then probe on their own.
 func (st *upstreamState) runProbe(c conn, req request, p *eraProbe) {
 	defer func() {
 		st.mu.Lock()
-		if p.err == nil && !p.gaveUp {
+		if p.err == nil {
 			st.verdict, st.verdictAt = p.v, st.now()
 		}
-		st.probing = nil
+		if st.probing == p {
+			st.probing = nil
+		}
 		st.mu.Unlock()
 		close(p.done)
 	}()
 	p.v, p.err = st.probe(c, req)
-	p.gaveUp = p.err != nil && req.r.Context().Err() != nil
 }
 
 // gatewayInfo is the client info of the gateway's own requests to an upstream: its probe and its
