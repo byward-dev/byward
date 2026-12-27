@@ -573,3 +573,19 @@ func TestAnUpstreamListenComesBackAfterADenyListBlip(t *testing.T) {
 		return open == 1 && slices.Equal(subjects, []string{"alice", "alice"})
 	})
 }
+
+// A listen opened again, while several of its caller's streams hold it, carries the newest of their
+// tokens, the one byward acts for longest, whichever stream joined first.
+func TestAReopenedUpstreamListenCarriesTheNewestToken(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, nil)
+	holdAs(t, g, "alice-old", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	holdAs(t, g, "alice-new", 3*time.Hour)
+	holdAs(t, g, "alice-mid", 2*time.Hour)
+	sent(t, f.to("alice-old"), "")
+	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
+	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice-old", "alice-new"}) {
+		t.Errorf("listens of %v, want the first one's, then the newest token's", subjects)
+	}
+}
