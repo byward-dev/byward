@@ -272,12 +272,15 @@ func TestAnMCPStreamRunsPastTheWriteDeadline(t *testing.T) {
 			}
 			stream := bufio.NewReader(res.Body)
 			for i := range 3 {
-				switch i {
-				case 1: // three deadlines with nothing written
+				if i == 1 { // three deadlines with nothing written
 					time.Sleep(3 * writeDeadline)
-					up.next <- struct{}{}
-				case 2:
-					up.next <- struct{}{}
+				}
+				if i > 0 {
+					select {
+					case up.next <- struct{}{}:
+					case <-time.After(5 * time.Second):
+						t.Fatalf("the upstream stopped streaming before event %d: the stream was cut", i)
+					}
 				}
 				line, err := stream.ReadString('\n')
 				for err == nil && !strings.HasPrefix(line, "data:") {
