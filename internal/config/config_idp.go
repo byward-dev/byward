@@ -253,8 +253,9 @@ type userClaim struct{ allowed, why string }
 var (
 	// aud holds our client ID, so a gate on it would admit every user of the IdP.
 	gateClaim = userClaim{why: "not roles or groups; name the claim the IdP sends them in"}
-	// iss or aud would make every user of the IdP one user, sharing grants, consent and stdio
-	// processes; exp, iat or nonce would give a user a new identity at each sign-in (#1106).
+	// nonce, jti or at_hash would give a user a new identity at each sign-in; exp, iat, nbf,
+	// auth_time or amr is not a string, so nobody would sign in; iss, aud or azp would make every
+	// user of the IdP one user, sharing grants, consent and stdio processes (#1106).
 	subjectClaim = userClaim{allowed: "sub", why: "not the user's own; name the claim the IdP identifies each user by, such as sub or oid"}
 )
 

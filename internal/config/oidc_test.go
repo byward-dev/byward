@@ -169,9 +169,10 @@ func TestTheRolesAndGroupsClaimSettingsAreReadAsNamed(t *testing.T) {
 
 // A claim about the sign-in itself is never one about the user, for any claim setting. As roles or
 // groups, aud and azp hold the proxy's client ID, so a gate on either would admit every user of the
-// IdP. As the subject, iss or aud would make every user of the IdP one user, and exp, iat or nonce
-// would give a user a new identity at each sign-in (#1106); sub is the subject claim's default. The
-// list is the test's own, not the code's.
+// IdP. As the subject, nonce, jti or at_hash would give a user a new identity at each sign-in, exp,
+// iat, nbf, auth_time or amr would let nobody sign in, and iss, aud or azp would make every user of
+// the IdP one user (#1106); sub is the subject claim's default. The list is the test's own, not
+// the code's.
 func TestAClaimOfTheSignInItselfIsRefusedByEveryClaimSetting(t *testing.T) {
 	signIn := []string{"iss", "sub", "aud", "azp", "exp", "iat", "nbf", "jti", "nonce", "auth_time", "acr", "amr", "sid", "at_hash", "c_hash"}
 	gate := "it is a claim of the sign-in itself, not roles or groups; name the claim the IdP sends them in"
