@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,8 +40,19 @@ func parseDSN(dsn string, allowPlaintext bool) (*pgxpool.Config, error) {
 	if cfg.ConnConfig.RuntimeParams["application_name"] == "" {
 		cfg.ConnConfig.RuntimeParams["application_name"] = "byward"
 	}
+	if cfg.PingTimeout == 0 { // pool_ping_timeout not given
+		cfg.PingTimeout = pingTimeout
+	}
 	return cfg, nil
 }
+
+// pingTimeout is how long the pool waits for the ping it sends a connection idle for over a second
+// before handing it out, unless the DSN's pool_ping_timeout says otherwise. pgx's default, none,
+// lets the ping on a silent connection take the caller's whole bound, so one call gives up one
+// silent connection: after a failover a pool of many idle connections then outlasts the deny
+// list's MaxStaleness, and every token is refused. With it, one call gives up several and acquires
+// a new one (#1180).
+const pingTimeout = time.Second
 
 // requireVerifyFull accepts only sslmode=verify-full, for the first host and every fallback. pgx
 // v5.12.0 (pgconn/config.go, configTLS L904-1097, and its caller L600-618) turns each sslmode into

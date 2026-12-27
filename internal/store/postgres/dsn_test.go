@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/testutil/pgtest"
 	"github.com/byward-dev/byward/internal/testutil/testcert"
@@ -86,6 +87,23 @@ func TestDevelopmentModeAcceptsEveryWeakerDSN(t *testing.T) {
 
 // Open applies the rule before connecting: a plaintext DSN outside development mode fails at once,
 // without a server to connect to.
+// The pool pings a connection idle for over a second within 1 s, so a silent one is given up in
+// time for the call to try another (#1180); a DSN's own pool_ping_timeout wins. 1 s as a literal.
+func TestThePoolsPingTimeoutIsASecondUnlessTheDSNGivesOne(t *testing.T) {
+	for dsn, want := range map[string]time.Duration{
+		dsnBase + "sslmode=disable":                      time.Second,
+		dsnBase + "sslmode=disable pool_ping_timeout=3s": 3 * time.Second,
+	} {
+		cfg, err := parseDSN(dsn, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.PingTimeout != want {
+			t.Errorf("%q: ping timeout %v, want %v", dsn, cfg.PingTimeout, want)
+		}
+	}
+}
+
 func TestOpenRefusesPlaintextOutsideDevelopmentMode(t *testing.T) {
 	pgtest.ClearEnv(t)
 	_, err := Open(context.Background(), Options{DSN: "host=127.0.0.1 port=1 user=byward sslmode=disable"})

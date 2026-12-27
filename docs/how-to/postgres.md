@@ -61,7 +61,9 @@ BYWARD_STORE_POSTGRES_DSN_FILE=/run/secrets/byward-postgres
   to start, unless `--dev` is set or it is on a read-only mount; the message names the file and where it was
   named. Client and root certificates (`sslcert`, `sslrootcert`) are public and not checked.
 - **Pool settings go in the string:** `pool_max_conns` (default: 4, or the number of CPUs if that
-  is larger), `pool_max_conn_lifetime` and so on.
+  is larger), `pool_max_conn_lifetime` and so on. `pool_ping_timeout` is 1s unless the string
+  sets it: a connection idle for over a second that does not answer its ping within that is
+  dropped, so after a failover the pool's silent connections are given up quickly (#1180).
 - **The string is never logged.** The startup log names the host, port, database and TLS mode, and
   an error about the string never repeats it.
 

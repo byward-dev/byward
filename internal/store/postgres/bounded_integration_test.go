@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -163,19 +164,32 @@ func (c *countingRevocations) Revocations(ctx context.Context) ([]store.Revocati
 	return revs, err
 }
 
-// When the store connection the deny list syncs on goes silent (its peer gone, as after a
-// failover), that sync ends at Run's bound and a later one, on a new connection, succeeds before the
-// list is MaxStaleness old: it keeps accepting tokens, instead of refusing every token from then on
-// (#1180).
+// When the store's connections go silent (their peer gone, as after a failover), the deny list's
+// sync on one ends at Run's bound and a later one, on a new connection, succeeds before the list is
+// MaxStaleness old: it keeps accepting tokens throughout, instead of refusing every token from then
+// on (#1180). The pool holds poolConns idle connections at the cut, as after a burst on a replica
+// with many cores: each must be given up quickly, not one per sync.
 func aSilentConnectionDoesNotKeepTheDenyListStale(t *testing.T, srv *server) {
 	db := srv.newDatabase(t)
 	p := stallingProxy(t, net.JoinHostPort(srv.Host, srv.Port))
 	u, err := url.Parse(srv.dsn(db))
 	must(t, err)
 	u.Host = p.addr
+	const poolConns = 10
+	q := u.Query()
+	q.Set("pool_max_conns", strconv.Itoa(poolConns))
+	u.RawQuery = q.Encode()
 	st, err := Open(bounded(t), Options{DSN: u.String()})
 	must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
+	var burst sync.WaitGroup
+	for range poolConns {
+		burst.Go(func() { _, _ = st.pool.Exec(ctx, "SELECT pg_sleep(0.3)") })
+	}
+	burst.Wait()
+	if n := st.pool.Stat().IdleConns(); n != poolConns {
+		t.Fatalf("%d idle connections after the burst, want %d", n, poolConns)
+	}
 	src := &countingRevocations{src: st}
 	l := denylist.New(src, nil)
 	must(t, l.Sync(ctx))
@@ -188,11 +202,12 @@ func aSilentConnectionDoesNotKeepTheDenyListStale(t *testing.T, srv *server) {
 	cutAt := time.Now()
 	src.cutAt.Store(cutAt.UnixNano())
 	for src.synced.Load() == 0 {
-		if time.Since(cutAt) > denylist.MaxStaleness {
-			t.Fatalf("no sync succeeded within %v of the cut", time.Since(cutAt).Round(time.Second))
+		if _, err := l.Denied("g1", "tid:oid", time.Now()); err != nil {
+			t.Fatalf("Denied %v after the cut, before a sync succeeded: %v, want the list fresh", time.Since(cutAt).Round(time.Second), err)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	t.Logf("a sync succeeded %v after the cut", time.Since(cutAt).Round(time.Second))
 	if _, err := l.Denied("g1", "tid:oid", time.Now()); err != nil {
 		t.Errorf("Denied %v after the cut: %v, want the list fresh", time.Since(cutAt).Round(time.Second), err)
 	}
