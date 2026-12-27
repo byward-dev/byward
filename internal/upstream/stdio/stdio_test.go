@@ -422,6 +422,9 @@ func TestEachStderrLineIsOneTaggedLogRecord(t *testing.T) {
 }
 
 func TestStopEscalatesToKillingTheWholeProcessGroup(t *testing.T) {
+	if DefaultKillGrace != 5*time.Second {
+		t.Fatalf("DefaultKillGrace %s, want the 5 s docs/quality-lenses.md gives (kill 5 s after SIGTERM)", DefaultKillGrace)
+	}
 	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-stubborn"} })
 	p := h.get(t, "s1", alice)
 	if _, err := strconv.Atoi(call(t, p, "child")); err != nil {

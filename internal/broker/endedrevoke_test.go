@@ -132,7 +132,8 @@ func TestADCRClientWhoseRedemptionEndsIsStillMarkedUsed(t *testing.T) {
 }
 
 // A detached call outlives its request's end, keeps the request's values (its log reference), and
-// still ends within 5 s, so a stuck store cannot hold a revocation open past the shutdown grace.
+// still ends within 5 s, so a stuck store cannot hold a revocation open past the shutdown grace. The
+// 5 s is a literal: ADR-0018 (amended 2026-11-28) gives three DetachedTimeout as 15 s.
 func TestADetachedCallOutlivesItsRequestAndEndsWithinFiveSeconds(t *testing.T) {
 	type key struct{}
 	parent, end := context.WithCancel(context.WithValue(context.Background(), key{}, "ref"))

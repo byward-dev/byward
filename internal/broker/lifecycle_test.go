@@ -734,6 +734,9 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				if err := lookups.ctxErr.Load(); err != nil {
 					t.Errorf("the lookup's context ended (%v); want it to outlive the request", *err)
 				}
+				if CallbackTimeout != 20*time.Second {
+					t.Fatalf("CallbackTimeout %s, want the 20 s ADR-0018 (amended 2026-11-27) and docs/quality-lenses.md give it", CallbackTimeout)
+				}
 				if dl := lookups.deadline.Load(); dl == nil || time.Until(*dl) > CallbackTimeout {
 					t.Errorf("the lookup's deadline %v; want one within CallbackTimeout, so the detached callback is bounded", dl)
 				}

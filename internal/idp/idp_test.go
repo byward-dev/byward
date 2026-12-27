@@ -360,6 +360,9 @@ func TestGetJSONRetriesOnlyTransientStatuses(t *testing.T) {
 }
 
 func TestFetcherBoundsBodiesAndRefusesRedirects(t *testing.T) {
+	if MaxBodyBytes != 64<<10 {
+		t.Fatalf("MaxBodyBytes %d, want the 64 KiB docs/quality-lenses.md and docs/reference/outbound-connections.md give", MaxBodyBytes)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/big":

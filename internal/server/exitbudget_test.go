@@ -42,8 +42,9 @@ func TestEveryShutdownStepFitsInsideTheExitBudget(t *testing.T) {
 		// A revocation finishes detached, each call with its own bound: a /revoke by a client refused at
 		// lookup makes three in a row, the client's lookup, the token's, then its revocation (#693).
 		{"three detached store calls (3 × broker.DetachedTimeout)", 3 * broker.DetachedTimeout},
-		// stdin closed, then SIGTERM, then SIGKILL, a grace apart; then the pipes a process outside its
-		// group holds are closed a grace later (Process.wait).
+		// stdin closed, then SIGTERM, then SIGKILL, a grace apart: the stop's 10 s in ADR-0018 (amended
+		// 2026-11-28). Then the pipes a process outside its group holds are closed a grace later
+		// (Process.wait), so the bound here is 15 s.
 		{"a stdio process's stop (3 × stdio.DefaultKillGrace)", 3 * stdio.DefaultKillGrace},
 	} {
 		if step.bound >= stopBudget {
