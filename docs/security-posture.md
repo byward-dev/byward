@@ -96,6 +96,17 @@ OpenID Connect IdP ([OIDC how-to](how-to/oidc.md)), one per proxy.
 scope: a compromised host or container runtime, where the sealing keys, secret files and process
 memory are readable. And a compromised IdP or IdP tenant admin.
 
+**Write access to the store is full trust.** Whoever can write to the store (the SQLite files, or
+the PostgreSQL database) can act as any user who holds a live grant, with no key. A refresh token
+is stored as its plain SHA-256 hash (`internal/token/refresh.go`), so a writer can add a
+refresh-token row for any live grant and mint that user's tokens while the user's IdP session
+lasts. A writer can also copy sealed values between rows: a grant's IdP tokens into another grant,
+where that grant's user presents the other user's IdP token upstream, or a gateway
+relay answer or outcome into another round. A sealed box binds only its purpose, key ID and
+expiry (`internal/token/box.go`), not the grant, round or direction it belongs to. Binding those
+would be defence in depth only, and of no use while the refresh-token hashes are unkeyed. Keep the
+store's write access to byward alone (#1181).
+
 ## Security invariants
 
 Every change must keep these invariants (AGENTS.md, CONTRIBUTING.md); this table is their only full
@@ -456,7 +467,8 @@ module, not byward or the deployment ([run the FIPS 140-3 variant](how-to/fips.m
 
 | Gap | Effect | Tracking |
 |---|---|---|
-| A revocation's cut-off comes from the clock of the host that ran `revoke-user` or `revoke-all` | The stores compare it with the grant and consent times the proxy stamps. If that host's clock runs behind a replica's by d, a grant that replica created up to d before the revocation outlives it, and a sign-in inside the window can still get its code. Run both on synchronized clocks (NTP). | [revoke-access.md](how-to/revoke-access.md), #1126 |
+| A revocation's cut-off comes from the clock of the host that ran `revoke-user` or `revoke-all` | The stores compare it with the grant and consent times the proxy stamps. If that host's clock runs behind a replica's by d, a grant that replica created up to d before the revocation outlives it, and a sign-in inside the window can still get its code. Run both on synchronized clocks (NTP). The cut-off is also read before the revocation's transaction commits: a code redeemed at `/token` in between, by a request that started in a later second than the cut-off and whose store steps commit before the revocation deletes the grant, gets an access token the cut-off does not cover. It stays valid until it expires, except at On-Behalf-Of upstreams, which need the deleted grant's IdP token. The window runs from when the command reads its clock until its transaction deletes the grants. | [revoke-access.md](how-to/revoke-access.md), #1126, #1181 |
+| A restore brings back the access tokens revoked since the backup | A detected restore starts a new store epoch, refuses the refresh tokens of grants from before it and drops remembered consents, but the access-token check does not read the epoch, and the revocations recorded after the backup are lost with it. An access token revoked since the backup is accepted again until it expires: at most `BYWARD_ACCESS_TOKEN_LIFETIME`, 1 hour by default. Revoke those users again after a restore. | [state.md](how-to/state.md#restore-detection), [postgres.md](how-to/postgres.md#backup-and-restore), #1181 |
 | An upstream's `Set-Cookie` of a cookie that is not byward's reaches the client on byward's origin | An upstream can set its own cookies for a browser that calls the MCP endpoint, under names byward does not use; it can never set or clear one of byward's (invariant 16). Dropping them all, with an operator opt-in, is deferred | v0.10 (ADR-0018 amendment of 2026-12-18, #1111) |
 | ASVS 5.0.0 10.7.3, 10.4.9 and 7.5.2 (user review and revocation of granted access) | Not met for users: there is no user-facing page to review or revoke granted access. Operators revoke with `byward revoke-user` or `byward revoke-all` ([revoke access](how-to/revoke-access.md)). | ADR-0010 §11 |
 | The OAuth rate limits fall back to each replica's own budget while PostgreSQL is slow or down | Past `BYWARD_OAUTH_RATE_LIMIT_STORE_TIMEOUT`, N replicas allow up to N times the budget until the store answers again; the limits never switch off. Counted in `byward_rate_limit_degraded_total` and audited as `rate_limit_degraded` ([several replicas](reference/rate-limits.md#several-replicas)). | By design (#902) |
