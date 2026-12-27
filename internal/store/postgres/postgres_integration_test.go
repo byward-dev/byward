@@ -559,7 +559,7 @@ func everyTableIsCollectedOrBounded(t *testing.T, srv *server) {
 }
 
 // While another replica collects (it holds the collect lock), Collect returns after one pass having
-// deleted nothing; once it is done, Collect deletes.
+// deleted nothing, yet takes its store_writes value; once it is done, Collect deletes.
 func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	must(t, s.SpendLogin(ctx, sha256.Sum256([]byte("l")), t0, t0.Add(time.Minute)))
@@ -577,6 +577,12 @@ func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 	if n := count(t, c, "spent_logins"); n != 1 || passes != 1 {
 		t.Fatalf("Collect deleted %d rows in %d passes while another replica held the lock; want none in 1", 1-n, passes)
 	}
+	// It still takes its store_writes value: a replica that only ever loses the lock still has a mark.
+	before := storeWrites(t, c)
+	must(t, s.Collect(quick, t0.Add(time.Hour)))
+	if got := storeWrites(t, c); got != before+1 || count(t, c, "spent_logins") != 1 {
+		t.Fatalf("store_writes rose by %d while another replica collected, want 1 and nothing deleted", got-before)
+	}
 	must(t, tx.Rollback(ctx))
 	must(t, s.Collect(ctx, t0.Add(time.Hour)))
 	if n := count(t, c, "spent_logins"); n != 0 {
@@ -586,7 +592,7 @@ func collectSkipsWhileAnotherReplicaCollects(t *testing.T, srv *server) {
 
 // A collection deletes batch rows a pass, each pass committed on its own (#1180): one cut short at
 // its bound, here held on the last table, keeps the rows its earlier passes deleted, so a backlog
-// still shrinks; the next one finishes.
+// still shrinks, and keeps its store_writes value; the next one finishes.
 func aCollectionCutShortKeepsWhatItDeleted(t *testing.T, srv *server) {
 	s, db := srv.open(t)
 	for i := range 5 {
@@ -601,11 +607,17 @@ func aCollectionCutShortKeepsWhatItDeleted(t *testing.T, srv *server) {
 
 	bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if _, err := s.collect(bounded, t0.Add(time.Hour), 2); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("collect with clients locked: %v, want context.DeadlineExceeded", err)
+	before := storeWrites(t, c)
+	if err := s.Collect(bounded, t0.Add(time.Hour)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Collect with clients locked: %v, want context.DeadlineExceeded", err)
 	}
 	if n := count(t, c, "spent_logins"); n != 0 {
 		t.Fatalf("%d spent logins after a collection cut short on clients, want 0: their passes committed", n)
+	}
+	// Its store_writes value is taken before the passes, so a collection cut short still marks the
+	// replica for restore detection.
+	if got := storeWrites(t, c); got != before+1 {
+		t.Fatalf("store_writes rose by %d in a collection cut short, want 1", got-before)
 	}
 	must(t, tx.Rollback(ctx))
 	passes, err := s.collect(ctx, t0.Add(time.Hour), 2)

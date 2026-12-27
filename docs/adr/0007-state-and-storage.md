@@ -131,7 +131,8 @@ wiring, restore detection and docs).
    PostgreSQL was considered optional and is not built.
    _Amended 2026-12-27 (#1180):_ not every transaction takes a `store_writes` value. A collection
    deletes expired rows 10000 at a time, each pass committed on its own, and takes one value per
-   collection, not per pass. The shared rate limits' sweep (#902) runs every second and takes none.
+   collection, not per pass. The shared rate limits' sweep (#902), which runs every second, and the
+   gateway relay's writes take none.
    A backlog runs many passes between two restore checks, and taking a value in each could push the
    sequence back above a replica's mark after a restore, so the check would miss it. The one value per
    collection stays: it is the mark of a replica that has made no write of its own since it started.
