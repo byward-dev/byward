@@ -140,7 +140,7 @@ func TestThePostgreSQLStoreIsNamedByItsDSNSettingAsGiven(t *testing.T) {
 			if ws, err := checkStore(cfg); err != nil || len(ws) != 1 || ws[0].Setting != tc.want || ws[0].Message != replicaKeys.Message {
 				t.Errorf("checkStore = %+v, %v; want the replica keys reminder naming %s", ws, err, tc.want)
 			}
-			st := namedStore{scriptedChecks: &scriptedChecks{script: []check{{restored: true, epoch: 2}}}}
+			st := namedStore{scriptedChecks: &scriptedChecks{script: []check{{found: true, restored: true, epoch: 2}}}}
 			if got, want := storeName(cfg, st), tc.want+" (db.example)"; got != want {
 				t.Errorf("storeName = %q, want %q", got, want)
 			}
