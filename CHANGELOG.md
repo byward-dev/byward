@@ -56,7 +56,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Added
 
-- **`upstream_omitted` and `byward_gateway_upstream_omitted_total` have the reason `busy`** ([#PRNUM](https://github.com/byward-dev/byward/pull/PRNUM), [#1053](https://github.com/byward-dev/byward/issues/1053)):
+- **`upstream_omitted` and `byward_gateway_upstream_omitted_total` have the reason `busy`** ([#1211](https://github.com/byward-dev/byward/pull/1211), [#1053](https://github.com/byward-dev/byward/issues/1053)):
   a gateway resource's upstream left out of a list because byward's own cap refused it, its 64
   requests in flight or a full stdio process cap, before the upstream saw it. Both were
   `unavailable`, which still means the upstream's own failure, so an operator can now tell a cap to
