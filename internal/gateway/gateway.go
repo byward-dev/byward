@@ -272,9 +272,11 @@ type request struct {
 }
 
 // unbounded lifts the write deadline (ADR-0018 §4 as amended, #1171) from req's answer once the
-// gateway relays it to an upstream or starts a stream: the server bounds every answer of its own,
-// this resource's refusals and lists included, but no call to an upstream nor a stream it holds
-// open. A second copy of server.unbounded, which a direct resource's mount applies.
+// gateway relays it to an upstream or holds a session's GET stream open: the server bounds every
+// answer of its own, this resource's refusals and lists included, but no call to an upstream nor a
+// stream that may be quiet. A listen writes its acknowledgement at once, and each write of a stream
+// sets a deadline of its own (mcpstream.WriteTimeout), so it needs no lift. A second copy of
+// server.unbounded, which a direct resource's mount applies.
 func (req request) unbounded() {
 	if req.client != nil {
 		_ = http.NewResponseController(req.client).SetWriteDeadline(time.Time{})

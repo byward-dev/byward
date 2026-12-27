@@ -215,9 +215,11 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
     point (Host, Origin, authentication, body size, capacity) stays bounded.
   - A gateway resource's mount admits no request (it admits per upstream, ADR-0036 §10), so the mount
     lifts nothing. The gateway lifts the deadline itself where it relays to an upstream (a call, a
-    2025-11-25 client's call, the resume of a parked call) or holds a stream open (a listen, a
-    session's GET stream). Its own answers stay bounded: its refusals, `server/discover`, `ping`, its
-    lists and an unknown name's answer.
+    2025-11-25 client's call, the resume of a parked call) or holds a session's GET stream open, which
+    is quiet until its first change or keep-alive. A listen needs no lift: it writes its
+    acknowledgement at once, and each write of a stream sets its own deadline. The gateway's own
+    answers stay bounded: its refusals, `server/discover`, `ping`, its lists and an unknown name's
+    answer.
   - A stream bounds each of its own writes (`mcpstream.WriteTimeout`). Once the deadline is lifted, the
     call or stream is held by its caller: at a direct resource within the in-flight caps of §7; at a
     gateway resource, a call within its upstream's in-flight cap and a stream within the resource's

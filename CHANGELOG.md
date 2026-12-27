@@ -114,6 +114,15 @@ What changed in each byward release, for the operators who run it. The format fo
   of a header the proxy, the transport or MCP relies on. An upstream's `Clear-Site-Data` could clear
   byward's own cookies in a browser-based client; it is now dropped.
 
+- **A client that stops reading an answer holds its handler for 30 seconds at most** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1171](https://github.com/byward-dev/byward/issues/1171)).
+  Over HTTP/2, with TLS at byward, a client that granted no flow-control window held every handler
+  answering it, the metadata, consent pages and refusals included, for as long as it liked. Every
+  answer on both listeners now has a write deadline 30 seconds from its request's start. A direct
+  resource lifts it for an MCP request admitted to its upstream; a gateway resource lifts it only
+  where it relays a call to an upstream or holds a session's GET stream open, so its own answers
+  stay bounded. The deadline cuts no relayed stream or slow call; a stream's own per-write
+  bound still applies.
+
 ### Security
 
 - **A symbolic link an isolated stdio process plants no longer moves the next process's rule** ([#1165](https://github.com/byward-dev/byward/issues/1165)).
@@ -131,17 +140,6 @@ What changed in each byward release, for the operators who run it. The format fo
   neither the IdP nor whatever answers at the public URL can reorder or hide part of the report.
   A 401 that names another `resource_metadata` URL is shown without its query, fragment or path
   parameters, marked as left out.
-
-### Fixed
-
-- **A client that stops reading an answer holds its handler for 30 seconds at most** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1171](https://github.com/byward-dev/byward/issues/1171)).
-  Over HTTP/2, with TLS at byward, a client that granted no flow-control window held every handler
-  answering it, the metadata, consent pages and refusals included, for as long as it liked. Every
-  answer on both listeners now has a write deadline 30 seconds from its request's start. A direct
-  resource lifts it for an MCP request admitted to its upstream; a gateway resource lifts it only
-  where it relays a call to an upstream or holds a listen or a session's GET stream open, so its own
-  answers stay bounded. The deadline cuts no relayed stream or slow call; a stream's own per-write
-  bound still applies.
 
 ## [0.9.1] - 2026-12-26
 

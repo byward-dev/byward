@@ -107,7 +107,7 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 			}
 		}
 		// A gateway resource lifts the write deadline itself, where it relays to an upstream or
-		// starts a stream (gateway request.unbounded): its own answers stay bounded.
+		// holds a session's GET stream open (gateway request.unbounded): its own answers stay bounded.
 		h := m.up
 		if !m.resource.IsGateway() {
 			h = unbounded(h)
@@ -136,7 +136,7 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 	// ClientAddress is outermost but for HSTS and the write deadline: every layer below logs and
 	// limits by the same resolved address, and every answer, a refusal or a panic's 500 included,
 	// carries HSTS and is bounded by the write deadline until a direct resource's mount, or a gateway
-	// where it relays to an upstream or holds a stream open, lifts it.
+	// where it relays to an upstream or holds a session's GET stream open, lifts it.
 	return boundsWrites(strictTransport(cfg.PublicURL, logging.ClientAddress(cfg.TrustedProxies, logging.Middleware(log, tracing.Middleware(rt,
 		o.Metrics.Middleware(rt, resourceOf, recoverer(log, origin.Hosts(o.Audit, hosts, mux))))))))
 }

@@ -31,7 +31,7 @@ func boundsWrites(h http.Handler) http.Handler {
 // at a direct resource: a relayed stream or a slow answer may take longer, and a stream bounds each
 // of its own writes (mcpstream.WriteTimeout). Every refusal before it (Host, Origin, authentication,
 // body, capacity) is still bounded. A gateway resource lifts it itself, where it relays a call or
-// holds a stream open (the gateway's request.unbounded), so its own answers stay bounded.
+// holds a session's GET stream open (the gateway's request.unbounded), so its own answers stay bounded.
 func unbounded(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
