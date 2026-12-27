@@ -1002,6 +1002,25 @@ func TestShutdownKillsWhatIsLeftWhenItsContextEnds(t *testing.T) {
 	}
 }
 
+// The pool kills process groups only, so a descendant that starts its own session outlives
+// Shutdown (#1166). This pins today's gap: a reaper for such descendants (#1183) is to end it.
+func TestADescendantInItsOwnSessionOutlivesShutdown(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Clock, c.KillGrace = realClock{}, 50*time.Millisecond })
+	p := h.get(t, "s1", alice)
+	pid, err := strconv.Atoi(call(t, p, "detach"))
+	if err != nil {
+		t.Fatalf("fake did not start a detached grandchild: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if err := h.m.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, p)
+	if pidGone(pid) {
+		t.Fatalf("the detached grandchild %d ended with Shutdown; update ADR-0003 and the security posture (#1166)", pid)
+	}
+}
+
 // pidGone reports whether the process pid has ended: there is no such process, or it is a zombie
 // (Linux's /proc/<pid>/stat state Z). The grandchild goes to PID 1 when its parent dies, and stays a
 // zombie when PID 1 does not reap it, as when this test binary is PID 1 of a container (#800). A

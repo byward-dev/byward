@@ -1,6 +1,6 @@
 # ADR-0003: Upstream kinds — HTTP relay; stdio processes never shared between users
 
-- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846) and 2026-12-06 (#851); amended by ADR-0035; amended by ADR-0036
+- Status: Accepted; amended by ADR-0025, 2026-12-04 (#182), 2026-12-05 (#846) and 2026-12-06 (#851), 2026-12-27 (#1166); amended by ADR-0035; amended by ADR-0036
 - Date: 2026-11-05
 - Issue: #2 (F1)
 
@@ -274,7 +274,7 @@ in the issue's Evidence section.
 | byward's `/proc/<pid>/environ` | ptrace READ | **closed** | **closed** | no |
 | byward's fds | READ; ATTACH | **closed** | **closed** | `pidfd_getfd` only |
 | byward's memory | ATTACH | **closed** | **closed** | **closed** (byward is the parent, not a descendant) |
-| Writing outside its own `{session_dir}` (and the `:rw` extra paths) | filesystem | **closed**; `truncate(2)` only from ABI 3 | no | no |
+| Writing outside its own `{session_dir}` (and the `:rw` extra paths) | filesystem | **closed** for contents; `truncate(2)` only from ABI 3; metadata stays open (below) | no | no |
 | Another process's token socket | `connect(2)`, then the descendant check | refused from ABI 9; the descendant check refuses on every host | no | no |
 | Signals to byward or another process | `kill_ok_by_cred` | **closed** from ABI 6 | no | no |
 
@@ -283,6 +283,20 @@ Left open by every layer:
   pass no ptrace check (`fs/proc/base.c`), so a process can see another's command line, a
   `{session_dir}` path among it. Command lines hold no secrets: the startup log already shows them.
 - **The network**, loopback included (decision 1).
+- **File metadata** (#1166). Landlock handles no metadata rights at any ABI. A process can still
+  `stat`, `chmod`, `utime` and `chown` (to its own uid and groups) a file it cannot read or write,
+  byward's key directory and secret files included.
+  - `chmod 0777` on the key directory or `0666` on a secret file makes byward refuse its next
+    start (`token.LoadKeyRing`, `secretfile.Check`). Until that start, other local uids can read them.
+  - It fails closed: a key planted afterwards is not loaded.
+  - A read-only mount closes it: the change fails, and both checks pass a read-only mount.
+    Mount the keys and secret files read-only.
+  - The start line names it. The seccomp filter that refuses these calls is #1183.
+- **A descendant that calls `setsid`** (#1166). byward kills process groups (`kill(-pid)`), so a
+  descendant in its own session outlives `Shutdown`, the idle stop and every other stop, outside
+  the process caps. It stays in its process's Landlock domain, so it reads nothing more than its
+  process could. A container's PID 1 exiting ends it, and so does systemd's default
+  `KillMode=control-group`. A reaper for such descendants is #1183.
 - **Abstract Unix sockets below ABI 6.**
 - **In `auto`, one of byward's own paths under a default path** (decision 5): that file or
   directory stays readable by every upstream process. If it is the temporary directory, every

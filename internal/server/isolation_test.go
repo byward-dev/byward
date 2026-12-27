@@ -104,7 +104,8 @@ func TestWithoutLandlockAutoFailsDoctorAndOnRefusesNamingTheCause(t *testing.T) 
 	}
 }
 
-// Startup and doctor report the ABI, and one line for each gap it leaves open (decision 8).
+// Startup and doctor report the ABI with the metadata no ABI covers (#1166), and one line for each
+// gap the ABI leaves open (decision 8).
 func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
 	// The lines of decision 8, as a log search finds them.
 	const (
@@ -130,8 +131,9 @@ func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
 		if err != nil || iso == nil {
 			t.Fatalf("ABI %d: %v", c.abi, err)
 		}
-		if findings[0].status != doctor.Pass || !strings.HasSuffix(findings[0].message, "(ABI "+strconv.Itoa(c.abi)+")") {
-			t.Errorf("ABI %d: first finding %+v, want a pass naming the ABI", c.abi, findings[0])
+		pass := "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(c.abi) + "), which leaves file metadata open: an upstream process can change the mode, times and group of files it cannot read"
+		if findings[0].status != doctor.Pass || findings[0].message != pass {
+			t.Errorf("ABI %d: first finding %+v, want a pass naming the ABI and the metadata it leaves open", c.abi, findings[0])
 		}
 		var gaps []string
 		for _, f := range findings[1:] {

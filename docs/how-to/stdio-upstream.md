@@ -215,7 +215,12 @@ seccomp profile. A confined process reaches only:
 
 Everything else is denied, so the process cannot read another process's `{session_dir}`,
 environment, file descriptors or memory, nor byward's keys, store and secret files. The network is
-not restricted. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
+not restricted, and neither is file metadata. A process can change the mode, times and group of
+byward's key directory and secret files. byward then refuses its next start, and until then
+other local users can read them. Mount the keys and secret files read-only, which closes it
+(#1166). A descendant that starts its own session (`setsid`) outlives byward's stop of its
+process. Run byward as a container's PID 1, or under systemd's default `KillMode=control-group`, so
+it ends with byward. Every process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env
 file may not set `HOME` or `TMPDIR`.
 
 | `BYWARD_STDIO_ISOLATION` | Landlock available | Landlock unavailable |
@@ -251,7 +256,8 @@ client's `client_secret_file` and, with `OTEL_TRACES_EXPORTER=otlp`, the trace e
 names the file at every start and in `doctor`; under `on` it refuses to start. Mount secrets under a
 path such as `/run/secrets/byward/` ([Deploy](deploy.md)).
 
-**What startup and `doctor` report.** The `stdio isolation` check passes with the Landlock ABI. A
+**What startup and `doctor` report.** The `stdio isolation` check passes with the Landlock ABI, and
+the same line names the file metadata Landlock leaves open at every ABI. A
 kernel below ABI 9 leaves gaps, each a warning at every start and in `doctor`, worded the same so a
 log search finds it:
 

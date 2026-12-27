@@ -68,6 +68,10 @@ func isolationResults(findings []isolationFinding) []doctor.Result {
 	return out
 }
 
+// metadataGap ends the pass line: Landlock handles no metadata rights at any ABI (#1166), so the
+// line that says processes are isolated names it.
+const metadataGap = "which leaves file metadata open: an upstream process can change the mode, times and group of files it cannot read"
+
 // The ABI gaps of decision 8, each reported at every start where the running ABI leaves it open.
 var abiGaps = []struct {
 	below int
@@ -166,7 +170,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			findings = append(findings, underDefault(o, d.Path, modeName))
 		}
 	}
-	findings = append([]isolationFinding{{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + ")"}}, findings...)
+	findings = append([]isolationFinding{{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + "), " + metadataGap}}, findings...)
 	for _, g := range abiGaps {
 		if abi < g.below {
 			findings = append(findings, isolationFinding{status: doctor.Warn, message: g.line, setting: modeName,

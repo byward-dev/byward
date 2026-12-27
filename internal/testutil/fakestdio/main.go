@@ -14,6 +14,9 @@
 //	open PATH     open PATH for reading, print "ok" or "error <reason>"
 //	write PATH    create PATH and write to it, print "ok" or "error <reason>"
 //	readlink PATH print "ok" when PATH is a symbolic link it may read, or "error <reason>"
+//	chmod PATH    make PATH mode 0666, print "ok" or "error <reason>"
+//	chtimes PATH  set PATH's access and modification times to the epoch, print "ok" or "error <reason>"
+//	chown PATH    give PATH to the process's own uid and gid, print "ok" or "error <reason>"
 //	nonewprivs    print the NoNewPrivs line of /proc/self/status
 //	tokenat PATH  ask the token socket at PATH, as "token" asks its own
 //	kill PID      send signal 0 to PID, print "ok" or "error <reason>"
@@ -204,6 +207,12 @@ func main() {
 		case "readlink":
 			_, err := os.Readlink(arg)
 			reply(outcome(err))
+		case "chmod":
+			reply(outcome(os.Chmod(arg, 0o666))) //nolint:gosec // G302: the mode a hostile process would set
+		case "chtimes":
+			reply(outcome(os.Chtimes(arg, time.Unix(0, 0), time.Unix(0, 0))))
+		case "chown":
+			reply(outcome(os.Chown(arg, os.Getuid(), os.Getgid())))
 		case "tokenat":
 			reply(askTokenAt(arg))
 		case "nonewprivs":
