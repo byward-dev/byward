@@ -536,7 +536,9 @@ const DetachedTimeout = 5 * time.Second
 // stops answering without closing its connections then fails the call, and the request is answered
 // as on any store failure, 503 temporarily_unavailable with Retry-After at /token and /revoke,
 // within seconds instead of when its client gives up (#1109). It is DetachedTimeout's value, so a
-// detached call is bounded the same.
+// detached call is bounded the same. The server's background loops bound their store calls with it
+// too (#1180): the deny list's sync, the gateway's reading of the other replicas' changes, the
+// restore check and the shared rate limits' sweep.
 const StoreCallTimeout = DetachedTimeout
 
 // detached is ctx without its end, bounded by DetachedTimeout, for a store call that must finish

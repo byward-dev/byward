@@ -147,7 +147,7 @@ func (p *proxy) serve(c net.Conn, target string) {
 	both.Wait()
 }
 
-// countingRevocations counts the Revocations calls of a store that succeeded after cutAt.
+// countingRevocations counts the successful Revocations calls of a store that started after cutAt.
 type countingRevocations struct {
 	src    store.Revocations
 	cutAt  atomic.Int64 // Unix nanoseconds; 0 until the cut
@@ -164,9 +164,9 @@ func (c *countingRevocations) Revocations(ctx context.Context) ([]store.Revocati
 }
 
 // When the store connection the deny list syncs on goes silent (its peer gone, as after a
-// failover), that sync ends at Run's bound and a later one, on a new connection, succeeds: the list
-// stays fresh and keeps accepting tokens, instead of refusing every token once it is MaxStaleness
-// old (#1180).
+// failover), that sync ends at Run's bound and a later one, on a new connection, succeeds before the
+// list is MaxStaleness old: it keeps accepting tokens, instead of refusing every token from then on
+// (#1180).
 func aSilentConnectionDoesNotKeepTheDenyListStale(t *testing.T, srv *server) {
 	db := srv.newDatabase(t)
 	p := stallingProxy(t, net.JoinHostPort(srv.Host, srv.Port))
@@ -184,11 +184,11 @@ func aSilentConnectionDoesNotKeepTheDenyListStale(t *testing.T, srv *server) {
 	go func() { l.Run(runCtx, slog.New(slog.NewTextHandler(io.Discard, nil)), 2*time.Second); close(done) }()
 	t.Cleanup(func() { stop(); <-done })
 
+	p.cut() // before cutAt, so no sync made on a connection not yet silenced is counted
 	cutAt := time.Now()
 	src.cutAt.Store(cutAt.UnixNano())
-	p.cut()
 	for src.synced.Load() == 0 {
-		if time.Since(cutAt) > denylist.MaxStaleness+10*time.Second {
+		if time.Since(cutAt) > denylist.MaxStaleness {
 			t.Fatalf("no sync succeeded within %v of the cut", time.Since(cutAt).Round(time.Second))
 		}
 		time.Sleep(100 * time.Millisecond)

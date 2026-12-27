@@ -70,6 +70,7 @@ func TestEveryNamedSetterRefusesAnUnknownMethod(t *testing.T) {
 		"AfterCall": func(s *Store) { s.AfterCall("Grnat", func(context.Context) {}) },
 		"Fail":      func(s *Store) { s.Fail(errBoom, "Grnat") },
 		"Hang":      func(s *Store) { s.Hang("Grnat") },
+		"Resume":    func(s *Store) { s.Resume("Grnat") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -83,7 +84,8 @@ func TestEveryNamedSetterRefusesAnUnknownMethod(t *testing.T) {
 }
 
 // Every store.Store method honours Hang (and only its own): it returns its context's error once the
-// context ends, and not before; Fail still answers first. Fake time in the bubble.
+// context ends, and not before; Fail still answers first; after Resume it answers again. Fake time
+// in the bubble.
 func TestEveryMethodHonoursHang(t *testing.T) {
 	iface := reflect.TypeFor[store.Store]()
 	for i := range iface.NumMethod() {
@@ -108,6 +110,11 @@ func TestEveryMethodHonoursHang(t *testing.T) {
 				s.Fail(errBoom, name)
 				if err := call(s, name); !errors.Is(err, errBoom) {
 					t.Errorf("Fail on a hung %s: %v, want errBoom at once", name, err)
+				}
+				s.Fail(nil, name)
+				s.Resume(name)
+				if err := call(s, name); errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("%s after Resume: %v, want it to answer", name, err)
 				}
 			})
 		})

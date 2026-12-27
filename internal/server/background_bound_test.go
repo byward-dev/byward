@@ -72,6 +72,8 @@ func (h *hungStore) Take(context.Context, string, string, float64, float64) (boo
 // at a later tick instead of staying on the silent connection. The bounds are literals, so moving
 // broker.StoreCallTimeout or collectTimeout fails here. Fake time in the bubble.
 func TestEachBackgroundStoreCallEndsAtItsBound(t *testing.T) {
+	// Loaded here: a fixture's t.Fatal must not run on c.run's goroutine.
+	gatewayCfg := loadNoAuthResources(t, gatewayFile(t, map[string]any{"name": "a", "upstream-url": "http://127.0.0.1:1/mcp"}))
 	for _, c := range []struct {
 		name         string
 		run          func(*testing.T, context.Context, *hungStore)
@@ -84,8 +86,7 @@ func TestEachBackgroundStoreCallEndsAtItsBound(t *testing.T) {
 		}, "Revocations", 5 * time.Second, 5 * time.Second},
 		// Through buildMounts, which passes gateway.Follow its bound.
 		{"the gateway's reading of the other replicas' changes", func(t *testing.T, ctx context.Context, h *hungStore) {
-			cfg := loadNoAuthResources(t, gatewayFile(t, map[string]any{"name": "a", "upstream-url": "http://127.0.0.1:1/mcp"}))
-			_, up, follow, err := buildMounts(ctx, cfg, make([]*unit, 1), h, discard, Observability{})
+			_, up, follow, err := buildMounts(ctx, gatewayCfg, make([]*unit, 1), h, discard, Observability{})
 			if err != nil {
 				t.Error(err) // not Fatal: run is on its own goroutine
 				return

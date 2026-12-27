@@ -11,31 +11,38 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
 
-// source is a store.Revocations whose content and failure the test controls. Its next hangs calls
-// block until their context ends, as on a silent store connection, and record how long they took.
+// source is a store.Revocations whose content and failure the test controls.
 type source struct {
-	mu    sync.Mutex
-	revs  []store.Revocation
-	err   error
-	hangs int
-	hung  []time.Duration
+	mu   sync.Mutex
+	revs []store.Revocation
+	err  error
 }
 
-func (s *source) Revocations(ctx context.Context) ([]store.Revocation, error) {
+func (s *source) Revocations(context.Context) ([]store.Revocation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.hangs > 0 {
-		s.hangs--
-		start := time.Now()
-		s.mu.Unlock()
-		<-ctx.Done()
-		s.mu.Lock()
-		s.hung = append(s.hung, time.Since(start))
-		return nil, ctx.Err()
-	}
 	return append([]store.Revocation(nil), s.revs...), s.err
+}
+
+// timedRevocations records how long each Revocations call of src took and how it ended, as
+// timedEvents (internal/gateway/changes_test.go) does for store.Events.
+type timedRevocations struct {
+	src  store.Revocations
+	mu   sync.Mutex
+	took []time.Duration
+	errs []error
+}
+
+func (r *timedRevocations) Revocations(ctx context.Context) ([]store.Revocation, error) {
+	start := time.Now()
+	revs, err := r.src.Revocations(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.took, r.errs = append(r.took, time.Since(start)), append(r.errs, err)
+	return revs, err
 }
 
 func (s *source) set(revs []store.Revocation, err error) {
@@ -214,37 +221,40 @@ func TestRunKeepsTheListFreshAndStopsWithItsContext(t *testing.T) {
 // every token refused, for good (#1180). Fake time in the bubble.
 func TestRunEndsAHungSyncAtItsBoundAndSyncsAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		src := &source{}
+		ms := memstore.New()
+		src := &timedRevocations{src: ms}
 		l := New(src, nil)
 		mustSync(t, l)
-		src.mu.Lock()
-		src.hangs = 7 // the syncs at 5 s to 35 s; the one at 40 s answers
-		src.mu.Unlock()
+		ms.Hang("Revocations")
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() { l.Run(runCtx, slog.New(slog.NewTextHandler(io.Discard, nil)), 2*time.Second); close(done) }()
+		t.Cleanup(func() { cancel(); <-done })
 
 		time.Sleep(MaxStaleness + 3*time.Second)
 		synctest.Wait()
 		if _, err := l.Denied("g", "u", time.Now()); !errors.Is(err, errStale) {
-			cancel()
-			<-done
 			t.Fatalf("Denied while every sync hangs = %v, want errStale", err)
 		}
-		time.Sleep(2 * syncInterval)
+		ms.Resume("Revocations")
+		time.Sleep(syncInterval + time.Second)
 		synctest.Wait()
 		if denied(t, l, "g", "u", time.Now()) {
 			t.Fatal("an unrevoked grant was denied")
 		}
-		cancel()
-		<-done
-		if len(src.hung) != 7 {
-			t.Fatalf("%d hung syncs ended, want 7", len(src.hung))
-		}
-		for i, took := range src.hung {
-			if took != 2*time.Second {
-				t.Errorf("hung sync %d ended after %v, want the bound, 2s", i+1, took)
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		hung := 0
+		for i, err := range src.errs[1:] { // the first is mustSync's
+			if err != nil {
+				hung++
+				if !errors.Is(err, context.DeadlineExceeded) || src.took[i+1] != 2*time.Second {
+					t.Errorf("sync %d: %v after %v, want context.DeadlineExceeded after the bound, 2s", i+1, err, src.took[i+1])
+				}
 			}
+		}
+		if hung < 2 {
+			t.Errorf("%d hung syncs, want Run to sync again after a hung sync ended", hung)
 		}
 	})
 }

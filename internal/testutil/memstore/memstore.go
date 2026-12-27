@@ -81,6 +81,22 @@ func (s *Store) Hang(names ...string) {
 	}
 }
 
+// Resume ends Hang for the named methods: later calls answer again, while a call already hanging
+// still waits for its context, as on a connection that stays silent. A name that is not a
+// store.Store method panics.
+func (s *Store) Resume(names ...string) {
+	for _, m := range names {
+		if !methods[m] {
+			panic("memstore: Resume: " + m + " is not a store.Store method")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range names {
+		delete(s.hang, m)
+	}
+}
+
 // AfterCall runs f with the call's context each time the named method returns from the store,
 // before its caller sees the result (not when Fail or Down fails it first): a test ends a request
 // there, between the call that detects a misuse and the revocation that follows, or checks the
