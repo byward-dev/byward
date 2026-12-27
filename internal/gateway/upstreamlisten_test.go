@@ -565,10 +565,11 @@ func TestAnUpstreamListenComesBackAfterADenyListBlip(t *testing.T) {
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
 	blip.Store(true)
 	waitFor(t, func() bool { _, open := f.state(); return open == 0 })
-	before := asked.Load()
+	before, start := asked.Load(), time.Now()
 	time.Sleep(50 * time.Millisecond) // five keepAlives, and the backoff's checks in between
-	if n := asked.Load() - before; n > 20 {
-		t.Errorf("Revoked asked %d times in 50 ms with no listen open, want a few, one per backoff", n)
+	// At most one per RetryMax (20 ms) once the backoff has grown, and a few while it grows.
+	if n, took := asked.Load()-before, time.Since(start); n > int64(took/(20*time.Millisecond))+10 {
+		t.Errorf("Revoked asked %d times in %v with no listen open, want about one per backoff", n, took)
 	}
 	blip.Store(false)
 	waitFor(t, func() bool {
