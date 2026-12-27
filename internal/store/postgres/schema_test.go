@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,11 +24,12 @@ func fixturePath(v int) string { return filepath.Join("testdata", "schema", fmt.
 // starts end it (#1179). So the upgrade guide's v0.10 note forbids a rolling upgrade on PostgreSQL;
 // the database tutorial points to it.
 func TestTheUpgradeGuideStopsEveryV09ReplicaBeforeV010OnPostgreSQL(t *testing.T) {
+	docs := os.DirFS(filepath.Join("..", "..", "..", "docs", "how-to"))
 	for doc, want := range map[string]string{
 		"upgrade.md":  "With PostgreSQL, stop every v0.9 replica before the first v0.10 replica starts: no rolling upgrade to v0.10.",
 		"postgres.md": "v0.10 needs every v0.9 replica stopped before its first replica starts.",
 	} {
-		b, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "how-to", doc))
+		b, err := fs.ReadFile(docs, doc)
 		if err != nil {
 			t.Fatal(err)
 		}
