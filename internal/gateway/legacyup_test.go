@@ -257,15 +257,12 @@ func TestAModernUpstreamTakenForLegacyIsProbedAgainOnTheNextRequest(t *testing.T
 // 404 or 405, a JSON-RPC error for a method or params it does not take, or Version. A failure that
 // says nothing of the era keeps it, so one caller's failure, a busy upstream or a caller giving up,
 // does not make every caller's next request probe again, and fail if that probe gets no verdict.
-func TestOnlyAnInitializeAnswerOfAnotherEraDropsTheVerdict(t *testing.T) {
+func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.T) {
 	refuse := func(status int) func(http.ResponseWriter, json.RawMessage) {
 		return func(w http.ResponseWriter, _ json.RawMessage) { http.Error(w, "refused", status) }
 	}
-	rpcError := func(code int) func(http.ResponseWriter, json.RawMessage) {
-		return func(w http.ResponseWriter, id json.RawMessage) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"refused"}}`, id, code)
-		}
+	refuseRPC := func(code int) func(http.ResponseWriter, json.RawMessage) {
+		return func(w http.ResponseWriter, id json.RawMessage) { rpcError(w, http.StatusOK, id, code, "refused") }
 	}
 	for _, tc := range []struct {
 		name    string
@@ -277,11 +274,13 @@ func TestOnlyAnInitializeAnswerOfAnotherEraDropsTheVerdict(t *testing.T) {
 		{name: "HTTP 400", init: refuse(http.StatusBadRequest), probes: 2},
 		{name: "HTTP 404", init: refuse(http.StatusNotFound), probes: 2},
 		{name: "HTTP 405", init: refuse(http.StatusMethodNotAllowed), probes: 2},
-		{name: "method not found", init: rpcError(-32601), probes: 2},
-		{name: "invalid params", init: rpcError(-32602), probes: 2},
+		{name: "method not found", init: refuseRPC(-32601), probes: 2},
+		{name: "invalid params", init: refuseRPC(-32602), probes: 2},
 		{name: "the 2026-07-28 version", version: Version, probes: 2},
-		{name: "an internal error", init: rpcError(-32603), probes: 1},
+		{name: "an internal error", init: refuseRPC(-32603), probes: 1},
+		{name: "an invalid request", init: refuseRPC(-32600), probes: 1},
 		{name: "an older version", version: "2025-06-18", probes: 1},
+		{name: "a later version", version: "2027-03-30", probes: 1},
 		{name: "an unreadable answer", init: func(w http.ResponseWriter, _ json.RawMessage) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, "not json")
@@ -293,6 +292,7 @@ func TestOnlyAnInitializeAnswerOfAnotherEraDropsTheVerdict(t *testing.T) {
 		}, probes: 1},
 		{name: "HTTP 503", init: refuse(http.StatusServiceUnavailable), probes: 1},
 		{name: "HTTP 401", init: refuse(http.StatusUnauthorized), probes: 1},
+		{name: "HTTP 429", init: refuse(http.StatusTooManyRequests), probes: 1},
 		{name: "the caller giving up", giveUp: true, probes: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

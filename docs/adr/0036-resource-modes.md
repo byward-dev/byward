@@ -158,7 +158,8 @@ decides something):
        request probes again; a failure that says nothing of the era (the caller giving up, no answer,
        another status or error, an older version) keeps it. _Why:_ the caller's `_meta`
        went to the probe, so one caller whose `_meta` a strict upstream refused had it taken for
-       2025-11-25, its tools hidden from every caller for the verdict's lifetime; and dropping the
+       2025-11-25 by every caller for the verdict's lifetime (spoken to as 2025-11-25 when it serves
+       both eras, its tools hidden when it serves only 2026-07-28); and dropping the
        verdict on any failure would let one caller giving up make every caller's next request probe.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to

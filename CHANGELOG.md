@@ -67,9 +67,10 @@ What changed in each byward release, for the operators who run it. The format fo
   reaches a v0.9 replica ends with its upstream unavailable; either way its client calls again.
 - **A gateway upstream's era is probed with byward's own `_meta`, not a caller's** ([#1194](https://github.com/byward-dev/byward/pull/1194), [#1168](https://github.com/byward-dev/byward/issues/1168)).
   The probe forwarded the first caller's `_meta`, so one caller whose `_meta` a strict 2026-07-28
-  upstream refused had that upstream taken for 2025-11-25, and its tools hidden from every caller
-  for ten minutes. The probe now sends the protocol version, byward's client info and no client
-  capabilities. A 2025-11-25 `initialize` the upstream refuses as a 2026-07-28 server would (HTTP 400,
+  upstream refused had that upstream taken for 2025-11-25 by every caller for ten minutes: an
+  upstream serving both eras, such as go-sdk's, was spoken to as 2025-11-25, and one serving only
+  2026-07-28 had its tools hidden. The probe now sends the protocol version, byward's client info and
+  no client capabilities. A 2025-11-25 `initialize` answered as a 2026-07-28 server would (HTTP 400,
   404 or 405, method not found or invalid params, or the 2026-07-28 version) drops the verdict, so the
   next request probes again; any other failure keeps it.
 

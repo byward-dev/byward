@@ -1,7 +1,10 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 )
 
 // sdkUpstream is a go-sdk 2026-07-28 MCP server with the one tool tool, which answers "<name>:<tool>",
@@ -330,4 +334,41 @@ func TestTheGoSDKClientHearsItsCallersListChangesThroughAListen(t *testing.T) {
 	}
 	_ = cs.Close()
 	waitFor(t, func() bool { return g.c.Changes.subscribers() == 0 }) // closing the client closes its listen
+}
+
+// A caller whose _meta go-sdk's 2026-07-28 server refuses does not move that upstream to 2025-11-25
+// for every caller (#1168): the probe sends byward's own _meta, so the next caller lists the tools
+// as 2026-07-28, and no 2025-11-25 initialize reaches the upstream. go-sdk serves both eras, so a
+// probe sent with the caller's _meta would have opened a 2025-11-25 session for each caller instead.
+func TestAGoSDKUpstreamStaysModernAfterACallerWhoseMetaItRefuses(t *testing.T) {
+	sdk := sdkUpstream(t, "l", "x").(*mcp.StreamableHTTPHandler) // a concrete call: see recorder
+	var mu sync.Mutex
+	var methods []string
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var m struct{ Method string }
+		_ = json.Unmarshal(b, &m)
+		mu.Lock()
+		methods = append(methods, m.Method)
+		mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		sdk.ServeHTTP(w, r)
+	})
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), up, onlyL)
+	junk := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":"junk"}`
+	var out map[string]any
+	if err := json.Unmarshal(postMeta(g, resource.Identity{Subject: "tid:mallory", PrincipalType: resource.PrincipalUser}, junk, "tools/list", "").Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(t, Tools, out); len(got) != 0 {
+		t.Errorf("the caller whose _meta go-sdk refuses listed %v, want nothing", got)
+	}
+	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+		t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.Contains(methods, "initialize") {
+		t.Errorf("the upstream got %v, want no initialize: it was taken for 2025-11-25", methods)
+	}
 }

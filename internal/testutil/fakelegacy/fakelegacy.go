@@ -263,6 +263,7 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case m.Method == "initialize" && f.Init != nil:
 		f.Inits = append(f.Inits, id.Subject)
+		f.Caps = append(f.Caps, string(m.Params.Capabilities))
 		answer := f.Init
 		f.Unlock()
 		answer(w, m.ID)

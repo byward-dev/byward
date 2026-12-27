@@ -134,9 +134,9 @@ func (st *upstreamState) isLegacy(c conn, req request) (bool, error) {
 var gatewayInfo = json.RawMessage(`{"name":"byward-gateway","version":"1"}`)
 
 // probeMeta is the _meta of the probe: byward's own, never the caller's, which an upstream may refuse
-// and so be taken for 2025-11-25 for every caller (#1168). It is the _meta of the gateway's other
-// 2026-07-28 requests (modernParams), with gatewayInfo, as the stdio bridge's probe has it
-// (stdio.probeRequest).
+// and so be taken for 2025-11-25 for every caller (#1168). It is the _meta modernParams gives a
+// 2025-11-25 caller's requests, with gatewayInfo; the stdio bridge's probe (stdio.probeRequest) sends
+// the same keys.
 var probeMeta = modernParams(nil, sessionState{Info: gatewayInfo})["_meta"]
 
 // probe sends a Version server/discover, with probeMeta. A result that lists Version is a modern upstream. A
@@ -482,11 +482,12 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 // dropLegacyVerdict drops a 2025-11-25 verdict, so the next request probes again (#1168): initialize
 // got an answer a 2026-07-28 server gives a 2025-11-25 request (HTTP 400, 404 or 405, a JSON-RPC
 // error for a method or params it does not take, or Version), so the upstream may have been taken
-// for 2025-11-25 by mistake, and is not kept so for the rest of EraFor. A failure that says nothing
-// of the era (the caller giving up, no answer, another HTTP status, another JSON-RPC error, an older
-// version, a refused initialized notification) keeps it, as probe gives no verdict for those: one
-// caller's failure cannot make every caller's next request probe, and fail when that probe gets no
-// verdict. A modern verdict another request stored meanwhile is kept.
+// for 2025-11-25 by mistake, and is not kept so for the rest of EraFor. The HTTP status is what a
+// 2026-07-28 server gives (2026-07-28 versioning, compatibility matrix); the JSON-RPC error and the
+// version are defensive. A failure that says nothing of the era (the caller giving up, no answer,
+// another HTTP status, another JSON-RPC error, another version, a refused initialized notification)
+// keeps it: one caller's failure cannot make every caller's next request probe, and fail when that
+// probe gets no verdict. A modern verdict another request stored meanwhile is kept.
 func (st *upstreamState) dropLegacyVerdict() {
 	st.mu.Lock()
 	if st.verdict == eraLegacy {

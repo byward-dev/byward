@@ -42,8 +42,9 @@ type fakeUpstream struct {
 	// without that kind does.
 	listError map[string]int
 	// strictMeta refuses a request, the era probe included, whose _meta does not give the protocol
-	// version and the client capabilities as an object, with -32602: as strict as 2026-07-28 lets a
-	// server be. A 2025-11-25 initialize, with no _meta, gets it too.
+	// version and the client capabilities as an object, with HTTP 400 and -32602: as strict as
+	// 2026-07-28 lets a server be. A 2025-11-25 initialize, with no _meta, gets it too, as a 2026-07-28
+	// server answers one (2026-07-28 versioning, compatibility matrix).
 	strictMeta bool
 	// results answers a call of a tool or prompt, by its name, or a read of a resource, by its URI,
 	// with the raw result given, in place of the one above.
@@ -52,6 +53,13 @@ type fakeUpstream struct {
 	got     []*http.Request
 	bodies  []string
 	probes  int
+}
+
+// rpcError answers a request with id with a JSON-RPC error of code, with HTTP status.
+func rpcError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":%q}}`, id, code, message)
 }
 
 func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -83,13 +91,11 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var caps map[string]json.RawMessage
 	if strict && m.ID != nil && (string(m.Params.Meta[metaPrefix+"protocolVersion"]) != `"`+Version+`"` ||
 		json.Unmarshal(m.Params.Meta[metaPrefix+"clientCapabilities"], &caps) != nil || caps == nil) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: _meta"}}`, m.ID)
+		rpcError(w, http.StatusBadRequest, m.ID, -32602, "Invalid params: _meta")
 		return
 	}
 	if code, ok := f.listError[m.Method]; ok {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"refused"}}`, m.ID, code)
+		rpcError(w, http.StatusOK, m.ID, code, "refused")
 		return
 	}
 	var result any
