@@ -771,8 +771,16 @@ func aReplicasFirstCheckFindsARestore(t *testing.T, srv *server) {
 	_, _, err := s.CreateGrant(ctx, grant("g", "tid:a"), 0)
 	must(t, err)
 	restoreCopy(t, srv, db, dump)
-	if restored, epoch, err := s.CheckRestore(ctx); err != nil || !restored || epoch != 2 {
-		t.Fatalf("the first check after a restore: restored=%v epoch=%d, %v; want epoch 2 started", restored, epoch, err)
+	// As watchRestore calls it: the read, then the write with the epoch the read saw.
+	seen, found, err := s.FindRestore(ctx)
+	if err != nil || !found || seen != 1 {
+		t.Fatalf("the first check after a restore: found=%v seen=%d, %v; want a restore found, epoch 1 seen", found, seen, err)
+	}
+	if restored, epoch, err := s.StartEpoch(ctx, seen); err != nil || !restored || epoch != 2 {
+		t.Fatalf("StartEpoch after a restore: restored=%v epoch=%d, %v; want epoch 2 started", restored, epoch, err)
+	}
+	if _, found, err := s.FindRestore(ctx); err != nil || found {
+		t.Fatalf("the check after the new epoch: found=%v, %v; want none", found, err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -18,19 +19,22 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// check is one scripted restore check: FindRestore fails with err, or finds a restore when found;
-// StartEpoch then answers restored and epoch.
+// check is one scripted restore check: FindRestore fails with err, or finds a restore when found,
+// with seen; StartEpoch then answers restored and epoch.
 type check struct {
 	found, restored bool
-	epoch           int64
+	seen, epoch     int64
 	err             error
 }
 
 // scriptedChecks answers FindRestore from a script, then with its last entry, and StartEpoch with
-// the entry FindRestore last answered.
+// the entry FindRestore last answered. started records the seen of each StartEpoch, and a
+// StartEpoch after a FindRestore that found none (startedUnfound).
 type scriptedChecks struct {
-	script []check
-	last   check
+	script         []check
+	last           check
+	started        []int64
+	startedUnfound bool
 }
 
 func (s *scriptedChecks) FindRestore(context.Context) (int64, bool, error) {
@@ -38,24 +42,28 @@ func (s *scriptedChecks) FindRestore(context.Context) (int64, bool, error) {
 	if len(s.script) > 1 {
 		s.script = s.script[1:]
 	}
-	return 0, s.last.found, s.last.err
+	return s.last.seen, s.last.found, s.last.err
 }
 
-func (s *scriptedChecks) StartEpoch(context.Context, int64) (bool, int64, error) {
+func (s *scriptedChecks) StartEpoch(_ context.Context, seen int64) (bool, int64, error) {
+	s.started = append(s.started, seen)
+	s.startedUnfound = s.startedUnfound || !s.last.found || s.last.err != nil
 	return s.last.restored, s.last.epoch, nil
 }
 
 // A restore found while running is logged and audited once, by the replica that started the epoch,
 // naming the store; an epoch adopted from another replica is not; a failing check is logged once per
-// run of failures, not every five seconds. Fake time in the bubble.
+// run of failures, not every five seconds. StartEpoch runs only after a restore was found, with the
+// epoch FindRestore saw: started without one, it would forget every consent at every check; given
+// another, it could adopt the restored epoch instead of starting one. Fake time in the bubble.
 func TestARestoreFoundWhileRunningIsAuditedOnceAndAFailingCheckIsLoggedOncePerRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var logs logsink.Buffer
 		log := slog.New(slog.NewJSONHandler(&logs, nil))
 		down := errors.New("store down")
 		// Failures, epoch 1, epoch 2 started here, epoch 3 adopted from another replica, a failure.
-		rc := &scriptedChecks{script: []check{{err: down}, {err: down}, {err: down}, {}, {found: true, restored: true, epoch: 2}, {},
-			{found: true, epoch: 3}, {err: down}, {}}}
+		rc := &scriptedChecks{script: []check{{err: down}, {err: down}, {err: down}, {}, {found: true, restored: true, seen: 1, epoch: 2}, {},
+			{found: true, seen: 2, epoch: 3}, {err: down}, {}}}
 		ctx, stop := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {
@@ -65,6 +73,9 @@ func TestARestoreFoundWhileRunningIsAuditedOnceAndAFailingCheckIsLoggedOncePerRu
 		time.Sleep(10*restoreCheckEvery + time.Second)
 		stop()
 		<-done
+		if !slices.Equal(rc.started, []int64{1, 2}) || rc.startedUnfound {
+			t.Errorf("StartEpoch with seen %v (and after a check that found none: %v), want 1 then 2, each only after a restore was found", rc.started, rc.startedUnfound)
+		}
 		out := logs.String()
 		if n := strings.Count(out, "checking the store for a restore failed"); n != 2 {
 			t.Errorf("%d failure logs for two runs of failures, want 2\n%s", n, out)
