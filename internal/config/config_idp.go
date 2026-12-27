@@ -155,10 +155,10 @@ func parseEntraClientID(val Value) (string, error) {
 	return "", refusedForm(val, whole, raw, want, "it has upper-case letters; write it in lower case, since the ID token's audience is compared with it exactly")
 }
 
-// protocolClaims are ID token claims about the sign-in itself, never a user's roles or groups: the
-// registered claims of RFC 7519 §4.1 and the ID token claims of OpenID Connect Core 1.0 (§2, §3),
-// plus sid, the session ID an IdP adds for logout. amr is an array of strings, so it would
-// otherwise be read as roles without an error.
+// protocolClaims are ID token claims about the sign-in itself, never a claim about the user (the
+// subject, roles or groups; the subject claim may be sub): the registered claims of RFC 7519 §4.1
+// and the ID token claims of OpenID Connect Core 1.0 (§2, §3), plus sid, the session ID an IdP adds
+// for logout. amr is an array of strings, so it would otherwise be read as roles without an error.
 var protocolClaims = []string{"iss", "sub", "aud", "azp", "exp", "iat", "nbf", "jti", "nonce", "auth_time", "acr", "amr", "sid", "at_hash", "c_hash"}
 
 // oidcIdP reads the generic OIDC adapter's settings (ADR-0011 §2).

@@ -184,8 +184,11 @@ func TestAClaimOfTheSignInItselfIsRefusedByEveryClaimSetting(t *testing.T) {
 			t.Run(setting.name+"="+claim, func(t *testing.T) {
 				c, err := loadOIDC(t, with(setting.name+"="+claim))
 				if claim == setting.allowed {
-					if err != nil || c.OIDCSubjectClaim != claim {
-						t.Fatalf("err = %v, subject claim %q; want %s accepted", err, c.OIDCSubjectClaim, claim)
+					if err != nil {
+						t.Fatalf("err = %v, want %s accepted", err, claim)
+					}
+					if c.OIDCSubjectClaim != claim {
+						t.Fatalf("subject claim %q, want %s", c.OIDCSubjectClaim, claim)
 					}
 					return
 				}
@@ -203,8 +206,11 @@ func TestTheSubjectClaimSettingIsReadAsNamed(t *testing.T) {
 	for _, claim := range []string{"sub", "oid", "email", "https://byward.dev/user_id"} {
 		t.Run(claim, func(t *testing.T) {
 			c, err := loadOIDC(t, with("BYWARD_OIDC_SUBJECT_CLAIM="+claim))
-			if err != nil || c.OIDCSubjectClaim != claim {
-				t.Fatalf("err = %v, subject claim %q; want %s", err, c.OIDCSubjectClaim, claim)
+			if err != nil {
+				t.Fatalf("err = %v, want %s accepted", err, claim)
+			}
+			if c.OIDCSubjectClaim != claim {
+				t.Fatalf("subject claim %q, want %s", c.OIDCSubjectClaim, claim)
 			}
 		})
 	}
