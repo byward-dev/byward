@@ -80,6 +80,12 @@ func relied(n string) string {
 	return ""
 }
 
+// ReliedOn reports whether the proxy, the transport or MCP relies on the header name, compared as
+// it reaches the upstream (CanonicalHeader): the headers no upstream header setting may name.
+func ReliedOn(name string) bool {
+	return relied(CanonicalHeader(name)) != ""
+}
+
 // The plain identity headers (ADR-0016 §5). Their names are fixed, and reserved even while
 // BYWARD_IDENTITY_HEADERS is off: no other setting may use them, and every inbound copy is removed.
 const (

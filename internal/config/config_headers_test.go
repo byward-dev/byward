@@ -66,6 +66,23 @@ func TestAHeaderThatOnlyResemblesAReservedOneIsAccepted(t *testing.T) {
 	}
 }
 
+// ReliedOn, which the relay strips the "_" spellings by (#1175), answers as the header settings
+// refuse: every reserved name and family in either spelling, and none of the names that only resemble one.
+func TestReliedOnAnswersAsTheHeaderSettingsRefuse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"Mcp-Session-Id", true}, {"mcp_session_id", true}, {"Mcp_Method", true}, {"Last_Event_ID", true},
+		{"Content_Length", true}, {"transfer_encoding", true}, {"X_Forwarded_For", true}, {"Mcp_Param_Region", true},
+		{"Sec_Fetch_Mode", true}, {"x_mcp_method", false}, {"Mcp_Params", false}, {"X_Tenant_Hint", false},
+	} {
+		if got := ReliedOn(tc.name); got != tc.want {
+			t.Errorf("ReliedOn(%q) = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
 // A header name is an RFC 9110 token: a separator or a character outside ASCII is refused by every
 // setting that names a header, not only a space or an empty value.
 func TestAHeaderNameThatIsNotATokenIsRefusedByEverySettingThatSetsOne(t *testing.T) {

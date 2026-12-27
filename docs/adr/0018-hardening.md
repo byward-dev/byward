@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -182,3 +182,16 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
     relay; a test fails when the broker sets a cookie the list does not name. A gateway resource's
     upstream requests are byward's own and carry no client header but `Mcp-Param-*`, and their
     answers are read, never relayed, so no cookie crosses there.
+
+## Amendment 2026-12-27 (`_` spellings and `Clear-Site-Data`, #1175)
+
+- **§6 reverse proxy, inbound:** Go keeps a header spelled with `_`, such as `Mcp_Session_Id`, apart
+  from its `-` spelling, so the session binding and every other check of the proxy's never read it,
+  while an upstream that folds `_` into `-` (Python's `wsgiref`, Rack) reads the two as one. The relay
+  drops every inbound header with a `_` whose name, folded as the upstream may read it
+  (`config.CanonicalHeader`), is one the proxy, the transport or MCP relies on: the list that no
+  upstream header setting may name (`config.ReliedOn`). Any other header with a `_` passes as the
+  client sent it.
+- **§6 reverse proxy, outbound:** an upstream's `Clear-Site-Data` is dropped beside its
+  `Strict-Transport-Security`. From byward's origin it would clear byward's own cookies, which an
+  upstream may neither set nor clear (the 2026-12-18 amendment).

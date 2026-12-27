@@ -1436,3 +1436,78 @@ func TestAnUpstreamsSetCookieOfTheProxysOwnCookieNeverReachesTheClient(t *testin
 		})
 	}
 }
+
+// #1175: a spelling with "_" of a header the proxy, the transport or MCP relies on never reaches
+// the upstream. Go keeps Mcp_Session_Id apart from Mcp-Session-Id, so session binding never reads
+// it, but an upstream that folds "_" into "-" (Python's wsgiref) would serve it as the session. The
+// "-" spellings, and a header of the client's own with a "_", still reach it.
+func TestAnUnderscoreSpellingOfAHeaderTheProxyReliesOnNeverReachesTheUpstream(t *testing.T) {
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader("{}"))
+	forged := []string{"Mcp_Session_Id", "mcp_session_id", "Mcp-Session_Id", "Mcp_Method", "Mcp_Name", "Mcp_Protocol_Version",
+		"Mcp_Param_Region", "Last_Event_Id", "Transfer_Encoding", "Content_Length", "Content_Type",
+		"Accept_Encoding", "Access_Control_Request_Method", "X_Forwarded_Host", "Sec_Fetch_Site", "Proxy_Authorization"}
+	for _, h := range forged {
+		r.Header[h] = []string{"forged"}
+	}
+	kept := map[string]string{"Mcp-Session-Id": "the client's", "Mcp-Method": "tools/call", "X_Tenant_Hint": "the client's own"}
+	for h, v := range kept {
+		r.Header[h] = []string{v}
+	}
+	relayTo(t, up, "/mcp").ServeHTTP(httptest.NewRecorder(), r)
+	got, ok := up.Last()
+	if !ok {
+		t.Fatal("nothing reached the upstream")
+	}
+	for k, v := range got.Header {
+		if strings.Contains(k, "_") && k != textproto.CanonicalMIMEHeaderKey("X_Tenant_Hint") {
+			t.Errorf("%s = %q reached the upstream", k, v)
+		}
+	}
+	for h, v := range kept {
+		if vs := got.Header.Values(h); !slices.Equal(vs, []string{v}) {
+			t.Errorf("%s = %q at the upstream, want %q", h, vs, v)
+		}
+	}
+}
+
+// #1175: an upstream's Clear-Site-Data never reaches the client, on an answer, a failure or a
+// stream: from byward's origin it would clear byward's own cookies, which an upstream may neither
+// set nor clear (invariant 16).
+func TestAnUpstreamsClearSiteDataNeverReachesTheClient(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int
+		contentType string
+	}{
+		{"an answer", http.StatusOK, "application/json"},
+		{"a failure", http.StatusInternalServerError, "application/json"},
+		{"a stream", http.StatusOK, "text/event-stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := fakeupstream.New()
+			t.Cleanup(up.Close)
+			up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, "{}")
+			}
+			srv := httptest.NewServer(relayTo(t, up, "/mcp"))
+			t.Cleanup(srv.Close)
+			res, err := srv.Client().Post(srv.URL+"/mcp", "application/json", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if res.StatusCode != tc.status || res.Header.Get("Content-Type") != tc.contentType {
+				t.Fatalf("status %d, Content-Type %q; want the upstream's %d and %q", res.StatusCode, res.Header.Get("Content-Type"), tc.status, tc.contentType)
+			}
+			if got := res.Header.Values("Clear-Site-Data"); got != nil {
+				t.Fatalf("the upstream's Clear-Site-Data %q reached the client", got)
+			}
+		})
+	}
+}
