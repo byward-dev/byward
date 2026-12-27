@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"regexp"
 	"sync"
 	"time"
 
+	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/upstream/answer"
@@ -158,7 +160,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 		for _, t := range l.items {
 			prefixed := up + k.sep + t.name
 			if !k.shown(t.name, prefixed) {
-				if g.c.Hidden != nil && g.hidden.first(k.Noun+"\x00"+up+"\x00"+t.name) {
+				if g.c.Hidden != nil && firstTime(g.hidden, k.Noun+"\x00"+up+"\x00"+t.name) {
 					g.c.Hidden(k, up, t.name)
 				}
 				continue
@@ -176,7 +178,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 				e.rule = rule
 			}
 			// After the permission: a name every caller is refused never warns, which reveals nothing (§23 as amended).
-			if k == Tools && len(prefixed) > maxGroupName && g.c.LongName != nil && g.long.first(up+"\x00"+t.name) {
+			if k == Tools && len(prefixed) > maxGroupName && g.c.LongName != nil && firstTime(g.long, up+"\x00"+t.name) {
 				g.c.LongName(up, t.name)
 			}
 			cat.byName[prefixed] = e
@@ -326,8 +328,10 @@ type upstreamList struct {
 	kept  time.Time // when the cache was given it, for listAge; expire keeps it, though it zeroes at
 }
 
-// maxCachedLists bounds the cache; past it, the oldest list is dropped. listAge is how long a list is
-// kept from its last put, below the cap too (#1169): a caller who stops listing frees its lists.
+// maxCachedLists bounds the cache; past it, the oldest list is dropped. listAge is how long a list its
+// upstream answered is kept from its last put, below the cap too (#1169): a caller who stops listing
+// frees its lists. A failed list is kept until the cap, as failed reads it to tell its caller, idle
+// on a stream perhaps, that the upstream answers again (recovered).
 const (
 	maxCachedLists = 10000
 	listAge        = time.Hour
@@ -358,7 +362,7 @@ func (c *listCache) put(k listKey, l *upstreamList) {
 	c.m[k] = l
 	var oldest listKey
 	for key, v := range c.m {
-		if now.Sub(v.kept) > listAge {
+		if v.ok && now.Sub(v.kept) > listAge { // a failed list stays: failed names its caller for the recovery notice (§5)
 			delete(c.m, key)
 		} else if oldest == (listKey{}) || v.kept.Before(c.m[oldest].kept) {
 			oldest = key
@@ -395,35 +399,21 @@ func (c *listCache) failed(upstream string, k *Kind) []string {
 	return callers
 }
 
-// maxOnce bounds a onceSet: an upstream that varies its names cannot grow it, nor the warnings and
-// audit records each new name brings, without bound (#1169). It is the server's bound on the hidden
-// names doctor reads (maxHiddenNames, internal/server/hidden.go), so a name doctor counts as dropped
-// was not warned about either.
-const maxOnce = 1000
+// maxWarnedNames bounds the names a replica warns about once each, hidden or too long: an upstream
+// that varies its names cannot grow the set, nor the warnings and audit records each new name
+// brings (#1169). Each gateway resource has its own; doctor's list (maxHiddenNames,
+// internal/server/hidden.go) is one per replica, so its count of the names it dropped is a floor.
+const maxWarnedNames = 1000
 
-// onceSet reports each key's first time only, for at most maxOnce keys. Past them, a new key is never
-// first and is counted in dropped; full is called at the first one.
-type onceSet struct {
-	mu      sync.Mutex
-	m       map[string]struct{}
-	dropped int
-	full    func()
+// newWarnedNames is a set of names each warned about once, for ever: a logging.Limiter with burst 1,
+// as the broker's newAudWarnings (assertionaud.go). Past maxWarnedNames, new names share its
+// overflow entry, so one more is warned about, and then none.
+func newWarnedNames(now func() time.Time) *logging.Limiter {
+	return logging.NewLimiter(1, time.Duration(math.MaxInt64), maxWarnedNames, now)
 }
 
-func newOnceSet(full func()) *onceSet { return &onceSet{m: map[string]struct{}{}, full: full} }
-
-func (s *onceSet) first(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, seen := s.m[key]; seen {
-		return false
-	}
-	if len(s.m) >= maxOnce {
-		if s.dropped++; s.dropped == 1 {
-			s.full()
-		}
-		return false
-	}
-	s.m[key] = struct{}{}
-	return true
+// firstTime reports whether name is warned about now: its first time in names, under the cap.
+func firstTime(names *logging.Limiter, name string) bool {
+	ok, _ := names.Allow(name)
+	return ok
 }

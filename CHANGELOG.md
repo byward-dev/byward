@@ -74,9 +74,10 @@ What changed in each byward release, for the operators who run it. The format fo
   A caller's cached list of an upstream, up to 1000 items and 4 MiB, was dropped only past 10,000
   lists, so the cache grew with distinct callers and never shrank: a list is now dropped an hour
   after it was last fetched. The names an upstream gives that are hidden, or too long for some
-  clients, are warned about and audited once each for the first 1000 on a replica; past them, one
-  WARN line says so and no further ones are warned about, so an upstream that varies its names
-  grows neither the sets nor the log.
+  clients, are warned about and audited once each for the first 1000 of each gateway resource on a
+  replica, and one more; no further ones are, so an upstream that varies its names grows neither the
+  sets nor the log. `doctor`'s count of hidden names past the 1000 it shows is now a floor. A failed
+  list is kept until the cap, so its caller is still told when its upstream answers again.
 - **The isolation docs and start line name two gaps Landlock leaves open** ([#1166](https://github.com/byward-dev/byward/issues/1166)):
   an isolated stdio process can still change the mode and times of byward's key directory and
   secret files, which makes the next start refuse them, and a descendant that calls `setsid`

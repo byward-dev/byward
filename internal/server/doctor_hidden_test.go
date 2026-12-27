@@ -206,7 +206,7 @@ func TestDoctorShowsAHiddenNameAsTheLogDoes(t *testing.T) {
 		"a resource whose URI holds @ (not shown: it may hold a password) is hidden",
 		`tool "mail@team?v=2;x" is hidden`,
 		`prompt "p@q#r" is hidden`,
-		"3 more are hidden, past the 1000 names a replica keeps for doctor",
+		"at least 3 more are hidden, past the 1000 names a replica keeps for doctor",
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("%d results %+v, want %d", len(rows), rows, len(want))

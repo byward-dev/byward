@@ -69,8 +69,8 @@ func hiddenNamesResults(ctx context.Context, cfg *config.Config, client *http.Cl
 		out = append(out, r)
 	}
 	if doc.Dropped > 0 {
-		out = append(out, check.Result(doctor.Warn, fmt.Sprintf("%d more are hidden, past the %d names a replica keeps for doctor; %s", doc.Dropped, maxHiddenNames, hiddenNamesScope),
-			"read the tool_hidden, prompt_hidden and resource_hidden audit records for every one"))
+		out = append(out, check.Result(doctor.Warn, fmt.Sprintf("at least %d more are hidden, past the %d names a replica keeps for doctor; %s", doc.Dropped, maxHiddenNames, hiddenNamesScope),
+			"read the tool_hidden, prompt_hidden and resource_hidden audit records: each gateway resource audits its first 1000 hidden names on a replica, and one more, and no further ones (#1169)"))
 	}
 	return out
 }
