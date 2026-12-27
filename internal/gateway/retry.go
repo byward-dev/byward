@@ -99,15 +99,11 @@ func (g *Gateway) stale(k *Kind, u string, l *upstreamList) bool {
 // never audits or counts an omission: no client was served the list.
 func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 	key := retryKey{u.Name, k}
-	wait := g.c.RetryFirst
+	wait := newBackoff(g.c.RetryFirst, g.c.RetryMax)
 	for {
-		t := time.NewTimer(wait)
-		select {
-		case <-g.c.Lifetime.Done():
-			t.Stop()
+		if !pause(g.c.Lifetime, wait.failed()) {
 			g.drop(key, p)
 			return
-		case <-t.C:
 		}
 		req, ok := g.retryFor(key, p)
 		if !ok {
@@ -135,7 +131,6 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 			reason = le.reason
 		}
 		g.c.Log.Info("a background retry of a left-out upstream's list failed", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
-		wait = min(2*wait, g.c.RetryMax)
 	}
 }
 

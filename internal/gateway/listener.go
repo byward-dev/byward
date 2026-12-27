@@ -58,12 +58,11 @@ func (st *upstreamState) unlisten(s *legacySession, l *listener) {
 
 // listening runs s's GET listener until ctx ends or listenable says it ends: each GET until
 // listenable's next check, then another at once; a GET that fails or ends before it, another after a
-// backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row, as a retry backs off
-// (retry.go; this is the 2nd copy). A GET that held for RetryMax was no failure in a row; one another
-// replica holds is asked again after RetryMax, but one refused just after this listener's own GET
-// ended at a check, after RetryFirst.
+// backoff from RetryFirst, doubling up to RetryMax while GETs fail in a row (backoff). A GET that
+// held for RetryMax was no failure in a row; one another replica holds is asked again after
+// RetryMax, but one refused just after this listener's own GET ended at a check, after RetryFirst.
 func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, caller string) {
-	wait := st.retryFirst
+	wait := newBackoff(st.retryFirst, st.retryMax)
 	own := false // the last GET was this listener's own, held until the check: the upstream may not have freed it yet
 	for {
 		id, until, ok := st.listenable(s, key)
@@ -76,9 +75,10 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 		checked := gctx.Err() != nil // the GET ran until the next check
 		cancel()
 		if time.Since(began) >= st.retryMax {
-			wait = st.retryFirst
+			wait.reset()
 		}
-		next, ownBefore := wait, own
+		var next time.Duration
+		ownBefore := own
 		own = false
 		switch {
 		case ctx.Err() != nil:
@@ -106,18 +106,15 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 			}
 			next = st.retryMax
 		case checked:
-			wait, own = st.retryFirst, true
+			wait.reset()
+			own = true
 			continue
 		default:
 			st.c.log.Info("a gateway upstream session's GET listener failed", "upstream", st.c.u.Name, "status", status, "error", fmt.Sprint(err))
-			wait = min(2*wait, st.retryMax)
+			next = wait.failed()
 		}
-		t := time.NewTimer(next)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !pause(ctx, next) {
 			return
-		case <-t.C:
 		}
 	}
 }
