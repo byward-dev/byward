@@ -24,6 +24,13 @@ var (
 	}
 )
 
+// fixturePending is a sign-in whose code was never redeemed (#1179), 1 s after FixtureGrant.
+var fixturePending = store.Grant{
+	ID: "fixture-pending", ClientID: "fixture-client", Subject: "tid:fixture", Issuer: "https://idp.example/v2.0",
+	Resource: "https://mcp.example.com/mcp", Scopes: []string{"mcp"}, IdPTokens: []byte("pen"),
+	CreatedAt: FixtureCreated.Add(time.Second), ExpiresAt: FixtureExpires, Epoch: 1,
+}
+
 var (
 	fixtureCode = store.PendingCode{
 		GrantID: "fixture-grant", ClientID: "fixture-client", RedirectURI: "http://127.0.0.1:33418/callback",
@@ -59,6 +66,7 @@ type FixtureSince struct {
 	ShownLifetimes int // a consent that recorded its page's lifetime (#727), and one re-approved after it
 	ConsentAnswer  int // an Allow recorded for a consent flow (#903)
 	Event          int // gateway event 7 (#970)
+	PendingGrant   int // a grant whose code was never redeemed (#1179)
 }
 
 // CheckFixture checks that s, migrated from the fixture of schema version v, holds that fixture's
@@ -119,6 +127,9 @@ func CheckFixture(t *testing.T, s store.Store, v int, since FixtureSince) {
 			t.Fatalf("Deny of the fixture flow = %v, %v, %v; want the recorded Allow kept", answer, first, err)
 		}
 	}
+	if v >= since.PendingGrant {
+		checkPendingFixtureGrant(t, s)
+	}
 	if v >= since.Event { // event 7 reads back, and the next event is numbered above it
 		want := store.Event{ID: 7, Resource: "g", Caller: "tid:fixture", Upstream: "a", Kind: "tools", Replica: "fixture-replica", At: FixtureCreated}
 		if events, newest := eventsSince(t, s, 0, 10); !eventsEqual(events, []store.Event{want}) || newest != 7 {
@@ -127,6 +138,23 @@ func CheckFixture(t *testing.T, s store.Store, v int, since FixtureSince) {
 		if next := publish(t, s, event("g", "tid:fixture", FixtureCreated)); next.ID <= 7 {
 			t.Fatalf("the next event is numbered %d, not above the fixture's 7", next.ID)
 		}
+	}
+}
+
+// checkPendingFixtureGrant: the unredeemed fixture grant reads back unredeemed, and the two pools
+// stay apart after migrating: a sign-in past a cap of 1 ends it, never the redeemed FixtureGrant.
+func checkPendingFixtureGrant(t *testing.T, s store.Store) {
+	t.Helper()
+	if g, err := s.Grant(ctx, fixturePending.ID); err != nil || !reflect.DeepEqual(g, fixturePending) {
+		t.Fatalf("pending grant = %+v, %v\nwant %+v", g, err, fixturePending)
+	}
+	signIn := fixturePending
+	signIn.ID, signIn.IdPTokens, signIn.CreatedAt = "fixture-sign-in", []byte("new"), FixtureCreated.Add(2*time.Second)
+	if _, evicted, err := s.CreateGrant(ctx, signIn, 1); err != nil || !slices.Equal(evicted, []string{fixturePending.ID}) {
+		t.Fatalf("a sign-in past a cap of 1 evicted %v, %v; want only %s", evicted, err, fixturePending.ID)
+	}
+	if _, err := s.Grant(ctx, FixtureGrant.ID); err != nil {
+		t.Fatalf("the redeemed fixture grant after a sign-in past the cap: %v", err)
 	}
 }
 

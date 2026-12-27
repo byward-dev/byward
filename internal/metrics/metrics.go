@@ -112,7 +112,7 @@ func New(upstreams ...Upstream) *Metrics {
 			Help: "Client ID Metadata Document fetches by outcome (ok, invalid, refused, unavailable, rate_limited, busy)."},
 			[]string{"outcome"}),
 		evicted: prometheus.NewCounter(prometheus.CounterOpts{Name: "byward_grants_evicted_total",
-			Help: "Sign-in grants ended because their user signed in past the cap of live sign-in grants per user (ADR-0006, amendment 2026-12-18); each is a grant_revoked event with reason grant_cap."}),
+			Help: "Sign-in grants ended by a cap on a user's live grants: a redemption past 100 redeemed, or a sign-in past 20 never redeemed (ADR-0006, amendments 2026-12-18 and 2026-12-27); each is a grant_revoked event with reason grant_cap."}),
 		dcr: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_dcr_registrations_total",
 			Help: "Dynamic client registrations at /register by outcome (registered, invalid_redirect_uri, invalid_client_metadata, full, unavailable, rate_limited)."},
 			[]string{"outcome"}),

@@ -773,6 +773,17 @@ func (j jar) logins() []string {
 	return names
 }
 
+// The caps are the numbers the docs give (security-posture.md, ADR-0006's 2026-12-27 amendment):
+// the other tests read the constants, so a changed value would pass them while the docs go stale.
+// maxLogins login cookies, each under a browser's 4096 bytes, stay far below the server's 64 KiB of
+// headers; about 16 of them would reach it.
+func TestTheGrantAndLoginCapsAreTheDocumentedOnes(t *testing.T) {
+	if MaxGrantsPerSubject != 100 || MaxPendingGrantsPerSubject != 20 || maxLogins != 5 {
+		t.Fatalf("caps %d redeemed, %d unredeemed, %d login cookies; the docs say 100, 20 and 5: update them with the constants",
+			MaxGrantsPerSubject, MaxPendingGrantsPerSubject, maxLogins)
+	}
+}
+
 // Sign-ins a browser starts and abandons, as a third-party page can make it start them (#1179),
 // never leave it more than maxLogins login cookies: each /authorize expires the oldest beyond the
 // newest maxLogins-1, so the browser's Cookie header stays far below the server's limit. The newest

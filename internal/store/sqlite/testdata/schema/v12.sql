@@ -166,7 +166,11 @@ CREATE INDEX gateway_events_at ON gateway_events (at);
 INSERT INTO gateway_events (id, resource, caller, upstream, kind, replica, at)
 	VALUES (7, 'g', 'tid:fixture', 'a', 'tools', 'fixture-replica', 1793966400000000);
 
--- v12: redeemed grants. The fixture grant above takes the default, redeemed.
+-- v12: redeemed grants. The fixture grant above takes the default, redeemed; fixture-pending is a
+-- sign-in whose code was never redeemed, 1 s later.
 ALTER TABLE grants ADD COLUMN redeemed INTEGER NOT NULL DEFAULT 1 CHECK (redeemed IN (0, 1));
+INSERT INTO grants (id, client_id, subject, issuer, resource, scopes, idp_tokens, created_at, expires_at, epoch, redeemed)
+	VALUES ('fixture-pending', 'fixture-client', 'tid:fixture', 'https://idp.example/v2.0',
+	'https://mcp.example.com/mcp', '["mcp"]', X'70656e', 1793966401000000, 4070908800000000, 1, 0);
 
 PRAGMA user_version = 12;

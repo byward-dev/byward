@@ -823,6 +823,26 @@ func TestRevocationReachesAnotherReplicaThroughTheStore(t *testing.T) {
 		"the client revoking an earlier refresh token": func(t *testing.T, e *env, syncOther func()) string {
 			return afterTwoRefreshes(t, e, syncOther, func(first map[string]any) { revokeOwn(t, e, first["refresh_token"]) })
 		},
+		// Broker.evicted: a redemption past MaxGrantsPerSubject ends the user's oldest redeemed grant
+		// (#1179), whose access token is refreshed at the same instant.
+		"a redemption past MaxGrantsPerSubject": func(t *testing.T, e *env, syncOther func()) string {
+			first := e.offline(t)
+			for range MaxGrantsPerSubject - 1 {
+				e.now = e.now.Add(time.Millisecond) // each grant its own CreatedAt, so the oldest is the first
+				e.offline(t)
+			}
+			e.now = e.now.Truncate(time.Second).Add(time.Second) // tokens carry whole seconds, as the other rows' instants are
+			code := e.signIn(t, url.Values{"scope": {"mcp offline_access"}}).Query().Get("code")
+			res, fresh := e.refresh(t, first["refresh_token"].(string), "")
+			if res.StatusCode != http.StatusOK || fresh["access_token"] == nil {
+				t.Fatalf("refreshing the oldest grant: %d %v", res.StatusCode, fresh)
+			}
+			syncOther()
+			if res, body := e.redeem(t, code, nil); res.StatusCode != http.StatusOK {
+				t.Fatalf("the redemption past the cap: %d %v", res.StatusCode, body)
+			}
+			return fresh["access_token"].(string)
+		},
 		// revokeEndpoint's access-token branch.
 		"the client revoking an earlier access token": func(t *testing.T, e *env, syncOther func()) string {
 			return afterTwoRefreshes(t, e, syncOther, func(first map[string]any) { revokeOwn(t, e, first["access_token"]) })

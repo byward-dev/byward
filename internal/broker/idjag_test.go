@@ -330,9 +330,9 @@ func TestAnIDJAGRedeemedAtOneReplicaIsRefusedAtAnother(t *testing.T) {
 	}
 }
 
-// An ID-JAG's grant holds no IdP tokens, so the cap on sign-in grants never applies to it (ADR-0006,
-// amendment 2026-12-18): past MaxGrantsPerSubject exchanges for a signed-in user, and a sign-in
-// after them, end no grant: the user's first sign-in still works, nothing is audited as revoked and
+// An ID-JAG's grant holds no IdP tokens, so neither cap on sign-in grants applies to it (ADR-0006,
+// amendments 2026-12-18 and 2026-12-27): past MaxGrantsPerSubject exchanges for a signed-in user,
+// and a sign-in after them whose code is redeemed (so both caps run), end no grant: the user's first sign-in still works, nothing is audited as revoked and
 // nothing is counted.
 func TestIDJAGExchangesNeverCountAgainstOrEvictTheUsersSignIns(t *testing.T) {
 	evictions := 0
@@ -350,7 +350,7 @@ func TestIDJAGExchangesNeverCountAgainstOrEvictTheUsersSignIns(t *testing.T) {
 			t.Fatalf("exchange %d: %d %v", i, status, body)
 		}
 	}
-	e.signIn(t, nil)
+	e.offline(t)
 	for _, id := range e.st.GrantIDs() {
 		if e.grantGone(t, id) {
 			t.Fatalf("grant %s was ended", id)

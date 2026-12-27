@@ -1,6 +1,7 @@
 -- Schema v9 (v8 plus redeemed grants, #1179) as released, with data the migration test reads back
 -- through the store (postgres_integration_test.go). The fixture grant takes the column's default and
--- reads back redeemed, as every grant from before v9 does.
+-- reads back redeemed, as every grant from before v9 does; fixture-pending is a sign-in whose code
+-- was never redeemed, 1 s later.
 -- Times: 2026-11-06 12:00 UTC is fixtureCreated, 2099-01-01 is fixtureExpires.
 CREATE TABLE meta (key text PRIMARY KEY, value bigint NOT NULL);
 INSERT INTO meta (key, value) VALUES ('epoch', 1);
@@ -152,6 +153,9 @@ SELECT setval('store_writes', 9);
 INSERT INTO grants (id, client_id, subject, issuer, resource, scopes, idp_tokens, created_at, expires_at, epoch) VALUES
 	('fixture-grant', 'fixture-client', 'tid:fixture', 'https://idp.example/v2.0', 'https://mcp.example.com/mcp', '{mcp}',
 	 'sea'::bytea, '2026-11-06 12:00:00+00', '2099-01-01 00:00:00+00', 1);
+INSERT INTO grants (id, client_id, subject, issuer, resource, scopes, idp_tokens, created_at, expires_at, epoch, redeemed) VALUES
+	('fixture-pending', 'fixture-client', 'tid:fixture', 'https://idp.example/v2.0', 'https://mcp.example.com/mcp', '{mcp}',
+	 'pen'::bytea, '2026-11-06 12:00:01+00', '2099-01-01 00:00:00+00', 1, false);
 INSERT INTO codes (grant_id, client_id, redirect_uri, code_challenge, scopes, expires_at) VALUES
 	('fixture-grant', 'fixture-client', 'http://127.0.0.1:33418/callback', 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', '{mcp}',
 	 '2099-01-01 00:00:00+00');

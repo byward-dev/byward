@@ -56,7 +56,8 @@ const (
 	MaxPendingGrantsPerSubject = 20
 )
 
-// ReasonGrantCap is grant_revoked's reason for a grant ended by MaxGrantsPerSubject.
+// ReasonGrantCap is grant_revoked's reason for a grant ended by MaxGrantsPerSubject or
+// MaxPendingGrantsPerSubject.
 const ReasonGrantCap = "grant_cap"
 
 // IdP is what the broker needs from the IdP adapter: sign-in, and refresh on every token refresh
@@ -121,7 +122,8 @@ type Config struct {
 	JWKSAlgs []string
 	// ObserveRegistration is told every /register outcome (one of the Registration*); nil ignores them.
 	ObserveRegistration func(outcome string)
-	// ObserveEviction is told of each grant MaxGrantsPerSubject ended; nil ignores them.
+	// ObserveEviction is told of each grant MaxGrantsPerSubject or MaxPendingGrantsPerSubject ended;
+	// nil ignores them.
 	ObserveEviction func()
 	IdP             IdP
 	Clients         registration.Registry

@@ -85,7 +85,7 @@ var runCases = []struct {
 	{"CreateClientEnforcesTheCapOnLiveClients", createClientEnforcesTheCapOnLiveClients},
 	{"ConcurrentCreateClientNeverExceedsTheCap", concurrentCreateClientNeverExceedsTheCap},
 	{"CreateGrantEvictsTheSubjectsOldestGrantPastTheCap", createGrantEvictsTheSubjectsOldestGrantPastTheCap},
-	{"CreateGrantCountsLiveGrantsAndEvictsOldestFirst", createGrantCountsLiveGrantsAndEvictsOldestFirst},
+	{"CreateGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst", createGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst},
 	{"AGrantWithoutIdPTokensIsNeitherCappedNorCounted", aGrantWithoutIdPTokensIsNeitherCappedNorCounted},
 	{"ConcurrentCreateGrantNeverLeavesMoreThanTheCap", concurrentCreateGrantNeverLeavesMoreThanTheCap},
 	{"ASignInNeverCountsOrEvictsARedeemedGrant", aSignInNeverCountsOrEvictsARedeemedGrant},
@@ -795,8 +795,9 @@ func rotation(old, next store.RefreshToken, now time.Time) store.RotateRequest {
 
 // A grant is stored unredeemed, whatever the caller's Redeemed says; RedeemGrant marks it redeemed
 // and sets its expiry. An unknown grant is ErrNotFound and an expiry at CreatedAt is ErrInvalid, and
-// neither changes the grant.
+// neither changes the grant nor, under a cap, ends another.
 func redeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput(t *testing.T, s store.Store) {
+	redeemedAt(t, s, "g0", "tid:alice", -1) // the user's session in use, which a refused redemption leaves
 	g := grant("g1", "tid:alice")
 	g.ExpiresAt = t0.Add(10 * time.Minute) // a login whose code is not redeemed yet
 	g.Redeemed = true
@@ -807,12 +808,15 @@ func redeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput(t *testing.
 		t.Fatalf("the new grant = %+v, %v; want it unredeemed, expiring %v", got, err, g.ExpiresAt)
 	}
 	later := t0.Add(30 * 24 * time.Hour)
-	_, err := s.RedeemGrant(ctx, "nope", t0, later, 0)
+	_, err := s.RedeemGrant(ctx, "nope", t0, later, 1)
 	wantErr(t, "RedeemGrant of an unknown grant", err, store.ErrNotFound)
-	_, err = s.RedeemGrant(ctx, "g1", t0, g.CreatedAt, 0)
+	_, err = s.RedeemGrant(ctx, "g1", t0, g.CreatedAt, 1)
 	wantErr(t, "RedeemGrant to CreatedAt", err, store.ErrInvalid)
 	if got, _ := s.Grant(ctx, "g1"); got.Redeemed || !got.ExpiresAt.Equal(g.ExpiresAt) {
 		t.Fatalf("after a refused RedeemGrant: %+v, want it unchanged", got)
+	}
+	if _, err := s.Grant(ctx, "g0"); err != nil {
+		t.Fatalf("a refused RedeemGrant at a cap of 1 ended the other redeemed grant: %v", err)
 	}
 	if evicted, err := s.RedeemGrant(ctx, "g1", t0, later, 0); err != nil || evicted != nil {
 		t.Fatalf("RedeemGrant: evicted %v, err %v; want neither", evicted, err)
@@ -1184,7 +1188,7 @@ func createGrantEvictsTheSubjectsOldestGrantPastTheCap(t *testing.T, s store.Sto
 // Only live grants count: one that has expired by the new grant's creation neither counts nor is
 // evicted. A tie on CreatedAt evicts the lower ID first, whatever the order of creation. Past the cap
 // (as after a lower one), every grant down to one below it goes, oldest first. A cap of 0 is none.
-func createGrantCountsLiveGrantsAndEvictsOldestFirst(t *testing.T, s store.Store) {
+func createGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst(t *testing.T, s store.Store) {
 	expired := grantAt("a0", "tid:alice", 0)
 	expired.ExpiresAt = t0.Add(10 * time.Second) // expired exactly when a4 is created: not live
 	mustCreate(t, s, expired)
@@ -1380,7 +1384,8 @@ func redeemGrantEvictsTheSubjectsOldestRedeemedGrantPastTheCap(t *testing.T, s s
 }
 
 // Concurrent redemptions of one subject at the cap never leave more than the cap redeemed and live:
-// each counts the grants the others redeemed, and no grant is evicted twice.
+// each counts the grants the others redeemed, and no grant is evicted twice. The fan-out and the
+// tally are concurrentCreateGrantNeverLeavesMoreThanTheCap's: change both.
 func concurrentRedeemGrantNeverLeavesMoreThanTheCap(t *testing.T, s store.Store) {
 	const n, limit = 32, 5
 	var ids []string
