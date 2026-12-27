@@ -14,9 +14,12 @@ import (
 // context becomes the upstream's identity assertion and, through its grant, the user's IdP token
 // (On-Behalf-Of): Guard attaches the one it admitted, and a gateway replays one Guard admitted for a
 // legacy upstream session's DELETE after the caller's request, and for its GET listener while the
-// session lives and that identity is neither expired nor revoked (ADR-0036 §3). A new caller is a
-// security review first, then a row here.
-var identityAttachers = map[string]bool{"internal/resource/resource.go": true, "internal/gateway/legacyup.go": true, "internal/gateway/listener.go": true}
+// session lives and that identity is neither expired nor revoked (ADR-0036 §3), and the newest one
+// Guard admitted for a caller's client streams for its listen to a 2026-07-28 upstream, while one of
+// those streams is open and that identity is neither expired nor revoked (§10 as amended, #1122). A
+// new caller is a security review first, then a row here.
+var identityAttachers = map[string]bool{"internal/resource/resource.go": true, "internal/gateway/legacyup.go": true, "internal/gateway/listener.go": true,
+	"internal/gateway/upstreamlisten.go": true}
 
 // usesWithIdentity reports whether f names WithIdentity anywhere: as a selector's name, chained or
 // nested in any expression, or bare. A name of another thing that is also WithIdentity fails loudly
