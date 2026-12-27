@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -46,8 +48,9 @@ func (d *deadlines) upstream(l http.Handler) http.Handler {
 // #1171: the gateway lifts its answer's write deadline only where it relays the request to an
 // upstream (a call, a 2025-11-25 client's call, the resume of a parked call, here or at the replica
 // holding it), so its own answers (a ping, a list, an unknown name, an upstream left out, a resume
-// it refuses, a session's GET it refuses) stay bounded. A resume lifts it before the upstream gets the answer; a call's order,
-// and its streams, a listen and a session's GET stream, are pinned through the server
+// it refuses, a session's GET it refuses) stay bounded. A resume lifts it before the upstream gets
+// the answer; a call's order, and its streams, a listen and a session's GET stream, are pinned
+// through the server
 // (TestAGatewayResourcesCallsAndStreamsRunPastTheWriteDeadline).
 func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing.T) {
 	modern := func(t *testing.T) http.Handler {
@@ -59,21 +62,29 @@ func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing
 		g, _ := legacyGateway(t, legacyRing(t), time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 		return g, initialized(t, g, "s")
 	}
-	// streaming is a 2025-11-25 gateway with a hub, so a session's GET may open its stream, and a
-	// session of caller s; get sends it a GET with session sid and the given MCP-Protocol-Version,
-	// and checks the gateway's own refusal: code.
-	streaming := func(t *testing.T) (*Gateway, string) {
-		g, _ := legacyGateway(t, legacyRing(t), time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
+	// streaming is a 2025-11-25 gateway with a hub, so a session's GET may open its stream, a
+	// session of caller s, and the session refusals it reports. refusedGET sends it a GET with
+	// session sid and the given MCP-Protocol-Version, and checks the gateway's own refusal: code,
+	// with the session refusal reported (none for ""). A stream it opens instead ends within a
+	// second, so the row fails rather than hangs.
+	streaming := func(t *testing.T) (*Gateway, string, *[]string) {
+		g, rejected := legacyGateway(t, legacyRing(t), time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
 		g.c.Changes = NewHub()
-		return g, initialized(t, g, "s")
+		return g, initialized(t, g, "s"), rejected
 	}
-	get := func(t *testing.T, g http.Handler, sid, version string, code int) {
+	refusedGET := func(t *testing.T, g http.Handler, rejected *[]string, sid, version string, code int, reason string) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
 		w := legacyPost(g, "s", sid, "", func(r *http.Request) {
+			*r = *r.WithContext(ctx)
 			r.Method, r.Body = http.MethodGet, http.NoBody
 			r.Header.Set("MCP-Protocol-Version", version)
 		})
 		if w.Code != code {
 			t.Fatalf("the GET answered %d %q, want the gateway's own %d", w.Code, w.Body, code)
+		}
+		if want := []string{reason}; reason != "" && !slices.Equal(*rejected, want) || reason == "" && len(*rejected) > 0 {
+			t.Fatalf("session refusals %q, want %q", *rejected, reason)
 		}
 	}
 	elicitsOnce := func() http.Handler {
@@ -124,12 +135,12 @@ func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing
 			legacyPost(d.through(g), "s", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a_x","arguments":{}}}`)
 		}, true},
 		{"a session's GET whose session cannot be opened", func(t *testing.T, d *deadlines) {
-			g, _ := streaming(t)
-			get(t, d.through(g), mcpsession.Prefix+"forged", LegacyVersion, http.StatusMethodNotAllowed)
+			g, _, rejected := streaming(t)
+			refusedGET(t, d.through(g), rejected, mcpsession.Prefix+"forged", LegacyVersion, http.StatusMethodNotAllowed, RejectedInvalid)
 		}, false},
 		{"a session's GET in another protocol version", func(t *testing.T, d *deadlines) {
-			g, sid := streaming(t)
-			get(t, d.through(g), sid, Version, http.StatusBadRequest)
+			g, sid, rejected := streaming(t)
+			refusedGET(t, d.through(g), rejected, sid, Version, http.StatusBadRequest, "")
 		}, false},
 		{"a state that resumes nothing", func(t *testing.T, d *deadlines) {
 			g, _ := parked(t, elicitsOnce())
