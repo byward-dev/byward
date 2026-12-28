@@ -36,7 +36,7 @@ func streamServer(t *testing.T, g http.Handler, ttl time.Duration) *httptest.Ser
 // guarded is g behind authentication, each request as the user its bearer token names, whose token
 // lives for ttl.
 func guarded(g http.Handler, ttl time.Duration) http.Handler {
-	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, tokenSubject{ttl}, nil, g)
+	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, tokenSubject{ttl}, nil, typed(g))
 }
 
 // get sends a GET for subject with session sid ("" for none).

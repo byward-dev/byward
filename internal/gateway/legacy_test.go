@@ -64,7 +64,7 @@ func legacyPostID(g http.Handler, id resource.Identity, sid, body string, edit .
 		e(r)
 	}
 	w := httptest.NewRecorder()
-	resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, fixedIdentity(id), nil, g).ServeHTTP(w, r)
+	resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, fixedIdentity(id), nil, typed(g)).ServeHTTP(w, r)
 	return w
 }
 

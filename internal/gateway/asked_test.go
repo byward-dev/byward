@@ -561,7 +561,7 @@ func TestTheGatewaysKeepAlivePeriodReachesAClientsStream(t *testing.T) {
 	g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
 	sid := legacyPost(g, "tid:oid", "", initializeBody).Header().Get("Mcp-Session-Id")
 	meta := resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}
-	srv := httptest.NewServer(resource.Guard(meta, fixedIdentity(caller("tid:oid")), nil, g))
+	srv := httptest.NewServer(resource.Guard(meta, fixedIdentity(caller("tid:oid")), nil, typed(g)))
 	t.Cleanup(srv.Close)
 	r, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"l_x","arguments":{}}}`))
 	r.Header.Set("Content-Type", "application/json")

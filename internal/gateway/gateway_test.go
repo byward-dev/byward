@@ -294,7 +294,7 @@ func postMeta(g http.Handler, id resource.Identity, m, method, params string, ed
 		e(r)
 	}
 	w := httptest.NewRecorder()
-	resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, fixedIdentity(id), nil, g).ServeHTTP(w, r)
+	resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, fixedIdentity(id), nil, typed(g)).ServeHTTP(w, r)
 	return w
 }
 
@@ -428,7 +428,7 @@ func TestWhatTheGatewayCannotServeIsRefusedBeforeAnyUpstream(t *testing.T) {
 			r.Header.Set(k, v)
 		}
 		w := httptest.NewRecorder()
-		g.ServeHTTP(w, r)
+		typed(g).ServeHTTP(w, r)
 		var out map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &out)
 		return w.Code, out
@@ -464,7 +464,7 @@ func TestWhatTheGatewayCannotServeIsRefusedBeforeAnyUpstream(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	w := httptest.NewRecorder()
-	g.ServeHTTP(w, r)
+	typed(g).ServeHTTP(w, r)
 	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "POST" {
 		t.Errorf("GET: %d %v", w.Code, w.Header())
 	}
@@ -504,7 +504,7 @@ func TestAnAmbiguousVersionIsRefused(t *testing.T) {
 	r.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	r.Header.Set("Mcp-Method", "tools/list")
 	w := httptest.NewRecorder()
-	g.ServeHTTP(w, r)
+	typed(g).ServeHTTP(w, r)
 	if n := a.asked(); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "-32600") || n != 0 {
 		t.Errorf("%d %s, %d upstream requests; want 400 -32600 and none", w.Code, w.Body, n)
 	}
@@ -581,7 +581,7 @@ func TestTheClientsIDComesBackAsSent(t *testing.T) {
 	r.Header.Set("Mcp-Method", "tools/call")
 	r.Header.Set("Mcp-Name", "a_x")
 	w := httptest.NewRecorder()
-	g.ServeHTTP(w, r)
+	typed(g).ServeHTTP(w, r)
 	if !bytes.Contains(w.Body.Bytes(), []byte(`"id":"a<b>&c"`)) {
 		t.Errorf("answer %s", w.Body)
 	}
@@ -755,7 +755,7 @@ func TestABodyReadCutByShutdownOrItsClientIsNoFailure(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/mcp", iotest.ErrReader(errors.New("connection cut")))
 			r = r.WithContext(c.end(r.Context()))
 			w := httptest.NewRecorder()
-			g.ServeHTTP(w, r)
+			typed(g).ServeHTTP(w, r)
 			if w.Code != c.status || (w.Header().Get("Connection") == "close") != c.close {
 				t.Errorf("status %d, Connection %q; want %d, closing %v", w.Code, w.Header().Get("Connection"), c.status, c.close)
 			}

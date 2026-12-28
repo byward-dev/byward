@@ -69,7 +69,7 @@ func TestAGoSDKLegacyClientAnswersALegacyUpstreamsElicitationThroughAnotherRepli
 	a, b := New(c), New(c) // two replicas: the same keys, each its own upstream state
 	guard := func(h http.Handler) http.Handler {
 		return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
-			fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, h)
+			fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, typed(h))
 	}
 	ga, gb := guard(a), guard(b)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

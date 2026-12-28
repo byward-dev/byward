@@ -44,7 +44,7 @@ func sdkUpstream(t *testing.T, name, tool string) http.Handler {
 func sdkServer(t *testing.T, g http.Handler) *httptest.Server {
 	t.Helper()
 	h := resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}},
-		fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, g)
+		fixedIdentity{Subject: "tid:oid", PrincipalType: "user", ExpiresAt: time.Now().Add(time.Hour)}, nil, typed(g))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("Authorization", "Bearer client-token") // fixedIdentity admits any token
 		h.ServeHTTP(w, r)
