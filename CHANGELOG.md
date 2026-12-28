@@ -112,7 +112,7 @@ What changed in each byward release, for the operators who run it. The format fo
   believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
   **Behind an ingress that sets `X-Real-IP` or `CF-Connecting-IP`, the upstream now sees no client
   address from it:** use byward's own logs (the address comes from `X-Forwarded-For`, with
-  `BYWARD_TRUSTED_PROXIES` set) or the identity assertion instead. See
+  `BYWARD_TRUSTED_PROXIES` listing every proxy in front of byward) or the identity assertion instead. See
   [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
 - **The replica's background store calls are bounded, and the PostgreSQL pool pings within 2 s**
   ([#1186](https://github.com/byward-dev/byward/pull/1186), [#1180](https://github.com/byward-dev/byward/issues/1180)).

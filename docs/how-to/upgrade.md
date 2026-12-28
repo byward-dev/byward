@@ -136,8 +136,9 @@ Nothing stops startup, and a gateway resource's upstreams never got them.
 
 **If your ingress sets `X-Real-IP` or `CF-Connecting-IP`,** the upstream no longer sees the client's
 address in it: one that logs or rate-limits by it now sees byward's address for every user. Use
-byward's own logs for the address (`remote_ip`, with `BYWARD_TRUSTED_PROXIES` set and an ingress that
-sends `X-Forwarded-For`, the only header byward reads it from), or the
+byward's own logs for the address (`remote_ip`, with an ingress that sends
+`X-Forwarded-For`, the only header byward reads it from, and `BYWARD_TRUSTED_PROXIES` listing every
+proxy in front of byward, a CDN's address ranges included), or the
 [identity assertion](../reference/identity-assertion.md) to tell users apart. No setting brings the
 headers back. If you listed one of them in `BYWARD_UPSTREAM_STRIP_HEADERS`, byward warns that the
 entry changes nothing: remove it. One that you named as the assertion, credential or On-Behalf-Of

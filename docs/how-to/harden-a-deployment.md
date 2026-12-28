@@ -492,12 +492,14 @@ client can forge each of them, and byward can't tell a forged value from one you
 or `CF-Connecting-IP`, its value no longer reaches the upstream, as `X-Forwarded-For` never did. An
 upstream that logs or rate-limits by address sees byward's address for every user. For the client's
 address use byward's own logs (`remote_ip` in the [audit
-stream](../reference/observability.md#audit-stream) and the request log), with
-`BYWARD_TRUSTED_PROXIES` set and an ingress that sends `X-Forwarded-For`, the only header byward
-[reads it from](../reference/rate-limits.md#client-address). To tell users apart at the upstream,
-use the [identity assertion](../reference/identity-assertion.md). An address header not named here,
-such as `X-Azure-ClientIP`, still passes: list it in `BYWARD_UPSTREAM_STRIP_HEADERS` if your
-upstream believes it.
+stream](../reference/observability.md#audit-stream) and the request log), with an ingress that sends
+`X-Forwarded-For`, the only header byward [reads it
+from](../reference/rate-limits.md#client-address), and `BYWARD_TRUSTED_PROXIES` listing every proxy
+in front of byward. Behind a CDN, include the CDN's address ranges, or `remote_ip` is the CDN's
+address. To tell users apart at the upstream, use the [identity
+assertion](../reference/identity-assertion.md). An address header not named here, such as
+`X-Azure-ClientIP`, still passes: list it in `BYWARD_UPSTREAM_STRIP_HEADERS` if your upstream
+believes it.
 
 - [ ] Read your upstream's documentation for settings it takes from request headers, and list
       those headers in `BYWARD_UPSTREAM_STRIP_HEADERS`, comma-separated. Names match in any case,
