@@ -647,7 +647,9 @@ func (c *Config) resourceSettings(r *Resource, v *Values) []error {
 func (c *Config) resourceOwnSettings(r *Resource, v *Values) []error {
 	var errs []error
 	var err error
-	r.ResourceName = parseText(v.value("resource-name"))
+	if r.ResourceName, err = parseName(v.value("resource-name"), "a name"); err != nil {
+		errs = append(errs, err)
+	}
 	if r.Scope, err = parseScope(v.value("scope")); err != nil {
 		errs = append(errs, err)
 	}

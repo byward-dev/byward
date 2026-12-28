@@ -320,7 +320,7 @@ func TestWhatAShapeShowsIsWhatIsChecked(t *testing.T) {
 		{"a comma in a URL's password", "operator-name", "postgres://app:Hun," + "ter2Q7@db.example/app", password},
 		{"a comma in a URL's user name", "resource-name", "postgres://a,pp:" + "Q7Q7Q7@db.example/app", password},
 		{"a URL with a port and no path, then an @", "operator-name", "https://a.example:8443," + "ops@example.com", password},
-		{"an escape between a prefix and its tail", "resource-name", "ghp_\t" + strings.Repeat("Q7", 18), ""},
+		{"an escape between a prefix and its tail", "resource-name", "ghp_" + nbsp + strings.Repeat("Q7", 18), ""},
 		{"a password in a URL's user part", "upstream-url", "https://app:" + "Q7Q7Q7" + "@up.example/mcp",
 			"BYWARD_UPSTREAM_URL: want an absolute http(s) URL such as http://127.0.0.1:9000/mcp; got a value (33 characters, not shown): it holds a user name or password (or BYWARD_UPSTREAM_COMMAND, or a command after --)"},
 	} {

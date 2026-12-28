@@ -82,7 +82,7 @@ func denylistReason(e string) string {
 			return "is a CIMD client ID with a user name or password"
 		case err == nil && host.HasZone(u.Hostname()):
 			return urlZoneReason
-		case strings.ContainsAny(e, "?#"):
+		case hasQueryOrFragment(e):
 			return "is a CIMD client ID with a query or a fragment"
 		case err != nil && strings.Contains(e, "@"):
 			return "is not an absolute URL"

@@ -225,15 +225,14 @@ func TestAValueOfEachHidingShapeIsShownThroughItInPrintConfigAndTheStartupLog(t 
 }
 
 // A value holding a newline is shown quoted, on its own setting's one line, in --print-config and the
-// startup log alike, so it cannot forge another setting's line (#505): here a resource name that
-// would otherwise print a line claiming a client secret from a file. Every line of --print-config is
+// startup log alike, so it cannot forge another setting's line (#505): here a path, which
+// may hold one, that would otherwise print a line claiming an upstream credential from a file. Every line of --print-config is
 // one setting's, and no setting has two.
 func TestAValueWithANewlineCannotForgeASettingsLineInPrintConfigOrTheStartupLog(t *testing.T) {
-	env := []string{"BYWARD_INSECURE_NO_AUTH=true", "BYWARD_UPSTREAM_URL=http://127.0.0.1:9/mcp", "BYWARD_PUBLIC_URL=http://localhost:8080/mcp",
-		"BYWARD_LISTEN=127.0.0.1:0", "BYWARD_INTERNAL_LISTEN=127.0.0.1:0", // the startup run below binds no fixed port
-		"BYWARD_RESOURCE_NAME=x\nBYWARD_ENTRA_CLIENT_SECRET=<redacted> (file)"}
+	env := append(slices.Concat(authEnv(t), serveEnv("https://m.example/mcp", "127.0.0.1:0")),
+		"BYWARD_DATA_DIR=/x\nBYWARD_UPSTREAM_CREDENTIAL=<redacted> (file)")
 	code, stdout, stderr := runWith([]string{"--print-config"}, env...)
-	if want := "\n" + `BYWARD_RESOURCE_NAME="x\nBYWARD_ENTRA_CLIENT_SECRET=<redacted> (file)" (env)` + "\n"; code != exitOK || !strings.Contains("\n"+stdout, want) {
+	if want := "\n" + `BYWARD_DATA_DIR="/x\nBYWARD_UPSTREAM_CREDENTIAL=<redacted> (file)" (env)` + "\n"; code != exitOK || !strings.Contains("\n"+stdout, want) {
 		t.Fatalf("--print-config: code %d, stdout %q, stderr %q; want the line %q", code, stdout, stderr, strings.Trim(want, "\n"))
 	}
 	var notOwn, secretLines []string
@@ -244,18 +243,18 @@ func TestAValueWithANewlineCannotForgeASettingsLineInPrintConfigOrTheStartupLog(
 			notOwn = append(notOwn, line)
 		}
 		seen[name] = true
-		if name == "BYWARD_ENTRA_CLIENT_SECRET" {
+		if name == "BYWARD_UPSTREAM_CREDENTIAL" {
 			secretLines = append(secretLines, line)
 		}
 	}
-	if want := []string{"BYWARD_ENTRA_CLIENT_SECRET= (default)"}; len(notOwn) > 0 || !slices.Equal(secretLines, want) {
-		t.Errorf("--print-config: lines that are not one setting's own %q; BYWARD_ENTRA_CLIENT_SECRET lines %q, want only %q:\n%s", notOwn, secretLines, want, stdout)
+	if want := []string{"BYWARD_UPSTREAM_CREDENTIAL= (default)"}; len(notOwn) > 0 || !slices.Equal(secretLines, want) {
+		t.Errorf("--print-config: lines that are not one setting's own %q; BYWARD_UPSTREAM_CREDENTIAL lines %q, want only %q:\n%s", notOwn, secretLines, want, stdout)
 	}
 	code, _, stderr = runDone(nil, env...)
 	if code != exitOK {
 		t.Fatalf("startup: code %d, stderr %s", code, stderr)
 	}
-	if want := `"msg":"config","setting":"BYWARD_RESOURCE_NAME","value":"\"x\\nBYWARD_ENTRA_CLIENT_SECRET=<redacted> (file)\"","source":"env"}`; !strings.Contains(stderr, want) {
+	if want := `"msg":"config","setting":"BYWARD_DATA_DIR","value":"\"/x\\nBYWARD_UPSTREAM_CREDENTIAL=<redacted> (file)\"","source":"env"}`; !strings.Contains(stderr, want) {
 		t.Errorf("startup log %s; want %s", stderr, want)
 	}
 }

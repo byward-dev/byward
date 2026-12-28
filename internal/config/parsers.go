@@ -22,8 +22,8 @@ import (
 // refusedMeaning (an entry rule only returns a reason, which parseChecked refuses with), so no
 // refusal shows a value as given; a setting's own parser sits in its section's file.
 
-// parseText is a free-text setting's value as given: a name, a path or a secret config takes as it
-// is. A check a caller makes on it refuses through refusedForm, never by quoting it.
+// parseText is a free-text setting's value as given: a path or a secret config takes as it is; a name
+// or an identifier is read by parseName. A check a caller makes on it refuses through refusedForm, never by quoting it.
 func parseText(val Value) string { return val.Given.raw() }
 
 // parseBool reads a true/false setting. Every setting read this way must be Bool in the registry, so a
@@ -98,14 +98,35 @@ func parseWholeNumber(val Value, lo, hi int) (int, error) { //nolint:unparam // 
 	return n, nil
 }
 
+// controlReason says why s, a name, an identifier or wording, is refused for a control or formatting
+// character, or "" when it has none. One pasted with a value is invisible, and would only show later,
+// as the IdP's invalid_client or a claim never found (#1259).
+func controlReason(s string) string {
+	if strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		return "it has a control or formatting character"
+	}
+	return ""
+}
+
+// parseName reads a name or an identifier taken as given, such as a client ID: what names it in a
+// refusal. Every setting shown as given refuses a control or formatting character
+// (TestEverySettingShownAsGivenRefusesAControlOrFormattingCharacter).
+func parseName(val Value, what string) (string, error) {
+	raw := val.Given.raw()
+	if reason := controlReason(raw); reason != "" {
+		return "", refusedForm(val, whole, raw, what+" without control or formatting characters", reason)
+	}
+	return raw, nil
+}
+
 // parseWording reads page wording: no control or format characters (bidi overrides), at most max
 // characters.
 func parseWording(val Value, max int) (string, error) {
 	raw := val.Given.raw()
 	want := fmt.Sprintf("text of at most %d characters, without control or formatting characters", max)
-	switch {
-	case strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }):
-		return "", refusedForm(val, whole, raw, want, "it has a control or formatting character")
+	switch reason := controlReason(raw); {
+	case reason != "":
+		return "", refusedForm(val, whole, raw, want, reason)
 	case utf8.RuneCountInString(raw) > max:
 		return "", refusedForm(val, whole, raw, want, "it is too long")
 	}

@@ -238,9 +238,12 @@ func validate(v *Values, readFile readFileFunc, container, dashes bool) (*Config
 	c := &Config{Values: v, InContainer: container}
 	// The flat settings' resource: served without a resources file; beside one, its settings are all
 	// at their defaults and only checked, as before, and each resource of the file is read for itself.
-	flat := &Resource{ResourceName: parseText(v.value("resource-name"))}
+	flat := &Resource{}
 	var errs []error
 	var errWord error
+	if flat.ResourceName, errWord = parseName(v.value("resource-name"), "a name"); errWord != nil {
+		errs = append(errs, errWord)
+	}
 	if c.LogFormat, errWord = parseWord(v.value("log-format"), "json", "text"); errWord != nil {
 		errs = append(errs, errWord)
 	}

@@ -86,8 +86,14 @@ func (c *Config) tokenExchange(u *Upstream, v *Values) []error {
 	clientIDName, secretName, keyName := v.NameAsGiven("obo-client-id"), v.NameAsGiven("obo-client-secret"), v.NameAsGiven("obo-client-key")
 	var errs []error
 	u.OBOScopes, errs = parseExchangeScopes(v.value("obo-scopes"))
-	c.OBOClientID, c.OBOClientSecret = parseText(v.value("obo-client-id")), parseText(v.value("obo-client-secret"))
-	c.OBOClientKey, c.OBOClientKeyID = parseText(v.value("obo-client-key")), parseText(v.value("obo-client-key-id"))
+	c.OBOClientSecret, c.OBOClientKey = parseText(v.value("obo-client-secret")), parseText(v.value("obo-client-key"))
+	var err error
+	if c.OBOClientID, err = parseName(v.value("obo-client-id"), "a client ID"); err != nil {
+		errs = append(errs, err)
+	}
+	if c.OBOClientKeyID, err = parseName(v.value("obo-client-key-id"), "a key ID"); err != nil {
+		errs = append(errs, err)
+	}
 	for _, name := range []string{"obo-client-secret", "obo-client-key"} {
 		if err := v.emptySecret(name); err != nil {
 			errs = append(errs, err)
@@ -110,7 +116,6 @@ func (c *Config) tokenExchange(u *Upstream, v *Values) []error {
 	if c.OBOClientKeyID != "" && !hasKey {
 		errs = append(errs, errorf("%s is set without %s", v.NameAsGiven("obo-client-key-id"), keyName))
 	}
-	var err error
 	if !v.empty("obo-client-key-alg") && !hasKey {
 		errs = append(errs, errorf("%s is set without %s", v.NameAsGiven("obo-client-key-alg"), keyName))
 	} else if c.OBOClientKeyAlg, err = parseKeyAlg(v.value("obo-client-key-alg")); err != nil {
@@ -155,6 +160,9 @@ func parseAudience(val Value, want string) (string, error) {
 	raw := val.Given.raw()
 	if raw != "" && (strings.TrimSpace(raw) != raw || len(strings.Fields(raw)) != 1) {
 		return "", refusedForm(val, whole, raw, want, "it has white space")
+	}
+	if reason := controlReason(raw); reason != "" {
+		return "", refusedForm(val, whole, raw, want, reason)
 	}
 	return raw, nil
 }

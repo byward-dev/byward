@@ -159,6 +159,20 @@ silently, end it: the user is signed out of a session in use. The replicas' down
 With the Helm chart on PostgreSQL, which rolls its replicas, scale the release to zero first
 (`kubectl -n mcp scale deployment/byward --replicas=0`), then `helm upgrade`.
 
+## v0.10: an invisible character in a name, or an empty query in a URL, stops startup
+
+A control or formatting character (a tab, a bell, a zero-width space, a text-direction mark) in a
+client ID, a key ID, an audience, a claim name or a resource name stops startup, and
+`byward check --offline` reports it, naming the setting and not showing the value (#1259). Such a
+character usually came with a copied value; type the value again instead of pasting it. The settings
+are `BYWARD_RESOURCE_NAME`, `BYWARD_OIDC_CLIENT_ID`, `BYWARD_OIDC_CLIENT_KEY_ID`, `BYWARD_OIDC_AUDIENCE`,
+`BYWARD_OIDC_SUBJECT_CLAIM`, `BYWARD_OIDC_ROLES_CLAIM`, `BYWARD_OIDC_GROUPS_CLAIM`, `BYWARD_OBO_AUDIENCE`,
+`BYWARD_OBO_CLIENT_ID` and `BYWARD_OBO_CLIENT_KEY_ID`, and `resource-name` and `obo-audience` in a resources file.
+
+`BYWARD_PUBLIC_URL` and `BYWARD_UPSTREAM_URL`, or a resources file's `upstream-url`, that end in a bare
+`?` or `#` stop startup too: remove it. If clients were set up with the public URL with its `?`, give
+them the URL without it. Run `byward check --offline` with the new release's image before you switch.
+
 ## v0.10: a subject claim of the sign-in itself stops startup
 
 `BYWARD_OIDC_SUBJECT_CLAIM` set to a claim about the sign-in rather than the user (`iss`, `aud`,

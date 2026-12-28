@@ -63,7 +63,7 @@ func TestEveryURLSettingRefusesOrKeepsAQueryAndAFragment(t *testing.T) {
 			if _, err := loadAs(rule.ok); err != nil {
 				t.Fatalf("%s %s: %s: %v, want it to load", s.Name, way, rule.ok, err)
 			}
-			for _, v := range []string{rule.ok + "?q=1", rule.ok + "#f", rule.ok + "?q=1#f"} {
+			for _, v := range []string{rule.ok + "?q=1", rule.ok + "#f", rule.ok + "?q=1#f", rule.ok + "?", rule.ok + "#"} {
 				c, err := loadAs(v)
 				switch {
 				case !rule.keeps && (err == nil || !isConfigError(err) || !strings.Contains(err.Error(), "query")):

@@ -74,6 +74,20 @@ What changed in each byward release, for the operators who run it. The format fo
   nobody there. See
   [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-that-many-users-share-stops-startup).
 
+- **A control or formatting character in a name or an identifier stops startup** ([#1259](https://github.com/byward-dev/byward/issues/1259)).
+  `BYWARD_RESOURCE_NAME` (and a resource's `resource-name`), `BYWARD_OIDC_CLIENT_ID`,
+  `BYWARD_OIDC_CLIENT_KEY_ID`, `BYWARD_OIDC_AUDIENCE`, the subject, roles and groups claim settings,
+  `BYWARD_OBO_AUDIENCE`, `BYWARD_OBO_CLIENT_ID` and `BYWARD_OBO_CLIENT_KEY_ID` accepted one, such as an
+  invisible character pasted with the value. It only showed later, as the IdP's `invalid_client` or a
+  claim that was never found. Each now refuses it, as `BYWARD_OIDC_NAME` did, and
+  `byward check --offline` reports it. Letters of any script are still accepted. See
+  [upgrading](docs/how-to/upgrade.md#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup).
+- **A bare `?` or `#` at the end of the public URL or an upstream URL stops startup** ([#1259](https://github.com/byward-dev/byward/issues/1259)).
+  Both already refused a query or a fragment, but not an empty one: with
+  `BYWARD_PUBLIC_URL=https://mcp.example.com/mcp?` the protected resource metadata named the resource
+  with the `?`. See
+  [upgrading](docs/how-to/upgrade.md#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup).
+
 ### Fixed
 
 - **A registered client's `jwks_uri` is no longer fetched on every authentication** ([#1230](https://github.com/byward-dev/byward/pull/1230), [#1176](https://github.com/byward-dev/byward/issues/1176)).

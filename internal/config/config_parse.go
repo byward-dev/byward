@@ -120,7 +120,7 @@ func parsePublicURLAs(val Value, origin bool) (*url.URL, error) {
 				"the MCP endpoint's path of segments of letters, digits, - . _ and ~, such as "+exampleMCPURL, reason))
 		}
 	}
-	if u.RawQuery != "" || u.Fragment != "" {
+	if hasQueryOrFragment(raw) {
 		errs = append(errs, refusedMeaning(val, whole, "a query or fragment, not shown", "a URL without a query or fragment, such as "+exampleMCPURL, "remove it"))
 	}
 	// LOCALHOST is loopback too; the host name rule above already refuses its spelling.
@@ -171,7 +171,7 @@ func parseUpstreamURL(val Value) (*url.URL, error) {
 	}
 	// The relay sends the client's query, never the URL's, so a query here would be dropped and the
 	// client would choose it (#1170); a fragment is never sent. Refused as parsePublicURLAs refuses them.
-	if u.RawQuery != "" || u.Fragment != "" {
+	if hasQueryOrFragment(raw) {
 		return nil, refusedMeaning(val, whole, "a query or fragment, not shown", "a URL without a query or fragment, such as "+example, "remove it")
 	}
 	return u, nil
@@ -203,6 +203,12 @@ const exampleMCPURL = "https://mcp.example.com/mcp"
 
 // isDigits reports whether s is ASCII digits only, at least one: a port or a prefix length as written.
 func isDigits(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
+
+// hasQueryOrFragment reports whether raw, a URL setting's text, has a query or a fragment, an empty one
+// included: url.URL's RawQuery and Fragment are empty for a bare ? or #, which the metadata would
+// still show (#1259). Every URL setting that refuses them asks it
+// (TestEveryURLSettingRefusesOrKeepsAQueryAndAFragment).
+func hasQueryOrFragment(raw string) bool { return strings.ContainsAny(raw, "?#") }
 
 // parseHTTPURL parses raw as an absolute http(s) URL by the one URL rule (host.URLReason), or says why
 // it is not one: fixed text completing "it …", never url.Parse's error, which quotes the value.
@@ -353,7 +359,7 @@ func parseOrigin(o string) (*url.URL, string) {
 		return nil, reason
 	}
 	switch {
-	case strings.ContainsAny(o, "?#"):
+	case hasQueryOrFragment(o):
 		return nil, "it has a query or a fragment"
 	case u.Path != "":
 		return nil, "it has a path"

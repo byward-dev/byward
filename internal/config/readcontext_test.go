@@ -33,6 +33,12 @@ func readContextOf(s Setting) readContext {
 		return readContext{nil, append(slices.Clone(base), "BYWARD_UPSTREAM_CREDENTIAL_FILE="+credFile), credFiles}
 	case "obo-audience": // read with an oidc IdP, which Keycloak's scope requirement met
 		return readContext{nil, append(slices.Clone(oidcBase), "BYWARD_OBO_SCOPES=downstream-api"), oidcFiles}
+	case "obo-client-id":
+		return readContext{nil, append(slices.Clone(oidcBase), "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api",
+			"BYWARD_OBO_CLIENT_ID=exchange-client", "BYWARD_OBO_CLIENT_SECRET_FILE=/run/secrets/oidc"), oidcFiles}
+	case "obo-client-key-alg", "obo-client-key-id":
+		return readContext{nil, append(slices.Clone(oidcBase), "BYWARD_OBO_AUDIENCE=downstream-api", "BYWARD_OBO_SCOPES=downstream-api",
+			"BYWARD_OBO_CLIENT_ID=exchange-client", "BYWARD_OBO_CLIENT_KEY_FILE=/run/secrets/key.pem"), oidcFiles}
 	case "oauth-rate-limit-store-timeout": // read only beside the PostgreSQL store
 		return readContext{nil, append(slices.Clone(base), "BYWARD_STORE_POSTGRES_DSN_FILE="+dsnFile), filesPlusEmptyAndBlank}
 	case "oidc-client-key-alg", "oidc-client-key-id":

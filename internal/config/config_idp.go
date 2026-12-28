@@ -173,13 +173,18 @@ func (c *Config) oidcIdP(v *Values) []error {
 	if issuerErr != nil {
 		errs = append(errs, issuerErr)
 	}
-	c.OIDCIssuer, c.OIDCClientID = issuer, parseText(v.value("oidc-client-id"))
+	c.OIDCIssuer = issuer
+	var err error
+	if c.OIDCClientID, err = parseName(v.value("oidc-client-id"), "a client ID"); err != nil {
+		errs = append(errs, err)
+	}
 	c.OIDCClientSecret, c.OIDCClientKey = parseText(v.value("oidc-client-secret")), parseText(v.value("oidc-client-key"))
-	c.OIDCClientKeyID = parseText(v.value("oidc-client-key-id"))
+	if c.OIDCClientKeyID, err = parseName(v.value("oidc-client-key-id"), "a key ID"); err != nil {
+		errs = append(errs, err)
+	}
 	var scopeErrs []error
 	c.OIDCScopes, scopeErrs = parseChecked(v.value("oidc-scopes"), oidcScopeEntries)
 	errs = append(errs, scopeErrs...)
-	var err error
 	if c.OIDCSubjectClaim, err = parseUserClaimName(v.value("oidc-subject-claim"), "sub", subjectClaim); err != nil {
 		errs = append(errs, err)
 	}
@@ -242,11 +247,15 @@ func parseKeyAlg(val Value) (string, error) {
 	return raw, nil
 }
 
-// parseClaimName reads a claim name, matched exactly: a blank or padded one would never match.
+// parseClaimName reads a claim name, matched exactly: a blank or padded one, or one with a control or
+// formatting character, would never match.
 func parseClaimName(val Value, example string) (string, error) {
 	raw := val.Given.raw()
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return "", refusedForm(val, whole, raw, "a claim name such as "+example, "it is blank or has white space at an end")
+	}
+	if reason := controlReason(raw); reason != "" {
+		return "", refusedForm(val, whole, raw, "a claim name such as "+example, reason)
 	}
 	return raw, nil
 }
@@ -312,7 +321,7 @@ func parseIssuer(val Value) (string, error) {
 	}
 	const want = "the issuer URL, exactly as the IdP's discovery document states it, such as https://idp.example.com/realms/mcp"
 	u, reason := parseHTTPURL(raw)
-	if reason == "" && strings.ContainsAny(raw, "?#") {
+	if reason == "" && hasQueryOrFragment(raw) {
 		reason = "it has a query or a fragment, which an issuer never has"
 	}
 	if reason != "" {
