@@ -813,3 +813,70 @@ func TestAListenLostToABrief404ComesBackForTheStreamThatStayedOpen(t *testing.T)
 	away.Store(false)
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
 }
+
+// refusing is f behind byward's own refusal of subject's requests with method, as the relay answers
+// one it can get no downstream token for: a JSON-RPC error on HTTP 200, marked as byward's own
+// (relay.Answer). asked counts them.
+func refusing(f http.Handler, subject, method string, asked *atomic.Int64) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if id, _ := resource.IdentityFrom(r.Context()); id.Subject == subject && bytes.Contains(body, []byte(`"`+method+`"`)) {
+			asked.Add(1)
+			answer.MarkProxyAnswer(r.Context())
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(answer.Error(json.RawMessage(subID), -32603, "byward could not get access to the downstream API"))
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		f.ServeHTTP(w, r)
+	})
+}
+
+// A caller byward itself refuses, as one it can get no downstream token for, is not tried again at
+// each step of the backoff, whether the era probe or the listen meets the refusal: each try costs a
+// token exchange and an audit record that no client asked for. It decides neither the upstream's era
+// nor that it refuses listens, so another caller's listen opens (found by the #1206 review).
+func TestACallerBywardRefusesIsNotTriedAtEachBackoffStep(t *testing.T) {
+	for _, method := range []string{"server/discover", "subscriptions/listen"} {
+		t.Run(method, func(t *testing.T) {
+			f := &listenedUpstream{}
+			var asked atomic.Int64
+			g, srv := listenedGateway(t, refusing(f, "alice", method, &asked), time.Hour, func(c *Config) { c.RetryMax = time.Hour })
+			holdAs(t, g, "alice", time.Hour)
+			waitFor(t, func() bool { return asked.Load() == 1 })
+			time.Sleep(100 * time.Millisecond) // six steps of a backoff from 1 ms
+			if n := asked.Load(); n != 1 {
+				t.Errorf("asked %d times as the refused caller, want once within RetryMax", n)
+			}
+			if !refusedAt(g).IsZero() {
+				t.Error("byward's own answer was taken for the upstream refusing listens")
+			}
+			opened(t, srv, "bob")
+			waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && slices.Equal(subjects, []string{"bob"}) })
+		})
+	}
+}
+
+// When byward refuses one of a caller's streams' tokens, the listen carries another's.
+func TestAListenPassesOverATokenBywardRefuses(t *testing.T) {
+	f := &listenedUpstream{}
+	var asked atomic.Int64
+	g, _ := listenedGateway(t, refusing(f, "alice-new", "subscriptions/listen", &asked), time.Hour, func(c *Config) { c.RetryMax = time.Hour })
+	holdAs(t, g, "alice-new", 2*time.Hour)
+	holdAs(t, g, "alice-old", time.Hour)
+	waitFor(t, func() bool {
+		subjects, open := f.state()
+		return open == 1 && slices.Equal(subjects, []string{"alice-old"})
+	})
+	if n := asked.Load(); n != 1 {
+		t.Errorf("asked %d times as the refused token, want once", n)
+	}
+}
+
+// A caller byward refused is tried again once RetryMax has passed: the refusal may have passed too.
+func TestACallerBywardRefusedIsTriedAgainAfterRetryMax(t *testing.T) {
+	var asked atomic.Int64
+	g, _ := listenedGateway(t, refusing(&listenedUpstream{}, "alice", "subscriptions/listen", &asked), time.Hour, nil)
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool { return asked.Load() >= 2 })
+}

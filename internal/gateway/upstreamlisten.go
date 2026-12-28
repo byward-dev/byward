@@ -20,9 +20,15 @@ import (
 // amended): it is held while the caller has a client stream open on this replica, a 2026-07-28 listen
 // or a 2025-11-25 GET stream, and hears the upstream's list changes for the caller's lists.
 type upstreamListen struct {
-	ids    []*resource.Identity // one per client stream of the caller's on this replica that holds it; no credential
-	authed bool                 // the caller has an identity: without authentication, none
+	holds  []*listenHold // one per client stream of the caller's on this replica that holds it
+	authed bool          // the caller has an identity: without authentication, none
 	stop   context.CancelFunc
+}
+
+// listenHold is one client stream's hold of its caller's upstream listen.
+type listenHold struct {
+	id        resource.Identity // the stream's; no credential
+	refusedAt time.Time         // when byward last answered a request as id itself (errProxyAnswered); zero for never
 }
 
 // upstreamListenParams are the params of an upstream listen: every list change byward tells clients
@@ -87,8 +93,8 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 			st.listenUpstream(ctx, sub, l)
 		})
 	}
-	held := &id
-	l.ids = append(l.ids, held)
+	held := &listenHold{id: id}
+	l.holds = append(l.holds, held)
 	released := false
 	return func() {
 		st.mu.Lock()
@@ -97,7 +103,7 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 			return
 		}
 		released = true
-		if l.ids = slices.DeleteFunc(l.ids, func(i *resource.Identity) bool { return i == held }); len(l.ids) == 0 {
+		if l.holds = slices.DeleteFunc(l.holds, func(h *listenHold) bool { return h == held }); len(l.holds) == 0 {
 			st.endListen(req.caller, l)
 		}
 	}
@@ -133,7 +139,7 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 	wait := newBackoff(st.retryFirst, st.retryMax)
 	saidLegacy := false
 	for {
-		id, authed, ok := st.acting(l)
+		held, authed, ok := st.acting(l)
 		if !ok {
 			if !pause(ctx, wait.failed()) {
 				return
@@ -152,7 +158,7 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 		}
 		as := req // as the identity acting picked, for the era probe as for the listen; never the first stream's
 		if authed {
-			as.r = req.r.WithContext(resource.WithIdentity(ctx, id))
+			as.r = req.r.WithContext(resource.WithIdentity(ctx, held.id))
 		}
 		legacy, err := st.isLegacy(st.c, as)
 		if err == nil && legacy {
@@ -172,11 +178,15 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 		began := time.Now()
 		refused := false
 		if err == nil {
-			refused, err = st.listenOnce(as, id, authed)
+			refused, err = st.listenOnce(as, held.id, authed)
 		}
 		switch {
 		case ctx.Err() != nil:
 			return
+		case authed && errors.Is(err, errProxyAnswered): // the next listen carries another stream's token, or waits
+			st.mu.Lock()
+			held.refusedAt = st.now()
+			st.mu.Unlock()
 		case refused:
 			st.mu.Lock()
 			st.noListenAt = st.now()
@@ -194,40 +204,51 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 	}
 }
 
-// acting is the newest identity among l's streams' that byward still acts for (ended), and ok when
+// acting is the hold of l with the newest identity that byward still acts for (ended), and ok when
 // there is one: two clients of one user hold one listen, and one's revoked grant does not end the
-// other's. Without authentication, there is none, and byward acts. Revoked is asked outside st.mu,
+// other's. An identity byward itself refused a request for, as when it can get no downstream token,
+// is passed over for retryMax: each try costs a token exchange and an audit record that no client
+// asked for. Without authentication, there is none, and byward acts. Revoked is asked outside st.mu,
 // where a stream may join l.
-func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed, ok bool) {
+func (st *upstreamState) acting(l *upstreamListen) (held *listenHold, authed, ok bool) {
+	now := st.now()
 	st.mu.Lock()
-	ids := make([]resource.Identity, 0, len(l.ids))
-	for _, i := range l.ids {
-		ids = append(ids, *i)
+	var holds []*listenHold
+	for _, h := range l.holds {
+		if h.refusedAt.IsZero() || now.Sub(h.refusedAt) >= st.retryMax {
+			holds = append(holds, h)
+		}
 	}
 	authed = l.authed
 	st.mu.Unlock()
 	if !authed {
-		return id, false, true
+		return &listenHold{}, false, true
 	}
-	now := st.now()
-	for _, i := range ids {
-		if (!ok || i.ExpiresAt.After(id.ExpiresAt)) && !ended(i, now, st.revoked) {
-			id, ok = i, true
+	for _, h := range holds { // a hold's id never changes
+		if (held == nil || h.id.ExpiresAt.After(held.id.ExpiresAt)) && !ended(h.id, now, st.revoked) {
+			held = h
 		}
 	}
-	return id, true, ok
+	return held, true, held != nil
 }
 
 // listenOnce holds one subscriptions/listen to the upstream for req's caller, whose request carries
 // id when authed (from acting), and hands heard the kind of each list change the upstream sends on
 // it, until it ends, req's context ends, or byward no longer acts for id (ended). refused is the
-// upstream refusing listens: HTTP 404 or 405, or a JSON-RPC "Method not found".
+// upstream refusing listens: HTTP 404 or 405, or a JSON-RPC "Method not found". An answer byward
+// wrote itself is no refusal of the upstream's, but errProxyAnswered.
 func (st *upstreamState) listenOnce(req request, id resource.Identity, authed bool) (refused bool, err error) {
 	sub, err := st.c.request(req, "subscriptions/listen", upstreamListenParams, "")
 	if err != nil {
 		return false, err
 	}
-	lctx, cancel := context.WithCancel(sub.Context()) // ctx's, through subContext
+	wctx, proxyAnswered := answer.WatchProxyAnswer(sub.Context()) // ctx's, through subContext
+	defer func() {
+		if proxyAnswered() {
+			refused, err = false, errProxyAnswered
+		}
+	}()
+	lctx, cancel := context.WithCancel(wctx)
 	defer cancel()
 	sw, done := st.c.streamed(sub.WithContext(lctx), maxListenBytes)
 	watch := make(chan struct{})
