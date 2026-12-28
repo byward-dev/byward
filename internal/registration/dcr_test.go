@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -363,13 +362,7 @@ func TestAClientWithInlineKeysAuthenticatesWithThem(t *testing.T) {
 	if resp := response(t, reg); resp["jwks"] == nil || resp["token_endpoint_auth_method"] != "private_key_jwt" {
 		t.Fatalf("response %v, want the registered keys and method", resp)
 	}
-	cl, err := r.Client(context.Background(), reg.ClientID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	form := e.assertion(t, e.cert, "PS256", map[string]any{"iss": reg.ClientID, "sub": reg.ClientID})
-	form.Set("client_id", reg.ClientID)
-	if _, err := cl.Authenticate(context.Background(), form, http.Header{}, audience, now); err != nil {
+	if err := e.authAs(t, r, reg.ClientID, e.cert, now); err != nil {
 		t.Fatalf("assertion signed with the registered key: %v", err)
 	}
 }

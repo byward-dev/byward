@@ -94,6 +94,20 @@ func (e *authEnv) assertion(t *testing.T, signer *fakeidp.Certificate, alg strin
 	return url.Values{"client_id": {"jwt"}, "client_assertion_type": {clientAssertionType}, "client_assertion": {s}}
 }
 
+// authAs looks id up in r and authenticates it at the given time with a PS256 assertion signed by
+// signer.
+func (e *authEnv) authAs(t *testing.T, r Registry, id string, signer *fakeidp.Certificate, at time.Time) error {
+	t.Helper()
+	cl, err := r.Client(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := e.assertion(t, signer, "PS256", map[string]any{"iss": id, "sub": id, "iat": at.Unix(), "exp": at.Add(2 * time.Minute).Unix()})
+	form.Set("client_id", id)
+	_, err = cl.Authenticate(context.Background(), form, http.Header{}, audience, at)
+	return err
+}
+
 // plusSecret and escapeSecret are secrets form-encoding changes, unlike goodSecret, whose %/ is no
 // escape: a + with no %, and a valid escape, %2B.
 const plusSecret, escapeSecret = "0123456789abcdef0123456789abcdef+/=plus", "0123456789abcdef0123456789abcdef%2Bescape"
