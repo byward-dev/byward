@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // listening reports whether a GET listener runs in any of upstream's sessions at g.
@@ -252,6 +253,58 @@ func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refusingGETs is l behind byward's own 405 to its first n GETs, every one when n is below 0, marked as
+// the relay marks the 405 it makes of an upstream's 401 or 403, or of a refused token exchange
+// (relay.Answer). asked counts the GETs so answered.
+func refusingGETs(l http.Handler, n int64, asked *atomic.Int64) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && (n < 0 || asked.Load() < n) {
+			asked.Add(1)
+			answer.MarkProxyAnswer(r.Context())
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		l.ServeHTTP(w, r)
+	})
+}
+
+// A 405 byward itself writes to a session's GET says nothing of whether the upstream offers a GET
+// stream: the listener asks again, and a later list change is heard (#1238).
+func TestAListenerWhoseGetBywardRefusedOnceHearsALaterChange(t *testing.T) {
+	l := &fakelegacy.Upstream{Notices: make(chan string)}
+	var asked atomic.Int64
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), refusingGETs(l, 1, &asked), func(c *Config) {
+		c.Resource, c.Changes, c.RetryFirst = "g", NewHub(), time.Millisecond
+	})
+	t.Cleanup(func() { _ = g.Close(context.Background()) })
+	changes, cancel := g.c.Changes.Subscribe("g", "user\x00u1")
+	defer cancel()
+	postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
+	l.Notices <- notice("tools")
+	if got, want := heardWithin(t, changes), (ListChange{Resource: "g", Caller: "user\x00u1", Upstream: "l", Kind: "tools"}); got != want || asked.Load() != 1 {
+		t.Errorf("heard %+v after %d refused GETs, want %+v after one", got, asked.Load(), want)
+	}
+}
+
+// A listener whose GETs byward keeps refusing backs off as from any failure, never in a tight loop:
+// each may cost a token exchange.
+func TestAListenerBacksOffWhileBywardRefusesItsGets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var asked atomic.Int64
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), refusingGETs(&fakelegacy.Upstream{}, -1, &asked), func(c *Config) {
+			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, time.Hour, NewHub(), time.Second, 4*time.Second
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
+		time.Sleep(12500 * time.Millisecond)
+		synctest.Wait()
+		if n := asked.Load(); n != 5 {
+			t.Errorf("%d GETs in 12.5 s, want 5: at 0, 1, 3, 7 and 11 s", n)
+		}
+	})
 }
 
 // A listener whose GET fails asks again after a backoff from RetryFirst, doubling up to RetryMax; one

@@ -116,6 +116,12 @@ What changed in each byward release, for the operators who run it. The format fo
   a token refresh the IdP's new token, and a sign-in callback logged a false "broker error" (no sign-in was
   lost). A request that hangs after its client left now holds the stop until its deadline, still within 25
   seconds.
+- **One refused GET no longer ends a 2025-11-25 upstream session's list-change notifications** ([#1238](https://github.com/byward-dev/byward/issues/1238)).
+  In gateway mode byward listens for list changes on a GET in each such session. When the upstream
+  answered that GET once with 401 or 403, or the caller's downstream token was refused, byward read its
+  own 405 as an upstream that offers no such stream, and never listened in that session again: its
+  clients saw a changed list only when their cached one expired. It now asks again, after 1 s and
+  then up to 30 s apart while refused.
 - **A registered client's `jwks_uri` is no longer fetched on every authentication** ([#1230](https://github.com/byward-dev/byward/pull/1230), [#1176](https://github.com/byward-dev/byward/issues/1176)).
   Each `/token` and `/revoke` request from a DCR client using `private_key_jwt` with a `jwks_uri`
   fetched that URL again, so the client could make byward fetch it on demand, up to the per-address

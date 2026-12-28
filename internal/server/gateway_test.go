@@ -20,6 +20,7 @@ import (
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
+	"github.com/byward-dev/byward/internal/downstream"
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/resource"
@@ -981,6 +982,49 @@ func TestAGatewayResourcesLegacyUpstreamsRequestOnItsGetStreamIsRefusedAndAudite
 	if want := `byward_gateway_upstream_request_refused_total{reason="no_call",resource="g",upstream="b"} 1`; !strings.Contains(internalMetrics(t, e.internal), want) {
 		t.Errorf("/metrics has no %s", want)
 	}
+}
+
+// Through the real relay, which answers a GET 405 for an upstream's 401 or 403: one such refusal does
+// not end a 2025-11-25 session's listening, so its next GET opens a stream (ADR-0036 §3, #1238).
+func TestAnUpstreamsRefusalOfASessionsGetIsAskedAgain(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true})
+			up := legacyUpstream()
+			up.Script = []int{status, http.StatusOK}
+			e.ups[resourceB].Handler = up.ServeHTTP
+			access, _ := e.tokenFor(gatewayResource)
+			readAnswer(t, e.modern(access, "tools/list", ""))
+			eventually(t, "the session's next GET to open a stream", func() bool { up.Lock(); defer up.Unlock(); return up.Tries == 2 && up.Open == 1 })
+		})
+	}
+}
+
+// A refused On-Behalf-Of exchange answers the session's GET in the proxy's name, before the upstream
+// sees it: once an exchange succeeds again, the listener's next GET opens a stream (#1238). Exchanged
+// tokens live shorter than downstream.Margin here, so none is cached and each request needs its own.
+func TestARefusedExchangeForASessionsGetIsAskedAgain(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, keys: map[string]map[string]any{"b": {"obo-scopes": []string{graphUserRead}}}})
+	up := legacyUpstream()
+	up.HoldOn, up.Hold, up.Entered = "notifications/initialized", make(chan struct{}), make(chan string, 1)
+	e.ups[resourceB].Handler = up.ServeHTTP
+	access, _ := e.tokenFor(gatewayResource)
+	e.fake.Set(fakeidp.WithTokenLifetime(downstream.Margin / 2))
+	listed := make(chan *httptest.ResponseRecorder, 1)
+	go func() { listed <- e.modern(access, "tools/list", "") }()
+	select {
+	case <-up.Entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session never opened")
+	}
+	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.ConsentRequired))
+	close(up.Hold) // the session is open: its list and its GET, in either order, are refused a token
+	readAnswer(t, <-listed)
+	eventually(t, "the exchanges of the list and the GET to be refused", func() bool {
+		return len(auditRecords(t, e.logs.String(), audit.DownstreamTokenRefused)) >= 2
+	})
+	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, nil))
+	eventually(t, "the session's next GET to open a stream", func() bool { up.Lock(); defer up.Unlock(); return up.Tries == 1 && up.Open == 1 })
 }
 
 // methodRequests are the requests up received for MCP method, in order.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // maxListenBytes bounds what one GET of a listener reads; past it, the listener opens another.
@@ -84,9 +85,9 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 		case ctx.Err() != nil:
 			return
 		case status == http.StatusMethodNotAllowed, status == http.StatusNotFound:
-			// 405: 2025-11-25, a server that offers no GET stream. 404: one with no GET route, or one
-			// that ended s, whose next request's 404 opens another session (call), with a listener of
-			// its own. Either way s is not asked again.
+			// The upstream's own (hear). 405: 2025-11-25, a server that offers no GET stream. 404: one
+			// with no GET route, or one that ended s, whose next request's 404 opens another session
+			// (call), with a listener of its own. Either way s is not asked again.
 			st.mu.Lock()
 			s.noStream = true
 			st.mu.Unlock()
@@ -156,7 +157,9 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 var errGETEnded = errors.New("its GET stream ended")
 
 // hear holds one GET in s, with id's identity, and hands heard the kind of each list_changed the
-// upstream sends on it, until the GET ends. It returns the GET's status, 0 for none. A request the
+// upstream sends on it, until the GET ends. It returns the GET's status, 0 for none: an answer byward
+// wrote itself, such as the 405 the relay makes of an upstream's 401 or 403 or of a refused token
+// exchange, says nothing of the upstream's GET stream, and is errProxyAnswered (#1238). A request the
 // upstream sends on it is answered in s (refuse): a ping with its result, anything else refused, an
 // elicitation too, since no call waits on this stream to route it to. The answer travels on the
 // GET's stream slot (withinCall), one at a time, so it needs no in-flight slot parked calls may hold.
@@ -169,7 +172,8 @@ func (st *upstreamState) hear(ctx context.Context, s *legacySession, id *resourc
 		return 0, err
 	}
 	sub.Header.Set("Accept", "text/event-stream")
-	gctx, cancel := context.WithCancel(sub.Context())
+	wctx, proxyAnswered := answer.WatchProxyAnswer(sub.Context())
+	gctx, cancel := context.WithCancel(wctx)
 	sw, done := st.c.streamed(sub.WithContext(gctx), maxListenBytes)
 	defer func() {
 		sw.abandon()
@@ -177,6 +181,9 @@ func (st *upstreamState) hear(ctx context.Context, s *legacySession, id *resourc
 		<-done
 	}()
 	<-sw.ready
+	if proxyAnswered() {
+		return 0, errProxyAnswered
+	}
 	if sw.status != http.StatusOK {
 		return sw.status, nil
 	}
