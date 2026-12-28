@@ -42,6 +42,7 @@ func TestOnlyBywardsOwnCapLeavesAnUpstreamOutAsBusy(t *testing.T) {
 // A call answered unavailable is busy only when byward's own cap refused it, or the list its upstream
 // was left out for (#1252); an upstream's own 503 is upstream_unavailable, as for a list.
 func TestOnlyBywardsOwnCapFailsACallAsBusy(t *testing.T) {
+	// The refusals of TestOnlyBywardsOwnCapLeavesAnUpstreamOutAsBusy (a 2nd copy).
 	ownCap := func(w http.ResponseWriter, r *http.Request) { answer.Busy(w, r, "1") }
 	upstreams503 := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "1")

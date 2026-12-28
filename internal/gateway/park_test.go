@@ -606,7 +606,7 @@ func TestAResumedCallItsClientGivesUpOnIsCancelled(t *testing.T) {
 
 // unavailableIn fails t unless out is the upstream l's unavailable answer to request 7 (postAs's ID)
 // in pk's kind's shape: a tool's result with isError, a prompt's or resource's JSON-RPC error -32603
-// and no result.
+// and no result; and ev was told Failed of it once, as FailedUnavailable (#1252).
 func unavailableIn(t *testing.T, pk parkKind, out map[string]any, ev *events) {
 	t.Helper()
 	res, _ := out["result"].(map[string]any)

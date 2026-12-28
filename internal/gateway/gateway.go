@@ -564,7 +564,7 @@ func unavailable(id json.RawMessage, k *Kind, upstream string) []byte {
 
 // Why a call is answered unavailable: a closed set, for the audit's reason (§15 as amended, #1252).
 const (
-	FailedUnavailable = "upstream_unavailable" // its upstream failed it, or was left out of the caller's list
+	FailedUnavailable = "upstream_unavailable" // its upstream failed it or was left out of the caller's list, or byward could not park it or relay its answer
 	FailedBusy        = "busy"                 // byward's own cap refused it, or that list, before the upstream (OmittedBusy)
 )
 

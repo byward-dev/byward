@@ -515,7 +515,8 @@ func TestEachGatewayUpstreamGetsOnlyItsOwnDownstreamToken(t *testing.T) {
 }
 
 // Each upstream of a gateway resource has its own admission (ADR-0036 §15): calls held by one
-// stuck upstream take none of another's slots, and its own next call gets the proxy's answer.
+// stuck upstream take none of another's slots, and its own next call gets the proxy's answer and is
+// audited as a failure, busy.
 func TestOneGatewayUpstreamsAdmissionDoesNotStallAnother(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
 	release, held := make(chan struct{}), make(chan struct{}, MaxInFlight)
@@ -543,6 +544,10 @@ func TestOneGatewayUpstreamsAdmissionDoesNotStallAnother(t *testing.T) {
 	}
 	if call := readAnswer(t, e.modern(access, "tools/call", "a_x")); !call.Result.IsError {
 		t.Errorf("a's next call with its slots taken: %+v, want the proxy's isError answer", call)
+	}
+	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled) // the held calls have none yet, so the last is that call's
+	if r := recs[len(recs)-1]; r["mcp_tool"] != "x" || r["upstream"] != "a" || r["outcome"] != audit.Failure || r["reason"] != "busy" {
+		t.Errorf("its record %v, want a's x, a failure with reason busy (#1252)", r)
 	}
 	if call := readAnswer(t, e.modern(access, "tools/call", "b_y")); call.Result.IsError || len(call.Result.Content) != 1 || call.Result.Content[0].Text != "called y" {
 		t.Errorf("b's call beside a full a: %+v, want b's answer", call)

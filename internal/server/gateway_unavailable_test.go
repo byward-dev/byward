@@ -3,12 +3,10 @@ package server
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/gateway"
 )
 
 // A call answered that its upstream is unavailable is audited as a failure with the reason
@@ -37,8 +35,9 @@ func TestACallToAnUnavailableUpstreamIsAuditedAsAFailure(t *testing.T) {
 			} {
 				step.before()
 				seen := len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled))
-				if w := e.modern(access, c.method, c.asked); w.Code != http.StatusOK {
-					t.Fatalf("%s: answered %d %s, want 200", step.name, w.Code, w.Body)
+				w := e.modern(access, c.method, c.asked)
+				if told := strings.Contains(w.Body.String(), "The upstream b is temporarily unavailable"); w.Code != http.StatusOK || told != (step.reason != nil) {
+					t.Fatalf("%s: answered %d %s, want 200, and that b is unavailable only when it is", step.name, w.Code, w.Body)
 				}
 				if n := len(methodRequests(e.ups[resourceB], c.method)); n != step.sent {
 					t.Fatalf("%s: b has got %d calls, want %d", step.name, n, step.sent)
@@ -49,7 +48,7 @@ func TestACallToAnUnavailableUpstreamIsAuditedAsAFailure(t *testing.T) {
 				}
 				if r := recs[0]; r["outcome"] != step.outcome || r["reason"] != step.reason || r["status"] != float64(http.StatusOK) ||
 					r["upstream"] != "b" || r[c.field] != c.own || r["mcp_name"] != c.asked {
-					t.Errorf("%s: record %v; want outcome %v, reason %v, status 200, upstream b, %s %s", step.name, r, step.outcome, step.reason, c.field, c.own)
+					t.Errorf("%s: record %v; want outcome %v, reason %v, status 200, upstream b, %s %s, mcp_name %s", step.name, r, step.outcome, step.reason, c.field, c.own, c.asked)
 				}
 			}
 		})
@@ -65,15 +64,14 @@ func TestACallItsClientGaveUpOnIsNotAuditedAsItsUpstreamsFailure(t *testing.T) {
 	ctx, giveUp := context.WithCancel(context.Background())
 	defer giveUp()
 	e.ups[resourceB].Handler = func(_ http.ResponseWriter, r *http.Request) { giveUp(); <-r.Context().Done() }
-	r := httptest.NewRequestWithContext(ctx, http.MethodPost, gatewayResource, strings.NewReader(
-		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"`+gateway.Version+`"}}}`))
-	r.Header = mcpHeader(access)
-	r.Header.Set("MCP-Protocol-Version", gateway.Version)
-	r.Header.Set("Mcp-Method", "tools/call")
-	r.Header.Set("Mcp-Name", "b_y")
-	e.public.ServeHTTP(httptest.NewRecorder(), r)
+	public := e.public
+	e.public = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { public.ServeHTTP(w, r.WithContext(ctx)) })
+	e.modern(access, "tools/call", "b_y")
+	if n := len(methodRequests(e.ups[resourceB], "tools/call")); n != 1 {
+		t.Fatalf("b got %d calls, want the one its client gave up on", n)
+	}
 	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
-	if last := recs[len(recs)-1]; last["mcp_tool"] != "y" || last["outcome"] != audit.Success || last["reason"] != nil {
+	if last := recs[len(recs)-1]; last["upstream"] != "b" || last["mcp_tool"] != "y" || last["outcome"] != audit.Success || last["reason"] != nil {
 		t.Errorf("record %v, want b's y, a success with no reason", last)
 	}
 }

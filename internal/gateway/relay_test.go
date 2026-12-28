@@ -444,7 +444,7 @@ func (b *brokenRelay) TakeOutcome(ctx context.Context, r store.RelayRound, now t
 // A call answered at another replica than the one holding it, and then answered unavailable, is told
 // to Failed at the replica its client reached, once and with its routing, as one resumed where it is
 // held is (#1252): its upstream failed it there, the store took no answer, or its outcome is unreadable.
-func TestACallThatFailsAfterItsAnswerAtAnotherReplicaIsToldThere(t *testing.T) {
+func TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		fault func(relay *brokenRelay, other func() *Gateway, c *Config)
