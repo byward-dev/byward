@@ -10,7 +10,8 @@ git:
   prerelease_suffix: "-"
 
 snapshot:
-  version_template: "{{ incpatch .Version }}-snapshot.{{ .ShortCommit }}"
+  # The g, as in git describe, keeps a hash of digits only with a leading zero (0616512) valid SemVer (#1257).
+  version_template: "{{ incpatch .Version }}-snapshot.g{{ .ShortCommit }}"
 
 metadata:
   mod_timestamp: "{{ .CommitTimestamp }}"
