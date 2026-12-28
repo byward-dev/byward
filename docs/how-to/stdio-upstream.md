@@ -264,16 +264,22 @@ stdio upstream, one with isolation `off` included, inside any isolated upstream'
 another resource's included, such as
 `node /srv/shared/tools/server.js` with `/srv/shared:rw`: one upstream process could rewrite the
 file, and the next process, another user's, would run what it wrote. An argument is code when it is
-executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar` or `.wasm`, in any case. Any other file is data
+executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar`, `.wasm`, `.dll`, `.tsx` or `.jsx`, in any case. An argument counts as a path when it is absolute, relative to byward's working
+directory, which the process inherits (`node server.js`), or the absolute value of a `--flag=/path`
+argument (`--script=/srv/shared/x.js`). Any other file is data
 and is allowed, such as `--db-path /srv/shared/app.db` for a server that writes its database, and
 so is a directory argument, such as a filesystem server's root. Keep code on a read-only path, such
 as `/opt/tools`, and `:rw` for data. byward cannot tell code from data in general, so it does not
-catch a script with another name and no execute bit, an argument that is not a bare absolute path
-(`--script=/srv/shared/x.js`), or a module the server loads once it runs: don't keep any of those
-under a `:rw` path either. The check reads the file at each start, so a process that makes a data
-file executable there makes the next start refuse, naming the file. If your share shows every file
-executable, the check refuses data arguments there: mount it with noexec semantics or keep data
-outside `:rw`.
+catch a script with another name and no execute bit, a path inside an argument in another form
+(`--script /srv/shared/x.js` is checked, `-s/srv/shared/x.js` is not), a module the server loads
+once it runs, or a directory the program runs as code: `python /srv/shared/app` (its
+`__main__.py`), `node /srv/shared/app` (its `package.json` main or `index.js`), `uv run --directory`,
+`npm --prefix` or `dotnet run --project` pointing there. Don't keep any of those under a `:rw` path
+either. The check reads the file at each start, so a process that makes a data
+file executable there makes the next start refuse, naming the file. The check reads the mode bits the file system reports, and
+`noexec` does not clear them. If your share shows every file executable, as a CIFS mount of a server
+without the Unix extensions does, the check refuses data arguments there: mount it with the bits
+cleared (for CIFS, `file_mode=0660,dir_mode=0770`, see mount.cifs(8)) or keep data outside `:rw`.
 
 **byward's own files.** byward refuses an extra path, or a command directory, that holds or sits
 inside its keys, store, secret files or temporary directory. The secret files include each static

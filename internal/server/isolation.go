@@ -309,13 +309,41 @@ func refuseRewritable(u *config.Upstream, h isolationHost, writable []writablePa
 			}
 		}
 	}
+	for _, p := range argumentPaths(u.Command) {
+		if resolved, err := h.resolve(p); err == nil {
+			if err := rewritable(stdio.CommandPath{Path: p}, false, resolved, writable); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
+}
+
+// argumentPaths are the files an argument names that CommandPaths leaves out, which an interpreter
+// may run all the same: a relative argument, against byward's working directory, which the process
+// inherits (node server.js), and the absolute value of a --flag=/path argument. Each is absolute.
+func argumentPaths(argv []string) []string {
+	var out []string
+	for _, a := range argv[min(1, len(argv)):] {
+		if strings.Contains(a, stdio.SessionDirPlaceholder) {
+			continue
+		}
+		if _, v, ok := strings.Cut(a, "="); ok && filepath.IsAbs(v) {
+			out = append(out, v)
+		}
+		if !filepath.IsAbs(a) {
+			if abs, err := filepath.Abs(a); err == nil {
+				out = append(out, abs)
+			}
+		}
+	}
+	return out
 }
 
 // codeExtensions name the scripts and modules an interpreter runs (#1198): an argument with one, or
 // with an execute bit, inside a read-write extra path is refused. Any other file there is data, such
 // as a database the server writes. Compared without case.
-var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".pyc", ".pyz", ".sh", ".bash", ".zsh", ".rb", ".pl", ".php", ".jar", ".wasm"}
+var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".pyc", ".pyz", ".sh", ".bash", ".zsh", ".rb", ".pl", ".php", ".jar", ".wasm", ".dll", ".tsx", ".jsx"}
 
 // rewritable refuses a command path inside one of writable (#1198): the command itself, or an
 // argument file that is code, executable or named as a script (codeExtensions). One process could

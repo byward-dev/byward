@@ -183,11 +183,13 @@ in the issue's Evidence section.
      so its own `:rw` entries impose nothing; without Landlock nothing is confined and nothing is
      checked. An argument
      is code when it has an execute bit or one fixed list of script and module extensions, in any
-     case (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar` or `.wasm`). Any other file is data, as a database the server
+     case (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar`, `.wasm`, `.dll`, `.tsx` or `.jsx`). Any other file is data, as a database the server
      writes under `:rw` must be, and still works, as does a directory argument. byward cannot tell
-     code from data in general: a script with another name and no execute bit, an argument that is
-     not a bare absolute path (`--script=/srv/x.js`), and a file the server loads once it runs are
-     not checked (Known gaps). Code goes on a read-only path; `:rw` is for data.
+     code from data in general: a script with another name and no execute bit, a path inside an
+     argument in a form other than an absolute path, a path relative to byward's working directory
+     (which the process inherits) or a `--flag=/path` value, a directory the program runs as code
+     (`python /srv/app`, `node /srv/app`), and a file the server loads once it runs are not checked
+     (Known gaps). Code goes on a read-only path; `:rw` is for data.
    - `HOME` and `TMPDIR` are `{session_dir}/home` and `{session_dir}/tmp`. With isolation on, the
      operator's env file may not set them: startup refuses it, naming the variable. A `HOME` outside
      the rules would fail at a server's first write, in a way that names no cause.

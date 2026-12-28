@@ -244,6 +244,7 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 		}
 	}
 	script, db := fileIn(t, tools, "server.js"), fileIn(t, tools, "app.db")
+	t.Chdir(tools) // byward's working directory, which a process inherits: a relative argument names a file there
 	server, tool := executableIn(t, bin, "shared-server"), executableIn(t, tools, "tool")
 	// Links inside the :rw path to code outside it, which any process there could repoint: to a
 	// script, to the shell as the command, and a directory on the script's path.
@@ -351,6 +352,10 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 		{"a chain of 30 links outside a :rw path before one in it", rw, nil, false, []string{"/bin/sh", deepStart}, nil, "the argument " + deepStart + " is named as a script (.sh)" + inShared},
 		{"a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", dotDot}, nil, "the argument " + dotDot + " is named as a script (.js)" + inShared},
 		{"a link whose relative target has a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", viaRel}, nil, "the argument " + viaRel + " is named as a script (.js)" + inShared},
+		{"a relative script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "server.js"}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a ./ script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "./server.js"}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a script given as a --flag=/path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=" + script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a relative data argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "app.db", "--db=" + db}, nil, ""},
 		{"an executable FIFO in a :rw path", rw, nil, false, []string{"/bin/sh", fifo}, nil, ""},
 		{"a FIFO named as a script in a :rw path", rw, nil, false, []string{"/bin/sh", fifoScript}, nil, "the argument " + fifoScript + " is named as a script (.py)" + inShared},
 		{"a script name in a :rw path linking to a FIFO outside", rw, nil, false, []string{"/bin/sh", fifoLink}, nil, "the argument " + fifoLink + " is named as a script (.js)" + inShared},
@@ -370,7 +375,7 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 	}
 	// Every extension the docs list, written out rather than read from codeExtensions, so one dropped
 	// there fails its row; and two in another case.
-	for _, ext := range []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".pyc", ".pyz", ".sh", ".bash", ".zsh", ".rb", ".pl", ".php", ".jar", ".wasm", ".PY", ".Js"} {
+	for _, ext := range []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".pyc", ".pyz", ".sh", ".bash", ".zsh", ".rb", ".pl", ".php", ".jar", ".wasm", ".dll", ".tsx", ".jsx", ".PY", ".Js"} {
 		named := fileIn(t, tools, "code"+ext)
 		cases = append(cases, row{"an argument named " + ext, nil, rw, false, []string{"/bin/sh", named}, nil,
 			"the argument " + named + " is named as a script (" + ext + ")" + inShared})

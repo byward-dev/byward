@@ -80,11 +80,12 @@ naming the path, instead of being allowed the link's target.
 
 ## v0.10: a stdio command or script inside a `:rw` isolation path stops startup
 
-With Landlock available, a stdio command, or an argument that is an absolute path to code,
+With Landlock available, a stdio command, or an argument that names code (an absolute path, a
+path relative to byward's working directory, or a `--flag=/path` value),
 inside any isolated upstream's `:rw` extra path stops startup, whatever the mode of the upstream
 that runs it, `off` included, and `byward check --offline` reports it,
 naming the path, why it is code and the setting that lists it read-write (#1198). An argument is
-code when it is executable or named as a script or module (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar` or `.wasm`, in any case). This holds for any
+code when it is executable or named as a script or module (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar`, `.wasm`, `.dll`, `.tsx` or `.jsx`, in any case). This holds for any
 isolated upstream's `:rw` path, another resource's or a gateway upstream's included. With
 `/srv/shared:rw` and `node /srv/shared/tools/server.js`, one upstream process could rewrite
 `server.js` and the next process, another user's, would run it. Move the code to a path listed
