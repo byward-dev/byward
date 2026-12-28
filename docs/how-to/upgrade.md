@@ -150,10 +150,32 @@ With the Helm chart on PostgreSQL, which rolls its replicas, scale the release t
 stops startup, and `byward check --offline` reports it (#1106), as the roles and groups claims
 already did. Such a claim never identified a user: with `nonce`, `jti` or `at_hash` a user had a new
 identity, and lost their grants, at each sign-in; with `exp`, `iat`, `nbf`, `auth_time` or `amr`,
-which are not strings, nobody could sign in; with `iss`, `aud` or `azp` every user of the IdP was one
-user (an `aud` sent as a list let nobody sign in). Set it back to `sub`, the default, or to the
-claim your IdP identifies each user by, such as `oid`. Users keyed by the old claim sign in again
-under the new one. Run `byward check --offline` with the new release's image before you switch.
+which are not strings, nobody could sign in; with `iss`, `aud` or `azp` every user of the IdP was
+one user (an `aud` sent as a list let nobody sign in). Set it back to `sub`, the default, or to the
+claim your IdP identifies each user by, such as Entra's `oid`. Users keyed by the old claim sign in
+again under the new one. An access token already issued keeps the old user key until it expires,
+within an hour; `byward revoke-user` with the old claim's value, run once the setting is changed,
+ends it within seconds ([revoke access](revoke-access.md#one-user)). Run `byward check --offline`
+with the new release's image before you switch.
+
+## v0.10: a subject claim that many users share stops startup
+
+`BYWARD_OIDC_SUBJECT_CLAIM` set to `hd` (a Google Workspace domain), `tid` (an Entra tenant),
+`org_id` or `org_name` (an Auth0 Organization), or `organization` (a Keycloak one) stops startup,
+and `byward check --offline` reports it (#1256). Every user of that domain, tenant or organization
+was one user, sharing grants, consent and stdio processes. Set it back to `sub`, the default. Users
+sign in again under the new claim.
+
+**Access tokens already issued** keep the shared user key until they expire, within an hour. To end
+them within seconds, run `byward revoke-user` with the shared value, such as the domain, once the
+setting is changed ([revoke access](revoke-access.md#one-user)).
+
+To admit only one organization's users:
+- **Google Workspace:** `BYWARD_GATE_HOSTED_DOMAINS` with `BYWARD_IDP=google` ([access gate](access-gate.md)).
+- **Entra:** the issuer of a single tenant already limits sign-in to that tenant, or use
+  `BYWARD_IDP=entra`. `BYWARD_GATE_TENANTS` works only with `BYWARD_IDP=entra`.
+
+Run `byward check --offline` with the new release's image before you switch.
 
 ## v0.10: an isolated stdio process cannot change file metadata
 

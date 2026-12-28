@@ -161,6 +161,11 @@ func parseEntraClientID(val Value) (string, error) {
 // for logout. amr is an array of strings, so it would otherwise be read as roles without an error.
 var protocolClaims = []string{"iss", "sub", "aud", "azp", "exp", "iat", "nbf", "jti", "nonce", "auth_time", "acr", "amr", "sid", "at_hash", "c_hash"}
 
+// sharedClaims are claims about the user that name their organization, so all its users share the
+// value: hd, a Google Workspace domain; tid, an Entra tenant; org_id and org_name, an Auth0
+// Organization; organization, a Keycloak one.
+var sharedClaims = []string{"hd", "tid", "org_id", "org_name", "organization"}
+
 // oidcIdP reads the generic OIDC adapter's settings (ADR-0011 §2).
 func (c *Config) oidcIdP(v *Values) []error {
 	var errs []error
@@ -246,26 +251,33 @@ func parseClaimName(val Value, example string) (string, error) {
 	return raw, nil
 }
 
-// A userClaim is what a claim setting reads about the user: the one protocol claim it may name, and
-// why the others are refused.
-type userClaim struct{ allowed, why string }
+// A userClaim is what a claim setting reads about the user: the one protocol claim it may name, why
+// the others are refused, and whether the claim must be one user's alone (never one of sharedClaims).
+type userClaim struct {
+	allowed, why string
+	oneUser      bool
+}
 
 var (
 	// aud holds our client ID, so a gate on it would admit every user of the IdP.
 	gateClaim = userClaim{why: "not roles or groups; name the claim the IdP sends them in"}
 	// nonce, jti or at_hash would give a user a new identity at each sign-in; exp, iat, nbf,
 	// auth_time or amr is not a string, so nobody would sign in; iss, aud or azp would make every
-	// user of the IdP one user, sharing grants, consent and stdio processes (#1106).
-	subjectClaim = userClaim{allowed: "sub", why: "not the user's own; name the claim the IdP identifies each user by, such as sub or oid"}
+	// user of the IdP one user, sharing grants, consent and stdio processes (#1106), and a shared
+	// claim would do that to every user of an organization (#1256).
+	subjectClaim = userClaim{allowed: "sub", oneUser: true, why: "not the user's own; name the claim the IdP identifies each user by, such as sub or oid"}
 )
 
 // parseUserClaimName reads a claim about the user (the subject, roles or groups): a claim name, and
 // never one of the sign-in itself (protocolClaims) but the one the setting allows, which is shown,
-// since it is one of that fixed list.
+// since it is one of that fixed list. A claim that must be one user's is not one of sharedClaims.
 func parseUserClaimName(val Value, example string, claim userClaim) (string, error) {
 	name, err := parseClaimName(val, example)
 	if err == nil && name != claim.allowed && slices.Contains(protocolClaims, name) {
 		return "", refusedMeaning(val, whole, name, "a claim name such as "+example, "it is a claim of the sign-in itself, "+claim.why)
+	}
+	if err == nil && claim.oneUser && slices.Contains(sharedClaims, name) {
+		return "", refusedMeaning(val, whole, name, "a claim name such as "+example, "it is a claim more than one user shares, "+claim.why)
 	}
 	return name, err
 }

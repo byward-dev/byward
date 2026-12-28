@@ -217,6 +217,31 @@ func TestTheSubjectClaimSettingIsReadAsNamed(t *testing.T) {
 	}
 }
 
+// A claim whose value many users share is refused as the subject: with hd (a Google Workspace domain),
+// tid (an Entra tenant), org_id or org_name (an Auth0 Organization) or organization (a Keycloak one),
+// every user of that domain, tenant or organization would be one user (#1256). As the roles or groups
+// claim it merges nobody, so those settings accept it. The list is the test's own, not the code's.
+func TestAClaimSharedByManyUsersIsRefusedOnlyAsTheSubjectClaim(t *testing.T) {
+	for _, claim := range []string{"hd", "tid", "org_id", "org_name", "organization"} {
+		t.Run("subject="+claim, func(t *testing.T) {
+			_, err := loadOIDC(t, with("BYWARD_OIDC_SUBJECT_CLAIM="+claim))
+			want := "BYWARD_OIDC_SUBJECT_CLAIM: want a claim name such as sub; got " + claim + ": it is a claim more than one user shares, not the user's own; name the claim the IdP identifies each user by, such as sub or oid"
+			if !isConfigError(err) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want a configuration error containing %q", err, want)
+			}
+		})
+		t.Run("roles and groups="+claim, func(t *testing.T) {
+			c, err := loadOIDC(t, with("BYWARD_OIDC_ROLES_CLAIM="+claim, "BYWARD_OIDC_GROUPS_CLAIM="+claim))
+			if err != nil {
+				t.Fatalf("err = %v, want %s accepted", err, claim)
+			}
+			if c.OIDCRolesClaim != claim || c.OIDCGroupsClaim != claim {
+				t.Fatalf("roles claim %q, groups claim %q; want %s for both", c.OIDCRolesClaim, c.OIDCGroupsClaim, claim)
+			}
+		})
+	}
+}
+
 // Entra's roles and groups claims are fixed, so naming others with Entra refuses to start, even
 // when the name is the default (#286).
 func TestTheRolesAndGroupsClaimSettingsAreRefusedWithEntra(t *testing.T) {

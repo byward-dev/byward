@@ -66,6 +66,13 @@ What changed in each byward release, for the operators who run it. The format fo
   modes or times, gets the same error, and a 32-bit or x32 program is killed. The way out, per upstream,
   is `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, which turns off only this filter, with a warning at
   every start. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
+- **A subject claim that many users share stops startup** ([#1256](https://github.com/byward-dev/byward/issues/1256)).
+  `BYWARD_OIDC_SUBJECT_CLAIM` accepted `hd` (a Google Workspace domain), `tid` (an Entra tenant),
+  `org_id` and `org_name` (an Auth0 Organization), and `organization` (a Keycloak one), which made
+  every user of that domain, tenant or organization one user, sharing grants, consent and stdio
+  processes. It now refuses them. The roles and groups claims still accept them, since they merge
+  nobody there. See
+  [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-that-many-users-share-stops-startup).
 
 ### Fixed
 

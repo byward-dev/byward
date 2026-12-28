@@ -93,3 +93,20 @@ identity at each sign-in; `exp`, `iat`, `nbf`, `auth_time` or `amr` is not a str
 signs in; and `iss`, `aud` or `azp` makes every user of the IdP one user, sharing grants, consent
 and stdio processes (an `aud` sent as a list lets nobody sign in). A deployment that named one
 stops starting, so this is a breaking change.
+
+## Amendment 2026-12-28 (#1256): the subject claim refuses a claim many users share
+
+`BYWARD_OIDC_SUBJECT_CLAIM` also refuses the claims that name a user's organization (`sharedClaims`,
+`internal/config/config_idp.go`): `hd`, a Google Workspace domain; `tid`, an Entra tenant;
+`org_id` and `org_name`, an Auth0 Organization
+([Auth0: organizations in tokens](https://auth0.com/docs/manage-users/organizations/using-tokens));
+and `organization`, a Keycloak one, which its Organization Membership mapper sends as a single string
+when Multivalued is off.
+Every user of the organization has the same value, so as the user key it makes them one user, sharing
+grants, consent and stdio processes. The roles and groups claims still accept them, because there they
+merge nobody: those settings read only an array of strings (ADR-0030), so a claim sent as a string
+gives no role or group. To admit one Google Workspace domain, use `BYWARD_GATE_HOSTED_DOMAINS`.
+
+The list holds the names of the providers byward documents. Any other claim that many users share is
+still accepted ([known gaps](../security-posture.md#known-gaps)). A deployment that named one of the
+five stops starting, so this is a breaking change.
