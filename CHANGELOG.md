@@ -173,6 +173,7 @@ What changed in each byward release, for the operators who run it. The format fo
   recorded as 499, and one waiting when byward shuts down is answered 503, without asking the IdP. A
   reused refresh token, or a refresh by a denied or refused client, now revokes the grant at once
   instead of after a refresh of it in flight; that refresh then gets no usable token.
+
 - **A slow IdP no longer shortens the refresh grace** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
   `BYWARD_REFRESH_GRACE` ran from the start of the refresh that rotated the token, not from the
   rotation. When the IdP took 10 seconds, a client that retried a lost answer 25 seconds after the
