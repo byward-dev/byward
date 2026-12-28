@@ -178,7 +178,12 @@ decides something):
        `initialize` was probed again at each request, and concurrent requests each probed. A floor that
        only kept the verdict against drops pinned a mistaken one for every caller: an upstream
        that refuses one caller alone, or refuses for a moment, made every caller's `initialize` fail
-       for the floor (the Fable review of #1220).
+       for the floor (the Fable review of #1220). _Trade-off:_ a refused caller may lose one request
+       per incident: after a 2 s blip of 404s it fails at most 1 of its next 60 lists (28 of 60 when
+       the refusal held it for the whole floor), and beside a caller a 2026-07-28 upstream refuses
+       alone, another fails at most 1 list (112 of 112 when the floor only kept the verdict against
+       drops). Clients retry a failed list; losing none would need a retry in the request path, or
+       a probe at each refused request.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the
