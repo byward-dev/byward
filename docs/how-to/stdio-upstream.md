@@ -252,7 +252,9 @@ opens only the paths above. But it can change the mode and times of files it can
   next start then fails;
 - another user's `{session_dir}`, of any upstream.
 
-Other upstreams stay refused. Startup and `doctor` warn while it is `allow`. It is refused with
+Mount the keys and secret files read-only where you can: the change then fails with "read-only file
+system". A read-only keys directory needs `BYWARD_STORE_COUNTER_FILE` set elsewhere
+([Deploy](deploy.md)). Other upstreams stay refused. Startup and `doctor` warn while it is `allow`. It is refused with
 `BYWARD_STDIO_ISOLATION=off`. On a host without Landlock, `auto` isolates nothing and the setting changes
 nothing.
 
@@ -264,7 +266,9 @@ fails, and `on` refuses to start.
 starts its own session (`setsid`) or group outlives the stop of its process. On Linux byward is a
 child subreaper: such a descendant becomes byward's child when its parent ends, and byward's
 shutdown kills it (#1183). Until the shutdown it keeps running. At the shutdown's deadline, or on a
-second stop signal, byward tries for 100 ms and can miss one. byward never kills a child it had before
+second stop signal, byward tries for 100 ms and can miss one. A descendant that keeps starting a child
+and exiting can outrun it: every stop then takes the shutdown's whole time, and the last ones still
+outlive byward. `descendants` in the log counts what was killed, not what was left. byward never kills a child it had before
 it started its upstreams, such as a helper your entrypoint script starts before `exec byward`; it takes
 a process handed to it later for an upstream's, so as PID 1 its stop also ends what a `docker exec`
 leaves running. Run byward in a container, as PID 1 or under

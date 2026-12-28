@@ -314,6 +314,13 @@ func TestAGatewayUpstreamsFileMetadataSettingIsItsAloneAndNamedInTheWarning(t *t
 		if allowed && (!strings.HasPrefix(warned[0].message, "stdio upstream a may change") || !strings.HasPrefix(warned[0].setting, "BYWARD_RESOURCES_FILE: resource ") || !strings.HasSuffix(warned[0].setting, "upstream a: stdio-isolation-file-metadata")) {
 			t.Errorf("the warning is %+v, want one naming upstream a and its setting", warned[0])
 		}
+		if !allowed { // where seccomp(2) is refused, the way out is b's own setting too
+			h := hostIsolation()
+			h.filter = func() error { return syscall.EPERM }
+			if _, findings, err := planIsolation(e.cfg, u, h); err != nil || findings[0].status != doctor.Fail || !strings.Contains(findings[0].fix, "upstream b: stdio-isolation-file-metadata to allow") {
+				t.Errorf("b with a refused filter: %+v, %v; want a failure whose fix names b's own setting", findings, err)
+			}
+		}
 	}
 	if !planned["a"] || !planned["b"] {
 		t.Fatalf("planned %v, want upstreams a and b", planned)

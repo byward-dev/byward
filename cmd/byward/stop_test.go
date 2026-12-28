@@ -77,7 +77,7 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 			cmd := exec.Command(args[0], args[1:]...) //nolint:gosec // G204: this test binary, run as byward
 			addr, _ := startByward(t, cmd, "BYWARD_STDIO_ISOLATION_PATHS="+pidDir+":rw")
 			upstream := 0
-			for deadline := time.Now().Add(10 * time.Second); upstream == 0; time.Sleep(20 * time.Millisecond) {
+			for deadline := time.Now().Add(10 * time.Second); upstream <= 1; time.Sleep(20 * time.Millisecond) {
 				if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
 					upstream, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 				}

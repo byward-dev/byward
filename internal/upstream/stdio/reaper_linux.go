@@ -59,12 +59,20 @@ func children() []child {
 	return out
 }
 
+// The system calls killChild signals with; tests replace them, as a kernel or a seccomp profile that
+// refuses pidfds would.
+var (
+	pidfdOpen       = unix.PidfdOpen
+	pidfdSendSignal = unix.PidfdSendSignal
+	killPID         = syscall.Kill
+)
+
 // killChild sends SIGKILL to p if it is still a child of byward, and reports whether it did. The pidfd
 // is opened before p is checked, so it pins the process that was checked: a PID reused in between is
 // never signalled. Where the kernel has no pidfds (before 5.3), or a seccomp profile refuses them, p is
 // checked and its PID signalled; only a PID reused between those two calls could then be hit.
 func killChild(p process) bool {
-	fd, err := unix.PidfdOpen(p.pid, 0)
+	fd, err := pidfdOpen(p.pid, 0)
 	if err == nil {
 		defer func() { _ = unix.Close(fd) }()
 	}
@@ -72,14 +80,14 @@ func killChild(p process) bool {
 		return false
 	}
 	if err == nil {
-		if err = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err == nil || errors.Is(err, unix.ESRCH) {
+		if err = pidfdSendSignal(fd, unix.SIGKILL, nil, 0); err == nil || errors.Is(err, unix.ESRCH) {
 			return err == nil
 		}
 		if !isChild(p) { // again: the PID, not the pidfd, is signalled next
 			return false
 		}
 	}
-	return syscall.Kill(p.pid, syscall.SIGKILL) == nil
+	return killPID(p.pid, syscall.SIGKILL) == nil
 }
 
 // isChild reports whether p, not a later process with its PID, is a child of byward.

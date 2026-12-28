@@ -692,9 +692,11 @@ func (m *Manager) killOrphans(ctx context.Context) error {
 // killAllNow is the Reaper's killAllNow, logged.
 func (m *Manager) killAllNow() { m.logKilled(m.cfg.Reaper.killAllNow()) }
 
+// logKilled names no upstream: the Reaper is every Manager's, and the first to stop kills what any of
+// their processes left.
 func (m *Manager) logKilled(n int) {
 	if n > 0 {
-		m.log.Info("killed upstream descendants outside their process group", "descendants", n)
+		m.cfg.Log.Info("killed upstream descendants outside their process group", "descendants", n)
 	}
 }
 

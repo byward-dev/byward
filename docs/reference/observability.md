@@ -307,7 +307,8 @@ SIGTERM and finally SIGKILL to its process group, each after 5 s; the process ho
 has exited. When byward shuts down, a process group still there at the shutdown's deadline is killed at once. On
 Linux, a descendant that left its process group (`setsid`) becomes byward's child when its parent ends; once every
 process has exited, the shutdown kills those descendants and logs `killed upstream descendants outside their process
-group` with `upstream` and `descendants`, how many (#1183).
+group` with `descendants`, how many it killed, of any upstream (#1183). It names no upstream, and does not say how
+many were left. A second stop signal, or several upstreams stopping at once, can log it more than once.
 
 ### stdio upstream stop reasons
 

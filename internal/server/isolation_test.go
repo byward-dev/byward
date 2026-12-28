@@ -737,8 +737,9 @@ func TestARefusedSeccompFilterFailsThePlanNamingTheContainersProfile(t *testing.
 			t.Errorf("auto: %+v still says processes are isolated", f)
 		}
 	}
-	if _, _, err := planIsolationFor(t, "on", h); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION is on, but ") || !strings.Contains(err.Error(), why) {
-		t.Errorf("on: %v, want a refusal naming the profile", err)
+	if _, _, err := planIsolationFor(t, "on", h); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION is on, but ") || !strings.Contains(err.Error(), why) ||
+		!strings.Contains(err.Error(), "set BYWARD_STDIO_ISOLATION_FILE_METADATA to allow") {
+		t.Errorf("on: %v, want a refusal naming the profile and the setting that needs no filter", err)
 	}
 	if _, findings, err := planIsolationFor(t, "off", h); err != nil || len(findings) != 1 || findings[0].status != doctor.Warn {
 		t.Errorf("off: %+v, %v; want only the off warning", findings, err)

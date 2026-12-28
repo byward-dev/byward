@@ -33,7 +33,7 @@ func TestAStopEndsAnUpstreamDescendantInASessionOfItsOwn(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", `"$1" sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > "$0"; exec sleep 1000`, pidFile, setsid) //nolint:gosec // G204: this test binary, run as byward
 	_, logs := startByward(t, cmd, "BYWARD_STDIO_ISOLATION_PATHS="+pidDir+":rw")
 	detached := 0 // read as TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce reads its PID file
-	for deadline := time.Now().Add(10 * time.Second); detached == 0; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); detached <= 1; time.Sleep(20 * time.Millisecond) {
 		if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
 			detached, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		}

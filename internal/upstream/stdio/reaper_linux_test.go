@@ -5,6 +5,7 @@ package stdio
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,6 +70,21 @@ func orphaned(t *testing.T, p *Process) int {
 	return pid
 }
 
+// detachedTree has p start a child in a session of its own that starts a grandchild in another, and
+// returns their PIDs. Both are killed when the test ends.
+func detachedTree(t *testing.T, p *Process) (child, grandchild int) {
+	t.Helper()
+	answer := call(t, p, "detachtree")
+	if n, err := fmt.Sscanf(answer, "%d %d", &child, &grandchild); n != 2 || err != nil || child <= 1 || grandchild <= 1 {
+		t.Fatalf("detachtree answered %q, want a child's and a grandchild's PID", answer) // and kill nothing: kill(0) is this test's own group
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(child, syscall.SIGKILL)
+		_ = syscall.Kill(grandchild, syscall.SIGKILL)
+	})
+	return child, grandchild
+}
+
 // reaped reports whether pid is no process at all: not even a zombie, which kill(pid, 0) still finds.
 func reaped(pid int) bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
 
@@ -94,22 +110,11 @@ func TestWithAReaperADescendantInItsOwnSessionEndsWithShutdown(t *testing.T) {
 func TestWithAReaperShutdownEndsTheDescendantsAnOrphanStartedToo(t *testing.T) {
 	h := reaperHarness(t, withReaper(t))
 	p := h.get(t, "s1", alice)
-	var pids []int
-	for f := range strings.FieldsSeq(call(t, p, "detachtree")) {
-		pid, err := strconv.Atoi(f)
-		if err != nil {
-			t.Fatalf("detachtree answered %q", f)
-		}
-		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-		pids = append(pids, pid)
-	}
-	if len(pids) != 2 {
-		t.Fatalf("detachtree started %v, want a child and a grandchild", pids)
-	}
+	child, grandchild := detachedTree(t, p)
 	if err := h.m.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, pid := range pids {
+	for _, pid := range []int{child, grandchild} {
 		if !reaped(pid) {
 			t.Errorf("descendant %d is still there after Shutdown returned", pid)
 		}
@@ -183,8 +188,8 @@ func TestKillEndsEveryDescendantWhileTheReapersLockIsHeldForGood(t *testing.T) {
 	for _, pid := range []int{held, late} { // ended, maybe not reaped: byward exits next
 		eventually(t, "descendant "+strconv.Itoa(pid)+" to end", func() bool { return pidGone(pid) })
 	}
-	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 1 || got[0].attrs["descendants"] != int64(2) {
-		t.Errorf("Kill logged %v, want the two descendants once, and not their processes", got)
+	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 1 || got[0].attrs["descendants"] != int64(2) || got[0].attrs["upstream"] != nil {
+		t.Errorf("Kill logged %v, want the two descendants once, not their processes, and no upstream: the Reaper is every Manager's", got)
 	}
 }
 
@@ -222,14 +227,9 @@ func TestAReapersKillLoopEndsAtItsDeadline(t *testing.T) {
 		r := withReaper(t)
 		h := reaperHarness(t, r)
 		p := h.get(t, "s1", alice)
-		var pids []int
-		for f := range strings.FieldsSeq(call(t, p, "detachtree")) { // the grandchild becomes byward's as the child ends
-			pid, _ := strconv.Atoi(f)
-			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-			pids = append(pids, pid)
-		}
+		child, _ := detachedTree(t, p) // the grandchild becomes byward's as the child ends
 		_ = p.Send(context.Background(), []byte("crash"))
-		eventually(t, "the child to become the test binary's", func() bool { ppid, ok := parentOf(pids[0]); return ok && ppid == os.Getpid() })
+		eventually(t, "the child to become the test binary's", func() bool { ppid, ok := parentOf(child); return ok && ppid == os.Getpid() })
 		if n, err := r.killOrphans(endedUnannounced{context.Background()}); n != 1 || !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("killOrphans = %d, %v; want one round's kill and the deadline", n, err)
 		}
@@ -319,8 +319,8 @@ func init() {
 	}
 	runtime.LockOSThread() // init runs on the first thread
 	go func() { time.Sleep(time.Minute); os.Exit(0) }()
-	time.Sleep(50 * time.Millisecond) // the goroutine has a thread of its own
-	_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT, 0, 0, 0)
+	time.Sleep(50 * time.Millisecond)                    // the goroutine has a thread of its own
+	_, _, _ = syscall.Syscall(syscall.SYS_EXIT, 0, 0, 0) // not RawSyscall: with one CPU the others would never run
 }
 
 // A process whose first thread has exited shows as a zombie in /proc while its other threads run: the
@@ -405,6 +405,85 @@ func TestAReaperSignalsNeitherAReusedPIDNorAnothersChild(t *testing.T) {
 		}
 	}
 	waitDone(t, p)
+}
+
+// Where pidfds are refused, killChild checks the process and signals its PID; and it checks again after a
+// refused pidfd signal, so a process that ended meanwhile, whose PID may be another's by then, is not
+// signalled.
+func TestAReaperWithoutPidfdsSignalsThePIDOnlyWhileItIsStillTheChild(t *testing.T) {
+	realOpen, realSend, realKill := pidfdOpen, pidfdSendSignal, killPID
+	t.Cleanup(func() { pidfdOpen, pidfdSendSignal, killPID = realOpen, realSend, realKill })
+	for _, tc := range []struct {
+		name       string
+		open, send error
+		ends       bool // the child ends, and is reaped, as the pidfd signal is refused
+		want       bool
+	}{
+		{"no pidfds in the kernel", unix.ENOSYS, nil, false, true},
+		{"opening one is refused", unix.EPERM, nil, false, true},
+		{"signalling through one is refused", nil, unix.EPERM, false, true},
+		{"signalling is refused and the child ended", nil, unix.EPERM, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := exec.Command(fakeBin, "sleep") //nolint:gosec // G204: the fake
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			end := sync.OnceFunc(func() { _ = c.Process.Kill(); _ = c.Wait() })
+			t.Cleanup(end)
+			st, ok := statOf(c.Process.Pid)
+			if !ok {
+				t.Fatal("the child is gone")
+			}
+			pidfdOpen = func(pid, flags int) (int, error) {
+				if tc.open != nil {
+					return -1, tc.open
+				}
+				return realOpen(pid, flags)
+			}
+			pidfdSendSignal = func(int, unix.Signal, *unix.Siginfo, int) error {
+				if tc.ends {
+					end()
+				}
+				return tc.send
+			}
+			var signalled []int
+			killPID = func(pid int, sig syscall.Signal) error {
+				signalled = append(signalled, pid)
+				if tc.ends {
+					return nil // never the real one: the PID is free
+				}
+				return realKill(pid, sig)
+			}
+			got := killChild(process{c.Process.Pid, st.start})
+			if got != tc.want || (len(signalled) == 1) != tc.want {
+				t.Errorf("killChild = %v, PIDs signalled %v; want %v", got, signalled, tc.want)
+			}
+			if tc.want {
+				eventually(t, "the child to end", func() bool { return pidGone(c.Process.Pid) })
+			}
+		})
+	}
+}
+
+// A process whose launcher fails is forgotten once it is reaped: left registered, its PID would hide a
+// later orphan that got it.
+func TestAReaperForgetsAProcessWhoseLaunchFails(t *testing.T) {
+	r := withReaper(t)
+	h := newHarness(t, func(c *Config) {
+		c.Clock, c.Reaper, c.Isolation = realClock{}, r, &Isolation{Launcher: fakeLauncher(t, report("args", 0, syscall.EINVAL))}
+	})
+	var launched int
+	h.m.start = func(c *exec.Cmd) error { err := c.Start(); launched = c.Process.Pid; return err }
+	if _, _, err := h.m.Get(context.Background(), "s1", alice); err == nil {
+		t.Fatal("Get succeeded, want the launcher's failure")
+	}
+	if launched <= 1 {
+		t.Fatalf("the launcher's PID is %d: it never started, so the test proves nothing", launched)
+	}
+	if r.registered(launched) {
+		t.Errorf("the failed launcher %d is still registered", launched)
+	}
 }
 
 // A process is forgotten by its own exec.Cmd: a late forget leaves a newer process with its PID registered.
