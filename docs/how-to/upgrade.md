@@ -128,6 +128,20 @@ fails at startup if a read takes 10 seconds or more (the first sync's bound, as 
 otherwise starts and then refuses every access token once the list is 30 seconds old. Both fail
 closed: speed up the database, or its network path, before upgrading.
 
+## v0.10: the upstream no longer gets X-Real-IP and similar headers
+
+byward now removes from every request to an HTTP upstream the headers that claim a client address,
+another URL or host, or another method (#1176): `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A client could forge each of them.
+Nothing stops startup, and a gateway resource's upstreams never got them.
+
+**If your ingress sets `X-Real-IP` or `CF-Connecting-IP`,** the upstream no longer sees the client's
+address in it: one that logs or rate-limits by it now sees byward's address for every user. Use
+byward's own logs for the address (`remote_ip`, with `BYWARD_TRUSTED_PROXIES` set), or the
+[identity assertion](../reference/identity-assertion.md) to tell users apart. No setting brings the
+headers back. If you listed one of them in `BYWARD_UPSTREAM_STRIP_HEADERS`, byward warns that the
+entry changes nothing: remove it. One that you named as the assertion, credential or On-Behalf-Of
+header still carries byward's value.
+
 ## v0.10: schema migration
 
 No breaking change. SQLite goes from schema v11 to v12, and PostgreSQL from v8 to v9, on first

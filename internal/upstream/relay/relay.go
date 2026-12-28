@@ -26,12 +26,20 @@ import (
 
 // stripped are removed from every inbound request before anything of ours is set (invariant 16):
 // credentials (`DPoP` is a proof bound to the client's token, which never reaches the upstream),
-// forwarding headers (any `X-Forwarded-*`), and the browser headers the proxy has
-// already checked. `Origin` and `Sec-Fetch-*` would make SDK servers with their own cross-origin
+// forwarding headers (any `X-Forwarded-*`, and those in forwarding), and the browser headers the
+// proxy has already checked. `Origin` and `Sec-Fetch-*` would make SDK servers with their own cross-origin
 // protection reject requests the proxy allowed (TS `createMcpExpressApp`, Go
 // `http.CrossOriginProtection`). Names are compared with `_` read as `-`, because some upstream
 // frameworks treat the two alike (the oauth2-proxy CVE-2025-64484 bypass).
 var stripped = map[string]bool{"Authorization": true, "Dpop": true, "Forwarded": true, "Origin": true}
+
+// forwarding are the headers, beside `Forwarded` and `X-Forwarded-*`, that some proxies set and some
+// frameworks believe for the client's address, the request's URL or host, or its method (#1176). A
+// client can forge each, and the relay cannot tell its value from an ingress's, so none passes.
+var forwarding = map[string]bool{"X-Real-Ip": true, "True-Client-Ip": true, "X-Client-Ip": true, "Client-Ip": true,
+	"Cf-Connecting-Ip": true, "Cf-Connecting-Ipv6": true, "Fastly-Client-Ip": true, "X-Cluster-Client-Ip": true,
+	"X-Original-Url": true, "X-Rewrite-Url": true, "X-Original-Host": true, "X-Host": true,
+	"X-Http-Method-Override": true, "X-Http-Method": true, "X-Method-Override": true}
 
 var errUpstreamRefused = errors.New("upstream refused the proxy and the request id is unknown")
 
@@ -528,7 +536,7 @@ func cookieKey(name string) string {
 
 // builtIn reports whether the relay always removes the header named n, in canonical form.
 func builtIn(n string) bool {
-	return stripped[n] || hopByHop[n] || strings.HasPrefix(n, "X-Forwarded-") || strings.HasPrefix(n, "Sec-Fetch-")
+	return stripped[n] || forwarding[n] || hopByHop[n] || strings.HasPrefix(n, "X-Forwarded-") || strings.HasPrefix(n, "Sec-Fetch-")
 }
 
 // upstreamCacheHeaders are the response headers that tell a cache whether, or for how long, to store

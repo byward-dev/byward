@@ -106,6 +106,13 @@ What changed in each byward release, for the operators who run it. The format fo
   `unconfirmed`. Deny needs no tick. Remembered consent shows no page and is unchanged. A script
   that answers the consent page ticks the box, or posts `confirm=yes` with `action=allow`
   ([upgrading](docs/how-to/upgrade.md#v010-allow-needs-the-consent-pages-confirmation-box)).
+- **An HTTP upstream no longer gets the client's `X-Real-IP` and similar headers** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
+  byward removed `Forwarded` and `X-Forwarded-*` but passed on fifteen other headers that claim a
+  client address, another URL or host, or another method, so a client could mislead an upstream that
+  believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
+  **Behind an ingress that sets `X-Real-IP` or `CF-Connecting-IP`, the upstream now sees no client
+  address from it:** use byward's own logs or the identity assertion instead. See
+  [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
 - **The replica's background store calls are bounded, and the PostgreSQL pool pings within 2 s**
   ([#1186](https://github.com/byward-dev/byward/pull/1186), [#1180](https://github.com/byward-dev/byward/issues/1180)).
   A PostgreSQL connection that goes silent, as after a failover, no longer stops the revocation
