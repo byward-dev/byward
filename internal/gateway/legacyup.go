@@ -187,6 +187,17 @@ func (st *upstreamState) runProbe(c conn, req request, p *eraProbe) {
 	p.v, p.err = st.probe(c, req)
 }
 
+// refusedOutsideSession reports whether an HTTP status is how a 2025-11-25 server refuses a request
+// outside a session, 400, 404 or 405: the probe reads it as that era, and a 2025-11-25 initialize or
+// a Version request answered so as the other era's (initialize, conn.send).
+func refusedOutsideSession(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
+		return true
+	}
+	return false
+}
+
 // gatewayInfo is the client info of the gateway's own requests to an upstream: its probe and its
 // 2025-11-25 initialize.
 var gatewayInfo = json.RawMessage(`{"name":"byward-gateway","version":"1"}`)
@@ -212,9 +223,9 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 	if err != nil {
 		return eraUnknown, fmt.Errorf("its era is unknown: %w", err)
 	}
-	switch w.status {
-	case http.StatusOK:
-	case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
+	switch {
+	case w.status == http.StatusOK:
+	case refusedOutsideSession(w.status):
 		return eraLegacy, nil
 	default:
 		return eraUnknown, fmt.Errorf("its era is unknown: it answered server/discover with HTTP %d", w.status)
@@ -241,7 +252,7 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 // has none of. One the upstream ended falls back to a session of this replica's own, since the
 // sealed one cannot be replaced.
 func (st *upstreamState) send(c conn, req request, method string, params map[string]json.RawMessage, limit int64) (response, error) {
-	if e, ok := req.sealed[c.u.Name]; ok && !c.u.stdio() && e.URLHash == st.urlHash {
+	if e, ok := c.u.sealedIn(req.sealed); ok {
 		s, err := st.adopt(req, e.ID)
 		if err != nil {
 			return response{}, err
@@ -497,8 +508,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 		return err
 	}
 	if w.status != http.StatusOK {
-		switch w.status {
-		case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed: // as probe reads them
+		if refusedOutsideSession(w.status) {
 			st.initializeRefused(req.caller)
 		}
 		return fmt.Errorf("it answered initialize with HTTP %d", w.status)
@@ -587,6 +597,15 @@ func (st *upstreamState) versionRefused(caller string) {
 	st.mu.Unlock()
 }
 
+// sealedIn is u's entry in a 2025-11-25 client's sealed sessions (sessionState.Up, request.sealed),
+// when it names u's URL as it is now: a session sealed for another URL is never sent to u, and a
+// stdio upstream, with no URL, has none (§10, §14). upstreamState.send adopts it, refuses keeps the
+// era it shows, and answerUpstream routes a client's answer into it.
+func (u Upstream) sealedIn(sealed map[string]sealedSession) (sealedSession, bool) {
+	e, ok := sealed[u.Name]
+	return e, ok && !u.stdio() && u.st != nil && e.URLHash == u.st.urlHash
+}
+
 // refusal is a caller's refused 2025-11-25 initialize: the verdict it was refused under (verdictN),
 // and until when it speaks Version instead of that verdict.
 type refusal struct {
@@ -598,7 +617,7 @@ type refusal struct {
 // speaks Version to the upstream instead (initializeRefused). A 2025-11-25 client's session sealed
 // with this upstream is its own evidence of the era, and keeps it. st.mu is held.
 func (st *upstreamState) refuses(c conn, req request) bool {
-	if e, ok := req.sealed[c.u.Name]; ok && e.URLHash == st.urlHash {
+	if _, ok := c.u.sealedIn(req.sealed); ok {
 		return false
 	}
 	r, ok := st.refusedFor[req.caller]

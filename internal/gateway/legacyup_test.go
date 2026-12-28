@@ -267,11 +267,12 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 		return func(w http.ResponseWriter, id json.RawMessage) { rpcError(w, http.StatusOK, id, code, "refused") }
 	}
 	for _, tc := range []struct {
-		name    string
-		init    func(http.ResponseWriter, json.RawMessage) // the upstream's answer to initialize; a session's when nil
-		version string                                     // the version a session's initialize answers
-		giveUp  bool
-		probes  int
+		name      string
+		init      func(http.ResponseWriter, json.RawMessage) // the upstream's answer to initialize; a session's when nil
+		version   string                                     // the version a session's initialize answers
+		giveUp    bool
+		probes    int
+		initAgain bool // the caller's next list initializes again: the verdict was kept, and no session opened
 	}{
 		{name: "HTTP 400", init: refuse(http.StatusBadRequest), probes: 2},
 		{name: "HTTP 404", init: refuse(http.StatusNotFound), probes: 2},
@@ -279,22 +280,22 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 		{name: "method not found", init: refuseRPC(-32601), probes: 2},
 		{name: "invalid params", init: refuseRPC(-32602), probes: 2},
 		{name: "the 2026-07-28 version", version: Version, probes: 2},
-		{name: "an internal error", init: refuseRPC(-32603), probes: 1},
-		{name: "an invalid request", init: refuseRPC(-32600), probes: 1},
-		{name: "an older version", version: "2025-06-18", probes: 1},
-		{name: "a later version", version: "2027-03-30", probes: 1},
+		{name: "an internal error", init: refuseRPC(-32603), probes: 1, initAgain: true},
+		{name: "an invalid request", init: refuseRPC(-32600), probes: 1, initAgain: true},
+		{name: "an older version", version: "2025-06-18", probes: 1, initAgain: true},
+		{name: "a later version", version: "2027-03-30", probes: 1, initAgain: true},
 		{name: "an unreadable answer", init: func(w http.ResponseWriter, _ json.RawMessage) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, "not json")
-		}, probes: 1},
+		}, probes: 1, initAgain: true},
 		{name: "a refused initialized notification", init: func(w http.ResponseWriter, id json.RawMessage) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Mcp-Session-Id", "gone") // not live in fakelegacy: notifications/initialized gets 404
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%q,"capabilities":{}}}`, id, LegacyVersion)
-		}, probes: 1},
-		{name: "HTTP 503", init: refuse(http.StatusServiceUnavailable), probes: 1},
-		{name: "HTTP 401", init: refuse(http.StatusUnauthorized), probes: 1},
-		{name: "HTTP 429", init: refuse(http.StatusTooManyRequests), probes: 1},
+		}, probes: 1, initAgain: true},
+		{name: "HTTP 503", init: refuse(http.StatusServiceUnavailable), probes: 1, initAgain: true},
+		{name: "HTTP 401", init: refuse(http.StatusUnauthorized), probes: 1, initAgain: true},
+		{name: "HTTP 429", init: refuse(http.StatusTooManyRequests), probes: 1, initAgain: true},
 		{name: "the caller giving up", giveUp: true, probes: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -317,13 +318,12 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 			}
 			// The answer is also its caller's own evidence (#1205): within the floor of the drop, the
 			// refused caller speaks 2026-07-28 instead of the verdict it was refused under, and sends
-			// no initialize again; after any other failure it tries again, unless a session opened.
+			// no initialize again; after any other failure it tries again, unless a session opened (initAgain).
 			before, _, _ := l.Record()
 			post(g, "tools/list", "", time.Time{})
 			after, _, _ := l.Record()
-			opened := tc.init == nil && tc.version == ""
-			if again, want := len(after) > len(before), tc.probes == 1 && !opened; again != want {
-				t.Errorf("the caller's next list sent another initialize: %v; want %v", again, want)
+			if again := len(after) > len(before); again != tc.initAgain {
+				t.Errorf("the caller's next list sent another initialize: %v; want %v", again, tc.initAgain)
 			}
 		})
 	}
@@ -420,46 +420,68 @@ func TestACallerTheUpstreamRefusesAloneLeavesTheOthersItsTools(t *testing.T) {
 	}
 }
 
-// A 2026-07-28 upstream that answers 404 for a moment around the verdict's expiry, as during a
-// deploy, is listed again once it recovers, failing at most one request (#1205, the Fable review of
-// #1220): the caller refused under the verdict speaks 2026-07-28 instead of it at once, not after a
-// floor; when its floor ends, one refused initialize drops that verdict, and its next probe finds
-// 2026-07-28.
+// An upstream that answers 404 for a moment around the verdict's expiry, as during a deploy, is
+// listed again once it recovers, the caller failing at most one request (#1205, the Fable review of
+// #1220, round 3 of its sweeps). A 2026-07-28 one: the caller refused under the verdict speaks
+// 2026-07-28 instead of it; when its floor ends, one refused initialize drops that verdict, and its
+// next probe finds 2026-07-28. A 2025-11-25 one: the caller's 2026-07-28 request gets what a
+// 2025-11-25 server answers a request outside a session, HTTP 400, 404 or 405, so it follows the
+// verdict again.
 func TestAnUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
-	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
-	var refusing atomic.Bool // read by the gateway's background requests too
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if refusing.Load() {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		up.ServeHTTP(w, r)
-	})
-	clock := fakeclock.New(time.Now())
-	g := legacyUpGateway(t, clock, h, onlyL)
-	lists := func() bool {
-		_, out := post(g, "tools/list", "", time.Time{})
-		return slices.Equal(listed(t, Tools, out), []string{"l_x"})
-	}
-	if !lists() {
-		t.Fatal("the caller lists nothing at the start")
-	}
-	clock.Advance(11 * time.Minute)
-	refusing.Store(true)
-	lists()
-	clock.Advance(time.Second)
-	lists()
-	clock.Advance(time.Second)
-	refusing.Store(false)
-	failed := 0
-	for range 60 {
-		if !lists() {
-			failed++
-		}
-		clock.Advance(time.Second)
-	}
-	if failed > 1 {
-		t.Errorf("after 2 s of 404s, the caller failed %d of its next 60 lists; want at most 1", failed)
+	for _, tc := range []struct {
+		name     string
+		upstream http.Handler
+		outside  int // what the recovered upstream answers a request outside a session, other than initialize; 0 leaves it to the upstream
+	}{
+		{name: "2026-07-28", upstream: &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}},
+		{name: "2025-11-25, outside a session 400", upstream: &fakelegacy.Upstream{}, outside: http.StatusBadRequest},
+		{name: "2025-11-25, outside a session 404", upstream: &fakelegacy.Upstream{}, outside: http.StatusNotFound},
+		{name: "2025-11-25, outside a session 405", upstream: &fakelegacy.Upstream{}, outside: http.StatusMethodNotAllowed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refusing atomic.Bool // read by the gateway's background requests too
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if refusing.Load() {
+					http.Error(w, "not found", http.StatusNotFound)
+					return
+				}
+				if tc.outside != 0 && r.Method == http.MethodPost && r.Header.Get("Mcp-Session-Id") == "" {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					if !bytes.Contains(body, []byte(`"initialize"`)) {
+						http.Error(w, "no session", tc.outside)
+						return
+					}
+				}
+				tc.upstream.ServeHTTP(w, r)
+			})
+			clock := fakeclock.New(time.Now())
+			g := legacyUpGateway(t, clock, h, onlyL)
+			lists := func() bool {
+				_, out := post(g, "tools/list", "", time.Time{})
+				return slices.Equal(listed(t, Tools, out), []string{"l_x"})
+			}
+			if !lists() {
+				t.Fatal("the caller lists nothing at the start")
+			}
+			clock.Advance(11 * time.Minute)
+			refusing.Store(true)
+			lists()
+			clock.Advance(time.Second)
+			lists()
+			clock.Advance(time.Second)
+			refusing.Store(false)
+			failed := 0
+			for range 60 {
+				if !lists() {
+					failed++
+				}
+				clock.Advance(time.Second)
+			}
+			if failed > 1 {
+				t.Errorf("after 2 s of 404s, the caller failed %d of its next 60 lists; want at most 1", failed)
+			}
+		})
 	}
 }
 
@@ -534,53 +556,12 @@ func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeOnTheirOwn(t *testing.T) 
 	})
 }
 
-// A 2025-11-25 upstream that answers 404 for a moment around the verdict's expiry, as an ingress
-// does during a deploy, is listed again once it recovers, failing at most one request (#1205): the
-// caller refused under the verdict speaks 2026-07-28 instead of it, which a 2025-11-25 server
-// answers as one, so the caller follows the verdict again.
-func TestALegacyUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
-	l := &fakelegacy.Upstream{}
-	var refusing atomic.Bool // read by the gateway's background requests too
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if refusing.Load() {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		l.ServeHTTP(w, r)
-	})
-	clock := fakeclock.New(time.Now())
-	g := legacyUpGateway(t, clock, h, onlyL)
-	lists := func() bool {
-		_, out := post(g, "tools/list", "", time.Time{})
-		return slices.Equal(listed(t, Tools, out), []string{"l_x"})
-	}
-	if !lists() {
-		t.Fatal("the caller lists nothing at the start")
-	}
-	clock.Advance(11 * time.Minute)
-	refusing.Store(true)
-	lists()
-	clock.Advance(time.Second)
-	lists()
-	clock.Advance(time.Second)
-	refusing.Store(false)
-	failed := 0
-	for range 60 {
-		if !lists() {
-			failed++
-		}
-		clock.Advance(time.Second)
-	}
-	if failed > 1 {
-		t.Errorf("after 2 s of 404s, the caller failed %d of its next 60 lists; want at most 1", failed)
-	}
-}
-
-// The refused callers held are at most MaxSessions (#1205): past that a refused caller follows the
-// verdict and initializes again; a caller held is refreshed when refused again; and once a held
-// caller's floor is over, a new refused caller takes its place. The upstream is a 2026-07-28 one
+// At most MaxSessions refused callers are remembered (#1205): past that a refused caller follows the
+// verdict and initializes again; a remembered caller is refreshed when refused again; once a
+// remembered caller's floor is over, a new refused caller takes its place; and once that one's floor
+// is over, it initializes again. The upstream is a 2026-07-28 one
 // whose probe is always taken for 2025-11-25 (HTTP 400), so a held caller's requests are answered.
-func TestTheRefusedCallersHeldAreBoundedByMaxSessions(t *testing.T) {
+func TestAtMostMaxSessionsRefusedCallersAreRemembered(t *testing.T) {
 	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
 	var mu sync.Mutex
 	inits := 0
@@ -611,20 +592,24 @@ func TestTheRefusedCallersHeldAreBoundedByMaxSessions(t *testing.T) {
 		defer mu.Unlock()
 		return inits - before
 	}
-	initializes("tid:a") // refused: a is held, and the verdict dropped
+	initializes("tid:a") // refused: a is remembered, and the verdict dropped
 	initializes("tid:b") // probes, and is refused under the new verdict: the one place is a's
 	if n := initializes("tid:b"); n != 1 {
-		t.Errorf("b, refused with a held, sent %d initializes; want 1: it follows the verdict", n)
+		t.Errorf("b, refused with a remembered, sent %d initializes; want 1: it follows the verdict", n)
 	}
 	initializes("tid:a") // refused under the new verdict: a's place is refreshed
 	if n := initializes("tid:a"); n != 0 {
-		t.Errorf("a, held again, sent %d initializes; want 0", n)
+		t.Errorf("a, remembered again, sent %d initializes; want 0", n)
 	}
 	clock.Advance(eraDropFloor + time.Second)
 	initializes("tid:b") // a's floor is over: b takes its place, and the verdict is dropped
 	initializes("tid:b") // probes, and is refused under the new verdict
 	if n := initializes("tid:b"); n != 0 {
-		t.Errorf("b, held after a's floor, sent %d initializes; want 0", n)
+		t.Errorf("b, remembered after a's floor, sent %d initializes; want 0", n)
+	}
+	clock.Advance(eraDropFloor + time.Second)
+	if n := initializes("tid:b"); n != 1 {
+		t.Errorf("b, after its own floor, sent %d initializes; want 1: it follows the verdict again", n)
 	}
 }
 
