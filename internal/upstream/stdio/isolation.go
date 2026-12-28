@@ -22,6 +22,9 @@ type Isolation struct {
 	Launcher string
 	// Paths are the operator's extra paths, beside the default rules and the session directory.
 	Paths []isolation.Rule
+	// AllowFileMetadata lets the processes change file metadata: the launcher installs no seccomp
+	// filter (#1183).
+	AllowFileMetadata bool
 }
 
 // isolatedEnvNames are the variables isolation sets inside the session directory: a HOME or TMPDIR

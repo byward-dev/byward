@@ -859,7 +859,7 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 	if iso != nil {
 		rules = iso.rules(dir)
 		launcher := iso.launcher()
-		cmd.Path, cmd.Args = launcher, append([]string{launcher}, isolation.Args(3, rules, m.cmd.path, cmd.Args)...)
+		cmd.Path, cmd.Args = launcher, append([]string{launcher}, isolation.Args(3, iso.AllowFileMetadata, rules, m.cmd.path, cmd.Args)...)
 		cmd.ExtraFiles = []*os.File{repW} // descriptor 3; the launcher closes it on exec
 	}
 	if err = m.cfg.Reaper.start(cmd, m.start); err != nil {

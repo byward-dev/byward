@@ -130,6 +130,7 @@ the cause, never by its path.
 | `--stdio-stream-idle-timeout` | `BYWARD_STDIO_STREAM_IDLE_TIMEOUT` | 10m | stdio upstream: a process kept busy only by open streams (a legacy GET stream, a subscriptions/listen) that has had no traffic for this long can be stopped when a process cap is full; 0 keeps such processes however long they are quiet, otherwise at least 1m |
 | `--stdio-request-timeout` | `BYWARD_STDIO_REQUEST_TIMEOUT` | 5m | stdio upstream: how long the upstream process may take to send the first message of its answer to a request; a request that waits longer gets a JSON-RPC timeout error, as with upstream-header-timeout, and an answer already streaming is not limited; subscriptions (subscriptions/listen) and the legacy GET stream are not timed; 1s to 1h (ADR-0018 §7) |
 | `--stdio-isolation` | `BYWARD_STDIO_ISOLATION` | auto | stdio upstream: confine each upstream process with Landlock, so it reaches only its own session directory, the system's read-only paths and BYWARD_STDIO_ISOLATION_PATHS, never another user's process or byward's keys, store and secrets: auto isolates where the kernel has Landlock and warns on every start where it has not; on refuses to start without it; off does not isolate (ADR-0003, docs/how-to/stdio-upstream.md) |
+| `--stdio-isolation-file-metadata` | `BYWARD_STDIO_ISOLATION_FILE_METADATA` | refuse | stdio upstream, with isolation: whether an upstream process may change the mode, owner, times and extended attributes of files: refuse answers every such change with "operation not permitted", in its own session directory too, which breaks git init and clone, python -m venv and npx or uvx that install at start; allow lets it, and then it can also make byward's key and secret files readable, or unreadable, to other users of the machine, though it cannot read them itself: a warning at every start (ADR-0003, docs/how-to/stdio-upstream.md) |
 | `--stdio-isolation-paths` | `BYWARD_STDIO_ISOLATION_PATHS` | — | stdio upstream, with isolation: comma-separated absolute paths an upstream process may also read and execute, each with :rw to let it write there too, such as /ms-playwright,/dev/shm:rw; each must exist at startup, and none may hold or sit inside byward's keys, store, secret files or temporary directory |
 
 ## Identity to the upstream
@@ -281,6 +282,7 @@ refused beside the file.
 | `stdio-stream-idle-timeout` | [`--stdio-stream-idle-timeout`](#upstream-stdio) | upstream | 10m |
 | `stdio-request-timeout` | [`--stdio-request-timeout`](#upstream-stdio) | upstream | 5m |
 | `stdio-isolation` | [`--stdio-isolation`](#upstream-stdio) | upstream | auto |
+| `stdio-isolation-file-metadata` | [`--stdio-isolation-file-metadata`](#upstream-stdio) | upstream | refuse |
 | `stdio-isolation-paths` | [`--stdio-isolation-paths`](#upstream-stdio) | upstream | — |
 | `scope` | [`--scope`](#endpoint) | resource | mcp |
 | `resource-name` | [`--resource-name`](#endpoint) | resource | — |

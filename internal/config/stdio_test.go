@@ -249,6 +249,38 @@ func TestEnvFileErrorsNeverShowItsContent(t *testing.T) {
 	}
 }
 
+// An isolated process may change file metadata only where the operator allows it, and the setting,
+// like the extra paths, is refused with isolation off, where nothing would act on it (#1183).
+func TestFileMetadataChangesAreRefusedUnlessAllowedAndAllowNeedsIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		env     []string
+		want    string
+		refusal string // part of it; "" loads
+	}{
+		{nil, "refuse", ""},
+		{[]string{"BYWARD_STDIO_ISOLATION_FILE_METADATA=refuse"}, "refuse", ""},
+		{[]string{"BYWARD_STDIO_ISOLATION_FILE_METADATA=allow"}, "allow", ""},
+		{[]string{"BYWARD_STDIO_ISOLATION_FILE_METADATA=allow", "BYWARD_STDIO_ISOLATION=on"}, "allow", ""},
+		{[]string{"BYWARD_STDIO_ISOLATION_FILE_METADATA=refuse", "BYWARD_STDIO_ISOLATION=off"}, "refuse", ""},
+		{[]string{"BYWARD_STDIO_ISOLATION_FILE_METADATA=off"}, "", "BYWARD_STDIO_ISOLATION_FILE_METADATA"},
+		{[]string{"BYWARD_STDIO_ISOLATION_FILE_METADATA=allow", "BYWARD_STDIO_ISOLATION=off"}, "",
+			"BYWARD_STDIO_ISOLATION_FILE_METADATA is allow, but BYWARD_STDIO_ISOLATION is off, so nothing refuses file metadata changes: remove one of them"},
+	} {
+		c, _, err := Load([]string{"--", "/bin/x"}, stdioBase(tc.env...), baseFiles)
+		if tc.refusal != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+				t.Errorf("%v: %v, want a refusal with %q", tc.env, err, tc.refusal)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%v: %v", tc.env, err)
+		} else if got := c.Resources[0].Upstream.StdioIsolationFileMetadata; got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.env, got, tc.want)
+		}
+	}
+}
+
 func TestIsolationDefaultsToAutoAndReadsEachPathWithItsWriteSuffix(t *testing.T) {
 	c, _, err := Load([]string{"--", "/bin/x"}, stdioBase(), baseFiles)
 	if err != nil {

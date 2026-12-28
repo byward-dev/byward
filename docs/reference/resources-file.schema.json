@@ -200,6 +200,11 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "stdio-isolation-file-metadata": {
+                "description": "stdio upstream, with isolation: whether an upstream process may change the mode, owner, times and extended attributes of files: refuse answers every such change with \"operation not permitted\", in its own session directory too, which breaks git init and clone, python -m venv and npx or uvx that install at start; allow lets it, and then it can also make byward's key and secret files readable, or unreadable, to other users of the machine, though it cannot read them itself: a warning at every start (ADR-0003, docs/how-to/stdio-upstream.md)",
+                "minLength": 1,
+                "type": "string"
+              },
               "stdio-isolation-paths": {
                 "description": "stdio upstream, with isolation: comma-separated absolute paths an upstream process may also read and execute, each with :rw to let it write there too, such as /ms-playwright,/dev/shm:rw; each must exist at startup, and none may hold or sit inside byward's keys, store, secret files or temporary directory",
                 "items": {
@@ -521,6 +526,11 @@
                     },
                     "stdio-isolation": {
                       "description": "stdio upstream: confine each upstream process with Landlock, so it reaches only its own session directory, the system's read-only paths and BYWARD_STDIO_ISOLATION_PATHS, never another user's process or byward's keys, store and secrets: auto isolates where the kernel has Landlock and warns on every start where it has not; on refuses to start without it; off does not isolate (ADR-0003, docs/how-to/stdio-upstream.md)",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "stdio-isolation-file-metadata": {
+                      "description": "stdio upstream, with isolation: whether an upstream process may change the mode, owner, times and extended attributes of files: refuse answers every such change with \"operation not permitted\", in its own session directory too, which breaks git init and clone, python -m venv and npx or uvx that install at start; allow lets it, and then it can also make byward's key and secret files readable, or unreadable, to other users of the machine, though it cannot read them itself: a warning at every start (ADR-0003, docs/how-to/stdio-upstream.md)",
                       "minLength": 1,
                       "type": "string"
                     },

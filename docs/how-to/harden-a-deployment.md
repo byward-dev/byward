@@ -414,6 +414,8 @@ holds the user's downstream token, so byward warns at startup and in `doctor` wh
       `/etc`, `/opt` or `/usr`. Its warnings name the gaps of an old kernel (Landlock ABI below 9).
 - [ ] Keep byward's keys, secret files, store and `TMPDIR` out of `/etc`, `/opt` and `/usr`, which
       every isolated process can read. Mount secrets under a path such as `/run/secrets/byward/`.
+- [ ] Leave `BYWARD_STDIO_ISOLATION_FILE_METADATA` at `refuse`. A server that needs `allow` can change the
+      mode of byward's keys: give it a byward deployment of its own.
 - [ ] Install each server in the image and run it directly. Under isolation, `npx` and `uvx` that
       install the server at start fail, as the seccomp filter refuses the file metadata changes an
       install makes ([stdio how-to §7](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).

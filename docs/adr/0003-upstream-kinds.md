@@ -313,7 +313,8 @@ Left open by every layer:
 - **The network**, loopback included (decision 1).
 - **`stat` of a file it cannot read.** Landlock handles no metadata rights, and the seccomp filter
   (amendment 2026-12-28) refuses changes only: a process still sees a file's mode, owner, size and
-  times. Changing them, byward's keys or another user's `{session_dir}` included, is closed (#1183).
+  times. Changing them, byward's keys or another user's `{session_dir}` included, is closed (#1183),
+  except for an upstream whose `stdio-isolation-file-metadata` is `allow`.
 - **Inode flags of a file it can open** (`chattr`, the `FS_IOC_SETFLAGS` and `FS_IOC_FSSETXATTR`
   ioctls). The seccomp filter does not look at `ioctl`, so a process can set flags such as
   `noatime` or `sync` on its own files and on a file of byward's uid under a read-only path. The
@@ -470,6 +471,21 @@ amendment closes the first and, at shutdown, the second.
    meets ordinary work in `{session_dir}` that changes a mode or a time by path: `git init` and
    `git clone` (a `chmod` of `.git/config.lock`), `python -m venv`, `shutil.copy` and `copytree`,
    Node's `fs.copyFile`, `fs.cp` and `fs.utimes`, `cp -p`, `tar -x`. The upgrade guide lists them.
+
+   So the refusal is a default with a way out, per upstream: `stdio-isolation-file-metadata`, `refuse`
+   or `allow`. Without it, the only way to run such a server would be `stdio-isolation` `off`, which
+   gives up Landlock too. `allow` installs no filter at all, as nothing in the rest of it does
+   anything on its own: `io_uring_setup` is refused only because io_uring sets extended attributes,
+   and another ABI's calls kill the process only because their numbers would pass the refusals.
+   io_uring's file opens go through Landlock either way. Such an upstream also starts where a
+   container's profile refuses `seccomp(2)`. Landlock, `no_new_privs` and the reaper stay the same.
+   The cost: its processes can change the mode and times of every file of byward's uid they can name,
+   without being able to open it. They can make byward's keys and secret files readable to other users
+   of the machine, or unreadable to byward, whose next start then fails; and they can do the same to
+   another user's `{session_dir}`, of any upstream. Startup and `doctor` warn while it is `allow`. It
+   is refused with `stdio-isolation` `off`, and on a host without Landlock, where `auto` isolates
+   nothing, it changes nothing. The first choice stays to build what the server needs, such as a venv
+   or a clone, into the image.
 3. **A child subreaper.** byward's main calls `prctl(PR_SET_CHILD_SUBREAPER)`, so a descendant
    whose parent ends becomes byward's child, not PID 1's. Not in `run`: a test binary runs `run`
    and starts children of its own. One `stdio.Reaper` per process registers every process a Manager
@@ -505,5 +521,5 @@ amendment closes the first and, at shutdown, the second.
   would also let a process change the mode of a file of byward's uid that it may only read.
 - **seccomp user notification, with byward checking each path.** Rejected: a path checked in
   another process can change before the call runs.
-- **A setting that turns the filter off for servers that install at start.** Rejected for now: no
-  operator asked, and installing in the image is what the docs advise.
+- **Refusing metadata changes always, without a setting.** Rejected once measured: it breaks not only
+  installs at start but `git`, `venv` and ordinary copies, and pushed those servers to no isolation.

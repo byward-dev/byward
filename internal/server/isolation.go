@@ -140,7 +140,11 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			message: "stdio upstream processes run without isolation, because Landlock is unavailable: " + cause,
 			fix:     "run byward on a Linux kernel with Landlock (5.13 or later, with landlock in its LSM list), or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)"}}, nil
 	}
-	filterErr := h.filter()
+	allowsMetadata := u.StdioIsolationFileMetadata == "allow"
+	var filterErr error
+	if !allowsMetadata {
+		filterErr = h.filter()
+	}
 	if filterErr != nil && u.StdioIsolation == "on" {
 		return nil, nil, fmt.Errorf("%s is on, but %s: %s", modeName, filterRefused(filterErr), filterFix)
 	}
@@ -148,7 +152,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	if err != nil {
 		return nil, nil, err
 	}
-	iso := &stdio.Isolation{}
+	iso := &stdio.Isolation{AllowFileMetadata: allowsMetadata}
 	var findings []isolationFinding
 	for _, p := range u.StdioIsolationPaths {
 		r, err := h.resolve(p.Path)
@@ -189,13 +193,20 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			findings = append(findings, underDefault(o, d.Path, modeName))
 		}
 	}
-	first := isolationFinding{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + "), " + metadataFilter}
+	first := isolationFinding{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + ")"}
+	if !allowsMetadata {
+		first.message += ", " + metadataFilter
+	}
 	if filterErr != nil { // the launcher never runs a command without the filter
 		first = isolationFinding{status: doctor.Fail, setting: modeName, fix: filterFix + ", or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)",
 			message: "no stdio upstream process can start: " + filterRefused(filterErr)}
 	}
 	findings = append([]isolationFinding{first}, findings...)
-	if f, ok := installsAtStart(cfg, u); ok {
+	if allowsMetadata {
+		findings = append(findings, isolationFinding{status: doctor.Warn, setting: cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-file-metadata"),
+			message: "stdio upstream " + stdioName(u) + " may change file metadata: its processes can make byward's key and secret files readable, or unreadable, to other users of this machine, though they cannot read them",
+			fix:     "build what needs it, such as a venv or a git clone, into the image, and remove the setting (docs/how-to/stdio-upstream.md)"})
+	} else if f, ok := installsAtStart(cfg, u); ok {
 		findings = append(findings, f)
 	}
 	for _, g := range abiGaps {

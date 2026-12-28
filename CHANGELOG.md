@@ -63,7 +63,9 @@ What changed in each byward release, for the operators who run it. The format fo
   isolation: `npx -y` stops with `npm error code ECOMPROMISED` ("Lock compromised"), `uvx` with
   "Operation not permitted". Startup and `doctor` warn when an isolated command runs `npx` or
   `uvx`. A server that runs `git init`, `git clone` or `python -m venv`, or copies files with their
-  modes or times, gets the same error, and a 32-bit or x32 program is killed. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
+  modes or times, gets the same error, and a 32-bit or x32 program is killed. The way out, per upstream,
+  is `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, which turns off only this filter, with a warning at
+  every start. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
 
 ### Fixed
 

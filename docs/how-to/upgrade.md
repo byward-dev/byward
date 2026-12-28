@@ -179,8 +179,13 @@ its own files while it runs gets the same error, in `{session_dir}` too. Measure
 
 Try your server with v0.10 before you upgrade. A 32-bit or x32 program is killed at its first system
 call. If the container's seccomp profile refuses the `seccomp` system call, no process can start, and
-startup and `doctor` say so. Run such a server with `BYWARD_STDIO_ISOLATION=off` only if you accept that its processes are
-not isolated.
+startup and `doctor` say so.
+
+Build what the server needs, such as a venv or a clone, into the image. Where it must change file
+metadata while it runs, set `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, per resource or gateway upstream
+in a resources file: its processes stay isolated by Landlock, but can then change the mode and times of
+byward's key and secret files and of other users' session directories
+([what that means](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
 
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 

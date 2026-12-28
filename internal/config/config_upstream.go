@@ -90,6 +90,15 @@ func (c *Config) upstream(u *Upstream, v *Values, dashes bool) []error {
 		errs = append(errs, errorf("%s is set, but %s is off, so no path is confined or allowed: remove one of them",
 			v.NameAsGiven("stdio-isolation-paths"), v.NameAsGiven("stdio-isolation")))
 	}
+	metadata, err := parseWord(v.value("stdio-isolation-file-metadata"), "refuse", "allow")
+	if err != nil {
+		errs = append(errs, err)
+	}
+	u.StdioIsolationFileMetadata = metadata
+	if mode == "off" && metadata == "allow" {
+		errs = append(errs, errorf("%s is allow, but %s is off, so nothing refuses file metadata changes: remove one of them",
+			v.NameAsGiven("stdio-isolation-file-metadata"), v.NameAsGiven("stdio-isolation")))
+	}
 	if c.StdioMaxPerUser > c.StdioMaxProcesses && c.StdioMaxProcesses > 0 {
 		errs = append(errs, errorf("%s (%d) must not exceed %s (%d)", v.NameAsGiven("stdio-max-processes-per-user"), c.StdioMaxPerUser,
 			v.NameAsGiven("stdio-max-processes"), c.StdioMaxProcesses))

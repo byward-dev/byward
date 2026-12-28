@@ -535,8 +535,9 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 		observe func(built) any
 		want    any
 	}{
-		"upstream-command": {`["/bin/sh","-c","exit 0"]`, func(u built) any { return u.c.Command }, []string{"/bin/sh", "-c", "exit 0"}},
-		"stdio-isolation":  {"off", func(u built) any { return u.c.Isolation == nil }, true},
+		"upstream-command":              {`["/bin/sh","-c","exit 0"]`, func(u built) any { return u.c.Command }, []string{"/bin/sh", "-c", "exit 0"}},
+		"stdio-isolation":               {"off", func(u built) any { return u.c.Isolation == nil }, true},
+		"stdio-isolation-file-metadata": {"allow", func(u built) any { return u.c.Isolation != nil && u.c.Isolation.AllowFileMetadata }, true},
 		"stdio-isolation-paths": {extra + ":rw", func(u built) any {
 			if u.c.Isolation == nil {
 				return nil

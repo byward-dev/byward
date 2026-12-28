@@ -10,7 +10,7 @@ func TestTheLauncherReadsBackTheRulesAndCommandItWasGiven(t *testing.T) {
 	rules := []Rule{{Path: "/usr", Access: ReadExec}, {Path: "/srv/sock dir", Access: ReadExecUnix}, {Path: "/dev/null", Access: ReadWriteFile},
 		{Path: "/tmp/s:1", Access: Full}, {Path: "/srv/models", Access: ReadExecUnix, Exact: true}, {Path: "/srv/data", Access: Full, Exact: true}}
 	argv := []string{"server", "--flag", "--", "a:b"} // a -- in the command's own argv is the command's
-	args := Args(3, rules, "/usr/bin/server", argv)
+	args := Args(3, false, rules, "/usr/bin/server", argv)
 	if args[0] != LaunchArg {
 		t.Fatalf("args start with %q, want %q", args[0], LaunchArg)
 	}
@@ -21,6 +21,10 @@ func TestTheLauncherReadsBackTheRulesAndCommandItWasGiven(t *testing.T) {
 	want := launch{errFD: 3, rules: rules, path: "/usr/bin/server", argv: argv}
 	if !reflect.DeepEqual(l, want) {
 		t.Fatalf("parsed %+v, want %+v", l, want)
+	}
+	want.metadata = true
+	if l, err := parseArgs(Args(3, true, rules, "/usr/bin/server", argv)[1:]); err != nil || !reflect.DeepEqual(l, want) {
+		t.Fatalf("with file metadata allowed: parsed %+v (%v), want %+v", l, err, want)
 	}
 }
 

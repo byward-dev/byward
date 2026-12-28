@@ -103,8 +103,11 @@ type Upstream struct {
 	StdioRequestTimeout time.Duration
 	// StdioIsolation is auto, on or off: whether each stdio upstream process is confined with
 	// Landlock (ADR-0003 as amended for #182). StdioIsolationPaths are the operator's extra paths.
-	StdioIsolation      string
-	StdioIsolationPaths []IsolationPath
+	// StdioIsolationFileMetadata is refuse or allow: whether an isolated process may change file
+	// metadata (#1183).
+	StdioIsolation             string
+	StdioIsolationPaths        []IsolationPath
+	StdioIsolationFileMetadata string
 
 	// The identity assertion (ADR-0016): the header that carries it and the optional claims it asserts
 	// (a subset of AssertionClaimNames). AssertionUnverifiedEmail asserts an opted-in email the IdP

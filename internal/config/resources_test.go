@@ -350,6 +350,7 @@ func TestEveryResourceKeysValueReachesItsResource(t *testing.T) {
 		"stdio-request-timeout":            {with(stdio, "stdio-request-timeout", "9s"), stdio, false},
 		"stdio-isolation":                  {with(stdio, "stdio-isolation", "on"), stdio, false},
 		"stdio-isolation-paths":            {with(stdio, "stdio-isolation-paths", []string{"/opt/x"}), stdio, false},
+		"stdio-isolation-file-metadata":    {with(stdio, "stdio-isolation-file-metadata", "allow"), stdio, false},
 		"scope":                            {with(http, "scope", "files"), http, false},
 		"scope-description":                {with(http, "scope-description", "Read your files"), http, false},
 		"resource-name":                    {with(http, "resource-name", "Files"), http, false},

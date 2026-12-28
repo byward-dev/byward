@@ -230,13 +230,35 @@ the server at each start fails under isolation. Measured 2026-12-28 on Linux 7.0
 | a go-sdk v1.9.1 server (Go) | starts (`go build`) | `go run pkg@version` starts, with `GOPATH` and `GOCACHE` in `HOME` |
 
 Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. An install at each start
-also downloads the server again into every process's own `HOME`. A server that runs `git init`, `git
-clone` or `python -m venv`, or copies files with their modes, fails there too: see the
-[list](upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata). A 32-bit or x32 program
-is killed at its first system call.
+also downloads the server again into every process's own `HOME`.
+
+**What else the filter breaks.** A server gets the same error when it changes a mode or a time while it
+runs, in `{session_dir}` too:
+
+| Fails | Works |
+|---|---|
+| `git init`, `git clone` ("chmod on …/config.lock failed") | `git config --file`; reading a repository |
+| `python -m venv`; `shutil.copy`, `copy2`, `copytree`; `os.chmod`, `os.utime` | `shutil.copyfile`; `pathlib.Path.touch` |
+| Node's `fs.copyFile`, `fs.cp`, `fs.utimes`, `fs.chmod` | `fs.writeFile` with a `mode`, `fs.rename`, `fs.mkdtemp` |
+| `cp -p`, `cp -a`, `tar -x`, `touch` of an existing file, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
+
+A 32-bit or x32 program is killed at its first system call. Fix the server first where you can: build
+the venv or the clone in the image. If it must change file metadata while it runs, set
+`BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, or `"stdio-isolation-file-metadata": "allow"` for that one
+resource or gateway upstream in the resources file. All of the above then works, and the process still
+opens only the paths above. But it can change the mode and times of files it cannot open:
+
+- byward's keys and secret files: readable to other users of the machine, or unreadable to byward, whose
+  next start then fails;
+- another user's `{session_dir}`, of any upstream.
+
+Other upstreams stay refused. Startup and `doctor` warn while it is `allow`. It is refused with
+`BYWARD_STDIO_ISOLATION=off`. On a host without Landlock, `auto` isolates nothing and the setting changes
+nothing.
 
 The filter needs the `seccomp` system call, which Docker's default profile allows. Where a container's
-profile refuses it, no process can start: startup warns, `doctor` fails, and `on` refuses to start.
+profile refuses it, no process can start, except with file metadata allowed: startup warns, `doctor`
+fails, and `on` refuses to start.
 
 **Descendants outside the process group.** byward stops a process's group, so a descendant that
 starts its own session (`setsid`) or group outlives the stop of its process. On Linux byward is a

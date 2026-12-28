@@ -24,6 +24,7 @@
       "description": "A stdio upstream's setting: the chart runs HTTP upstreams only (docs/how-to/helm.md).",
       "enum": [
         "BYWARD_STDIO_ISOLATION",
+        "BYWARD_STDIO_ISOLATION_FILE_METADATA",
         "BYWARD_STDIO_ISOLATION_PATHS",
         "BYWARD_STDIO_MAX_PROCESSES",
         "BYWARD_STDIO_MAX_PROCESSES_PER_RESOURCE",

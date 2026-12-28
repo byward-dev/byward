@@ -134,6 +134,7 @@ func accessWalk() (settings, keys map[string]accessEntry) {
 		"stdio-request-timeout":            {reason: "how long byward waits", to: "BYWARD_STDIO_REQUEST_TIMEOUT=1m"},
 		"stdio-isolation":                  {reason: "what the process may read on the host, not who reaches its tools", to: "BYWARD_STDIO_ISOLATION=off"},
 		"stdio-isolation-paths":            {reason: "what the process may read on the host, not who reaches its tools", to: "BYWARD_STDIO_ISOLATION_PATHS=/tmp"},
+		"stdio-isolation-file-metadata":    {reason: "what the process may change on the host, not who reaches its tools", to: "BYWARD_STDIO_ISOLATION_FILE_METADATA=allow"},
 		"scope":                            {reason: "the scope name clients are told to ask for", to: "BYWARD_SCOPE=tools"},
 		"resource-name":                    {reason: "the resource's name in its metadata", to: "BYWARD_RESOURCE_NAME=Acme tools"},
 		"resource-documentation":           {reason: "a link in its metadata", to: "BYWARD_RESOURCE_DOCUMENTATION=https://docs.example.com"},

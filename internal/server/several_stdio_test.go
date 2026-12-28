@@ -227,6 +227,51 @@ func TestALinkOneUpstreamPlantsCannotMoveAnotherUpstreamsCommandDirectory(t *tes
 	}
 }
 
+// Whether a process may change file metadata is its own upstream's setting (#1183): a's, allowed, changes
+// the mode of byward's key file and of b's session directory, neither of which it can open; b's, beside
+// it in the same byward, is refused with EPERM on both and on its own file. Linux with Landlock only.
+func TestOnlyTheUpstreamAllowedToChangesFileMetadata(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Landlock is Linux only")
+	}
+	if _, err := isolation.ABI(); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("Landlock is unavailable on this CI runner (%v); the isolation tests need it", err)
+		}
+		t.Skipf("Landlock is unavailable here: %v", err)
+	}
+	e := severalServerWith(t, severalOptions{stdio: true, keys: map[string]map[string]any{"a": {"stdio-isolation-file-metadata": "allow"}}})
+	a, b := e.openStdio(resourceA), e.openStdio(resourceB)
+	dirB := filepath.Dir(e.environ(b)["HOME"])
+	keys, err := os.ReadDir(e.cfg.KeysDir)
+	if err != nil || len(keys) == 0 {
+		t.Fatalf("no key in %s: %v", e.cfg.KeysDir, err)
+	}
+	key := filepath.Join(e.cfg.KeysDir, keys[0].Name())
+	mode := func(path string) os.FileMode {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Mode().Perm()
+	}
+	t.Cleanup(func() { _ = os.Chmod(dirB, 0o700) }) //nolint:gosec // G302: a directory needs x, for its removal
+	for _, path := range []string{key, dirB} {
+		before := mode(path)
+		if got := e.probe(b, "chmod", path); !strings.HasSuffix(got, "operation not permitted") || mode(path) != before {
+			t.Errorf("b's process changed the mode of %s: %q, now %v", path, got, mode(path))
+		}
+	}
+	for _, path := range []string{key, dirB} {
+		if got := e.probe(a, "open", path); !strings.HasPrefix(got, "error ") {
+			t.Errorf("a's process opened %s: %q; Landlock holds for it too", path, got)
+		}
+		if got := e.probe(a, "chmod", path); got != "ok" || mode(path) != 0o666 {
+			t.Errorf("a's process, allowed to, did not change the mode of %s: %q, now %v", path, got, mode(path))
+		}
+	}
+}
+
 // Every stdio upstream's lifecycle is the proxy's (ADR-0035 §7): each is drained and killed, and
 // each is stopped at once, so one's stop does not wait for another's to end; their stop errors are
 // all returned. None is no lifecycle at all.

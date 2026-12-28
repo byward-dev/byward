@@ -638,7 +638,7 @@ func serveMCP() {
 			os.Exit(3)
 		case "closestdout":
 			_ = os.Stdout.Close()
-		case "open", "tokenat":
+		case "open", "chmod", "tokenat":
 			text, _ := probeTool(m.Method, m.Params)
 			result(m.ID, text)
 		case "relink":
@@ -1015,7 +1015,7 @@ func tokenFromChild() string {
 	return strings.TrimSuffix(string(out), "\n")
 }
 
-// probeTool is what the probe tool name (-tools) answers with args: env, open or tokenat, as the
+// probeTool is what the probe tool name (-tools) answers with args: env, open, chmod or tokenat, as the
 // methods of the same names; ok is false for any other tool.
 func probeTool(name string, args json.RawMessage) (text string, ok bool) {
 	var p struct{ Path string }
@@ -1029,6 +1029,8 @@ func probeTool(name string, args json.RawMessage) (text string, ok bool) {
 			_ = f.Close()
 		}
 		return outcome(err), true
+	case "chmod":
+		return outcome(os.Chmod(p.Path, 0o666)), true //nolint:gosec // G302: as the chmod command
 	case "tokenat":
 		return askTokenAt(p.Path), true
 	}
