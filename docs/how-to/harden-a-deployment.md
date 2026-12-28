@@ -487,8 +487,8 @@ the upstream elsewhere or swap its credentials.
 Since v0.10 byward also removes the headers that claim a client address, another URL or host, or
 another method: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`,
 `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`,
-`X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`,
-`X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A
+`X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `DO-Connecting-IP`, `X-Original-URL`,
+`X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A
 client can forge each of them, and byward can't tell a forged value from one your ingress set.
 
 **The upstream therefore sees no client address in these headers.** If your ingress sets `X-Real-IP`

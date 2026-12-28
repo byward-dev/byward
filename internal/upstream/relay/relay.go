@@ -38,7 +38,7 @@ var stripped = map[string]bool{"Authorization": true, "Dpop": true, "Forwarded":
 // client can forge each, and the relay cannot tell its value from an ingress's, so none passes.
 var forwarding = map[string]bool{"X-Real-Ip": true, "True-Client-Ip": true, "X-Client-Ip": true, "Client-Ip": true,
 	"Cf-Connecting-Ip": true, "Cf-Connecting-Ipv6": true, "Fastly-Client-Ip": true, "X-Cluster-Client-Ip": true,
-	"X-Forwarded": true, "Forwarded-For": true, "X-Appengine-User-Ip": true, "Cf-Pseudo-Ipv4": true, "Fly-Client-Ip": true,
+	"X-Forwarded": true, "Forwarded-For": true, "X-Appengine-User-Ip": true, "Cf-Pseudo-Ipv4": true, "Fly-Client-Ip": true, "Do-Connecting-Ip": true,
 	"X-Original-Url": true, "X-Rewrite-Url": true, "X-Original-Host": true, "X-Host": true,
 	"X-Http-Method-Override": true, "X-Http-Method": true, "X-Method-Override": true}
 

@@ -131,7 +131,7 @@ closed: speed up the database, or its network path, before upgrading.
 ## v0.10: the upstream no longer gets X-Real-IP and similar headers
 
 byward now removes from every request to an HTTP upstream the headers that claim a client address,
-another URL or host, or another method (#1176): `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A client could forge each of them.
+another URL or host, or another method (#1176): `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `DO-Connecting-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A client could forge each of them.
 Nothing stops startup, and a gateway resource's upstreams never got them.
 
 **If your ingress sets `X-Real-IP` or `CF-Connecting-IP`,** the upstream no longer sees the client's

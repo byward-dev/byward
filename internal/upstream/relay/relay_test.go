@@ -765,7 +765,7 @@ func TestAnOperatorListedHeaderNeverReachesTheUpstreamInAnySpellingAndEveryOther
 // forwardingHeaders are the client-address, URL and method headers, beside Forwarded and
 // X-Forwarded-*, that never pass (#1176): literals, so a name dropped from the relay's list fails here.
 var forwardingHeaders = []string{"X-Real-IP", "True-Client-IP", "X-Client-IP", "Client-IP", "CF-Connecting-IP", "CF-Connecting-IPv6",
-	"Fastly-Client-IP", "X-Cluster-Client-IP", "X-Forwarded", "Forwarded-For", "X-Appengine-User-IP", "CF-Pseudo-IPv4", "Fly-Client-IP", "X-Original-URL", "X-Rewrite-URL", "X-Original-Host", "X-Host",
+	"Fastly-Client-IP", "X-Cluster-Client-IP", "X-Forwarded", "Forwarded-For", "X-Appengine-User-IP", "CF-Pseudo-IPv4", "Fly-Client-IP", "DO-Connecting-IP", "X-Original-URL", "X-Rewrite-URL", "X-Original-Host", "X-Host",
 	"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
 // None of forwardingHeaders reaches the upstream (invariant 16, #1176), over HTTP/1.1 or HTTP/2, on
