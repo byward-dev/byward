@@ -222,7 +222,9 @@ What changed in each byward release, for the operators who run it. The format fo
   It now has `outcome` `failure` and `reason` `upstream_unavailable`, or `busy` when byward's own cap
   refused it, and still names the upstream and the tool, prompt or resource. An alert on
   `mcp_request_handled` failures now also counts these calls. The client's answer, over HTTP 200, is
-  unchanged. Not breaking: the record gains information.
+  unchanged but for one rare case: a call that waited for its client's answer, whose result another
+  replica passed back through the store and which cannot be opened, is answered that its upstream is
+  temporarily unavailable, not `-32602` expired. Not breaking: the record gains information.
 
 ### Security
 

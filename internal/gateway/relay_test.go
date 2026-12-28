@@ -342,9 +342,9 @@ func TestARelayedAnswerOfAnotherGatewayResourceIsNotTaken(t *testing.T) {
 		if err := put.putRelayed(t.Context(), c, relayAnswer{Result: json.RawMessage(`{"action":"accept","content":{"n":1}}`)}); err != nil {
 			t.Fatal(err)
 		}
-		out, ok, _ := put.awaitOutcome(t.Context(), c)
-		if want := unavailable(nil, Tools, "l"); !ok || string(out) != string(want) {
-			t.Errorf("the row of resource %q answered %s (%v), want the call unavailable: %s", put.c.Resource, out, ok, want)
+		out, err := put.awaitOutcome(t.Context(), c)
+		if want := unavailable(nil, Tools, "l"); err != nil || string(out) != string(want) {
+			t.Errorf("the row of resource %q answered %s (%v), want the call unavailable: %s", put.c.Resource, out, err, want)
 		}
 		waitFor(t, func() bool { // the upstream told this call is cancelled, as endedAtUpstream checks a first one
 			cancels, done := l.Cancelled()
@@ -446,7 +446,8 @@ func (b *brokenRelay) TakeOutcome(ctx context.Context, r store.RelayRound, now t
 
 // A call answered at another replica than the one holding it, and then answered unavailable, is told
 // to Failed at the replica its client reached, once and with its routing, as one resumed where it is
-// held is (#1252): its upstream failed it there, the store took no answer, or its outcome is unreadable.
+// held is (#1252): its upstream failed it there, the store took no answer, or its outcome is unreadable or
+// does not open.
 func TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -456,6 +457,16 @@ func TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere(t *testin
 		{"its answer was not put", func(b *brokenRelay, _ func() *Gateway, _ *Config) { b.put = errors.New("the store is down") }},
 		{"its outcome is unreadable", func(b *brokenRelay, other func() *Gateway, _ *Config) {
 			b.outcome = func() []byte { sealed, _ := other().seal([]byte(`{}`), time.Now().Add(time.Hour)); return sealed }
+		}},
+		{"its outcome does not open", func(b *brokenRelay, _ func() *Gateway, _ *Config) { // sealed with another key, as a damaged row reads
+			rows, err := token.NewBox(legacyRing(t), token.PurposeRelay, time.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.outcome = func() []byte {
+				sealed, _ := (&Gateway{c: Config{Parks: Parks{Relay: rows}}}).seal([]byte(`{"jsonrpc":"2.0","id":null,"result":{}}`), time.Now().Add(time.Hour))
+				return sealed
+			}
 		}},
 	} {
 		for _, pk := range parkKinds {

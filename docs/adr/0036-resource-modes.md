@@ -808,10 +808,13 @@ decides something):
     - _Amended 2026-12-29 (#1252):_ a call answered that its upstream is unavailable (§5) is audited as a
       failure with reason `upstream_unavailable`, though its status is 200: the upstream failed it, or
       was left out of the caller's list, or failed a parked call after its answer, at whichever replica
-      held it, or byward could not park the call or relay its answer. The reason is `busy` when
-      byward's own cap refused the call or that list, as §14 has it for a list. The record
-      keeps the upstream, the name and the permission rule. A call whose client went away, or that the
-      shutdown of the replica its client reached ended, is no failure, as in direct mode.
+      held it, or byward could not park the call, relay its answer, or open the outcome that came back,
+      as when its row in the store was damaged; the client gets the same answer then, no
+      longer `-32602` expired. The reason is `busy` when byward's own cap refused the call or that
+      list, as §14 has it for a list. The record keeps the upstream, the name and the permission rule.
+      A call whose client went away, or that the shutdown of the replica its client reached ended, is
+      no failure, as in direct mode. The shutdown of another replica that holds the call is one: the
+      waiting replica learns only that the call failed there.
       When the call itself times out at its upstream, gets its 401 or 403, or loses its stdio process,
       byward gives another answer over 200, and the record stays a success, as in direct mode (#1261).
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
