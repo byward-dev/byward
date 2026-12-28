@@ -382,7 +382,10 @@ func (r *CIMDRegistry) build(id, host string, m *clientMetadata) *cimdClient {
 	if r.trusted[host] {
 		trust = Verified
 	}
-	return &cimdClient{metadataClient: newMetadataClient(id, m, trust, r.cfg.Deny, r.cfg.KeysClient, r.cfg.JTI, r.cfg.Now), host: host}
+	keysAt := func(uri string) idp.KeySource {
+		return idp.NewKeySet(&idp.Fetcher{Client: r.cfg.KeysClient}, uri, r.cfg.Now)
+	}
+	return &cimdClient{metadataClient: newMetadataClient(id, m, trust, r.cfg.Deny, keysAt, r.cfg.JTI), host: host}
 }
 
 // clientKeys applies the registered-JWKS rules (public keys, RSA at least MinRSABits) to keys

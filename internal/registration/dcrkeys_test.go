@@ -47,6 +47,14 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 		}
 	}
 	a, b := register(), register()
+	for range 3 { // a lookup alone, as at /authorize, neither fetches nor fills the cache
+		if _, err := r.Client(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(r.keys.sets); n != 0 || fetches.Load() != 0 {
+		t.Fatalf("lookups without an authentication: %d key sets, %d fetches, want none", n, fetches.Load())
+	}
 	for range 3 {
 		authenticate(a)
 	}
@@ -69,8 +77,9 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 	}
 }
 
-// The cache holds at most MaxDCRKeySets: a full one drops the expired sets first, then the oldest.
-// A key set is kept per client and jwks_uri.
+// The cache holds at most MaxDCRKeySets: a full one drops the expired sets first, then the one used
+// least recently, so registering many clients and authenticating each once cannot push out a client
+// in steady use. A key set is kept per client and jwks_uri.
 func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 	clock := now
 	c := &dcrKeySets{now: func() time.Time { return clock }}
@@ -86,17 +95,24 @@ func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
 		c.get(fmt.Sprint(i), uri)
 	}
 	clock = clock.Add(time.Millisecond)
+	if c.get("0", uri) != first { // in use again: now the most recently used
+		t.Fatal("a kept key set was rebuilt")
+	}
+	clock = clock.Add(time.Millisecond)
 	c.get("one more", uri)
 	if len(c.sets) != MaxDCRKeySets {
 		t.Fatalf("%d key sets, want MaxDCRKeySets (%d)", len(c.sets), MaxDCRKeySets)
 	}
-	if _, ok := c.sets["0\x00"+uri]; ok {
-		t.Fatal("the oldest key set was kept past the cap")
+	if _, ok := c.sets["1\x00"+uri]; ok {
+		t.Fatal("the least recently used key set was kept past the cap")
 	}
-	if _, ok := c.sets["1\x00"+uri]; !ok {
-		t.Fatal("a key set other than the oldest was dropped")
+	if _, ok := c.sets["0\x00"+uri]; !ok {
+		t.Fatal("the oldest key set, used since, was dropped instead of the least recently used")
 	}
-	if c.get("0", uri) == first {
+	second := c.sets["2\x00"+uri].keys
+	clock = clock.Add(time.Millisecond)
+	c.get("and another", uri)
+	if c.get("2", uri) == second {
 		t.Fatal("a dropped key set came back")
 	}
 	clock = clock.Add(DCRKeysTTL)

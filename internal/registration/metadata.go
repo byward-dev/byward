@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/byward-dev/byward/internal/idp"
@@ -239,14 +237,15 @@ type metadataClient struct {
 	deny      *Denylist
 }
 
-// newMetadataClient builds the client for validated metadata; keys at a jwks_uri are fetched with
-// keysClient (the SSRF guard's) and held to the registered-key rules.
-func newMetadataClient(id string, m *clientMetadata, trust TrustLevel, deny *Denylist, keysClient *http.Client, jti JTICache, now func() time.Time) metadataClient {
+// newMetadataClient builds the client for validated metadata; keys at a jwks_uri come from
+// keysAt(jwks_uri), which fetches them with the SSRF guard's client, and are held to the
+// registered-key rules.
+func newMetadataClient(id string, m *clientMetadata, trust TrustLevel, deny *Denylist, keysAt func(uri string) idp.KeySource, jti JTICache) metadataClient {
 	c := metadataClient{name: m.name, redirects: m.redirects, grants: m.grants, trust: trust, deny: deny,
 		clientAuth: clientAuth{id: id, methods: m.methods, jti: jti}}
 	switch {
 	case m.jwksURI != "":
-		c.keys = clientKeys{idp.NewKeySet(&idp.Fetcher{Client: keysClient}, m.jwksURI, now)}
+		c.keys = clientKeys{keysAt(m.jwksURI)}
 	case len(m.jwks.Keys) > 0:
 		c.keys = m.jwks
 	}

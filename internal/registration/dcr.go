@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 )
@@ -176,11 +177,10 @@ func (r *DCRRegistry) Client(ctx context.Context, id string) (Client, error) {
 	if err != nil { // may be logged by callers; never shown to the client
 		return nil, fmt.Errorf("%w: stored registration: %v", ErrUnknownClient, forLog(err, d.RedirectURIs))
 	}
-	c := newMetadataClient(id, m, NotVerified, r.cfg.Deny, r.cfg.KeysClient, r.cfg.JTI, r.cfg.Now)
-	if m.jwksURI != "" { // the same key set for every lookup, not a fetch per authentication
-		c.keys = clientKeys{r.keys.get(id, m.jwksURI)}
-	}
-	return &dcrClient{metadataClient: c, clients: r.cfg.Store}, nil
+	// The key set at a jwks_uri is the registry's, shared by every lookup of the client, not a fetch
+	// per authentication.
+	keysAt := func(uri string) idp.KeySource { return r.keys.source(id, uri) }
+	return &dcrClient{metadataClient: newMetadataClient(id, m, NotVerified, r.cfg.Deny, keysAt, r.cfg.JTI), clients: r.cfg.Store}, nil
 }
 
 // dcrClient is a dynamically registered client: never vouched for (ADR-0008 §8).
