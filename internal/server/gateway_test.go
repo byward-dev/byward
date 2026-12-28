@@ -804,6 +804,44 @@ func TestAnUpstreamsRefusalOfTheEraProbeDecidesNoEra(t *testing.T) {
 	}
 }
 
+// Through the real relay, the era probe carries no query of the caller's, while the caller's own
+// requests keep it, a 2025-11-25 session's initialize included: a server may read its settings there
+// (ADR-0036 §3, #1205).
+func TestTheEraProbeCarriesNoneOfTheCallersQuery(t *testing.T) {
+	const query = "tenant=a"
+	for _, tc := range []struct {
+		name     string
+		upstream http.HandlerFunc
+		own      []string // the caller's own requests
+	}{
+		{"2026-07-28", gatewayUpstream(&atomic.Bool{}, gatewayTools["b"]), []string{"tools/list"}},
+		{"2025-11-25", (&fakelegacy.Upstream{Tool: "y"}).ServeHTTP, []string{"initialize", "tools/list"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true})
+			access, _ := e.tokenFor(gatewayResource)
+			e.ups[resourceB].Handler = tc.upstream
+			h := mcpHeader(access)
+			h.Set("MCP-Protocol-Version", gateway.Version)
+			h.Set("Mcp-Method", "tools/list")
+			w := e.rpcWith(gatewayResource+"?"+query, h, `{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"`+gateway.Version+`"}}}`)
+			if got := readAnswer(t, w).toolNames(); !slices.Contains(got, "b_y") {
+				t.Fatalf("tools %v, want b_y among them", got)
+			}
+			probes := methodRequests(e.ups[resourceB], "server/discover")
+			if len(probes) != 1 || probes[0].RawQuery != "" {
+				t.Errorf("probes %d, the first with query %q; want 1, with none", len(probes), probes[0].RawQuery)
+			}
+			for _, method := range tc.own {
+				got := methodRequests(e.ups[resourceB], method)
+				if len(got) != 1 || got[0].RawQuery != query {
+					t.Errorf("%s: %d requests, want 1, with the caller's query %q", method, len(got), query)
+				}
+			}
+		})
+	}
+}
+
 // A left-out upstream is listed again in the background through its own relay, with its own
 // identity assertion, and once it answers, its tools are called again without a new tools/list
 // (ADR-0036 §5).

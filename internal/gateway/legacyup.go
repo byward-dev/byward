@@ -214,12 +214,15 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 	if err != nil {
 		return eraUnknown, err
 	}
+	// The caller's query stays off the probe: it is not the caller's request, and an upstream may
+	// refuse a query, which would make it 2025-11-25 for every caller (#1205).
+	sub.URL.RawQuery = ""
 	ctx, byward := answer.WatchProxyAnswer(own(sub.Context()))
 	w, err := c.captured(sub.WithContext(ctx), maxControlBytes)
 	if err != nil {
 		return eraUnknown, fmt.Errorf("its era is unknown: %w", err)
 	}
-	if byward() { // a refusal of its caller's, or byward's own timeout: nothing of the upstream's
+	if byward() { // a refusal of its caller's, the upstream's own 401 or 403 among them, or a timeout: nothing that tells its era
 		return eraUnknown, fmt.Errorf("its era is unknown: %w", errProxyAnswered)
 	}
 	switch {
@@ -507,7 +510,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	if err != nil {
 		return err
 	}
-	if byward() { // byward refused its caller, or answered for an upstream that did not: no refusal of the upstream's
+	if byward() { // as the probe's: nothing that tells the upstream refused a 2025-11-25 initialize as such
 		return fmt.Errorf("initialize: %w", errProxyAnswered)
 	}
 	if w.status != http.StatusOK {
@@ -583,8 +586,10 @@ func (st *upstreamState) dropLegacyVerdict() {
 var errProxyAnswered = errors.New("byward answered it itself")
 
 // errAnsweredAsVersion is a 2025-11-25 initialize answered as a 2026-07-28 server answers one
-// (dropLegacyVerdict): nothing of the request it opened a session for reached the upstream, so the
-// request is sent as Version instead (conn.send).
+// (dropLegacyVerdict). The request it was opening a session for is sent as Version instead
+// (conn.send), which runs nothing twice: the request was not sent at all, or once, in a session the
+// upstream answered 404 for, as ended, and so did not run it (send). Without the refusal that request
+// would have been sent again too, in the session reopened.
 var errAnsweredAsVersion = errors.New("it answered initialize as a 2026-07-28 server")
 
 // sealedIn is u's entry in a 2025-11-25 client's sealed sessions (sessionState.Up, request.sealed),

@@ -114,18 +114,24 @@ func TestEachUpstreamRefusalIsObservedOnce(t *testing.T) {
 		body       string
 		wantStatus int
 		want       []int
+		own        string // the upstream's own body
 	}{
-		{"403 on tools/call", 403, toolsCall, 200, []int{403}},
-		{"401 on tools/call", 401, toolsCall, 200, []int{401}},
-		{"403 on a notification", 403, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, []int{403}},
-		{"403 the proxy cannot answer", 403, `hello`, 502, []int{403}},
-		{"404 is no refusal", 404, toolsCall, 404, nil},
-		{"200 is no refusal", 200, toolsCall, 200, nil},
+		{"403 on tools/call", 403, toolsCall, 200, []int{403}, ""},
+		{"401 on tools/call", 401, toolsCall, 200, []int{401}, ""},
+		{"403 whose own JSON-RPC answer is relayed", 403, toolsCall, 200, []int{403}, `{"jsonrpc":"2.0","id":7,"error":{"code":-32001,"message":"missing role"}}`},
+		{"403 on a notification", 403, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, []int{403}, ""},
+		{"403 the proxy cannot answer", 403, `hello`, 502, []int{403}, ""},
+		{"404 is no refusal", 404, toolsCall, 404, nil, ""},
+		{"200 is no refusal", 200, toolsCall, 200, nil, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			up := fakeupstream.New()
 			t.Cleanup(up.Close)
-			up.Handler = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(c.upstream) }
+			up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(c.upstream)
+				_, _ = io.WriteString(w, c.own)
+			}
 			var first, second []int
 			h := relayTo(t, up, "/mcp", WithRefusalObserver(func(status int) { first = append(first, status) }),
 				WithRefusalObserver(func(status int) { second = append(second, status) }))
@@ -134,6 +140,9 @@ func TestEachUpstreamRefusalIsObservedOnce(t *testing.T) {
 			h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(c.body)))
 			if w.Code != c.wantStatus {
 				t.Fatalf("answered %d, want %d", w.Code, c.wantStatus)
+			}
+			if c.own != "" && w.Body.String() != c.own {
+				t.Fatalf("answered %s, want the upstream's own %s", w.Body, c.own)
 			}
 			if refused := c.want != nil; byward() != refused {
 				t.Errorf("marked as byward's own: %v, want %v", byward(), refused)

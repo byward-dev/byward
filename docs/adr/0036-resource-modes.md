@@ -168,12 +168,16 @@ decides something):
        it goes through its own caller's admission and token exchange, so each request waiting for
        it probes on its own. A refused `initialize` comes through its own caller's admission and
        token exchange, and the verdict is every caller's: the request whose `initialize` was answered
-       as a 2026-07-28 server answers one is sent as 2026-07-28 instead, within that request, since
-       nothing of it reached the upstream; and the verdict is dropped at once the first time, then
-       at most once per floor of 30 seconds. An answer byward wrote itself, not the upstream (an
-       On-Behalf-Of refusal of the caller, its rewrite of an upstream's 401 or 403 (ADR-0025), its
-       timeout answer, or a stdio process that exited), decides no era and is no refusal of an
-       `initialize` (the Fable review of #1206).
+       as a 2026-07-28 server answers one is sent as 2026-07-28 instead, within that request, which
+       runs nothing twice: it was not sent yet, or once in a session the upstream answered 404 for, as
+       ended, and it would then have been sent again in the reopened session too; and the verdict is
+       dropped at once the first time, then at most once per floor of 30 seconds. The probe carries no
+       query of its caller's, since an upstream refusing one would be taken for 2025-11-25 by every
+       caller; the `initialize` keeps it, being the caller's own session. An answer byward gives in the upstream's place
+       (an On-Behalf-Of refusal of the caller, its 200 for an upstream's 401 or 403 (ADR-0025), its
+       timeout answer, its answer for a stdio process that exited) decides no era and is no refusal of
+       an `initialize` (the Fable review of #1206). The stdio bridge's 400 for a process its own probe
+       found to be 2025-11-25 does tell the era.
        A session sealed for a 2025-11-25 client declares each elicitation mode its
        client declared as `{}`, never the client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
        its `initialize` fail and so drop the verdict for every caller, an upstream that refused every
@@ -183,8 +187,10 @@ decides something):
        for the floor (the Fable review of #1220); and a per-caller record of refused callers, set
        aside by each new verdict, failed a caller slower than the floor beside a refused one that
        polls: 38 of 58 lists at one per 31 seconds, every one at one per 60 seconds (the second Fable
-       review). With the request retried, those cases fail none. _Cost:_ such a request costs the
-       upstream a refused `initialize` and the request again, every time, while the verdict stands.
+       review). With the request retried, those cases fail none. _Cost:_ while the verdict stands,
+       such a request costs the upstream a refused `initialize` and then the request, every time, and a
+       `DELETE` between them when the refusal carried a session ID; one caller's concurrent requests
+       open their session one at a time, so each waits for the refusals before it.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the

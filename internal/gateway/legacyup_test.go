@@ -328,7 +328,7 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 				t.Errorf("%d probes after two lists, want %d", probes, tc.probes)
 			}
 			// The request whose initialize got such an answer is sent as 2026-07-28 instead, within the
-			// request (#1205): nothing of it reached the upstream. After any other failure it is not.
+			// request (#1205). After any other failure it is not.
 			if got, want := versioned.Load() > 0, tc.probes == 2; got != want {
 				t.Errorf("a 2026-07-28 request was sent after the refused initialize: %v; want %v", got, want)
 			}
@@ -339,9 +339,8 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 // An upstream that refuses every initialize as a 2026-07-28 server would (here -32602, which many
 // servers older than 2025-11-25 also send) while its probe finds it 2025-11-25 is probed once per
 // eraDropFloor, not at every request, however many callers it refuses (#1205): the first refusal
-// drops the verdict, the probe after it finds the upstream 2025-11-25 again, refusals within the
-// floor of that drop keep it, and each caller refused under that verdict speaks 2026-07-28 instead
-// of it for the floor, unprobed.
+// drops the verdict, the probe after it finds the upstream 2025-11-25 again, and refusals within
+// the floor of that drop keep it.
 func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
 	l := &fakelegacy.Upstream{Init: func(w http.ResponseWriter, id json.RawMessage) {
 		rpcError(w, http.StatusOK, id, -32602, "unsupported protocol version")
@@ -360,7 +359,7 @@ func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
 		}
 	}
 	lists(1, 2)                     // a's refusal drops the verdict at once, and b's list probes again
-	lists(5, 2)                     // within the floor: each refused caller speaks 2026-07-28, unprobed
+	lists(5, 2)                     // within the floor: refusals drop no verdict
 	clock.Advance(29 * time.Second) // the floor the docs give: 30 s
 	lists(5, 2)
 	clock.Advance(time.Second)
@@ -696,36 +695,38 @@ func TestACallerArrivingAfterAMomentsRefusalFailsNoRequest(t *testing.T) {
 // each request is sent as 2026-07-28 instead. The burst costs one initialize a request, as it did
 // before the request was retried.
 func TestABurstOfOneCallersRequestsUnderAContradictedVerdictAllSucceed(t *testing.T) {
-	const n = 5
-	up := &recovering{up: &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}, method: "server/discover", status: http.StatusBadRequest, fails: 1}
-	var inits atomic.Int32
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte(`"initialize"`)) {
-			inits.Add(1)
-		}
-		up.ServeHTTP(w, r)
-	})
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
-	var wg sync.WaitGroup
-	got := make(chan []string, n)
-	for range n {
-		wg.Go(func() {
-			_, out := post(g, "tools/list", "", time.Time{})
-			got <- listed(t, Tools, out)
+	synctest.Test(t, func(t *testing.T) { // Wait: the first request in its initialize, the others waiting for it
+		const n = 5
+		up := &recovering{up: &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}, method: "server/discover", status: http.StatusBadRequest, fails: 1}
+		var inits atomic.Int32
+		hold := make(chan struct{})
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"initialize"`)) && inits.Add(1) == 1 {
+				<-hold
+			}
+			up.ServeHTTP(w, r)
 		})
-	}
-	wg.Wait()
-	close(got)
-	for names := range got {
-		if !slices.Equal(names, []string{"l_x"}) {
-			t.Errorf("a request of the burst listed %v, want l_x", names)
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+		got := make(chan []string, n)
+		for range n {
+			go func() {
+				_, out := post(g, "tools/list", "", time.Time{})
+				got <- listed(t, Tools, out)
+			}()
 		}
-	}
-	if k := inits.Load(); k < 1 || k > n {
-		t.Errorf("%d initializes for %d requests, want 1 to %d", k, n, n)
-	}
+		synctest.Wait()
+		close(hold)
+		for range n {
+			if names := <-got; !slices.Equal(names, []string{"l_x"}) {
+				t.Errorf("a request of the burst listed %v, want l_x", names)
+			}
+		}
+		if k := inits.Load(); k != n {
+			t.Errorf("%d initializes for %d requests, want one each", k, n)
+		}
+	})
 }
 
 // An answer byward wrote itself, not the upstream, decides no era (#1205, the Fable review of #1206):
@@ -778,7 +779,7 @@ func TestAnAnswerBywardWroteItselfDecidesNoEra(t *testing.T) {
 // here 404: the 2025-11-25 verdict is kept, and the request is not sent as 2026-07-28 instead.
 func TestAnInitializeBywardAnsweredItselfIsNoRefusal(t *testing.T) {
 	l := &fakelegacy.Upstream{}
-	var versioned atomic.Int32
+	var versioned, refused atomic.Int32
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -787,6 +788,7 @@ func TestAnInitializeBywardAnsweredItselfIsNoRefusal(t *testing.T) {
 		case r.Header.Get(mcpheader.ProtocolVersion) == Version && !bytes.Contains(body, []byte(`"server/discover"`)):
 			versioned.Add(1)
 		case id.Subject == "tid:mallory" && bytes.Contains(body, []byte(`"initialize"`)):
+			refused.Add(1)
 			answer.MarkProxyAnswer(r.Context())
 			http.Error(w, "byward's own", http.StatusNotFound)
 			return
@@ -798,11 +800,51 @@ func TestAnInitializeBywardAnsweredItselfIsNoRefusal(t *testing.T) {
 	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
 		t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
 	}
+	if refused.Load() == 0 {
+		t.Fatal("mallory's list sent no initialize: the scenario did not happen")
+	}
 	if _, _, probes := l.Record(); probes != 1 {
 		t.Errorf("%d probes, want 1: byward's own answer drops no verdict", probes)
 	}
 	if n := versioned.Load(); n != 0 {
 		t.Errorf("%d requests sent as 2026-07-28, want none", n)
+	}
+}
+
+// A caller's query decides no era for another caller (#1205, the third Fable review of #1220): the
+// probe carries none, so an upstream that answers any query 400 is still found 2026-07-28, and is
+// never sent an initialize. The caller's own request keeps its query, and is refused.
+func TestACallersQueryDecidesNoEraForOtherCallers(t *testing.T) {
+	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+	var queried, inits atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(`"initialize"`)) {
+			inits.Add(1)
+		}
+		if r.URL.RawQuery != "" {
+			queried.Add(1)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		up.ServeHTTP(w, r)
+	})
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+	for range 2 {
+		_, out := postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{}, func(r *http.Request) { r.URL.RawQuery = "x=1" })
+		if names := listed(t, Tools, out); len(names) != 0 {
+			t.Errorf("the caller whose query the upstream refuses listed %v, want nothing", names)
+		}
+	}
+	if queried.Load() != 2 {
+		t.Fatalf("%d requests carried the query, want the caller's own 2", queried.Load())
+	}
+	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+		t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
+	}
+	if n := inits.Load(); n != 0 {
+		t.Errorf("%d 2025-11-25 initializes sent, want none", n)
 	}
 }
 

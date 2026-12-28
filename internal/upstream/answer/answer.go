@@ -103,8 +103,10 @@ type proxyAnswerKey struct{}
 
 // MarkProxyAnswer records, for a request whose sender asked (WatchProxyAnswer), that byward answers
 // it itself, not its upstream: a refusal decided before relaying (relay.Answer), an upstream refusal
-// (401, 403) the relay rewrites (ADR-0025), a timeout, or a stdio process that exited. Such an
-// answer says nothing of the upstream's era, nor that it refused an initialize (#1205).
+// (401, 403) the relay rewrites or relays as 200 (ADR-0025), a timeout, or a request its stdio
+// process exited on. Such an answer says nothing of the upstream's era, nor that it refused an
+// initialize (#1205). The stdio bridge's 400 for a process its own probe found to be 2025-11-25 is
+// not marked: it tells the era.
 func MarkProxyAnswer(ctx context.Context) {
 	if ours, ok := ctx.Value(proxyAnswerKey{}).(*atomic.Bool); ok {
 		ours.Store(true)

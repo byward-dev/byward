@@ -24,6 +24,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // modernBody is a 2026-07-28 request: id and method, extra _meta fields (JSON, may be empty), and
@@ -537,10 +538,11 @@ func TestARequestEndedWithoutAnAnswerGetsItsQueuedAnswerElseAnErrorOrForAListenB
 		name             string
 		listen, chosen   bool
 		queued, wantBody string
+		byward           bool // marked as byward's own answer in the process's place (answer.WatchProxyAnswer)
 	}{
-		{name: "a request whose process crashed", wantBody: exited},
-		{name: "a request whose process byward stopped", chosen: true, wantBody: exited},
-		{name: "a listen whose process crashed", listen: true, wantBody: exited},
+		{name: "a request whose process crashed", wantBody: exited, byward: true},
+		{name: "a request whose process byward stopped", chosen: true, wantBody: exited, byward: true},
+		{name: "a listen whose process crashed", listen: true, wantBody: exited, byward: true},
 		{name: "a listen byward ended (its process retired, or byward draining)", listen: true, chosen: true, wantBody: complete},
 		{name: "a queued answer goes first", listen: true, chosen: true, queued: answered, wantBody: answered},
 	}
@@ -550,7 +552,11 @@ func TestARequestEndedWithoutAnAnswerGetsItsQueuedAnswerElseAnErrorOrForAListenB
 			if tc.queued != "" {
 				q.final <- []byte(tc.queued)
 			}
-			got := exitAnswer(t.Context(), q, tc.chosen)
+			ctx, byward := answer.WatchProxyAnswer(t.Context())
+			got := exitAnswer(ctx, q, tc.chosen)
+			if byward() != tc.byward {
+				t.Errorf("marked as byward's own: %v, want %v", byward(), tc.byward)
+			}
 			if tc.queued != "" { // the upstream's own answer goes out unchanged, byte for byte
 				if string(got) != tc.wantBody {
 					t.Fatalf("got %s, want %s", got, tc.wantBody)

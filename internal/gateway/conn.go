@@ -63,8 +63,8 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 		if !errors.Is(err, errAnsweredAsVersion) {
 			return res, err
 		}
-		// its own initialize was answered as a 2026-07-28 server answers one, and nothing of the
-		// request reached the upstream: it is sent as Version instead (#1205)
+		// its own initialize was answered as a 2026-07-28 server answers one: it is sent as Version
+		// instead (#1205)
 	}
 	sub, err := c.request(req, method, params, name)
 	if err != nil {

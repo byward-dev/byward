@@ -180,9 +180,13 @@ What changed in each byward release, for the operators who run it. The format fo
   it. A request whose 2025-11-25 `initialize` an upstream answers as a 2026-07-28 server would is
   sent as 2026-07-28 instead, within that request, and the era every caller shares is dropped at
   most once per 30 seconds: such an upstream is probed once per 30 seconds, and neither a caller it
-  refuses alone nor a moment's refusal makes another caller's request fail. An answer byward wrote
-  itself, such as one user's On-Behalf-Of refusal or its rewrite of an upstream's 401 or 403, no
-  longer decides an upstream's era for every caller.
+  refuses alone nor a moment's refusal makes another caller's request fail. An answer byward gave in
+  the upstream's place, such as one user's On-Behalf-Of refusal or its 200 for an upstream's 401 or
+  403, no longer decides an upstream's era for every caller, nor does a query one caller sends:
+  `server/discover` carries none. **After upgrading, a 2025-11-25 upstream that answers
+  `server/discover` with 401 or 403 every time is unavailable:** byward used to take that answer for
+  a 2025-11-25 server's. Let the request reach the server, or have whatever refuses it (a
+  gateway or firewall that allows only the methods it knows) answer it 400, 404 or 405.
 
 - **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
   An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the
