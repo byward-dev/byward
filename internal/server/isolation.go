@@ -328,8 +328,8 @@ type relativePath struct {
 
 // relativePaths are the files argv names that CommandPaths leaves out or reads elsewhere, which the
 // process may run all the same, relative ones against wd, byward's working directory, which the
-// process inherits: a command given as a relative path name (./server, ../tools/tool), which an
-// unisolated process runs as written while CommandPaths cleans it; a relative argument (node
+// process inherits: a command given as a path name (./server, /link/../tool), which an unisolated
+// process runs as written while CommandPaths cleans it; a relative argument (node
 // server.js); and the value of a --flag=value argument, split at the first =, absolute or relative
 // (--require=./hook.js). A relative one is joined to wd, not cleaned, so the walk takes its .. from
 // where a linked directory leads, as the kernel does. Without wd only absolute values are returned.
@@ -342,7 +342,7 @@ func relativePaths(argv []string, wd string) []relativePath {
 			out = append(out, relativePath{wd + string(filepath.Separator) + p, command}) // not cleaned
 		}
 	}
-	if len(argv) > 0 && !filepath.IsAbs(argv[0]) && strings.ContainsRune(argv[0], filepath.Separator) {
+	if len(argv) > 0 && strings.ContainsRune(argv[0], filepath.Separator) { // a bare name is found on the PATH
 		join(argv[0], true)
 	}
 	for _, a := range argv[min(1, len(argv)):] {

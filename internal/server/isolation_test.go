@@ -430,6 +430,7 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 	// argument names a file there, and a .. steps up from shared, as the kernel takes it.
 	wd := linkTo(t, shared)
 	t.Chdir(wd)
+	executableIn(t, shared, "sh") // a bare command name is looked up on the PATH, never in the working directory
 	cases := []struct {
 		name      string
 		own       []config.IsolationPath // the off upstream's own extra paths
@@ -444,6 +445,8 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 		{"a relative command whose .. steps up from where the linked working directory leads, in an isolated upstream's :rw path", nil, "auto", []string{"../" + filepath.Base(shared) + "/shared-server"}, testHost(t, 9), "the command runs " + wd + "/../" + filepath.Base(shared) + "/shared-server" + inShared},
 		{"a script given as a --flag=/path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=" + script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
 		{"the command in an isolated upstream's :rw path", nil, "on", []string{server}, testHost(t, 9), "the command runs " + server + inShared},
+		{"an absolute command whose .. steps up from where a link leads, in an isolated upstream's :rw path", nil, "auto", []string{wd + "/../" + filepath.Base(shared) + "/shared-server"}, testHost(t, 9), "the command runs " + wd + "/../" + filepath.Base(shared) + "/shared-server" + inShared},
+		{"a bare command name that a file in byward's working directory has too", nil, "auto", []string{"sh"}, testHost(t, 9), ""},
 		{"a script outside every :rw path", nil, "auto", []string{"/bin/sh", outside}, testHost(t, 9), ""},
 		{"a script in its own :rw path", rw, "off", []string{"/bin/sh", script}, testHost(t, 9), ""},
 		{"a script in another unisolated upstream's :rw path", nil, "off", []string{"/bin/sh", script}, testHost(t, 9), ""},
