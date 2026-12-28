@@ -51,6 +51,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
+- **A registered client's `jwks_uri` is no longer fetched on every authentication** ([#1230](https://github.com/byward-dev/byward/pull/1230), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+  Each `/token` and `/revoke` request from a DCR client using `private_key_jwt` with a `jwks_uri`
+  fetched that URL again, so the client could make byward fetch it on demand, up to the per-address
+  OAuth budget. The key set is now kept for an hour per client (at most 1,000 of them), and fetched
+  again within that hour only for an unknown key ID, at most once a minute. A key the client removes
+  from its `jwks_uri` still verifies until then.
 - **One slow site no longer holds every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
   An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
   slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
