@@ -70,6 +70,10 @@ func (c conn) send(req request, method string, params map[string]json.RawMessage
 		return response{}, err
 	}
 	if w.status != http.StatusOK {
+		switch w.status {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed: // as probe reads them
+			c.u.st.versionRefused(req.caller)
+		}
 		return response{}, fmt.Errorf("it answered HTTP %d", w.status)
 	}
 	return readAnswer(w.header.Get("Content-Type"), &w.body, subID, nil)

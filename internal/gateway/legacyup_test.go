@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -247,16 +248,10 @@ func TestAModernUpstreamTakenForLegacyIsProbedAgainOnTheNextRequest(t *testing.T
 		t.Fatalf("listed %v, omitted %v, after a probe the upstream refused with 400; want nothing, and l unavailable", listed(t, Tools, out), ev.omitted)
 	}
 	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
-		t.Errorf("the next list, within EraFor, listed %v; want l_x: the refused caller speaks 2026-07-28", listed(t, Tools, out))
-	}
-	if probes := len(up.listedAt()); probes != 1 {
-		t.Errorf("%d probes, want 1: the refused caller speaks 2026-07-28 without a probe", probes)
-	}
-	if _, out := postAs(g, resource.PrincipalUser, "tid:other", "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
-		t.Errorf("another caller listed %v; want l_x", listed(t, Tools, out))
+		t.Errorf("the next list, within EraFor, listed %v; want l_x", listed(t, Tools, out))
 	}
 	if probes := len(up.listedAt()); probes != 2 {
-		t.Errorf("%d probes, want 2: the refused initialize dropped the verdict, so another caller probes", probes)
+		t.Errorf("%d probes, want 2: the refused initialize drops the verdict", probes)
 	}
 }
 
@@ -316,9 +311,19 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 			l.Lock()
 			l.Hold = nil
 			l.Unlock()
-			postAs(g, resource.PrincipalUser, "tid:other", "tools/list", "", time.Time{}) // the verdict every caller shares
+			post(g, "tools/list", "", time.Time{})
 			if _, _, probes := l.Record(); probes != tc.probes {
 				t.Errorf("%d probes after two lists, want %d", probes, tc.probes)
+			}
+			// The answer is also its caller's own evidence (#1205): within the floor of the drop, the
+			// refused caller speaks 2026-07-28 instead of the verdict it was refused under, and sends
+			// no initialize again; after any other failure it tries again, unless a session opened.
+			before, _, _ := l.Record()
+			post(g, "tools/list", "", time.Time{})
+			after, _, _ := l.Record()
+			opened := tc.init == nil && tc.version == ""
+			if again, want := len(after) > len(before), tc.probes == 1 && !opened; again != want {
+				t.Errorf("the caller's next list sent another initialize: %v; want %v", again, want)
 			}
 		})
 	}
@@ -328,7 +333,8 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 // servers older than 2025-11-25 also send) while its probe finds it 2025-11-25 is probed once per
 // eraDropFloor, not at every request, however many callers it refuses (#1205): the first refusal
 // drops the verdict, the probe after it finds the upstream 2025-11-25 again, refusals within the
-// floor of that drop keep it, and each refused caller speaks 2026-07-28 for the floor, unprobed.
+// floor of that drop keep it, and each caller refused under that verdict speaks 2026-07-28 instead
+// of it for the floor, unprobed.
 func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
 	l := &fakelegacy.Upstream{Init: func(w http.ResponseWriter, id json.RawMessage) {
 		rpcError(w, http.StatusOK, id, -32602, "unsupported protocol version")
@@ -359,12 +365,22 @@ func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
 
 // One caller that a 2026-07-28 upstream refuses alone, here answering it 404 for everything as a
 // server hiding itself from a user it does not know would, pins no mistaken 2025-11-25 verdict for
-// the others (#1205, the Fable review of #1220): its probe finds 2025-11-25, its own refused
-// initialize makes it speak 2026-07-28 for the floor, and the next caller probes and lists.
+// the others for more than one of their requests (#1205, the Fable review of #1220): her probe
+// finds 2025-11-25 and her own initialize is refused; another caller refused under that verdict
+// speaks 2026-07-28 instead of it, and once her verdict is dropped the next caller's probe finds
+// 2026-07-28, which no 2025-11-25 refusal drops.
 func TestACallerTheUpstreamRefusesAloneLeavesTheOthersItsTools(t *testing.T) {
 	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+	var mu sync.Mutex
+	herProbes := 0
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if id, _ := resource.IdentityFrom(r.Context()); id.Subject == "tid:mallory" {
+			body, _ := io.ReadAll(r.Body)
+			if bytes.Contains(body, []byte(`"server/discover"`)) {
+				mu.Lock()
+				herProbes++
+				mu.Unlock()
+			}
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
@@ -383,8 +399,9 @@ func TestACallerTheUpstreamRefusesAloneLeavesTheOthersItsTools(t *testing.T) {
 	failed, total := 0, 0
 	for range 4 { // 4 floors: mallory lists twice, then the caller once a second
 		postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
+		clock.Advance(time.Second)
 		postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
-		for range 29 {
+		for range 28 {
 			clock.Advance(time.Second)
 			total++
 			if !lists() {
@@ -393,19 +410,26 @@ func TestACallerTheUpstreamRefusesAloneLeavesTheOthersItsTools(t *testing.T) {
 		}
 		clock.Advance(time.Second)
 	}
-	if failed != 0 {
-		t.Errorf("the caller failed %d of %d lists while mallory, whom the upstream refuses alone, listed twice per floor; want 0", failed, total)
+	mu.Lock()
+	defer mu.Unlock()
+	if herProbes == 0 {
+		t.Fatal("mallory's lists made no probe: the scenario did not happen")
+	}
+	if failed > 1 {
+		t.Errorf("the caller failed %d of %d lists while mallory, whom the upstream refuses alone, listed twice per floor; want at most 1", failed, total)
 	}
 }
 
 // A 2026-07-28 upstream that answers 404 for a moment around the verdict's expiry, as during a
-// deploy, is listed again at the caller's next request once it recovers (#1205, the Fable review of
-// #1220): the caller whose initialize was refused speaks 2026-07-28 at once, not after a floor.
+// deploy, is listed again once it recovers, failing at most one request (#1205, the Fable review of
+// #1220): the caller refused under the verdict speaks 2026-07-28 instead of it at once, not after a
+// floor; when its floor ends, one refused initialize drops that verdict, and its next probe finds
+// 2026-07-28.
 func TestAnUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
 	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
-	refusing := false
+	var refusing atomic.Bool // read by the gateway's background requests too
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if refusing {
+		if refusing.Load() {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
@@ -421,12 +445,12 @@ func TestAnUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
 		t.Fatal("the caller lists nothing at the start")
 	}
 	clock.Advance(11 * time.Minute)
-	refusing = true
+	refusing.Store(true)
 	lists()
 	clock.Advance(time.Second)
 	lists()
 	clock.Advance(time.Second)
-	refusing = false
+	refusing.Store(false)
 	failed := 0
 	for range 60 {
 		if !lists() {
@@ -434,8 +458,8 @@ func TestAnUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
 		}
 		clock.Advance(time.Second)
 	}
-	if failed != 0 {
-		t.Errorf("after 2 s of 404s, the caller failed %d of its next 60 lists; want 0", failed)
+	if failed > 1 {
+		t.Errorf("after 2 s of 404s, the caller failed %d of its next 60 lists; want at most 1", failed)
 	}
 }
 
@@ -508,6 +532,123 @@ func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeOnTheirOwn(t *testing.T) 
 			t.Errorf("%d probes answered, want %d: each waiting request probed on its own", probes, n)
 		}
 	})
+}
+
+// A 2025-11-25 upstream that answers 404 for a moment around the verdict's expiry, as an ingress
+// does during a deploy, is listed again once it recovers, failing at most one request (#1205): the
+// caller refused under the verdict speaks 2026-07-28 instead of it, which a 2025-11-25 server
+// answers as one, so the caller follows the verdict again.
+func TestALegacyUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
+	l := &fakelegacy.Upstream{}
+	var refusing atomic.Bool // read by the gateway's background requests too
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refusing.Load() {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		l.ServeHTTP(w, r)
+	})
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, h, onlyL)
+	lists := func() bool {
+		_, out := post(g, "tools/list", "", time.Time{})
+		return slices.Equal(listed(t, Tools, out), []string{"l_x"})
+	}
+	if !lists() {
+		t.Fatal("the caller lists nothing at the start")
+	}
+	clock.Advance(11 * time.Minute)
+	refusing.Store(true)
+	lists()
+	clock.Advance(time.Second)
+	lists()
+	clock.Advance(time.Second)
+	refusing.Store(false)
+	failed := 0
+	for range 60 {
+		if !lists() {
+			failed++
+		}
+		clock.Advance(time.Second)
+	}
+	if failed > 1 {
+		t.Errorf("after 2 s of 404s, the caller failed %d of its next 60 lists; want at most 1", failed)
+	}
+}
+
+// The refused callers held are at most MaxSessions (#1205): past that a refused caller follows the
+// verdict and initializes again; a caller held is refreshed when refused again; and once a held
+// caller's floor is over, a new refused caller takes its place. The upstream is a 2026-07-28 one
+// whose probe is always taken for 2025-11-25 (HTTP 400), so a held caller's requests are answered.
+func TestTheRefusedCallersHeldAreBoundedByMaxSessions(t *testing.T) {
+	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+	var mu sync.Mutex
+	inits := 0
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		switch {
+		case bytes.Contains(body, []byte(`"server/discover"`)):
+			http.Error(w, "unknown method", http.StatusBadRequest)
+		case bytes.Contains(body, []byte(`"initialize"`)):
+			mu.Lock()
+			inits++
+			mu.Unlock()
+			http.Error(w, "unknown method", http.StatusBadRequest)
+		default:
+			up.ServeHTTP(w, r)
+		}
+	})
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, h, onlyL, func(c *Config) { c.MaxSessions = 1 })
+	initializes := func(subject string) int {
+		t.Helper()
+		mu.Lock()
+		before := inits
+		mu.Unlock()
+		postAs(g, resource.PrincipalUser, subject, "tools/list", "", time.Time{})
+		mu.Lock()
+		defer mu.Unlock()
+		return inits - before
+	}
+	initializes("tid:a") // refused: a is held, and the verdict dropped
+	initializes("tid:b") // probes, and is refused under the new verdict: the one place is a's
+	if n := initializes("tid:b"); n != 1 {
+		t.Errorf("b, refused with a held, sent %d initializes; want 1: it follows the verdict", n)
+	}
+	initializes("tid:a") // refused under the new verdict: a's place is refreshed
+	if n := initializes("tid:a"); n != 0 {
+		t.Errorf("a, held again, sent %d initializes; want 0", n)
+	}
+	clock.Advance(eraDropFloor + time.Second)
+	initializes("tid:b") // a's floor is over: b takes its place, and the verdict is dropped
+	initializes("tid:b") // probes, and is refused under the new verdict
+	if n := initializes("tid:b"); n != 0 {
+		t.Errorf("b, held after a's floor, sent %d initializes; want 0", n)
+	}
+}
+
+// A 2025-11-25 client's session sealed with a 2025-11-25 upstream keeps it while its user is refused
+// there in another client's session of the replica's own (#1205): the sealed session is the
+// client's own evidence of the era, so its requests go there, not as 2026-07-28 ones.
+func TestASealedSessionKeepsItsUpstreamWhileItsUserIsRefusedElsewhere(t *testing.T) {
+	clock := fakeclock.New(time.Now())
+	l := &fakelegacy.Upstream{}
+	g := sealingGateway(t, legacyRing(t), clock, l)
+	sid := initialized(t, g, "tid:oid")
+	l.Lock()
+	l.Init = func(w http.ResponseWriter, _ json.RawMessage) { http.Error(w, "not found", http.StatusNotFound) }
+	l.Unlock()
+	postAs(g, resource.PrincipalUser, "tid:oid", "tools/list", "", time.Time{}) // refused: the verdict is dropped
+	postAs(g, resource.PrincipalUser, "tid:oid", "tools/list", "", time.Time{}) // probes, and is refused under that verdict
+	sent := len(l.SentFrom(0))
+	out := decoded(t, legacyPost(g, "tid:oid", sid, `{"jsonrpc":"2.0","id":9,"method":"tools/list"}`))
+	if names := listed(t, Tools, out); !slices.Contains(names, "l_x") {
+		t.Errorf("the sealed client listed %v, want l_x among them", names)
+	}
+	if got := l.SentFrom(sent); !slices.Contains(got, "s1") {
+		t.Errorf("l got sessions %v for the sealed client's list, want its sealed s1", got)
+	}
 }
 
 // A failed probe leaves no probe running (#1205, the Fable review of #1220): after a probe answered
@@ -583,6 +724,9 @@ func TestARequestWaitingForAProbeReturnsWhenItsCallerGivesUp(t *testing.T) {
 			post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
 		}()
 		synctest.Wait() // it waits for the held probe
+		if len(entered) != 0 {
+			t.Fatal("the second request sent a probe of its own instead of waiting")
+		}
 		cancel()
 		synctest.Wait()
 		select {

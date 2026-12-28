@@ -167,8 +167,11 @@ decides something):
        it runs waits for it and takes its verdict. A probe that failed is no other caller's answer:
        it goes through its own caller's admission and token exchange, so each request waiting for
        it probes on its own. A refused `initialize` is its caller's own evidence, and the verdict
-       every caller's: the caller speaks 2026-07-28 to that upstream for a floor of 30 seconds,
-       unprobed, and the verdict is dropped at once the first time, then at most once per floor.
+       every caller's: the caller speaks 2026-07-28 to that upstream instead of the verdict it was
+       refused under, for a floor of 30 seconds, unprobed; it follows any verdict a later probe
+       stores, any session of its client's sealed with that upstream, and the verdict again once a
+       2026-07-28 request of its gets the answer a 2025-11-25 server gives (HTTP 400, 404 or 405). The
+       verdict is dropped at once the first time, then at most once per floor.
        A session sealed for a 2025-11-25 client declares each elicitation mode its
        client declared as `{}`, never the client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
        its `initialize` fail and so drop the verdict for every caller, an upstream that refused every

@@ -32,7 +32,7 @@ const (
 	defaultMaxSessions = 1000
 )
 
-// eraDropFloor is how long after one drop of a 2025-11-25 verdict (dropLegacyVerdict) no other
+// eraDropFloor is how long after one drop of a 2025-11-25 verdict (initializeRefused) no other
 // counts, and how long a caller whose own 2025-11-25 initialize was refused speaks Version: an
 // upstream that refuses every initialize is probed at most once per floor rather than at every
 // request (#1205). It is fixed, not a backoff:
@@ -80,8 +80,9 @@ type upstreamState struct {
 	mu                   sync.Mutex
 	verdict              era
 	verdictAt            time.Time
+	verdictN             uint64                                       // how many verdicts probes have stored: which one a refusal was refused under
 	droppedAt            time.Time                                    // the last drop of a 2025-11-25 verdict that counted
-	refusedFor           map[string]time.Time                         // the callers whose 2025-11-25 initialize was refused, until when each speaks Version
+	refusedFor           map[string]refusal                           // the callers whose 2025-11-25 initialize was refused, by caller
 	probing              *eraProbe                                    // the probe running, which the requests that find no verdict meanwhile wait for
 	sessions             map[string]*legacySession                    // by caller (callerOf), and whether it declared elicitation (legacySession.key), or adoptKey for an adopted one
 	urlHash              string                                       // hashURL of the upstream's URL, which binds its sealed sessions
@@ -142,14 +143,11 @@ var errNoProbeAnswer = errors.New("its era is unknown: the probe ended without a
 // exchange), so each probes on its own, as every request did before #1205.
 func (st *upstreamState) isLegacy(c conn, req request) (bool, error) {
 	st.mu.Lock()
-	if until, ok := st.refusedFor[req.caller]; ok && st.now().Before(until) {
-		st.mu.Unlock()
-		return false, nil // its own 2025-11-25 initialize was refused: it speaks Version (dropLegacyVerdict)
-	}
 	v, at, p := st.verdict, st.verdictAt, st.probing
 	if v != eraUnknown && st.now().Sub(at) < st.eraFor {
+		legacy := v == eraLegacy && !st.refuses(c, req)
 		st.mu.Unlock()
-		return v == eraLegacy, nil
+		return legacy, nil
 	}
 	if p != nil {
 		st.mu.Unlock()
@@ -178,6 +176,7 @@ func (st *upstreamState) runProbe(c conn, req request, p *eraProbe) {
 		st.mu.Lock()
 		if p.err == nil {
 			st.verdict, st.verdictAt = p.v, st.now()
+			st.verdictN++
 		}
 		if st.probing == p {
 			st.probing = nil
@@ -482,7 +481,7 @@ func (st *upstreamState) forget(s *legacySession) {
 // (upstreamCaps), whose requests its POST streams carry; nil for a session of the replica's own,
 // which offers no roots or sampling (§3), and elicitation only when its key's client answers one, its
 // calls parking on it (§3 as amended). An upstream that answers another version is unavailable.
-// An answer a 2026-07-28 server gives 2025-11-25's initialize drops the era verdict (dropLegacyVerdict).
+// An answer a 2026-07-28 server gives 2025-11-25's initialize drops the era verdict (initializeRefused).
 func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps map[string]json.RawMessage) error {
 	s.url, s.host, s.remote = req.r.URL.String(), req.r.Host, req.r.RemoteAddr
 	if caps == nil {
@@ -500,7 +499,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	if w.status != http.StatusOK {
 		switch w.status {
 		case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed: // as probe reads them
-			st.dropLegacyVerdict(req.caller)
+			st.initializeRefused(req.caller)
 		}
 		return fmt.Errorf("it answered initialize with HTTP %d", w.status)
 	}
@@ -509,7 +508,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	if err == nil && res.Error != nil {
 		switch errorCode(res.Error) {
 		case mcpmessage.CodeMethodNotFound, mcpmessage.CodeInvalidParams: // a method or params it does not take
-			st.dropLegacyVerdict(req.caller)
+			st.initializeRefused(req.caller)
 		}
 		err = errors.New("it answered initialize with an error")
 	}
@@ -518,7 +517,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	}
 	if err == nil && (json.Unmarshal(res.Result, &r) != nil || r.ProtocolVersion != LegacyVersion) {
 		if r.ProtocolVersion == Version {
-			st.dropLegacyVerdict(req.caller)
+			st.initializeRefused(req.caller)
 		}
 		err = fmt.Errorf("it answered initialize with protocol version %q, not %s", r.ProtocolVersion, LegacyVersion)
 	}
@@ -538,7 +537,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	return nil
 }
 
-// dropLegacyVerdict drops a 2025-11-25 verdict, so the next request probes again (#1168): initialize
+// initializeRefused drops a 2025-11-25 verdict, so the next request probes again (#1168): initialize
 // got an answer a 2026-07-28 server gives a 2025-11-25 request (HTTP 400, 404 or 405, a JSON-RPC
 // error for a method or params it does not take, or Version), so the upstream may have been taken
 // for 2025-11-25 by mistake, and is not kept so for the rest of EraFor. HTTP 400 (the 2026-07-28
@@ -548,30 +547,62 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 // keeps it: one caller's failure cannot make every caller's next request probe, and fail when that
 // probe gets no verdict. A modern verdict another request stored meanwhile is kept.
 //
-// The refusal is the caller's own evidence, and the verdict every caller's (#1205): the probe and
-// the initialize go through the caller's own admission and token exchange, and a deploy can refuse
-// for a moment. So the caller whose initialize was refused speaks Version for eraDropFloor, without
-// a probe, whatever the verdict; and the verdict is dropped at once the first time, then at most
-// once per floor. An upstream that refuses every initialize is so probed once per floor, a caller
-// that one refuses alone does not pin a mistaken verdict for the others, and a caller recovers from
-// a moment's refusal at its next request. The callers are held only while their floor lasts, and
-// no more than MaxSessions of them: past that a refused caller follows the verdict.
-func (st *upstreamState) dropLegacyVerdict(caller string) {
+// The refusal is also its caller's own evidence, and the verdict every caller's (#1205): the probe
+// and the initialize go through the caller's own admission and token exchange, and a deploy can
+// refuse for a moment. So the caller speaks Version instead of that verdict, the one it was refused
+// under, for eraDropFloor (refuses); it follows a verdict a later probe stores, a session of its
+// client's sealed with the upstream, and the verdict again once a Version request of its is refused
+// as a 2025-11-25 server refuses one (versionRefused). And the verdict is dropped at once the first
+// time, then at most once per floor. An upstream that refuses every initialize is so probed once
+// per floor; a caller that one refuses alone costs another caller at most one request; and an
+// upstream of either version that refuses for a moment costs a caller at most one request once it
+// recovers. The callers are held only while their
+// floor lasts, and no more than MaxSessions of them: past that a refused caller follows the
+// verdict. The pruning when full is apptoken.firstUse's and logging.NewLimiter's.
+func (st *upstreamState) initializeRefused(caller string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
 	if st.refusedFor == nil {
-		st.refusedFor = map[string]time.Time{}
+		st.refusedFor = map[string]refusal{}
 	}
 	if len(st.refusedFor) >= st.maxSessions {
-		maps.DeleteFunc(st.refusedFor, func(_ string, until time.Time) bool { return !now.Before(until) })
+		maps.DeleteFunc(st.refusedFor, func(_ string, r refusal) bool { return !now.Before(r.until) })
 	}
 	if _, held := st.refusedFor[caller]; held || len(st.refusedFor) < st.maxSessions {
-		st.refusedFor[caller] = now.Add(eraDropFloor)
+		st.refusedFor[caller] = refusal{verdict: st.verdictN, until: now.Add(eraDropFloor)}
 	}
 	if st.verdict == eraLegacy && now.Sub(st.droppedAt) >= eraDropFloor {
 		st.verdict, st.droppedAt = eraUnknown, now
 	}
+}
+
+// versionRefused ends req's caller's refusal (initializeRefused): a Version request got an answer
+// a 2025-11-25 server gives one (HTTP 400, 404 or 405, as probe reads them), so the caller follows
+// the verdict again, and a 2025-11-25 upstream refused for a moment costs it one request, not a
+// floor (#1205).
+func (st *upstreamState) versionRefused(caller string) {
+	st.mu.Lock()
+	delete(st.refusedFor, caller)
+	st.mu.Unlock()
+}
+
+// refusal is a caller's refused 2025-11-25 initialize: the verdict it was refused under (verdictN),
+// and until when it speaks Version instead of that verdict.
+type refusal struct {
+	verdict uint64
+	until   time.Time
+}
+
+// refuses reports whether req's caller was refused under the verdict kept now, within the floor, so
+// speaks Version to the upstream instead (initializeRefused). A 2025-11-25 client's session sealed
+// with this upstream is its own evidence of the era, and keeps it. st.mu is held.
+func (st *upstreamState) refuses(c conn, req request) bool {
+	if e, ok := req.sealed[c.u.Name]; ok && e.URLHash == st.urlHash {
+		return false
+	}
+	r, ok := st.refusedFor[req.caller]
+	return ok && r.verdict == st.verdictN && st.now().Before(r.until)
 }
 
 // call sends one request in s and reads its answer as it streams, passing on or answering any request
