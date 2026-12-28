@@ -2,6 +2,7 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,23 +27,14 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 	}))
 	t.Cleanup(keys.Close)
 	clock := newClock()
-	r := NewDCRRegistry(DCRConfig{Store: memory.New(), KeysClient: &http.Client{Transport: rewrite(keys.URL)}, JTI: e.jti,
-		Now: clock.Now, Scopes: []string{"mcp"}})
-	register := func() string {
-		t.Helper()
-		reg, err := r.Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://keys.example/jwks"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return reg.ClientID
-	}
+	r := e.dcrRegistry(&http.Client{Transport: rewrite(keys.URL)}, clock.Now)
 	authenticate := func(id string) {
 		t.Helper()
 		if err := e.authAs(t, r, id, e.cert, clock.Now()); err != nil {
 			t.Fatalf("authenticating %s: %v", id, err)
 		}
 	}
-	a, b := register(), register()
+	a, b := registerWithJWKSURI(t, r), registerWithJWKSURI(t, r)
 	for range 3 { // a lookup alone, as at /authorize, neither fetches nor fills the cache
 		if _, err := r.Client(context.Background(), a); err != nil {
 			t.Fatal(err)
@@ -76,7 +68,6 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 // A registered client that replaces its key under the same key ID, which KeySet never refetches
 // for, authenticates with the new key once its kept key set expires, at DCRKeysTTL (#1230): it is
 // locked out for at most a minute, not for as long as a longer-lived cache would keep the old key.
-// The registry and its jwks_uri are set up as in TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire.
 func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	if DCRKeysTTL != time.Minute {
 		t.Fatalf("DCRKeysTTL (idp.MinJWKSRefresh) is %v; the docs and CHANGELOG say a minute, and the refetch for an unknown key ID at most once a minute", DCRKeysTTL)
@@ -91,13 +82,9 @@ func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	}))
 	t.Cleanup(keys.Close)
 	clock := newClock()
-	r := NewDCRRegistry(DCRConfig{Store: memory.New(), KeysClient: &http.Client{Transport: rewrite(keys.URL)}, JTI: e.jti,
-		Now: clock.Now, Scopes: []string{"mcp"}})
-	reg, err := r.Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://keys.example/jwks"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	authenticate := func() error { return e.authAs(t, r, reg.ClientID, signer, clock.Now()) }
+	r := e.dcrRegistry(&http.Client{Transport: rewrite(keys.URL)}, clock.Now)
+	id := registerWithJWKSURI(t, r)
+	authenticate := func() error { return e.authAs(t, r, id, signer, clock.Now()) }
 	if err := authenticate(); err != nil {
 		t.Fatalf("the first key: %v", err)
 	}
@@ -114,10 +101,64 @@ func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
 	}
 }
 
+// A client's jwks_uri that fails is not fetched again for the same authentication, though a 503 is
+// worth retrying from an IdP (docs/reference/outbound-connections.md; #1253): the host is the
+// client's, whether a registration or a CIMD document names it.
+func TestAClientsJWKSURIIsNotRetried(t *testing.T) {
+	e := newAuthEnv(t)
+	var fetches unavailable
+	keys := &http.Client{Transport: &fetches}
+	clock := func() time.Time { return now }
+	dcr := e.dcrRegistry(keys, clock)
+	document := &fakeFetch{replies: map[string][]reply{cimdID: {{body: doc(map[string]any{"token_endpoint_auth_method": "private_key_jwt", "jwks_uri": "https://keys.example/jwks"})}}}}
+	for _, tc := range []struct {
+		name string
+		r    Registry
+		id   string
+	}{
+		{"a registered client", dcr, registerWithJWKSURI(t, dcr)},
+		{"a CIMD client", NewCIMDRegistry(CIMDConfig{Fetch: document, KeysClient: keys, JTI: e.jti, Now: clock}), cimdID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := fetches.Load()
+			if err := e.authAs(t, tc.r, tc.id, e.cert, now); !errors.Is(err, ErrUnavailable) || fetches.Load() != before+1 {
+				t.Fatalf("err %v after %d fetches, want ErrUnavailable after 1", err, fetches.Load()-before)
+			}
+		})
+	}
+}
+
+// dcrRegistry is a DCR registry on an empty store that fetches each jwks_uri with keys.
+func (e *authEnv) dcrRegistry(keys *http.Client, now func() time.Time) *DCRRegistry {
+	return NewDCRRegistry(DCRConfig{Store: memory.New(), KeysClient: keys, JTI: e.jti, Now: now, Scopes: []string{"mcp"}})
+}
+
+// registerWithJWKSURI registers a private_key_jwt client whose keys are at a jwks_uri and returns its ID.
+func registerWithJWKSURI(t *testing.T, r *DCRRegistry) string {
+	t.Helper()
+	reg, err := r.Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://keys.example/jwks"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg.ClientID
+}
+
+// unavailable answers every request 503 and counts them, without a connection: a slow one would use
+// up the time a retry has, and hide it.
+type unavailable struct{ atomic.Int32 }
+
+func (u *unavailable) RoundTrip(r *http.Request) (*http.Response, error) {
+	u.Add(1)
+	return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+}
+
 // The cache holds at most MaxDCRKeySets: a full one drops the expired sets first, then the one used
 // least recently, so registering many clients and authenticating each once cannot push out a client
 // in steady use. A key set is kept per client and jwks_uri.
 func TestTheRegisteredClientsKeySetsAreBounded(t *testing.T) {
+	if MaxDCRKeySets != 1000 {
+		t.Fatalf("MaxDCRKeySets %d, want the 1,000 docs/reference/outbound-connections.md gives (#1253)", MaxDCRKeySets)
+	}
 	clock := newClock()
 	c := &dcrKeySets{now: clock.Now}
 	const uri = "https://keys.example/jwks"

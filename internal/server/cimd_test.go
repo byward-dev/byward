@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"code.dny.dev/ssrf"
 
@@ -81,6 +84,15 @@ func TestTheCIMDHostListsReachTheRegistry(t *testing.T) {
 		t.Fatal("the jwks_uri client reached a loopback address")
 	} else if !errors.Is(err, ssrf.ErrProhibitedIP) {
 		t.Fatalf("jwks_uri client: %v, want the guard's refusal", err)
+	}
+	// The wired guard has the timeouts and the TLS floor docs/reference/outbound-connections.md gives
+	// (#1253); which waits they end is ssrfguard's TestEachStepOfAFetchEndsAfterFiveSeconds.
+	tr := wired.KeysClient.Transport.(*http.Transport)
+	if tr.TLSHandshakeTimeout != 5*time.Second || tr.ResponseHeaderTimeout != 5*time.Second {
+		t.Fatalf("the wired guard waits %v for the TLS handshake and %v for the headers, want 5s each", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
+	}
+	if got := tr.TLSClientConfig.MinVersion; got != tls.VersionTLS12 {
+		t.Fatalf("the wired guard's lowest TLS version is %s, want TLS 1.2", tls.VersionName(got))
 	}
 	_, err = got.Clients.Client(context.Background(), "https://other.example/client.json")
 	if !errors.Is(err, registration.ErrUnknownClient) || !strings.Contains(err.Error(), "not allowed") {

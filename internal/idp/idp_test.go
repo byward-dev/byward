@@ -383,6 +383,9 @@ func TestFetcherBoundsBodiesAndRefusesRedirects(t *testing.T) {
 	if err := f.GetJSON(context.Background(), srv.URL+"/big", &v); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("oversized body: %v", err)
 	}
+	if _, err := f.PostToken(context.Background(), srv.URL+"/big", url.Values{}, nil); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("oversized token response: %v", err)
+	}
 	if err := f.GetJSON(context.Background(), srv.URL+"/redirect", &v); err == nil {
 		t.Error("redirect followed")
 	}
