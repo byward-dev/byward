@@ -243,7 +243,7 @@ What changed in each byward release, for the operators who run it. The format fo
   set. A collector that answers plaintext at an `https://` URL now fails each export, logged as a
   `tracing error`: give it an `http://` endpoint.
 
-## [0.9.0] - 2026-12-20
+## [0.9.0] - 2026-12-24
 
 ### Breaking
 
