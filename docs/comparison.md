@@ -129,9 +129,11 @@ What others do and byward does not. The first three are out of scope by design
   ([stdio upstream](how-to/stdio-upstream.md)); several replicas need HTTP upstreams and PostgreSQL.
 - **Parts of MCP in gateway mode.** Not served: resource templates (the list is empty), resource
   subscriptions, argument completion, log levels, sampling and roots. Progress and log notifications
-  during a call are not passed on, and some servers' list changes and questions to the user never
-  reach the client ([gateway mode](how-to/gateway.md), its first section and
-  [known gaps](how-to/gateway.md#known-gaps)). Direct mode leaves these to the client and the server.
+  during a call are not passed on. Some servers' list-change notices are not heard, so the client sees
+  the change only when it lists again, and some servers' questions to the user never reach the client
+  ([gateway mode](how-to/gateway.md), its first section and [known gaps](how-to/gateway.md#known-gaps)).
+  Direct mode passes these through; for a stdio server, log messages and requests to the client only
+  when byward can tell which client stream they belong to.
 
 ## Sources
 
