@@ -115,18 +115,34 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_scope", "the requested scope exceeds the grant"})
 		return
 	}
-	sealed, asserted, idpExpiry, e, ok := b.refreshIdP(r, g, res, now)
-	if !ok && e == requestEnded {
-		if shutdown.AnswerIfEnded(w, r) {
-			return
-		}
-		e = idpUnavailable // never a status 0
+	if shutdown.AnswerIfEnded(w, r) {
+		return // the IdP is not asked, so nothing is spent
 	}
-	if !ok {
-		if sealed != nil {
-			b.keepIdPTokens(r, g.ID, sealed)
-		}
+	// The IdP may spend its refresh token as the call arrives, so from here on the refresh no longer
+	// ends with its request: it asks the IdP, checks the user again and stores the outcome, all within
+	// RefreshTimeout (#1242).
+	finish, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), RefreshTimeout-DetachedTimeout) // r's, which carries the resource for the audit log
+	defer cancel()
+	sealed, asserted, idpExpiry, e, ok := b.refreshIdP(r.WithContext(finish), g, res, now)
+	// Decided once, before the write: a request that ended by now gets no token of ours, so the one its
+	// client holds is not rotated and works at any later time. A client that leaves after this has the
+	// ordinary lost answer, which the grace covers.
+	ended := shutdown.Ended(ctx)
+	if sealed != nil && (!ok || ended) {
+		b.keepIdPTokens(r, g.ID, sealed)
+	}
+	switch {
+	case !ok && ended && e != signInAgain:
+		// The failure is the IdP's or the gate's, not the ending's, since the ending no longer reaches
+		// them: it keeps its log and its audit event, as tokenFail's, and only the answer follows the ending.
+		b.cfg.Audit.RecordUnauthenticated(r, audit.Event{Name: audit.TokenRejected, Outcome: audit.Failure, Reason: e.code})
+		shutdown.AnswerIfEnded(w, r)
+		return
+	case !ok:
 		b.tokenFail(w, r, e)
+		return
+	case ended:
+		shutdown.AnswerIfEnded(w, r)
 		return
 	}
 	next, nextHash := token.NewRefreshToken()
@@ -162,26 +178,16 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 // idpUnavailable is the answer to a refresh the IdP could not serve for now.
 var idpUnavailable = tokenError{http.StatusServiceUnavailable, "temporarily_unavailable", "the identity provider is unavailable; try again"}
 
-// requestEnded is refreshIdP's error for a refresh whose request ended while it waited on the
-// IdP: there is nothing to send but the ending's own answer (shutdown.AnswerIfEnded).
-//
-// The rule for an IdP call that fails on a request that ended (#700), here and in startLogin:
-//   - An idp.Unavailable failure is the ending's own: the call waited until its request ended. It
-//     is not logged, audited or counted as a failure; observeIdP still counts the attempt.
-//   - Any other failure is the IdP's, and the operator may need it. It keeps every signal it has
-//     on a live request: its ERROR log, observeIdP's alert and its audit event.
-//
-// Either way, the answer follows the ending.
-var requestEnded = tokenError{}
+// signInAgain is the answer to a refresh that ended its grant.
+var signInAgain = tokenError{http.StatusBadRequest, "invalid_grant", "sign in again"}
 
 // refreshIdP renews the grant's IdP tokens and re-checks the user (ADR-0006 §6, ADR-0012). It
-// returns the new sealed IdP tokens, or the error to send (requestEnded for a refresh that waited
-// until its request ended); when the IdP says the user must sign in
-// again, or the identity no longer matches or passes the gate, the grant is revoked. When the gate
-// cannot decide, it returns the error together with the sealed new tokens, for the caller to keep.
+// returns the new sealed IdP tokens, or the error to send; when the IdP says the user must sign in
+// again, or the identity no longer matches or passes the gate, the grant is revoked (signInAgain).
+// When the gate cannot decide, it returns the error together with the sealed new tokens, for the
+// caller to keep. r's context is not the request's: it outlives it (refresh).
 func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now time.Time) ([]byte, assertedClaims, time.Time, tokenError, bool) {
 	ctx := r.Context()
-	signInAgain := tokenError{http.StatusBadRequest, "invalid_grant", "sign in again"}
 	// end revokes the grant; revoke logs why, with the IdP's name and attrs when attrs are given.
 	end := func(why string, attrs ...any) ([]byte, assertedClaims, time.Time, tokenError, bool) {
 		if len(attrs) > 0 {
@@ -199,25 +205,17 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now t
 	id, fresh, err := b.cfg.IdP.Refresh(ctx, old.RefreshToken)
 	b.observeIdP(ctx, OpRefresh, start, err)
 	if err != nil {
-		ended := shutdown.Ended(ctx)
 		var ie *idp.Error
 		switch {
 		case errors.As(err, &ie) && ie.Class == idp.SignInAgain:
 			// Log the IdP's error with the revocation: its code says why, and its trace and correlation
 			// IDs find the IdP's record (ADR-0021 §7).
 			return end("the IdP ended the session; grant revoked", append([]any{"error", err}, idpAttrs(err)...)...)
-		case errors.As(err, &ie) && ie.Class == idp.Unavailable && ended:
-			// The refresh waited until its request ended: no failure of the IdP's (requestEnded's rule).
-			return nil, assertedClaims{}, time.Time{}, requestEnded, false
 		case errors.As(err, &ie) && ie.Class == idp.Unavailable:
 			b.cfg.Log.WarnContext(ctx, "IdP refresh unavailable", append([]any{"error", err}, idpAttrs(err)...)...)
 			return nil, assertedClaims{}, time.Time{}, idpUnavailable, false
 		default:
 			b.cfg.Log.ErrorContext(ctx, "IdP refresh failed", append([]any{"error", err}, idpAttrs(err)...)...)
-			if ended { // the IdP's failure keeps its audit event; only the answer follows the ending (requestEnded's rule)
-				b.cfg.Audit.RecordUnauthenticated(r, audit.Event{Name: audit.TokenRejected, Outcome: audit.Failure, Reason: cannotRefresh.code}) // as tokenFail
-				return nil, assertedClaims{}, time.Time{}, requestEnded, false
-			}
 			return nil, assertedClaims{}, time.Time{}, cannotRefresh, false
 		}
 	}
@@ -270,13 +268,20 @@ func (b *Broker) sealIdPTokens(ctx context.Context, g store.Grant, t idp.Tokens,
 // (server.ShutdownTimeout, ADR-0018 §9).
 const CallbackTimeout = 20 * time.Second
 
-// keepIdPTokens stores the IdP's new tokens for a refresh that renewed them but failed afterwards,
-// so an IdP that revoked the old refresh token does not force a new sign-in (#92). It is best
-// effort: the refresh fails either way, and a grant revoked meanwhile stays revoked.
+// RefreshTimeout bounds a refresh from its call to the IdP on, which runs detached from the request:
+// the IdP's answer and the access gate, then the write or the revocation that follows, for which
+// DetachedTimeout of it is kept. It is below Run's part of the server's shutdown grace, so a shutdown
+// waits for it with the store still open (ADR-0018 §9; internal/server pins it).
+const RefreshTimeout = 20 * time.Second
+
+// keepIdPTokens stores the IdP's new tokens for a refresh that renewed them but failed afterwards or
+// whose request ended, so an IdP that revoked the old refresh token does not force a new sign-in
+// (#92, #1242). It is best effort: the refresh gives its client no token either way, and a grant
+// revoked meanwhile stays revoked.
 func (b *Broker) keepIdPTokens(r *http.Request, grantID string, sealed []byte) {
 	ctx := r.Context()
-	// Detached from cancellation: a client that gave up is a common reason the refresh failed, and
-	// the IdP has already spent the old token either way.
+	// Detached from cancellation: a client that gave up is a common reason byward's token was not
+	// rotated, and the IdP has already spent the old token either way.
 	keep, cancel := detached(ctx)
 	defer cancel()
 	if err := b.cfg.Store.SetIdPTokens(keep, grantID, sealed); err != nil && !errors.Is(err, store.ErrNotFound) {

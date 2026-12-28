@@ -17,6 +17,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/registration"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/testutil/clientdocs"
 	"github.com/byward-dev/byward/internal/testutil/clientsim"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
@@ -188,10 +189,11 @@ func endedCtx(e lifecycle.Ended) context.Context {
 // ended, with nothing logged as a failure or audited; a callback past its spent login finishes, so
 // a shutdown keeps its sign-in and a browser that went away gets nothing. The CIMD fetch's own cells
 // are in TestTheCIMDFetchLifecycleMatrix (internal/registration), and a refresh's wait for its
-// grant's lock is in TestARefreshWaitingForAnotherOfItsGrantEndsWithItsRequest.
+// grant's lock is in TestARefreshWaitingForAnotherOfItsGrantEndsWithItsRequest. One whose request ends
+// while the IdP is asked goes on, and its cells are in endedrefresh_test.go.
 //
 // An IdP call that fails on an ended request keeps the signals of a real IdP failure, and only an
-// Unavailable one, the ending's own, logs nothing (requestEnded's rule, #700).
+// Unavailable one, the ending's own, logs nothing (startLogin's rule, #700).
 //
 // The same class, outside these cells (#672 known residuals): the throttled /authorize's lookup
 // answers an ended request 429, harmlessly; the admin consent redirect has no wait (it logs one
@@ -381,21 +383,19 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				lm, am := e.marks()
 				e.endedAnswer(t, end, e.serveIn(endedCtx(end), formRequest("/token", strings.NewReader(refreshForm(rt, clientID).Encode()))), lm, am)
 			})
-			// A refresh whose request ends as the IdP refresh returns: the rotation after it fails with the
-			// ending's error and is answered by the ending. The IdP's new tokens are kept, so the
-			// client's retry with the same refresh token still refreshes, though the IdP's refresh
-			// tokens are single use (#92).
+			// A refresh whose request ends right before the rotation, once the refresh has seen it live: the
+			// rotation fails with the ending's error and is answered by the ending. The IdP's new tokens are
+			// kept, so the client's retry with the same refresh token still refreshes, though the IdP's
+			// refresh tokens are single use (#92). One that ends sooner:
+			// TestARequestThatEndsDuringTheIdPRefreshLosesNoToken.
 			t.Run("/token, a refresh's rotation", func(t *testing.T) {
 				e := newEnv(t)
 				e.fake.Set(fakeidp.WithSingleUseRefreshTokens(true))
 				rt := e.offline(t)["refresh_token"].(string)
 				ctx, stop := end.Start(context.Background())
 				t.Cleanup(stop)
-				inner := e.b.cfg.IdP
-				e.b.cfg.IdP = refresherFunc{IdP: inner, refresh: func(c context.Context, rt string) (*idp.Identity, idp.Tokens, error) {
-					defer stop() // the IdP answered; the request ends before the rotation
-					return inner.Refresh(c, rt)
-				}}
+				inner := e.b.cfg.Store
+				e.b.cfg.Store = endingRotation{inner, stop}
 				rotated := false
 				e.st.AfterCall("RotateRefreshToken", func(call context.Context) {
 					rotated = true
@@ -408,7 +408,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				if !rotated {
 					t.Error("the rotation never ran on the ended request")
 				}
-				e.b.cfg.IdP = inner
+				e.b.cfg.Store = inner
 				e.st.AfterCall("RotateRefreshToken", func(context.Context) {}) // the retry rotates on a live request
 				if res, body := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
 					t.Errorf("the client's retry: %d %v; want 200 without a new sign-in", res.StatusCode, body)
@@ -539,7 +539,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 			}{
 				"/token, a refresh":         {modeWaits, "/token"},
 				"/token, the client's keys": {modeKeysWait, "/token"},
-				"/token, the IdP's refresh": {modeOK, "/token"}, // the client resolves: the refresh waits on the IdP
+				"/token, the IdP's refresh": {modeOK, "/token"}, // the client resolves: the request ends right before the IdP is asked
 				"/revoke":                   {modeWaits, "/revoke"},
 			} {
 				t.Run(name, func(t *testing.T) {
@@ -550,11 +550,11 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "token": {tokens["refresh_token"].(string)}, "client_id": {d.ClientID}}
 					ctx := endedCtx(end) // the lookup waits: it ends before any store call
 					if tc.mode == modeOK {
-						ctx = e.endingAfter(t, end, "Grant") // the client resolves; the request ends once the grant is read, as the refresh waits on the IdP
+						ctx = e.endingAfter(t, end, "Grant") // the client resolves; the request ends once the grant is read
 					}
 					e.endedAnswer(t, end, e.serveIn(ctx, formRequest(tc.path, strings.NewReader(f.Encode()))), lm, am)
-					if tc.mode == modeOK && !slices.Contains(e.idpOps[ops:], OpRefresh+" unavailable") {
-						t.Errorf("IdP calls %q; want the refresh to have reached the IdP", e.idpOps[ops:])
+					if len(e.idpOps) != ops {
+						t.Errorf("IdP calls %q for a request that had ended, want none", e.idpOps[ops:])
 					}
 				})
 			}
@@ -562,7 +562,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 			// ends after the answer is recorded (before that, the store walk's rows answer it). Its discovery, before a
 			// replica has it, fails as the request's ending explains (Unavailable): nothing is logged
 			// or audited for it. Or it fails for real (any other class), and keeps its ERROR and its
-			// login failure. Either way the answer follows the ending (requestEnded's rule, #700).
+			// login failure. Either way the answer follows the ending (startLogin's rule, #700).
 			for name, tc := range map[string]struct {
 				idpFor func(c *Config)
 				warns  []string
@@ -597,7 +597,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 			}
 			// A prompt=none sign-in starts at the IdP from /authorize. An Unavailable failure on an
 			// ended request writes nothing; a real one keeps its ERROR, its login failure and its
-			// consent_silent refusal, and only the redirect follows the ending (requestEnded's rule).
+			// consent_silent refusal, and only the redirect follows the ending (startLogin's rule).
 			for name, tc := range map[string]struct {
 				err     error
 				warns   []string
@@ -650,24 +650,6 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 					t.Errorf("redirected to %q; want the IdP's sign-in", loc)
 				}
 			})
-			// A refresh the IdP fails for real (not Unavailable), on an ended request: its ERROR and
-			// token_rejected stay; the answer follows the ending (requestEnded's rule, #700).
-			for name, refreshErr := range map[string]error{
-				"/token, an IdP refresh that fails":       &idp.Error{Class: idp.Fatal, Err: errors.New("the IdP answered garbage")},
-				"/token, a refresh error of no IdP class": errors.New("an error of no IdP class"), // the default branch, as Fatal
-			} {
-				t.Run(name, func(t *testing.T) {
-					e, d, _, tokens := offlineCIMD(t)
-					e.b.cfg.IdP = refresherFunc{IdP: e.b.cfg.IdP, refresh: func(context.Context, string) (*idp.Identity, idp.Tokens, error) {
-						return nil, idp.Tokens{}, refreshErr
-					}}
-					lm, am := e.marks()
-					f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {d.ClientID}}
-					w := e.serveIn(e.endingAfter(t, end, "Grant"), formRequest("/token", strings.NewReader(f.Encode())))
-					end.Answered(t, w)
-					e.pinned(t, w, lm, am, brokerCell{status: end.Status, body: end.Body, warns: []string{"IdP refresh failed"}, audit: []string{"token_rejected failure"}})
-				})
-			}
 			// The callback has spent its login before it redeems the IdP's code, so it finishes, its
 			// request ended or not: a shutdown's browser gets its sign-in; a browser that went away
 			// gets nothing, and no grant is made.
@@ -751,6 +733,17 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 		})
 	}
 	lifecycle.Run(t, m)
+}
+
+// endingRotation is a store that ends the request right before each rotation.
+type endingRotation struct {
+	store.Store
+	stop func()
+}
+
+func (s endingRotation) RotateRefreshToken(ctx context.Context, r store.RotateRequest) error {
+	s.stop()
+	return s.Store.RotateRefreshToken(ctx, r)
 }
 
 // enteredLookups resolves clients through inner until armed; then a CIMD lookup says it has

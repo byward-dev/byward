@@ -76,6 +76,13 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
+- **A client that disconnects during a refresh no longer costs its user a new sign-in** ([#1242](https://github.com/byward-dev/byward/issues/1242)).
+  If the client went away, or byward shut down, while the IdP was answering a refresh, byward dropped the
+  answer. With an IdP whose refresh tokens are single use (an option at Okta, Auth0 and Keycloak), the next
+  refresh then failed and the user had to sign in again. byward now finishes the refresh, within 20
+  seconds, and keeps the IdP's new token; the client's own refresh token stays valid. A shutdown waits for
+  such a refresh, inside the same 25 seconds as before. See
+  [which IdPs this concerns](docs/how-to/oidc.md#3-presets).
 - **A registered client's `jwks_uri` is no longer fetched on every authentication** ([#1230](https://github.com/byward-dev/byward/pull/1230), [#1176](https://github.com/byward-dev/byward/issues/1176)).
   Each `/token` and `/revoke` request from a DCR client using `private_key_jwt` with a `jwks_uri`
   fetched that URL again, so the client could make byward fetch it on demand, up to the per-address

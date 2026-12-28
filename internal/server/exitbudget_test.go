@@ -39,6 +39,9 @@ func TestEveryShutdownStepFitsInsideTheExitBudget(t *testing.T) {
 		// A callback that has spent its login finishes on its own, detached from its request, and the
 		// shutdown waits for it (ADR-0018 §9, #672).
 		{"a callback past its login (broker.CallbackTimeout)", broker.CallbackTimeout},
+		// A refresh that has asked the IdP finishes on its own too, the write or revocation after it
+		// included (#1242).
+		{"a refresh at the IdP (broker.RefreshTimeout)", broker.RefreshTimeout},
 		// A revocation finishes detached, each call with its own bound: a /revoke by a client refused at
 		// lookup makes three in a row, the client's lookup, the token's, then its revocation (#693).
 		{"three detached store calls (3 × broker.DetachedTimeout)", 3 * broker.DetachedTimeout},

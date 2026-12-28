@@ -277,8 +277,11 @@ func (b *Broker) startLogin(w http.ResponseWriter, r *http.Request, l login, now
 	start := time.Now()
 	target, err := b.cfg.IdP.AuthCodeURL(ctx, idp.Login{State: l.IdPState, Nonce: l.Nonce, CodeVerifier: l.Verifier, Silent: l.Silent})
 	b.observeIdP(ctx, OpAuthorize, start, err)
-	if err != nil && shutdown.Ended(ctx) { // as refreshIdP's ended
-		// Discovery, before it is cached, ran under a request that ended: requestEnded's rule (refresh.go).
+	if err != nil && shutdown.Ended(ctx) {
+		// Discovery, before it is cached, ran under a request that ended (#700). An idp.Unavailable
+		// failure is the ending's own: the call waited until its request ended, so it is not logged,
+		// audited or counted as a failure; observeIdP still counts the attempt. Any other failure is the
+		// IdP's and keeps every signal it has on a live request. Either way, the answer follows the ending.
 		if idp.ClassOf(err) != idp.Unavailable { // err is not nil here
 			b.noteIdPFailure(r, l.ClientID, err)
 			if l.Silent { // the refusal's signals stay; only its redirect follows the ending (as refuseSilently)

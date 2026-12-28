@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075) and 2026-12-27 (#1179)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179) and 2026-12-28 (#1242)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -50,6 +50,8 @@ server.
 6. **IdP failures during refresh:** `invalid_grant` from the IdP revokes the grant; a transient
    failure returns `503 temporarily_unavailable` without consuming the refresh token. The IdP call
    budget keeps a refresh well inside Claude's 30 s refresh timeout.
+   _Amended 2026-12-28 (#1242):_ a refresh whose request ended while the IdP answered doesn't consume
+   the refresh token either, and keeps the IdP's new tokens (ADR-0018 §9, amended the same day).
 7. **`/revoke` (RFC 7009) in v0.1:** revoking either token revokes the grant (refresh token
    deleted, grant deny-listed, IdP tokens deleted); best-effort revocation at the IdP runs in the
    background with a timeout; tokens are revocable only by the client they were issued to; unknown

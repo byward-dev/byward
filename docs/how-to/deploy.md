@@ -187,6 +187,7 @@ SIGINT or SIGTERM ends byward at once, its stdio processes killed first. (v0.4.1
 each step its own 25 s, one after another, and ignore a second signal; v0.4.1's measured exits took
 at most about 10 s.) A runtime that kills the process earlier can cut short:
 - a sign-in callback still talking to the IdP (bounded at 20 s);
+- a token refresh still talking to the IdP (bounded at 20 s; from v0.10);
 - a token revocation still being written (5 s).
 
 Give it 30 s:
