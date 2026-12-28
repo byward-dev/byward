@@ -178,8 +178,8 @@ its own files while it runs gets the same error, in `{session_dir}` too. Measure
 | `cp -p`, `cp -a`, `tar -x`, `touch` of an existing file, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
 
 Try your server with v0.10 before you upgrade. A 32-bit or x32 program is killed at its first system
-call. If the container's seccomp profile refuses the `seccomp` system call, no process can start, and
-startup and `doctor` say so.
+call. If the container's seccomp profile refuses the `seccomp` system call, no process can start
+unless the setting below is `allow`, and startup and `doctor` say so.
 
 Build what the server needs, such as a venv or a clone, into the image. Where it must change file
 metadata while it runs, set `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, per resource or gateway upstream

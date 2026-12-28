@@ -4,6 +4,7 @@ package stdio
 
 import (
 	"context"
+	"maps"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -212,11 +213,16 @@ func reapEach(pids []int) []int {
 	return left
 }
 
-// orphansLocked are byward's children that no Manager started. Callers hold mu.
+// orphansLocked are byward's children that no Manager started. Callers hold mu, so no start is
+// missing from the registry. It is read before the scan: a registered process the scan finds can be
+// reaped and forgotten before the scan ends, and its PID is then no orphan's.
 func (r *Reaper) orphansLocked() []child {
+	r.reg.Lock()
+	started := maps.Clone(r.started)
+	r.reg.Unlock()
 	var out []child
 	for _, c := range children() {
-		if !r.registered(c.pid) {
+		if _, ok := started[c.pid]; !ok {
 			out = append(out, c)
 		}
 	}

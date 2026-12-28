@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,22 +116,28 @@ func TestWithAReaperShutdownEndsTheDescendantsAnOrphanStartedToo(t *testing.T) {
 	}
 }
 
-// At Shutdown's deadline the kill loop runs once without waiting: an orphan that is byward's
-// already is killed even while another process holds Shutdown past its ctx.
-func TestWithAReaperShutdownsDeadlineStillKillsTheOrphans(t *testing.T) {
+// At Shutdown's deadline byward kills what it has at once, as on a second stop signal: an orphan that is
+// byward's already, and a descendant of a process that ignores the stop, handed over only as that
+// process is killed. The Reaper's lock, held here throughout, holds it up no more than there.
+func TestWithAReaperShutdownsDeadlineStillEndsEveryDescendant(t *testing.T) {
+	r := withReaper(t)
 	h := newHarness(t, func(c *Config) {
-		c.Clock, c.KillGrace, c.Reaper = realClock{}, time.Minute, withReaper(t)
+		c.Clock, c.KillGrace, c.Reaper = realClock{}, time.Minute, r
 		c.Command = []string{fakeBin, "-stubborn"} // survives stdin closing and SIGTERM
 	})
-	a := h.get(t, "a1", alice)
-	pid := orphaned(t, a) // not a's Done: the grandchild holds a's pipes, so it waits out KillGrace too
-	h.get(t, "b1", bob)   // holds Shutdown for KillGrace, past its ctx
+	held := orphaned(t, h.get(t, "a1", alice)) // not a's Done: the grandchild holds a's pipes, so it waits out KillGrace too
+	late := detached(t, h.get(t, "b1", bob))   // b holds Shutdown for KillGrace, past its ctx
+	r.mu.Lock()
+	unlock := sync.OnceFunc(r.mu.Unlock)
+	defer unlock() // on a failure too: the cleanups need the lock
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if err := h.m.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Shutdown = %v, want its deadline while a process ignores the stop", err)
 	}
-	eventually(t, "the orphan "+strconv.Itoa(pid)+" to be reaped after Shutdown's deadline", func() bool { return reaped(pid) })
+	for _, pid := range []int{held, late} {
+		eventually(t, "descendant "+strconv.Itoa(pid)+" to end after Shutdown's deadline", func() bool { return pidGone(pid) })
+	}
 }
 
 // A process can name itself anything, ")" and spaces included (prctl PR_SET_NAME, or its file's
@@ -260,6 +267,36 @@ func TestAReaperNeverKillsAChildThatWasThereBeforeIt(t *testing.T) {
 	}
 }
 
+// A Manager's process that os/exec reaps and forgets while killOrphans reads /proc is no orphan: as when
+// one upstream's shutdown looks for orphans while another's processes exit. It is not counted, and its
+// PID, free by then, is not signalled.
+func TestAReaperTakesNoProcessThatExitsDuringItsScanForAnOrphan(t *testing.T) {
+	r := withReaper(t)
+	for range 20 { // each round misses the moment less than half the time
+		var exits sync.WaitGroup
+		for range 8 {
+			c := exec.Command("/bin/sleep", "0.02")
+			if err := r.start(c, (*exec.Cmd).Start); err != nil {
+				t.Fatal(err)
+			}
+			exits.Go(func() { _ = c.Wait(); r.forget(c) })
+		}
+		exited := make(chan struct{})
+		go func() { exits.Wait(); close(exited) }()
+		for running := true; running; {
+			select {
+			case <-exited:
+				running = false
+			default:
+			}
+			if n, err := r.killOrphans(context.Background()); n != 0 || err != nil {
+				<-exited
+				t.Fatalf("killOrphans took %d of the Managers' processes for orphans (%v)", n, err)
+			}
+		}
+	}
+}
+
 // The last kill, which byward exits after, ends the Managers' own processes too, and looks again for
 // what their end hands to byward; it counts only the descendants no Manager started.
 func TestAReapersLastKillLooksAgainUntilNoChildIsLeft(t *testing.T) {
@@ -271,6 +308,103 @@ func TestAReapersLastKillLooksAgainUntilNoChildIsLeft(t *testing.T) {
 	}
 	waitDone(t, p)
 	eventually(t, "the descendant "+strconv.Itoa(late)+" to end", func() bool { return pidGone(late) })
+}
+
+// firstThreadExits, set to 1, has this test binary end its first thread and run on.
+const firstThreadExits = "TEST_FIRST_THREAD_EXITS"
+
+func init() {
+	if os.Getenv(firstThreadExits) != "1" {
+		return
+	}
+	runtime.LockOSThread() // init runs on the first thread
+	go func() { time.Sleep(time.Minute); os.Exit(0) }()
+	time.Sleep(50 * time.Millisecond) // the goroutine has a thread of its own
+	_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT, 0, 0, 0)
+}
+
+// A process whose first thread has exited shows as a zombie in /proc while its other threads run: the
+// last kill does not take it for dead.
+func TestAReapersLastKillEndsAProcessWhoseFirstThreadHasExited(t *testing.T) {
+	r := withReaper(t)
+	c := exec.Command(os.Args[0]) //nolint:gosec // G204: this test binary
+	c.Env = append(os.Environ(), firstThreadExits+"=1")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := c.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	eventually(t, "its first thread to exit", func() bool { st, ok := statOf(pid); return ok && st.state == 'Z' && st.threads > 1 })
+	if n := r.killAllNow(); n != 1 {
+		t.Errorf("killAllNow counted %d, want 1", n)
+	}
+	eventually(t, "its other threads to end", func() bool { st, ok := statOf(pid); return !ok || st.threads <= 1 })
+}
+
+// The last kill gives up in time even when children start faster than it ends them, so that a second
+// stop signal ends byward at once (#710).
+func TestAReapersLastKillEndsInTimeWhileChildrenKeepStarting(t *testing.T) {
+	r := withReaper(t)
+	stop := make(chan struct{})
+	var starting sync.WaitGroup
+	for range 4 {
+		starting.Go(func() {
+			var started []*exec.Cmd
+			for {
+				select {
+				case <-stop:
+					for _, c := range started {
+						_ = c.Process.Kill()
+						_ = c.Wait()
+					}
+					return
+				default:
+					if c := exec.Command("/bin/sleep", "60"); c.Start() == nil {
+						started = append(started, c)
+					}
+				}
+			}
+		})
+	}
+	time.Sleep(50 * time.Millisecond) // they are at it
+	ended := make(chan struct{})
+	go func() { r.killAllNow(); close(ended) }()
+	const atMost = 1500 * time.Millisecond // a literal: a longer killNowFor must fail here
+	select {
+	case <-ended:
+	case <-time.After(atMost):
+		t.Errorf("killAllNow still runs after %s", atMost)
+	}
+	close(stop)
+	starting.Wait()
+	<-ended
+}
+
+// killChild signals only the process it was given, and only as byward's child: not a later one with its
+// PID, which has another start time, nor one that is some other process's child.
+func TestAReaperSignalsNeitherAReusedPIDNorAnothersChild(t *testing.T) {
+	r := withReaper(t)
+	p := reaperHarness(t, r).get(t, "s1", alice)
+	others := detached(t, p)
+	for _, tc := range []struct {
+		name  string
+		pid   int
+		later uint64
+		want  bool
+	}{{"a reused PID", p.PID(), 1, false}, {"another process's child", others, 0, false}, {"byward's child", p.PID(), 0, true}} {
+		st, ok := statOf(tc.pid)
+		if !ok {
+			t.Fatalf("%s: process %d is gone", tc.name, tc.pid)
+		}
+		if got := killChild(process{tc.pid, st.start + tc.later}); got != tc.want {
+			t.Errorf("%s: signalled %v, want %v", tc.name, got, tc.want)
+		}
+		time.Sleep(20 * time.Millisecond) // a SIGKILL takes a moment
+		if !tc.want && pidGone(tc.pid) {
+			t.Fatalf("%s: process %d was killed", tc.name, tc.pid)
+		}
+	}
+	waitDone(t, p)
 }
 
 // A process is forgotten by its own exec.Cmd: a late forget leaves a newer process with its PID registered.

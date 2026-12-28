@@ -729,7 +729,7 @@ func TestARefusedSeccompFilterFailsThePlanNamingTheContainersProfile(t *testing.
 		t.Fatalf("auto: isolation %v, error %v; want a start that stays isolated", iso, err)
 	}
 	if f := findings[0]; f.status != doctor.Fail || f.setting != "BYWARD_STDIO_ISOLATION" || !strings.HasPrefix(f.message, "no stdio upstream process can start: ") ||
-		!strings.Contains(f.message, why) || !strings.Contains(f.fix, "allow the seccomp system call") {
+		!strings.Contains(f.message, why) || !strings.Contains(f.fix, "allow the seccomp system call") || !strings.Contains(f.fix, "set BYWARD_STDIO_ISOLATION_FILE_METADATA to allow") {
 		t.Errorf("auto: first finding %+v, want a failure naming the profile and the fix", f)
 	}
 	for _, f := range findings {

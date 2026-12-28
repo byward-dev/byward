@@ -145,8 +145,9 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	if !allowsMetadata {
 		filterErr = h.filter()
 	}
+	fix := filterFix + ", or set " + cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-file-metadata") + " to allow, which needs no filter"
 	if filterErr != nil && u.StdioIsolation == "on" {
-		return nil, nil, fmt.Errorf("%s is on, but %s: %s", modeName, filterRefused(filterErr), filterFix)
+		return nil, nil, fmt.Errorf("%s is on, but %s: %s", modeName, filterRefused(filterErr), fix)
 	}
 	own, err := ownPaths(cfg, h)
 	if err != nil {
@@ -198,7 +199,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 		first.message += ", " + metadataFilter
 	}
 	if filterErr != nil { // the launcher never runs a command without the filter
-		first = isolationFinding{status: doctor.Fail, setting: modeName, fix: filterFix + ", or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)",
+		first = isolationFinding{status: doctor.Fail, setting: modeName, fix: fix + " (docs/how-to/stdio-upstream.md)",
 			message: "no stdio upstream process can start: " + filterRefused(filterErr)}
 	}
 	findings = append([]isolationFinding{first}, findings...)

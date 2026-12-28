@@ -290,3 +290,32 @@ func TestAnUnisolatedUpstreamsCodeInAnIsolatedOnesReadWritePathIsRefusedByCheckA
 		}
 	}
 }
+
+// A gateway upstream's own stdio-isolation-file-metadata is its alone (#1183): the plan allows it for a,
+// and warns by a's name and a's own setting, while b beside it keeps the filter.
+func TestAGatewayUpstreamsFileMetadataSettingIsItsAloneAndNamedInTheWarning(t *testing.T) {
+	withABI(t, func() (int, error) { return 9, nil })
+	e := severalServerWith(t, severalOptions{stdio: true, gateway: true, keys: map[string]map[string]any{"a": {"stdio-isolation-file-metadata": "allow", "stdio-isolation": "auto"}, "b": {"stdio-isolation": "auto"}}})
+	planned := map[string]bool{}
+	for _, u := range e.cfg.Upstreams() {
+		planned[u.Name] = true
+		iso, findings, err := planIsolation(e.cfg, u, hostIsolation())
+		if err != nil {
+			t.Fatal(err)
+		}
+		allowed := u.Name == "a"
+		if iso.AllowFileMetadata != allowed {
+			t.Errorf("%s: file metadata allowed %v, want %v", u.Name, iso.AllowFileMetadata, allowed)
+		}
+		warned := slices.DeleteFunc(findings, func(f isolationFinding) bool { return !strings.Contains(f.message, "may change file metadata") })
+		if (len(warned) == 1) != allowed {
+			t.Fatalf("%s: warnings %+v, want one for a alone", u.Name, warned)
+		}
+		if allowed && (!strings.HasPrefix(warned[0].message, "stdio upstream a may change") || !strings.HasPrefix(warned[0].setting, "BYWARD_RESOURCES_FILE: resource ") || !strings.HasSuffix(warned[0].setting, "upstream a: stdio-isolation-file-metadata")) {
+			t.Errorf("the warning is %+v, want one naming upstream a and its setting", warned[0])
+		}
+	}
+	if !planned["a"] || !planned["b"] {
+		t.Fatalf("planned %v, want upstreams a and b", planned)
+	}
+}
