@@ -34,6 +34,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/clientsim"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // The public URL byward serves in the conformance runs; the browser reaches it on loopback, as
@@ -55,7 +56,7 @@ var oidfPlans = []struct{ name, auth string }{
 }
 
 // oidfResult is one module's row: the suite's own status and result, the conditions its log marks
-// FAILURE or WARNING, and what byward's user got.
+// FAILURE or WARNING, what byward's user got, and why byward refused.
 type oidfResult struct {
 	Plan     string   `json:"plan"`
 	Auth     string   `json:"client_auth_type"`
@@ -193,8 +194,8 @@ func oidfDrive(t *testing.T, s *oidfSuite, auth, module, id string, key *ecdsa.P
 var oidfQuoted = regexp.MustCompile(`"[^"]+"`)
 
 // oidfReasons is why byward refused, from its log, without the values that differ between runs. An
-// IdP byward could not reach fails the test: byward answers it as it answers a token it refuses, and
-// the suite passes both, though nothing was checked.
+// IdP byward classed as unavailable fails the test: byward answers it as it answers a token it
+// refuses, and the suite passes both, though nothing was checked.
 func oidfReasons(t *testing.T, log string) (reasons []string) {
 	t.Helper()
 	for _, l := range logsink.Records[struct {
@@ -202,7 +203,7 @@ func oidfReasons(t *testing.T, log string) (reasons []string) {
 		Type       string `json:"log.type"`
 	}](t, log) {
 		if strings.Contains(l.Error, "idp: unavailable") {
-			t.Fatalf("byward could not reach the suite, so the module was not run: %s: %s", l.Msg, l.Error)
+			t.Fatalf("byward classed the IdP as unavailable, so the module was not run: %s: %s", l.Msg, l.Error)
 		}
 		if l.Type != "audit" && (l.Error != "" || strings.Contains(l.Msg, "revoked")) {
 			reasons = append(reasons, oidfQuoted.ReplaceAllString(strings.TrimSuffix(l.Msg+": "+l.Error, ": "), `"…"`))
@@ -247,11 +248,7 @@ func (s *oidfSuite) signIn(b *testBrowser, module, id string) (code, step string
 	if module == "oidcc-client-test-discovery-openid-config" {
 		// It ends at the discovery request, a moment after answering it, and then takes any further
 		// request as an error: the user's browser stops here.
-		for deadline := time.Now().Add(10 * time.Second); s.info(id).Status != "FINISHED"; time.Sleep(50 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				s.t.Fatalf("%s did not end at byward's discovery request", module)
-			}
-		}
+		poll.Until(s.t, module+" to end at byward's discovery request", 10*time.Second, 50*time.Millisecond, func() bool { return s.info(id).Status == "FINISHED" })
 		return "", "stopped before the IdP: the module had finished"
 	}
 	atIdP, err := s.c.Get(to)

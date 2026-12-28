@@ -35,10 +35,11 @@ The Comprehensive plan holds the Config plan's six modules too, so those six cou
 Most of the suite's passes don't prove by themselves that byward checked anything. The table's last
 two columns, byward's own answer and its logged reason, do. Of the 20 passed modules:
 
-- **12 send a bad ID token or refresh response and expect the client to stop.** The suite notices a
-  client that carries on only by its UserInfo request. byward never sends one, so the suite would
-  pass these even if byward accepted the token. In every one byward refused, for the reason the module
-  is about:
+- **12 would pass whether or not byward accepted the token.** 11 of them send a bad ID token or
+  refresh response and expect the client to stop. The suite notices a client that carries on only by
+  its UserInfo request, and byward never sends one. The twelfth, `kid-absent-multiple-jwks`, sends a
+  valid ID token without a key ID: the suite lets the client refuse it or try every key. byward
+  refused in all 12:
 
   | Module | byward refused because of |
   |---|---|
@@ -48,7 +49,7 @@ two columns, byward's own answer and its logged reason, do. Of the 20 passed mod
   | `missing-sub`, `refresh-token-invalid-sub` | the subject: missing, or another user's on refresh |
   | `missing-iat` | the missing `iat` |
   | `invalid-sig-rs256`, `invalid-sig-es256` | the signature |
-  | `invalid-sig-hs256` | the algorithm: byward allows no HMAC algorithm |
+  | `invalid-sig-hs256` | the algorithm: byward allows no HMAC algorithm, so it never got to the invalid signature |
   | `kid-absent-multiple-jwks` | the missing `kid`, with several keys published |
 
 - **`discovery-issuer-mismatch`** (in two plans) fails a client that goes on to the authorization
@@ -56,9 +57,10 @@ two columns, byward's own answer and its logged reason, do. Of the 20 passed mod
 - **`discovery-jwks-uri-keys`** (in two plans) passes once the client has fetched the keys from the
   address discovery gave. byward then accepted the sign-in too.
 - **`discovery-openid-config`** (in two plans), **`discovery-webfinger-acct`** and
-  **`discovery-webfinger-url`** pass at the first discovery request, whatever follows. byward has no
-  WebFinger: it takes its issuer from its configuration, and it refused the two WebFinger sign-ins
-  because the issuer differed.
+  **`discovery-webfinger-url`** pass at the first discovery request, and take a later request as an
+  error. byward accepted the discovery in `discovery-openid-config`, so the driver stops the browser
+  there, before the authorization endpoint. byward has no WebFinger: it takes its issuer from its
+  configuration, and it refused the two WebFinger sign-ins because the issuer differed.
 
 ## Every module that did not pass
 
@@ -69,12 +71,12 @@ request when the driver stopped the module. No waiting module had a failed check
 |---|---|---|---|
 | `oidcc-client-test` (its full name) | Comprehensive | Waiting | No UserInfo call. byward accepted the sign-in and issued its tokens. |
 | `idtoken-sig-rs256` | Comprehensive | Waiting | The same. |
-| `signing-key-rotation-just-before-signing` | Config, Comprehensive | Waiting | The same: byward verified the token with the new key. |
+| `signing-key-rotation-just-before-signing` | Config, Comprehensive | Waiting | The same: byward verified the token with the new key. It fetched the keys only after the rotation, so this doesn't show a refetch; `signing-key-rotation` does. |
 | `signing-key-rotation` | Config, Comprehensive | Waiting | The same: byward accepted both sign-ins, before and after the rotation. See [key rotation](#key-rotation-within-a-minute). |
 | `refresh-token` | Refresh token | Waiting | The same: the refresh succeeded. |
 | `scope-userinfo-claims`, `userinfo-bearer-header`, `userinfo-bearer-body`, `userinfo-invalid-sub`, `userinfo-signed`, `aggregated-claims`, `distributed-claims` | Comprehensive | Waiting | They test the UserInfo call or its response, so byward has nothing to test. It accepted the sign-in from the ID token alone. |
 | `kid-absent-single-jwks` | Comprehensive | Waiting | byward refused the sign-in. See [no key ID](#an-id-token-without-a-key-id). |
-| `idtoken-sig-none` | Config, Comprehensive | Skipped | byward refused the unsigned ID token, as its log says. The suite allows both answers, and records "skipped" when no UserInfo request follows. |
+| `idtoken-sig-none` | Config, Comprehensive | Skipped | byward refused the unsigned ID token: it doesn't allow the algorithm `none`. The suite allows both answers, and records "skipped" when no UserInfo request follows. |
 | `client-secret-basic` | Comprehensive | Failed | It requires `client_secret_basic`, which byward doesn't have. |
 
 - **No UserInfo call:** in the code flow, the suite ends these success modules only after a
