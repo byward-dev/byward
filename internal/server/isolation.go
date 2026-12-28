@@ -325,7 +325,7 @@ var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py
 // (reachedEntries): a link there, to code outside, could be repointed.
 func rewritable(cp stdio.CommandPath, command bool, resolved string, writable []writablePath) error {
 	fi, err := os.Stat(resolved)
-	if err != nil || fi.IsDir() {
+	if err != nil || !fi.Mode().IsRegular() { // a directory, socket or FIFO runs nothing
 		return nil
 	}
 	what := "the command runs " + cp.Path
@@ -349,7 +349,8 @@ func rewritable(cp stdio.CommandPath, command bool, resolved string, writable []
 	return nil
 }
 
-// maxLinks is how many links reachedEntries follows, as Linux's path walk does (MAXSYMLINKS).
+// maxLinks is how many links reachedEntries follows, as Linux's path walk does (MAXSYMLINKS), and
+// as internal/store/sqlite's maxLinks does.
 const maxLinks = 40
 
 // reachedEntries are the entries the kernel passes through to resolve the absolute path p: each

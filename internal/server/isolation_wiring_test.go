@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -259,5 +260,33 @@ func TestAnExtraPathHoldingASecretNoSettingNamesIsRefusedByCheckAndDoctorAsAtSta
 				}
 			}
 		})
+	}
+}
+
+// An upstream with isolation off whose script is inside an isolated upstream's :rw path is refused by
+// check --offline and doctor as at startup (#1198): the plan's off branch refuses since then.
+func TestAnUnisolatedUpstreamsCodeInAnIsolatedOnesReadWritePathIsRefusedByCheckAndDoctorAsAtStartup(t *testing.T) {
+	withABI(t, func() (int, error) { return 5, nil })
+	shared := commanddir.Dir(t)
+	script := fileIn(t, shared, "server.js")
+	file := filepath.Join(t.TempDir(), "resources.json")
+	body, _ := json.Marshal(map[string]any{"resources": []map[string]any{
+		{"name": "a", "path": "/a", "scope": "files", "upstream-command": []string{"/bin/sh", script}, "stdio-isolation": "off"},
+		{"name": "b", "path": "/b", "scope": "mail", "upstream-command": []string{"/bin/sh"}, "stdio-isolation-paths": []string{shared + ":rw"}},
+	}})
+	if err := os.WriteFile(file, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := loadResourcesFile(t, stdioAuthEnv(t), file)
+	_, checkErr := checkOffline(cfg)
+	_, doctorErr := Doctor(context.Background(), cfg, DoctorOptions{IdP: fixtureEntra(t).HTTPClient(), Proxy: &http.Client{Transport: refuse{}}})
+	up, startErr := newUpstream(cfg, &cfg.Resources[0].Upstream, testPool(cfg), slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+	if startErr == nil {
+		t.Cleanup(func() { _ = up.shutdown(context.Background()) })
+	}
+	for surface, err := range map[string]error{"check --offline": checkErr, "doctor": doctorErr, "startup": startErr} {
+		if err == nil || !strings.Contains(err.Error(), "is named as a script (.js), which is inside "+shared) {
+			t.Errorf("%s: %v, want the refusal", surface, err)
+		}
 	}
 }

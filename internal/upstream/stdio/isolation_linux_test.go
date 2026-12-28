@@ -339,7 +339,7 @@ func TestALinkAnEarlierProcessPlantsFailsTheNextProcesssRuleInsteadOfMovingIt(t 
 // A script one process rewrites under a read-write extra path is what the next process runs (#1198):
 // no link is needed, and nothing in the adapter stops it. Alice's process rewrites the script its
 // command runs, and Bob's next process runs Alice's script, with Bob's rules. This is why startup
-// refuses a command or script inside any upstream's :rw path (planIsolation, internal/server); the
+// refuses a command or script inside any isolated upstream's :rw path (planIsolation, internal/server); the
 // manager is handed the rules that check refuses.
 func TestAScriptOneProcessRewritesUnderAReadWritePathIsWhatTheNextProcessRuns(t *testing.T) {
 	data, err := filepath.EvalSymlinks(t.TempDir()) // as startup resolves an extra path; TMPDIR may be a link

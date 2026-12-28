@@ -225,8 +225,8 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 	}
 }
 
-// A command, or an argument file that is code, inside any upstream's read-write extra path is refused
-// in every mode (#1198): one process could rewrite it, and the next, another user's, would run it.
+// A command, or an argument file that is code, inside any isolated upstream's read-write extra path is
+// refused under auto and on (#1198): one process could rewrite it, and the next, another user's, would run it.
 // Code is the command itself, a file with an execute bit, or one named with a script's or module's
 // extension (codeExtensions), in any case. That holds for the upstream's own :rw path and for another
 // resource's, a gateway upstream's included. Any other file there is data, as a database the server
@@ -234,7 +234,7 @@ func TestAnExtraPathInsideAReadWriteOneIsRefusedInEveryMode(t *testing.T) {
 // Inside is on the path as the launcher reaches it: a link in the :rw path to code outside it is
 // refused too, as a process could repoint it. Found on the operator's PATH, the refusal shows neither the command nor the read-write path, which
 // is a prefix of the hidden directory.
-func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *testing.T) {
+func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoAndOn(t *testing.T) {
 	shared, beside := resolved(t, t.TempDir()), resolved(t, t.TempDir())
 	tools, bin := filepath.Join(shared, "tools"), filepath.Join(shared, "bin")
 	for _, d := range []string{tools, bin} {
@@ -258,6 +258,34 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 	entry, linkToLink := filepath.Join(beside, "entry.js"), filepath.Join(linkTo(t, tools), "run.sh") // a link outside to a script inside; a linked directory to a link inside
 	if err := os.Symlink(script, entry); err != nil {
 		t.Fatal(err)
+	}
+	// A FIFO with execute bits, as a server's socket or pipe left from its last run is: data.
+	fifo := filepath.Join(tools, "server.fifo")
+	if err := syscall.Mkfifo(fifo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(fifo, 0o755); err != nil { //nolint:gosec // G302: the execute bits are what the row checks
+		t.Fatal(err)
+	}
+	// ".." after a link steps up from where the link leads, not from the text: in the argument, and
+	// in a relative link's target.
+	dotDot := linkTo(t, tools) + "/../tools/server.js"
+	via := resolved(t, t.TempDir())
+	viaLink, viaRel := filepath.Join(via, "L"), filepath.Join(via, "rel.js")
+	for link, target := range map[string]string{viaLink: tools, viaRel: "L/../tools/server.js"} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A chain of 30 links outside the :rw path before the one in it (macOS stops at 32).
+	deep := resolved(t, t.TempDir())
+	deepStart, next := filepath.Join(deep, "l0.sh"), scriptLink
+	for i := 29; i >= 0; i-- {
+		link := filepath.Join(deep, "l"+strconv.Itoa(i)+".sh")
+		if err := os.Symlink(next, link); err != nil {
+			t.Fatal(err)
+		}
+		next = link
 	}
 	// Chains whose middle link is in the :rw path: to a script, relative, to the shell, to a directory.
 	argChain, relChain, cmdChain, dirChain := filepath.Join(beside, "a.js"), filepath.Join(beside, "rel.js"), filepath.Join(beside, "cmd"), filepath.Join(beside, "dl")
@@ -300,6 +328,10 @@ func TestACommandOrCodeInsideAnyUpstreamsReadWritePathIsRefusedInEveryMode(t *te
 		{"a relative chain of links whose middle one is in a :rw path", rw, nil, false, []string{"/bin/sh", relChain}, nil, "the argument " + relChain + " is named as a script (.js)" + inShared},
 		{"the command through a chain of links via a :rw path", rw, nil, false, []string{cmdChain}, nil, "the command runs " + cmdChain + inShared},
 		{"a script under a chain of directory links via a :rw path", rw, nil, false, []string{"/bin/sh", filepath.Join(dirChain, "lib.js")}, nil, "the argument " + filepath.Join(dirChain, "lib.js") + " is named as a script (.js)" + inShared},
+		{"a chain of 30 links outside a :rw path before one in it", rw, nil, false, []string{"/bin/sh", deepStart}, nil, "the argument " + deepStart + " is named as a script (.sh)" + inShared},
+		{"a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", dotDot}, nil, "the argument " + dotDot + " is named as a script (.js)" + inShared},
+		{"a link whose relative target has a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", viaRel}, nil, "the argument " + viaRel + " is named as a script (.js)" + inShared},
+		{"an executable FIFO in a :rw path", rw, nil, false, []string{"/bin/sh", fifo}, nil, ""},
 		{"the command through a link in a :rw path", rw, nil, false, []string{shellLink}, nil, "the command runs " + shellLink + inShared},
 		{"a script under a linked directory in a :rw path", nil, rw, false, []string{"/bin/sh", filepath.Join(libLink, "lib.js")}, nil,
 			"the argument " + filepath.Join(libLink, "lib.js") + " is named as a script (.js)" + inShared},
@@ -369,7 +401,7 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 		{"a script outside every :rw path", nil, "auto", []string{"/bin/sh", outside}, testHost(t, 9), ""},
 		{"a script in its own :rw path", rw, "off", []string{"/bin/sh", script}, testHost(t, 9), ""},
 		{"a script in another unisolated upstream's :rw path", nil, "off", []string{"/bin/sh", script}, testHost(t, 9), ""},
-		{"without Landlock", nil, "auto", []string{"/bin/sh", script}, noLandlock, ""},
+		{"a script in an isolated upstream's :rw path, without Landlock", nil, "auto", []string{"/bin/sh", script}, noLandlock, ""},
 	}
 	for _, c := range cases {
 		cfg := isolationCfg(t, "off")
@@ -408,6 +440,21 @@ func TestACodeRefusalNamesTheOtherResourcesSettingAsGiven(t *testing.T) {
 	want := "the argument " + script + " is named as a script (.js), which is inside " + shared + ", which BYWARD_RESOURCES_FILE: resource b: stdio-isolation-paths lists read-write"
 	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("%v, want a refusal starting %q", err, want)
+	}
+}
+
+// A link loop ends the walk at the cap instead of running forever (a confined process could make one
+// between the command's resolution and the check).
+func TestALinkLoopEndsTheWalkForCodeUnderAReadWritePath(t *testing.T) {
+	dir := resolved(t, t.TempDir())
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	for link, target := range map[string]string{a: b, b: a} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := reachedEntries(a); !slices.Contains(got, a) || !slices.Contains(got, b) {
+		t.Errorf("reached %v, want both links", got)
 	}
 }
 
