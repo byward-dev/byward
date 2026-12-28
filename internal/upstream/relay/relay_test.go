@@ -33,6 +33,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 	"github.com/byward-dev/byward/internal/testutil/rerun"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 	"golang.org/x/net/http/httpproxy"
 )
 
@@ -1506,5 +1507,27 @@ func TestTheRelayBoundsTheDialAndTheTLSHandshakeAt10s(t *testing.T) {
 	}
 	if got := transport(options{}).TLSHandshakeTimeout; got != 10*time.Second {
 		t.Errorf("the relay's TLS handshake is bounded at %s, want 10s", got)
+	}
+}
+
+// An upstream's own answer, an error included, is not marked as byward's (answer.WatchProxyAnswer):
+// the gateway's era probe reads it as the upstream's (#1205).
+func TestAnUpstreamsOwnAnswerIsNotMarkedAsBywards(t *testing.T) {
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	up.Handler = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}`))
+	}
+	ctx, byward := answer.WatchProxyAnswer(t.Context())
+	r := httptest.NewRequestWithContext(ctx, "POST", "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"server/discover"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	relayTo(t, up, "/mcp").ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), "-32601") {
+		t.Fatalf("answer %q, want the upstream's -32601", w.Body)
+	}
+	if byward() {
+		t.Error("the upstream's own answer is marked as byward's")
 	}
 }

@@ -44,6 +44,7 @@ func isHeaderTimeout(ctx context.Context, err error) bool {
 // the timer only after the request body is fully written, so the capture is complete unless it
 // was truncated.
 func answerTimeout(ctx context.Context, w http.ResponseWriter, method string) outcome {
+	answer.MarkProxyAnswer(ctx)
 	c, _ := ctx.Value(captureKey{}).(*capture)
 	var body []byte
 	truncated := c == nil // without a capture the id is unknown

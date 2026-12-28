@@ -18,6 +18,7 @@ import (
 //
 // It reads at most one byte past the capture limit of r's body, which has not been relayed yet.
 func Answer(w http.ResponseWriter, r *http.Request, msg string, data any, fallback int) {
+	answer.MarkProxyAnswer(r.Context())
 	var body []byte
 	if r.Method == http.MethodPost && r.Body != nil {
 		body, _ = io.ReadAll(io.LimitReader(r.Body, captureLimit+1))

@@ -19,6 +19,7 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // legacyUpGateway is newGateway over one legacy HTTP upstream "l", then a 2026-07-28 one "a", on clock.
@@ -717,6 +718,49 @@ func TestABurstOfOneCallersRequestsUnderAContradictedVerdictAllSucceed(t *testin
 	}
 	if k := inits.Load(); k < 1 || k > n {
 		t.Errorf("%d initializes for %d requests, want 1 to %d", k, n, n)
+	}
+}
+
+// An answer byward wrote itself, not the upstream, decides no era (#1205, the Fable review of #1206):
+// here one user's On-Behalf-Of exchange is refused, as relay.Answer answers it (a JSON-RPC -32603,
+// marked as byward's), for every request of hers. Her probe stores no verdict, and her initialize
+// counts as no refusal, so another caller still finds the 2026-07-28 upstream it is.
+func TestAnAnswerBywardWroteItselfDecidesNoEra(t *testing.T) {
+	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+	var probes atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(`"server/discover"`)) {
+			probes.Add(1)
+		}
+		if id, _ := resource.IdentityFrom(r.Context()); id.Subject == "tid:mallory" {
+			var m struct {
+				ID     json.RawMessage
+				Method string
+			}
+			_ = json.Unmarshal(body, &m)
+			answer.MarkProxyAnswer(r.Context())
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(answer.JSONRPC(m.Method, m.ID, "This tool needs your consent first.", map[string]string{"downstream": "consent_required"}))
+			return
+		}
+		up.ServeHTTP(w, r)
+	})
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, h, onlyL)
+	for range 3 {
+		postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
+	}
+	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+		t.Fatalf("another caller listed %v after mallory's refused lists; want l_x", listed(t, Tools, out))
+	}
+	before := probes.Load()
+	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+		t.Errorf("the next list listed %v; want l_x", listed(t, Tools, out))
+	}
+	if probes.Load() != before {
+		t.Error("the next list probed again: the other caller's probe stored no 2026-07-28 verdict")
 	}
 }
 

@@ -6,9 +6,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
-// ADR-0025's answer shapes for a refusal decided before relaying.
+// ADR-0025's answer shapes for a refusal decided before relaying; each is marked as byward's own, so
+// a sender that asked (answer.WatchProxyAnswer), such as the gateway's era probe, reads nothing of
+// the upstream's in it (#1205).
 func TestAnswerFollowsTheRefusalShapes(t *testing.T) {
 	const msg = "This tool needs an administrator to grant access; ask your operator."
 	data := map[string]string{"downstream": "consent_required"}
@@ -30,7 +34,11 @@ func TestAnswerFollowsTheRefusalShapes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			Answer(w, httptest.NewRequest(c.method, "/mcp", strings.NewReader(c.body)), msg, data, http.StatusServiceUnavailable)
+			ctx, byward := answer.WatchProxyAnswer(t.Context())
+			Answer(w, httptest.NewRequestWithContext(ctx, c.method, "/mcp", strings.NewReader(c.body)), msg, data, http.StatusServiceUnavailable)
+			if !byward() {
+				t.Error("the answer is not marked as byward's own")
+			}
 			if w.Code != c.wantStatus {
 				t.Fatalf("status %d, want %d (body %q)", w.Code, c.wantStatus, w.Body)
 			}

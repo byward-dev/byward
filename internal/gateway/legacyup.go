@@ -214,9 +214,13 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 	if err != nil {
 		return eraUnknown, err
 	}
-	w, err := c.captured(sub.WithContext(own(sub.Context())), maxControlBytes)
+	ctx, byward := answer.WatchProxyAnswer(own(sub.Context()))
+	w, err := c.captured(sub.WithContext(ctx), maxControlBytes)
 	if err != nil {
 		return eraUnknown, fmt.Errorf("its era is unknown: %w", err)
+	}
+	if byward() { // a refusal of its caller's, or byward's own timeout: nothing of the upstream's
+		return eraUnknown, errors.New("its era is unknown: byward answered server/discover itself")
 	}
 	switch {
 	case w.status == http.StatusOK:
@@ -498,9 +502,13 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 	}
 	init := map[string]any{"protocolVersion": LegacyVersion, "capabilities": caps, "clientInfo": gatewayInfo}
 	id := s.nextID()
-	w, err := st.post(c, req.r.Context(), s, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize", "params": init}))
+	ctx, byward := answer.WatchProxyAnswer(req.r.Context())
+	w, err := st.post(c, ctx, s, answer.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "initialize", "params": init}))
 	if err != nil {
 		return err
+	}
+	if byward() { // byward refused its caller, or answered for an upstream that did not: no refusal of the upstream's
+		return errors.New("byward answered initialize itself")
 	}
 	if w.status != http.StatusOK {
 		if refusedOutsideSession(w.status) {

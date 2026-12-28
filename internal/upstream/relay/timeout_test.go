@@ -84,7 +84,11 @@ func TestStalledUpstreamIsAnsweredAndDropped(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h, logs, dropped := stalled(t)
-			w := serveStalled(t, h, httptest.NewRequest(c.method, "/mcp", strings.NewReader(c.reqBody)))
+			ctx, byward := answer.WatchProxyAnswer(t.Context())
+			w := serveStalled(t, h, httptest.NewRequestWithContext(ctx, c.method, "/mcp", strings.NewReader(c.reqBody)))
+			if !byward() { // the gateway's era probe reads nothing of the upstream's in it (#1205)
+				t.Error("the timeout answer is not marked as byward's own")
+			}
 			if w.Code != c.wantStatus {
 				t.Fatalf("status %d, want %d (body %q)", w.Code, c.wantStatus, w.Body)
 			}
