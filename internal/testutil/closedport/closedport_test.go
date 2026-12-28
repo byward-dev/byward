@@ -75,7 +75,7 @@ func TestTheAddressIsAPortInTheRangeThatRefusesADial(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lo := freePair(t)
 			if tc.held {
-				w, err := net.Listen("tcp", ":"+strconv.Itoa(lo))
+				w, err := net.Listen("tcp", ":"+strconv.Itoa(lo)) //nolint:gosec // G102: a wildcard listener is the case under test
 				if err != nil {
 					t.Skipf("port %d was taken: %v", lo, err)
 				}

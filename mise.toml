@@ -1,7 +1,7 @@
 [tools]
 # Exact patch, so release rebuilds are byte-identical; .github/workflows/go-version.yml flags newer releases.
 go = "1.27.5"
-golangci-lint = "2.15.0"
+golangci-lint = "2.16.0"
 "go:golang.org/x/tools/cmd/goimports" = "0.52.0"
 # Release tools (ADR-0019); used by `release*` tasks. go-licenses is also used by `check`.
 goreleaser = "2.19.0"
@@ -10,7 +10,7 @@ cosign = "3.1.4"
 jq = "1.8.2"
 "go:github.com/google/go-licenses/v2" = "2.0.1"
 # Known vulnerabilities reachable from our code (`vuln`, part of `check`; ADR-0018 §12). Needs vuln.go.dev.
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 # Workflow and shell linters (`lint:workflows`, part of `check`); offline, no GitHub token.
 actionlint = "1.7.12"
 zizmor = "1.31.1"
@@ -26,6 +26,9 @@ kubectl = "1.37.3"
 # security-insights.yml against the Security Insights schema, fetched at a pinned commit and sha256
 # (scripts/security-insights-lint.sh; `lint:security-insights`, part of `check`).
 cue = "0.18.0"
+# Standalone gosec for the security self-review (`audit:gosec`; not part of `check`, not installed in CI).
+# `lint` runs gosec too, where //nolint:gosec silences a finding; the audit run reports those findings as well.
+"go:github.com/securego/gosec/v2/cmd/gosec" = "2.31.0"
 # Operator/dev tool (Entra app setup, real-tenant tests); not needed by `mise run check`, not installed in CI.
 # azure-cli 2.92.0 pins a pre-release dependency (azure-appconfiguration 1.10.0b1); uv needs this to resolve it.
 "pipx:azure-cli" = { version = "2.92.0", uvx_args = "--prerelease=allow" }
@@ -131,6 +134,15 @@ run = "sh scripts/fuzz/run.sh"
 description = "Host decision fuzz targets, on demand and never in CI (#661): go test -fuzz for FUZZTIME (default 2m) per FuzzHostDecisions target, against each package's testdata/hostdecisions.allowed (scripts/fuzz/run.sh, docs/maintainers/host-fuzz.md)"
 run = "sh scripts/fuzz/run.sh"
 env = { FUZZMATCH = "^FuzzHostDecisions$" }
+
+[tasks."audit:gosec"]
+description = "Security self-review: standalone gosec in audit mode on every package, tests and the integration and load tags included, ignoring #nosec (it never reads golangci-lint's //nolint, so what those hide is reported too); SARIF in build/gosec/results.sarif. Never fails on a finding, and not part of check: the review reads the output (scripts/gosec-audit.json)"
+run = ["mkdir -p build/gosec", "gosec -conf scripts/gosec-audit.json -nosec=true -tests -tags integration,load -no-fail -fmt sarif -out build/gosec/results.sarif ./..."]
+
+[tasks."audit:fuzz"]
+description = "Security self-review: every native fuzz target, the host decision targets included, for FUZZTIME (default 2m) each; failing inputs land in build/fuzz/crashers (scripts/fuzz/run.sh)"
+run = "sh scripts/fuzz/run.sh"
+env = { FUZZMATCH = "^Fuzz" }
 
 [tasks."test:load"]
 description = "Scheduled load test (ADR-0024 §10): the latency the wired proxy adds to MCP requests, against 2 ms p99, and proof that the gate catches 5 ms; results in build/load/results.json (docs/maintainers/load-test.md)"

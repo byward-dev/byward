@@ -107,7 +107,7 @@ Sources: [Twelve-Factor](https://12factor.net/) · [K8s probes v1.37](https://ku
 - Which input class does it read, and which shared rule or parser does it reuse (`internal/host`, the setting shapes, a registry field)? Is the behaviour for unset, set to nothing and empty written on the issue?
 - Which registry walk or decision-golden column fails when a new caller skips the rule? A new rule gets a golden column or walk, not more examples.
 
-Sources: [Go release policy](https://go.dev/doc/devel/release) · [govulncheck v1.9.0](https://go.dev/doc/security/vuln/) · ADR-0002
+Sources: [Go release policy](https://go.dev/doc/devel/release) · [govulncheck v1.11.0](https://go.dev/doc/security/vuln/) · ADR-0002
 
 ### #flexible
 

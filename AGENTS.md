@@ -24,6 +24,8 @@ All tools are pinned in `mise.toml`; `mise run` resolves them, no shell activati
 | Unit tests | `mise run test` |
 | Unit tests' total statement coverage | `mise run test:cover` |
 | Integration tests (Docker) | `mise run test:integration` |
+| Security self-review: gosec in audit mode, `#nosec` and `//nolint` ignored, SARIF in `build/gosec/` | `mise run audit:gosec` |
+| Security self-review: every fuzz target, the host decision targets included, `FUZZTIME` (default 2m) each | `mise run audit:fuzz` |
 | **Everything CI runs** | `mise run check` |
 | The gate before each push, several agents on one machine | `mise run check:push` |
 | Release build and smoke test, no publish (Docker) | `mise run release:smoke` |
