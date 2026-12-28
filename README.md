@@ -48,16 +48,18 @@ and gates access; your MCP server decides what each user may do
 
 ## Verified clients
 
-Signed in through byward against a real Entra tenant and called a tool (last run 2026-11-28, on
-`main` at 394659d, after v0.4.1):
+Signed in through byward against a real Entra tenant and called a tool:
 
-| Client | How it registers |
-|---|---|
-| Claude Code 2.1.311 | CIMD (a static client also works; last run on the v0.2 code) |
-| claude.ai (web, 2026-11-28) | CIMD |
-| ChatGPT developer mode (web, 2026-11-28) | CIMD |
-| VS Code 1.142.0 | CIMD |
-| Cursor 3.30.8 | DCR |
+| Client | How it registers | Last run |
+|---|---|---|
+| Claude Code 2.1.311 | CIMD (a static client also works; last run on the v0.2 code) | 2026-12-24, v0.9.0-rc.1 |
+| Claude.ai (web) | CIMD | 2026-12-24, v0.9.0-rc.1 |
+| ChatGPT (web, developer mode) | CIMD | 2026-12-24, v0.9.0-rc.1 |
+| VS Code 1.142.0 | CIMD | 2026-11-28, `main` at 394659d, after v0.4.1. On 2026-12-24, 1.151.1 signed in and listed the tools; no tool call was seen. |
+| Copilot CLI 1.0.129 | CIMD | 2026-12-24, v0.9.0-rc.1 |
+| Cursor 3.32.10 | DCR | 2026-12-24, v0.9.0-rc.1 |
+
+How to connect each one: [connect a client](docs/how-to/connect-a-client.md).
 
 The TypeScript, Python and Go MCP SDK clients and MCP Inspector run against byward in CI.
 
