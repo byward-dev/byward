@@ -29,7 +29,8 @@ supply ([Serve TLS at the proxy](tls.md), [ADR-0019](../adr/0019-packaging.md) Â
       Without it, every request seems to come from the ingress. All users then share one rate-limit
       budget, and logs and audit records show the ingress address. List only proxies you control, and
       a CDN's ranges if one is in front of them: a trusted CIDR that includes client networks lets
-      those clients choose their own address. How the address is read from `X-Forwarded-For`:
+      those clients choose their own address. A CDN's ranges are shared, so anyone who can send
+      requests from them can choose theirs too. How the address is read from `X-Forwarded-For`:
       [rate limits](../reference/rate-limits.md#client-address).
 - [ ] For an IdP or upstream with a private CA, add only that CA with `SSL_CERT_FILE`. Don't
       mount over the image's `/etc/ssl/certs`, or set `SSL_CERT_DIR` without it beside
@@ -485,7 +486,8 @@ the upstream elsewhere or swap its credentials.
 
 Since v0.10 byward also removes the headers that claim a client address, another URL or host, or
 another method: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`,
-`CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`,
+`CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`,
+`X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`,
 `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A
 client can forge each of them, and byward can't tell a forged value from one your ingress set.
 
@@ -496,8 +498,8 @@ address use byward's own logs (`remote_ip` in the [audit
 stream](../reference/observability.md#audit-stream) and the request log). byward reads it only from
 `X-Forwarded-For`, and only with `BYWARD_TRUSTED_PROXIES` set: see [client
 address](../reference/rate-limits.md#client-address), also for a CDN before the ingress. To tell
-users apart at the upstream, use the [identity assertion](../reference/identity-assertion.md). An
-address header not named here, such as `X-Azure-ClientIP`, still passes: list it in
+users apart at the upstream, use the [identity assertion](../reference/identity-assertion.md). The
+list is fixed: a header not named here, such as `X-Azure-ClientIP`, still passes. List it in
 `BYWARD_UPSTREAM_STRIP_HEADERS` if your upstream believes it.
 
 - [ ] Read your upstream's documentation for settings it takes from request headers, and list

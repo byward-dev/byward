@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200; §6, #1176); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -285,9 +285,9 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
 
 ## Amendment 2026-12-28 (client-address and override headers, #1176)
 
-- **§6 reverse proxy:** besides `Forwarded` and `X-Forwarded-*`, the relay removes fifteen headers that
+- **§6 reverse proxy:** besides `Forwarded` and `X-Forwarded-*`, the relay removes twenty headers that
   some proxies set and some frameworks believe for the client's address, the request's URL or host, or
-  its method: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. They are compared as the strip list compares headers.
+  its method: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. They are compared as the strip list compares headers.
 - **Why always, with no setting:** byward cannot tell an ingress's value from one a client forged, and
   `X-Forwarded-For` already works this way. The cost is that an upstream behind an ingress no longer
   sees the client's address in `X-Real-IP` or `CF-Connecting-IP`. byward's logs hold the address, read

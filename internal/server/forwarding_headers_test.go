@@ -13,6 +13,7 @@ import (
 // in internal/upstream/relay/relay_test.go, forged.
 var forgedForwarding = http.Header{"X-Real-Ip": {"forged"}, "True-Client-Ip": {"forged"}, "X-Client-Ip": {"forged"}, "Client-Ip": {"forged"},
 	"Cf-Connecting-Ip": {"forged"}, "Cf-Connecting-Ipv6": {"forged"}, "Fastly-Client-Ip": {"forged"}, "X-Cluster-Client-Ip": {"forged"},
+	"X-Forwarded": {"forged"}, "Forwarded-For": {"forged"}, "X-Appengine-User-Ip": {"forged"}, "Cf-Pseudo-Ipv4": {"forged"}, "Fly-Client-Ip": {"forged"},
 	"X-Original-Url": {"forged"}, "X-Rewrite-Url": {"forged"}, "X-Original-Host": {"forged"}, "X-Host": {"forged"},
 	"X-Http-Method-Override": {"forged"}, "X-Http-Method": {"forged"}, "X-Method-Override": {"forged"}}
 

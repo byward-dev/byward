@@ -107,9 +107,9 @@ What changed in each byward release, for the operators who run it. The format fo
   that answers the consent page ticks the box, or posts `confirm=yes` with `action=allow`
   ([upgrading](docs/how-to/upgrade.md#v010-allow-needs-the-consent-pages-confirmation-box)).
 - **An HTTP upstream no longer gets the client's `X-Real-IP` and similar headers** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
-  byward removed `Forwarded` and `X-Forwarded-*` but passed on fifteen other headers that claim a
+  byward removed `Forwarded` and `X-Forwarded-*` but passed on twenty other headers that claim a
   client address, another URL or host, or another method, so a client could mislead an upstream that
-  believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
+  believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
   **Behind an ingress that sets `X-Real-IP` or `CF-Connecting-IP`, the upstream now sees no client
   address from it:** use byward's own logs (the address comes from `X-Forwarded-For`, with
   `BYWARD_TRUSTED_PROXIES` listing every proxy in front of byward) or the identity assertion instead. See

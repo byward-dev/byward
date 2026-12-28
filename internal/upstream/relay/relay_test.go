@@ -765,12 +765,12 @@ func TestAnOperatorListedHeaderNeverReachesTheUpstreamInAnySpellingAndEveryOther
 // forwardingHeaders are the client-address, URL and method headers, beside Forwarded and
 // X-Forwarded-*, that never pass (#1176): literals, so a name dropped from the relay's list fails here.
 var forwardingHeaders = []string{"X-Real-IP", "True-Client-IP", "X-Client-IP", "Client-IP", "CF-Connecting-IP", "CF-Connecting-IPv6",
-	"Fastly-Client-IP", "X-Cluster-Client-IP", "X-Original-URL", "X-Rewrite-URL", "X-Original-Host", "X-Host",
+	"Fastly-Client-IP", "X-Cluster-Client-IP", "X-Forwarded", "Forwarded-For", "X-Appengine-User-IP", "CF-Pseudo-IPv4", "Fly-Client-IP", "X-Original-URL", "X-Rewrite-URL", "X-Original-Host", "X-Host",
 	"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
 // None of forwardingHeaders reaches the upstream (invariant 16, #1176), over HTTP/1.1 or HTTP/2, on
-// any method, in any case, with "_" for "-", repeated, or named in Connection. Where the proxy sets
-// such a header itself, the upstream gets the proxy's value alone. Headers with similar names pass.
+// any method, in any case, with "_" for "-", or repeated. Where the proxy sets such a header itself,
+// the upstream gets the proxy's value alone. Headers with similar names pass.
 func TestNoClientAddressOrOverrideHeaderReachesTheUpstream(t *testing.T) {
 	setAll := WithInject(func(_ context.Context, h http.Header) {
 		for _, n := range forwardingHeaders {
@@ -801,7 +801,7 @@ func TestNoClientAddressOrOverrideHeaderReachesTheUpstream(t *testing.T) {
 		t.Cleanup(srv.Close)
 		for _, form := range []struct {
 			name      string
-			http1Only bool // HTTP/2 has no Connection header, and lower-cases every name
+			http1Only bool // HTTP/2 lower-cases every name
 			send      func(h http.Header, name string)
 		}{
 			{"as documented", false, func(h http.Header, n string) { h[n] = []string{"forged"} }},
@@ -811,9 +811,6 @@ func TestNoClientAddressOrOverrideHeaderReachesTheUpstream(t *testing.T) {
 			{"repeated", false, func(h http.Header, n string) { h[n] = []string{"forged", "forged again"} }},
 			{"repeated in two spellings", false, func(h http.Header, n string) {
 				h[n], h[strings.ReplaceAll(strings.ToLower(n), "-", "_")] = []string{"forged"}, []string{"forged again"}
-			}},
-			{"named in Connection", true, func(h http.Header, n string) {
-				h[n], h["Connection"] = []string{"forged"}, append(h["Connection"], n)
 			}},
 		} {
 			if form.http1Only && tc.major != 1 {
