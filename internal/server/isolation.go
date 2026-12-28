@@ -321,9 +321,11 @@ func refuseRewritable(u *config.Upstream, h isolationHost, writable []writablePa
 
 // argumentPaths are the files an argument names that CommandPaths leaves out, which an interpreter
 // may run all the same: a relative argument, against byward's working directory, which the process
-// inherits (node server.js), and the absolute value of a --flag=/path argument. Each is absolute.
+// inherits (node server.js), and the absolute value of a --flag=/path argument. Each is absolute, and
+// a relative one is joined, not cleaned, so the walk takes its .. from where a linked directory leads.
 func argumentPaths(argv []string) []string {
 	var out []string
+	wd, _ := os.Getwd()
 	for _, a := range argv[min(1, len(argv)):] {
 		if strings.Contains(a, stdio.SessionDirPlaceholder) {
 			continue
@@ -331,10 +333,8 @@ func argumentPaths(argv []string) []string {
 		if _, v, ok := strings.Cut(a, "="); ok && filepath.IsAbs(v) {
 			out = append(out, v)
 		}
-		if !filepath.IsAbs(a) {
-			if abs, err := filepath.Abs(a); err == nil {
-				out = append(out, abs)
-			}
+		if !filepath.IsAbs(a) && wd != "" {
+			out = append(out, wd+string(filepath.Separator)+a) // not cleaned: a .. steps up from where wd leads
 		}
 	}
 	return out

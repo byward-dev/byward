@@ -244,7 +244,10 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 		}
 	}
 	script, db := fileIn(t, tools, "server.js"), fileIn(t, tools, "app.db")
-	t.Chdir(tools) // byward's working directory, which a process inherits: a relative argument names a file there
+	// byward's working directory, which a process inherits: a relative argument names a file there. It is
+	// reached through a link, as a shell's cd leaves it, so a .. in an argument steps up from tools.
+	wd := linkTo(t, tools)
+	t.Chdir(wd)
 	server, tool := executableIn(t, bin, "shared-server"), executableIn(t, tools, "tool")
 	// Links inside the :rw path to code outside it, which any process there could repoint: to a
 	// script, to the shell as the command, and a directory on the script's path.
@@ -352,8 +355,9 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 		{"a chain of 30 links outside a :rw path before one in it", rw, nil, false, []string{"/bin/sh", deepStart}, nil, "the argument " + deepStart + " is named as a script (.sh)" + inShared},
 		{"a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", dotDot}, nil, "the argument " + dotDot + " is named as a script (.js)" + inShared},
 		{"a link whose relative target has a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", viaRel}, nil, "the argument " + viaRel + " is named as a script (.js)" + inShared},
-		{"a relative script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "server.js"}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
-		{"a ./ script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "./server.js"}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a relative script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "server.js"}, nil, "the argument " + filepath.Join(wd, "server.js") + " is named as a script (.js)" + inShared},
+		{"a ./ script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "./server.js"}, nil, "the argument " + wd + "/./server.js is named as a script (.js)" + inShared},
+		{"a relative argument whose .. steps up from where the linked working directory leads, in a :rw path", rw, nil, false, []string{"/bin/sh", "../tools/server.js"}, nil, "the argument " + wd + "/../tools/server.js is named as a script (.js)" + inShared},
 		{"a script given as a --flag=/path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=" + script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
 		{"a relative data argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "app.db", "--db=" + db}, nil, ""},
 		{"an executable FIFO in a :rw path", rw, nil, false, []string{"/bin/sh", fifo}, nil, ""},

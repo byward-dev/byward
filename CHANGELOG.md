@@ -35,8 +35,8 @@ What changed in each byward release, for the operators who run it. The format fo
   `:rw` entry or inside one is refused in every mode, and `byward check --offline` reports it, naming
   both entries. See [upgrading](docs/how-to/upgrade.md#v010-an-extra-path-inside-a-rw-extra-path-stops-startup).
 - **A stdio command or script inside a `:rw` isolation path stops startup** ([#1198](https://github.com/byward-dev/byward/issues/1198)).
-  A command, or an absolute-path argument that is code (executable, or named as a script or module,
-  such as `.js`, `.py` or `.sh`), of any upstream, one with stdio isolation `off` included, inside
+  A command, or an argument that names code (an absolute or relative path, or a `--flag=/path` value;
+  executable, or named as a script or module, such as `.js`, `.py` or `.sh`), of any upstream, one with stdio isolation `off` included, inside
   any isolated upstream's `:rw` extra path, another resource's included, is refused wherever
   Landlock is available, and `byward check --offline` reports it. One upstream process could rewrite the file and the next process, another user's, would run
   it. A data file there, such as a database, still works. See
