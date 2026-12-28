@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -165,7 +166,7 @@ func TestAProcessOutsideTheUpstreamsTreeIsRefusedAndLogged(t *testing.T) {
 
 func TestAncestryReachesTheRootOrStops(t *testing.T) {
 	gone := errors.New("gone")
-	parents := map[int]int{40: 30, 30: 20, 20: 1, 1: 0, 7: 7}
+	parents := map[int]int{60: 40, 40: 30, 30: 20, 20: 1, 1: 0, 7: 7}
 	parent := func(pid int) (int, error) {
 		if p, ok := parents[pid]; ok {
 			return p, nil
@@ -179,12 +180,60 @@ func TestAncestryReachesTheRootOrStops(t *testing.T) {
 	}{
 		{name: "the root itself", pid: 20, root: 20},
 		{name: "a grandchild", pid: 40, root: 20},
+		{name: "a great-grandchild", pid: 60, root: 20},
 		{name: "a stranger stops at init", pid: 40, root: 99, want: errNotDescendant},
 		{name: "a loop stops at the bound", pid: 7, root: 99, want: errNotDescendant},
 		{name: "a vanished parent is an error", pid: 50, root: 99, want: gone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := descends(tc.pid, tc.root, parent); !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// An ancestor that exits during the walk frees its PID, and a process of the upstream's tree can get it:
+// the walk would go on from that process and reach the root (#1176). Its child's parent changed as it
+// exited, so reading the links again finds it. They are read from the root down: from the peer up, a
+// second exit behind the reading would hide the first.
+func TestAPeerWhoseAncestorIsReplacedDuringTheWalkIsRefused(t *testing.T) {
+	const peer, near, far, root, subreaper = 40, 30, 20, 10, 25
+	type change struct {
+		after   int // the reads made before it
+		parents map[int]int
+	}
+	gone := errors.New("gone")
+	const exited = -1
+	farReplaced := map[int]int{far: root, near: 1} // far exited, near went to init, and far's PID is a child of root
+	for _, tc := range []struct {
+		name    string
+		changes []change
+		want    error
+	}{
+		{name: "the peer's parent is replaced", changes: []change{{1, map[int]int{near: root, peer: 1}}}, want: errAncestryChanged},
+		{name: "a further ancestor is replaced", changes: []change{{2, farReplaced}}, want: errAncestryChanged},
+		{name: "a further ancestor is replaced, and its child goes to a subreaper", changes: []change{{0, map[int]int{far: subreaper}}, {2, map[int]int{far: root, near: subreaper}}}, want: errAncestryChanged},
+		{name: "the root exits as the links are read again", changes: []change{{0, map[int]int{far: root}}, {3, map[int]int{far: 1}}}, want: errAncestryChanged},
+		{name: "the replacement is gone when its link is read again", changes: []change{{2, farReplaced}, {3, map[int]int{far: exited}}}, want: gone},
+		{name: "a further ancestor is replaced, then the peer's parent as the links are read again", changes: []change{{2, farReplaced}, {4, map[int]int{near: far, peer: 1}}}, want: errAncestryChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parents := map[int]int{peer: near, near: far, far: 1} // a stranger, until a change
+			reads := 0
+			parent := func(pid int) (int, error) {
+				for _, c := range tc.changes {
+					if c.after == reads {
+						maps.Copy(parents, c.parents)
+					}
+				}
+				reads++
+				if parents[pid] == exited {
+					return 0, gone
+				}
+				return parents[pid], nil
+			}
+			if err := descends(peer, root, parent); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})

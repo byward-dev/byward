@@ -13,8 +13,8 @@ import (
 )
 
 // peerCred is a socket peer's process and uid. pidfd pins the process where the kernel supports
-// SO_PEERPIDFD (Linux 6.5); -1 otherwise, which leaves a narrow PID-reuse race documented in the
-// stdio how-to.
+// SO_PEERPIDFD (Linux 6.5); -1 otherwise, which leaves a narrow PID-reuse race documented in
+// docs/how-to/downstream-apis.md.
 type peerCred struct {
 	pid, uid int
 	pidfd    int

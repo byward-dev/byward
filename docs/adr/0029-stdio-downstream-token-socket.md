@@ -59,6 +59,11 @@ code that calls a socket (#181).
    - On Linux 6.5 and later the peer is pinned with `SO_PEERPIDFD`, and its pidfd's `fdinfo` is
      read again after the walk: a peer that has exited shows `Pid: -1` and is refused. Only
      `ENOPROTOOPT` (an older kernel) goes unpinned; any other error refuses.
+   - 2026-12-29 (#1176): once the walk has reached the spawned process, each parent link is read again,
+     from that process down to the peer, and a changed one refuses. The pidfd pins only the peer: until
+     then, on every kernel, an ancestor that exited during the walk, with its PID reused inside the
+     upstream's tree, passed. A process gets a new parent before its old parent's PID is free, so a link
+     that still holds shows that its parent had not exited. A pidfd for each ancestor was not needed.
    - Any other peer gets `refused`, logged with its process ID. Its request is read (at most 1 s
      and 64 KiB) before the answer, so its write does not fail with a broken pipe (#244).
 5. **`byward downstream-token [--json]`** is the credential command (#181). It reads only
@@ -82,7 +87,7 @@ code that calls a socket (#181).
   `byward downstream-token`) when calling the downstream API, and ask again before `expires_at`. A
   server that reads only a static environment variable cannot get a token that expires within the
   hour without a restart.
-- Older Linux kernels (before 6.5) and macOS leave a narrow race: a peer that hands its connection to
+- Older Linux kernels (before 6.5) and macOS leave a narrow race for the peer itself: one that hands its connection to
   another process and exits, with its PID reused inside the upstream's tree before the check, would
   pass. On macOS, `LOCAL_PEERPID` names the last process to use the peer's socket, so a connection
   handed on is checked against its new holder. macOS is for development only.

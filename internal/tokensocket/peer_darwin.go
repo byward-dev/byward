@@ -8,8 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peerCred is a socket peer's process and uid. macOS has no pidfd, so the PID-reuse race the stdio
-// how-to describes for older Linux kernels applies. Weaker still: LOCAL_PEERCRED is the peer's
+// peerCred is a socket peer's process and uid. macOS has no pidfd, so the PID-reuse race that
+// docs/how-to/downstream-apis.md describes for older Linux kernels applies. Weaker still: LOCAL_PEERCRED is the peer's
 // credentials at connect, but LOCAL_PEERPID is the last process to use the peer's socket, which a
 // process that passed its connection on would not be (xnu uipc_usrreq.c). macOS is for
 // development only.

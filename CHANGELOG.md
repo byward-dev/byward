@@ -105,6 +105,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
+- **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
+  With On-Behalf-Of, byward gives an upstream's token only to that upstream's process and its descendants.
+  It pinned the process that asks, but not the processes between it and the upstream's: if one of those
+  exited during the check and its ID went to a process of the upstream, another process of byward's
+  user could have got the token. byward now reads the whole chain again and refuses if it changed. The
+  window was very narrow: the ID had to be reused within the check.
 - **Allow on the consent page needs its confirmation box ticked** ([#1189](https://github.com/byward-dev/byward/pull/1189), [#1178](https://github.com/byward-dev/byward/issues/1178)):
   the 1 s delay counted from the page's render, so a page that opened byward's consent page under
   its own could wait it out and have the second half of a double click land on Allow

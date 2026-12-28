@@ -147,7 +147,8 @@ for it.
   (`/proc/<pid>/stat`; `kern.proc` on macOS). On Linux 6.5 and later the peer is pinned with
   `SO_PEERPIDFD`, and its pidfd's `fdinfo` is read again after the walk: a peer that has exited by
   then shows `Pid: -1` and is refused, as is any error from the option other than `ENOPROTOOPT`
-  (a kernel without it, which goes unpinned). Older kernels and macOS leave a narrow race: a
+  (a kernel without it, which goes unpinned). Each parent link is read again after the walk, since
+  the pidfd does not pin the peer's ancestors (ADR-0029, #1176). Older kernels and macOS leave a narrow race: a
   peer that hands its connection to another process and exits, with its PID reused inside the
   upstream's tree before the check, would pass. On macOS, `LOCAL_PEERPID` names the last process to
   use the peer's socket rather than the one that connected, so a connection handed on is checked

@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -181,6 +182,9 @@ func discardLine(r io.Reader, limit int) {
 // errNotDescendant is reported when a peer's ancestry never reaches the upstream process.
 var errNotDescendant = errors.New("not a descendant of the upstream process")
 
+// errAncestryChanged is reported when one of the peer's ancestors exited while the ancestry was read.
+var errAncestryChanged = errors.New("an ancestor of the peer exited while it was checked")
+
 // peerIsDescendant reports whether the peer of c runs as our uid and is root or a descendant of
 // root. peer is the peer's process ID, or 0 when it cannot be read.
 func peerIsDescendant(c *net.UnixConn, root int) (peer int, ok bool, err error) {
@@ -212,11 +216,13 @@ func peerIsDescendant(c *net.UnixConn, root int) (peer int, ok bool, err error) 
 	return cred.pid, true, nil
 }
 
-// descends reports nil when pid is root or one of its descendants, following parent from pid.
+// descends reports nil when pid is root or one of its descendants, following parent from pid. The links
+// it followed are then read again (unchanged).
 func descends(pid, root int, parent func(int) (int, error)) error {
+	var walked []int // the processes whose parent was read, pid first
 	for range maxAncestry {
 		if pid == root {
-			return nil
+			return unchanged(walked, root, parent)
 		}
 		if pid <= 1 {
 			return errNotDescendant
@@ -225,7 +231,30 @@ func descends(pid, root int, parent func(int) (int, error)) error {
 		if err != nil {
 			return err
 		}
+		walked = append(walked, pid)
 		pid = next
 	}
 	return errNotDescendant
+}
+
+// unchanged reads again the parent of each process walked, which must still be the next one, and the
+// last one's root. An ancestor that exits during the walk frees its PID for another process, which the
+// walk would take for it (#1176); but its child gets a new parent before the PID is free, and that one is
+// older than the child, so never the PID's next holder. So a link that still holds shows that the parent
+// it names had not exited until then. The links are read from the root down: each then vouches for the
+// process whose own link was read just before it. The peer's own link comes last, and its pidfd, where the
+// kernel has one, is checked after it (stillSame).
+func unchanged(walked []int, root int, parent func(int) (int, error)) error {
+	want := root
+	for _, pid := range slices.Backward(walked) {
+		got, err := parent(pid)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return errAncestryChanged
+		}
+		want = pid
+	}
+	return nil
 }
