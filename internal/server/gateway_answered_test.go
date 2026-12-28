@@ -1,13 +1,12 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
-	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/store/memory"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -29,7 +29,8 @@ func TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy(t *te
 	status := func(code int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
 	}
-	silent := func(_ http.ResponseWriter, r *http.Request) {
+	silent := func( // as the upstream that does not answer in time in mcpaudit_test.go (a 2nd copy)
+		_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 		case <-time.After(10 * time.Second):
@@ -54,15 +55,25 @@ func TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy(t *te
 			o := severalOptions{gateway: true, stdio: tc.upstream == nil}
 			tool := "env"
 			if !o.stdio {
-				tool, o.keys = "y", map[string]map[string]any{"b": {"upstream-header-timeout": "1s"}}
+				tool = "y"
+			}
+			if tc.reason == "upstream_timeout" {
+				o.keys = map[string]map[string]any{"b": {"upstream-header-timeout": "1s"}}
 			}
 			e := severalServerWith(t, o)
+			var failing atomic.Bool // the one handler is set before any request, so none reads it as it changes
+			if !o.stdio {
+				serving := e.ups[resourceB].Handler
+				e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+					if failing.Load() {
+						tc.upstream(w, r)
+						return
+					}
+					serving(w, r)
+				}
+			}
 			access, _ := e.tokenFor(gatewayResource)
 			readAnswer(t, e.modern(access, "tools/list", ""))
-			var serving http.HandlerFunc
-			if !o.stdio {
-				serving, e.ups[resourceB].Handler = e.ups[resourceB].Handler, tc.upstream
-			}
 			call := func(args map[string]any) (body string, rec map[string]any) {
 				w := e.modern(access, "tools/call", "b_"+tool, func(p map[string]any) {
 					if args != nil {
@@ -72,6 +83,7 @@ func TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy(t *te
 				recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
 				return w.Body.String(), recs[len(recs)-1]
 			}
+			failing.Store(true)
 			body, r := call(tc.args)
 			if !strings.Contains(body, tc.told) {
 				t.Errorf("the client got %s, want %q in it", body, tc.told)
@@ -79,9 +91,7 @@ func TestAGatewayCallBywardAnswersForItsUpstreamIsAuditedAsAFailureWithWhy(t *te
 			if r["outcome"] != audit.Failure || r["reason"] != tc.reason || r["status"] != float64(http.StatusOK) || r["upstream"] != "b" || r["mcp_tool"] != tool {
 				t.Errorf("record %v; want a failure, %s, status 200, upstream b, mcp_tool %s", r, tc.reason, tool)
 			}
-			if !o.stdio {
-				e.ups[resourceB].Handler = serving
-			}
+			failing.Store(false)
 			if body, r := call(nil); r["outcome"] != audit.Success || r["reason"] != nil {
 				t.Errorf("the next call got %s, record %v; want a success with no reason", body, r)
 			}
@@ -105,7 +115,8 @@ func TestAGatewayListOneUpstreamRefusesIsNoFailure(t *testing.T) {
 	}
 }
 
-// failingSpend is a store relay that fails to spend a round, once it has run before.
+// failingSpend is a store relay that fails to spend a round, once it has run before (brokenRelay in
+// internal/gateway is the first).
 type failingSpend struct {
 	store.Relay
 	before func()
@@ -116,8 +127,8 @@ func (f failingSpend) SpendRound(context.Context, store.RelayRound, time.Time, t
 	return errors.New("the store is down")
 }
 
-// A resume whose round the store fails to spend is a failure, but not once its client went away or
-// byward is shutting down: no one is told the upstream is unavailable, and nothing failed (#1261).
+// A resume whose round the store fails to spend is a failure, but its record is not one once its
+// client went away or byward is shutting down (#1261).
 func TestAResumeEndedAsTheStoreFailsIsNoFailure(t *testing.T) {
 	type ending struct {
 		name            string
@@ -130,7 +141,7 @@ func TestAResumeEndedAsTheStoreFailsIsNoFailure(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
+			var logs logsink.Buffer
 			o := Observability{Audit: audit.New(logging.New(&logs, "json"), nil, time.Now)}
 			seals, err := noAuthSeals(o)
 			if err != nil {
@@ -150,28 +161,72 @@ func TestAResumeEndedAsTheStoreFailsIsNoFailure(t *testing.T) {
 			g := gatewayHandler(t.Context(), r, []http.Handler{&fakelegacy.Upstream{Tool: "y", Ask: "elicitation/create"}}, nil, seals, listChanges{}, logging.New(&logs, "json"), o)
 			t.Cleanup(func() { _ = g.Close(context.Background()) })
 			h := auditRequests(o.Audit, "", func(string) bool { return true }, g)
-			call := func(ctx context.Context, more string) string {
-				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"b_y","arguments":{},`+more+
-					`"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"t","version":"0"},"io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}}}}`))
-				req.Header = http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}, "Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {"tools/call"}, "Mcp-Name": {"b_y"}}
-				w := httptest.NewRecorder()
-				h.ServeHTTP(w, req)
-				return w.Body.String()
-			}
-			parked := call(t.Context(), "")
-			var asked struct {
-				Result struct {
-					RequestState string `json:"requestState"`
-				} `json:"result"`
-			}
-			if _ = json.Unmarshal([]byte(parked), &asked); asked.Result.RequestState == "" {
-				t.Fatalf("the call got %s, want a requestState", parked)
-			}
-			call(ctx, `"requestState":"`+asked.Result.RequestState+`","inputResponses":{"elicitation":{"action":"accept","content":{}}},`)
+			state := parkedState(t, answerMap(t, parkingCall(t.Context(), h, "")))
+			parkingCall(ctx, h, `,"requestState":"`+state+`","inputResponses":{"elicitation":{"action":"accept","content":{}}}`)
 			recs := auditRecords(t, logs.String(), audit.MCPRequestHandled)
 			if last := recs[len(recs)-1]; len(recs) != 2 || last["outcome"] != tc.outcome || last["reason"] != tc.reason || last["upstream"] != "b" {
 				t.Errorf("records %v; want the resume's second, outcome %v, reason %v, upstream b", recs, tc.outcome, tc.reason)
 			}
 		})
+	}
+}
+
+// A request of a 2025-11-25 client's session that is no call gets no reason from an upstream's refusal
+// (#1261): its initialize opens the session without that upstream, and is a success; its answer to an
+// upstream's request, which the upstream refuses, is a failure by its status alone.
+func TestALegacyClientsRequestThatIsNoCallGetsNoReasonFromAnUpstreamsRefusal(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true})
+	legacy := legacyUpstream()
+	var refusing atomic.Bool
+	e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+		if refusing.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		legacy.ServeHTTP(w, r)
+	}
+	access, _ := e.tokenFor(gatewayResource)
+	sid := legacySession(t, e.public, gatewayResource, access)
+	refusing.Store(true)
+	seen := len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled))
+	w := legacyRPC(t, e.public, gatewayResource, access, sid, `{"jsonrpc":"2.0","id":"b.OQ","result":{"action":"accept"}}`)
+	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)[seen:]
+	if w.Code != http.StatusBadGateway || len(recs) != 1 || recs[0]["outcome"] != audit.Failure || recs[0]["reason"] != nil {
+		t.Errorf("the answer to b got %d, records %v; want 502 and one failure with no reason", w.Code, recs)
+	}
+	seen += len(recs)
+	legacySession(t, e.public, gatewayResource, access)
+	recs = auditRecords(t, e.logs.String(), audit.MCPRequestHandled)[seen:]
+	if len(recs) == 0 {
+		t.Fatal("no record of the initialize")
+	}
+	for _, r := range recs {
+		if r["outcome"] != audit.Success || r["reason"] != nil {
+			t.Errorf("record %v; want a success with no reason", r)
+		}
+	}
+}
+
+// A call parked on a real stdio process that then exits is audited as that when its client answers
+// (#1261): the bridge marks the call's own request, though the client is told the upstream is
+// unavailable.
+func TestACallWhoseProcessExitsWhileItIsParkedIsAuditedAsExited(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, stdio: true})
+	access, _ := e.tokenFor(gatewayResource)
+	readAnswer(t, e.modern(access, "tools/list", ""))
+	call := func(params map[string]any) map[string]any { // with the same capabilities each time, so at one process
+		return answerMap(t, e.modernWith(access, "tools/call", map[string]any{"elicitation": map[string]any{}}, params))
+	}
+	elicit := func(more map[string]any) map[string]any {
+		params := map[string]any{"name": "b_elicit", "arguments": map[string]any{"message": "m", "requestedSchema": map[string]any{"type": "object"}}}
+		maps.Copy(params, more)
+		return call(params)
+	}
+	state := parkedState(t, elicit(nil))
+	call(map[string]any{"name": "b_env", "arguments": map[string]any{"crash": true}})
+	out := elicit(map[string]any{"requestState": state, "inputResponses": map[string]any{"elicitation": map[string]any{"action": "accept", "content": map[string]any{}}}})
+	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if r := recs[len(recs)-1]; r["mcp_tool"] != "elicit" || r["upstream"] != "b" || r["outcome"] != audit.Failure || r["reason"] != "upstream_exited" {
+		t.Errorf("answered %v, record %v; want b's elicit, a failure, upstream_exited", out, r)
 	}
 }

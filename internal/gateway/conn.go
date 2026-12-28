@@ -147,9 +147,12 @@ func (c conn) serve(w http.ResponseWriter, sub *http.Request) (err error) {
 // subContext is the context of a sub-request: the client request's, for its identity, deadline and
 // cancellation, without the server's own value, so the relay does not take the capture for the
 // server's writer (#917 G1), and with a cut-off record of its own, so sub-requests ending together
-// never write the client request's (ADR-0036 §17, P5-3).
+// never write the client request's (ADR-0036 §17, P5-3), and without the client request's watch for a
+// failure (answer.WatchFailure): one upstream's failure is not the request's, but for the call's own
+// send, which watches for itself (send, upstreamState.call; #1261).
 func subContext(ctx context.Context) context.Context {
-	return logging.Detached(context.WithValue(ctx, http.ServerContextKey, nil))
+	ctx, _ = answer.WatchFailure(context.WithValue(ctx, http.ServerContextKey, nil))
+	return logging.Detached(ctx)
 }
 
 // readAnswer reads the JSON-RPC response to id from r: one JSON message, or an event stream

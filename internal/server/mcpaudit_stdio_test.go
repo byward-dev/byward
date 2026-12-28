@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,22 +68,22 @@ func TestARequestAStdioUpstreamFailsIsAuditedAsAFailureWithWhy(t *testing.T) {
 		{name: "a 2026-07-28 request whose process exited", method: "crash", modern: true, outcome: audit.Failure, reason: "upstream_exited"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			flag, timeout := "-mcp", "1s"
+			flag, timeout := "-mcp", "1m"
 			if tc.modern {
 				flag = "-modern"
 			}
-			if tc.end {
-				timeout = "1m"
+			if tc.reason == "upstream_timeout" {
+				timeout = "1s"
 			}
 			srv, _, logs := stdioProxyRunning(t, []string{flag}, "BYWARD_STDIO_REQUEST_TIMEOUT="+timeout)
 			session, meta, header := "", modernMeta, []string{"MCP-Protocol-Version", "2026-07-28", "Mcp-Method", tc.method}
 			if !tc.modern {
 				res, _ := mcpPost(t, srv, "tok-alice", "", initializeBody)
-				session, meta, header = res.Header.Get(mcpsession.Header), "", nil
+				session, meta, header = res.Header.Get(mcpsession.Header), "", []string{"Mcp-Method", tc.method} // which finds its record
 			}
 			if tc.end {
 				go func() {
-					for !strings.Contains(logs.String(), "holding") { // the process has the request
+					for t.Context().Err() == nil && !strings.Contains(logs.String(), "holding") { // the process has the request
 						time.Sleep(5 * time.Millisecond)
 					}
 					r := mcpRequest(context.Background(), srv, "tok-alice", "")
@@ -97,14 +98,9 @@ func TestARequestAStdioUpstreamFailsIsAuditedAsAFailureWithWhy(t *testing.T) {
 			if res.StatusCode != http.StatusOK || len(events) != 1 || !strings.Contains(events[0], "-32603") {
 				t.Fatalf("answered %d %q, want 200 with byward's own -32603", res.StatusCode, events)
 			}
-			var waited map[string]any // the longest-running record: the request's, not initialize's or DELETE's
-			for _, r := range auditRecords(t, logs.String(), audit.MCPRequestHandled) {
-				if r["reason"] != nil || waited == nil || waited["reason"] == nil && r["duration_ms"].(float64) > waited["duration_ms"].(float64) {
-					waited = r
-				}
-			}
-			if waited["outcome"] != tc.outcome || waited["reason"] != tc.reason || waited["status"] != float64(http.StatusOK) {
-				t.Errorf("record %v; want outcome %v, reason %v, status 200", waited, tc.outcome, tc.reason)
+			recs := slices.DeleteFunc(auditRecords(t, logs.String(), audit.MCPRequestHandled), func(r map[string]any) bool { return r["mcp_method"] != tc.method })
+			if len(recs) != 1 || recs[0]["outcome"] != tc.outcome || recs[0]["reason"] != tc.reason || recs[0]["status"] != float64(http.StatusOK) {
+				t.Errorf("records %v; want one, outcome %v, reason %v, status 200", recs, tc.outcome, tc.reason)
 			}
 		})
 	}

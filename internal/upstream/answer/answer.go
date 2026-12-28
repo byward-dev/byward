@@ -123,7 +123,7 @@ func MarkProxyAnswer(ctx context.Context, reason string) {
 const (
 	FailedRefused         = "upstream_refused"         // the upstream answered it 401 or 403
 	FailedTimeout         = "upstream_timeout"         // the upstream did not answer it in time
-	FailedExited          = "upstream_exited"          // its stdio process exited before answering it
+	FailedExited          = "upstream_exited"          // its stdio process exited while it waited for the answer; not one that exited as it started, answered 502
 	FailedDownstreamToken = "downstream_token_refused" // no downstream token could be had for it, so it was not relayed
 )
 

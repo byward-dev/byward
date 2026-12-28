@@ -65,13 +65,13 @@ func (h *handled) stateRefused(k *gateway.Kind, reason string) {
 	h.kind, h.upstream, h.routed, h.rule, h.stateReason = k, "", "", "", reason
 }
 
-// answered records reason, why byward answered the request in its upstream's place, if it did. In a
-// gateway resource the request reaches several upstreams, a list all of them, so there the gateway
-// says which failure is the call's own (gateway.Config.Failed).
+// answered records reason, why byward answered the request in its upstream's place, if it did. A
+// gateway resource's requests to its upstreams never give one here (gateway.subContext): the gateway
+// says which failure is the call's own (gateway.Config.Failed), which none here replaces.
 func (h *handled) answered(reason string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.read {
+	if reason != "" {
 		h.failed = reason
 	}
 }
@@ -128,7 +128,8 @@ func auditedMethods(cfg *config.Config) func(method string) bool {
 // A response cut off after its headers is recorded with its status and why (error_type), as the
 // request line is. The outcome is a failure for a status of 400 or more, and for a request byward
 // answered in its failed upstream's place, whatever the status, with why (answer.WatchFailure); but
-// not for a request ended by the proxy's shutdown or by its client going away. idp is the IdP's name. A nil audited records nothing.
+// not for a request ended by the proxy's shutdown or by its client going away. idp is the IdP's name.
+// A nil audited records nothing.
 func auditRequests(rec *audit.Log, idp string, audited func(method string) bool, next http.Handler) http.Handler {
 	if audited == nil {
 		return next

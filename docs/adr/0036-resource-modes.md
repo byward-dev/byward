@@ -16,8 +16,8 @@
   §6, resource URIs inside results); amended 2026-12-18 (#978: §3, the last build step); amended
   2026-12-27 (#1053: §14, a cap refusal's reason is `busy`); amended 2026-12-27 (#1122: §10, the
   core's listens to 2026-07-28 upstreams); amended 2026-12-28 (#1184: §15, a refused
-  `requestState` is audited as a failure); amended 2026-12-29 (#1252: §15, a call to an
-  unavailable upstream is audited as a failure)
+  `requestState` is audited as a failure); amended 2026-12-29 (#1252, #1261: §15, a call
+  that is answered unavailable, or by byward in its upstream's place, is audited as a failure)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -819,8 +819,9 @@ decides something):
       too, with ADR-0021 §3's reasons: `upstream_refused`, `upstream_timeout`, `upstream_exited` or
       `downstream_token_refused`. Only the call's own request counts, never the list, the era probe, the
       session's initialize or an acknowledgement sent on its way. A call too large for the relay's copy,
-      which the client is told is unavailable, keeps the reason. For a parked call, the reason comes back
-      with the outcome from the replica that held it. A round the store fails to spend at the replica
+      which the client is told is unavailable, keeps the reason. A parked call keeps
+      it at the replica holding it; the store relay carries none, since after a call parks only a stdio
+      process's exit gives one, and the store that relays serves no stdio upstream (ADR-0007 §4). A round the store fails to spend at the replica
       holding the call is `upstream_unavailable`, answered so, and the call stays parked; before, it was
       answered and audited as an expired `requestState`.
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.

@@ -281,15 +281,15 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		g.relayAnswer(w, req, k, c, rule, result) // relay.go
 		return
 	}
+	if g.c.Routed != nil { // refuseState drops the routing again
+		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
+	}
 	switch err := g.spend(req.r.Context(), c); {
 	case errors.Is(err, store.ErrConsumed):
 		g.refuseState(w, req, k, StateExpired)
 		return
 	case err != nil: // as an answer the store did not take, at another replica (relayAnswer): the call stays parked
 		g.c.Log.WarnContext(req.r.Context(), "gateway relay: a round not spent", "upstream", c.Upstream, "error", err)
-		if g.c.Routed != nil {
-			g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
-		}
 		g.fail(w, req, k, c.Upstream, FailedUnavailable)
 		return
 	}
@@ -299,9 +299,6 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		return
 	}
 	p.timer.Stop()
-	if g.c.Routed != nil {
-		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
-	}
 	links := func(res response) response { return g.prefixLinks(req, k, p.upstream, res) }
 	out, failed := g.proceed(req.r.Context(), req.r, p, result, req.id, links)
 	if out == nil { // never busy: the answer goes on the call's own in-flight slot (WithinCall)
@@ -326,7 +323,7 @@ func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, resul
 	if err := x.answer(p.elicitID, result); err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
 		x.stop()
-		return nil, FailedUnavailable
+		return nil, cmp.Or(x.failure(), FailedUnavailable) // its stdio process may have exited while it was parked
 	}
 	ev := x.next()
 	if ev.ask != nil {
@@ -338,7 +335,7 @@ func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, resul
 	res, err := x.finish(ev)
 	if err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
-		return nil, cmp.Or(res.failed, FailedUnavailable)
+		return nil, FailedUnavailable
 	}
 	if links != nil {
 		res = links(res)

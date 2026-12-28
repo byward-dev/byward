@@ -22,6 +22,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // auditRecords are log's audit records of event, in order; log is a JSON log.
@@ -98,7 +99,7 @@ const toolCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name"
 // Every MCP request Guard admits is audited once, when it ends, whatever the HTTP upstream answered
 // or the proxy did: who sent it, what its headers claim, the jti of the assertion the upstream got,
 // and the status the client got (#773). An upstream's refusal of the proxy, or its timeout, reaches the
-// client as a 200 (ADR-0025, ADR-0018 §7), and is a failure with its reason all the same (#1261).
+// client mostly as a 200 (ADR-0025, ADR-0018 §7), and is a failure with its reason all the same (#1261).
 func TestEveryAdmittedRequestToAnHTTPUpstreamIsAuditedOnceWithItsUserAndAssertion(t *testing.T) {
 	header := http.Header{"Mcp-Method": {"tools/call"}, "Mcp-Name": {mcpheader.Encode("météo")}}
 	for _, tc := range []struct {
@@ -459,5 +460,30 @@ func TestARequestStateRefusedAfterItsRelayedAnswerWasRoutedRecordsNoRouting(t *t
 	if e.Outcome != audit.Failure || e.Reason != "request_state_expired" || e.Upstream != "" || e.MCPTool != "" || e.PermissionRule != "" {
 		t.Errorf("the record has outcome %q, reason %q, upstream %q, mcp_tool %q, permission_rule %q; want a failure, request_state_expired and no routing",
 			e.Outcome, e.Reason, e.Upstream, e.MCPTool, e.PermissionRule)
+	}
+}
+
+// A request whose client goes away after byward answered it in its upstream's place is no failure, and
+// has no reason (#1261).
+func TestARequestItsClientLeavesAfterBywardAnsweredItIsNoFailure(t *testing.T) {
+	for _, leaves := range []bool{false, true} {
+		var logs bytes.Buffer
+		ctx, leave := context.WithCancel(t.Context())
+		h := auditRequests(audit.New(logging.New(&logs, "json"), nil, time.Now), "entra", func(string) bool { return true }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
+			w.WriteHeader(http.StatusOK)
+			if leaves {
+				leave()
+			}
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", nil))
+		leave()
+		outcome, reason := audit.Failure, any("upstream_timeout")
+		if leaves {
+			outcome, reason = audit.Success, nil
+		}
+		if recs := auditRecords(t, logs.String(), audit.MCPRequestHandled); len(recs) != 1 || recs[0]["outcome"] != outcome || recs[0]["reason"] != reason {
+			t.Errorf("client leaves %v: records %v; want one, outcome %v, reason %v", leaves, recs, outcome, reason)
+		}
 	}
 }

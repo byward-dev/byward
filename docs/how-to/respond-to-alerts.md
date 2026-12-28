@@ -204,8 +204,9 @@ cannot fix it, so byward does not answer with 401 or 403
 
 The rule `BywardUpstreamRefusing` fires on
 [`byward_upstream_refusals_total`](../reference/observability.md#metrics), by `status` (`401` or
-`403`); both series start at 0, so the first refusal after a start counts. There is no audit event.
-Each refusal is also logged at error level as `upstream refused the request`, with `request_id`,
+`403`); both series start at 0, so the first refusal after a start counts. It has no audit event
+of its own: the refused request's `mcp_request_handled` record is a failure with the reason
+`upstream_refused` (in a gateway resource, for a call the upstream refused). Each refusal is also logged at error level as `upstream refused the request`, with `request_id`,
 `status` and a `reason` that holds the hint and what the client got: use it to find the request.
 
 ### 401: the upstream rejected the proxy's credential

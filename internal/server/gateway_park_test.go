@@ -184,6 +184,19 @@ type relayStore struct{ *memory.Store }
 func (relayStore) Ping(context.Context) error { return nil }
 func (relayStore) Close() error               { return nil }
 
+// parkingCall is h's answer to a 2026-07-28 tools/call of b_y, sent within ctx by a client that answers an
+// elicitation; extra adds to its params, after a comma.
+func parkingCall(ctx context.Context, h http.Handler, extra string) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"`+
+		gateway.Version+`","io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}}`+extra+`}}`))
+	r.Header.Set("Mcp-Protocol-Version", gateway.Version)
+	r.Header.Set("Mcp-Method", "tools/call")
+	r.Header.Set("Mcp-Name", "b_y")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
 // A parked call's answer travels on the call's own in-flight slot: with every slot of its upstream held
 // by parked calls, the client's answer still reaches the upstream and resumes the call (#976), where
 // a request of its own would get 503.
@@ -202,18 +215,7 @@ func TestAParkedCallsAnswerNeedsNoInFlightSlotOfItsOwn(t *testing.T) {
 		Parks: gateway.Parks{Box: box, PerCaller: 1}, ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxListItems: 100,
 		MaxCallBytes: 1 << 20, Lifetime: lifetime})
 	t.Cleanup(func() { _ = g.Close(context.Background()) })
-	call := func(extra string) map[string]any {
-		t.Helper()
-		body := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
-			gateway.Version + `","io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}}` + extra + `}}`
-		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
-		r.Header.Set("Mcp-Protocol-Version", gateway.Version)
-		r.Header.Set("Mcp-Method", "tools/call")
-		r.Header.Set("Mcp-Name", "b_y")
-		w := httptest.NewRecorder()
-		g.ServeHTTP(w, r)
-		return answerMap(t, w)
-	}
+	call := func(extra string) map[string]any { return answerMap(t, parkingCall(t.Context(), g, extra)) }
 	state := parkedState(t, call(""))
 	out := call(`,"requestState":"` + state + `","inputResponses":{"elicitation":{"action":"decline"}}`)
 	if b, _ := json.Marshal(out); !strings.Contains(string(b), `\"action\":\"decline\"`) {
@@ -240,14 +242,7 @@ func TestAnAnswerOnTheGetStreamNeedsNoInFlightSlotAParkedCallHolds(t *testing.T)
 		Parks: gateway.Parks{Box: box, PerCaller: 1}, Changes: gateway.NewHub(), ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20,
 		MaxListItems: 100, MaxCallBytes: 1 << 20, Lifetime: lifetime})
 	t.Cleanup(func() { _ = g.Close(context.Background()) })
-	body := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"b_y","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
-		gateway.Version + `","io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}}}}`
-	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
-	r.Header.Set("Mcp-Protocol-Version", gateway.Version)
-	r.Header.Set("Mcp-Method", "tools/call")
-	r.Header.Set("Mcp-Name", "b_y")
-	w := httptest.NewRecorder()
-	g.ServeHTTP(w, r)
+	w := parkingCall(t.Context(), g, "")
 	if !strings.Contains(w.Body.String(), `"input_required"`) {
 		t.Fatalf("b_y answered %d %s, want input_required: the call parked on the one slot", w.Code, w.Body)
 	}

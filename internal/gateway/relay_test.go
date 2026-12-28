@@ -531,37 +531,51 @@ func TestACallWhoseRoundTheStoreFailsToSpendIsUnavailableAndStaysParked(t *testi
 	}
 }
 
-// A parked call whose stdio process exits after its client's answer is answered by byward in its
-// place, and told to Failed with why: at the replica holding it, and, through the store relay, at the
-// one its client reached (#1261). The client gets the answer byward gave.
-func TestAResumedCallBywardAnswersForItsUpstreamIsToldToFailedWithWhy(t *testing.T) {
-	for _, relayed := range []bool{false, true} {
+// bywardAnswers is next behind byward's own answers: see looks at each request and its body first, and
+// next serves those it does not answer.
+func bywardAnswers(next http.Handler, see func(w http.ResponseWriter, r *http.Request, body []byte) (answered bool)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if !see(w, r, body) {
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// A parked call whose stdio process exits is told to Failed as that, once (#1261): after the client's
+// answer, when the client gets the answer byward gave in the process's place; and while the call was
+// parked, when the answer cannot be passed on and the client is told the upstream is unavailable.
+func TestAResumedCallWhoseProcessExitedIsToldToFailedAsExited(t *testing.T) {
+	for _, parked := range []bool{false, true} {
 		for _, pk := range parkKinds {
-			t.Run(fmt.Sprintf("%s/relayed %t", pk.k.Noun, relayed), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/while parked %t", pk.k.Noun, parked), func(t *testing.T) {
 				clock := fakeclock.New(time.Now())
 				l := &fakelegacy.Upstream{Ask: "elicitation/create"}
 				var call atomic.Value // the context of the call, which the bridge marks as its process exits
-				l.Working = func() { answer.MarkProxyAnswer(call.Load().(context.Context), answer.FailedExited) }
-				h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					body, _ := io.ReadAll(r.Body)
-					r.Body = io.NopCloser(bytes.NewReader(body))
+				exit := func() { answer.MarkProxyAnswer(call.Load().(context.Context), answer.FailedExited) }
+				if !parked {
+					l.Working = exit
+				}
+				g, ev := legacyUpGatewayEvents(t, clock, bywardAnswers(l, func(_ http.ResponseWriter, r *http.Request, body []byte) bool {
 					if bytes.Contains(body, []byte(`"`+pk.k.call+`"`)) {
 						call.Store(r.Context())
 					}
-					l.ServeHTTP(w, r)
-				})
-				owner, g, ev := replicasEvents(t, clock, h, memory.New())
-				if !relayed {
-					owner, ev = legacyUpGatewayEvents(t, clock, h, withParks(t, clock))
-					g = owner
-				}
-				state := inputRequired(t, served(owner, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+					return false
+				}), withParks(t, clock))
+				state := inputRequired(t, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
 				if failed := ev.recorded(&ev.failed); len(failed) != 0 {
 					t.Fatalf("Failed was told %q of a call that parked", failed)
 				}
+				if parked {
+					exit()
+					l.Lock()
+					l.FailAck = http.StatusNotFound // the session ended with its process
+					l.Unlock()
+				}
 				out := served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`))
-				if _, leaked := out["byward_failed"]; out["result"] == nil || leaked {
-					t.Errorf("answered %v, want the call's answer alone", out)
+				if b, _ := json.Marshal(out); strings.Contains(string(b), "temporarily unavailable") != parked {
+					t.Errorf("answered %s; want the upstream unavailable only when its process exited while the call was parked", b)
 				}
 				if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{pk.k.Noun + " upstream_exited"}) {
 					t.Errorf("Failed was told %q, want the %s once, upstream_exited", failed, pk.k.Noun)
@@ -571,20 +585,41 @@ func TestAResumedCallBywardAnswersForItsUpstreamIsToldToFailedWithWhy(t *testing
 	}
 }
 
+// A round that expires between the opening of its requestState and its spending is an expired one, at
+// the replica holding the call as at another (#1261).
+func TestARoundThatExpiresAsItIsSpentIsRefusedAsExpiredAtEitherReplica(t *testing.T) {
+	for _, relayed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("relayed %t", relayed), func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			var step time.Duration // what the permission check takes
+			owner, g := replicas(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create"}, memory.New(), func(c *Config) {
+				c.Permit = func(*http.Request, *Kind, string, string) (string, bool) { clock.Advance(step); return "r", true }
+			})
+			if !relayed {
+				g = owner
+			}
+			state := park(t, owner, "tid:oid")
+			clock.Advance(g.c.ParkFor - 2*time.Second)
+			step = 2 * time.Second
+			if reason := refusedState(served(g, "tid:oid", Tools.call, resumeParams(state, "1"), elicits(`{}`))); reason != StateExpired {
+				t.Errorf("refused as %q, want %s", reason, StateExpired)
+			}
+		})
+	}
+}
+
 // Only the call's own request says why the call failed: an acknowledgement sent on its way that byward
 // answered for the upstream (here the answer to a request of the upstream's) fails no call its
 // upstream then answers (#1261).
 func TestARequestSentDuringACallThatBywardAnswersFailsNoCall(t *testing.T) {
 	l := &fakelegacy.Upstream{Ask: "ping"}
 	var marked atomic.Int32
-	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
+	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(l, func(_ http.ResponseWriter, r *http.Request, body []byte) bool {
 		if !bytes.Contains(body, []byte(`"method"`)) || bytes.Contains(body, []byte(`"notifications/initialized"`)) {
 			marked.Add(1)
 			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
 		}
-		l.ServeHTTP(w, r)
+		return false
 	}))
 	if out := served(g, "tid:oid", Tools.call, `"name":"l_x"`); out["result"] == nil || marked.Load() < 2 {
 		t.Fatalf("answered %v with %d requests marked; want the call's result, and the initialized notification and the ping's answer marked", out, marked.Load())
@@ -607,10 +642,7 @@ func TestACallWhoseRoundWasSpentBeforeTheStoreFailedIsNotResumedByARetry(t *test
 	resume := func() map[string]any {
 		return served(g, "tid:oid", Tools.call, resumeParams(state, "1"), elicits(`{}`))
 	}
-	resume()
-	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedUnavailable}) {
-		t.Errorf("Failed was told %q, want [tool %s]", failed, FailedUnavailable)
-	}
+	unavailableIn(t, parkKinds[0], resume(), ev)
 	relay.spend = nil
 	if reason := refusedState(resume()); reason != StateExpired {
 		t.Errorf("the same answer again was refused as %q, want %s", reason, StateExpired)
@@ -620,23 +652,40 @@ func TestACallWhoseRoundWasSpentBeforeTheStoreFailedIsNotResumedByARetry(t *test
 	}
 }
 
-// A 2025-11-25 upstream's call that byward answered in its place with a status it cannot turn into a
-// JSON-RPC answer (a call over the relay's copy) is told to Failed with why, as one with an answer is
-// (#1261).
-func TestALegacyCallBywardAnswersWithAnErrorStatusIsToldToFailedWithWhy(t *testing.T) {
-	l := &fakelegacy.Upstream{}
-	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte(`"tools/call"`)) {
-			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
-			http.Error(w, "upstream refused the proxy", http.StatusBadGateway)
-			return
+// A call byward answers in its upstream's place is told to Failed with why, in either era: with an
+// answer, which the client gets, or with a status byward cannot turn into one (a call over the relay's
+// copy), when the client is told the upstream is unavailable (#1261).
+func TestACallBywardAnswersForItsUpstreamIsToldToFailedWithWhy(t *testing.T) {
+	const own = `{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"byward's own"}}`
+	for _, modern := range []bool{false, true} {
+		for _, status := range []int{http.StatusOK, http.StatusBadGateway} {
+			t.Run(fmt.Sprintf("2026-07-28 %t/%d", modern, status), func(t *testing.T) {
+				var up http.Handler = &fakelegacy.Upstream{}
+				if modern {
+					up = &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+				}
+				g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(up, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+					var m struct {
+						ID     json.RawMessage
+						Method string
+					}
+					if _ = json.Unmarshal(body, &m); m.Method != Tools.call {
+						return false
+					}
+					answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(status)
+					_, _ = fmt.Fprintf(w, own, m.ID)
+					return true
+				}))
+				out := served(g, "tid:oid", Tools.call, `"name":"l_x"`)
+				if b, _ := json.Marshal(out); strings.Contains(string(b), "byward's own") != (status == http.StatusOK) || strings.Contains(string(b), "temporarily unavailable") != (status != http.StatusOK) {
+					t.Errorf("answered %s; want byward's answer, or for a status alone that the upstream is unavailable", b)
+				}
+				if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool upstream_refused"}) {
+					t.Errorf("Failed was told %q, want [tool upstream_refused]", failed)
+				}
+			})
 		}
-		l.ServeHTTP(w, r)
-	}))
-	served(g, "tid:oid", Tools.call, `"name":"l_x"`)
-	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool upstream_refused"}) {
-		t.Errorf("Failed was told %q, want [tool upstream_refused]", failed)
 	}
 }
