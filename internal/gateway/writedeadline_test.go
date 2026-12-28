@@ -65,7 +65,8 @@ func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing
 	// streaming is a 2025-11-25 gateway with a hub, so a session's GET may open its stream, a
 	// session of caller s, and the session refusals it reports. refusedGET sends it a GET with
 	// session sid and the given MCP-Protocol-Version, and checks the gateway's own refusal: code,
-	// with the session refusal reported (none for ""). A stream it opens instead ends within a
+	// with the session refusal reported (none for ""), checked as
+	// TestAGetWithoutAValidSessionOpensNoStream checks it. A stream it opens instead ends within a
 	// second, so the row fails rather than hangs.
 	streaming := func(t *testing.T) (*Gateway, string, *[]string) {
 		g, rejected := legacyGateway(t, legacyRing(t), time.Now, &fakeUpstream{name: "a", tools: []string{"x"}})
@@ -84,7 +85,7 @@ func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing
 			t.Fatalf("the GET answered %d %q, want the gateway's own %d", w.Code, w.Body, code)
 		}
 		if want := []string{reason}; reason != "" && !slices.Equal(*rejected, want) || reason == "" && len(*rejected) > 0 {
-			t.Fatalf("session refusals %q, want %q", *rejected, reason)
+			t.Fatalf("session refusals %q, want %q (empty: none)", *rejected, reason)
 		}
 	}
 	elicitsOnce := func() http.Handler {
