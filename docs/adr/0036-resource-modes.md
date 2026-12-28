@@ -166,24 +166,22 @@ decides something):
        _Amended 2026-12-28 (#1205):_ one probe runs at a time: a request that finds no verdict while
        it runs waits for it and takes its verdict. A probe that failed is no other caller's answer:
        it goes through its own caller's admission and token exchange, so each request waiting for
-       it probes on its own. A refused `initialize` is its caller's own evidence, and the verdict
-       every caller's: the caller speaks 2026-07-28 to that upstream instead of the verdict it was
-       refused under, for a floor of 30 seconds, unprobed; it follows any verdict a later probe
-       stores, any session of its client's sealed with that upstream, and the verdict again once a
-       2026-07-28 request of its gets the answer a 2025-11-25 server gives (HTTP 400, 404 or 405). The
-       verdict is dropped at once the first time, then at most once per floor.
+       it probes on its own. A refused `initialize` comes through its own caller's admission and
+       token exchange, and the verdict is every caller's: the request whose `initialize` was answered
+       as a 2026-07-28 server answers one is sent as 2026-07-28 instead, within that request, since
+       nothing of it reached the upstream; and the verdict is dropped at once the first time, then
+       at most once per floor of 30 seconds.
        A session sealed for a 2025-11-25 client declares each elicitation mode its
        client declared as `{}`, never the client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
        its `initialize` fail and so drop the verdict for every caller, an upstream that refused every
        `initialize` was probed again at each request, and concurrent requests each probed. A floor that
        only kept the verdict against drops pinned a mistaken one for every caller: an upstream
        that refuses one caller alone, or refuses for a moment, made every caller's `initialize` fail
-       for the floor (the Fable review of #1220). _Trade-off:_ a refused caller may lose one request
-       per incident: after a 2 s blip of 404s it fails at most 1 of its next 60 lists (28 of 60 when
-       the refusal held it for the whole floor), and beside a caller a 2026-07-28 upstream refuses
-       alone, another fails at most 1 list (112 of 112 when the floor only kept the verdict against
-       drops). Clients retry a failed list; losing none would need a retry in the request path, or
-       a probe at each refused request.
+       for the floor (the Fable review of #1220); and a per-caller record of refused callers, set
+       aside by each new verdict, failed a caller slower than the floor beside a refused one that
+       polls: 38 of 58 lists at one per 31 seconds, every one at one per 60 seconds (the second Fable
+       review). With the request retried, those cases fail none. _Cost:_ such a request costs the
+       upstream a refused `initialize` and the request again, every time, while the verdict stands.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the

@@ -40,8 +40,8 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   `400`, `404` or `405`, such as a `5xx`, `401`, `403` or `429`) is unavailable for that request,
   and the next one asks again. Requests that arrive while byward asks wait for its answer. An
   upstream taken for 2025-11-25 whose `initialize` is answered as a 2026-07-28 server would is asked
-  again at the next request, then at most once every 30 seconds, and the caller it answered so is
-  spoken to as 2026-07-28 instead, for up to 30 seconds. A 2025-11-25 client's sessions with the 2025-11-25 upstreams are
+  again at the next request, then at most once every 30 seconds, and the request it answered so is
+  sent as 2026-07-28 instead. A 2025-11-25 client's sessions with the 2025-11-25 upstreams are
   opened at its `initialize`, all at once within 10 seconds, and sealed into its own session, so any
   replica serves them without opening another. Each is bound to its upstream's name and URL: once an
   upstream is pointed at another URL, its sealed session is never sent there. No replica sends such

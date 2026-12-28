@@ -177,11 +177,10 @@ What changed in each byward release, for the operators who run it. The format fo
   era every caller shares; and an upstream that refused every `initialize` was probed again at each
   request, as were concurrent requests each. The sealed session now declares each mode the client
   declared as `{}`. One probe runs at a time, and the requests that find no era meanwhile wait for
-  it. A caller whose `initialize` an upstream refuses as a 2026-07-28 server would speaks 2026-07-28
-  to it instead of the era it was refused under, for up to 30 seconds, and the era every caller
-  shares is dropped at most once per 30 seconds: such an upstream is probed once per 30 seconds,
-  a caller it refuses alone costs another caller at most one request, and an upstream refusing for
-  a moment, of either version, costs a caller at most one request once it recovers.
+  it. A request whose 2025-11-25 `initialize` an upstream answers as a 2026-07-28 server would is
+  sent as 2026-07-28 instead, within that request, and the era every caller shares is dropped at
+  most once per 30 seconds: such an upstream is probed once per 30 seconds, and neither a caller it
+  refuses alone nor a moment's refusal makes another caller's request fail.
 
 - **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
   An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the
