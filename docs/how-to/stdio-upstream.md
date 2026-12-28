@@ -267,7 +267,9 @@ file, and the next process, another user's, would run what it wrote. An argument
 executable or ends in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar`, `.wasm`, `.dll`, `.tsx` or `.jsx`, in any case. An argument counts as a path when it is absolute, relative to byward's working
 directory, which the process inherits (`node server.js`), or the value of a `--flag=value`
 argument, absolute or relative (`--script=/srv/shared/x.js`, `--require=./hook.js`); a command
-given as a relative path (`./server`) is read from the working directory too. Any other file is data
+given as a relative path (`./server`) is read from the working directory too. A command whose path
+has a `..` after a link is checked both as written and with the `..` removed, and refused if either
+is inside a `:rw` path: write the command's real path instead, as `realpath` prints it. Any other file is data
 and is allowed, such as `--db-path /srv/shared/app.db` for a server that writes its database, and
 so is a directory argument, such as a filesystem server's root. Keep code on a read-only path, such
 as `/opt/tools`, and `:rw` for data. byward cannot tell code from data in general, so it does not
