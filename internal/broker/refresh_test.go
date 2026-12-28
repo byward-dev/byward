@@ -147,7 +147,7 @@ func TestAbandonedLoginLeavesOnlyAShortLivedGrant(t *testing.T) {
 	e := newEnv(t)
 	e.signIn(t, url.Values{"scope": {"mcp offline_access"}}) // the code is never redeemed
 	if g, _ := e.st.Grant(context.Background(), firstGrant(e.st)); !g.ExpiresAt.Equal(e.now.Add(10 * time.Minute)) {
-		t.Fatalf("unredeemed grant expires %v, want the login lifetime after the callback: the 10 min docs/security-posture.md gives", g.ExpiresAt)
+		t.Fatalf("unredeemed grant expires %v, want the login lifetime after the callback: the 10 min ADR-0006 gives", g.ExpiresAt)
 	}
 }
 

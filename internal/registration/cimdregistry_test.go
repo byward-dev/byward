@@ -107,7 +107,7 @@ func TestCIMDCacheFollowsTheDocumentAndTheDraft(t *testing.T) {
 		"a short max-age is raised to the minimum": {[]reply{ok("max-age=30")}, []step{
 			{0, 1, nil}, {59 * time.Second, 1, nil}, {time.Second, 2, nil}}},
 		"no-cache wins over a long max-age": {[]reply{ok("no-cache, max-age=300")}, []step{{0, 1, nil}, {59 * time.Second, 1, nil}, {time.Second, 2, nil}}},
-		"no-store wins over a long max-age": {[]reply{ok("no-store, max-age=300")}, []step{{0, 1, nil}, {MinCIMDTTL, 2, nil}}},
+		"no-store wins over a long max-age": {[]reply{ok("no-store, max-age=300")}, []step{{0, 1, nil}, {60 * time.Second, 2, nil}}},
 		"a long max-age is clamped to a day": {[]reply{ok("max-age=31536000")}, []step{
 			{0, 1, nil}, {24*time.Hour - time.Second, 1, nil}, {time.Second, 2, nil}}},
 		"an error is not kept, and is refetched after MinCIMDRetry": {[]reply{gone(), ok("max-age=300")}, []step{
