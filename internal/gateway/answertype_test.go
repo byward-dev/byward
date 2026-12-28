@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"fmt"
-	"io"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +36,7 @@ func TestMain(m *testing.M) {
 // typed is g, each answer it writes held to the rule that dismissed CodeQL's reflected-xss alerts on
 // clientWriter (#1236): a body is JSON, an event stream, or plain text no browser may sniff, so none is
 // ever read as HTML (#1260). This package's request helpers send through it (postMeta, legacyPostID,
-// guarded, sdkServer), so whatever path a test or a fuzz seed takes is checked. A body that breaks the
+// guarded, sdkServer), so an answer any test or fuzz seed gets through them is checked. A body that breaks the
 // rule panics where it is written: the helpers have no testing.T, and the stack names the writer. It
 // fails the run too (TestMain), since a server recovers the panic.
 func typed(g http.Handler) http.Handler {
@@ -118,6 +117,10 @@ func TestAGatewayAnswerIsRefusedWithoutOneOfItsTypes(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write(nil)
 		}, false},
+		{"a type and no status", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+		}, false},
 		{"no type", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }, true},
 		{"no type, after its status", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
@@ -148,14 +151,29 @@ func TestAGatewayAnswerIsRefusedWithoutOneOfItsTypes(t *testing.T) {
 	}
 }
 
-// The refusal of a body past the server's limit is the gateway's own answer, typed as its others.
-func TestTheGatewaysRefusalOfABodyTooLargeIsTyped(t *testing.T) {
-	g, _ := newGateway(t, time.Now)
-	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	w := httptest.NewRecorder()
-	r.Body = http.MaxBytesReader(w, io.NopCloser(strings.NewReader("too long")), 1)
-	typed(g).ServeHTTP(w, r)
-	if w.Code != http.StatusRequestEntityTooLarge || w.Body.Len() == 0 {
-		t.Errorf("%d %q, want 413 with a body", w.Code, w.Body)
+// Refusals a client can cause that no other test here sends through the check.
+func TestTheGatewaysRarerRefusalsAreTyped(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		send func(g http.Handler) *httptest.ResponseRecorder
+		code int
+		want string
+	}{
+		{"a body too large", func(g http.Handler) *httptest.ResponseRecorder {
+			return postID(g, caller("s"), "ping", "", func(r *http.Request) { r.Body = http.MaxBytesReader(nil, r.Body, 1) })
+		}, http.StatusRequestEntityTooLarge, "request body too large"},
+		{"a call without a name", func(g http.Handler) *httptest.ResponseRecorder {
+			return postID(g, caller("s"), "tools/call", `"arguments":{}`, func(r *http.Request) { r.Header.Del("Mcp-Name") })
+		}, http.StatusOK, "a tool name is required"},
+		{"an initialize whose params are no object", func(g http.Handler) *httptest.ResponseRecorder {
+			return legacyPost(g, "s", "", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":[]}`)
+		}, http.StatusOK, "Invalid params"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g, _ := legacyGateway(t, legacyRing(t), time.Now)
+			if w := c.send(g); w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+				t.Errorf("%d %q, want %d with %q", w.Code, w.Body, c.code, c.want)
+			}
+		})
 	}
 }
