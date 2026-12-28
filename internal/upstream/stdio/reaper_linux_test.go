@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,7 +21,8 @@ import (
 
 // withReaper makes the test binary a child subreaper, as byward's main makes byward, and returns a
 // Reaper; both end with the test, after the harness made later has shut down. The tests of this
-// package run one at a time, so no other test's children are about while it is on.
+// package run one at a time, but an earlier one can leave a child of the test binary behind: the
+// Reaper takes those already there as registered, so it counts and kills only this test's orphans.
 func withReaper(t *testing.T) *Reaper {
 	t.Helper()
 	if err := isolation.ChildSubreaper(); err != nil {
@@ -30,6 +32,11 @@ func withReaper(t *testing.T) *Reaper {
 		t.Fatal("ChildSubreaper took no effect: IsChildSubreaper is false")
 	}
 	r := NewReaper()
+	r.mu.Lock()
+	for _, pid := range children() {
+		r.started[pid] = struct{}{}
+	}
+	r.mu.Unlock()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), guard)
 		defer cancel()
@@ -114,6 +121,58 @@ func TestWithAReaperKillEndsTheOrphansThatAreBywardsAlready(t *testing.T) {
 	}
 }
 
+// At Shutdown's deadline the kill loop runs once without waiting: an orphan that is byward's
+// already is killed even while another process holds Shutdown past its ctx.
+func TestWithAReaperShutdownsDeadlineStillKillsTheOrphans(t *testing.T) {
+	h := newHarness(t, func(c *Config) {
+		c.Clock, c.KillGrace, c.Reaper = realClock{}, time.Minute, withReaper(t)
+		c.Command = []string{fakeBin, "-stubborn"} // survives stdin closing and SIGTERM
+	})
+	a := h.get(t, "a1", alice)
+	pid := detached(t, a)
+	_ = a.Send(context.Background(), []byte("crash")) // its parent exits; the grandchild is byward's now
+	// Not Done: the grandchild holds a's pipes, so a's Done waits out KillGrace too.
+	for deadline := time.Now().Add(guard); ; time.Sleep(5 * time.Millisecond) {
+		if ppid, ok := parentOf(pid); ok && ppid == os.Getpid() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the grandchild %d never became the test binary's child", pid)
+		}
+	}
+	h.get(t, "b1", bob) // holds Shutdown for KillGrace, past its ctx
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := h.m.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Shutdown = %v, want its deadline while a process ignores the stop", err)
+	}
+	for deadline := time.Now().Add(guard); !reaped(pid); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the orphan %d is still there %s after Shutdown's deadline", pid, guard)
+		}
+	}
+}
+
+// A process can name itself anything, ")" and spaces included (prctl PR_SET_NAME, or its file's
+// name): its parent is still read past the last ")", so a name cannot hide an orphan from the scan.
+func TestAnOrphansParentIsReadPastANameThatHoldsAParenthesis(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "a) S 1 1 (")
+	if err := os.Symlink(fakeBin, link); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(link, "sleep") //nolint:gosec // G204: the fake, under a name of the test's own
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+	if comm, _ := os.ReadFile("/proc/" + strconv.Itoa(c.Process.Pid) + "/comm"); !strings.Contains(string(comm), ")") { //nolint:gosec // G304: a fixed /proc path
+		t.Fatalf("the child's name is %q: the probe proves nothing", comm)
+	}
+	if ppid, ok := parentOf(c.Process.Pid); !ok || ppid != os.Getpid() {
+		t.Fatalf("parentOf = %d (%v), want the test binary %d", ppid, ok, os.Getpid())
+	}
+}
+
 // An orphan that exits while byward runs is reaped at once, so none stays a zombie until the stop.
 func TestAReaperReapsAnOrphanThatExitsWhileByWardRuns(t *testing.T) {
 	r := withReaper(t)
@@ -157,8 +216,8 @@ func TestAReaperLeavesTheProcessesItsManagersStartedAlone(t *testing.T) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.started) != 0 {
-		t.Errorf("the Reaper still holds %v after the process was reaped", r.started)
+	if _, ok := r.started[p.pid]; ok {
+		t.Errorf("the Reaper still holds %d after the process was reaped", p.pid)
 	}
 }
 
