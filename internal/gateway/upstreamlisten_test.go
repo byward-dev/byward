@@ -767,3 +767,26 @@ func TestAListensEraProbeGoesAsTheTokenItCarries(t *testing.T) {
 		t.Errorf("probes as %v; want the first as alice-a, then none as alice-a once revoked", probes)
 	}
 }
+
+// A listen that ends at a 2025-11-25 verdict is forgotten (unhold): once EraFor has passed and the
+// upstream speaks 2026-07-28, the caller's next stream gets a listen, though its first is still open.
+func TestAStreamAfterALegacyVerdictGetsAListenOnceTheUpstreamUpgrades(t *testing.T) {
+	var legacy atomic.Bool
+	legacy.Store(true)
+	modern, old := &listenedUpstream{}, &listenedUpstream{legacy: true}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if legacy.Load() {
+			old.ServeHTTP(w, r)
+			return
+		}
+		modern.ServeHTTP(w, r)
+	})
+	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
+	holdAs(t, g, "alice-1", time.Hour)
+	st := g.states["a"]
+	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.verdict == eraLegacy })
+	legacy.Store(false)
+	time.Sleep(150 * time.Millisecond) // past EraFor: the verdict is stale
+	holdAs(t, g, "alice-2", time.Hour)
+	waitFor(t, func() bool { _, open := modern.state(); return open == 1 })
+}
