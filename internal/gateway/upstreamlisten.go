@@ -94,8 +94,9 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 		stop := context.AfterFunc(st.lifetime, cancel)
 		l = &upstreamListen{passed: map[listenToken]time.Time{}, joined: make(chan struct{}, 1), authed: authed, stop: func() { stop(); cancel() }}
 		st.listens[req.caller] = l
-		sub := req // past the stream's handler: none of its writers, only what a listen sends
-		sub.r, sub.client, sub.relay = req.r.WithContext(ctx), nil, nil
+		// The listen outlives the stream's handler, so its request is built of only what a listen uses:
+		// none of the stream's writers or relays can come along.
+		sub := request{r: req.r.WithContext(ctx), caller: req.caller, version: req.version}
 		st.listeners.Go(func() {
 			defer st.unhold(req.caller, l)
 			st.listenUpstream(ctx, sub, l)

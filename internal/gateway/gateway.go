@@ -89,11 +89,10 @@ type Config struct {
 	MaxListBytes, MaxCallBytes int64
 	MaxListItems               int
 	// EraFor is how long an upstream's era, as its probe found, is kept, and how long one that refused
-	// a caller's listen is not asked for that caller's again
-	// while its streams are open; SessionIdle how long a
-	// legacy upstream session may go unused before it gets a DELETE; MaxSessions how many legacy
-	// sessions one upstream may have, past which the least recently used one is ended (§3). Zero
-	// takes a default.
+	// a caller's listen is not asked for that caller's again while its streams are open; SessionIdle how
+	// long a legacy upstream session may go unused before it gets a DELETE; MaxSessions how many legacy
+	// sessions one upstream may have, past which the least recently used one is ended (§3). Zero takes a
+	// default.
 	EraFor, SessionIdle time.Duration
 	MaxSessions         int
 	// Parks configures parked calls (park.go); ParkFor is how long a call waits parked, ParkTime when
