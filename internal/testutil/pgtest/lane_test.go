@@ -131,7 +131,7 @@ func pgtestReach(t *testing.T, dir string) []string {
 	t.Helper()
 	refs := map[string][]string{}
 	needs := map[string]bool{"Require": true, "start": true}
-	methods, funcs := map[string]bool{}, map[string]bool{} // a method may share a function's name
+	methods, values := map[string]bool{}, map[string]bool{} // a method may share a package function's or variable's name
 	read := func(name string, body ast.Node) {
 		ast.Inspect(body, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
@@ -146,10 +146,21 @@ func pgtestReach(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 		for _, decl := range f.Decls {
-			if d, ok := decl.(*ast.FuncDecl); ok && d.Recv != nil {
-				methods[d.Name.Name] = true
-			} else if ok {
-				funcs[d.Name.Name] = true
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv != nil {
+					methods[d.Name.Name] = true
+				} else {
+					values[d.Name.Name] = true
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					if v, ok := spec.(*ast.ValueSpec); ok {
+						for _, n := range v.Names {
+							values[n.Name] = true
+						}
+					}
+				}
 			}
 		}
 		gosource.EachDecl(f, read) // var Dial = func(t testing.TB) { start(t) } too
@@ -162,7 +173,7 @@ func pgtestReach(t *testing.T, dir string) []string {
 			}
 		}
 	}
-	out := slices.DeleteFunc(slices.Collect(maps.Keys(needs)), func(n string) bool { return methods[n] && !funcs[n] })
+	out := slices.DeleteFunc(slices.Collect(maps.Keys(needs)), func(n string) bool { return methods[n] && !values[n] })
 	slices.Sort(out)
 	return out
 }
@@ -372,12 +383,14 @@ func (s *Server) boot(t testing.TB) { start(t) }
 var Dial = func(t testing.TB) { start(t) }
 func DSN(t testing.TB) { Start(t) }
 func (s *Server) DSN() string { return "" }
+var Pool = func(t testing.TB) { start(t) }
+func (s *Server) Pool() string { return "" }
 func open1(t testing.TB) { open2(t) }
 func open2(t testing.TB) { Start(t) }
 func ClearEnv(t testing.TB) {}
 func (s *Server) Pooler(t testing.TB) { start(t) }
 `)
-	if got, want := pgtestReach(t, filepath.Join(root, "internal", "testutil", "pgtest")), []string{"Boot", "DSN", "Dial", "Open", "Require", "Start", "open1", "open2", "start", "startShort"}; !slices.Equal(got, want) {
+	if got, want := pgtestReach(t, filepath.Join(root, "internal", "testutil", "pgtest")), []string{"Boot", "DSN", "Dial", "Open", "Pool", "Require", "Start", "open1", "open2", "start", "startShort"}; !slices.Equal(got, want) {
 		t.Fatalf("pgtest's functions that reach PostgreSQL: %v, want %v", got, want)
 	}
 	write("c/c_test.go", `package c

@@ -11,8 +11,8 @@
 set -eu
 # A developer's CDPATH makes cd print the directory, which $(cd ... && pwd) would capture.
 unset CDPATH
-# As in postgres-lane.sh: GOFLAGS reaches go test too, and a -skip or -short there drops a selected
-# test without a --- SKIP line; -run and -list are refused with them.
+# As in postgres-lane.sh: GOFLAGS reaches go test too, from the environment or from go env -w, and a
+# -skip there drops a selected test without a --- SKIP line; -short, -run and -list are refused too.
 goflags=$(go env GOFLAGS)
 case " $goflags " in *run* | *skip* | *short* | *list*)
   echo "invariant-tests: GOFLAGS ($goflags) selects tests; unset it (go env -u GOFLAGS too), so that only the arguments given do" >&2
