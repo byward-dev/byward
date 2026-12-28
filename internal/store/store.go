@@ -171,7 +171,7 @@ type Grants interface {
 	// never leave more than max live.
 	RedeemGrant(ctx context.Context, id string, at, expiresAt time.Time, max int) ([]string, error)
 	// SetIdPTokens replaces a grant's sealed IdP tokens, for a refresh that renewed them at the IdP
-	// but failed afterwards (the IdP may have revoked the old refresh token). An unknown or revoked
+	// but failed afterwards or whose request ended (the IdP may have revoked the old refresh token). An unknown or revoked
 	// grant is ErrNotFound and nothing is written, so it never restores a deleted grant; empty
 	// tokens are ErrInvalid.
 	SetIdPTokens(ctx context.Context, id string, sealed []byte) error

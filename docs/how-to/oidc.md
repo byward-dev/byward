@@ -79,19 +79,20 @@ other values (OIDC Core §3.1.2.1), so Google gets `prompt=none` alone. Google m
 refresh token, and that grant cannot refresh: the client signs in again when its access token
 expires.
 
-**Single-use refresh tokens.** Some IdPs can accept each refresh token only once. byward stores the new
-one at every refresh, even when the MCP client disconnects while the IdP answers (from v0.10; before,
+**Single-use refresh tokens.** Some IdPs can accept each refresh token only once. byward keeps the new
+one even when the MCP client disconnects while the IdP answers (from v0.10; before,
 that could make the user sign in again). An answer lost between the IdP and byward still can: byward
-then asks again with the old token, which works only if the IdP allows some reuse. From each IdP's
-documentation, read on 2026-12-28:
+then asks again with the old token, which works only if the IdP allows some reuse. So does a client
+that disconnects and retries at once at another replica, which doesn't have the new token yet: with
+several replicas, let the IdP allow some reuse. From each IdP's documentation, read on 2026-12-28:
 
 | IdP | Single use? | Reuse it allows |
 |---|---|---|
 | Entra | No: a used refresh token is [not revoked](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens) | Not needed |
 | Google | No: it is [valid until the user revokes access or it expires](https://developers.google.com/identity/protocols/oauth2/web-server) | Not needed |
 | Okta | Only with [**Rotate token after every use**](https://developer.okta.com/docs/guides/refresh-tokens/main/); web apps don't rotate by default | 30 s by default, 0 to 60 s. Keep it above 0. |
-| Auth0 | Only with [**Allow Refresh Token Rotation**](https://auth0.com/docs/secure/tokens/refresh-tokens/configure-refresh-token-rotation) | None by default. With rotation on, set a **Rotation Overlap Period**: Auth0 offers it for this case, and names no value to use. |
-| Keycloak | Only with the realm's [**Revoke Refresh Token**](https://www.keycloak.org/docs/latest/server_admin/index.html) | No period, only a count, **Refresh Token Max Reuse**, which the guide doesn't explain. |
+| Auth0 | Only with [**Allow Refresh Token Rotation**](https://auth0.com/docs/secure/tokens/refresh-tokens/configure-refresh-token-rotation) | None by default. With rotation on, set a **Rotation Overlap Period**: Auth0 offers it for this case, and recommends no value; its API example uses 3 s. |
+| Keycloak | Only with the realm's [**Revoke Refresh Token**](https://www.keycloak.org/docs/latest/server_admin/index.html) | No period, only a count: the realm setting **Refresh Token Max Reuse**, which the guide doesn't describe. |
 | Another IdP | Unknown: see its documentation | Unknown |
 
 ## 4. Who may sign in

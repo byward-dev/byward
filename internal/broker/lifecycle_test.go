@@ -192,8 +192,8 @@ func endedCtx(e lifecycle.Ended) context.Context {
 // grant's lock is in TestARefreshWaitingForAnotherOfItsGrantEndsWithItsRequest. One whose request ends
 // while the IdP is asked goes on, and its cells are in endedrefresh_test.go.
 //
-// An IdP call that fails on an ended request keeps the signals of a real IdP failure, and only an
-// Unavailable one, the ending's own, logs nothing (startLogin's rule, #700).
+// A sign-in's IdP call that fails on an ended request keeps the signals of a real IdP failure, and
+// only an Unavailable one, the ending's own, logs nothing (startLogin's rule, #700).
 //
 // The same class, outside these cells (#672 known residuals): the throttled /authorize's lookup
 // answers an ended request 429, harmlessly; the admin consent redirect has no wait (it logs one
@@ -539,7 +539,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 			}{
 				"/token, a refresh":         {modeWaits, "/token"},
 				"/token, the client's keys": {modeKeysWait, "/token"},
-				"/token, the IdP's refresh": {modeOK, "/token"}, // the client resolves: the request ends right before the IdP is asked
+				"/token, before the IdP":    {modeOK, "/token"}, // the client resolves: the request ends right before the IdP is asked
 				"/revoke":                   {modeWaits, "/revoke"},
 			} {
 				t.Run(name, func(t *testing.T) {

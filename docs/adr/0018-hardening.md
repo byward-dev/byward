@@ -302,14 +302,21 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   every request (the first is the callback, amended 2026-11-27). An IdP can issue single-use refresh
   tokens, and may spend one as the call arrives. A refresh that ended with its request then lost the
   new token, and the next refresh ended the grant.
-  - From the IdP call on, a refresh runs on its own context, bounded by `broker.RefreshTimeout` (20 s):
-    15 s for the IdP and the access gate, and 5 s (`broker.DetachedTimeout`) for the write or the
-    revocation after them. That is below Run's 23 s. Tests pin the bound and that the store is still open.
+  - The IdP call and the access gate, and then keeping the IdP's tokens or revoking the grant, run on
+    their own context, bounded by `broker.RefreshTimeout` (20 s): 15 s, and 5 s
+    (`broker.DetachedTimeout`) for the write. That is below Run's 23 s. The rotation, for a client still
+    there, stays on the request's context; if the request ends during it, the IdP's tokens are kept.
+  - Run waits for every public handler to return before it closes the store. `http.Server.Shutdown`
+    alone does not: over HTTP/2 it stops counting a stream its client reset, though its handler may
+    still run. The store then closed under a request whose client had left: a refresh lost the IdP's
+    new token, a `/revoke` lost its revocation, and a sign-in callback logged a false ERROR (no
+    sign-in was lost: its code reaches no browser that left). A handler that hangs holds the stop until
+    Run's deadline.
   - A request that has ended before the call never asks the IdP, and one waiting for its grant's lock
     still ends with its request (#1176).
   - Whether the request ended, by its client going away or by a shutdown, is decided once, after the
     IdP's answer and the gate and before the write. If it did, byward keeps the IdP's new tokens and
     does not rotate its own refresh token, since the client gets no new one. The client's token so
-    stays valid past the reuse grace. A client that leaves later has the ordinary lost answer, which
-    the grace covers (ADR-0006 §4).
+    stays valid past the reuse grace, unless an earlier refresh had already rotated it. A client that
+    leaves after the rotation has the ordinary lost answer, which the grace covers (ADR-0006 §4).
   - A user the gate refuses, or another user, still loses the grant, whether or not the client is there.

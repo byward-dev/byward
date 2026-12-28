@@ -85,7 +85,8 @@ func AnswerIfEnded(w http.ResponseWriter, r *http.Request) bool {
 // over HTTP/2 a late SetReadDeadline would dereference the writer's state, which handlerDone sets to
 // nil (internal/http2/server.go:2946-2951, 2717), and panic in a goroutine nothing recovers.
 //
-// It must wrap the server's own handler, outermost, so w is the server's writer. It acts only on a
+// It must wrap the server's own handler, with nothing outside it that replaces w, so w is the server's
+// writer. It acts only on a
 // request that serve() ends through WithCancel: the public listener's. The internal listener's
 // requests are never ended that way, and read no body.
 func CutsBodyReads(next http.Handler) http.Handler {

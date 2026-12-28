@@ -102,7 +102,8 @@ func (c *exitClock) stop() {
 // readiness fails first and the upstream's subscriptions end with a completion result, the requests
 // are ended, the upstream's processes stop while the public listener closes (no request needs them
 // any more), the internal listener goes last so probes and scrapes see the drain, and the store is
-// closed once both listeners are, so a callback or revocation finishing detached still has it.
+// closed once both listeners are and every public handler has returned, or the deadline has passed, so
+// a callback, refresh or revocation finishing detached still has it.
 func Run(ctx context.Context, s *Servers, log *slog.Logger) error {
 	exit := &exitClock{parent: ctx}
 	defer exit.stop()
@@ -179,6 +180,8 @@ func serve(ctx context.Context, srv *http.Server, log *slog.Logger, exit *exitCl
 	baseCtx, shutDown := shutdown.WithCancel(context.WithoutCancel(ctx))
 	defer shutDown()
 	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
+	var wait func(context.Context) error
+	srv.Handler, wait = waitsForHandlers(srv.Handler)
 	log.Info("listening", "listen", ln.Addr().String(), "tls", srv.TLSConfig != nil)
 
 	errc := make(chan error, 1)
@@ -201,8 +204,34 @@ func serve(ctx context.Context, srv *http.Server, log *slog.Logger, exit *exitCl
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
+	if err := wait(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: waiting for the handlers: %w", err)
+	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// waitsForHandlers returns next, and a wait that returns once every request next was serving has
+// returned, or ctx is done. http.Server.Shutdown does not wait for them all: over HTTP/2 a stream its
+// client reset is no longer open (internal/http2/server.go, closeStream), while its handler may still
+// be finishing detached work that needs the store (#1242). Call wait once Shutdown has returned.
+func waitsForHandlers(next http.Handler) (h http.Handler, wait func(ctx context.Context) error) {
+	var serving sync.RWMutex // held for reading by each handler; not a WaitGroup, whose Add may not race its Wait
+	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serving.RLock()
+		defer serving.RUnlock()
+		next.ServeHTTP(w, r)
+	})
+	return h, func(ctx context.Context) error {
+		idle := make(chan struct{})
+		go func() { defer close(idle); serving.Lock(); defer serving.Unlock() }()
+		select {
+		case <-idle:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }

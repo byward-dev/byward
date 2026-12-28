@@ -118,22 +118,24 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 	if shutdown.AnswerIfEnded(w, r) {
 		return // the IdP is not asked, so nothing is spent
 	}
-	// The IdP may spend its refresh token as the call arrives, so from here on the refresh no longer
-	// ends with its request: it asks the IdP, checks the user again and stores the outcome, all within
-	// RefreshTimeout (#1242).
+	// The IdP may spend its refresh token as the call arrives, so the refresh no longer ends with its
+	// request: the call, the user's checks, and then keeping the IdP's tokens or revoking the grant run
+	// detached, within RefreshTimeout (#1242). Only the rotation, for a client still there, stays on the
+	// request's context.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), RefreshTimeout-DetachedTimeout) // r's, which carries the resource for the audit log
 	defer cancel()
 	sealed, asserted, idpExpiry, e, ok := b.refreshIdP(r.WithContext(finish), g, res, now)
 	// Decided once, before the write: a request that ended by now gets no token of ours, so the one its
-	// client holds is not rotated and works at any later time. A client that leaves after this has the
-	// ordinary lost answer, which the grace covers.
+	// client holds is not rotated and, unless an earlier refresh rotated it, works past the grace too.
+	// A client that leaves after this either ends the rotation, which keeps the IdP's tokens as well, or
+	// has the ordinary lost answer, which the grace covers.
 	ended := shutdown.Ended(ctx)
 	if sealed != nil && (!ok || ended) {
 		b.keepIdPTokens(r, g.ID, sealed)
 	}
 	switch {
 	case !ok && ended && e != signInAgain:
-		// The failure is the IdP's or the gate's, not the ending's, since the ending no longer reaches
+		// The failure is the IdP's, the gate's or ours, not the ending's, since the ending no longer reaches
 		// them: it keeps its log and its audit event, as tokenFail's, and only the answer follows the ending.
 		b.cfg.Audit.RecordUnauthenticated(r, audit.Event{Name: audit.TokenRejected, Outcome: audit.Failure, Reason: e.code})
 		shutdown.AnswerIfEnded(w, r)
@@ -178,7 +180,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 // idpUnavailable is the answer to a refresh the IdP could not serve for now.
 var idpUnavailable = tokenError{http.StatusServiceUnavailable, "temporarily_unavailable", "the identity provider is unavailable; try again"}
 
-// signInAgain is the answer to a refresh that ended its grant.
+// signInAgain is refreshIdP's answer when it ended the grant.
 var signInAgain = tokenError{http.StatusBadRequest, "invalid_grant", "sign in again"}
 
 // refreshIdP renews the grant's IdP tokens and re-checks the user (ADR-0006 §6, ADR-0012). It
@@ -268,10 +270,11 @@ func (b *Broker) sealIdPTokens(ctx context.Context, g store.Grant, t idp.Tokens,
 // (server.ShutdownTimeout, ADR-0018 §9).
 const CallbackTimeout = 20 * time.Second
 
-// RefreshTimeout bounds a refresh from its call to the IdP on, which runs detached from the request:
-// the IdP's answer and the access gate, then the write or the revocation that follows, for which
-// DetachedTimeout of it is kept. It is below Run's part of the server's shutdown grace, so a shutdown
-// waits for it with the store still open (ADR-0018 §9; internal/server pins it).
+// RefreshTimeout bounds the part of a refresh that runs detached from its request: the IdP's answer
+// and the access gate, then keeping the IdP's tokens or revoking the grant, for which DetachedTimeout
+// of it is kept. It is the longest a shutdown waits for a refresh, and below Run's part of the
+// server's shutdown grace, so the store is still open (ADR-0018 §9; internal/server pins it). A live
+// refresh whose rotation hangs can take longer: a shutdown ends that rotation.
 const RefreshTimeout = 20 * time.Second
 
 // keepIdPTokens stores the IdP's new tokens for a refresh that renewed them but failed afterwards or

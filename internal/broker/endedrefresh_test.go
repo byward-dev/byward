@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/idp"
@@ -19,7 +18,7 @@ import (
 // presented, and the one each success returned with its access token.
 type spentRefresh struct{ presented, returned, access []string }
 
-// endingAtTheIdP makes the IdP spend each refresh token as it arrives, and calls stop, once, after
+// endingAtTheIdP makes the IdP spend each refresh token as it arrives, and calls stop after
 // it has: the request ends with the IdP's answer on its way. As over HTTP, a call whose context has
 // ended loses that answer.
 func (e *env) endingAtTheIdP(stop func()) *spentRefresh {
@@ -89,15 +88,14 @@ func TestARefreshBehindOneWhoseClientLeftPresentsTheIdPsNewToken(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	grantID := lastGrant(e.st)
-	var second <-chan *httptest.ResponseRecorder
-	idpCalls := e.endingAtTheIdP(func() {
-		if second == nil {
-			second = e.refreshing(context.Background(), f)
-			e.awaitSecondRefresh(t, grantID)
-			stop()
-		}
-	})
-	<-e.refreshing(ctx, f)
+	asked, queued := make(chan struct{}, 2), make(chan struct{})
+	idpCalls := e.endingAtTheIdP(func() { asked <- struct{}{}; <-queued; stop() })
+	first := e.refreshing(ctx, f)
+	<-asked
+	second := e.refreshing(context.Background(), f)
+	e.awaitSecondRefresh(t, grantID)
+	close(queued)
+	<-first
 	if w := <-second; w.Code != http.StatusOK {
 		t.Fatalf("the refresh that waited: %d %s, want 200", w.Code, w.Body)
 	}
@@ -108,7 +106,8 @@ func TestARefreshBehindOneWhoseClientLeftPresentsTheIdPsNewToken(t *testing.T) {
 
 // Whatever comes of a refresh whose request ended at the IdP, a user who no longer checks out loses
 // the grant, a failure of the IdP's or the gate's keeps its log and audit event while the answer
-// follows the ending, and the grant's lock is free again.
+// follows the ending, and the grant's lock is free again. A grant that stays is refreshed again with
+// the token the IdP holds: its new one, if it gave one.
 func TestARefreshWhoseRequestEndedAtTheIdPStillDecides(t *testing.T) {
 	unavailable := &idp.Error{Class: idp.Unavailable, Err: context.DeadlineExceeded} // the bound ran out, or the IdP is down
 	for name, tc := range map[string]struct {
@@ -133,6 +132,7 @@ func TestARefreshWhoseRequestEndedAtTheIdPStillDecides(t *testing.T) {
 				f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
 				grantID := lastGrant(e.st)
 				gateErr = tc.gateErr
+				e.fake.Set(fakeidp.WithSingleUseRefreshTokens(true))
 				ctx, stop := end.Start(context.Background())
 				defer stop()
 				real := e.b.cfg.IdP
@@ -160,16 +160,22 @@ func TestARefreshWhoseRequestEndedAtTheIdPStillDecides(t *testing.T) {
 					t.Errorf("grant gone: %v, want %v", gone, tc.revoked)
 				}
 				if n := e.lockUsers(grantID); n != 0 {
-					t.Errorf("%d refreshes still hold the grant's lock, want 0", n)
+					t.Fatalf("%d refreshes still hold the grant's lock, want 0", n)
+				}
+				if !tc.revoked {
+					gateErr, e.b.cfg.IdP = nil, real
+					if w := <-e.refreshing(context.Background(), f); w.Code != http.StatusOK {
+						t.Errorf("the next refresh: %d %s, want 200", w.Code, w.Body)
+					}
 				}
 			})
 		}
 	}
 }
 
-// The IdP's part of a refresh, the access gate included, and the write after it have one bound,
-// RefreshTimeout, whether or not the request lives: a shutdown waits for it (ADR-0018 §9). When the
-// IdP's part runs out, the refresh answers 503, the grant stays and its lock is free.
+// The detached part of a refresh, the IdP call, the access gate and then keeping the IdP's tokens,
+// has one bound, RefreshTimeout, which a shutdown waits for (ADR-0018 §9): 15 s, which
+// TestARefreshWhoseIdPNeverAnswersEndsAtItsBound measures, then 5 s.
 func TestARefreshsIdPPartAndItsWriteAreBounded(t *testing.T) {
 	if RefreshTimeout != 20*time.Second {
 		t.Fatalf("RefreshTimeout %s, want the 20 s ADR-0018 and docs/quality-lenses.md give it", RefreshTimeout)
@@ -207,13 +213,27 @@ func TestARefreshsIdPPartAndItsWriteAreBounded(t *testing.T) {
 	if total := max(bounds[0], bounds[1]) + bounds[2]; total > RefreshTimeout {
 		t.Errorf("the IdP's part and the write may take %s, over RefreshTimeout %s", total, RefreshTimeout)
 	}
+}
 
+// An IdP that never answers ends with the detached part's bound: the refresh answers 503, the grant
+// stays and its lock is free.
+func TestARefreshWhoseIdPNeverAnswersEndsAtItsBound(t *testing.T) {
+	e := newEnv(t, func(*Config) {})
+	f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
+	real := e.b.cfg.IdP
 	e.b.cfg.IdP = refresherFunc{IdP: real, refresh: func(call context.Context, _ string) (*idp.Identity, idp.Tokens, error) {
-		return nil, idp.Tokens{}, &idp.Error{Class: idp.Unavailable, Err: context.DeadlineExceeded} // as the bound running out
+		<-call.Done()
+		return nil, idp.Tokens{}, &idp.Error{Class: idp.Unavailable, Err: call.Err()}
 	}}
-	if w := <-e.refreshing(context.Background(), f); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("a refresh whose bound ran out: %d %s, want 503", w.Code, w.Body)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if w := <-e.refreshing(context.Background(), f); w.Code != http.StatusServiceUnavailable {
+			t.Errorf("a refresh whose bound ran out: %d %s, want 503", w.Code, w.Body)
+		}
+		if took := time.Since(start); took != RefreshTimeout-DetachedTimeout {
+			t.Errorf("it took %s, want %s", took, RefreshTimeout-DetachedTimeout)
+		}
+	})
 	if grantID := lastGrant(e.st); e.grantGone(t, grantID) || e.lockUsers(grantID) != 0 {
 		t.Error("the bound running out took the grant, or left its lock held")
 	}
@@ -227,12 +247,10 @@ func TestAClientThatLeavesAfterTheRotationRetriesWithinTheGrace(t *testing.T) {
 	f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	var calls []string
-	e.st.OnCall(func(method string, _ context.Context) { calls = append(calls, method) })
 	e.st.AfterCall("RotateRefreshToken", func(context.Context) { stop() })
 	<-e.refreshing(ctx, f)
-	if !slices.Contains(calls, "RotateRefreshToken") || slices.Contains(calls, "SetIdPTokens") {
-		t.Errorf("store calls %q, want the rotation to store the IdP's tokens", calls)
+	if ctx.Err() == nil {
+		t.Fatal("byward's token was not rotated")
 	}
 	e.now = e.now.Add(grace - time.Second)
 	if w := <-e.refreshing(context.Background(), f); w.Code != http.StatusOK {

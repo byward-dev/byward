@@ -11,7 +11,7 @@ import (
 // request's start, and of what is left of any answer, counted from its handler's end (ADR-0018 §4 as
 // amended, #1171, #1200). Over HTTP/2 the stream is reset when it passes, written to or not. The
 // routes it bounds call the IdP and fetch client metadata under shorter bounds of their own
-// (idp.DefaultTimeout, ssrfguard.DefaultTimeout, broker.CallbackTimeout).
+// (idp.DefaultTimeout, ssrfguard.DefaultTimeout, broker.CallbackTimeout, broker.RefreshTimeout).
 const WriteDeadline = 30 * time.Second
 
 // writeDeadline is WriteDeadline, a variable so a test can shorten it.

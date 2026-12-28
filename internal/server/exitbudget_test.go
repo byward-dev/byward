@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/testutil/silentport"
+	"github.com/byward-dev/byward/internal/testutil/testcert"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
 
@@ -202,25 +204,57 @@ func TestKillWithAnHTTPUpstreamDoesNothing(t *testing.T) {
 }
 
 // A request that ignores its end holds the public listener's shutdown only until the deadline
-// (#710): Run returns by then, reporting the cut, and the exit stays inside its budget.
+// (#710): Run returns by then, reporting the cut, and the exit stays inside its budget. So does one
+// whose client left over HTTP/2, which only Run's own wait for its handlers sees (#1242).
 func TestARequestThatIgnoresTheShutdownHoldsItOnlyUntilTheDeadline(t *testing.T) {
+	t.Run("HTTP/1.1", func(t *testing.T) { heldUntilTheDeadline(t, false) })
+	t.Run("HTTP/2, its client gone", func(t *testing.T) { heldUntilTheDeadline(t, true) })
+}
+
+// heldUntilTheDeadline shuts Run down under a handler that never returns: over HTTP/1.1 with its
+// client waiting, or over HTTP/2 after its client left.
+func heldUntilTheDeadline(t *testing.T, http2 bool) {
+	t.Helper()
 	const budget = 800 * time.Millisecond
 	old := stopBudget
 	stopBudget = budget
 	t.Cleanup(func() { stopBudget = old })
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) }) // after Run has returned: cleanups run last first
-	inRequest := make(chan struct{})
+	inRequest := make(chan context.Context, 1)
 	s := &Servers{
-		Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			close(inRequest)
+		Public: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			inRequest <- r.Context()
 			<-release // ignores its request's end
 		})},
 		Health: health.New(discard),
 	}
+	client, scheme := http.DefaultClient, "http://"
+	if http2 {
+		cert := testcert.Issue(t, testcert.Options{Hosts: []string{"localhost"}, Leaf: testcert.Valid(time.Now(), 90)})
+		certFile, keyFile := cert.Write(t, t.TempDir())
+		pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Public.TLSConfig = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+		client = &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{RootCAs: cert.Roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}}}
+		t.Cleanup(client.CloseIdleConnections)
+		scheme = "https://"
+	}
 	p := startRun(t, s, newTLSLog())
-	go func() { _, _ = http.Post("http://"+p.addr+"/", "text/plain", nil) }() // ended by the shutdown
-	<-inRequest
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, scheme+p.addr+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = client.Do(req) }() // ended by the shutdown, or by leaving
+	request := <-inRequest
+	if http2 {
+		leave()
+		<-request.Done() // the proxy has seen its client leave
+	}
 	start := time.Now()
 	p.cancel()
 	select {
