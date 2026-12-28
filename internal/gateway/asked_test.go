@@ -264,7 +264,7 @@ func TestAPassedOnElicitationCountsTowardItsCallersCap(t *testing.T) {
 		}
 	}
 	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return len(st.parked) == 0 })
-	if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create park_cap"}) {
+	if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l elicitation/create park_cap"}) {
 		t.Errorf("refusals told %v, want a's second ask, past the cap", got)
 	}
 }
@@ -313,7 +313,7 @@ func TestAnElicitationNothingCarriesIsRefusedNotDropped(t *testing.T) {
 					t.Errorf("the replica's own session declared %s, want {}", caps[len(caps)-1])
 				}
 			}
-			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create not_declared"}) {
+			if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l elicitation/create not_declared"}) {
 				t.Errorf("refusals told %v, want the one elicitation, not declared", got)
 			}
 		})
@@ -546,7 +546,7 @@ func TestACallAskedTwiceCountsOnceTowardItsCallersCap(t *testing.T) {
 	if events := sseEvents(t, <-call); len(events) != 3 || events[0]["method"] != "elicitation/create" || events[1]["method"] != "elicitation/create" {
 		t.Errorf("events %v; want both asks, then the call's answer", events)
 	}
-	if got := ev.refusals(); len(got) != 0 {
+	if got := ev.recorded(&ev.refused); len(got) != 0 {
 		t.Errorf("refusals told %v, want none", got)
 	}
 }

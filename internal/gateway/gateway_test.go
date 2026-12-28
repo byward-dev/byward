@@ -1023,13 +1023,6 @@ func TestAnUpstreamWithoutAKindIsNotLeftOutButOneThatFailsIs(t *testing.T) {
 	}
 }
 
-// refusals is what AskRefused was told so far.
-func (e *events) refusals() []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Clone(e.refused)
-}
-
 // takeStateRefused is what StateRefused was told since the last take, and forgets it.
 func (e *events) takeStateRefused() []string {
 	e.mu.Lock()

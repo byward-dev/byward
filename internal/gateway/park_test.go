@@ -420,7 +420,7 @@ func TestAClientThatCannotAnswerIsNeverAskedAndItsSessionDeclaresNoElicitation(t
 			if len(l.Caps) != 1 || l.Caps[0] != c.declared {
 				t.Errorf("sessions declared %v, want one declaring %s", l.Caps, c.declared)
 			}
-			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create not_declared"}) {
+			if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l elicitation/create not_declared"}) {
 				t.Errorf("refusals told %v, want the one elicitation, not declared", got)
 			}
 		})
@@ -446,7 +446,7 @@ func TestACallersParkedCallsAreCappedAndAnotherCallerStillParks(t *testing.T) {
 			if !strings.Contains(text, `"code":-32602`) || !strings.Contains(text, "too many calls waiting") {
 				t.Errorf("a's call past its cap answered %s; want the upstream's result, its elicitation refused with -32602", text)
 			}
-			if got := ev.refusals(); !slices.Equal(got, []string{"l elicitation/create park_cap"}) {
+			if got := ev.recorded(&ev.refused); !slices.Equal(got, []string{"l elicitation/create park_cap"}) {
 				t.Errorf("refusals told %v, want one park_cap", got)
 			}
 			l.Lock()

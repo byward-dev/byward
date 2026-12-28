@@ -446,7 +446,7 @@ func TestARequestTheUpstreamSendsDuringACallIsAnsweredOrRefused(t *testing.T) {
 			if !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"id":"up-1"`) || !strings.Contains(text, c.want) {
 				t.Errorf("the call answered %s; want it to end after the upstream got %s for its request up-1", text, c.want)
 			}
-			if got := ev.refusals(); !slices.Equal(got, c.recorded) {
+			if got := ev.recorded(&ev.refused); !slices.Equal(got, c.recorded) {
 				t.Errorf("refusals told %q, want %q", got, c.recorded)
 			}
 			l.Lock()
