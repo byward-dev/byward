@@ -16,6 +16,8 @@ Find your role below. Each page appears once, under the reader who needs it firs
   - [OWASP ASVS 5.0.0](security/asvs.md), levels 1 and 2;
   - [OpenSSF Best Practices, silver](security/bestpractices-silver.md);
   - [OpenSSF Scorecard checks below 10](security/scorecard.md).
+- [OpenID Foundation conformance runs, not certification](security/oidf-rp-conformance.md): byward as
+  an OpenID Connect client, module by module (2026-12-28).
 - [Scope and non-goals](adr/0001-scope-auth-only-proxy-entra-first-class.md): what byward will not do.
 - [Comparison](comparison.md): when byward fits, and how it compares with MCP proxies and gateways
   (last checked 2026-12-07).

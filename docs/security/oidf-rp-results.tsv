@@ -1,0 +1,76 @@
+plan	client_auth_type	module	status	result	byward
+oidcc-client-config-certification-test-plan	client_secret_post	oidcc-client-test-discovery-openid-config	FINISHED	PASSED	stopped before the IdP: the module had finished
+oidcc-client-config-certification-test-plan	client_secret_post	oidcc-client-test-discovery-jwks-uri-keys	FINISHED	PASSED	sign-in accepted, token 200
+oidcc-client-config-certification-test-plan	client_secret_post	oidcc-client-test-discovery-issuer-mismatch	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-config-certification-test-plan	client_secret_post	oidcc-client-test-idtoken-sig-none	FINISHED	SKIPPED	sign-in refused at the callback 502
+oidcc-client-config-certification-test-plan	client_secret_post	oidcc-client-test-signing-key-rotation-just-before-signing	WAITING	-	sign-in accepted, token 200
+oidcc-client-config-certification-test-plan	client_secret_post	oidcc-client-test-signing-key-rotation	WAITING	-	sign-in accepted, second sign-in accepted, token 200
+oidcc-client-config-certification-test-plan	private_key_jwt	oidcc-client-test-discovery-openid-config	FINISHED	PASSED	stopped before the IdP: the module had finished
+oidcc-client-config-certification-test-plan	private_key_jwt	oidcc-client-test-discovery-jwks-uri-keys	FINISHED	PASSED	sign-in accepted, token 200
+oidcc-client-config-certification-test-plan	private_key_jwt	oidcc-client-test-discovery-issuer-mismatch	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-config-certification-test-plan	private_key_jwt	oidcc-client-test-idtoken-sig-none	FINISHED	SKIPPED	sign-in refused at the callback 502
+oidcc-client-config-certification-test-plan	private_key_jwt	oidcc-client-test-signing-key-rotation-just-before-signing	WAITING	-	sign-in accepted, token 200
+oidcc-client-config-certification-test-plan	private_key_jwt	oidcc-client-test-signing-key-rotation	WAITING	-	sign-in accepted, second sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-nonce-invalid	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-client-secret-basic	INTERRUPTED	FAILED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-scope-userinfo-claims	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-kid-absent-single-jwks	WAITING	-	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-kid-absent-multiple-jwks	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-missing-iat	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-missing-aud	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-invalid-aud	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-idtoken-sig-none	FINISHED	SKIPPED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-idtoken-sig-rs256	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-missing-sub	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-invalid-sig-rs256	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-invalid-iss	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-userinfo-invalid-sub	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-userinfo-bearer-header	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-userinfo-bearer-body	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-invalid-sig-hs256	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-invalid-sig-es256	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-aggregated-claims	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-distributed-claims	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-discovery-openid-config	FINISHED	PASSED	stopped before the IdP: the module had finished
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-discovery-jwks-uri-keys	FINISHED	PASSED	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-discovery-issuer-mismatch	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-signing-key-rotation-just-before-signing	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-signing-key-rotation	WAITING	-	sign-in accepted, second sign-in accepted, token 200
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-discovery-webfinger-acct	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-discovery-webfinger-url	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-test-plan	client_secret_post	oidcc-client-test-userinfo-signed	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-nonce-invalid	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-client-secret-basic	INTERRUPTED	FAILED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-scope-userinfo-claims	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-kid-absent-single-jwks	WAITING	-	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-kid-absent-multiple-jwks	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-missing-iat	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-missing-aud	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-invalid-aud	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-idtoken-sig-none	FINISHED	SKIPPED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-idtoken-sig-rs256	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-missing-sub	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-invalid-sig-rs256	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-invalid-iss	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-userinfo-invalid-sub	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-userinfo-bearer-header	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-userinfo-bearer-body	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-invalid-sig-es256	FINISHED	PASSED	sign-in refused at the callback 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-aggregated-claims	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-distributed-claims	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-discovery-openid-config	FINISHED	PASSED	stopped before the IdP: the module had finished
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-discovery-jwks-uri-keys	FINISHED	PASSED	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-discovery-issuer-mismatch	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-signing-key-rotation-just-before-signing	WAITING	-	sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-signing-key-rotation	WAITING	-	sign-in accepted, second sign-in accepted, token 200
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-discovery-webfinger-acct	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-discovery-webfinger-url	FINISHED	PASSED	sign-in refused before the IdP, at the consent answer 502
+oidcc-client-test-plan	private_key_jwt	oidcc-client-test-userinfo-signed	WAITING	-	sign-in accepted, token 200
+oidcc-client-refreshtoken-test-plan	client_secret_post	oidcc-client-test-refresh-token	WAITING	-	sign-in accepted, token 200, refresh 200
+oidcc-client-refreshtoken-test-plan	client_secret_post	oidcc-client-test-refresh-token-invalid-issuer	FINISHED	PASSED	sign-in accepted, token 200, refresh 500 server_error
+oidcc-client-refreshtoken-test-plan	client_secret_post	oidcc-client-test-refresh-token-invalid-sub	FINISHED	PASSED	sign-in accepted, token 200, refresh 400 invalid_grant
+oidcc-client-refreshtoken-test-plan	private_key_jwt	oidcc-client-test-refresh-token	WAITING	-	sign-in accepted, token 200, refresh 200
+oidcc-client-refreshtoken-test-plan	private_key_jwt	oidcc-client-test-refresh-token-invalid-issuer	FINISHED	PASSED	sign-in accepted, token 200, refresh 500 server_error
+oidcc-client-refreshtoken-test-plan	private_key_jwt	oidcc-client-test-refresh-token-invalid-sub	FINISHED	PASSED	sign-in accepted, token 200, refresh 400 invalid_grant

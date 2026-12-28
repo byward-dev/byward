@@ -572,6 +572,10 @@ Three more self-assessments, made on 2026-12-04 at commit `3c2309c9`:
 - [OpenSSF Best Practices, silver](security/bestpractices-silver.md).
 - [OpenSSF Scorecard](security/scorecard.md): the checks below 10, and whether each is fixable.
 
+byward's OpenID Connect client was also run against the OpenID Foundation's conformance suite on
+2026-12-28: [conformance runs, not certification](security/oidf-rp-conformance.md), with the reason
+for every module that did not pass.
+
 The [assurance case](security/assurance-case.md) argues why these claims hold: the secure design
 principles applied, and each 2025 CWE Top 25 weakness with its countermeasure.
 
