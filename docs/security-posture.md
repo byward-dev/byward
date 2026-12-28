@@ -575,7 +575,10 @@ Three more self-assessments, made on 2026-12-04 at commit `3c2309c9`:
 The [assurance case](security/assurance-case.md) argues why these claims hold: the secure design
 principles applied, and each 2025 CWE Top 25 weakness with its countermeasure.
 
-No one has audited byward ([#268](https://github.com/byward-dev/byward/issues/268)).
+No one has audited byward independently ([#268](https://github.com/byward-dev/byward/issues/268)).
+AI agents review it at each release cut and in full on set triggers. That is a self-review, not
+an audit: [how and when it runs](maintainers/security-self-review.md), and
+[the published runs](maintainers/security-self-review.md#runs).
 
 ## Reporting a vulnerability
 

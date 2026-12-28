@@ -40,10 +40,13 @@ Security fixes go into the latest minor only (SECURITY.md).
 2. **Build and smoke-test locally without publishing:** `mise run release:smoke` (on Linux). It
    builds the snapshot and checks the archives, SBOMs and checksums, the image contract, and that
    the image serves, and packages the Helm chart around the snapshot's image.
-3. **Manual client checklist** (ADR-0024, lane "manual"): the full sign-in and a tool call through the
+3. **Security self-review: delta or full, and the trigger.** At the freeze, run the level
+   [the self-review page](security-self-review.md#when-it-runs) gives, and name the trigger in the
+   release notes, with the bugs that escaped since the previous run.
+4. **Manual client checklist** (ADR-0024, lane "manual"): the full sign-in and a tool call through the
    proxy with Claude Code, Claude.ai, VS Code, Cursor and ChatGPT, plus OBO if it is enabled. Record
    the client versions in the release notes.
-4. **Close the CHANGELOG section.** Each pull request that changes behaviour adds its entry under
+5. **Close the CHANGELOG section.** Each pull request that changes behaviour adds its entry under
    `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md); check that nothing merged since the last
    release is missing, then rename the heading to `## [X.Y.Z] - YYYY-MM-DD`, add its link at the
    bottom, and open a new empty `## [Unreleased]`. Every pull request with `!` in its title goes
@@ -60,7 +63,7 @@ Security fixes go into the latest minor only (SECURITY.md).
    - **Deprecations**, with the release in which each item will be removed;
    - **Security**, linking the published advisories;
    - Features, Fixes.
-5. **Wait for `ci` on the exact commit you tag.** That is `main` for a release from main, or the
+6. **Wait for `ci` on the exact commit you tag.** That is `main` for a release from main, or the
    head of the `release/X.Y` branch for a patch or a release candidate cut there. `ci` runs on every
    push to `main` and to `release/**`, so the merged commit gets a run of its own; a green pull request
    before the squash merge is not enough. Check it passed:
@@ -70,7 +73,7 @@ Security fixes go into the latest minor only (SECURITY.md).
    gh run list --workflow ci --commit "$(git rev-parse origin/main)"   # or origin/release/X.Y
    ```
 
-6. **Tag that commit** with an annotated tag and push it. The tag push runs `release.yml`, which
+7. **Tag that commit** with an annotated tag and push it. The tag push runs `release.yml`, which
    builds, signs and pushes the image and creates a **draft** GitHub release with the archives:
 
    ```sh
@@ -78,16 +81,16 @@ Security fixes go into the latest minor only (SECURITY.md).
    git push origin vX.Y.Z
    ```
 
-7. **Verify what was published** with the commands in
+8. **Verify what was published** with the commands in
    [docs/reference/packaging.md](../reference/packaging.md) (`cosign verify` for the image, the chart
    and the checksums, `gh attestation verify` for the image, the chart and an archive).
    **The first release with the chart only:** its GHCR package starts private. In the organization's
    packages, open `charts/byward`, set its visibility to public and link it to this repository, then
    check that `helm show chart oci://ghcr.io/byward-dev/charts/byward --version X.Y.Z` works signed out. Check the draft has the
    provenance asset `byward_X.Y.Z.intoto.jsonl` and that the `--bundle` form passes with it.
-8. **Publish the draft release** with the notes from step 4. For a security release, publish the
+9. **Publish the draft release** with the notes from step 5. For a security release, publish the
    advisory at the same time (SECURITY.md).
-9. **Point the docs at the new release, right after the tag**, in the first pull request you
+10. **Point the docs at the new release, right after the tag**, in the first pull request you
    enqueue. From the moment a final tag is pushed, `sh scripts/docs-lint.sh` (in every pull
    request's check) reads it as the latest release, and lists each
    `ghcr.io/byward-dev/byward:<tag>` and each line naming another version beside "latest" or a
@@ -103,7 +106,7 @@ Security fixes go into the latest minor only (SECURITY.md).
   pre-release before you publish the draft.
 - **A patch to an earlier minor** is cut from that minor's `release/X.Y` branch (for example
   `release/0.1`): open a pull request against the branch with the fix taken from `main`, wait for
-  `ci` on the branch's head (step 5), and tag there. Only the latest minor gets security fixes
+  `ci` on the branch's head (step 6), and tag there. Only the latest minor gets security fixes
   (SECURITY.md).
 
 ## If something goes wrong
