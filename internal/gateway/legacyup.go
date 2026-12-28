@@ -90,13 +90,11 @@ type upstreamState struct {
 	shut                 bool                                         // Close began: no session opens, and what is sent later goes at once
 	closing              sync.WaitGroup                               // what is sent later: DELETEs of sessions that expired or were evicted, cancellations
 	listeners            sync.WaitGroup                               // the sessions' GET listeners, each stopped when its session ends, and the upstream listens
-	// Of a 2026-07-28 upstream's listens (upstreamlisten.go): each caller's, by caller; when the upstream
-	// last refused one; detach drops from a listen's context what belongs to the stream that started it
+	// Of a 2026-07-28 upstream's listens (upstreamlisten.go): each caller's, by caller; detach drops from a listen's context what belongs to the stream that started it
 	// (Config.Detach); keepAlive is how often an open one asks the deny list.
-	listens    map[string]*upstreamListen
-	noListenAt time.Time
-	detach     func(context.Context) context.Context
-	keepAlive  time.Duration
+	listens   map[string]*upstreamListen
+	detach    func(context.Context) context.Context
+	keepAlive time.Duration
 }
 
 // legacySession is one caller's session with a 2025-11-25 upstream.

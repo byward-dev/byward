@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -148,14 +149,6 @@ func holdAs(t *testing.T, g *Gateway, subject string, exp time.Duration) (releas
 	return release
 }
 
-// noListenAt is when g's upstream a last refused a listen; zero for never.
-func noListenAt(g *Gateway) time.Time {
-	st := g.states["a"]
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.noListenAt
-}
-
 // takenFor2025 reports whether g holds its upstream a for a 2025-11-25 one.
 func takenFor2025(g *Gateway) bool {
 	st := g.states["a"]
@@ -281,14 +274,13 @@ func TestAnUpstreamThatRefusesAListenIsNotAskedAgainWithinEraFor(t *testing.T) {
 		{"Method not found on the stream", &listenedUpstream{answer: methodNotFound, onStream: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			g, srv := listenedGateway(t, c.f, time.Hour, nil)
-			_, closeIt := opened(t, srv, "alice")
-			waitFor(t, func() bool { return !noListenAt(g).IsZero() })
-			closeIt()
-			opened(t, srv, "bob")
+			_, srv := listenedGateway(t, c.f, time.Hour, nil)
+			opened(t, srv, "alice")
+			waitFor(t, func() bool { subjects, _ := c.f.state(); return len(subjects) == 1 })
+			opened(t, srv, "alice") // joins the listen waiting it out
 			time.Sleep(50 * time.Millisecond)
 			if subjects, _ := c.f.state(); len(subjects) != 1 {
-				t.Errorf("listens of %v, want alice's alone", subjects)
+				t.Errorf("listens of %v, want one", subjects)
 			}
 		})
 	}
@@ -298,9 +290,9 @@ func TestAnUpstreamThatRefusesAListenIsNotAskedAgainWithinEraFor(t *testing.T) {
 // streams that stayed open, a stream opened meanwhile among them: it may have learnt to listen.
 func TestAnUpstreamThatRefusedAListenIsAskedAgainAfterEraFor(t *testing.T) {
 	f := &listenedUpstream{refuse: http.StatusMethodNotAllowed}
-	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
+	_, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
 	_, closeFirst := opened(t, srv, "alice")
-	waitFor(t, func() bool { return !noListenAt(g).IsZero() })
+	waitFor(t, func() bool { subjects, _ := f.state(); return len(subjects) == 1 })
 	opened(t, srv, "alice") // within EraFor: it joins the listen waiting it out
 	closeFirst()
 	// asked again once per EraFor while refused: at least once more, as alice alone
@@ -324,12 +316,9 @@ func TestAnUpstreamListenThatFailsOrCompletesIsAskedAgain(t *testing.T) {
 		{"completed on the stream", &listenedUpstream{answer: complete, onStream: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			g, srv := listenedGateway(t, c.f, time.Hour, nil)
+			_, srv := listenedGateway(t, c.f, time.Hour, nil) // EraFor an hour: a refusal would be asked once
 			opened(t, srv, "alice")
 			waitFor(t, func() bool { subjects, _ := c.f.state(); return len(subjects) >= 3 })
-			if !noListenAt(g).IsZero() {
-				t.Error("the upstream was taken to refuse listens")
-			}
 		})
 	}
 }
@@ -716,19 +705,26 @@ func TestAnUpstreamListenAnsweredWithAnErrorOnItsOpenStreamIsAskedAgain(t *testi
 	waitFor(t, func() bool { return listens.Load() >= 3 })
 }
 
-// Another caller's stream opened within EraFor of an upstream refusing a listen is not asked then,
-// and is asked once EraFor has passed: the refusal does not cut it off for the stream's life.
-func TestAnotherCallersStreamOpenedWithinEraForIsAskedAfterIt(t *testing.T) {
-	f := &listenedUpstream{refuse: http.StatusMethodNotAllowed}
-	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
-	_, closeAlice := opened(t, srv, "alice")
-	waitFor(t, func() bool { return !noListenAt(g).IsZero() })
+// An upstream that refuses one caller's listen, as one that answers a user it does not know 404, is
+// asked for another's all the same: the refusal is the caller's alone (found by the #1206 review).
+func TestAnUpstreamsRefusalOfOneCallersListenIsNoOthers(t *testing.T) {
+	f := &listenedUpstream{}
+	refused := make(chan struct{}, 1)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if id, _ := resource.IdentityFrom(r.Context()); id.Subject == "alice" && bytes.Contains(body, []byte(`"subscriptions/listen"`)) {
+			http.NotFound(w, r)
+			refused <- struct{}{}
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		f.ServeHTTP(w, r)
+	})
+	_, srv := listenedGateway(t, h, time.Hour, nil)
+	opened(t, srv, "alice")
+	<-refused
 	opened(t, srv, "bob")
-	closeAlice()
-	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice"}) {
-		t.Fatalf("listens of %v within EraFor, want alice's alone", subjects)
-	}
-	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Contains(subjects, "bob") }) // then once per EraFor
+	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && slices.Equal(subjects, []string{"bob"}) })
 }
 
 // A listen's era probe goes as the token the listen carries, as the listen does, never as the first
@@ -841,8 +837,8 @@ func refusing(f http.Handler, subject, method string, asked *atomic.Int64) http.
 
 // A caller byward itself refuses, as one it can get no downstream token for, is not tried again at
 // each step of the backoff, whether the era probe or the listen meets the refusal: each try costs a
-// token exchange and an audit record that no client asked for. It decides neither the upstream's era
-// nor that it refuses listens, so another caller's listen opens (found by the #1206 review).
+// token exchange and an audit record that no client asked for. It does not decide the upstream's
+// era, so another caller's listen opens (found by the #1206 review).
 func TestACallerBywardRefusesIsNotTriedAtEachBackoffStep(t *testing.T) {
 	for _, method := range []string{"server/discover", "subscriptions/listen"} {
 		t.Run(method, func(t *testing.T) {
@@ -854,9 +850,6 @@ func TestACallerBywardRefusesIsNotTriedAtEachBackoffStep(t *testing.T) {
 			time.Sleep(100 * time.Millisecond) // six steps of a backoff from 1 ms
 			if n := asked.Load(); n != 1 {
 				t.Errorf("asked %d times as the refused caller, want once within RetryMax", n)
-			}
-			if !noListenAt(g).IsZero() {
-				t.Error("byward's own answer was taken for the upstream refusing listens")
 			}
 			opened(t, srv, "bob")
 			waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && slices.Equal(subjects, []string{"bob"}) })
@@ -904,4 +897,105 @@ func TestACallerBywardRefusedIsTriedAgainAfterRetryMax(t *testing.T) {
 	g, _ := listenedGateway(t, refusing(&listenedUpstream{}, "alice", "subscriptions/listen", &asked), time.Hour, nil)
 	holdAs(t, g, "alice", time.Hour)
 	waitFor(t, func() bool { return asked.Load() >= 2 })
+}
+
+// Streams that share one token share what byward answered it: the token is tried once within RetryMax,
+// not once per stream (found by the #1206 review).
+func TestATokenBywardRefusesIsTriedOnceHoweverManyStreamsCarryIt(t *testing.T) {
+	var asked atomic.Int64
+	g, _ := listenedGateway(t, refusing(&listenedUpstream{}, "alice", "subscriptions/listen", &asked), time.Hour, func(c *Config) { c.RetryMax = time.Hour })
+	id := resource.Identity{Subject: "alice", PrincipalType: "user", GrantID: "g1", ExpiresAt: time.Now().Add(time.Hour)}
+	for range 20 {
+		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		r = r.WithContext(resource.WithIdentity(r.Context(), id))
+		t.Cleanup(g.states["a"].holdListen(request{r: r, caller: "user\x00alice", version: Version}))
+	}
+	waitFor(t, func() bool { return asked.Load() >= 1 })
+	time.Sleep(100 * time.Millisecond)
+	if n := asked.Load(); n != 1 {
+		t.Errorf("one refused token of 20 streams was tried %d times within RetryMax, want once", n)
+	}
+}
+
+// A stream with a good token that joins while byward refuses the caller's others gets its listen at
+// once, not after the backoff the refused ones have grown (found by the #1206 review).
+func TestAGoodTokenThatJoinsRefusedOnesIsTriedAtOnce(t *testing.T) {
+	f := &listenedUpstream{}
+	var asked atomic.Int64
+	g, _ := listenedGateway(t, refusing(f, "alice-bad", "subscriptions/listen", &asked), time.Hour, func(c *Config) { c.RetryFirst, c.RetryMax = time.Hour, time.Hour })
+	holdAs(t, g, "alice-bad", 2*time.Hour)
+	waitFor(t, func() bool { return asked.Load() == 1 })
+	time.Sleep(50 * time.Millisecond) // the loop is in its hour's wait
+	holdAs(t, g, "alice-good", time.Hour)
+	waitFor(t, func() bool {
+		subjects, open := f.state()
+		return open == 1 && slices.Equal(subjects, []string{"alice-good"})
+	})
+}
+
+// The query of the stream that started a listen stays off it, a bare "?" included: it is the client's,
+// and an upstream may refuse one it does not know with the 404 that refuses listens (found by the
+// #1206 review).
+func TestAnUpstreamListenCarriesNoQueryOfItsStreams(t *testing.T) {
+	for _, target := range []string{"/mcp?zz=1", "/mcp?"} {
+		t.Run(target, func(t *testing.T) {
+			urls := make(chan string, 1)
+			f := &listenedUpstream{seen: func(r *http.Request) { urls <- r.URL.String() }}
+			g, _ := listenedGateway(t, f, time.Hour, nil)
+			t.Cleanup(g.states["a"].holdListen(request{r: httptest.NewRequest(http.MethodPost, target, nil), caller: "anonymous", version: Version}))
+			select {
+			case got := <-urls:
+				if strings.Contains(got, "?") {
+					t.Errorf("the listen went to %s, want no query", got)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the upstream got no listen")
+			}
+		})
+	}
+}
+
+// A listen that held for RetryMax was no failure in a row: when it ends, it is opened again after
+// RetryFirst, however far the backoff had grown before it.
+func TestAListenThatHeldForRetryMaxIsOpenedAgainAfterRetryFirst(t *testing.T) {
+	const first, most = 25 * time.Millisecond, 800 * time.Millisecond
+	f := &listenedUpstream{}
+	var failed atomic.Int64
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"subscriptions/listen"`)) && failed.Add(1) <= 5 { // the next wait is most
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		f.ServeHTTP(w, r)
+	})
+	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.RetryFirst, c.RetryMax = first, most })
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	time.Sleep(most + 50*time.Millisecond)
+	sent(t, f.to("alice"), "")
+	ended := time.Now()
+	waitFor(t, func() bool { subjects, open := f.state(); return open == 1 && len(subjects) == 2 })
+	if took := time.Since(ended); took >= most {
+		t.Errorf("opened again after %v, want about RetryFirst (%v), not RetryMax (%v)", took, first, most)
+	}
+}
+
+// The end of the gateway's Lifetime ends a caller's listen and forgets it, with its stream still open.
+func TestTheGatewaysLifetimeEndsAnUpstreamListen(t *testing.T) {
+	f := &listenedUpstream{}
+	life, end := context.WithCancel(context.Background())
+	defer end()
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.Lifetime = life })
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	end()
+	st := g.states["a"]
+	waitFor(t, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		_, open := f.state()
+		return open == 0 && len(st.listens) == 0
+	})
 }

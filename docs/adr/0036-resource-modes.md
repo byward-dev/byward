@@ -616,15 +616,18 @@ decides something):
         listener hears a legacy one's. One per caller and upstream, however many streams the caller
         opens, so a caller holds no more upstream listens than client streams; started by the first
         stream and stopped with the last or at shutdown. Each listen carries a token of the caller's
-        streams there that byward still acts for, asked before each listen, and ends at the
-        keep-alive after that token expires or is revoked; while there is none, none is open, and
-        it is asked again after the backoff. It is the caller's request, with byward's own `_meta`
-        and every list kind, and counts against the upstream's stream cap (§15). One that ends or
-        fails is opened again after the retries' backoff (§5). A token whose request byward answers
-        itself, as when it can get no downstream token, is passed over for the longest of those
-        waits: each try would be a token exchange and an audit record no client asked for. An
-        upstream that refuses it (`404`, `405`, `-32601`), or is held for 2025-11-25, is not asked
-        again within the era verdict's time, and then is, for the streams still open; nothing is
+        streams there that byward still acts for, asked before each listen, keeps it when that stream
+        closes while another is open, and ends at the keep-alive after that token expires or is
+        revoked; while there is none, none is open, and it is asked again after the backoff. It is
+        the caller's request, with byward's own `_meta` and every list kind, and counts against
+        the upstream's stream cap (§15). One that ends or fails is opened again after the retries'
+        backoff (§5). A token whose request byward answers itself, as when it can get no
+        downstream token, is passed over for the longest of those waits: each try would be a token
+        exchange and an audit record no client asked for. An upstream that refuses it (`404`,
+        `405`, `-32601`) is not asked again for that caller within the era verdict's time, and
+        then is, while its streams are open. The refusal is the caller's alone: an upstream may
+        answer one user `404` and serve another. One held for 2025-11-25 is asked again once that
+        verdict is stale. The listen carries none of the query of the client's stream; nothing is
         announced for a change made while no listen was open. A stdio upstream gets none (§14 as
         amended). What it hears is announced as a legacy
         upstream's change is: the replica drops the caller's list, tells its own streams and publishes
