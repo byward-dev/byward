@@ -358,6 +358,9 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 		{"a relative script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "server.js"}, nil, "the argument " + filepath.Join(wd, "server.js") + " is named as a script (.js)" + inShared},
 		{"a ./ script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "./server.js"}, nil, "the argument " + wd + "/./server.js is named as a script (.js)" + inShared},
 		{"a relative argument whose .. steps up from where the linked working directory leads, in a :rw path", rw, nil, false, []string{"/bin/sh", "../tools/server.js"}, nil, "the argument " + wd + "/../tools/server.js is named as a script (.js)" + inShared},
+		{"a script given as a relative --flag=path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=server.js"}, nil, "the argument " + wd + "/server.js is named as a script (.js)" + inShared},
+		{"a script given as a ./ --flag=path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--require=./server.js"}, nil, "the argument " + wd + "/./server.js is named as a script (.js)" + inShared},
+		{"a relative command whose .. steps up from where the linked working directory leads, in a :rw path", rw, nil, false, []string{"../bin/shared-server"}, nil, "the command runs " + wd + "/../bin/shared-server" + inShared},
 		{"a script given as a --flag=/path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=" + script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
 		{"a relative data argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "app.db", "--db=" + db}, nil, ""},
 		{"an executable FIFO in a :rw path", rw, nil, false, []string{"/bin/sh", fifo}, nil, ""},
@@ -423,7 +426,10 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 	inShared := ", which is inside " + shared + ", which BYWARD_STDIO_ISOLATION_PATHS lists read-write: one upstream process could rewrite it, and the next, another user's, would run it: move code to a read-only path and keep :rw for data"
 	noLandlock := testHost(t, 9)
 	noLandlock.abi = func() (int, error) { return 0, errors.New("unsupported") }
-	t.Chdir(shared) // byward's working directory, which the process inherits: a relative argument names a file there
+	// byward's working directory, which the process inherits, reached through a link: a relative
+	// argument names a file there, and a .. steps up from shared, as the kernel takes it.
+	wd := linkTo(t, shared)
+	t.Chdir(wd)
 	cases := []struct {
 		name      string
 		own       []config.IsolationPath // the off upstream's own extra paths
@@ -433,7 +439,9 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 		want      string // the whole refusal; "" for planned
 	}{
 		{"a script in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
-		{"a relative script in byward's working directory, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "server.js"}, testHost(t, 9), "the argument " + shared + "/server.js is named as a script (.js)" + inShared},
+		{"a relative script in byward's working directory, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "server.js"}, testHost(t, 9), "the argument " + wd + "/server.js is named as a script (.js)" + inShared},
+		{"a script given as a relative --flag=path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=server.js"}, testHost(t, 9), "the argument " + wd + "/server.js is named as a script (.js)" + inShared},
+		{"a relative command whose .. steps up from where the linked working directory leads, in an isolated upstream's :rw path", nil, "auto", []string{"../" + filepath.Base(shared) + "/shared-server"}, testHost(t, 9), "the command runs " + wd + "/../" + filepath.Base(shared) + "/shared-server" + inShared},
 		{"a script given as a --flag=/path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=" + script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
 		{"the command in an isolated upstream's :rw path", nil, "on", []string{server}, testHost(t, 9), "the command runs " + server + inShared},
 		{"a script outside every :rw path", nil, "auto", []string{"/bin/sh", outside}, testHost(t, 9), ""},

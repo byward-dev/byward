@@ -309,9 +309,10 @@ func refuseRewritable(u *config.Upstream, h isolationHost, writable []writablePa
 			}
 		}
 	}
-	for _, p := range argumentPaths(u.Command) {
-		if resolved, err := h.resolve(p); err == nil {
-			if err := rewritable(stdio.CommandPath{Path: p}, false, resolved, writable); err != nil {
+	wd, _ := os.Getwd()
+	for _, p := range relativePaths(u.Command, wd) {
+		if resolved, err := h.resolve(p.path); err == nil {
+			if err := rewritable(stdio.CommandPath{Path: p.path}, p.command, resolved, writable); err != nil {
 				return err
 			}
 		}
@@ -319,22 +320,40 @@ func refuseRewritable(u *config.Upstream, h isolationHost, writable []writablePa
 	return nil
 }
 
-// argumentPaths are the files an argument names that CommandPaths leaves out, which an interpreter
-// may run all the same: a relative argument, against byward's working directory, which the process
-// inherits (node server.js), and the absolute value of a --flag=/path argument. Each is absolute, and
-// a relative one is joined, not cleaned, so the walk takes its .. from where a linked directory leads.
-func argumentPaths(argv []string) []string {
-	var out []string
-	wd, _ := os.Getwd()
+// relativePath is a file the command names that CommandPaths leaves out, and whether it is the command.
+type relativePath struct {
+	path    string
+	command bool
+}
+
+// relativePaths are the files argv names that CommandPaths leaves out or reads elsewhere, which the
+// process may run all the same, relative ones against wd, byward's working directory, which the
+// process inherits: a command given as a relative path name (./server, ../tools/tool), which an
+// unisolated process runs as written while CommandPaths cleans it; a relative argument (node
+// server.js); and the value of a --flag=value argument, split at the first =, absolute or relative
+// (--require=./hook.js). A relative one is joined to wd, not cleaned, so the walk takes its .. from
+// where a linked directory leads, as the kernel does. Without wd only absolute values are returned.
+func relativePaths(argv []string, wd string) []relativePath {
+	var out []relativePath
+	join := func(p string, command bool) {
+		if filepath.IsAbs(p) {
+			out = append(out, relativePath{p, command})
+		} else if wd != "" {
+			out = append(out, relativePath{wd + string(filepath.Separator) + p, command}) // not cleaned
+		}
+	}
+	if len(argv) > 0 && !filepath.IsAbs(argv[0]) && strings.ContainsRune(argv[0], filepath.Separator) {
+		join(argv[0], true)
+	}
 	for _, a := range argv[min(1, len(argv)):] {
 		if strings.Contains(a, stdio.SessionDirPlaceholder) {
 			continue
 		}
-		if _, v, ok := strings.Cut(a, "="); ok && filepath.IsAbs(v) {
-			out = append(out, v)
+		if _, v, ok := strings.Cut(a, "="); ok && v != "" {
+			join(v, false)
 		}
-		if !filepath.IsAbs(a) && wd != "" {
-			out = append(out, wd+string(filepath.Separator)+a) // not cleaned: a .. steps up from where wd leads
+		if !filepath.IsAbs(a) {
+			join(a, false)
 		}
 	}
 	return out

@@ -175,7 +175,7 @@ in the issue's Evidence section.
      default paths still follow links, since `/lib` and `/bin` are links on merged-usr hosts; no
      process can write where they are.
    - **2026-12-27 (#1198):** a command, or an argument that names code (an absolute path, a path
-     relative to byward's working directory, or a `--flag=/path` value), inside any isolated upstream's `:rw` extra path is refused, naming the path, why it is code and the
+     relative to byward's working directory, or a `--flag=` value, and a relative command), inside any isolated upstream's `:rw` extra path is refused, naming the path, why it is code and the
      setting. Any isolated upstream's, of any resource: one process could rewrite the file, no link
      needed, and the next process, another user's, would run it with its own rules and tokens. The
      check covers every upstream's command, one with isolation `off` included, since a confined
@@ -187,7 +187,7 @@ in the issue's Evidence section.
      writes under `:rw` must be, and still works, as does a directory argument. byward cannot tell
      code from data in general: a script with another name and no execute bit, a path inside an
      argument in a form other than an absolute path, a path relative to byward's working directory
-     (which the process inherits) or a `--flag=/path` value, a directory the program runs as code
+     (which the process inherits) or a `--flag=` value, a directory the program runs as code
      (`python /srv/app`, `node /srv/app`), and a file the server loads once it runs are not checked
      (Known gaps). Code goes on a read-only path; `:rw` is for data.
    - `HOME` and `TMPDIR` are `{session_dir}/home` and `{session_dir}/tmp`. With isolation on, the

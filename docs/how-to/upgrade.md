@@ -81,7 +81,7 @@ naming the path, instead of being allowed the link's target.
 ## v0.10: a stdio command or script inside a `:rw` isolation path stops startup
 
 With Landlock available, a stdio command, or an argument that names code (an absolute path, a
-path relative to byward's working directory, or a `--flag=/path` value),
+path relative to byward's working directory, or a `--flag=` value, or a relative command),
 inside any isolated upstream's `:rw` extra path stops startup, whatever the mode of the upstream
 that runs it, `off` included, and `byward check --offline` reports it,
 naming the path, why it is code and the setting that lists it read-write (#1198). An argument is
