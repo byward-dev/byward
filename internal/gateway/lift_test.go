@@ -77,7 +77,7 @@ func TestALiftWaitsForTheStreamsWriteUnderWay(t *testing.T) {
 	sid := initialized(t, g, "tid:oid")
 	w := &slowFlushes{ResponseRecorder: httptest.NewRecorder(), lifted: make(chan struct{})}
 	// a_x is the other upstream's tool: l's list, which asks, times out, and the call goes on without it
-	legacyPost(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { g.ServeHTTP(w, r) }), "tid:oid", sid,
+	legacyPost(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { typed(g).ServeHTTP(w, r) }), "tid:oid", sid,
 		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"a_x","arguments":{}}}`)
 	w.mu.Lock()
 	defer w.mu.Unlock()

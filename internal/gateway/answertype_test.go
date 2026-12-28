@@ -2,28 +2,66 @@ package gateway
 
 import (
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/byward-dev/byward/internal/mcpstream"
 )
+
+// untyped are the bodies the gateway wrote without one of its types, for TestMain.
+var untyped struct {
+	mu     sync.Mutex
+	faults []string
+}
+
+// TestMain fails the run for a body written without one of the gateway's types whose panic net/http
+// recovered, in a test that did not look at the answer (typed).
+func TestMain(m *testing.M) {
+	code := m.Run()
+	untyped.mu.Lock()
+	defer untyped.mu.Unlock()
+	for _, f := range untyped.faults {
+		code = max(code, 1)
+		fmt.Println("FAIL:", f)
+	}
+	os.Exit(code)
+}
 
 // typed is g, each answer it writes held to the rule that dismissed CodeQL's reflected-xss alerts on
 // clientWriter (#1236): a body is JSON, an event stream, or plain text no browser may sniff, so none is
 // ever read as HTML (#1260). This package's request helpers send through it (postMeta, legacyPostID,
 // guarded, sdkServer), so whatever path a test or a fuzz seed takes is checked. A body that breaks the
-// rule panics where it is written: the helpers have no testing.T, and the stack names the writer.
+// rule panics where it is written: the helpers have no testing.T, and the stack names the writer. It
+// fails the run too (TestMain), since a server recovers the panic.
 func typed(g http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.ServeHTTP(&typedWriter{ResponseWriter: w}, r)
+	return typedOr(g, func(fault string) {
+		untyped.mu.Lock()
+		untyped.faults = append(untyped.faults, fault)
+		untyped.mu.Unlock()
+		panic(fault)
 	})
 }
 
+// typedOr is typed, with what is done about a fault.
+func typedOr(g http.Handler, report func(fault string)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.ServeHTTP(&typedWriter{ResponseWriter: w, report: report}, r)
+	})
+}
+
+// typedWriter is one answer's writer. The gateway writes an answer from one goroutine at a time
+// (clientStream.mu), so sent needs no lock.
 type typedWriter struct {
 	http.ResponseWriter
-	sent http.Header // as WriteHeader or the first Write sent it: a type set later reaches no client
+	report func(fault string)
+	sent   http.Header // as WriteHeader or the first Write sent it: a type set later reaches no client
 }
 
 func (w *typedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -36,7 +74,7 @@ func (w *typedWriter) WriteHeader(status int) {
 func (w *typedWriter) Write(b []byte) (int, error) {
 	w.send()
 	if fault := typeFault(w.sent); fault != "" && len(b) > 0 {
-		panic(fmt.Sprintf("the gateway wrote %.80q with %s", b, fault))
+		w.report(fmt.Sprintf("the gateway wrote %.80q with %s", b, fault))
 	}
 	return w.ResponseWriter.Write(b)
 }
@@ -76,7 +114,10 @@ func TestAGatewayAnswerIsRefusedWithoutOneOfItsTypes(t *testing.T) {
 		{"JSON", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, body) }, false},
 		{"an event stream", func(w http.ResponseWriter, r *http.Request) { _ = mcpstream.Start(r.Context(), w).Write(body) }, false},
 		{"an HTTP error", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusNotFound) }, false},
-		{"no body", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }, false},
+		{"no body", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write(nil)
+		}, false},
 		{"no type", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }, true},
 		{"no type, after its status", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
@@ -97,12 +138,24 @@ func TestAGatewayAnswerIsRefusedWithoutOneOfItsTypes(t *testing.T) {
 		}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			defer func() {
-				if p := recover(); (p != nil) != c.refused {
-					t.Errorf("panic %v, want one: %v", p, c.refused)
-				}
-			}()
-			typed(http.HandlerFunc(c.answer)).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", nil))
+			var faults []string
+			h := typedOr(http.HandlerFunc(c.answer), func(fault string) { faults = append(faults, fault) })
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", nil))
+			if (len(faults) > 0) != c.refused {
+				t.Errorf("faults %q, want one: %v", faults, c.refused)
+			}
 		})
+	}
+}
+
+// The refusal of a body past the server's limit is the gateway's own answer, typed as its others.
+func TestTheGatewaysRefusalOfABodyTooLargeIsTyped(t *testing.T) {
+	g, _ := newGateway(t, time.Now)
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	w := httptest.NewRecorder()
+	r.Body = http.MaxBytesReader(w, io.NopCloser(strings.NewReader("too long")), 1)
+	typed(g).ServeHTTP(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge || w.Body.Len() == 0 {
+		t.Errorf("%d %q, want 413 with a body", w.Code, w.Body)
 	}
 }
