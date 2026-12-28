@@ -37,6 +37,9 @@ cleanup() {
   # -v: MongoDB's volumes hold the run's keys and tokens.
   docker rm -fv "$name-driver" "$name-nginx" "$name-server" "$name-mongo" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
+  # The unpacked modules would fail `mise run fmt:check`, which reads every .go file in the worktree.
+  # Their downloads, in gomod/cache, are kept for the next run.
+  find "$work/home/gomod" -mindepth 1 -maxdepth 1 ! -name cache -exec rm -rf {} + 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
