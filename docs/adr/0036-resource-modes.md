@@ -811,8 +811,9 @@ decides something):
       held it, or byward could not park the call or relay its answer. The reason is `busy` when
       byward's own cap refused the call or that list, as §14 has it for a list. The record
       keeps the upstream, the name and the permission rule. A call whose client went away, or that the
-      shutdown of the replica its client reached ended, is no failure, as in direct mode. An upstream's timeout, its 401 or 403 and a stdio process that exits get another
-      answer over 200 and stay successes, as in direct mode (#1261).
+      shutdown of the replica its client reached ended, is no failure, as in direct mode.
+      When the call itself times out at its upstream, gets its 401 or 403, or loses its stdio process,
+      byward gives another answer over 200, and the record stays a success, as in direct mode (#1261).
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
     - **In-flight cap** (amended 2026-12-12, #917)**:** ADR-0018 §7's cap stays per upstream. Each
       upstream's handler in a gateway resource is wrapped with the same `admit` as a direct resource, its

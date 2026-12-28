@@ -304,7 +304,7 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 
 // proceed sends result, the client's answer, to p's upstream for its elicitation, and is the answer
 // to the request id: the call's result or its next round's input request; false when the upstream
-// failed it, for its caller to answer unavailable. ctx is the call's now: the resuming request's,
+// failed it or its next round could not be parked, for its caller to answer unavailable. ctx is the call's now: the resuming request's,
 // or at the replica holding a call whose answer came through the store relay, the round's
 // (relay.go); r is the request it is bound to, for the record of a request of the upstream's
 // refused. links prefixes the result's resource links for the caller's request (links.go); nil

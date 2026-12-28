@@ -659,7 +659,8 @@ func TestAResumedCallWhoseUpstreamThenFailsIsUnavailable(t *testing.T) {
 // A call that cannot be parked, its requestState not sealed (here by a box whose clock is a park time
 // ahead, so every state would be expired), is not answered input_required: its client gets
 // unavailable in its kind's shape, and the call is cancelled at the upstream. So is one that cannot
-// be parked at a later round, once its client has answered the first (#1252).
+// be parked at a later round, the box's clock moving ahead only once its client has answered the
+// first (#1252).
 func TestACallThatCannotBeParkedIsUnavailable(t *testing.T) {
 	for _, pk := range parkKinds {
 		for _, later := range []bool{false, true} {

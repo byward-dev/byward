@@ -215,7 +215,7 @@ func TestCloseEndsTheRelaysPickUpBeforeTheLifetimeEnds(t *testing.T) {
 // When the replica holding the call took the answer but no outcome comes, as when it died after it
 // took it (P5-10), the waiting replica waits until the relay rows expire, a park time after the
 // round, then tells the client to call again. The answer reached its upstream, so the waiting
-// replica keeps its routing and tells StateRefused nothing (#1184).
+// replica keeps its routing and tells StateRefused (#1184) and Failed (#1252) nothing.
 func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create", Stall: true} // the call never ends after its answer

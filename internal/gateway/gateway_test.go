@@ -766,8 +766,8 @@ func TestABodyReadCutByShutdownOrItsClientIsNoFailure(t *testing.T) {
 }
 
 // What an upstream answers a call is the client's answer under its own id, a JSON-RPC error
-// included; an answer over MaxCallBytes is the upstream being unavailable (#917 G7), and a cursor on
-// the merged list, which is one page, is refused.
+// included, and Failed is told nothing of it (#1252); an answer over MaxCallBytes is the upstream
+// being unavailable (#917 G7), and a cursor on the merged list, which is one page, is refused.
 func TestACallsAnswerIsTheUpstreamsUnderItsBound(t *testing.T) {
 	failing := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var m struct{ Method string }
@@ -779,15 +779,21 @@ func TestACallsAnswerIsTheUpstreamsUnderItsBound(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"it failed"}}`))
 	})
-	g, _ := newGateway(t, time.Now)
+	g, ev := newGateway(t, time.Now)
 	setUpstreams(g, Upstream{Name: "e", Handler: failing}, Upstream{Name: "a", Handler: &fakeUpstream{name: "a", tools: []string{"x"}}})
 	post(g, "tools/list", "", time.Time{})
 	if _, out := post(g, "tools/call", `"name":"e_x"`, time.Time{}); out["id"] != float64(7) || out["error"].(map[string]any)["message"] != "it failed" {
 		t.Errorf("an upstream's error: %v, want it under the client's id", out)
 	}
+	if failed := ev.recorded(&ev.failed); len(failed) != 0 {
+		t.Errorf("Failed was told %q of an upstream's own error, want nothing", failed)
+	}
 	g.c.MaxCallBytes = 10
 	if _, out := post(g, "tools/call", `"name":"a_x"`, time.Time{}); out["result"].(map[string]any)["isError"] != true {
 		t.Errorf("an answer over the bound: %v, want the proxy's isError answer", out)
+	}
+	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedUnavailable}) {
+		t.Errorf("Failed was told %q of an answer over the bound, want [tool %s]", failed, FailedUnavailable)
 	}
 	if _, out := post(g, "tools/list", `"cursor":"1"`, time.Time{}); out["error"].(map[string]any)["code"] != float64(-32602) {
 		t.Errorf("a cursor: %v, want -32602", out)

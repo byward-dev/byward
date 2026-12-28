@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 )
 
 // A call answered that its upstream is unavailable is audited as a failure with the reason
@@ -28,11 +28,12 @@ func TestACallToAnUnavailableUpstreamIsAuditedAsAFailure(t *testing.T) {
 				name            string
 				before          func()
 				outcome, reason any
-				sent            int // the calls b has got by then
+				sent            int  // the calls b has got by then
+				reached         bool // this call is one of them
 			}{
-				{"answered", func() {}, audit.Success, nil, 1},
-				{"failed by its upstream", func() { e.down[resourceB].Store(true) }, audit.Failure, "upstream_unavailable", 2},
-				{"to a left-out upstream", func() { readAnswer(t, e.modern(access, c.list, "")) }, audit.Failure, "upstream_unavailable", 2},
+				{"answered", func() {}, audit.Success, nil, 1, true},
+				{"failed by its upstream", func() { e.down[resourceB].Store(true) }, audit.Failure, "upstream_unavailable", 2, true},
+				{"to a left-out upstream", func() { readAnswer(t, e.modern(access, c.list, "")) }, audit.Failure, "upstream_unavailable", 2, false},
 			} {
 				step.before()
 				seen := len(auditRecords(t, e.logs.String(), audit.MCPRequestHandled))
@@ -47,7 +48,7 @@ func TestACallToAnUnavailableUpstreamIsAuditedAsAFailure(t *testing.T) {
 				if len(recs) != 1 {
 					t.Fatalf("%s: %d records, want 1: %v", step.name, len(recs), recs)
 				}
-				if asserted := recs[0]["assertion_id"] != nil; asserted != (step.name != "to a left-out upstream") {
+				if asserted := recs[0]["assertion_id"] != nil; asserted != step.reached {
 					t.Errorf("%s: record %v; want an assertion_id only for a call that was sent", step.name, recs[0])
 				}
 				if r := recs[0]; r["outcome"] != step.outcome || r["reason"] != step.reason || r["status"] != float64(http.StatusOK) ||
@@ -63,18 +64,12 @@ func TestACallToAnUnavailableUpstreamIsAuditedAsAFailure(t *testing.T) {
 // of the upstream's: its record is a success with no reason, as any request so ended is
 // (auditRequests).
 func TestACallEndedBeforeItsUpstreamAnswersIsNotAuditedAsItsUpstreamsFailure(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		ends func(context.Context) (context.Context, func())
-	}{
-		{"its client goes away", func(ctx context.Context) (context.Context, func()) { return context.WithCancel(ctx) }},
-		{"the proxy shuts down", shutdown.WithCancel},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, ending := range lifecycle.ContextEndings {
+		t.Run(ending.Ending.String(), func(t *testing.T) {
 			e := severalServerWith(t, severalOptions{gateway: true})
 			access, _ := e.tokenFor(gatewayResource)
 			readAnswer(t, e.modern(access, "tools/list", ""))
-			ctx, end := tc.ends(context.Background())
+			ctx, end := ending.Start(context.Background())
 			defer end()
 			e.ups[resourceB].Handler = func(_ http.ResponseWriter, r *http.Request) { end(); <-r.Context().Done() }
 			public := e.public

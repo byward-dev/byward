@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"encoding/json"
 	"io"
 	"net/http"
 	"slices"
@@ -63,28 +62,6 @@ func TestBywardsCapOnTheInitializeOfACallFailsItAsBusy(t *testing.T) {
 	out := served(g, "tid:oid", Tools.call, `"name":"l_x"`, elicits(`{}`)) // a client that elicits needs a session of its own
 	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedBusy}) {
 		t.Errorf("Failed was told %q, want [tool %s]; the call got %v", failed, FailedBusy, out)
-	}
-}
-
-// An upstream's own answer to a call is no failure to reach it, a JSON-RPC error included: Failed is
-// told nothing (#1252).
-func TestAnUpstreamsOwnErrorAnswerIsNoFailedCall(t *testing.T) {
-	g, ev := newGateway(t, time.Now)
-	up := &fakeUpstream{name: "a", tools: []string{"x"}}
-	setUpstreams(g, Upstream{Name: "a", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Mcp-Method") == Tools.call {
-			body, _ := io.ReadAll(r.Body)
-			var req struct{ ID json.RawMessage }
-			_ = json.Unmarshal(body, &req)
-			rpcError(w, http.StatusOK, req.ID, -32603, "the tool failed")
-			return
-		}
-		up.ServeHTTP(w, r)
-	})})
-	_, out := post(g, Tools.call, `"name":"a_x"`, time.Time{})
-	e, _ := out["error"].(map[string]any)
-	if failed := ev.recorded(&ev.failed); e["code"] != float64(-32603) || len(failed) != 0 {
-		t.Errorf("answered %v, and Failed was told %q; want the upstream's own error and nothing", out, failed)
 	}
 }
 
