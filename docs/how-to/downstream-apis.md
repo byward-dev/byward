@@ -174,7 +174,7 @@ is for the user this process serves, from the sign-in of the request it served l
 | `consent_required`, `interaction_required`, `unavailable`, `failed` | As in [section 4](#4-when-entra-refuses). The client's request was already answered by byward, so this happens only when a token expired between requests. |
 | `sign_in_expired` | The user's sign-in has expired since their last request, or they signed out or were revoked. Their next request renews it; ask again then. |
 | `no_user` | The process serves an app-only caller, which acts for no user. |
-| `refused` | The connection came from a process outside this upstream process's tree. |
+| `refused` | The connection came from a process outside this upstream process's tree. Rarely, a process inside it: if one between the two exits during the check, and the tree has a subreaper of its own (such as `tini -s`), byward refuses once. Ask again. |
 | `bad_request` | The request was not one JSON object on one line. |
 
 Python:
