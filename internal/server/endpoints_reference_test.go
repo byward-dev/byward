@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -58,15 +57,12 @@ func registeredRoutes(t *testing.T) []string {
 	seen := map[string]bool{}
 	calls := map[string]int{}
 	registrations := map[string]int{} // every registration of a route's path, literal or not
-	for _, rel := range gosource.Tree(t, repoRoot) {
+	for _, file := range gosource.Read(t, repoRoot) {
+		rel, src := file.Rel, file.Src
 		if strings.HasPrefix(rel, "internal/testutil/") {
 			continue
 		}
 		path := filepath.Join(repoRoot, filepath.FromSlash(rel))
-		src, err := os.ReadFile(path) //nolint:gosec // G304: a source file of this repository
-		if err != nil {
-			t.Fatal(err)
-		}
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
 		if err != nil {

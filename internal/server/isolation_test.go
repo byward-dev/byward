@@ -113,7 +113,7 @@ func TestWithoutLandlockAutoFailsDoctorAndOnRefusesNamingTheCause(t *testing.T) 
 	}
 }
 
-// Startup and doctor report the ABI with the metadata no ABI covers (#1166), and one line for each
+// Startup and doctor report the ABI with the seccomp filter (#1183), and one line for each
 // gap the ABI leaves open (decision 8).
 func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
 	// The lines of decision 8, as a log search finds them.

@@ -100,7 +100,9 @@ func TestWithAReaperShutdownEndsTheDescendantsAnOrphanStartedToo(t *testing.T) {
 }
 
 // A second stop signal's Kill cannot wait, but it still kills, once, the descendants outside their
-// group that are byward's already, so they do not go to PID 1 as byward exits.
+// group that are byward's already, so they do not go to PID 1 as byward exits; a brief holder of the
+// Reaper's lock, such as a reap on SIGCHLD, which Kill's own group kill sets off, does not make it
+// skip them.
 func TestWithAReaperKillEndsTheOrphansThatAreBywardsAlready(t *testing.T) {
 	h := reaperHarness(t, withReaper(t))
 	p := h.get(t, "s1", alice)
@@ -110,12 +112,16 @@ func TestWithAReaperKillEndsTheOrphansThatAreBywardsAlready(t *testing.T) {
 	if ppid, ok := parentOf(pid); !ok || ppid != os.Getpid() {
 		t.Fatalf("the grandchild's parent is %d (%v), want the test binary %d", ppid, ok, os.Getpid())
 	}
+	held := make(chan struct{})
+	go func() { // a brief holder of the Reaper's lock, as a reap on SIGCHLD is: Kill waits it out
+		h.m.cfg.Reaper.mu.Lock()
+		close(held)
+		time.Sleep(20 * time.Millisecond)
+		h.m.cfg.Reaper.mu.Unlock()
+	}()
+	<-held
 	h.m.Kill()
-	for deadline := time.Now().Add(guard); !reaped(pid); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the orphan %d is still there %s after Kill", pid, guard)
-		}
-	}
+	eventually(t, "the orphan "+strconv.Itoa(pid)+" to be reaped after Kill", func() bool { return reaped(pid) })
 	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 1 || got[0].attrs["descendants"] != int64(1) {
 		t.Errorf("the kill was logged as %v, want once with descendants 1", got)
 	}
@@ -132,25 +138,17 @@ func TestWithAReaperShutdownsDeadlineStillKillsTheOrphans(t *testing.T) {
 	pid := detached(t, a)
 	_ = a.Send(context.Background(), []byte("crash")) // its parent exits; the grandchild is byward's now
 	// Not Done: the grandchild holds a's pipes, so a's Done waits out KillGrace too.
-	for deadline := time.Now().Add(guard); ; time.Sleep(5 * time.Millisecond) {
-		if ppid, ok := parentOf(pid); ok && ppid == os.Getpid() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the grandchild %d never became the test binary's child", pid)
-		}
-	}
+	eventually(t, "the grandchild "+strconv.Itoa(pid)+" to become the test binary's child", func() bool {
+		ppid, ok := parentOf(pid)
+		return ok && ppid == os.Getpid()
+	})
 	h.get(t, "b1", bob) // holds Shutdown for KillGrace, past its ctx
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if err := h.m.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Shutdown = %v, want its deadline while a process ignores the stop", err)
 	}
-	for deadline := time.Now().Add(guard); !reaped(pid); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the orphan %d is still there %s after Shutdown's deadline", pid, guard)
-		}
-	}
+	eventually(t, "the orphan "+strconv.Itoa(pid)+" to be reaped after Shutdown's deadline", func() bool { return reaped(pid) })
 }
 
 // A process can name itself anything, ")" and spaces included (prctl PR_SET_NAME, or its file's
@@ -187,11 +185,7 @@ func TestAReaperReapsAnOrphanThatExitsWhileByWardRuns(t *testing.T) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(guard); !reaped(pid); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the orphan %d is still a zombie %s after it exited", pid, guard)
-		}
-	}
+	eventually(t, "the orphan "+strconv.Itoa(pid)+" to be reaped once it exited", func() bool { return reaped(pid) })
 }
 
 // The processes the Managers start are byward's children too, and only os/exec may wait for them:

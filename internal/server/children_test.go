@@ -1,9 +1,7 @@
 package server
 
 import (
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +10,7 @@ import (
 )
 
 // processStarts are the ways Go code starts a child process.
-var processStarts = []string{`"os/exec"`, "os.StartProcess(", "syscall.ForkExec(", "unix.ForkExec("}
+var processStarts = []string{`"os/exec"`, "os.StartProcess(", "syscall.StartProcess(", "syscall.ForkExec(", "unix.ForkExec("}
 
 // startsProcessesOutsideStdio is each file of files (paths relative to the repository, with their
 // contents) that starts a child process, but in internal/upstream/stdio and the test-only packages
@@ -60,12 +58,8 @@ func TestOnlyTheStdioAdapterAndTheTestFakesStartAChildProcess(t *testing.T) {
 // exit status, or be killed at shutdown.
 func TestNoPackageButTheStdioAdapterStartsAChildProcess(t *testing.T) {
 	files := map[string]string{}
-	for _, rel := range gosource.Tree(t, repoRoot) {
-		b, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel))) //nolint:gosec // G304: a file of the repository the walk listed
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[rel] = string(b)
+	for _, f := range gosource.Read(t, repoRoot) {
+		files[f.Rel] = string(f.Src)
 	}
 	// The scan must see the adapter start processes, or it has gone blind.
 	if !strings.Contains(files["internal/upstream/stdio/stdio.go"], `"os/exec"`) {

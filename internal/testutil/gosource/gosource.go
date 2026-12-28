@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,6 +23,26 @@ var SkippedDirs = []string{"testdata", "vendor", "node_modules", "bin", "dist", 
 func Tree(t testing.TB, root string) []string {
 	t.Helper()
 	return walk(t, root, false)
+}
+
+// File is one file Tree lists, with its contents.
+type File struct {
+	Rel string // relative to the root, slash-separated
+	Src []byte
+}
+
+// Read is Tree's files with their contents, in Tree's order; a file it cannot read fails t.
+func Read(t testing.TB, root string) []File {
+	t.Helper()
+	var out []File
+	for _, rel := range Tree(t, root) {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // G304: a file of the tree Tree listed
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, File{Rel: rel, Src: src})
+	}
+	return out
 }
 
 // TestTree is Tree of the _test.go files instead.

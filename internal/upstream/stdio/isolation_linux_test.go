@@ -142,11 +142,11 @@ func TestAnIsolatedProcessCannotReadBywardsKeysStoreOrEnvironment(t *testing.T) 
 	}
 }
 
-// Landlock handles no metadata rights; the launcher's seccomp filter refuses every call that
-// changes them, with EPERM (#1183). So a process denied opening byward's key file cannot change the
+// Landlock handles no metadata rights; the launcher's seccomp filter refuses the calls that change a
+// file's mode, owner, times and extended attributes, with EPERM (#1183). So a process denied opening byward's key file cannot change the
 // mode, owner or times of the file or its directory either, nor of its own files. The control:
 // without isolation the same process changes them all.
-func TestAnIsolatedProcessCannotChangeTheMetadataOfAnyFile(t *testing.T) {
+func TestAnIsolatedProcessCannotChangeTheModeOwnerOrTimesOfAnyFile(t *testing.T) {
 	type state struct {
 		mode os.FileMode
 		mod  time.Time
