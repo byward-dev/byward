@@ -22,9 +22,10 @@ import (
 
 // recovering is an upstream that refuses its first fails lists by method (tools/list when unset)
 // with status, then serves as up does, and records when each of those lists came, since start.
-// during, when set, runs once inside the first of those lists it serves, before it answers.
+// during, when set, runs once inside the first of those lists it serves, before it answers. up is the
+// fake, not an http.Handler, as recorder's (fuzz_test.go): gosec would take the request for tainted.
 type recovering struct {
-	up     http.Handler
+	up     *fakeUpstream
 	status int
 	method string
 	during func()

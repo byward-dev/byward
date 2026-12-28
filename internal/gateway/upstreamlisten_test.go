@@ -22,12 +22,14 @@ import (
 // listenedUpstream is a 2026-07-28 upstream that holds each subscriptions/listen open, acknowledged,
 // and sends on a subject's open listen each message send gives it ("" ends that listen instead).
 // refuse answers a listen with that HTTP status; answer, with that JSON-RPC message, as JSON or, with
-// onStream, on an event stream. seen, when set, is told of each listen as it arrives. It
-// records the subject and the body of each listen.
+// onStream, on an event stream. down is how many requests with a method it first answers HTTP 503,
+// unrecorded. seen, when set, is told of each listen as it arrives. It records the subject and the
+// body of each listen.
 type listenedUpstream struct {
 	refuse   int
 	answer   string
 	onStream bool
+	down     map[string]int
 	seen     func(r *http.Request)
 	legacy   bool // it answers server/discover HTTP 400, as a 2025-11-25 server
 	mu       sync.Mutex
@@ -52,6 +54,10 @@ func (f *listenedUpstream) to(subject string) chan string {
 
 func (f *listenedUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	if f.isDown(body) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case bytes.Contains(body, []byte(`"server/discover"`)) && f.legacy:
@@ -104,6 +110,19 @@ func (f *listenedUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// isDown reports whether f answers the request with body HTTP 503, and counts it off down.
+func (f *listenedUpstream) isDown(body []byte) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for m, n := range f.down {
+		if n > 0 && bytes.Contains(body, []byte(`"`+m+`"`)) {
+			f.down[m]--
+			return true
+		}
+	}
+	return false
 }
 
 // state is the subjects of the listens f got, and how many are open now.
@@ -634,9 +653,8 @@ func TestAnUnauthenticatedCallersUpstreamListenStaysOpen(t *testing.T) {
 // A listen opens once the upstream's era can be told: a probe that fails is no verdict, and the
 // listen is asked again after the backoff, not given up while the caller's stream stays open.
 func TestAnUpstreamListenIsOpenedAfterAFailedProbe(t *testing.T) {
-	f := &listenedUpstream{}
-	h := &recovering{up: f, method: "server/discover", status: http.StatusServiceUnavailable, fails: 1}
-	g, _ := listenedGateway(t, h, time.Hour, nil)
+	f := &listenedUpstream{down: map[string]int{"server/discover": 1}}
+	g, _ := listenedGateway(t, f, time.Hour, nil)
 	holdAs(t, g, "alice", time.Hour)
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
 }
@@ -1017,9 +1035,8 @@ func TestAnUpstreamListenCarriesNoQueryOfItsStreams(t *testing.T) {
 // RetryFirst, however far the backoff had grown before it.
 func TestAListenThatHeldForRetryMaxIsOpenedAgainAfterRetryFirst(t *testing.T) {
 	const first, most = 25 * time.Millisecond, 800 * time.Millisecond
-	f := &listenedUpstream{}
-	h := &recovering{up: f, method: "subscriptions/listen", status: http.StatusServiceUnavailable, fails: 5} // the next wait is most
-	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.RetryFirst, c.RetryMax = first, most })
+	f := &listenedUpstream{down: map[string]int{"subscriptions/listen": 5}} // the next wait is most
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.RetryFirst, c.RetryMax = first, most })
 	start := time.Now()
 	holdAs(t, g, "alice", time.Hour)
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
