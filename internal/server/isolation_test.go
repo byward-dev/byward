@@ -504,36 +504,53 @@ func TestACodeRefusalNamesBothResourcesSettingsAsGiven(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"resources": []map[string]any{
 		{"name": "a", "path": "/a", "scope": "files", "upstream-command": []string{"/bin/sh", script}},
 		{"name": "off", "path": "/off", "scope": "off", "upstream-command": []string{"/bin/sh", script}, "stdio-isolation": "off"},
+		{"name": "g", "path": "/g", "scope": "tools", "upstreams": []map[string]any{{"name": "a", "upstream-command": []string{"/bin/sh", "-u", "--flag", script}}}},
 		{"name": "b", "path": "/b", "scope": "mail", "upstream-command": []string{"/bin/sh"}, "stdio-isolation-paths": []string{shared + ":rw"}},
 	}})
 	if err := os.WriteFile(file, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := loadResourcesFile(t, stdioAuthEnv(t), file)
-	for i, name := range []string{"a", "off"} {
-		_, _, err := planIsolation(cfg, &cfg.Resources[i].Upstream, testHost(t, 9))
-		want := "argument 1 of BYWARD_RESOURCES_FILE: resource " + name + ": upstream-command is named as a script (.js), which is inside " + shared + ", which BYWARD_RESOURCES_FILE: resource b: stdio-isolation-paths lists read-write"
+	for _, c := range []struct {
+		u        *config.Upstream
+		argument string
+	}{
+		{&cfg.Resources[0].Upstream, "argument 1 of BYWARD_RESOURCES_FILE: resource a: upstream-command"},
+		{&cfg.Resources[1].Upstream, "argument 1 of BYWARD_RESOURCES_FILE: resource off: upstream-command"},
+		{&cfg.Resources[2].Gateway[0], "argument 3 of BYWARD_RESOURCES_FILE: resource g: upstream a: upstream-command"},
+	} {
+		_, _, err := planIsolation(cfg, c.u, testHost(t, 9))
+		want := c.argument + " is named as a script (.js), which is inside " + shared + ", which BYWARD_RESOURCES_FILE: resource b: stdio-isolation-paths lists read-write"
 		if err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%v, want a refusal starting %q", err, want)
 		}
 	}
 }
 
-// A command given after -- has no flag or variable the operator typed, so the refusal of its argument
-// says so, whichever mode checks it.
-func TestACodeRefusalNamesACommandGivenAfterDashes(t *testing.T) {
+// A command given on the command line is named as the operator typed it, whichever mode checks its
+// argument: after --, where there is no flag or variable to name, or by its flag.
+func TestACodeRefusalNamesACommandGivenOnTheCommandLine(t *testing.T) {
 	shared := resolved(t, t.TempDir())
 	script := fileIn(t, shared, "server.js")
-	for _, mode := range []string{"off", "auto"} {
-		cfg, _, err := config.Load([]string{"--", "/bin/sh", script}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_STDIO_ISOLATION="+mode), os.ReadFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg.Resources = append(cfg.Resources, config.Resource{Upstream: config.Upstream{Command: []string{"/bin/sh"}, StdioIsolation: "auto",
-			StdioIsolationPaths: []config.IsolationPath{{Path: shared, Write: true}}}})
-		_, _, err = planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
-		if want := "argument 1 of the command after -- is named as a script (.js), "; err == nil || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: %v, want a refusal starting %q", mode, err, want)
+	command, _ := json.Marshal([]string{"/bin/sh", script}) // strings always marshal
+	for _, c := range []struct {
+		args []string
+		name string
+	}{
+		{[]string{"--", "/bin/sh", script}, "the command after --"},
+		{[]string{"--upstream-command=" + string(command)}, "--upstream-command"},
+	} {
+		for _, mode := range []string{"off", "auto"} {
+			cfg, _, err := config.Load(c.args, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_STDIO_ISOLATION="+mode), os.ReadFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Resources = append(cfg.Resources, config.Resource{Upstream: config.Upstream{Command: []string{"/bin/sh"}, StdioIsolation: "auto",
+				StdioIsolationPaths: []config.IsolationPath{{Path: shared, Write: true}}}})
+			_, _, err = planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
+			if want := "argument 1 of " + c.name + " is named as a script (.js), "; err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("%s: %v, want a refusal starting %q", mode, err, want)
+			}
 		}
 	}
 }
