@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/store/memory"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 )
 
 // A registered client's jwks_uri is fetched once, not on every authentication at /token and
@@ -74,6 +75,55 @@ func TestARegisteredClientsKeysAreFetchedOnceUntilTheyExpire(t *testing.T) {
 	authenticate(a)
 	if got := fetches.Load(); got != 3 {
 		t.Fatalf("at DCRKeysTTL: %d fetches, want the key set fetched again", got)
+	}
+}
+
+// A registered client that replaces its key under the same key ID, which KeySet never refetches
+// for, authenticates with the new key once its kept key set expires, at DCRKeysTTL (#1230): it is
+// locked out for at most a minute, not for as long as a longer-lived cache would keep the old key.
+func TestARegisteredClientsReplacedKeyVerifiesWithinAMinute(t *testing.T) {
+	if DCRKeysTTL != time.Minute {
+		t.Fatalf("DCRKeysTTL is %v; the docs and CHANGELOG say a minute", DCRKeysTTL)
+	}
+	e := newAuthEnv(t)
+	signer := e.cert
+	var served atomic.Pointer[string]
+	jwks := publicJWKS(t, signer)
+	served.Store(&jwks)
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(*served.Load()))
+	}))
+	t.Cleanup(keys.Close)
+	clock := now
+	r := NewDCRRegistry(DCRConfig{Store: memory.New(), KeysClient: &http.Client{Transport: rewrite(keys.URL)}, JTI: e.jti,
+		Now: func() time.Time { return clock }, Scopes: []string{"mcp"}})
+	reg, err := r.Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://keys.example/jwks"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticate := func() error {
+		cl, err := r.Client(context.Background(), reg.ClientID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := e.assertion(t, signer, "PS256", map[string]any{"iss": reg.ClientID, "sub": reg.ClientID, "iat": clock.Unix(), "exp": clock.Add(2 * time.Minute).Unix()})
+		form.Set("client_id", reg.ClientID)
+		_, err = cl.Authenticate(context.Background(), form, http.Header{}, audience, clock)
+		return err
+	}
+	if err := authenticate(); err != nil {
+		t.Fatalf("the first key: %v", err)
+	}
+	signer = fakeidp.NewCertificate(t) // a new key under the same key ID, k0
+	rotated := publicJWKS(t, signer)
+	served.Store(&rotated)
+	clock = now.Add(DCRKeysTTL - time.Second)
+	if err := authenticate(); err == nil {
+		t.Fatal("the new key verified against the kept key set; the test no longer shows the lockout it bounds")
+	}
+	clock = now.Add(DCRKeysTTL)
+	if err := authenticate(); err != nil {
+		t.Fatalf("the new key at DCRKeysTTL: %v, want the key set fetched again", err)
 	}
 }
 

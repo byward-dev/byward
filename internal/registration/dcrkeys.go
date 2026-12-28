@@ -12,10 +12,13 @@ import (
 )
 
 const (
-	// DCRKeysTTL is how long a registered client's key set, fetched from its jwks_uri, is kept. While
-	// it is, an unknown key ID refetches at most once per idp.MinJWKSRefresh and a known one never
-	// does, so a key the client takes off its jwks_uri still verifies until the set expires.
-	DCRKeysTTL = time.Hour
+	// DCRKeysTTL is how long a registered client's key set, fetched from its jwks_uri, is kept: as
+	// long as idp.MinJWKSRefresh, the interval at which an unknown key ID refetches. A known key ID
+	// never refetches, so a key the client removes, or replaces under the same key ID (or as its one
+	// key without an ID), is seen only when the set expires; at this length every change the client
+	// makes is seen within a minute, as a new key ID is. A longer one would not lower what a client
+	// can make byward fetch, since an unknown key ID refetches at this rate anyway.
+	DCRKeysTTL = time.Minute
 	// MaxDCRKeySets bounds the key sets kept, as MaxCIMDEntries bounds the CIMD cache.
 	MaxDCRKeySets = 1000
 )
