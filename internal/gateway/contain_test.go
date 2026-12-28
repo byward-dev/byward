@@ -216,8 +216,8 @@ func TestAPanicInAnUpstreamListenOpensAnother(t *testing.T) {
 	}
 }
 
-// panicsTaking is a relay whose first TakeAnswers for each replica panics. asked are the contexts its
-// Wakeups were asked in, of each replica's pick-ups in turn.
+// panicsTaking is a relay whose first TakeAnswers for each replica panics. asked are the contexts each
+// replica asked for Wakeups in, in turn: its pick-ups', then those of the calls it relayed (awaitOutcome).
 type panicsTaking struct {
 	store.Relay
 	taken sync.Map

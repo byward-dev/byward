@@ -690,7 +690,7 @@ type exchange struct {
 	cancel  context.CancelFunc                      //
 	client  context.Context                         // the request bound to it now
 	unbind  func() bool                             // unbinds the request: the call is parked
-	held    bool                                    // the session is held for it (send): freed when it ends
+	held    bool                                    // the session is held for it (callIn): freed when it ends
 	sw      *stream
 	limit   int64
 	failure func() string // why byward answered it in the upstream's place (answer.WatchFailure)

@@ -252,7 +252,7 @@ const maxListPages = 100
 const (
 	OmittedTimeout     = "timeout"     // its list took longer than ListTimeout
 	OmittedUnavailable = "unavailable" // unreachable, an HTTP error, or no JSON-RPC answer
-	OmittedError       = "error"       // it answered with a JSON-RPC error, or byward's own work on the list panicked (contain)
+	OmittedError       = "error"       // it answered with a JSON-RPC error, or byward's own work on the list panicked (contain), but for its handler or an exchange's reader: OmittedUnavailable
 	OmittedInvalid     = "invalid"     // its result is not a list of the kind asked for
 	OmittedOverBound   = "over_bound"  // its list is over a byte, item or page bound
 	OmittedBusy        = "busy"        // byward's own admission or stdio process cap refused it, before the upstream (answer.Busy)

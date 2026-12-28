@@ -92,11 +92,11 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Fixed
 
-- **A bug that panics while a gateway works in the background no longer ends the whole process** ([#1221](https://github.com/byward-dev/byward/issues/1221)).
-  A gateway lists its upstreams, reads their answers, listens for their changes and retries them on
+- **A bug that panics while a gateway resource works in the background no longer ends the whole process** ([#1221](https://github.com/byward-dev/byward/issues/1221)).
+  A gateway resource lists its upstreams, reads their answers, listens for their changes and retries them on
   goroutines of their own, where a panic ended byward: every user's sessions and calls, and its stdio
   processes. Such a panic now ends only that work and is logged without the request: a list leaves the
-  upstream out with reason `error`, and a call is answered as its upstream unavailable. No way for a
+  upstream out with reason `error` or `unavailable`, and a call is answered as its upstream unavailable. No way for a
   client or an upstream to cause one is known.
 - **A client that disconnects during a refresh no longer costs its user a new sign-in** ([#1242](https://github.com/byward-dev/byward/issues/1242)).
   If the client went away, or byward shut down, while the IdP was answering a refresh, byward dropped the
