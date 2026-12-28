@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/byward-dev/byward/internal/testutil/commanddir"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
 // byward's main makes it a child subreaper, so a stdio upstream's descendant in a session of its own
@@ -29,7 +30,7 @@ func TestAStopEndsAnUpstreamDescendantInASessionOfItsOwn(t *testing.T) {
 	if err != nil {
 		t.Skipf("no setsid here: %v", err)
 	}
-	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", `"$1" sleep 1000 & echo $! > "$0"; exec sleep 1000`, pidFile, setsid) //nolint:gosec // G204: this test binary, run as byward
+	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", `"$1" sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > "$0"; exec sleep 1000`, pidFile, setsid) //nolint:gosec // G204: this test binary, run as byward
 	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true", "BYWARD_STDIO_ISOLATION_PATHS=" + pidDir + ":rw"},
 		without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
 	logs, listening := listenWatch()
@@ -75,17 +76,16 @@ func TestAStopEndsAnUpstreamDescendantInASessionOfItsOwn(t *testing.T) {
 	if err := syscall.Kill(detached, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("descendant %d is still there after byward exited (kill: %v):\n%s", detached, err, logs.String())
 	}
-	if line := logLine(logs.String(), "killed upstream descendants outside their process group"); !strings.Contains(line, `"descendants":1`) {
-		t.Errorf("byward did not log the kill:\n%s", logs.String())
-	}
-}
-
-// logLine is the first line of log whose msg is msg; "" when none is.
-func logLine(log, msg string) string {
-	for line := range strings.SplitSeq(log, "\n") {
-		if strings.Contains(line, `"msg":"`+msg+`"`) {
-			return line
+	var killed []int
+	for _, r := range logsink.Records[struct {
+		Msg         string
+		Descendants int
+	}](t, logs.String()) {
+		if r.Msg == "killed upstream descendants outside their process group" {
+			killed = append(killed, r.Descendants)
 		}
 	}
-	return ""
+	if len(killed) != 1 || killed[0] != 1 {
+		t.Errorf("byward logged the kill with descendants %v, want once with 1:\n%s", killed, logs.String())
+	}
 }

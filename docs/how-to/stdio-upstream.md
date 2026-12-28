@@ -215,7 +215,7 @@ seccomp profile. A confined process reaches only:
 
 Everything else is denied, so the process cannot read another process's `{session_dir}`,
 environment, file descriptors or memory, nor byward's keys, store and secret files. A seccomp filter
-refuses every change to file metadata (mode, owner, times, extended attributes) with "operation not
+refuses every change to a file's mode, owner, times and extended attributes with "operation not
 permitted" (`EPERM`), the process's own files included (#1183). The network is not restricted. Every
 process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env file may not set
 `HOME` or `TMPDIR`.

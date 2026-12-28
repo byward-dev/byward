@@ -158,7 +158,7 @@ under the new one. Run `byward check --offline` with the new release's image bef
 ## v0.10: an isolated stdio process cannot change file metadata
 
 Under stdio isolation (`BYWARD_STDIO_ISOLATION` `auto` with Landlock, or `on`), a seccomp filter
-refuses every change to file metadata (mode, owner, times, extended attributes) with "operation not
+refuses every change to a file's mode, owner, times and extended attributes with "operation not
 permitted" (#1183). A server installed at each start fails, as its install changes metadata:
 
 - `npx -y <package>` stops with `npm error code ECOMPROMISED` and `npm error Lock compromised`;
@@ -168,8 +168,11 @@ Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. Install 
 image and run it directly, as the [stdio guide](stdio-upstream.md#6-container-image) shows:
 `npm install -g <package>@<version>`, `uv tool install <package>==<version>` (or `uv pip install`),
 or `go build`, then set the command to the installed program. A server that changes the metadata of
-its own files while it runs gets the same error; run it with `BYWARD_STDIO_ISOLATION=off` only if
-you accept that its processes are not isolated.
+its own files while it runs gets the same error. Measured in `{session_dir}`: `touch` of a file,
+`cp -p` and `cp -a`, `tar -x` ("Cannot utime"), and Python's `shutil.copy` and `shutil.copy2` fail;
+plain `cp`, `shutil.copyfile`, `pathlib.Path.touch` on a new file, `mkdir`, `rename` and writes
+work. Run such a server with `BYWARD_STDIO_ISOLATION=off` only if you accept that its processes are
+not isolated.
 
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 

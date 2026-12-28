@@ -1,8 +1,11 @@
 // Package isolation confines a stdio upstream process with Landlock (ADR-0003, amended 2026-12-04
 // for #182). byward starts its own binary again as a launcher (LaunchArg): the launcher restricts
 // itself to the process's rules and then execs the upstream command, so the restriction is in place
-// before any of the command's code runs. The PID stays the same through the exec. NonDumpable keeps
-// those processes, and any other of byward's uid, out of byward's own environment and memory (#786).
+// before any of the command's code runs. After Landlock it installs a seccomp filter that refuses
+// changes to file mode, owner, times and extended attributes (#1183). The PID stays the same through
+// the exec. NonDumpable keeps those processes, and any other of byward's uid, out of byward's own
+// environment and memory (#786); ChildSubreaper makes byward the parent of the descendants they
+// leave behind (#1183).
 package isolation
 
 import (

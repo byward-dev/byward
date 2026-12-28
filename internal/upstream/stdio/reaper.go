@@ -40,6 +40,9 @@ func NewReaper() *Reaper {
 
 // Close stops reaping on SIGCHLD; tests close the Reaper they made.
 func (r *Reaper) Close() {
+	if r == nil {
+		return
+	}
 	close(r.stop)
 	<-r.done
 }
@@ -102,6 +105,22 @@ func (r *Reaper) killOrphans(ctx context.Context) (int, error) {
 			}
 		}
 	}
+}
+
+// killOrphansNow kills every orphan once and reaps those already gone, without waiting: for a stop
+// that cannot wait (Manager.Kill). When a killOrphans holds mu, it is killing them already, so this
+// does nothing rather than wait for it.
+func (r *Reaper) killOrphansNow() int {
+	if r == nil || !r.mu.TryLock() {
+		return 0
+	}
+	defer r.mu.Unlock()
+	orphans := r.orphansLocked()
+	for _, pid := range orphans {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	reapEach(orphans)
+	return len(orphans)
 }
 
 // reapEach reaps each of pids that has exited and returns the rest.

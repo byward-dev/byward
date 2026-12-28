@@ -695,6 +695,8 @@ func (m *Manager) killOrphans(ctx context.Context) error {
 // cannot wait, such as a second stop signal (#710). Get fails afterwards, and a spawn under way, which
 // may already have its process, is waited for, up to the spawn timeout, so it is killed too. It
 // closes the Manager and waits for each start as Shutdown does, without the stop's grace periods.
+// With a Reaper it then kills, once, the descendants outside their group that are byward's already
+// (#1183); those whose parent the group kill ends become byward's after it returns, and are not.
 func (m *Manager) Kill() {
 	m.mu.Lock()
 	m.closed = true
@@ -708,6 +710,9 @@ func (m *Manager) Kill() {
 		}
 	}
 	kill(entries)
+	if n := m.cfg.Reaper.killOrphansNow(); n > 0 { // those already byward's; the groups' own come later
+		m.log.Info("killed upstream descendants outside their process group", "descendants", n)
+	}
 }
 
 // kill kills the process group of every entry that has started.

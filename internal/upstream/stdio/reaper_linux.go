@@ -55,7 +55,8 @@ func children() []int {
 	return out
 }
 
-// parentOf is pid's parent, from /proc/<pid>/stat's fourth field.
+// parentOf is pid's parent, from /proc/<pid>/stat's fourth field. A copy of internal/tokensocket's
+// parentOf (peer_linux.go), returning a bool; shared code is extracted at its third caller.
 func parentOf(pid int) (int, bool) {
 	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat") //nolint:gosec // G304: a fixed /proc path
 	if err != nil {

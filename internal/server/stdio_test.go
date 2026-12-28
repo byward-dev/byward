@@ -597,9 +597,10 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 	}
 }
 
-// Every stdio upstream's Manager gets the process's one Reaper (#1183), which ends the descendants
-// that left their process group; in a test binary, which is no child subreaper, there is none.
-func TestEveryStdioUpstreamGetsTheProcesssReaper(t *testing.T) {
+// A stdio upstream's Manager gets what processReaper gives, the process's one Reaper (#1183), which
+// ends the descendants that left their process group; in a test binary, which is no child
+// subreaper, there is none.
+func TestAStdioUpstreamsManagerGetsTheProcesssReaper(t *testing.T) {
 	if processReaper() != nil {
 		t.Fatal("a test binary has a Reaper: it would take the children other tests start for orphans")
 	}

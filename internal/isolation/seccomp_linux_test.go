@@ -70,7 +70,8 @@ func TestTheFilterRefusesItsCallsAllowsTheRestAndKillsOtherABIs(t *testing.T) {
 		if x32 {
 			x32Want = kill
 		}
-		cases = append(cases, struct{ arch, nr, want uint32 }{native, 0x40000000 | 90, x32Want})
+		cases = append(cases, struct{ arch, nr, want uint32 }{native, 0x40000000 | 90, x32Want}, // a refused number with the bit
+			struct{ arch, nr, want uint32 }{native, 0x40000000, x32Want}) // the bit alone: x32's call 0
 		for _, c := range cases {
 			if got := run(t, prog, c.arch, c.nr); got != c.want {
 				t.Errorf("x32 check %v: arch %#x nr %#x: %#x, want %#x", x32, c.arch, c.nr, got, c.want)

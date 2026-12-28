@@ -26,6 +26,9 @@ func withReaper(t *testing.T) *Reaper {
 	if err := isolation.ChildSubreaper(); err != nil {
 		t.Fatal(err)
 	}
+	if !isolation.IsChildSubreaper() {
+		t.Fatal("ChildSubreaper took no effect: IsChildSubreaper is false")
+	}
 	r := NewReaper()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), guard)
@@ -86,6 +89,28 @@ func TestWithAReaperShutdownEndsTheDescendantsAnOrphanStartedToo(t *testing.T) {
 		if !reaped(pid) {
 			t.Errorf("descendant %d is still there after Shutdown returned", pid)
 		}
+	}
+}
+
+// A second stop signal's Kill cannot wait, but it still kills, once, the descendants outside their
+// group that are byward's already, so they do not go to PID 1 as byward exits.
+func TestWithAReaperKillEndsTheOrphansThatAreBywardsAlready(t *testing.T) {
+	h := reaperHarness(t, withReaper(t))
+	p := h.get(t, "s1", alice)
+	pid := detached(t, p)
+	_ = p.Send(context.Background(), []byte("crash")) // the parent exits; the grandchild is byward's now
+	waitDone(t, p)
+	if ppid, ok := parentOf(pid); !ok || ppid != os.Getpid() {
+		t.Fatalf("the grandchild's parent is %d (%v), want the test binary %d", ppid, ok, os.Getpid())
+	}
+	h.m.Kill()
+	for deadline := time.Now().Add(guard); !reaped(pid); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the orphan %d is still there %s after Kill", pid, guard)
+		}
+	}
+	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 1 || got[0].attrs["descendants"] != int64(1) {
+		t.Errorf("the kill was logged as %v, want once with descendants 1", got)
 	}
 }
 

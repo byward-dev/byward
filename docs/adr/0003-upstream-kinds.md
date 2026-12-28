@@ -314,6 +314,11 @@ Left open by every layer:
 - **`stat` of a file it cannot read.** Landlock handles no metadata rights, and the seccomp filter
   (amendment 2026-12-28) refuses changes only: a process still sees a file's mode, owner, size and
   times. Changing them, byward's keys or another user's `{session_dir}` included, is closed (#1183).
+- **Inode flags of a file it can open** (`chattr`, the `FS_IOC_SETFLAGS` and `FS_IOC_FSSETXATTR`
+  ioctls). The seccomp filter does not look at `ioctl`, so a process can set flags such as
+  `noatime` or `sync` on its own files and on a file of byward's uid under a read-only path. It
+  needs the file open, so byward's keys and another user's `{session_dir}` stay out of reach, and
+  the immutable and append-only flags need `CAP_LINUX_IMMUTABLE`.
 - **A descendant that leaves its process group** (`setsid`, `setpgid`), until byward shuts down.
   byward kills process groups (`kill(-pid)`), so the idle stop and every other stop of its process
   leave it running, outside the process caps. It stays in its process's Landlock domain, so it reads

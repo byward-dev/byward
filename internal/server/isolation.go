@@ -71,9 +71,9 @@ func isolationResults(findings []isolationFinding) []doctor.Result {
 }
 
 // metadataFilter ends the pass line: Landlock handles no metadata rights at any ABI, so the
-// launcher's seccomp filter refuses every metadata change (#1183), and the line that says processes
+// launcher's seccomp filter refuses changes to mode, owner, times and extended attributes (#1183), and the line that says processes
 // are isolated names it.
-const metadataFilter = "and a seccomp filter refuses every change to file metadata (mode, owner, times, extended attributes)"
+const metadataFilter = "and a seccomp filter refuses changes to file mode, owner, times and extended attributes"
 
 // The ABI gaps of decision 8, each reported at every start where the running ABI leaves it open.
 var abiGaps = []struct {

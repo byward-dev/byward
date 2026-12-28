@@ -79,11 +79,12 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "detachsleep" { // detachtree's child
 		signal.Ignore(syscall.SIGTERM)
-		pid, err := startDetached(os.Stderr)
-		if err != nil {
+		c := detachedCmd("sleep")
+		c.Stderr = os.Stderr
+		if err := c.Start(); err != nil {
 			fmt.Println("error " + err.Error())
 		} else {
-			fmt.Println(pid)
+			fmt.Println(c.Process.Pid)
 		}
 		hang()
 	}
@@ -188,9 +189,8 @@ func main() {
 			}
 			reply(strconv.Itoa(c.Process.Pid))
 		case "detach":
-			c := exec.Command(os.Args[0], "sleep") //nolint:gosec // G204: re-runs this test binary
+			c := detachedCmd("sleep")
 			c.Stdout, c.Stderr = os.Stdout, os.Stderr
-			c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			if err := c.Start(); err != nil {
 				reply("error " + err.Error())
 				continue
@@ -317,24 +317,19 @@ func readN(n string) {
 	hang()
 }
 
-// startDetached starts this binary's "sleep" mode in a session of its own, with stderr as given,
-// and returns its PID.
-func startDetached(stderr io.Writer) (int, error) {
-	c := exec.Command(os.Args[0], "sleep") //nolint:gosec // G204: re-runs this test binary
-	c.Stderr = stderr
+// detachedCmd is this binary run in mode, in a session of its own; the caller sets its pipes and
+// starts it.
+func detachedCmd(mode string) *exec.Cmd {
+	c := exec.Command(os.Args[0], mode) //nolint:gosec // G204: re-runs this test binary
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := c.Start(); err != nil {
-		return 0, err
-	}
-	return c.Process.Pid, nil
+	return c
 }
 
 // detachTree starts a child in a session of its own that starts a grandchild in another, and
 // answers "CHILD GRANDCHILD", their PIDs.
 func detachTree() string {
-	c := exec.Command(os.Args[0], "detachsleep") //nolint:gosec // G204: re-runs this test binary
+	c := detachedCmd("detachsleep")
 	c.Stderr = os.Stderr
-	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	out, err := c.StdoutPipe()
 	if err != nil {
 		return "error " + err.Error()
