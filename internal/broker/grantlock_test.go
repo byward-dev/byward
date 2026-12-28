@@ -184,20 +184,28 @@ func TestTheGraceRunsFromTheRotation(t *testing.T) {
 	}
 }
 
-// Two refreshes of one token at once, each slower at the IdP than the grace. With a grace, the second
-// is a retry however long it waited, as it arrived before the first rotated. With none it is a reuse,
-// even where its clock read earlier than the first's.
+// Two refreshes of one token at once, each slower at the IdP than the grace. With a grace, one that
+// arrived before the rotation, or within the grace after it, is a retry however long it waited. With
+// none, the second is a reuse, even where its clock read earlier than the first's.
 func TestARefreshThatWaitedIsJudgedByWhenItArrived(t *testing.T) {
 	for name, tc := range map[string]struct {
 		grace  time.Duration
-		status int
+		retry  bool // both retry a token already rotated, arriving within the grace
+		status int  // the second's answer
 	}{
-		"with a grace": {grace, http.StatusOK},
-		"with none":    {0, http.StatusBadRequest},
+		"with a grace":               {grace, false, http.StatusOK},
+		"with a grace, both a retry": {grace, true, http.StatusOK},
+		"with none":                  {0, false, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, func(c *Config) { c.RefreshGrace = tc.grace })
 			f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
+			if tc.retry {
+				if w := <-e.refreshing(context.Background(), f); w.Code != http.StatusOK {
+					t.Fatalf("the rotation: %d %s, want 200", w.Code, w.Body)
+				}
+				e.now = e.now.Add(tc.grace - time.Second)
+			}
 			real := e.b.cfg.IdP
 			e.b.cfg.IdP = refresherFunc{IdP: real, refresh: func(ctx context.Context, rt string) (*idp.Identity, idp.Tokens, error) {
 				e.now = e.now.Add(grace + time.Second) // the refreshes ask in turn, so nothing else reads it now

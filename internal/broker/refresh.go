@@ -131,8 +131,9 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	next, nextHash := token.NewRefreshToken()
 	// The next grace runs from the rotation, not from this request's start, so a slow IdP takes nothing
-	// off it. This request is still judged by when it arrived: the time it waited since is no reuse.
-	// Without a grace every reuse ends the grant, so there is nothing to extend.
+	// off it. This request is still judged by when it arrived: the time it has waited since does not
+	// count against the grace. With no grace, adding that time would let a refresh that waited reuse a
+	// token.
 	rotatedAt, grace := b.cfg.Now(), b.cfg.RefreshGrace
 	if grace > 0 {
 		grace += rotatedAt.Sub(now)
