@@ -255,16 +255,12 @@ func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {
 	}
 }
 
-// refusingGETs is l behind byward's own 405 to its first n GETs, every one when n is below 0, marked as
-// the relay marks the 405 it makes of an upstream's 401 or 403, or of a refused token exchange
-// (relay.Answer). asked counts the GETs so answered.
-func refusingGETs(l http.Handler, n int64, asked *atomic.Int64) http.Handler {
+// refusedByByward is l whose first n GETs' answers are marked as byward's own, as the relay marks the
+// 405 it makes of an upstream's 401 or 403, or of a refused token exchange (relay.Answer).
+func refusedByByward(l *fakelegacy.Upstream, n int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && (n < 0 || asked.Load() < n) {
-			asked.Add(1)
+		if _, tries, _ := getState(l); r.Method == http.MethodGet && tries < n {
 			answer.MarkProxyAnswer(r.Context())
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
 		}
 		l.ServeHTTP(w, r)
 	})
@@ -273,9 +269,8 @@ func refusingGETs(l http.Handler, n int64, asked *atomic.Int64) http.Handler {
 // A 405 byward itself writes to a session's GET says nothing of whether the upstream offers a GET
 // stream: the listener asks again, and a later list change is heard (#1238).
 func TestAListenerWhoseGetBywardRefusedOnceHearsALaterChange(t *testing.T) {
-	l := &fakelegacy.Upstream{Notices: make(chan string)}
-	var asked atomic.Int64
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), refusingGETs(l, 1, &asked), func(c *Config) {
+	l := &fakelegacy.Upstream{Notices: make(chan string), Script: []int{http.StatusMethodNotAllowed, http.StatusOK}}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), refusedByByward(l, 1), func(c *Config) {
 		c.Resource, c.Changes, c.RetryFirst = "g", NewHub(), time.Millisecond
 	})
 	t.Cleanup(func() { _ = g.Close(context.Background()) })
@@ -284,44 +279,30 @@ func TestAListenerWhoseGetBywardRefusedOnceHearsALaterChange(t *testing.T) {
 	postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
 	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
 	l.Notices <- notice("tools")
-	if got, want := heardWithin(t, changes), (ListChange{Resource: "g", Caller: "user\x00u1", Upstream: "l", Kind: "tools"}); got != want || asked.Load() != 1 {
-		t.Errorf("heard %+v after %d refused GETs, want %+v after one", got, asked.Load(), want)
+	if got, want := heardWithin(t, changes), (ListChange{Resource: "g", Caller: "user\x00u1", Upstream: "l", Kind: "tools"}); got != want {
+		t.Errorf("heard %+v, want %+v", got, want)
 	}
 }
 
-// A listener whose GETs byward keeps refusing backs off as from any failure, never in a tight loop:
-// each may cost a token exchange.
-func TestAListenerBacksOffWhileBywardRefusesItsGets(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var asked atomic.Int64
-		g := legacyUpGateway(t, fakeclock.New(time.Now()), refusingGETs(&fakelegacy.Upstream{}, -1, &asked), func(c *Config) {
-			c.Now, c.SessionIdle, c.Changes, c.RetryFirst, c.RetryMax = time.Now, time.Hour, NewHub(), time.Second, 4*time.Second
-		})
-		defer func() { _ = g.Close(context.Background()) }()
-		postAs(g, "user", "u1", "tools/call", `"name":"l_x"`, time.Time{})
-		time.Sleep(12500 * time.Millisecond)
-		synctest.Wait()
-		if n := asked.Load(); n != 5 {
-			t.Errorf("%d GETs in 12.5 s, want 5: at 0, 1, 3, 7 and 11 s", n)
-		}
-	})
-}
-
 // A listener whose GET fails asks again after a backoff from RetryFirst, doubling up to RetryMax; one
-// whose GET another replica holds (409) asks again each RetryMax.
+// whose GET another replica holds (409) asks again each RetryMax. One byward refuses is a failed one: each
+// may cost a token exchange.
 func TestAListenerBacksOffBetweenFailedGets(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		status int
+		byward int // how many of the GETs byward answers itself
 		want   int // GETs within 12.5 s, RetryFirst 1 s and RetryMax 4 s
 	}{
-		{"failed: at 0, 1, 3, 7 and 11 s", http.StatusInternalServerError, 5},
-		{"held elsewhere: at 0, 4, 8 and 12 s", http.StatusConflict, 4},
+		{"failed: at 0, 1, 3, 7 and 11 s", http.StatusInternalServerError, 0, 5},
+		{"refused by byward: at 0, 1, 3, 7 and 11 s", http.StatusMethodNotAllowed, 100, 5},
+		{"refused by byward twice, then by the upstream: at 0, 1 and 3 s", http.StatusMethodNotAllowed, 2, 3},
+		{"held elsewhere: at 0, 4, 8 and 12 s", http.StatusConflict, 0, 4},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				l := &fakelegacy.Upstream{NoGet: c.status}
-				g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+				g := legacyUpGateway(t, fakeclock.New(time.Now()), refusedByByward(l, c.byward), func(cf *Config) {
 					cf.Now, cf.SessionIdle, cf.Changes, cf.RetryFirst, cf.RetryMax = time.Now, time.Hour, NewHub(), time.Second, 4*time.Second
 				})
 				defer func() { _ = g.Close(context.Background()) }()

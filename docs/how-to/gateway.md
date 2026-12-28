@@ -63,7 +63,8 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   upstream answers the `GET` with `405` or `404`, or is stdio: there the `GET` would keep the
   process from eviction while the session lasts (ADR-0036 §14 as amended). The upstream lets one replica at a time hold it: the
   others get `409`, counted in `byward_gateway_listener_contended_total`, and ask again every 30 s,
-  so one of them takes over when the holder stops. The stream ends when the session goes unused for
+  so one of them takes over when the holder stops. A `GET` that fails, one refused with `401` or `403`
+  or for want of a downstream token among them, is asked again after 1 s, then up to 30 s apart. The stream ends when the session goes unused for
   10 minutes, at shutdown, or once the caller's token has expired or is revoked. A request the
   upstream sends on that stream is answered in the session: a `ping` with its empty result, an
   `elicitation/create` with `-32602`, since no call waits on that stream to route it to, and any other
