@@ -169,9 +169,10 @@ What changed in each byward release, for the operators who run it. The format fo
 - **A slow refresh no longer delays other users' refreshes, or a revocation** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
   Refreshes took one of 64 locks and held it while the IdP answered, so a slow IdP made refreshes of
   unrelated grants queue behind each other, and a request kept waiting after its client had gone. Each
-  grant now has a lock of its own, and a wait for it ends with its request. A reused refresh token, or
-  a refresh by a denied or refused client, now revokes the grant at once instead of after a refresh of
-  it in flight.
+  grant now has a lock of its own. A refresh still waiting for it when its client goes away is
+  recorded as 499, and one waiting when byward shuts down is answered 503, without asking the IdP. A
+  reused refresh token, or a refresh by a denied or refused client, now revokes the grant at once
+  instead of after a refresh of it in flight; that refresh then gets `invalid_grant`.
 
 - **A client that stops reading an answer holds its handler for 30 seconds at most** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1171](https://github.com/byward-dev/byward/issues/1171)).
   Over HTTP/2, with TLS at byward, a client that granted no flow-control window held every handler

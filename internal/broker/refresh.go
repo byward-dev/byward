@@ -60,7 +60,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_grant", "the refresh token was issued to another client"})
 		return
 	}
-	// The two revocations below come before the grant's lock, so a refresh in flight neither delays
+	// The revocations below come before the grant's lock, so a refresh in flight neither delays
 	// them nor, when the request ends waiting for it, skips them. Without the lock they are safe, as
 	// another replica's are: a rotation of a revoked grant fails.
 	if d, ok := client.(redirectDenier); ok && d.Denied() {

@@ -39,6 +39,13 @@ func (e *env) serveIn(ctx context.Context, r *http.Request) *httptest.ResponseRe
 	return w
 }
 
+// serving starts serving r to the broker's handler in ctx and returns where its answer arrives.
+func (e *env) serving(ctx context.Context, r *http.Request) <-chan *httptest.ResponseRecorder {
+	got := make(chan *httptest.ResponseRecorder, 1)
+	go func() { got <- e.serveIn(ctx, r) }()
+	return got
+}
+
 // formRequest is a POST of a form to path, from a browser on our origin, as answer sends one.
 func formRequest(path string, body io.Reader) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, issuer+path, body)
@@ -81,8 +88,7 @@ func (e *env) cutIn(t *testing.T, end lifecycle.Ended, r *http.Request, body *li
 	}
 	ctx, stop := end.Start(context.Background())
 	defer stop() // ends the request on a failure path too, so its serve goroutine returns
-	got := make(chan *httptest.ResponseRecorder, 1)
-	go func() { got <- e.serveIn(ctx, r) }()
+	got := e.serving(ctx, r)
 	select {
 	case <-body.Started():
 	case <-time.After(5 * time.Second):
@@ -181,7 +187,8 @@ func endedCtx(e lifecycle.Ended) context.Context {
 // lookup (the CIMD fetch, or a client's keys) or the IdP. A request that ended is answered by how it
 // ended, with nothing logged as a failure or audited; a callback past its spent login finishes, so
 // a shutdown keeps its sign-in and a browser that went away gets nothing. The CIMD fetch's own cells
-// are in TestTheCIMDFetchLifecycleMatrix (internal/registration).
+// are in TestTheCIMDFetchLifecycleMatrix (internal/registration), and a refresh's wait for its
+// grant's lock is in TestARefreshWaitingForAnotherOfItsGrantEndsWithItsRequest.
 //
 // An IdP call that fails on an ended request keeps the signals of a real IdP failure, and only an
 // Unavailable one, the ending's own, logs nothing (requestEnded's rule, #700).
@@ -716,8 +723,7 @@ func TestTheBrokerLifecycleMatrix(t *testing.T) {
 				r.AddCookie(cookie)
 				ctx, stop := end.Start(context.Background())
 				defer stop()
-				got := make(chan *httptest.ResponseRecorder, 1)
-				go func() { got <- e.serveIn(ctx, r) }()
+				got := e.serving(ctx, r)
 				select {
 				case <-lookups.entered:
 				case <-time.After(5 * time.Second):

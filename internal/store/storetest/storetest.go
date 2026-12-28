@@ -66,6 +66,7 @@ var runCases = []struct {
 	{"RetryWithinGraceRotatesTheSuccessor", retryWithinGraceRotatesTheSuccessor},
 	{"ReuseRevokesTheGrant", reuseRevokesTheGrant},
 	{"RotateRefusesBadRequests", rotateRefusesBadRequests},
+	{"RotateAndRevokeGrantNeverRestoreAGrant", rotateAndRevokeGrantNeverRestoreAGrant},
 	{"PutRefreshTokenIgnoresRotatedAt", putRefreshTokenIgnoresRotatedAt},
 	{"ConcurrentRotationWithoutGraceHasOneWinner", concurrentRotationWithoutGraceHasOneWinner},
 	{"RevokeUnknownGrantRecordsNothing", revokeUnknownGrantRecordsNothing},
@@ -1009,6 +1010,57 @@ func rotateRefusesBadRequests(t *testing.T, s store.Store) {
 	must(t, err)
 	if !got.RotatedAt.IsZero() {
 		t.Fatal("a refused rotation changed the token")
+	}
+}
+
+// A rotation never brings back a grant RevokeGrant ends: after the revocation it finds nothing
+// (ErrNotFound) and stores nothing, and in a race it either lands first, and its new token goes with
+// the grant, or finds the grant gone. The broker revokes beside a refresh in flight on this alone
+// (#1176). The race is a smoke test, as setIdPTokensAndRevokeSubjectNeverRestoreAGrant's.
+func rotateAndRevokeGrantNeverRestoreAGrant(t *testing.T, s store.Store) {
+	at := t0.Add(time.Minute)
+	ready := func(id string) store.RotateRequest {
+		mustCreate(t, s, grant(id, "tid:alice"))
+		old := refresh(id, 1)
+		must(t, s.PutRefreshToken(ctx, old))
+		req := rotation(old, refresh(id, 2), at)
+		req.IdPTokens = []byte("refreshed")
+		return req
+	}
+	wantGone := func(id string) {
+		t.Helper()
+		_, err := s.Grant(ctx, id)
+		wantErr(t, "the revoked grant "+id, err, store.ErrNotFound)
+		for n := 1; n <= 2; n++ {
+			_, err := s.RefreshToken(ctx, refresh(id, n).Hash, at)
+			wantErr(t, fmt.Sprintf("refresh token %d of the revoked grant %s", n, id), err, store.ErrNotFound)
+		}
+	}
+	req := ready("revoked-first")
+	must(t, s.RevokeGrant(ctx, "revoked-first", at))
+	wantErr(t, "rotating a revoked grant's token", s.RotateRefreshToken(ctx, req), store.ErrNotFound)
+	wantGone("revoked-first")
+
+	for i := range 50 {
+		id := fmt.Sprintf("raced-%d", i)
+		req := ready(id)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			if err := s.RotateRefreshToken(ctx, req); err != nil && !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("RotateRefreshToken %s: %v", id, err)
+			}
+		})
+		wg.Go(func() {
+			<-start
+			if err := s.RevokeGrant(ctx, id, at); err != nil {
+				t.Errorf("RevokeGrant %s: %v", id, err)
+			}
+		})
+		close(start)
+		wg.Wait()
+		wantGone(id)
 	}
 }
 

@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // heldRefresh is a refresh of one grant that waits on the IdP, holding the grant's lock.
@@ -21,7 +23,7 @@ type heldRefresh struct {
 	held     string      // the IdP refresh token it presented
 	calls    chan string // the IdP refresh token of each later refresh that asks the IdP
 	release  func()
-	answered chan *httptest.ResponseRecorder
+	answered <-chan *httptest.ResponseRecorder
 }
 
 // holdRefresh sends the refresh f and returns once it waits on the IdP. Only the env's first IdP
@@ -43,7 +45,7 @@ func (e *env) holdRefresh(t *testing.T, f url.Values) heldRefresh {
 		}
 		return real.Refresh(ctx, rt)
 	}}
-	h.answered = e.serve(context.Background(), f)
+	h.answered = e.refreshing(context.Background(), f)
 	t.Cleanup(open)
 	select {
 	case h.held = <-h.calls:
@@ -53,15 +55,13 @@ func (e *env) holdRefresh(t *testing.T, f url.Values) heldRefresh {
 	return h
 }
 
-// serve starts serving the /token form f under ctx.
-func (e *env) serve(ctx context.Context, f url.Values) chan *httptest.ResponseRecorder {
-	got := make(chan *httptest.ResponseRecorder, 1)
-	go func() { got <- e.serveIn(ctx, formRequest("/token", strings.NewReader(f.Encode()))) }()
-	return got
+// refreshing starts serving the refresh f in ctx.
+func (e *env) refreshing(ctx context.Context, f url.Values) <-chan *httptest.ResponseRecorder {
+	return e.serving(ctx, formRequest("/token", strings.NewReader(f.Encode())))
 }
 
 // answeredWhileHeld is the answer got gives, and fails t if it waits for the held refresh.
-func (h heldRefresh) answeredWhileHeld(t *testing.T, got chan *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+func (h heldRefresh) answeredWhileHeld(t *testing.T, got <-chan *httptest.ResponseRecorder) *httptest.ResponseRecorder {
 	t.Helper()
 	select {
 	case w := <-got:
@@ -74,23 +74,16 @@ func (h heldRefresh) answeredWhileHeld(t *testing.T, got chan *httptest.Response
 	}
 }
 
-// waitsForLock returns once a second refresh waits for the grant's lock.
-func (e *env) waitsForLock(t *testing.T, grantID string) {
+// awaitSecondRefresh returns once a second refresh waits for the grant's lock.
+func (e *env) awaitSecondRefresh(t *testing.T, grantID string) {
 	t.Helper()
-	users := func() int {
+	poll.Until(t, "a second refresh to wait for the grant's lock", 5*time.Second, time.Millisecond, func() bool {
 		l := &e.b.refreshing
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if g := l.byGrant[grantID]; g != nil {
-			return g.users
-		}
-		return 0
-	}
-	for deadline := time.Now().Add(5 * time.Second); users() != 2; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d refreshes hold or wait for the grant's lock, want 2", users())
-		}
-	}
+		g := l.byGrant[grantID]
+		return g != nil && g.users == 2
+	})
 }
 
 // Two refreshes of one grant at once ask the IdP one after the other, and the second presents the
@@ -99,13 +92,13 @@ func TestConcurrentRefreshesOfAGrantAskTheIdPInTurn(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.RefreshGrace = grace })
 	f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
 	h := e.holdRefresh(t, f)
-	second := e.serve(context.Background(), f)
-	e.waitsForLock(t, lastGrant(e.st))
+	second := e.refreshing(context.Background(), f)
+	e.awaitSecondRefresh(t, lastGrant(e.st))
 	if len(h.calls) != 0 {
 		t.Error("the second refresh asked the IdP beside the first")
 	}
 	h.release()
-	for name, got := range map[string]chan *httptest.ResponseRecorder{"first": h.answered, "second": second} {
+	for name, got := range map[string]<-chan *httptest.ResponseRecorder{"first": h.answered, "second": second} {
 		if w := <-got; w.Code != http.StatusOK {
 			t.Fatalf("the %s refresh: %d %s, want 200", name, w.Code, w.Body)
 		}
@@ -130,8 +123,8 @@ func TestARefreshWaitingForAnotherOfItsGrantEndsWithItsRequest(t *testing.T) {
 			lm, am := e.marks()
 			ctx, stop := end.Start(context.Background())
 			defer stop()
-			waiting := e.serve(ctx, f)
-			e.waitsForLock(t, lastGrant(e.st))
+			waiting := e.refreshing(ctx, f)
+			e.awaitSecondRefresh(t, lastGrant(e.st))
 			stop()
 			e.endedAnswer(t, end, h.answeredWhileHeld(t, waiting), lm, am)
 			if len(h.calls) != 0 {
@@ -141,7 +134,7 @@ func TestARefreshWaitingForAnotherOfItsGrantEndsWithItsRequest(t *testing.T) {
 			if w := <-h.answered; w.Code != http.StatusOK {
 				t.Fatalf("the refresh in flight: %d %s, want 200", w.Code, w.Body)
 			}
-			if w := <-e.serve(context.Background(), f); w.Code != http.StatusOK {
+			if w := <-e.refreshing(context.Background(), f); w.Code != http.StatusOK {
 				t.Errorf("a retry of the refresh that ended waiting: %d %s, want 200", w.Code, w.Body)
 			}
 		})
@@ -154,9 +147,11 @@ func TestARefreshDoesNotWaitForAnotherGrants(t *testing.T) {
 	e := newEnv(t)
 	slow, other := e.offline(t)["refresh_token"].(string), e.offline(t)["refresh_token"].(string)
 	h := e.holdRefresh(t, refreshForm(slow, clientID))
-	if w := h.answeredWhileHeld(t, e.serve(context.Background(), refreshForm(other, clientID))); w.Code != http.StatusOK {
+	if w := h.answeredWhileHeld(t, e.refreshing(context.Background(), refreshForm(other, clientID))); w.Code != http.StatusOK {
 		t.Errorf("another grant's refresh: %d %s, want 200", w.Code, w.Body)
 	}
+	h.release()
+	<-h.answered
 }
 
 // A revocation that a refresh request calls for does not wait for a refresh of the same grant in
@@ -197,21 +192,55 @@ func TestARevocationDoesNotWaitForARefreshInFlight(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := prepare(t)
 			grantID := lastGrant(m.e.st)
+			issued := len(m.e.auditEvents(t, "token_issued"))
 			h := m.e.holdRefresh(t, m.held)
 			m.ready()
-			h.answeredWhileHeld(t, m.e.serve(context.Background(), m.asked))
+			h.answeredWhileHeld(t, m.e.refreshing(context.Background(), m.asked))
 			if !m.e.grantGone(t, grantID) {
 				t.Errorf("grant %s is still in the store while the refresh is in flight", grantID)
 			}
 			h.release()
-			if w := <-h.answered; w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"invalid_grant"`) {
-				t.Errorf("the refresh in flight: %d, want 400 invalid_grant", w.Code)
+			w := <-h.answered
+			var body map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
 			}
-			if revs := m.e.auditEvents(t, "grant_revoked"); len(revs) != 1 || revs[0]["reason"] != m.reason || revs[0]["grant_id"] != grantID {
-				t.Errorf("grant_revoked events %v; want one for grant %s with the reason %q", revs, grantID, m.reason)
+			if w.Code != http.StatusBadRequest || body["error"] != "invalid_grant" || body["access_token"] != nil || body["refresh_token"] != nil {
+				t.Errorf("the refresh in flight: %d %v, want 400 invalid_grant and no token", w.Code, body["error"])
 			}
+			if n := len(m.e.auditEvents(t, "token_issued")); n != issued {
+				t.Errorf("%d tokens audited as issued to the refresh in flight, want 0", n-issued)
+			}
+			m.e.oneAuditEvent(t, "grant_revoked", map[string]any{"reason": m.reason, "grant_id": grantID})
 		})
 	}
+}
+
+// A revocation that lands once the refresh in flight has rotated, before its answer, comes too late
+// to refuse it, and what it answers is dead: the deny list refuses the access token, and the refresh
+// token went with the grant.
+func TestTokensOfAGrantRevokedAsTheyAreIssuedAreDead(t *testing.T) {
+	e := newEnv(t)
+	old := e.offline(t)["refresh_token"].(string)
+	_, body := e.refresh(t, old, "") // old is now a reuse
+	grantID := lastGrant(e.st)
+	revoked := false
+	e.st.AfterCall("RotateRefreshToken", func(context.Context) {
+		if !revoked {
+			revoked = true
+			e.serveIn(context.Background(), formRequest("/token", strings.NewReader(refreshForm(old, clientID).Encode())))
+		}
+	})
+	res, body := e.refresh(t, body["refresh_token"].(string), "")
+	if res.StatusCode != http.StatusOK || !revoked {
+		t.Fatalf("the refresh: %d, revoked as it rotated: %v; want 200 and true", res.StatusCode, revoked)
+	}
+	e.oneAuditEvent(t, "grant_revoked", map[string]any{"reason": reasonRefreshReused, "grant_id": grantID})
+	if e.validNow(t, body["access_token"].(string)) {
+		t.Error("the access token of a revoked grant is accepted")
+	}
+	res, body = e.refresh(t, body["refresh_token"].(string), "")
+	wantOAuthError(t, res, body, http.StatusBadRequest, "invalid_grant")
 }
 
 // The lock is held by one refresh of a grant at a time: the others wait for it, or stop waiting when
