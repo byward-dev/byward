@@ -62,8 +62,10 @@ code that calls a socket (#181).
    - 2026-12-29 (#1176): once the walk has reached the spawned process, each parent link is read again,
      from that process down to the peer, and a changed one refuses. The pidfd pins only the peer: until
      then, on every kernel, an ancestor that exited during the walk, with its PID reused inside the
-     upstream's tree, passed. A process gets a new parent before its old parent's PID is free, so a link
-     that still holds shows that its parent had not exited. A pidfd for each ancestor was not needed.
+     upstream's tree, passed. On Linux a process gets a new parent before its old parent's PID is free,
+     and one older than itself, so a link that still holds shows that its parent had not exited. A pidfd
+     for each ancestor was not needed. On macOS, for development only, that order is not established: the
+     second read narrows the race there and is not shown to close it.
    - Any other peer gets `refused`, logged with its process ID. Its request is read (at most 1 s
      and 64 KiB) before the answer, so its write does not fail with a broken pipe (#244).
 5. **`byward downstream-token [--json]`** is the credential command (#181). It reads only

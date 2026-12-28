@@ -239,11 +239,12 @@ func descends(pid, root int, parent func(int) (int, error)) error {
 
 // unchanged reads again the parent of each process walked, which must still be the next one, and the
 // last one's root. An ancestor that exits during the walk frees its PID for another process, which the
-// walk would take for it (#1176); but its child gets a new parent before the PID is free, and that one is
-// older than the child, so never the PID's next holder. So a link that still holds shows that the parent
-// it names had not exited until then. The links are read from the root down: each then vouches for the
-// process whose own link was read just before it. The peer's own link comes last, and its pidfd, where the
-// kernel has one, is checked after it (stillSame).
+// walk would take for it (#1176). On Linux its child gets a new parent before the PID is free, and that
+// one is older than the child, so never the PID's next holder: a link that still holds shows that the
+// parent it names had not exited until then. On macOS, for development only, that is not established, so
+// there the second read narrows the race and is not shown to close it. The links are read from the root
+// down: each then vouches for the process whose own link was read just before it. The peer's own link
+// comes last, and its pidfd, where the kernel has one, is checked after it (stillSame).
 func unchanged(walked []int, root int, parent func(int) (int, error)) error {
 	want := root
 	for _, pid := range slices.Backward(walked) {
