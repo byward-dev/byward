@@ -266,8 +266,7 @@ func (st *upstreamState) send(c conn, req request, method string, params map[str
 			return response{}, err
 		}
 		if s != nil {
-			res, gone, err := st.call(c, req, s, method, params, limit)
-			st.release(s)
+			res, gone, err := st.callIn(c, req, s, method, params, limit)
 			if !gone {
 				return res, err
 			}
@@ -281,12 +280,7 @@ func (st *upstreamState) send(c conn, req request, method string, params map[str
 		if err != nil {
 			return response{}, err
 		}
-		res, gone, err := st.call(c, req, s, method, params, limit)
-		if res.asked != nil { // parked: the session is in use until the call ends (exchange.close)
-			res.asked.held = true
-			return res, nil
-		}
-		st.release(s)
+		res, gone, err := st.callIn(c, req, s, method, params, limit)
 		if !gone {
 			return res, err
 		}
@@ -297,11 +291,25 @@ func (st *upstreamState) send(c conn, req request, method string, params map[str
 	}
 }
 
-// session is req's caller's open session, opened when there is none. Sessions idle past idleFor
+// callIn is call in s, which session or adopt counted in use. It is released once the call is over,
+// after a panic too: a session left in use is never expired nor evicted. A call that parked keeps it
+// in use until it ends (exchange.close).
+func (st *upstreamState) callIn(c conn, req request, s *legacySession, method string, params map[string]json.RawMessage, limit int64) (res response, gone bool, err error) {
+	defer func() {
+		if res.asked != nil {
+			res.asked.held = true
+			return
+		}
+		st.release(s)
+	}()
+	return st.call(c, req, s, method, params, limit)
+}
+
+// session is req's caller's open session, opened when there is none, and counted in use. Sessions idle past idleFor
 // are closed first, and the least recently used one when the cap is reached. A caller has at most two:
 // one that declared elicitation, for requests whose client answers one, and one that did not, so a
 // client that cannot answer is never asked (Q1 of #976).
-func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
+func (st *upstreamState) session(c conn, req request) (opened *legacySession, err error) {
 	st.mu.Lock()
 	if st.shut { // Close would never end it
 		st.mu.Unlock()
@@ -325,11 +333,15 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 	s.inUse++
 	s.usedBy(req)
 	st.mu.Unlock()
+	defer func() {
+		if opened == nil { // it failed, or panicked
+			st.release(s)
+		}
+	}()
 	st.closeLater(ended)
 	select { // another request of the caller's may be opening it, and the upstream not answering
 	case s.opening <- struct{}{}:
 	case <-req.r.Context().Done():
-		st.release(s)
 		return nil, context.Cause(req.r.Context())
 	}
 	defer func() { <-s.opening }()
@@ -338,11 +350,9 @@ func (st *upstreamState) session(c conn, req request) (*legacySession, error) {
 		shut := st.shut
 		st.mu.Unlock()
 		if shut { // Close found it unopened, and sends it no DELETE
-			st.release(s)
 			return nil, errShut
 		}
 		if err := st.initialize(c, req, s, nil); err != nil {
-			st.release(s)
 			return nil, err
 		}
 	}
@@ -966,7 +976,7 @@ func (st *upstreamState) later(f func()) {
 	st.mu.Lock()
 	if st.shut {
 		st.mu.Unlock()
-		f()
+		_ = contain(st.lifetime, st.c.log, st.c.u.Name, f)
 		return
 	}
 	st.closing.Go(func() { _ = contain(st.lifetime, st.c.log, st.c.u.Name, f) })

@@ -93,7 +93,7 @@ What changed in each byward release, for the operators who run it. The format fo
 ### Fixed
 
 - **A bug that panics while a gateway works in the background no longer ends the whole process** ([#1221](https://github.com/byward-dev/byward/issues/1221)).
-  A gateway lists its upstreams, reads their calls, listens for their changes and retries them on
+  A gateway lists its upstreams, reads their answers, listens for their changes and retries them on
   goroutines of their own, where a panic ended byward: every user's sessions and calls, and its stdio
   processes. Such a panic now ends only that work and is logged without the request: a list leaves the
   upstream out with reason `error`, and a call is answered as its upstream unavailable. No way for a

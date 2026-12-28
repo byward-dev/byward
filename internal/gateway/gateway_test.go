@@ -679,7 +679,7 @@ func TestAnUpstreamWhoseHandlerPanicsIsLeftOutNotFatal(t *testing.T) {
 	}
 }
 
-// A panic anywhere in a list's fan-out goroutine, outside the upstream's handler too, leaves that
+// A panic in a list's fan-out goroutine, outside the upstream's handler, leaves that
 // upstream out with reason error, and never ends the process: no server recoverer covers the
 // goroutine (#1221). Its log line has the panic's value and nothing of the request.
 func TestAPanicInAListsFanOutLeavesTheUpstreamOutNotFatal(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,37 +25,12 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/gosource"
+	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// panicLog is a log that counts its "panic" lines, and panics itself at the first line whose message
-// is on.
-type panicLog struct {
-	on      string
-	mu      sync.Mutex
-	panics  int
-	tripped bool
-}
-
-func (l *panicLog) Enabled(context.Context, slog.Level) bool { return true }
-func (l *panicLog) WithAttrs([]slog.Attr) slog.Handler       { return l }
-func (l *panicLog) WithGroup(string) slog.Handler            { return l }
-func (l *panicLog) Handle(_ context.Context, r slog.Record) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if r.Message == "panic" {
-		l.panics++
-	}
-	if l.on != "" && r.Message == l.on && !l.tripped {
-		l.tripped = true
-		panic("bug in a log line")
-	}
-	return nil
-}
-
-func (l *panicLog) count() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.panics
+// panics is how many "panic" lines log has.
+func panics(log interface{ String() string }) int {
+	return strings.Count(log.String(), `"msg":"panic"`)
 }
 
 // panicsAt is a Revoked that panics at its nth call, and otherwise revokes nothing.
@@ -93,14 +69,14 @@ func TestContainEndsAPanicAsAnError(t *testing.T) {
 // A 2025-11-25 client's initialize is answered when opening a session with one upstream panics.
 func TestAPanicOpeningAnUpstreamSessionLeavesInitializeAnswered(t *testing.T) {
 	l := &fakelegacy.Upstream{}
-	logs := &panicLog{}
+	logs := &logsink.Buffer{}
 	g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), l, func(c *Config) {
-		c.Log, c.Upstreams[1].URL = slog.New(logs), "https://a.example/mcp" // a URL: a stdio upstream gets no session
+		c.Log, c.Upstreams[1].URL = slog.New(slog.NewJSONHandler(logs, nil)), "https://a.example/mcp" // a URL: a stdio upstream gets no session
 	})
 	g.c.Upstreams[1].st = nil
 	w := legacyPost(g, "a", "", initializeBody)
-	if w.Code != http.StatusOK || logs.count() == 0 {
-		t.Fatalf("initialize answered %d with %d panics logged, want 200 and the panic", w.Code, logs.count())
+	if w.Code != http.StatusOK || panics(logs) == 0 {
+		t.Fatalf("initialize answered %d with %d panics logged, want 200 and the panic", w.Code, panics(logs))
 	}
 	if up := sealedState(t, g, w.Header().Get("Mcp-Session-Id")).Up; up["l"].ID == "" {
 		t.Errorf("sealed sessions %v, want the other upstream's", up)
@@ -109,26 +85,26 @@ func TestAPanicOpeningAnUpstreamSessionLeavesInitializeAnswered(t *testing.T) {
 
 // A call whose stream's reader panics is answered as its upstream unavailable, and does not hang.
 func TestAPanicReadingACallsStreamEndsTheCall(t *testing.T) {
-	logs := &panicLog{}
+	logs := &logsink.Buffer{}
 	g := legacyUpGateway(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "roots/list"}, func(c *Config) {
-		c.Log = slog.New(logs)
+		c.Log = slog.New(slog.NewJSONHandler(logs, nil))
 		c.AskRefused = func(*http.Request, string, string, string) { panic("bug in AskRefused") }
 	})
 	res := callResult(g, "s", "l_x", time.Time{})
-	if res["isError"] != true || logs.count() != 1 {
-		t.Errorf("result %v with %d panics logged, want an error result and one", res, logs.count())
+	if res["isError"] != true || panics(logs) != 1 {
+		t.Errorf("result %v with %d panics logged, want an error result and one", res, panics(logs))
 	}
 }
 
 // A keep-alive that panics frees the stream for the call's answer.
 func TestAPanicInAKeepAliveLeavesTheAnswerWritten(t *testing.T) {
-	logs := &panicLog{}
+	logs := &logsink.Buffer{}
 	w := &keepAlivePanics{lockedRecorder: lockedRecorder{header: http.Header{}}}
-	cs := &clientStream{w: w, ctx: t.Context(), id: json.RawMessage(`1`), every: time.Millisecond, log: slog.New(logs)}
+	cs := &clientStream{w: w, ctx: t.Context(), id: json.RawMessage(`1`), every: time.Millisecond, log: slog.New(slog.NewJSONHandler(logs, nil))}
 	if err := cs.relay("l", []byte(`{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{}}`)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return logs.count() == 1 })
+	waitFor(t, func() bool { return panics(logs) == 1 })
 	answered := make(chan error, 1)
 	go func() {
 		_, err := cs.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
@@ -154,13 +130,18 @@ func (w *keepAlivePanics) Write(p []byte) (int, error) {
 	return w.lockedRecorder.Write(p)
 }
 
-// Work sent to the background that panics ends alone, and close still waits it out.
+// Work sent to the background that panics ends alone, and close still waits it out; so does work sent
+// once close began, which runs at once.
 func TestAPanicInABackgroundCloseEndsAlone(t *testing.T) {
-	logs := &panicLog{}
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{}, func(c *Config) { c.Log = slog.New(logs) })
+	logs := &logsink.Buffer{}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{}, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(logs, nil)) })
 	g.states["l"].later(func() { panic("bug in a close") })
-	if err := g.Close(t.Context()); err != nil || logs.count() != 1 {
-		t.Errorf("Close: %v with %d panics logged, want none and one", err, logs.count())
+	if err := g.Close(t.Context()); err != nil || panics(logs) != 1 {
+		t.Errorf("Close: %v with %d panics logged, want none and one", err, panics(logs))
+	}
+	g.states["l"].later(func() { panic("bug in a late close") })
+	if panics(logs) != 2 {
+		t.Errorf("%d panics logged after work sent past Close, want 2", panics(logs))
 	}
 }
 
@@ -170,9 +151,9 @@ func TestAPanicInARetryLoopLetsAnotherStart(t *testing.T) {
 	b.failNext(2)
 	g, _, end := retryGateway(t, b)
 	defer end()
-	logs := &panicLog{}
+	logs := &logsink.Buffer{}
 	var detached atomic.Int64
-	g.c.Log, g.c.RetryFirst = slog.New(logs), time.Millisecond
+	g.c.Log, g.c.RetryFirst = slog.New(slog.NewJSONHandler(logs, nil)), time.Millisecond
 	g.c.Detach = func(ctx context.Context) context.Context {
 		if detached.Add(1) == 1 {
 			panic("bug in Detach")
@@ -181,7 +162,7 @@ func TestAPanicInARetryLoopLetsAnotherStart(t *testing.T) {
 	}
 	pending := func() int { g.retries.mu.Lock(); defer g.retries.mu.Unlock(); return len(g.retries.pending) }
 	post(g, "tools/list", "", time.Time{})
-	waitFor(t, func() bool { return logs.count() == 1 && pending() == 0 })
+	waitFor(t, func() bool { return panics(logs) == 1 && pending() == 0 })
 	post(g, "tools/list", "", time.Time{})
 	waitFor(t, func() bool { return detached.Load() == 2 && pending() == 0 }) // it answered the second loop
 }
@@ -192,25 +173,25 @@ func TestAPanicInARecoveryNoticeEndsAlone(t *testing.T) {
 	b.failNext(1)
 	g, _, end := retryGateway(t, b)
 	defer end()
-	logs := &panicLog{}
-	g.c.Log, g.c.RetryFirst = slog.New(logs), time.Hour
+	logs := &logsink.Buffer{}
+	g.c.Log, g.c.RetryFirst = slog.New(slog.NewJSONHandler(logs, nil)), time.Hour
 	g.c.noticeStarts = func(string) { panic("bug in a notice") }
 	post(g, "tools/list", "", time.Time{})
 	_, out := post(g, "tools/list", "", time.Time{})
 	if got := listed(t, Tools, out); !slices.Equal(got, []string{"a_x", "b_y"}) {
 		t.Errorf("tools %v, want both upstreams'", got)
 	}
-	waitFor(t, func() bool { return logs.count() == 1 })
+	waitFor(t, func() bool { return panics(logs) == 1 })
 }
 
 // A session's GET listener that panics is started again by the session's next request.
 func TestAPanicInAGETListenerIsStartedAgainByTheNextRequest(t *testing.T) {
 	l := &fakelegacy.Upstream{Notices: make(chan string)}
-	logs := &panicLog{}
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Log, c.Revoked = slog.New(logs), panicsAt(1) })
+	logs := &logsink.Buffer{}
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(c *Config) { c.Log, c.Revoked = slog.New(slog.NewJSONHandler(logs, nil)), panicsAt(1) })
 	t.Cleanup(func() { _ = g.Close(context.Background()) })
 	post(g, "tools/list", "", time.Time{})
-	waitFor(t, func() bool { return logs.count() == 1 && !listening(g, "l") })
+	waitFor(t, func() bool { return panics(logs) == 1 && !listening(g, "l") })
 	post(g, "tools/list", "", time.Time{})
 	waitFor(t, func() bool { _, _, open := getState(l); return open == 1 })
 }
@@ -225,20 +206,33 @@ func TestAPanicInAnUpstreamListenOpensAnother(t *testing.T) {
 	}{{"in its loop", 1, 1}, {"in the check of its token", 2, 2}} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &listenedUpstream{}
-			logs := &panicLog{}
+			logs := &logsink.Buffer{}
 			g, _ := listenedGateway(t, f, time.Minute, func(cfg *Config) {
-				cfg.Log, cfg.Revoked, cfg.keepAlive = slog.New(logs), panicsAt(c.at), 5*time.Millisecond
+				cfg.Log, cfg.Revoked, cfg.keepAlive = slog.New(slog.NewJSONHandler(logs, nil)), panicsAt(c.at), 5*time.Millisecond
 			})
 			holdAs(t, g, "alice", time.Hour)
-			waitFor(t, func() bool { s, open := f.state(); return len(s) == c.want && open == 1 && logs.count() == 1 })
+			waitFor(t, func() bool { s, open := f.state(); return len(s) == c.want && open == 1 && panics(logs) == 1 })
 		})
 	}
 }
 
-// panicsTaking is a relay whose first TakeAnswers for each replica panics.
+// panicsTaking is a relay whose first TakeAnswers for each replica panics. asked are the contexts its
+// Wakeups were asked in, of each replica's pick-ups in turn.
 type panicsTaking struct {
 	store.Relay
 	taken sync.Map
+	mu    sync.Mutex
+	asked map[string][]context.Context
+}
+
+func (r *panicsTaking) Wakeups(ctx context.Context, owner string) <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.asked == nil {
+		r.asked = map[string][]context.Context{}
+	}
+	r.asked[owner] = append(r.asked[owner], ctx)
+	return r.Relay.Wakeups(ctx, owner)
 }
 
 func (r *panicsTaking) TakeAnswers(ctx context.Context, owner string, now time.Time, limit int) ([]store.RelayAnswer, error) {
@@ -249,16 +243,22 @@ func (r *panicsTaking) TakeAnswers(ctx context.Context, owner string, now time.T
 }
 
 // The pick-up of relayed answers goes on after a panic: an answer given at another replica still
-// resumes its call.
+// resumes its call, and the pick-up that panicked no longer waits for wakeups.
 func TestAPanicInTheRelaysPickUpDoesNotEndIt(t *testing.T) {
 	clock := fakeclock.New(time.Now())
-	logs := &panicLog{}
-	owner, other := replicas(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create"}, &panicsTaking{Relay: memory.New()}, func(c *Config) { c.Log = slog.New(logs) })
+	logs := &logsink.Buffer{}
+	relay := &panicsTaking{Relay: memory.New()}
+	owner, other := replicas(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(logs, nil)) })
 	state := park(t, owner, "tid:oid")
-	waitFor(t, func() bool { return logs.count() == 2 }) // each replica's
+	waitFor(t, func() bool { return panics(logs) == 2 }) // each replica's
 	out := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
 	if res, _ := out["result"].(map[string]any); res == nil || res["isError"] == true {
 		t.Errorf("the relayed answer got %v, want the call's result", out)
+	}
+	relay.mu.Lock()
+	defer relay.mu.Unlock()
+	if asked := relay.asked[owner.replica]; len(asked) < 2 || asked[0].Err() == nil || asked[1].Err() != nil {
+		t.Errorf("the owner's pick-up asked for wakeups %d times; want the first ended and the second not", len(asked))
 	}
 }
 
@@ -274,12 +274,12 @@ func TestAPanicResumingARelayedCallEndsItAndAnswersTheWaitingReplica(t *testing.
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
-			logs := &panicLog{on: "gateway upstream unavailable"} // what the resume logs in both
-			owner, other := replicas(t, clock, c.l, memory.New(), func(cfg *Config) { cfg.Log, cfg.MaxCallBytes = slog.New(logs), 4096 })
+			logs := logsink.NewWatch(func(p []byte) bool { return bytes.Contains(p, []byte("gateway upstream unavailable")) }, func() { panic("bug in a log line") }) // what the resume logs in both
+			owner, other := replicas(t, clock, c.l, memory.New(), func(cfg *Config) { cfg.Log, cfg.MaxCallBytes = slog.New(slog.NewJSONHandler(logs, nil)), 4096 })
 			state := park(t, owner, "tid:oid")
 			out := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
-			if res, _ := out["result"].(map[string]any); res["isError"] != true || logs.count() != 1 {
-				t.Errorf("the waiting replica got %v with %d panics logged, want its upstream unavailable and one", out, logs.count())
+			if res, _ := out["result"].(map[string]any); res["isError"] != true || panics(logs) != 1 {
+				t.Errorf("the waiting replica got %v with %d panics logged, want its upstream unavailable and one", out, panics(logs))
 			}
 			endedAtUpstream(t, c.l)
 			st := owner.states["l"]
@@ -289,6 +289,138 @@ func TestAPanicResumingARelayedCallEndsItAndAnswersTheWaitingReplica(t *testing.
 				if s.inUse != 0 {
 					t.Errorf("a session is in use %d times after its call ended, want 0", s.inUse)
 				}
+			}
+		})
+	}
+}
+
+// donePanics is a request's context whose Done panics at its nth call: a bug while a request uses its
+// session with the upstream.
+type donePanics struct {
+	context.Context
+	left *int
+}
+
+func (c donePanics) Done() <-chan struct{} {
+	if *c.left--; *c.left == 0 {
+		panic("bug in Done")
+	}
+	return c.Context.Done()
+}
+
+// A panic while a request uses its session leaves it in use by none, so it is still expired and
+// evicted, and open to the caller's next request.
+func TestAPanicInASessionLeavesItInUseByNone(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		at   int // which Done panics: session's own, then call's
+	}{{"as it waits for the session", 1}, {"as it sends the call", 2}} {
+		t.Run(c.name, func(t *testing.T) {
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{}, func(*Config) {})
+			post(g, "tools/list", "", time.Time{}) // opens the session
+			st := g.states["l"]
+			if len(st.sessions) != 1 {
+				t.Fatalf("%d sessions, want 1", len(st.sessions))
+			}
+			for key, s := range st.sessions {
+				r := httptest.NewRequest(http.MethodPost, "/", nil)
+				r = r.WithContext(donePanics{r.Context(), &c.at})
+				err := contain(t.Context(), slog.New(slog.DiscardHandler), "l", func() { _, _ = st.send(st.c, request{r: r, caller: key}, "tools/list", nil, 1<<20) })
+				if !errors.Is(err, errPanicked) || s.inUse != 0 || len(s.opening) != 0 {
+					t.Errorf("%v, the session in use %d times, being opened by %d; want a panic, none and none", err, s.inUse, len(s.opening))
+				}
+			}
+		})
+	}
+}
+
+// A panic as a left-out upstream is recorded (audit, metrics) does not end the process: the list is
+// served without it.
+func TestAPanicRecordingALeftOutUpstreamLeavesTheListServed(t *testing.T) {
+	b := &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway}
+	b.failNext(1)
+	g, _, end := retryGateway(t, b)
+	defer end()
+	g.c.Omitted = func(*http.Request, *Kind, string, string) { panic("bug in Omitted") }
+	_, out := post(g, "tools/list", "", time.Time{})
+	if got := listed(t, Tools, out); !slices.Equal(got, []string{"a_x"}) {
+		t.Errorf("tools %v, want a_x alone", got)
+	}
+}
+
+// An upstream left out by a panic is as one that failed its list: its last tools leave the list, a call
+// to one is answered as its upstream unavailable, not as an unknown tool.
+func TestAPanicInAListKeepsTheUpstreamsLastToolsKnown(t *testing.T) {
+	g, _, end := retryGateway(t, &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway})
+	defer end()
+	now := time.Now()
+	g.c.Now = func() time.Time { return now }
+	post(g, "tools/list", "", time.Time{})
+	g.c.Listed = func(_ *Kind, u string, _ []string) {
+		if u == "b" {
+			panic("bug in Listed")
+		}
+	}
+	now = now.Add(2 * g.c.CacheFor)
+	_, out := post(g, "tools/list", "", time.Time{})
+	if got := listed(t, Tools, out); !slices.Equal(got, []string{"a_x"}) {
+		t.Errorf("tools %v, want a_x alone", got)
+	}
+	g.lists.expire("", "b", Tools)
+	_, out = post(g, "tools/call", `"name":"b_y"`, time.Time{})
+	if res, _ := out["result"].(map[string]any); res["isError"] != true {
+		t.Errorf("a call of b_y got %v, want its upstream unavailable", out)
+	}
+}
+
+// A list that panics is retried in the background, as one the upstream failed.
+func TestAListThatPanicsIsRetried(t *testing.T) {
+	g, _, end := retryGateway(t, &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway})
+	defer end()
+	g.c.RetryFirst = time.Hour
+	g.c.Upstreams[1].st = nil
+	post(g, "tools/list", "", time.Time{})
+	g.retries.mu.Lock()
+	defer g.retries.mu.Unlock()
+	if n := len(g.retries.pending); n != 1 {
+		t.Errorf("%d retry loops, want 1", n)
+	}
+}
+
+// alwaysPanicsTaking is a relay whose every TakeAnswers panics.
+type alwaysPanicsTaking struct{ store.Relay }
+
+func (alwaysPanicsTaking) TakeAnswers(context.Context, string, time.Time, int) ([]store.RelayAnswer, error) {
+	panic("bug in TakeAnswers")
+}
+
+// A loop that panics each time waits before it goes on, so a lasting bug neither spins nor floods the
+// log.
+func TestALoopThatKeepsPanickingWaitsBetweenPanics(t *testing.T) {
+	logs := &logsink.Buffer{}
+	log := slog.New(slog.NewJSONHandler(logs, nil))
+	for _, c := range []struct {
+		name  string
+		start func(t *testing.T)
+		want  int
+	}{
+		{"an upstream listen", func(t *testing.T) {
+			g, _ := listenedGateway(t, &listenedUpstream{}, time.Minute, func(c *Config) {
+				c.Log, c.RetryMax, c.Revoked = log, time.Hour, func(resource.Identity) bool { panic("bug in Revoked") }
+			})
+			holdAs(t, g, "alice", time.Hour)
+		}, 1},
+		{"the relay's pick-up, of two replicas", func(t *testing.T) {
+			replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{}, alwaysPanicsTaking{memory.New()}, func(c *Config) { c.Log, c.RelayPoll = log, time.Hour })
+		}, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			before := panics(logs)
+			c.start(t)
+			waitFor(t, func() bool { return panics(logs)-before == c.want })
+			time.Sleep(50 * time.Millisecond) // a loop that did not wait would panic thousands of times
+			if n := panics(logs) - before; n != c.want {
+				t.Errorf("%d panics, want %d", n, c.want)
 			}
 		})
 	}

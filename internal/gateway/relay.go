@@ -244,7 +244,8 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, erro
 // pickUp takes the answers relayed to this replica's parked calls until the gateway's lifetime
 // ends: at each wakeup, and every RelayPoll.
 func (g *Gateway) pickUp() {
-	ctx := g.relayed.ctx
+	ctx, cancel := context.WithCancel(g.relayed.ctx)
+	defer cancel() // after a panic too: the pick-up that follows asks for wakeups of its own
 	wake := g.c.Relay.Wakeups(ctx, g.replica)
 	tick := time.NewTicker(g.c.RelayPoll)
 	defer tick.Stop()
