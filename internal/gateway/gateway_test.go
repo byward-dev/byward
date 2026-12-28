@@ -679,6 +679,39 @@ func TestAnUpstreamWhoseHandlerPanicsIsLeftOutNotFatal(t *testing.T) {
 	}
 }
 
+// A panic anywhere in a list's fan-out goroutine, outside the upstream's handler too, leaves that
+// upstream out with reason error, and never ends the process: no server recoverer covers the
+// goroutine (#1221). Its log line has the panic's value and nothing of the request.
+func TestAPanicInAListsFanOutLeavesTheUpstreamOutNotFatal(t *testing.T) {
+	for _, c := range []struct {
+		name, value string
+		inject      func(*Gateway)
+	}{
+		{"before the upstream is asked", "nil pointer dereference", func(g *Gateway) { g.c.Upstreams[1].st = nil }},
+		{"once the upstream has answered", "bug in Listed", func(g *Gateway) {
+			g.c.Listed = func(_ *Kind, u string, _ []string) {
+				if u == "b" {
+					panic("bug in Listed")
+				}
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g, ev := newGateway(t, time.Now, &fakeUpstream{name: "a", tools: []string{"x"}}, &fakeUpstream{name: "b", tools: []string{"y"}})
+			var logs bytes.Buffer
+			g.c.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+			c.inject(g)
+			_, out := postAs(g, "user", "canary-subject", "tools/list", `"canary":"canary-param"`, time.Time{})
+			if !slices.Equal(listed(t, Tools, out), []string{"a_x"}) || !slices.Equal(ev.omitted, []string{"b: " + OmittedError}) {
+				t.Errorf("tools %v, omitted %v; want a_x alone, and b: %s", listed(t, Tools, out), ev.omitted, OmittedError)
+			}
+			if l := logs.String(); !strings.Contains(l, `"msg":"panic"`) || !strings.Contains(l, c.value) || strings.Contains(l, "canary") || strings.Contains(l, "client-token") {
+				t.Errorf("want a panic line with %q and nothing of the request:\n%s", c.value, l)
+			}
+		})
+	}
+}
+
 // A call does not wait for a down upstream's list again while its failed list is cached: one dead
 // server slows no one else's calls (§5), and it is asked again only when the cache runs out.
 func TestACallDoesNotWaitForADownUpstreamAgain(t *testing.T) {
