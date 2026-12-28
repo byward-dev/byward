@@ -59,9 +59,8 @@ func (g *Gateway) holdListens(req request) (release func()) {
 
 // holdListen holds req's caller's listen to the upstream, starting it unless it runs, and returns
 // its release. A stdio upstream gets none, as it gets no GET listener (listener.go): its list changes
-// reach clients when their lists expire. Nor does a caller with none running at an upstream that
-// refused a listen within eraFor (one running waits out eraFor, and a stream joins it), nor any once
-// Close began.
+// reach clients when their lists expire. Nor does any once Close began. A listen started within
+// eraFor of the upstream refusing one waits out eraFor before it asks (listenUpstream).
 func (st *upstreamState) holdListen(req request) (release func()) {
 	id, authed := resource.IdentityFrom(req.r.Context())
 	st.mu.Lock()
@@ -71,9 +70,6 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 	}
 	l := st.listens[req.caller]
 	if l == nil {
-		if !st.noListenAt.IsZero() && st.now().Sub(st.noListenAt) < st.eraFor {
-			return func() {}
-		}
 		// The caller's identity, past the stream that started it, as listDetached's (retry.go); this
 		// is the 2nd copy.
 		base := context.WithoutCancel(req.r.Context())
@@ -84,8 +80,8 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 		stop := context.AfterFunc(st.lifetime, cancel)
 		l = &upstreamListen{authed: authed, stop: func() { stop(); cancel() }}
 		st.listens[req.caller] = l
-		sub := req
-		sub.r = req.r.WithContext(ctx)
+		sub := req // past the stream's handler: none of its writers, only what a listen sends
+		sub.r, sub.client, sub.relay = req.r.WithContext(ctx), nil, nil
 		st.listeners.Go(func() {
 			defer st.unhold(req.caller, l)
 			st.listenUpstream(ctx, sub, l)
@@ -123,8 +119,9 @@ func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 }
 
 // listenUpstream runs l, req's caller's listen to the upstream, until ctx ends (its last stream's
-// release, Close, or shutdown) or the upstream is no longer a 2026-07-28 one; one that refuses
-// listens is asked again after eraFor, so a stream that stays open is not cut off for good. Each
+// release, Close, or shutdown) or the upstream is no longer a 2026-07-28 one. An upstream that
+// refused a listen, this caller's or another's, is not asked within eraFor of it, and asked again
+// after, so a stream that stays open is not cut off for good. Each
 // listen carries a token of the caller's streams that byward acts for (acting), and ends at the
 // keepAlive after that token does. While byward acts for none, none is opened, and acting is asked
 // again after the backoff: those streams end of themselves, and a deny list that could not be read
@@ -137,6 +134,16 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 		id, authed, ok := st.acting(l)
 		if !ok {
 			if !pause(ctx, wait.failed()) {
+				return
+			}
+			continue
+		}
+		st.mu.Lock()
+		left := st.eraFor - st.now().Sub(st.noListenAt)
+		refusing := !st.noListenAt.IsZero() && left > 0
+		st.mu.Unlock()
+		if refusing {
+			if !pause(ctx, left) {
 				return
 			}
 			continue
@@ -158,10 +165,7 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 			st.noListenAt = st.now()
 			st.mu.Unlock()
 			st.c.log.Info("a gateway upstream refused subscriptions/listen; its list changes reach clients when their lists expire until it is asked again", "upstream", st.c.u.Name)
-			if !pause(ctx, st.eraFor) {
-				return
-			}
-			continue
+			continue // the check above waits out eraFor
 		}
 		if time.Since(began) >= st.retryMax {
 			wait.reset()

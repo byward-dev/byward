@@ -56,7 +56,7 @@ func (f *listenedUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case bytes.Contains(body, []byte(`"server/discover"`)) && f.legacy:
 		http.Error(w, "no session", http.StatusBadRequest)
 		return
-	case bytes.Contains(body, []byte(`"server/discover"`)):
+	case bytes.Contains(body, []byte(`"server/discover"`)): // as modern answers it (gateway_test.go); this is the 2nd copy
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"]}}`))
 		return
 	case !bytes.Contains(body, []byte(`"subscriptions/listen"`)):
@@ -702,4 +702,19 @@ func TestAnUpstreamListenAnsweredWithAnErrorOnItsOpenStreamIsAskedAgain(t *testi
 	g, _ := listenedGateway(t, h, time.Hour, nil)
 	holdAs(t, g, "alice", time.Hour)
 	waitFor(t, func() bool { return listens.Load() >= 3 })
+}
+
+// Another caller's stream opened within EraFor of an upstream refusing a listen is not asked then,
+// and is asked once EraFor has passed: the refusal does not cut it off for the stream's life.
+func TestAnotherCallersStreamOpenedWithinEraForIsAskedAfterIt(t *testing.T) {
+	f := &listenedUpstream{refuse: http.StatusMethodNotAllowed}
+	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
+	_, closeAlice := opened(t, srv, "alice")
+	waitFor(t, func() bool { return !refusedAt(g).IsZero() })
+	opened(t, srv, "bob")
+	closeAlice()
+	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice"}) {
+		t.Fatalf("listens of %v within EraFor, want alice's alone", subjects)
+	}
+	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "bob"}) })
 }
