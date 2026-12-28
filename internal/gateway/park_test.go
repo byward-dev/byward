@@ -235,41 +235,26 @@ func refusedState(out map[string]any) string {
 func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-	var mu sync.Mutex
-	var told []string
-	tell := func(c *Config) {
-		c.StateRefused = func(_ *http.Request, k *Kind, reason string) {
-			mu.Lock()
-			defer mu.Unlock()
-			told = append(told, k.Noun+" "+reason)
-		}
-	}
-	taken := func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		got := told
-		told = nil
-		return got
-	}
-	g := legacyUpGateway(t, clock, l, withParks(t, clock), tell)
+	g, ev := legacyUpGatewayEvents(t, clock, l, withParks(t, clock))
 	state := park(t, g, "tid:oid")
 	tampered := state[:len(state)-2] + map[bool]string{true: "AA", false: "AB"}[strings.HasSuffix(state, "AB")]
-	noParks := legacyUpGateway(t, clock, l, tell)
+	noParks, noParksEv := legacyUpGatewayEvents(t, clock, l)
 	for _, c := range []struct {
 		name    string
 		g       http.Handler
+		ev      *events
 		subject string
 		method  string
 		params  string
 		reason  string
 		told    string
 	}{
-		{"another caller", g, "tid:other", "tools/call", resumeParams(state, "1"), StateOtherCaller, "tool other_caller"},
-		{"another tool", g, "tid:oid", "tools/call", strings.Replace(resumeParams(state, "1"), "l_x", "a_x", 1), StateOtherCall, "tool other_tool"},
-		{"another method", g, "tid:oid", "prompts/get", resumeParams(state, "1"), StateOtherCall, "prompt other_tool"},
-		{"a tampered state", g, "tid:oid", "tools/call", resumeParams(tampered, "1"), StateUnreadable, "tool unreadable"},
-		{"a state that is not one", g, "tid:oid", "tools/call", resumeParams("byw_rs_x", "1"), StateUnreadable, "tool unreadable"},
-		{"a gateway without parks", noParks, "tid:oid", "tools/call", resumeParams(state, "1"), StateUnreadable, "tool unreadable"},
+		{"another caller", g, ev, "tid:other", "tools/call", resumeParams(state, "1"), StateOtherCaller, "tool other_caller"},
+		{"another tool", g, ev, "tid:oid", "tools/call", strings.Replace(resumeParams(state, "1"), "l_x", "a_x", 1), StateOtherCall, "tool other_tool"},
+		{"another method", g, ev, "tid:oid", "prompts/get", resumeParams(state, "1"), StateOtherCall, "prompt other_tool"},
+		{"a tampered state", g, ev, "tid:oid", "tools/call", resumeParams(tampered, "1"), StateUnreadable, "tool unreadable"},
+		{"a state that is not one", g, ev, "tid:oid", "tools/call", resumeParams("byw_rs_x", "1"), StateUnreadable, "tool unreadable"},
+		{"a gateway without parks", noParks, noParksEv, "tid:oid", "tools/call", resumeParams(state, "1"), StateUnreadable, "tool unreadable"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sent := len(l.SentFrom(0))
@@ -277,7 +262,7 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 			if reason := refusedState(out); code != http.StatusOK || reason != c.reason {
 				t.Errorf("answered %d %v, want 200 and -32602 with reason %s", code, out, c.reason)
 			}
-			if got := taken(); !slices.Equal(got, []string{c.told}) {
+			if got := c.ev.takeStateRefused(); !slices.Equal(got, []string{c.told}) {
 				t.Errorf("StateRefused was told %q, want [%s]", got, c.told)
 			}
 			if len(l.SentFrom(sent)) != 0 {
@@ -295,7 +280,7 @@ func TestAStateResumesOnlyItsOwnCallersCall(t *testing.T) {
 	if text := answerText(served(g, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))); !strings.HasPrefix(text, "s1:x:") || !strings.Contains(text, `"n":1`) {
 		t.Errorf("the caller's own answer, after the refusals, answered %s; want the call's result", text)
 	}
-	if got := taken(); len(got) != 0 {
+	if got := ev.takeStateRefused(); len(got) != 0 {
 		t.Errorf("StateRefused was told %q of malformed answers and the call's own, want nothing", got)
 	}
 }

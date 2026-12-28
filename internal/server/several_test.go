@@ -292,6 +292,17 @@ func (e *severalEnv) tokenFor(res string) (access, refresh string) {
 	return e.redeem(code, "")
 }
 
+// anotherUsersToken signs in as a new user of the fake IdP, who from then on is the one signing in,
+// for the resource res and returns their access token.
+func (e *severalEnv) anotherUsersToken(res string) string {
+	e.t.Helper()
+	other := e.fake.User()
+	other.OID = fakeidp.NewGUID()
+	e.fake.Set(fakeidp.WithUser(other))
+	access, _ := e.tokenFor(res)
+	return access
+}
+
 // call posts an MCP request with the bearer token to the resource URL res and returns the response.
 func (e *severalEnv) call(res, bearer string) *httptest.ResponseRecorder {
 	e.t.Helper()

@@ -175,6 +175,7 @@ type events struct {
 	omitted, routed, hidden []string
 	omittedFrom             []string // the list method each omission was of
 	refused                 []string // each request of an upstream's byward refused: "<upstream> <method> <reason>"
+	stateRefused            []string // each requestState of byward's that resumed nothing: "<noun> <reason>"
 	fannedOut               int
 }
 
@@ -197,7 +198,10 @@ func newGateway(t testing.TB, now func() time.Time, ups ...*fakeUpstream) (*Gate
 			ev.add(&ev.omitted, u+": "+reason)
 			ev.add(&ev.omittedFrom, k.List())
 		},
-		Routed:    func(_ *http.Request, _ *Kind, u, name, _ string) { ev.add(&ev.routed, u+"/"+name) },
+		Routed: func(_ *http.Request, _ *Kind, u, name, _ string) { ev.add(&ev.routed, u+"/"+name) },
+		StateRefused: func(_ *http.Request, k *Kind, reason string) {
+			ev.add(&ev.stateRefused, k.Noun+" "+reason)
+		},
 		Hidden:    func(k *Kind, u, name string) { ev.add(&ev.hidden, k.Noun+" "+u+"/"+name) },
 		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() },
 		AskRefused: func(_ *http.Request, u, method, reason string) {
@@ -1024,4 +1028,20 @@ func (e *events) refusals() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.refused)
+}
+
+// takeStateRefused is what StateRefused was told since the last take, and forgets it.
+func (e *events) takeStateRefused() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	told := e.stateRefused
+	e.stateRefused = nil
+	return told
+}
+
+// recorded is a copy of one of e's lists, read under its lock.
+func (e *events) recorded(list *[]string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(*list)
 }

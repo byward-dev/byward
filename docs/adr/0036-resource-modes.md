@@ -14,7 +14,8 @@
   where tool groups place a tool, the instructions, the name-length warning); amended 2026-12-18
   (#971, after #970: §14, no GET listener in a stdio upstream's session); amended 2026-12-18 (#1011:
   §6, resource URIs inside results); amended 2026-12-18 (#978: §3, the last build step); amended
-  2026-12-27 (#1053: §14, a cap refusal's reason is `busy`)
+  2026-12-27 (#1053: §14, a cap refusal's reason is `busy`); amended 2026-12-28 (#1184: §15, a
+  refused `requestState` is audited as a failure)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -740,6 +741,12 @@ decides something):
       narrow exception: the gateway reads a request's JSON-RPC method and its tool, prompt or resource
       name from the body, and logs and the audit take only these two from it. Nothing else of a body,
       arguments and results included, reaches a log or the audit.
+    - _Amended 2026-12-28 (#1184):_ a call whose `requestState` of byward's resumes nothing (§3 as
+      amended) is audited as a failure with reason `request_state_` and the refusal's reason
+      (`unreadable`, which another resource's state is, `other_caller`, `other_tool` or `expired`). It
+      keeps the method and name the body gives, and names no upstream: the call reached none. A relayed
+      answer the holding replica took and gave no outcome for may have reached its upstream, so its
+      record keeps the routing.
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
     - **In-flight cap** (amended 2026-12-12, #917)**:** ADR-0018 §7's cap stays per upstream. Each
       upstream's handler in a gateway resource is wrapped with the same `admit` as a direct resource, its

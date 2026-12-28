@@ -142,10 +142,7 @@ func TestAGatewayResourcesProcessCapCountsAllItsStdioUpstreams(t *testing.T) {
 	if recs := auditRecords(t, e.logs.String(), "process_evicted"); len(recs) != 0 {
 		t.Fatalf("one user's list evicted %v", recs)
 	}
-	other := e.fake.User()
-	other.OID = fakeidp.NewGUID()
-	e.fake.Set(fakeidp.WithUser(other))
-	second, _ := e.tokenFor(gatewayResource)
+	second := e.anotherUsersToken(gatewayResource)
 	e.gatewayProbe(second, "a", "env", "")
 	if rec := awaitAuditRecord(t, e.logs.String, "process_evicted"); rec["reason"] != "resource_cap" || rec["resource"] != "g" || !slices.Contains([]any{"a", "b"}, rec["upstream"]) {
 		t.Errorf("eviction audited with reason %v, resource %v and upstream %v, want resource_cap, g and a or b", rec["reason"], rec["resource"], rec["upstream"])
@@ -267,10 +264,7 @@ func TestAListRefusedByAFullProcessCapLeavesItsUpstreamOutAsBusy(t *testing.T) {
 	for _, tool := range []string{"a_elicit", "b_elicit"} {
 		parkedState(t, answerMap(t, e.modern(access, "tools/call", tool, declaresElicitation)))
 	}
-	other := e.fake.User()
-	other.OID = fakeidp.NewGUID()
-	e.fake.Set(fakeidp.WithUser(other))
-	second, _ := e.tokenFor(gatewayResource)
+	second := e.anotherUsersToken(gatewayResource)
 	if got := readAnswer(t, e.modern(second, "tools/list", "")).toolNames(); len(got) != 0 {
 		t.Fatalf("another user's list with every process held: %v, want none", got)
 	}

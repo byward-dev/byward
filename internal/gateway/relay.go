@@ -103,8 +103,11 @@ func (g *Gateway) open(raw []byte) ([]byte, error) {
 
 // relayAnswer puts the client's answer to the call c resumes, held at another replica, in the store
 // relay, waits for that replica's outcome, and answers req with it. A round already spent or expired
-// gets -32602 expired; so does one whose replica does not take the answer within PickupWait, or
-// whose outcome does not come before relayUntil (P5-10: that replica died after it took it).
+// gets -32602 expired; so does one whose replica does not take the answer within PickupWait, one
+// whose call was gone there (resumeRelayed's own refusal), and one whose outcome does not come
+// before relayUntil (P5-10: that replica died after it took it). The first three reached no
+// upstream, and StateRefused is told; an answer that replica took may have reached its upstream, so
+// its routing stands (#1184).
 func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c stateClaims, rule string, result json.RawMessage) {
 	ctx := req.r.Context()
 	err := g.putRelayed(ctx, c, relayAnswer{Result: result})
@@ -120,12 +123,15 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	if g.c.Routed != nil {
 		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
 	}
-	out, ok := g.awaitOutcome(ctx, c)
-	if !ok {
+	out, ok, unpicked := g.awaitOutcome(ctx, c)
+	switch {
+	case unpicked:
 		g.refuseState(w, req, k, StateExpired)
 		return
-	}
-	if bytes.Equal(out, stateRefusal(nil, StateExpired)) { // resumeRelayed's: the call was gone there (#1184)
+	case !ok: // taken, so it may have reached its upstream: not a refused state
+		writeJSON(w, http.StatusOK, stateRefusal(req.id, StateExpired))
+		return
+	case bytes.Equal(out, stateRefusal(nil, StateExpired)): // resumeRelayed's, or an upstream's error that copies it byte for byte
 		g.refuseState(w, req, k, StateExpired)
 		return
 	}
@@ -169,9 +175,9 @@ func (g *Gateway) relayRefusal(ctx context.Context, c stateClaims) {
 }
 
 // awaitOutcome waits for the outcome of the round c resumes, its answer relayed, and is its body;
-// false when there is none to give: the answer was taken back unpicked after PickupWait, its rows
-// expired (relayUntil), or ctx ended.
-func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, bool) {
+// false when there is none to give: the answer was taken back unpicked after PickupWait, which the
+// third result tells (it reached no upstream), its rows expired (relayUntil), or ctx ended.
+func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, bool, bool) {
 	wctx, stop := context.WithCancel(ctx)
 	defer stop()
 	wake := g.c.Relay.Wakeups(wctx, g.replica)
@@ -189,13 +195,13 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, bool
 			out, err := g.open(raw)
 			if err != nil {
 				g.c.Log.WarnContext(ctx, "gateway relay: an outcome that does not open", "upstream", c.Upstream, "error", err)
-				return nil, false
+				return nil, false, false
 			}
-			return out, true
+			return out, true, false
 		}
 		now := g.c.Now()
 		if !now.Before(g.relayUntil(c)) {
-			return nil, false
+			return nil, false, false
 		}
 		if !picked && !now.Before(pickupBy) {
 			rctx, cancel := relayCtx(ctx)
@@ -206,14 +212,14 @@ func (g *Gateway) awaitOutcome(ctx context.Context, c stateClaims) ([]byte, bool
 				g.c.Log.WarnContext(ctx, "gateway relay: an answer not taken back", "upstream", c.Upstream, "error", err)
 			case back:
 				g.c.Log.InfoContext(ctx, "gateway relay: the replica holding a parked call did not take its answer", "upstream", c.Upstream)
-				return nil, false
+				return nil, false, true
 			default:
 				picked = true // taken: its outcome comes, or its rows expire (P5-10)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return nil, false, false
 		case _, open := <-wake:
 			if !open {
 				wake = nil

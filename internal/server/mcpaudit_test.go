@@ -430,7 +430,7 @@ func TestAssertionsMintedConcurrentlyForOneRequestAreAuditedOnceWithOneOfThem(t 
 // replica the answer reached does not (#1184).
 func TestARequestStateRefusedAfterItsRelayedAnswerWasRoutedRecordsNoRouting(t *testing.T) {
 	h := &handled{kind: gateway.Tools, upstream: "b", routed: "y", rule: "b.tools[0]"} // as Routed left it
-	h.refusedState(gateway.Tools, gateway.StateExpired)
+	h.stateRefused(gateway.Tools, gateway.StateExpired)
 	var e audit.Event
 	h.fill(&e)
 	if e.Outcome != audit.Failure || e.Reason != "request_state_expired" || e.Upstream != "" || e.MCPTool != "" || e.PermissionRule != "" {

@@ -575,10 +575,7 @@ func TestAListRefusedByAFullAdmissionLeavesItsUpstreamOutAsBusy(t *testing.T) {
 	for range MaxInFlight {
 		<-held
 	}
-	other := e.fake.User()
-	other.OID = fakeidp.NewGUID()
-	e.fake.Set(fakeidp.WithUser(other))
-	second, _ := e.tokenFor(gatewayResource)
+	second := e.anotherUsersToken(gatewayResource)
 	if got := readAnswer(t, e.modern(second, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"b_y"}) {
 		t.Fatalf("another caller's list beside a full a: %v, want b_y alone", got)
 	}

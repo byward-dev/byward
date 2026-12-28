@@ -17,7 +17,6 @@ import (
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/memory"
-	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/poll"
 	"github.com/byward-dev/byward/internal/token"
@@ -291,14 +290,11 @@ func TestARefusedRequestStateIsAuditedAsAFailureWithItsReason(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true})
 	e.ups[resourceB].Handler = legacyUpstream().ServeHTTP
 	access, _ := e.tokenFor(gatewayResource)
-	other := e.fake.User()
-	other.OID = fakeidp.NewGUID()
-	e.fake.Set(fakeidp.WithUser(other))
-	another, _ := e.tokenFor(gatewayResource)
+	another := e.anotherUsersToken(gatewayResource)
 	call := func(bearer, name string, extra map[string]any) map[string]any {
 		t.Helper()
 		return answerMap(t, e.modern(bearer, "tools/call", name, func(params map[string]any) {
-			params["_meta"].(map[string]any)["io.modelcontextprotocol/clientCapabilities"] = map[string]any{"elicitation": map[string]any{}}
+			declaresElicitation(params)
 			maps.Copy(params, extra)
 		}))
 	}
@@ -308,7 +304,7 @@ func TestARefusedRequestStateIsAuditedAsAFailureWithItsReason(t *testing.T) {
 		return map[string]any{"requestState": state, "inputResponses": map[string]any{"elicitation": map[string]any{"action": "decline"}}}
 	}
 	state := parkedState(t, call(access, "b_y", nil))
-	tampered := state[:len(state)-2] + map[bool]string{true: "AA", false: "AB"}[strings.HasSuffix(state, "AB")]
+	tampered := state[:len(state)-2] + map[bool]string{true: "AA", false: "AB"}[strings.HasSuffix(state, "AB")] // as the gateway's TestAStateResumesOnlyItsOwnCallersCall
 	spent := parkedState(t, call(access, "b_y", nil))
 	if out := call(access, "b_y", resume(spent)); out["error"] != nil {
 		t.Fatalf("the call's own answer: %v, want its result", out)
