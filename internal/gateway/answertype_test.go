@@ -55,8 +55,8 @@ func typedOr(g http.Handler, report func(fault string)) http.Handler {
 	})
 }
 
-// typedWriter is one answer's writer. The gateway writes an answer from one goroutine at a time
-// (clientStream.mu), so sent needs no lock.
+// typedWriter is one answer's writer. sent needs no lock: one goroutine writes an answer, or, on a
+// 2025-11-25 client's stream, one at a time (clientStream.mu).
 type typedWriter struct {
 	http.ResponseWriter
 	report func(fault string)
@@ -151,7 +151,7 @@ func TestAGatewayAnswerIsRefusedWithoutOneOfItsTypes(t *testing.T) {
 	}
 }
 
-// Refusals a client can cause that no other test here sends through the check.
+// Refusals a client can cause that no other test here sends through the check, but for a fuzz seed.
 func TestTheGatewaysRarerRefusalsAreTyped(t *testing.T) {
 	for _, c := range []struct {
 		name string
