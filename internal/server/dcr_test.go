@@ -118,7 +118,8 @@ func TestConfigAndRegistrationBothRefuseADenylistEntryWithACredential(t *testing
 }
 
 // A registered client's jwks_uri is fetched through the SSRF guard: keys at a loopback address are
-// refused by the guard at dial time, not merely unreachable.
+// refused by the guard at dial time, not merely unreachable. The key set the registry keeps for the
+// client (#1176) was built with the guard too: a second lookup gets the same refusal.
 func TestARegisteredClientsKeysAreFetchedThroughTheGuard(t *testing.T) {
 	srv, got := newWired(t)
 	rec := registerAt(srv, `{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://127.0.0.1/jwks.json"}`)
@@ -128,19 +129,21 @@ func TestARegisteredClientsKeysAreFetchedThroughTheGuard(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("register: %d %s", rec.Code, rec.Body)
 	}
-	c, err := got.Clients.Client(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "k1"))
 	jws, _ := signer.Sign([]byte(`{"iss":"` + id + `","sub":"` + id + `"}`))
 	assertion, _ := jws.CompactSerialize()
 	form := map[string][]string{"client_id": {id}, "client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"},
 		"client_assertion": {assertion}}
-	_, err = c.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: "https://m.example/token"}, time.Now())
-	if err == nil || !strings.Contains(err.Error(), "is not a permitted destination") {
-		t.Fatalf("authenticating with keys at a loopback jwks_uri: %v, want the SSRF guard's refusal", err)
+	for lookup := range 2 {
+		c, err := got.Clients.Client(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Authenticate(context.Background(), form, http.Header{}, registration.Audience{TokenEndpoint: "https://m.example/token"}, time.Now())
+		if err == nil || !strings.Contains(err.Error(), "is not a permitted destination") {
+			t.Fatalf("lookup %d, authenticating with keys at a loopback jwks_uri: %v, want the SSRF guard's refusal", lookup+1, err)
+		}
 	}
 }
 
