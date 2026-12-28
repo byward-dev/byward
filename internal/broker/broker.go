@@ -9,13 +9,11 @@ package broker
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/byward-dev/byward/internal/audit"
@@ -197,9 +195,8 @@ type Limiter interface {
 type Broker struct {
 	cfg  Config
 	deny *denylist.List
-	// refreshing serializes refreshes per grant on this replica, so two concurrent refreshes do not
-	// both spend the IdP's refresh token. Sharded: memory stays fixed.
-	refreshing [64]sync.Mutex
+	// refreshing is held per grant for the length of a refresh.
+	refreshing grantLocks
 	// audWarned holds the clients this replica warned about for their client assertion's aud form
 	// (observeAssertionAud): bounded.
 	audWarned *logging.Limiter
@@ -273,14 +270,6 @@ func (b *Broker) Register(mux *http.ServeMux) {
 // Deny is the deny list for the access-token validator. The caller syncs it before serving and
 // keeps it fresh with Run (ADR-0006 §3).
 func (b *Broker) Deny() *denylist.List { return b.deny }
-
-// lockGrant serializes refreshes of one grant on this replica.
-func (b *Broker) lockGrant(id string) func() {
-	sum := sha256.Sum256([]byte(id))
-	m := &b.refreshing[int(sum[0])%len(b.refreshing)]
-	m.Lock()
-	return m.Unlock
-}
 
 func randomID() string {
 	r := make([]byte, 16)

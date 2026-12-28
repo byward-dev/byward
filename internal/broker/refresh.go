@@ -60,8 +60,9 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, tokenError{http.StatusBadRequest, "invalid_grant", "the refresh token was issued to another client"})
 		return
 	}
-	unlock := b.lockGrant(rt.GrantID)
-	defer unlock()
+	// The two revocations below come before the grant's lock, so a refresh in flight neither delays
+	// them nor, when the request ends waiting for it, skips them. Without the lock they are safe, as
+	// another replica's are: a rotation of a revoked grant fails.
 	if d, ok := client.(redirectDenier); ok && d.Denied() {
 		// The operator denied the client after it signed in (ADR-0008 §9, #338): end its grant.
 		b.revoke(r, client.ID(), rt.GrantID, now, reasonClientDenied)
@@ -75,6 +76,14 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, invalid)
 		return
 	}
+	unlock, err := b.refreshing.lock(ctx, rt.GrantID)
+	if err != nil {
+		if !shutdown.AnswerIfEnded(w, r) {
+			b.tokenFail(w, r, idpUnavailable) // never a status 0
+		}
+		return
+	}
+	defer unlock()
 	g, err := b.cfg.Store.Grant(ctx, rt.GrantID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -297,7 +306,7 @@ const reasonRefreshReused = "refresh token reused; grant revoked"
 
 // revokeForRefusedRefresh revokes the grant behind the refresh token a client refused at lookup
 // (refusalReason) presents, with why, so restoring the client cannot revive it. Only the token's own
-// client's grant is revoked, under the grant's lock as any refresh.
+// client's grant is revoked, without waiting for a refresh of it in flight (refresh says why).
 func (b *Broker) revokeForRefusedRefresh(r *http.Request, clientID string, now time.Time, why string) {
 	hash, ok := token.HashRefreshToken(r.PostForm.Get("refresh_token"))
 	if !ok {
@@ -309,7 +318,5 @@ func (b *Broker) revokeForRefusedRefresh(r *http.Request, clientID string, now t
 	if err != nil || rt.ClientID != clientID {
 		return
 	}
-	unlock := b.lockGrant(rt.GrantID)
-	defer unlock()
 	b.revoke(r, clientID, rt.GrantID, now, why)
 }
