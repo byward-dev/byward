@@ -209,8 +209,8 @@ of its own: the refused request's `mcp_request_handled` record is a failure with
 `upstream_refused` (in a gateway resource, for a call the upstream refused). Each refusal is also logged at error level as `upstream refused the request`, with `request_id`,
 `status` and a `reason` that holds the hint and what the client got: use it to find the request.
 A gateway resource also sends requests of its own, which no client asked for: an upstream that refuses
-the `GET` byward holds in a 2025-11-25 session is asked again up to every 30 s while the session
-lasts, and each refusal counts.
+the `GET` byward holds in a 2025-11-25 session is asked again after 1 s, then up to 30 s apart, while
+the session lasts. Each refusal counts, and its log line has no `request_id`.
 
 ### 401: the upstream rejected the proxy's credential
 
