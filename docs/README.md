@@ -68,7 +68,7 @@ Then, for every deployment:
   ([example image](examples/stdio-node/Dockerfile)).
 - [Serve several MCP servers from one byward](how-to/several-resources.md), each its own protected
   resource with its own URL, consent and access rules.
-- [Serve several MCP servers as one](how-to/gateway.md) (gateway mode, preview): one URL, their tools,
+- [Serve several MCP servers as one](how-to/gateway.md) (gateway mode): one URL, their tools,
   prompts and resources merged under prefixed names; an
   [example resources file per deployment shape](examples/shapes/).
 - [Tell the upstream who the user is](how-to/identity-assertion.md) (the identity assertion), or

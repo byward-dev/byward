@@ -545,11 +545,12 @@ use TLS, but byward refuses that setting too, so one rule covers both protocols.
 answers plaintext. Run `byward check --offline` with the new
 release's image before you switch.
 
-## v0.9: gateway mode (preview), one gateway at the same URL
+## v0.9: gateway mode, one gateway at the same URL
 
 Opt-in, nothing to do on upgrade: a resource is in gateway mode only when the resources file gives it
-`upstreams` ([gateway mode](gateway.md)). The preview serves 2026-07-28 and 2025-11-25 clients, and
-HTTP upstreams of either version ([what the preview serves](gateway.md#what-the-preview-serves)).
+`upstreams` ([gateway mode](gateway.md)). It was a preview in v0.9, and is no longer one from v0.10. It serves
+2026-07-28 and 2025-11-25 clients, and upstreams of either version
+([what gateway mode serves](gateway.md#what-gateway-mode-serves)).
 
 To serve the server you have from one gateway resource at the URL it has today, for example to add
 upstreams beside it, run `byward init resources` in the proxy's environment
@@ -575,9 +576,9 @@ and the other settings you moved, which startup refuses beside the file. Moving 
   names `main`): clients see the
   new names on their next list, and a saved name or an allow-list in a client needs the prefix.
 - **Protocol fidelity follows the gateway's adapters,** not pass-through: byward reads and answers
-  the MCP messages itself, so what the gateway does not serve yet does not pass through: for example
-  a request from an upstream back to the client, a 2025-11-25 client's `GET` stream, or a
-  `list_changed` notice ([what the preview serves](gateway.md#what-the-preview-serves)).
+  the MCP messages itself, so what the gateway does not serve does not pass through: for example
+  resource subscriptions, argument completion, or an upstream's request for sampling or roots
+  ([what gateway mode serves](gateway.md#what-gateway-mode-serves)).
 
 To roll back, give the resource its single `upstream-url` again in place of `upstreams` (direct mode at
 the same path), or remove the resources file as the

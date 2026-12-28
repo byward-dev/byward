@@ -186,6 +186,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Changed
 
+- **Gateway mode is no longer a preview** ([#1177](https://github.com/byward-dev/byward/issues/1177)).
+  From this release, a change to a gateway resource's keys in the resources file (`upstreams`, `tools`
+  and the rest) that can stop a working deployment is listed as Breaking, as for any other setting.
+  Tool groups (`"merged-addons": ["groups"]`) stay a preview: they follow a draft MCP extension. See the
+  [gateway how-to](docs/how-to/gateway.md).
+
 - **A gateway call whose `requestState` resumes nothing is audited as a failure** ([#1222](https://github.com/byward-dev/byward/pull/1222), [#1184](https://github.com/byward-dev/byward/issues/1184)).
   Its `mcp_request_handled` record had `outcome` `success`; one answered at another replica than the
   one holding its call also named the upstream it never reached. It now has `outcome` `failure`,
@@ -649,7 +655,7 @@ What changed in each byward release, for the operators who run it. The format fo
     upstreams given, or, for the server you serve today, at `BYWARD_PUBLIC_URL`'s own path so the URL
     stays; `$schema` names the schema at the release's own tag. The
     [gateway how-to](docs/how-to/gateway.md) covers what the preview serves, and the
-    [upgrade guide](docs/how-to/upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url) the move from one
+    [upgrade guide](docs/how-to/upgrade.md#v09-gateway-mode-one-gateway-at-the-same-url) the move from one
     server in direct mode to one gateway at the same URL. `docs/examples/shapes/` has an example file
     per deployment shape, each loaded by a test ([#1030](https://github.com/byward-dev/byward/pull/1030), [#966](https://github.com/byward-dev/byward/issues/966)).
   - A 2025-11-25 client's sessions with its 2025-11-25 upstreams are opened at its `initialize`, all
