@@ -148,12 +148,20 @@ func holdAs(t *testing.T, g *Gateway, subject string, exp time.Duration) (releas
 	return release
 }
 
-// refusedAt is when g's upstream a last refused a listen; zero for never.
-func refusedAt(g *Gateway) time.Time {
+// noListenAt is when g's upstream a last refused a listen; zero for never.
+func noListenAt(g *Gateway) time.Time {
 	st := g.states["a"]
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.noListenAt
+}
+
+// takenFor2025 reports whether g holds its upstream a for a 2025-11-25 one.
+func takenFor2025(g *Gateway) bool {
+	st := g.states["a"]
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.verdict == eraLegacy
 }
 
 // sent sends msg on ch, failing the test when nothing takes it within a few seconds.
@@ -275,7 +283,7 @@ func TestAnUpstreamThatRefusesAListenIsNotAskedAgainWithinEraFor(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g, srv := listenedGateway(t, c.f, time.Hour, nil)
 			_, closeIt := opened(t, srv, "alice")
-			waitFor(t, func() bool { return !refusedAt(g).IsZero() })
+			waitFor(t, func() bool { return !noListenAt(g).IsZero() })
 			closeIt()
 			opened(t, srv, "bob")
 			time.Sleep(50 * time.Millisecond)
@@ -292,7 +300,7 @@ func TestAnUpstreamThatRefusedAListenIsAskedAgainAfterEraFor(t *testing.T) {
 	f := &listenedUpstream{refuse: http.StatusMethodNotAllowed}
 	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
 	_, closeFirst := opened(t, srv, "alice")
-	waitFor(t, func() bool { return !refusedAt(g).IsZero() })
+	waitFor(t, func() bool { return !noListenAt(g).IsZero() })
 	opened(t, srv, "alice") // within EraFor: it joins the listen waiting it out
 	closeFirst()
 	// asked again once per EraFor while refused: at least once more, as alice alone
@@ -319,7 +327,7 @@ func TestAnUpstreamListenThatFailsOrCompletesIsAskedAgain(t *testing.T) {
 			g, srv := listenedGateway(t, c.f, time.Hour, nil)
 			opened(t, srv, "alice")
 			waitFor(t, func() bool { subjects, _ := c.f.state(); return len(subjects) >= 3 })
-			if !refusedAt(g).IsZero() {
+			if !noListenAt(g).IsZero() {
 				t.Error("the upstream was taken to refuse listens")
 			}
 		})
@@ -424,8 +432,8 @@ func TestOnlyAnHTTPUpstreamThatServesTheCallerGetsItsListen(t *testing.T) {
 			f := &listenedUpstream{legacy: c.legacy}
 			g, srv := listenedGateway(t, f, time.Hour, c.edit)
 			opened(t, srv, "alice")
-			if st := g.states["a"]; c.legacy { // its probe runs before the listen would
-				waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.verdict == eraLegacy })
+			if c.legacy { // its probe runs before the listen would
+				waitFor(t, func() bool { return takenFor2025(g) })
 			}
 			time.Sleep(50 * time.Millisecond)
 			if subjects, _ := f.state(); len(subjects) != 0 {
@@ -714,7 +722,7 @@ func TestAnotherCallersStreamOpenedWithinEraForIsAskedAfterIt(t *testing.T) {
 	f := &listenedUpstream{refuse: http.StatusMethodNotAllowed}
 	g, srv := listenedGateway(t, f, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
 	_, closeAlice := opened(t, srv, "alice")
-	waitFor(t, func() bool { return !refusedAt(g).IsZero() })
+	waitFor(t, func() bool { return !noListenAt(g).IsZero() })
 	opened(t, srv, "bob")
 	closeAlice()
 	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice"}) {
@@ -768,7 +776,7 @@ func TestAListensEraProbeGoesAsTheTokenItCarries(t *testing.T) {
 	}
 }
 
-// A stream held by a 2025-11-25 upstream gets a listen once that upstream speaks 2026-07-28: the
+// A stream open while its upstream is a 2025-11-25 one gets a listen once that upstream speaks 2026-07-28: the
 // verdict is asked again once stale, for the stream that stayed open, with no new one.
 func TestAStreamHeldAtA2025UpstreamGetsAListenOnceTheUpstreamUpgrades(t *testing.T) {
 	var legacy atomic.Bool
@@ -783,8 +791,7 @@ func TestAStreamHeldAtA2025UpstreamGetsAListenOnceTheUpstreamUpgrades(t *testing
 	})
 	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
 	holdAs(t, g, "alice", time.Hour)
-	st := g.states["a"]
-	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.verdict == eraLegacy })
+	waitFor(t, func() bool { return takenFor2025(g) })
 	legacy.Store(false)
 	waitFor(t, func() bool { _, open := modern.state(); return open == 1 })
 }
@@ -808,15 +815,15 @@ func TestAListenLostToABrief404ComesBackForTheStreamThatStayedOpen(t *testing.T)
 	time.Sleep(80 * time.Millisecond) // the era verdict goes stale
 	away.Store(true)
 	sent(t, f.to("alice"), "") // the upstream restarts: the listen ends, and the probe meets the 404
-	st := g.states["a"]
-	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.verdict == eraLegacy })
+	waitFor(t, func() bool { return takenFor2025(g) })
 	away.Store(false)
 	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
 }
 
-// refusing is f behind byward's own refusal of subject's requests with method, as the relay answers
-// one it can get no downstream token for: a JSON-RPC error on HTTP 200, marked as byward's own
-// (relay.Answer). asked counts them.
+// refusing is f behind byward's own answer to subject's requests with method, marked as byward's own,
+// as the relay marks one it can get no downstream token for (relay.Answer). It is "Method not found"
+// on HTTP 200, as the relay passes on an upstream 403 with that JSON-RPC body: unmarked, it would
+// read as an upstream that refuses listens. asked counts them.
 func refusing(f http.Handler, subject, method string, asked *atomic.Int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -824,7 +831,7 @@ func refusing(f http.Handler, subject, method string, asked *atomic.Int64) http.
 			asked.Add(1)
 			answer.MarkProxyAnswer(r.Context())
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(answer.Error(json.RawMessage(subID), -32603, "byward could not get access to the downstream API"))
+			_, _ = w.Write([]byte(methodNotFound))
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -848,7 +855,7 @@ func TestACallerBywardRefusesIsNotTriedAtEachBackoffStep(t *testing.T) {
 			if n := asked.Load(); n != 1 {
 				t.Errorf("asked %d times as the refused caller, want once within RetryMax", n)
 			}
-			if !refusedAt(g).IsZero() {
+			if !noListenAt(g).IsZero() {
 				t.Error("byward's own answer was taken for the upstream refusing listens")
 			}
 			opened(t, srv, "bob")
@@ -861,9 +868,15 @@ func TestACallerBywardRefusesIsNotTriedAtEachBackoffStep(t *testing.T) {
 func TestAListenPassesOverATokenBywardRefuses(t *testing.T) {
 	f := &listenedUpstream{}
 	var asked atomic.Int64
-	g, _ := listenedGateway(t, refusing(f, "alice-new", "subscriptions/listen", &asked), time.Hour, func(c *Config) { c.RetryMax = time.Hour })
+	refused, both := refusing(f, "alice-new", "subscriptions/listen", &asked), make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-both // the refusal comes with both tokens held
+		refused.ServeHTTP(w, r)
+	})
+	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.RetryMax = time.Hour })
 	holdAs(t, g, "alice-new", 2*time.Hour)
 	holdAs(t, g, "alice-old", time.Hour)
+	close(both)
 	waitFor(t, func() bool {
 		subjects, open := f.state()
 		return open == 1 && slices.Equal(subjects, []string{"alice-old"})
@@ -873,7 +886,7 @@ func TestAListenPassesOverATokenBywardRefuses(t *testing.T) {
 	}
 }
 
-// A caller byward refused is tried again once RetryMax has passed: the refusal may have passed too.
+// A caller byward refused is tried again, not passed over for good: the refusal may have passed.
 func TestACallerBywardRefusedIsTriedAgainAfterRetryMax(t *testing.T) {
 	var asked atomic.Int64
 	g, _ := listenedGateway(t, refusing(&listenedUpstream{}, "alice", "subscriptions/listen", &asked), time.Hour, nil)

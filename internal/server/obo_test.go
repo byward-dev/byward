@@ -31,6 +31,7 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	proxyanswer "github.com/byward-dev/byward/internal/upstream/answer"
 	"github.com/byward-dev/byward/internal/upstream/relay"
 )
 
@@ -431,17 +432,23 @@ func TestDownstreamRefusesARequestWithoutAUsableGrant(t *testing.T) {
 			}
 			relayed := 0
 			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { relayed++ })
-			call := func(id resource.Identity, ok bool) *httptest.ResponseRecorder {
-				w := httptest.NewRecorder()
-				d.serve(w, httptest.NewRequest("POST", "/mcp", strings.NewReader(oboToolsCall)), id, ok, next)
-				return w
+			call := func(id resource.Identity, ok bool) (w *httptest.ResponseRecorder, byward bool) {
+				w = httptest.NewRecorder()
+				ctx, marked := proxyanswer.WatchProxyAnswer(t.Context())
+				d.serve(w, httptest.NewRequest("POST", "/mcp", strings.NewReader(oboToolsCall)).WithContext(ctx), id, ok, next)
+				return w, marked()
 			}
-			call(user, true) // warm the cache for the user
+			if _, byward := call(user, true); byward { // warm the cache for the user
+				t.Error("the relayed warm-up is marked as byward's own answer")
+			}
 			idpTokenErr = c.idpTokenErr
 			before := exchanges
-			w := call(c.id, c.ok)
+			w, byward := call(c.id, c.ok)
 			if relayed != 1 || exchanges != before || !strings.Contains(w.Body.String(), `"isError":true`) {
 				t.Fatalf("relayed %d (want only the warm-up), %d new exchanges, answer %s", relayed, exchanges-before, w.Body)
+			}
+			if !byward { // else a gateway's own request is refused again at each backoff step (#1206)
+				t.Error("the refusal is not marked as byward's own answer")
 			}
 		})
 	}

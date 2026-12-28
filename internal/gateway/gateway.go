@@ -72,7 +72,8 @@ type Config struct {
 	// timeout). CacheFor is how long an upstream's list is kept to resolve calls (§20).
 	ListTimeout, CacheFor time.Duration
 	// RetryFirst is how long after an upstream is left out its list is first retried in the
-	// background, RetryMax the longest wait between retries, which double up to it (§5). Lifetime
+	// background, RetryMax the longest wait between retries, which double up to it (§5); an upstream
+	// listen is asked again the same way (§10 as amended, listenUpstream). Lifetime
 	// ends the retries; Detach drops from a retry's context what belongs to the request that found
 	// the upstream out, such as its audit record, and keeps the caller's identity.
 	RetryFirst, RetryMax time.Duration
@@ -87,7 +88,8 @@ type Config struct {
 	// call's answer (#917 G7).
 	MaxListBytes, MaxCallBytes int64
 	MaxListItems               int
-	// EraFor is how long an upstream's era, as its probe found, is kept; SessionIdle how long a
+	// EraFor is how long an upstream's era, as its probe found, is kept, and how long one that refused
+	// a listen is not asked for one again; SessionIdle how long a
 	// legacy upstream session may go unused before it gets a DELETE; MaxSessions how many legacy
 	// sessions one upstream may have, past which the least recently used one is ended (§3). Zero
 	// takes a default.

@@ -77,11 +77,13 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   streams that has not expired or been revoked, and ends within 15 s of that token doing so; the
   next one carries another stream's, so one client's revoked grant does not cut off another
   client of the same user. While no such token is left, no listen is open. One the upstream ends
-  or fails is opened again after 1 second,
-  then twice as long each time, up to 30 seconds. An upstream that answers it `404`, `405` or
-  `-32601` is not asked again for 10 minutes, and its changes reach clients when their lists expire;
-  so is one taken for 2025-11-25 (a router's brief `404` to the era probe gives that verdict). After
-  the 10 minutes it is asked again, for the streams still open. A change the upstream makes while
+  or fails is opened again after 1 second, then twice as long each time, up to 30 seconds. A token
+  is passed over for at least 30 seconds when byward answers its request itself: it can get no
+  downstream token for the user, or the upstream answers `401` or `403`, or not in time. Another of
+  the caller's streams' tokens is then used, if there is one. An upstream that answers `404`, `405`
+  or `-32601` is not asked again for 10 minutes, and its changes reach clients when their lists
+  expire. Nor is one that byward takes for 2025-11-25, as a router's brief `404` to the era probe
+  makes it do. After the 10 minutes it is asked again, for the streams still open. A change the upstream makes while
   no listen is open is not announced when one opens again: the client sees it once its list
   expires. Each replica with a stream of the caller holds its own, so a change may reach a stream
   on another replica twice.

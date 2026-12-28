@@ -620,7 +620,9 @@ decides something):
         keep-alive after that token expires or is revoked; while there is none, none is open, and
         it is asked again after the backoff. It is the caller's request, with byward's own `_meta`
         and every list kind, and counts against the upstream's stream cap (§15). One that ends or
-        fails is opened again after the retries' backoff (§5); an
+        fails is opened again after the retries' backoff (§5). A token whose request byward answers
+        itself, as when it can get no downstream token, is passed over for the longest of those
+        waits: each try would be a token exchange and an audit record no client asked for. An
         upstream that refuses it (`404`, `405`, `-32601`), or is held for 2025-11-25, is not asked
         again within the era verdict's time, and then is, for the streams still open; nothing is
         announced for a change made while no listen was open. A stdio upstream gets none (§14 as

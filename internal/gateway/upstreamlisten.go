@@ -109,7 +109,7 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 	}
 }
 
-// unhold forgets l once it ends of itself.
+// unhold forgets l once its loop has ended, as when shutdown ended it with its streams still open.
 func (st *upstreamState) unhold(caller string, l *upstreamListen) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -167,7 +167,10 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 				saidLegacy = true
 			}
 			st.mu.Lock()
-			left := st.eraFor - st.now().Sub(st.verdictAt)
+			var left time.Duration // none when another request dropped or replaced the verdict meanwhile
+			if st.verdict == eraLegacy {
+				left = st.eraFor - st.now().Sub(st.verdictAt) // as noListenAt's above; this is the 2nd copy
+			}
 			st.mu.Unlock()
 			if !pause(ctx, max(left, st.retryFirst)) {
 				return
@@ -206,9 +209,10 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 
 // acting is the hold of l with the newest identity that byward still acts for (ended), and ok when
 // there is one: two clients of one user hold one listen, and one's revoked grant does not end the
-// other's. An identity byward itself refused a request for, as when it can get no downstream token,
-// is passed over for retryMax: each try costs a token exchange and an audit record that no client
-// asked for. Without authentication, there is none, and byward acts. Revoked is asked outside st.mu,
+// other's. An identity whose request byward answered itself (errProxyAnswered: it can get no
+// downstream token, the upstream answered 401 or 403, or not in time) is passed over for retryMax:
+// a refused token exchange costs an audit record and an error line each try, that no client asked
+// for. Without authentication, there is none, and byward acts. Revoked is asked outside st.mu,
 // where a stream may join l.
 func (st *upstreamState) acting(l *upstreamListen) (held *listenHold, authed, ok bool) {
 	now := st.now()
