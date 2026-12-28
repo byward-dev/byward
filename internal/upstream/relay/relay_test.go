@@ -1497,7 +1497,7 @@ func TestTheRelayBoundsTheDialAndTheTLSHandshakeAt10s(t *testing.T) {
 		return net.ErrClosed
 	}
 	dialer = &d
-	New(slog.New(slog.DiscardHandler), &url.URL{Scheme: "http", Host: "127.0.0.1:9", Path: "/mcp"}).
+	New(quiet(), &url.URL{Scheme: "http", Host: "127.0.0.1:9", Path: "/mcp"}).
 		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", nil))
 	if !marked {
 		t.Error("the relay does not dial with dialer, so the 10 s dial bound is not its")
