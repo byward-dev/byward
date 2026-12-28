@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// forgedForwarding are the headers a client sends in these tests: each of relay_test.go's
-// forwardingHeaders, forged.
+// forgedForwarding are the headers a client sends in these tests: each of forwardingHeaders
+// in internal/upstream/relay/relay_test.go, forged.
 var forgedForwarding = http.Header{"X-Real-Ip": {"forged"}, "True-Client-Ip": {"forged"}, "X-Client-Ip": {"forged"}, "Client-Ip": {"forged"},
 	"Cf-Connecting-Ip": {"forged"}, "Cf-Connecting-Ipv6": {"forged"}, "Fastly-Client-Ip": {"forged"}, "X-Cluster-Client-Ip": {"forged"},
 	"X-Original-Url": {"forged"}, "X-Rewrite-Url": {"forged"}, "X-Original-Host": {"forged"}, "X-Host": {"forged"},
@@ -61,9 +61,11 @@ func TestAClientsForwardingHeadersNeverReachADirectUpstream(t *testing.T) {
 	}
 }
 
-// #1176: nor do they reach a gateway resource's upstreams, on any request behind a client's: the era
+// #1176: no such header of a client's reaches a gateway resource's upstreams, on any request: the era
 // probe, a list, a call, and, at a 2025-11-25 upstream, the initialize, the GET that listens and the
-// DELETE at shutdown. The headers byward sets are its own on each.
+// DELETE at shutdown. The headers byward sets are its own on each. The gateway builds these requests
+// itself and copies only Mcp-Param-* from the client's, so this fails only when it copies more and
+// the relay's strip fails too.
 func TestAClientsForwardingHeadersNeverReachAGatewayUpstream(t *testing.T) {
 	e := severalServerWith(t, severalOptions{gateway: true, exchange: true, keys: map[string]map[string]any{
 		"b": {"assertion-header": "X-Real-IP", "upstream-credential-header": "X-Client-IP",
@@ -71,8 +73,7 @@ func TestAClientsForwardingHeadersNeverReachAGatewayUpstream(t *testing.T) {
 	}})
 	legacy := legacyUpstream()
 	e.ups[resourceB].Handler = legacy.ServeHTTP
-	code, _ := e.signIn(map[string][]string{"resource": {gatewayResource}})
-	access := e.redeemed(code, "")["access_token"].(string)
+	access, _ := e.tokenFor(gatewayResource)
 	public := e.public
 	e.public = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for k, v := range forgedForwarding {
@@ -107,19 +108,13 @@ func TestAClientsForwardingHeadersNeverReachAGatewayUpstream(t *testing.T) {
 		{resourceB, []string{"server/discover", "initialize", "tools/list", "tools/call", http.MethodGet, http.MethodDelete},
 			map[string]string{"X-Real-Ip": "Bearer ", "X-Client-Ip": "key-for-b", "X-Original-Host": "Bearer "}},
 	} {
-		seen := map[string]bool{}
+		sent := map[string]bool{} // by HTTP method
 		for _, r := range e.ups[u.res].Requests() {
-			request := r.Method
-			for _, m := range u.wants {
-				if r.Method == http.MethodPost && strings.Contains(string(r.Body), `"`+m+`"`) {
-					request = m
-				}
-			}
-			seen[request] = true
-			checkForwarding(t, request, r.Header, u.own)
+			sent[r.Method] = true
+			checkForwarding(t, r.Method+" "+string(r.Body), r.Header, u.own)
 		}
 		for _, m := range u.wants {
-			if !seen[m] {
+			if !sent[m] && len(methodRequests(e.ups[u.res], m)) == 0 {
 				t.Errorf("%s got no %s", u.res, m)
 			}
 		}

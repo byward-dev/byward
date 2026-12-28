@@ -475,23 +475,29 @@ configured, the upstream credential and an On-Behalf-Of token for a downstream A
 
 ## Strip the upstream's header-driven settings
 
-byward removes a fixed set of request headers before relaying (`Authorization`, `DPoP`,
-`Forwarded`, `Origin`, `X-Forwarded-*`, `Sec-Fetch-*`, the headers listed below, and the headers it
-sets itself), and its own sign-in and consent cookies from the `Cookie` header, and forwards every
-other header the MCP client sends. Some MCP servers read a target URL or a credential from a
-request header. Behind byward, a signed-in client could then point the upstream elsewhere or swap
-its credentials.
+byward removes a fixed set of request headers before relaying (`Authorization`, `DPoP`, `Forwarded`,
+`Origin`, `X-Forwarded-*`, `Sec-Fetch-*`, the client-address and override headers of the next
+paragraph, and the headers it sets itself), and its own sign-in and consent cookies from the
+`Cookie` header, and forwards every other header the MCP client sends. Some MCP servers read a
+target URL or a credential from a request header. Behind byward, a signed-in client could then point
+the upstream elsewhere or swap its credentials.
 
 Since v0.10 byward also removes the headers that claim a client address, another URL or host, or
-another method: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A client can forge each of
-them, and byward can't tell a forged value from one your ingress set.
+another method: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`,
+`CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`,
+`X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. A
+client can forge each of them, and byward can't tell a forged value from one your ingress set.
 
-**The upstream therefore sees no client address.** If your ingress sets `X-Real-IP` or
-`CF-Connecting-IP`, its value no longer reaches the upstream, as `X-Forwarded-For` never did. An
+**The upstream therefore sees no client address in these headers.** If your ingress sets `X-Real-IP`
+or `CF-Connecting-IP`, its value no longer reaches the upstream, as `X-Forwarded-For` never did. An
 upstream that logs or rate-limits by address sees byward's address for every user. For the client's
-address use byward's own logs (`remote_ip` in the [audit stream](../reference/observability.md#audit-stream)
-and the request log), with `BYWARD_TRUSTED_PROXIES` set. To tell users apart at the upstream, use
-the [identity assertion](../reference/identity-assertion.md).
+address use byward's own logs (`remote_ip` in the [audit
+stream](../reference/observability.md#audit-stream) and the request log), with
+`BYWARD_TRUSTED_PROXIES` set and an ingress that sends `X-Forwarded-For`, the only header byward
+[reads it from](../reference/rate-limits.md#client-address). To tell users apart at the upstream,
+use the [identity assertion](../reference/identity-assertion.md). An address header not named here,
+such as `X-Azure-ClientIP`, still passes: list it in `BYWARD_UPSTREAM_STRIP_HEADERS` if your
+upstream believes it.
 
 - [ ] Read your upstream's documentation for settings it takes from request headers, and list
       those headers in `BYWARD_UPSTREAM_STRIP_HEADERS`, comma-separated. Names match in any case,

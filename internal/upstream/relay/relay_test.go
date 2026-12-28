@@ -768,93 +768,95 @@ var forwardingHeaders = []string{"X-Real-IP", "True-Client-IP", "X-Client-IP", "
 	"Fastly-Client-IP", "X-Cluster-Client-IP", "X-Original-URL", "X-Rewrite-URL", "X-Original-Host", "X-Host",
 	"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
-// No client-address, URL-override or method-override header reaches the upstream (invariant 16,
-// #1176), over HTTP/1.1 or HTTP/2, in any case, with "_" for "-", repeated, or named in Connection.
-// Where the proxy sets such a header itself, the upstream gets the proxy's value alone. Headers with
-// similar names pass.
+// None of forwardingHeaders reaches the upstream (invariant 16, #1176), over HTTP/1.1 or HTTP/2, in
+// any case, with "_" for "-", repeated, or named in Connection. Where the proxy sets such a header
+// itself, the upstream gets the proxy's value alone. Headers with similar names pass.
 func TestNoClientAddressOrOverrideHeaderReachesTheUpstream(t *testing.T) {
-	forms := []struct {
-		name string
-		send func(h http.Header, name string)
-	}{
-		{"as documented", func(h http.Header, n string) { h[n] = []string{"forged"} }},
-		{"lower case", func(h http.Header, n string) { h[strings.ToLower(n)] = []string{"forged"} }},
-		{"upper case", func(h http.Header, n string) { h[strings.ToUpper(n)] = []string{"forged"} }},
-		{"underscores", func(h http.Header, n string) { h[strings.ReplaceAll(n, "-", "_")] = []string{"forged"} }},
-		{"repeated", func(h http.Header, n string) { h[n] = []string{"forged", "forged again"} }},
-		{"repeated in two spellings", func(h http.Header, n string) {
-			h[n], h[strings.ReplaceAll(strings.ToLower(n), "-", "_")] = []string{"forged"}, []string{"forged again"}
-		}},
-		{"named in Connection", func(h http.Header, n string) { h[n], h["Connection"] = []string{"forged"}, []string{n} }},
-	}
-	kept := []string{"X-Real-Id", "X-Client-Id", "X-Original-Id", "X-Host-Id", "X-Http-Methods"}
-	up := fakeupstream.New()
-	t.Cleanup(up.Close)
-	for _, proto := range []struct {
+	setAll := WithInject(func(_ context.Context, h http.Header) {
+		for _, n := range forwardingHeaders {
+			h.Set(n, "ours")
+		}
+	})
+	similar := []string{"X-Real-Id", "X-Client-Id", "X-Original-Id", "X-Host-Id", "X-Http-Methods"}
+	for _, tc := range []struct {
 		name  string
-		major int
-	}{{"HTTP/1.1", 1}, {"HTTP/2", 2}} {
-		for _, set := range []bool{false, true} { // whether the proxy sets the header itself
-			var name string // the header under test
-			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var opts []Option
-				if set {
-					opts = []Option{WithStripped(name), WithInject(func(_ context.Context, h http.Header) { h.Set(name, "ours") })}
-				}
-				relayTo(t, up, "/mcp", opts...).ServeHTTP(w, r)
-			}))
-			if proto.major == 2 {
-				srv.EnableHTTP2 = true
-				srv.StartTLS()
-			} else {
-				srv.Start()
+		major int // the HTTP major version the client speaks
+		opts  []Option
+		want  []string // what the upstream gets of each header
+	}{
+		{"HTTP/1.1", 1, nil, nil},
+		{"HTTP/1.1, set by the proxy", 1, []Option{WithStripped(forwardingHeaders...), setAll}, []string{"ours"}},
+		{"HTTP/2", 2, nil, nil},
+		{"HTTP/2, set by the proxy", 2, []Option{WithStripped(forwardingHeaders...), setAll}, []string{"ours"}},
+	} {
+		up := fakeupstream.New()
+		t.Cleanup(up.Close)
+		srv := httptest.NewUnstartedServer(relayTo(t, up, "/mcp", tc.opts...))
+		if tc.major == 2 { // as TestARelayThatCannotKeepTheRequestBodyFlowingLogsAnError starts its own
+			srv.EnableHTTP2 = true
+			srv.StartTLS()
+		} else {
+			srv.Start()
+		}
+		t.Cleanup(srv.Close)
+		for _, form := range []struct {
+			name      string
+			http1Only bool // HTTP/2 has no Connection header, and lower-cases every name
+			send      func(h http.Header, name string)
+		}{
+			{"as documented", false, func(h http.Header, n string) { h[n] = []string{"forged"} }},
+			{"lower case", true, func(h http.Header, n string) { h[strings.ToLower(n)] = []string{"forged"} }},
+			{"upper case", true, func(h http.Header, n string) { h[strings.ToUpper(n)] = []string{"forged"} }},
+			{"underscores", false, func(h http.Header, n string) { h[strings.ReplaceAll(n, "-", "_")] = []string{"forged"} }},
+			{"repeated", false, func(h http.Header, n string) { h[n] = []string{"forged", "forged again"} }},
+			{"repeated in two spellings", false, func(h http.Header, n string) {
+				h[n], h[strings.ReplaceAll(strings.ToLower(n), "-", "_")] = []string{"forged"}, []string{"forged again"}
+			}},
+			{"named in Connection", true, func(h http.Header, n string) {
+				h[n], h["Connection"] = []string{"forged"}, append(h["Connection"], n)
+			}},
+		} {
+			if form.http1Only && tc.major != 1 {
+				continue
 			}
-			t.Cleanup(srv.Close)
-			for _, form := range forms {
-				if proto.major == 2 && form.name == "named in Connection" {
-					continue // HTTP/2 has no Connection header, and Go's client refuses to send one
+			t.Run(tc.name+"/"+form.name, func(t *testing.T) {
+				req, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader("{}"))
+				if err != nil {
+					t.Fatal(err)
 				}
-				for _, name = range forwardingHeaders {
-					t.Run(fmt.Sprintf("%s/set by the proxy %t/%s/%s", proto.name, set, form.name, name), func(t *testing.T) {
-						req, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader("{}"))
-						if err != nil {
-							t.Fatal(err)
-						}
-						form.send(req.Header, name)
-						for _, k := range kept {
-							req.Header.Set(k, "kept")
-						}
-						before := len(up.Requests())
-						res, err := srv.Client().Do(req)
-						if err != nil {
-							t.Fatal(err)
-						}
-						_ = res.Body.Close()
-						if res.StatusCode != http.StatusOK || res.ProtoMajor != proto.major || len(up.Requests()) != before+1 {
-							t.Fatalf("status %d over HTTP/%d, %d requests upstream; want 200 over HTTP/%d and one", res.StatusCode, res.ProtoMajor, len(up.Requests())-before, proto.major)
-						}
-						var want []string
-						if set {
-							want = []string{"ours"}
-						}
-						var arrived []string
-						got, _ := up.Last()
-						for k, v := range got.Header {
-							if strings.EqualFold(strings.ReplaceAll(k, "_", "-"), name) {
-								arrived = append(arrived, v...)
-							}
-						}
-						if !slices.Equal(arrived, want) {
-							t.Errorf("the upstream got %s %q, want %q", name, arrived, want)
-						}
-						for _, k := range kept {
-							if got.Header.Get(k) != "kept" {
-								t.Errorf("%s did not reach the upstream", k)
-							}
-						}
-					})
+				for _, n := range forwardingHeaders {
+					form.send(req.Header, n)
 				}
-			}
+				for _, n := range similar {
+					req.Header.Set(n, "kept")
+				}
+				before := len(up.Requests())
+				res, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = res.Body.Close()
+				if n := len(up.Requests()) - before; res.StatusCode != http.StatusOK || res.ProtoMajor != tc.major || n != 1 {
+					t.Fatalf("status %d over HTTP/%d, %d requests upstream; want 200 over HTTP/%d and one", res.StatusCode, res.ProtoMajor, n, tc.major)
+				}
+				got, _ := up.Last()
+				for _, n := range forwardingHeaders {
+					var arrived []string
+					for k, v := range got.Header {
+						if strings.EqualFold(strings.ReplaceAll(k, "_", "-"), n) {
+							arrived = append(arrived, v...)
+						}
+					}
+					if !slices.Equal(arrived, tc.want) {
+						t.Errorf("the upstream got %s %q, want %q", n, arrived, tc.want)
+					}
+				}
+				for _, n := range similar {
+					if got.Header.Get(n) != "kept" {
+						t.Errorf("%s did not reach the upstream", n)
+					}
+				}
+			})
 		}
 	}
 }

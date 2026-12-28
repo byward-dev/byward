@@ -290,8 +290,8 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
   its method: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`. They are compared as the strip list compares headers.
 - **Why always, with no setting:** byward cannot tell an ingress's value from one a client forged, and
   `X-Forwarded-For` already works this way. The cost is that an upstream behind an ingress no longer
-  sees the client's address in `X-Real-IP` or `CF-Connecting-IP`. byward's logs hold the address, and the
-  identity assertion names the user.
+  sees the client's address in `X-Real-IP` or `CF-Connecting-IP`. byward's logs hold the address, read
+  from a trusted proxy's `X-Forwarded-For`, and the identity assertion names the user.
 - _Rejected:_ passing them when the peer is in `BYWARD_TRUSTED_PROXIES`: that setting vouches for the peer's
   `X-Forwarded-For` alone, and an ingress that does not set one of these passes the client's own copy on.
   Only documenting them for `BYWARD_UPSTREAM_STRIP_HEADERS`: unsafe until the operator reads it.
