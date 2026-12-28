@@ -216,7 +216,7 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 	}
 	// The caller's query stays off the probe: it is not the caller's request, and an upstream may
 	// refuse a query, which would make it 2025-11-25 for every caller (#1205).
-	sub.URL.RawQuery = ""
+	sub.URL.RawQuery, sub.URL.ForceQuery = "", false // ForceQuery is a bare "?"
 	ctx, byward := answer.WatchProxyAnswer(own(sub.Context()))
 	w, err := c.captured(sub.WithContext(ctx), maxControlBytes)
 	if err != nil {

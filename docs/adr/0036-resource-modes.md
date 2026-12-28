@@ -189,8 +189,8 @@ decides something):
        polls: 38 of 58 lists at one per 31 seconds, every one at one per 60 seconds (the second Fable
        review). With the request retried, those cases fail none. _Cost:_ while the verdict stands,
        such a request costs the upstream a refused `initialize` and then the request, every time, and a
-       `DELETE` between them when the refusal carried a session ID; one caller's concurrent requests
-       open their session one at a time, so each waits for the refusals before it.
+       `DELETE` between them when the refusal, answered 200, carried a session ID; one caller's
+       concurrent requests open their session one at a time, so each waits for the refusals before it.
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the

@@ -811,40 +811,93 @@ func TestAnInitializeBywardAnsweredItselfIsNoRefusal(t *testing.T) {
 	}
 }
 
+// An upstream upgraded to 2026-07-28 while a caller's session with it is open answers that session's
+// next call 404, and the initialize that would reopen it 400: the call is sent as 2026-07-28 within
+// the request, and runs once (errAnsweredAsVersion).
+func TestACallInASessionItsUpstreamsUpgradeEndedIsSentAsVersion(t *testing.T) {
+	l, up := &fakelegacy.Upstream{}, &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+	var upgraded atomic.Bool
+	var inSession, inits, ran atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !upgraded.Load() {
+			l.ServeHTTP(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		call := bytes.Contains(body, []byte(`"tools/call"`))
+		switch {
+		case r.Header.Get("Mcp-Session-Id") != "":
+			if call {
+				inSession.Add(1)
+			}
+			http.Error(w, "no session", http.StatusNotFound)
+		case bytes.Contains(body, []byte(`"initialize"`)):
+			inits.Add(1)
+			http.Error(w, "bad request", http.StatusBadRequest)
+		default:
+			if call {
+				ran.Add(1)
+			}
+			up.ServeHTTP(w, r)
+		}
+	})
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+	post(g, "tools/call", `"name":"l_x"`, time.Time{})
+	upgraded.Store(true)
+	_, out := post(g, "tools/call", `"name":"l_x"`, time.Time{})
+	if res, _ := out["result"].(map[string]any); res == nil || res["isError"] == true {
+		t.Errorf("the call answered %v, want its result", out)
+	}
+	if s, i, n := inSession.Load(), inits.Load(), ran.Load(); s != 1 || i != 1 || n != 1 {
+		t.Errorf("%d calls in the ended session, %d initializes, %d calls run; want 1 each", s, i, n)
+	}
+}
+
 // A caller's query decides no era for another caller (#1205, the third Fable review of #1220): the
 // probe carries none, so an upstream that answers any query 400 is still found 2026-07-28, and is
 // never sent an initialize. The caller's own request keeps its query, and is refused.
 func TestACallersQueryDecidesNoEraForOtherCallers(t *testing.T) {
-	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
-	var queried, inits atomic.Int32
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte(`"initialize"`)) {
-			inits.Add(1)
-		}
-		if r.URL.RawQuery != "" {
-			queried.Add(1)
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		up.ServeHTTP(w, r)
-	})
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
-	for range 2 {
-		_, out := postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{}, func(r *http.Request) { r.URL.RawQuery = "x=1" })
-		if names := listed(t, Tools, out); len(names) != 0 {
-			t.Errorf("the caller whose query the upstream refuses listed %v, want nothing", names)
-		}
-	}
-	if queried.Load() != 2 {
-		t.Fatalf("%d requests carried the query, want the caller's own 2", queried.Load())
-	}
-	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
-		t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
-	}
-	if n := inits.Load(); n != 0 {
-		t.Errorf("%d 2025-11-25 initializes sent, want none", n)
+	for _, tc := range []struct {
+		name, query string
+		force       bool
+	}{
+		{"a query", "x=1", false},
+		{"a bare ?", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+			var queried, inits atomic.Int32
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if bytes.Contains(body, []byte(`"initialize"`)) {
+					inits.Add(1)
+				}
+				if r.URL.RawQuery != "" || r.URL.ForceQuery {
+					queried.Add(1)
+					http.Error(w, "bad request", http.StatusBadRequest)
+					return
+				}
+				up.ServeHTTP(w, r)
+			})
+			g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+			for range 2 {
+				_, out := postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{}, func(r *http.Request) { r.URL.RawQuery, r.URL.ForceQuery = tc.query, tc.force })
+				if names := listed(t, Tools, out); len(names) != 0 {
+					t.Errorf("the caller whose query the upstream refuses listed %v, want nothing", names)
+				}
+			}
+			if queried.Load() != 2 {
+				t.Fatalf("%d requests carried the query, want the caller's own 2", queried.Load())
+			}
+			if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+				t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
+			}
+			if n := inits.Load(); n != 0 {
+				t.Errorf("%d 2025-11-25 initializes sent, want none", n)
+			}
+		})
 	}
 }
 

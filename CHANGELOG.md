@@ -186,7 +186,9 @@ What changed in each byward release, for the operators who run it. The format fo
   `server/discover` carries none. **After upgrading, a 2025-11-25 upstream that answers
   `server/discover` with 401 or 403 every time is unavailable:** byward used to take that answer for
   a 2025-11-25 server's. Let the request reach the server, or have whatever refuses it (a
-  gateway or firewall that allows only the methods it knows) answer it 400, 404 or 405.
+  gateway or firewall that allows only the methods it knows) answer it 400, 404 or 405. **So is an
+  upstream of either version that answers 401 or 403 without a key in the client's query:** have it
+  take the key in a header, and configure that as its [upstream credential](docs/how-to/upstream-credential.md).
 
 - **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
   An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the

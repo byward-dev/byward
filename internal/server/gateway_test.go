@@ -829,8 +829,11 @@ func TestTheEraProbeCarriesNoneOfTheCallersQuery(t *testing.T) {
 				t.Fatalf("tools %v, want b_y among them", got)
 			}
 			probes := methodRequests(e.ups[resourceB], "server/discover")
-			if len(probes) != 1 || probes[0].RawQuery != "" {
-				t.Errorf("probes %d, the first with query %q; want 1, with none", len(probes), probes[0].RawQuery)
+			if len(probes) != 1 {
+				t.Fatalf("%d probes, want 1", len(probes))
+			}
+			if q := probes[0].RawQuery; q != "" {
+				t.Errorf("the probe carried the query %q, want none", q)
 			}
 			for _, method := range tc.own {
 				got := methodRequests(e.ups[resourceB], method)
