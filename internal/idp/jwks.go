@@ -21,6 +21,12 @@ const MinJWKSRefresh = time.Minute
 // (ADR-0011 §1); an unknown kid with a healthy JWKS is not wrapped.
 var ErrKeysUnavailable = errors.New("idp: JWKS unavailable")
 
+// ErrUnknownKey is wrapped by KeySet.Key when the JWKS, as last fetched, has no key for the kid, or
+// has several and the token names none. A later fetch may bring the key, even when this call has just
+// fetched: the IdP may sign with a new key before every server of its JWKS lists it, and the JWKS is
+// not fetched again within MinJWKSRefresh.
+var ErrUnknownKey = errors.New("idp: unknown key id")
+
 // KeySet caches an IdP's JWKS. An unknown kid triggers a refetch at most once per MinJWKSRefresh;
 // the last good set stays in use when a refetch fails. The refetch runs once at a time in the
 // background, detached from any caller's context, so a caller that goes away neither cancels it
@@ -50,7 +56,8 @@ func NewKeySet(f *Fetcher, url string, now func() time.Time) *KeySet {
 
 // Key returns the public key for kid ("" matches a set with a single key). A cached key is returned
 // without waiting. If the key is absent and the last fetch failed, or ctx ends while waiting for the
-// refetch, the error wraps ErrKeysUnavailable (and ctx.Err() in the latter case).
+// refetch, the error wraps ErrKeysUnavailable (and ctx.Err() in the latter case); otherwise it wraps
+// ErrUnknownKey.
 func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) {
 	k.mu.Lock()
 	if key := k.lookup(kid); key != nil {
@@ -94,7 +101,7 @@ func (k *KeySet) missing(kid string) error {
 	if k.lastErr != nil {
 		return fmt.Errorf("idp: key id %q not found: %w: %w", kid, ErrKeysUnavailable, k.lastErr)
 	}
-	return fmt.Errorf("idp: unknown key id %q", kid)
+	return fmt.Errorf("%w %q", ErrUnknownKey, kid)
 }
 
 // refetch loads the JWKS and stores the result; it closes done when finished.
@@ -210,7 +217,8 @@ func parseJWK(r json.RawMessage) (key jose.JSONWebKey, ok bool, err error) {
 }
 
 // KeySource finds the public key for a JWT's kid. Implementations that fetch keys wrap
-// ErrKeysUnavailable when they could not, so verification errors class Unavailable, not Fatal.
+// ErrKeysUnavailable when they could not, so verification errors class Unavailable, not Fatal, and
+// ErrUnknownKey for a key a later fetch may bring (UncheckedTokens).
 type KeySource interface {
 	Key(ctx context.Context, kid string) (*jose.JSONWebKey, error)
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/store"
+	"github.com/byward-dev/byward/internal/store/storetest"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
 
@@ -52,6 +53,11 @@ func TestBoundedGivesEveryRequestPathCallItsOwnDeadline(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Bounded keeps the store's contract: it passes every argument on in its place.
+func TestBoundedConformance(t *testing.T) {
+	storetest.Run(t, func(*testing.T) store.Store { return store.Bounded(memstore.New(), time.Minute) })
 }
 
 // A store that stops answering without closing its connections fails a bounded call with the

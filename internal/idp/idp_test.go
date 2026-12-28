@@ -545,7 +545,7 @@ func (c cancelAfter) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 500, Body: http.NoBody, Request: r}, nil
 }
 
-func TestTokenCheckErrorDropsTheHintOnlyWhenKeysAreUnavailable(t *testing.T) {
+func TestTokenCheckErrorDropsTheHintOnlyWhenTheKeyIsMissing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err      error
 		class    Class
@@ -554,6 +554,7 @@ func TestTokenCheckErrorDropsTheHintOnlyWhenKeysAreUnavailable(t *testing.T) {
 		"keys unavailable":        {ErrKeysUnavailable, Unavailable, false},
 		"wrapped twice":           {fmt.Errorf("a: %w", fmt.Errorf("b: %w", ErrKeysUnavailable)), Unavailable, false},
 		"deadline with sentinel":  {fmt.Errorf("%w: %w", ErrKeysUnavailable, context.DeadlineExceeded), Unavailable, false},
+		"unknown key":             {fmt.Errorf("access token: %w", ErrUnknownKey), Fatal, false},
 		"bad signature":           {errors.New("idp: JWT signature: crypto"), Fatal, true},
 		"cancel without sentinel": {context.Canceled, Fatal, true},
 	} {

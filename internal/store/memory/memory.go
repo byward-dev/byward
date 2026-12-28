@@ -281,17 +281,17 @@ func (s *Store) RedeemGrant(ctx context.Context, id string, at, expiresAt time.T
 }
 
 // SetIdPTokens implements store.Grants.
-func (s *Store) SetIdPTokens(ctx context.Context, id string, sealed []byte) error {
+func (s *Store) SetIdPTokens(ctx context.Context, id string, held, sealed []byte) error {
 	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
 		return err
 	}
-	if len(sealed) == 0 {
+	if len(held) == 0 || len(sealed) == 0 {
 		return store.ErrInvalid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g, ok := s.grants[id]
-	if !ok {
+	if !ok || !slices.Equal(g.IdPTokens, held) {
 		return store.ErrNotFound
 	}
 	g.IdPTokens = slices.Clone(sealed)

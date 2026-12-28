@@ -88,7 +88,7 @@ func TestKeySetRateLimitsRefetchForUnknownKid(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		if _, err := ks.Key(ctx, "unknown"); err == nil || errors.Is(err, ErrKeysUnavailable) {
+		if _, err := ks.Key(ctx, "unknown"); !errors.Is(err, ErrUnknownKey) || errors.Is(err, ErrKeysUnavailable) {
 			t.Fatalf("unknown kid with a healthy JWKS must be unknown, not unavailable: %v", err)
 		}
 	}
@@ -135,7 +135,7 @@ func TestKeySetKeepsLastGoodSetWhileTheIdPIsDownAndRecovers(t *testing.T) {
 	}
 	js.fail.Store(false)
 	c.Advance(MinJWKSRefresh)
-	if _, err := ks.Key(ctx, "other"); err == nil || errors.Is(err, ErrKeysUnavailable) {
+	if _, err := ks.Key(ctx, "other"); !errors.Is(err, ErrUnknownKey) || errors.Is(err, ErrKeysUnavailable) {
 		t.Fatalf("after recovery a missing kid must be unknown, not unavailable: %v", err)
 	}
 }

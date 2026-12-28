@@ -186,11 +186,25 @@ func GenericClass(status int, oauth string) Class {
 }
 
 // TokenCheckError wraps a failure to verify an IdP-signed JWT. It is Unavailable when the IdP's
-// keys could not be fetched (try later), and Fatal for anything else (bad signature or claims), in
-// which case hint, the operator's fix for a misconfiguration, is kept.
+// keys could not be fetched (try later), and Fatal for anything else. Of those, hint, the operator's
+// fix for a misconfiguration, goes with bad signatures and claims, but not with an unknown key, which
+// says nothing about the token.
 func TokenCheckError(err error, hint string) *Error {
 	if errors.Is(err, ErrKeysUnavailable) {
 		return &Error{Class: Unavailable, Err: err}
 	}
+	if errors.Is(err, ErrUnknownKey) {
+		hint = ""
+	}
 	return &Error{Class: Fatal, OperatorHint: hint, Err: err}
+}
+
+// UncheckedTokens is what Refresher.Refresh returns with err, its failure to verify a token the IdP
+// just returned with refreshToken: the refresh token alone when the check may pass later, because the
+// key was not to be had for now, and nothing when the token itself is wrong.
+func UncheckedTokens(err error, refreshToken string) Tokens {
+	if errors.Is(err, ErrKeysUnavailable) || errors.Is(err, ErrUnknownKey) {
+		return Tokens{RefreshToken: refreshToken}
+	}
+	return Tokens{}
 }

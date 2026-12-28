@@ -249,12 +249,12 @@ func (p *Provider) Refresh(ctx context.Context, refreshToken string) (*idp.Ident
 	if tr.IDToken != "" {
 		i, err := p.identity(ctx, tr.IDToken, "")
 		if err != nil {
-			return nil, idp.Tokens{}, err
+			return nil, idp.UncheckedTokens(err, tr.RefreshToken), err
 		}
 		id = &i
 	}
 	if err := p.checkAccessToken(ctx, tr.AccessToken); err != nil {
-		return nil, idp.Tokens{}, err
+		return nil, idp.UncheckedTokens(err, tr.RefreshToken), err
 	}
 	return id, tr.Tokens(p.cfg.Now()), nil
 }

@@ -61,6 +61,7 @@ var runCases = []struct {
 	{"RevokeGrantDeletesItsRowsAndRecordsARevocation", revokeGrantDeletesItsRowsAndRecordsARevocation},
 	{"RedeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput", redeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput},
 	{"SetIdPTokensReplacesALiveGrantsTokensOnly", setIdPTokensReplacesALiveGrantsTokensOnly},
+	{"SetIdPTokensFromTwoReplicasKeepsTheFirst", setIdPTokensFromTwoReplicasKeepsTheFirst},
 	{"SetIdPTokensAndRevokeSubjectNeverRestoreAGrant", setIdPTokensAndRevokeSubjectNeverRestoreAGrant},
 	{"RotateMakesTheNextTokenCurrent", rotateMakesTheNextTokenCurrent},
 	{"RetryWithinGraceRotatesTheSuccessor", retryWithinGraceRotatesTheSuccessor},
@@ -827,21 +828,58 @@ func redeemGrantMarksTheGrantRedeemedSetsItsExpiryAndRefusesBadInput(t *testing.
 	}
 }
 
-// SetIdPTokens replaces a live grant's sealed IdP tokens with a copy; an unknown or revoked grant is
-// ErrNotFound and nothing is written; empty tokens are ErrInvalid.
+// SetIdPTokens replaces a live grant's sealed IdP tokens with a copy; an unknown or revoked grant, or
+// one whose tokens another refresh has replaced since, is ErrNotFound and nothing is written; empty
+// tokens are ErrInvalid.
 func setIdPTokensReplacesALiveGrantsTokensOnly(t *testing.T, s store.Store) {
-	mustCreate(t, s, grant("g1", "tid:alice"))
+	g := grant("g1", "tid:alice")
+	mustCreate(t, s, g)
 	fresh := []byte("refreshed-idp-tokens")
-	must(t, s.SetIdPTokens(ctx, "g1", fresh))
+	must(t, s.SetIdPTokens(ctx, "g1", g.IdPTokens, fresh))
 	fresh[0] = 'X'
 	if got, _ := s.Grant(ctx, "g1"); string(got.IdPTokens) != "refreshed-idp-tokens" {
 		t.Fatalf("IdPTokens = %q, want the replacement, as a copy", got.IdPTokens)
 	}
-	wantErr(t, "SetIdPTokens without tokens", s.SetIdPTokens(ctx, "g1", nil), store.ErrInvalid)
-	wantErr(t, "SetIdPTokens of an unknown grant", s.SetIdPTokens(ctx, "nope", []byte("t")), store.ErrNotFound)
+	wantErr(t, "SetIdPTokens over tokens replaced since", s.SetIdPTokens(ctx, "g1", g.IdPTokens, []byte("older")), store.ErrNotFound)
+	if got, _ := s.Grant(ctx, "g1"); string(got.IdPTokens) != "refreshed-idp-tokens" {
+		t.Fatalf("IdPTokens = %q, want the ones stored first", got.IdPTokens)
+	}
+	held := []byte("refreshed-idp-tokens")
+	wantErr(t, "SetIdPTokens without tokens", s.SetIdPTokens(ctx, "g1", held, nil), store.ErrInvalid)
+	wantErr(t, "SetIdPTokens without the held tokens", s.SetIdPTokens(ctx, "g1", nil, []byte("t")), store.ErrInvalid)
+	wantErr(t, "SetIdPTokens of an unknown grant", s.SetIdPTokens(ctx, "nope", held, []byte("t")), store.ErrNotFound)
 	must(t, s.RevokeGrant(ctx, "g1", t0.Add(time.Minute)))
-	wantErr(t, "SetIdPTokens of a revoked grant", s.SetIdPTokens(ctx, "g1", []byte("t")), store.ErrNotFound)
+	wantErr(t, "SetIdPTokens of a revoked grant", s.SetIdPTokens(ctx, "g1", held, []byte("t")), store.ErrNotFound)
 	wantErr(t, "the revoked grant after SetIdPTokens", func() error { _, err := s.Grant(ctx, "g1"); return err }(), store.ErrNotFound)
+}
+
+// Two replicas' refreshes read the same tokens, and each stores its own at once (#1247): exactly one
+// is stored, and the other is ErrNotFound and leaves it as it is. A probabilistic smoke test for
+// compare-then-write across lock sections.
+func setIdPTokensFromTwoReplicasKeepsTheFirst(t *testing.T, s store.Store) {
+	const rounds = 50
+	for i := range rounds {
+		id := fmt.Sprintf("g%d", i)
+		g := grant(id, "tid:alice")
+		mustCreate(t, s, g)
+		start, errs := make(chan struct{}), make([]error, 2)
+		var wg sync.WaitGroup
+		for replica := range errs {
+			wg.Go(func() {
+				<-start
+				errs[replica] = s.SetIdPTokens(ctx, id, g.IdPTokens, fmt.Appendf(nil, "replica-%d", replica))
+			})
+		}
+		close(start)
+		wg.Wait()
+		first := slices.Index(errs, nil)
+		if first < 0 || !errors.Is(errs[1-first], store.ErrNotFound) {
+			t.Fatalf("%s: errors %v, want one nil and one ErrNotFound", id, errs)
+		}
+		if got, err := s.Grant(ctx, id); err != nil || string(got.IdPTokens) != fmt.Sprintf("replica-%d", first) {
+			t.Fatalf("%s holds %q (%v), want replica %d's tokens", id, got.IdPTokens, err, first)
+		}
+	}
 }
 
 // Whatever the interleaving, SetIdPTokens never brings back a grant RevokeSubject deletes: it
@@ -861,7 +899,7 @@ func setIdPTokensAndRevokeSubjectNeverRestoreAGrant(t *testing.T, s store.Store)
 		start := make(chan struct{})
 		wg.Go(func() {
 			<-start
-			if err := s.SetIdPTokens(ctx, id, []byte("refreshed")); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := s.SetIdPTokens(ctx, id, grant(id, id).IdPTokens, []byte("refreshed")); err != nil && !errors.Is(err, store.ErrNotFound) {
 				t.Errorf("SetIdPTokens %s: %v", id, err)
 			}
 		})
@@ -1719,7 +1757,7 @@ func setIdPTokensAfterARevocationNeverRestoresTheConsent(t *testing.T, s store.S
 	c := consent("g1", "tid:alice", "https://app.example/cb")
 	must(t, s.RememberConsent(ctx, c))
 	must(t, s.RevokeGrant(ctx, "g1", t0.Add(time.Minute)))
-	wantErr(t, "SetIdPTokens on the revoked grant", s.SetIdPTokens(ctx, "g1", []byte("sealed-new")), store.ErrNotFound)
+	wantErr(t, "SetIdPTokens on the revoked grant", s.SetIdPTokens(ctx, "g1", grant("g1", "tid:alice").IdPTokens, []byte("sealed-new")), store.ErrNotFound)
 	if remembered(t, s, c) {
 		t.Fatal("keeping the IdP's new tokens brought back a forgotten consent")
 	}

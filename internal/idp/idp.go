@@ -106,6 +106,9 @@ type Readiness interface {
 //     then ends the grant: the access gate needs fresh claims at every refresh (ADR-0015 §1). When
 //     it is not nil, the caller must check that Subject and Issuer equal the grant's before
 //     re-running the gate.
+//   - With an error, Tokens holds at most a RefreshToken (UncheckedTokens): the IdP answered, and may
+//     have spent the old one, but its new tokens could not be verified for now. The caller keeps it in
+//     place of the old one, and nothing else changes.
 type Refresher interface {
 	Refresh(ctx context.Context, refreshToken string) (*Identity, Tokens, error)
 }

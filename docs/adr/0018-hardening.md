@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200; §6, #1176; §9, #1242); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200; §6, #1176; §9, #1242), 2026-12-29 (§9, #1247); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -320,3 +320,5 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
     stays valid past the reuse grace, unless an earlier refresh had already rotated it. A client that
     leaves after the rotation has the ordinary lost answer, which the grace covers (ADR-0006 §4).
   - A user the gate refuses, or another user, still loses the grant, whether or not the client is there.
+  - _Amended 2026-12-29 (#1247):_ when the IdP's tokens can't be checked yet, or the gate can't decide,
+    byward keeps only the IdP's new refresh token (ADR-0006 §6).

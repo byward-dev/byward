@@ -36,7 +36,7 @@ func callsUnderAnEndedContextFailAndChangeNothing(t *testing.T, s store.Store) {
 		"Grant":          func() error { _, err := s.Grant(ended, g.ID); return err },
 		"RevokeGrant":    func() error { return s.RevokeGrant(ended, g.ID, at) },
 		"RedeemGrant":    func() error { _, err := s.RedeemGrant(ended, g.ID, later, later, 0); return err },
-		"SetIdPTokens":   func() error { return s.SetIdPTokens(ended, g.ID, []byte("replaced")) },
+		"SetIdPTokens":   func() error { return s.SetIdPTokens(ended, g.ID, g.IdPTokens, []byte("replaced")) },
 		"RevokeSubject":  func() error { return s.RevokeSubject(ended, g.Subject, later, at) },
 		"RevokeAll":      func() error { return s.RevokeAll(ended, later, at) },
 		"PutCode":        func() error { return s.PutCode(ended, pendingCode(other.ID)) },

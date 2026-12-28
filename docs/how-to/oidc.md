@@ -80,11 +80,12 @@ refresh token, and that grant cannot refresh: the client signs in again when its
 expires.
 
 **Single-use refresh tokens.** Some IdPs can accept each refresh token only once. byward keeps the new
-one even when the MCP client disconnects while the IdP answers (from v0.10; before,
-that could make the user sign in again). An answer lost between the IdP and byward still can: byward
-then asks again with the old token, which works only if the IdP allows some reuse. So does a client
-that disconnects and retries at once at another replica, which doesn't have the new token yet: with
-several replicas, let the IdP allow some reuse. From each IdP's documentation, read on 2026-12-28:
+one even when the MCP client disconnects while the IdP answers, or when byward can't fetch the IdP's
+signing keys to check the answer (from v0.10; before, each could make the user sign in again). An
+answer lost between the IdP and byward still can: byward then asks again with the old token, which
+works only if the IdP allows some reuse. So does a client that disconnects and retries at once at
+another replica, which doesn't have the new token yet: with several replicas, let the IdP allow some
+reuse. From each IdP's documentation, read on 2026-12-28:
 
 | IdP | Single use? | Reuse it allows |
 |---|---|---|

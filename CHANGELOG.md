@@ -100,6 +100,17 @@ What changed in each byward release, for the operators who run it. The format fo
   it later. With several replicas, a retry that reaches another replica before the first has finished
   still needs the IdP to allow some reuse. A shutdown waits for such a refresh, inside the same 25
   seconds as before. See [which IdPs this concerns](docs/how-to/oidc.md#3-presets).
+- **An outage of the IdP's signing keys during a refresh no longer costs a new sign-in** ([#1247](https://github.com/byward-dev/byward/issues/1247)).
+  If byward could not fetch the IdP's keys, or they did not list the key of the new ID token (an IdP
+  that has just started to sign with a new one), byward could not check it and dropped the whole answer. With an IdP whose refresh tokens
+  are single use, the next refresh then ended the grant. byward now keeps the IdP's new refresh token,
+  and only that: the access token it could not check is never stored or used. The refresh still answers
+  503, or 500 for a key not listed, and works again within a minute of the key being available. With
+  several replicas, a refresh that failed on one also no longer overwrites what another just stored.
+- **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1247](https://github.com/byward-dev/byward/issues/1247)).
+  When the access gate could not decide during a refresh, byward stored the IdP's new access token all
+  the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new
+  refresh token then, and the access token stays the last one the gate let in.
 - **Over HTTP/2, a shutdown waits for a request whose client has left** ([#1242](https://github.com/byward-dev/byward/issues/1242)).
   byward closed its store while such a request was still finishing. A `/revoke` could so lose its revocation,
   a token refresh the IdP's new token, and a sign-in callback logged a false "broker error" (no sign-in was

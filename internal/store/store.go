@@ -170,11 +170,12 @@ type Grants interface {
 	// never refuses the redemption for the cap. max <= 0 is no cap. Concurrent calls for one subject
 	// never leave more than max live.
 	RedeemGrant(ctx context.Context, id string, at, expiresAt time.Time, max int) ([]string, error)
-	// SetIdPTokens replaces a grant's sealed IdP tokens, for a refresh that renewed them at the IdP
-	// but failed afterwards or whose request ended (the IdP may have revoked the old refresh token). An unknown or revoked
-	// grant is ErrNotFound and nothing is written, so it never restores a deleted grant; empty
-	// tokens are ErrInvalid.
-	SetIdPTokens(ctx context.Context, id string, sealed []byte) error
+	// SetIdPTokens replaces a grant's sealed IdP tokens, held, with sealed, for a refresh that renewed
+	// them at the IdP but failed afterwards or whose request ended (the IdP may have revoked the old
+	// refresh token). It is one atomic step: an unknown or revoked grant, or one that no longer holds
+	// held, usually because another replica's refresh replaced them, is ErrNotFound and nothing is written, so it
+	// never restores a deleted grant or older tokens. Empty tokens, either, are ErrInvalid.
+	SetIdPTokens(ctx context.Context, id string, held, sealed []byte) error
 	// RevokeSubject is revoke-user (ADR-0006 §9): it records Revocation{Subject: subject, Before:
 	// before, At: at} and deletes the subject's grants created before `before`, with their codes,
 	// refresh tokens and IdP tokens. It records the cut-off even when the subject has no grants. An

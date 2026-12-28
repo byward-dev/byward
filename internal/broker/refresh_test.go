@@ -959,17 +959,33 @@ func TestClientRevocationIsAudited(t *testing.T) {
 	}
 }
 
+// idpAccess is the IdP access token a grant hands out, and until when.
+type idpAccess struct {
+	token  string
+	expiry time.Time
+}
+
+// heldIdPAccess is what the first grant hands out now.
+func (e *env) heldIdPAccess(t *testing.T) idpAccess {
+	t.Helper()
+	token, expiry, err := e.b.IdPAccessToken(context.Background(), firstGrant(e.st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return idpAccess{token, expiry}
+}
+
 // A gate that cannot decide (not a Denial) is a server error on refresh, as at sign-in: the grant
-// and our refresh token survive, and nothing is audited as a denial. The IdP's new tokens are kept
-// (#92), so the refresh after the gate recovers works without a new sign-in, whatever the IdP does
-// with its refresh tokens.
-func TestGateFailureOnRefreshKeepsTheGrantAndTheIdPsNewTokens(t *testing.T) {
+// and our refresh token survive, and nothing is audited as a denial. The IdP's new refresh token is
+// kept (#92), its access token is not (#1247), so the refresh after the gate recovers works without
+// a new sign-in, whatever the IdP does with its refresh tokens.
+func TestGateFailureOnRefreshKeepsTheGrantAndTheIdPsNewRefreshToken(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		idp  fakeidp.Option
 	}{
 		{"IdP refresh token single use", fakeidp.WithSingleUseRefreshTokens(true)}, // the IdP revoked the token the grant held
-		{"IdP keeps its refresh token", fakeidp.WithRefreshTokenRotation(false)},   // the kept tokens reuse the old one
+		{"IdP keeps its refresh token", fakeidp.WithRefreshTokenRotation(false)},   // the grant keeps the old one
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var gateErr error
@@ -978,6 +994,7 @@ func TestGateFailureOnRefreshKeepsTheGrantAndTheIdPsNewTokens(t *testing.T) {
 			})
 			e.fake.Set(tc.idp)
 			rt := e.offline(t)["refresh_token"].(string)
+			before := e.heldIdPAccess(t)
 			gateErr = errors.New("directory lookup failed")
 			res, body := e.refresh(t, rt, "")
 			wantOAuthError(t, res, body, http.StatusInternalServerError, "server_error")
@@ -987,10 +1004,107 @@ func TestGateFailureOnRefreshKeepsTheGrantAndTheIdPsNewTokens(t *testing.T) {
 			if n := len(e.auditEvents(t, "access_denied")) + len(e.auditEvents(t, "grant_revoked")); n != 0 {
 				t.Fatalf("a gate failure was audited as a denial or revocation (%d records)", n)
 			}
+			if e.heldIdPAccess(t) != before {
+				t.Error("the grant holds an IdP access token of an identity the gate has not let in")
+			}
 			gateErr = nil
 			res, body = e.refresh(t, rt, "")
 			if res.StatusCode != http.StatusOK {
 				t.Fatalf("refresh after the gate recovered: %d %v, want 200 without a new sign-in", res.StatusCode, body)
+			}
+		})
+	}
+}
+
+// The IdP spends its refresh token as it answers, before byward can check the new ID token. When the
+// check can't be made for now, the IdP's new refresh token is kept, so the refresh after the IdP's keys
+// can be read works without a new sign-in (#1247). The new access token is not: nothing has checked it,
+// and IdPAccessToken hands out what the grant holds.
+func TestARefreshWhoseIDTokenCannotBeCheckedYetKeepsOnlyTheIdPsNewRefreshToken(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tokens fakeidp.Option
+		keys   fakeidp.Option
+		wait   time.Duration // from the sign-in's key fetch to the refresh
+		status int
+		code   string
+	}{
+		{"the JWKS is down", fakeidp.WithSingleUseRefreshTokens(true), fakeidp.WithJWKSUnavailable(true), idp.MinJWKSRefresh, http.StatusServiceUnavailable, "temporarily_unavailable"},
+		{"the JWKS is down, and the IdP keeps its refresh token", fakeidp.WithRefreshTokenRotation(false), fakeidp.WithJWKSUnavailable(true), idp.MinJWKSRefresh, http.StatusServiceUnavailable, "temporarily_unavailable"},
+		{"a new key, too soon to fetch the JWKS again", fakeidp.WithSingleUseRefreshTokens(true), fakeidp.WithJWKSUnavailable(false), 0, http.StatusInternalServerError, "server_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.fake.Set(tc.tokens)
+			rt := e.offline(t)["refresh_token"].(string)
+			before := e.heldIdPAccess(t)
+			e.fake.RotateKeys(t)
+			e.fake.Set(tc.keys)
+			e.now = e.now.Add(tc.wait)
+			for range 2 { // the second presents the refresh token the first kept
+				res, body := e.refresh(t, rt, "")
+				wantOAuthError(t, res, body, tc.status, tc.code)
+				if e.heldIdPAccess(t) != before {
+					t.Error("the grant holds an IdP access token that nothing has checked")
+				}
+			}
+			e.fake.Set(fakeidp.WithJWKSUnavailable(false))
+			e.now = e.now.Add(idp.MinJWKSRefresh)
+			if res, body := e.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
+				t.Fatalf("refresh once the keys can be read: %d %v, want 200 without a new sign-in", res.StatusCode, body)
+			}
+			if e.heldIdPAccess(t) == before {
+				t.Error("the refresh that checked the IdP's tokens did not store its access token")
+			}
+		})
+	}
+}
+
+// A refresh keeps nothing over what another replica's refresh of the same grant stored while this one
+// was at the IdP or the gate (#1247): the client uses that refresh's answer, so On-Behalf-Of must get
+// its IdP access token, not the older one this replica read. The grant's lock is one replica's.
+func TestARefreshThatFailsKeepsWhatAnotherReplicaStoredMeanwhile(t *testing.T) {
+	for _, atGate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("at the gate %v", atGate), func(t *testing.T) {
+			gate := func() error { return nil }
+			e := newEnv(t, func(c *Config) {
+				c.Gate = gateFunc(func(context.Context, idp.Identity) error { return gate() })
+			})
+			rt := e.offline(t)["refresh_token"].(string)
+			before, other := e.heldIdPAccess(t), e.otherReplica(t)
+			var stored idpAccess
+			meanwhile := func() {
+				if res, body := other.refresh(t, rt, ""); res.StatusCode != http.StatusOK {
+					t.Errorf("the other replica's refresh: %d %v, want 200", res.StatusCode, body)
+				}
+				stored = e.heldIdPAccess(t)
+			}
+			if atGate {
+				gate = func() error {
+					gate = func() error { return nil } // the other replica's gate decides
+					meanwhile()
+					return errors.New("directory lookup failed")
+				}
+			} else {
+				real := e.b.cfg.IdP
+				e.b.cfg.IdP = refresherFunc{IdP: real, refresh: func(ctx context.Context, old string) (*idp.Identity, idp.Tokens, error) {
+					_, fresh, err := real.Refresh(ctx, old)
+					if err != nil {
+						return nil, idp.Tokens{}, err
+					}
+					meanwhile()
+					down := idp.TokenCheckError(idp.ErrKeysUnavailable, "")
+					return nil, idp.UncheckedTokens(down, fresh.RefreshToken), down
+				}}
+			}
+			if res, _ := e.refresh(t, rt, ""); res.StatusCode < http.StatusInternalServerError {
+				t.Fatalf("the refresh that could not finish: %d, want a server error", res.StatusCode)
+			}
+			if stored == before || e.heldIdPAccess(t) != stored {
+				t.Error("the grant no longer holds the IdP access token the other replica stored")
+			}
+			if strings.Contains(e.logs.String(), "keeping the IdP's new tokens failed") {
+				t.Error("losing to the other replica was logged as a failure")
 			}
 		})
 	}

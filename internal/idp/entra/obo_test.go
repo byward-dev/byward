@@ -132,17 +132,24 @@ func TestOnBehalfOfRefusesWrongInput(t *testing.T) {
 	}
 }
 
-// oboAnswer answers the On-Behalf-Of grant with body and passes every other request to next.
-type oboAnswer struct {
-	next http.RoundTripper
-	body string
+// answerGrant makes the token endpoint answer grant with body from now on.
+func (e *env) answerGrant(grant, body string) {
+	c := *e.p.fetch.Client
+	c.Transport = grantAnswer{next: c.Transport, grant: grant, body: body}
+	e.p.fetch.Client = &c
 }
 
-func (a oboAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
+// grantAnswer answers one grant type with body and passes every other request to next.
+type grantAnswer struct {
+	next        http.RoundTripper
+	grant, body string
+}
+
+func (a grantAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Method == http.MethodPost && r.Body != nil {
 		b, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(strings.NewReader(string(b)))
-		if f, _ := url.ParseQuery(string(b)); f.Get("grant_type") == grantJWTBearer {
+		if f, _ := url.ParseQuery(string(b)); f.Get("grant_type") == a.grant {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 				Body: io.NopCloser(strings.NewReader(a.body)), Request: r}, nil
 		}
@@ -160,9 +167,7 @@ func TestOnBehalfOfRefusesAnAnswerWithoutABearerToken(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, Config{})
 			tid, idpToken := signedInIdPToken(t, e)
-			c := *e.p.fetch.Client
-			c.Transport = oboAnswer{next: c.Transport, body: body}
-			e.p.fetch.Client = &c
+			e.answerGrant(grantJWTBearer, body)
 			if tok, err := e.p.OnBehalfOf(context.Background(), tid, idpToken, graphUserRead); err == nil || idp.ClassOf(err) != idp.Fatal || tok.AccessToken != "" {
 				t.Fatalf("token set %v, err %v; want a fatal error and no token", tok.AccessToken != "", err)
 			}

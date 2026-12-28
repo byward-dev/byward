@@ -355,7 +355,7 @@ func (p *Provider) Callback(ctx context.Context, query url.Values, l idp.Login) 
 	return id, tr.Tokens(p.cfg.Now()), nil
 }
 
-// Refresh renews tokens. Tokens.RefreshToken is empty when the IdP kept the old one.
+// Refresh renews tokens (idp.Refresher). Tokens.RefreshToken is empty when the IdP kept the old one.
 func (p *Provider) Refresh(ctx context.Context, refreshToken string) (*idp.Identity, idp.Tokens, error) {
 	if refreshToken == "" {
 		return nil, idp.Tokens{}, &idp.Error{Class: idp.SignInAgain, Err: errors.New("oidc: no refresh token")}
@@ -372,7 +372,7 @@ func (p *Provider) Refresh(ctx context.Context, refreshToken string) (*idp.Ident
 	if tr.IDToken != "" {
 		i, err := p.identity(ctx, tr.IDToken, "")
 		if err != nil {
-			return nil, idp.Tokens{}, err
+			return nil, idp.UncheckedTokens(err, tr.RefreshToken), err
 		}
 		id = &i
 	}

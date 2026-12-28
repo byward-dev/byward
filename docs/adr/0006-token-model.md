@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179) and 2026-12-28 (#1242)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242) and 2026-12-29 (#1247)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -52,6 +52,14 @@ server.
    budget keeps a refresh well inside Claude's 30 s refresh timeout.
    _Amended 2026-12-28 (#1242):_ a refresh whose request ended while the IdP answered doesn't consume
    the refresh token either, and keeps the IdP's new tokens (ADR-0018 §9, amended the same day).
+   _Amended 2026-12-29 (#1247):_ nor does one whose new IdP tokens can't be checked for now, because the
+   JWKS can't be fetched (503) or doesn't list the key (500), or whose access gate can't decide
+   (500). Of the IdP's answer, byward then keeps only the refresh token, which the next refresh
+   presents. The IdP access token and the claims stay the last ones checked and let in, since
+   On-Behalf-Of presents the stored access token. Of an answer whose token is wrong (its signature,
+   issuer, audience or time), nothing is kept. A refresh that failed or whose request ended replaces
+   only the tokens it read, so it never overwrites what another replica stored meanwhile; one that
+   succeeds always stores its own.
 7. **`/revoke` (RFC 7009) in v0.1:** revoking either token revokes the grant (refresh token
    deleted, grant deny-listed, IdP tokens deleted); best-effort revocation at the IdP runs in the
    background with a timeout; tokens are revocable only by the client they were issued to; unknown

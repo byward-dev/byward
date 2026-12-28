@@ -217,12 +217,12 @@ func (s *Store) RedeemGrant(ctx context.Context, id string, at, expiresAt time.T
 	return s.Store.RedeemGrant(ctx, id, at, expiresAt, limit)
 }
 
-func (s *Store) SetIdPTokens(ctx context.Context, id string, sealed []byte) error {
+func (s *Store) SetIdPTokens(ctx context.Context, id string, held, sealed []byte) error {
 	if err := s.err(ctx, "SetIdPTokens"); err != nil {
 		return err
 	}
 	defer s.ran("SetIdPTokens", ctx)
-	return s.Store.SetIdPTokens(ctx, id, sealed)
+	return s.Store.SetIdPTokens(ctx, id, held, sealed)
 }
 
 func (s *Store) RevokeSubject(ctx context.Context, subject string, before, at time.Time) error {

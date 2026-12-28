@@ -2,8 +2,10 @@ package entra
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -508,23 +510,66 @@ func outageEnv(t *testing.T) (*env, *fakeclock.Clock) {
 	return e, clock
 }
 
-func TestRefreshWhileJWKSIsDownIsUnavailable(t *testing.T) {
-	e, clock := outageEnv(t)
-	_, tok, err := callback(t, e)
-	if err != nil {
-		t.Fatal(err)
+// Entra answered the refresh, but its new tokens don't pass byward's checks. When only the key to check
+// one with is missing for now, the new refresh token comes with the error, and nothing else of the
+// answer does (#1247). A token that is wrong returns nothing.
+func TestARefreshReturnsTheNewRefreshTokenAloneOnlyWhenTheKeysAreMissing(t *testing.T) {
+	const kept = "the-new-refresh-token"
+	down := func(e *env, c *fakeclock.Clock) {
+		e.fake.RotateKeys(t)
+		e.fake.Set(fakeidp.WithJWKSUnavailable(true))
+		c.Advance(idp.MinJWKSRefresh)
 	}
-	e.fake.RotateKeys(t) // the refreshed tokens are signed with a kid the cache does not have
-	e.fake.Set(fakeidp.WithJWKSUnavailable(true))
-	clock.Advance(idp.MinJWKSRefresh)
-	_, _, err = e.p.Refresh(context.Background(), tok.RefreshToken)
-	var ie *idp.Error
-	if !errors.As(err, &ie) || ie.Class != idp.Unavailable {
-		t.Fatalf("err = %#v, want Unavailable", err)
+	newKey := func(e *env, _ *fakeclock.Clock) { e.fake.RotateKeys(t) }
+	forged := func(e *env, _ *fakeclock.Clock) { e.fake.Set(fakeidp.WithSignatureMismatch(true)) }
+	none := func(*env, *fakeclock.Clock) {}
+	for _, tc := range []struct {
+		name           string
+		atID, atAccess func(*env, *fakeclock.Clock) // before each token is signed
+		id, access     map[string]any               // claims over valid ones
+		class          idp.Class
+		want           string
+	}{
+		{"ID token, JWKS down", down, none, nil, nil, idp.Unavailable, kept},
+		{"ID token, new key", newKey, none, nil, nil, idp.Fatal, kept},
+		{"ID token, bad signature", forged, none, nil, nil, idp.Fatal, ""},
+		{"ID token, another audience", none, none, map[string]any{"aud": "other"}, nil, idp.Fatal, ""},
+		{"ID token, expired", none, none, map[string]any{"exp": now().Add(-time.Hour).Unix()}, nil, idp.Fatal, ""},
+		{"access token, JWKS down", none, down, nil, nil, idp.Unavailable, kept},
+		{"access token, new key", none, newKey, nil, nil, idp.Fatal, kept},
+		{"access token, bad signature", none, forged, nil, nil, idp.Fatal, ""},
+		{"access token, another audience", none, none, nil, map[string]any{"aud": "other"}, idp.Fatal, ""},
+		{"access token, no access_as_user", none, none, nil, map[string]any{"scp": "other"}, idp.Fatal, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, clock := outageEnv(t)
+			_, tok, err := callback(t, e) // reads the keys
+			if err != nil {
+				t.Fatal(err)
+			}
+			mint := func(over map[string]any) string {
+				c := v2Claims(e.fake.TenantID(), e.client.ID)
+				c["scp"] = accessAsUser
+				maps.Copy(c, over)
+				return e.fake.Mint(c)
+			}
+			tc.atID(e, clock)
+			id := mint(tc.id)
+			tc.atAccess(e, clock)
+			body, _ := json.Marshal(map[string]any{"token_type": "Bearer", "expires_in": 3600, "id_token": id, "access_token": mint(tc.access), "refresh_token": kept})
+			e.answerGrant(fakeidp.GrantRefreshToken, string(body))
+			got, fresh, err := e.p.Refresh(context.Background(), tok.RefreshToken)
+			if err == nil || idp.ClassOf(err) != tc.class || got != nil {
+				t.Fatalf("identity %v, err %v; want none and class %v", got, err, tc.class)
+			}
+			if fresh != (idp.Tokens{RefreshToken: tc.want}) {
+				t.Errorf("returned the new refresh token: %v, want %v; an access token: %v, want none", fresh.RefreshToken != "", tc.want != "", fresh.AccessToken != "")
+			}
+		})
 	}
 }
 
-// checkAccessToken directly: the refresh path above fails on the ID token first.
+// checkAccessToken directly: with the keys down, its fix for the app registration is no hint to give.
 func TestAccessTokenCheckWhileJWKSIsDownIsUnavailableWithoutHint(t *testing.T) {
 	e, clock := outageEnv(t)
 	access := func() string {

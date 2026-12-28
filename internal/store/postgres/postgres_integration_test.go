@@ -785,9 +785,10 @@ func emptyIdPTokensReadBackAsNone(t *testing.T, srv *server) {
 	}
 	old := store.RefreshToken{Hash: sha256.Sum256([]byte("old")), GrantID: "g", ClientID: "c", CreatedAt: t0, IdleExpiresAt: t0.Add(time.Hour)}
 	must(t, s.PutRefreshToken(ctx, old))
-	must(t, s.SetIdPTokens(ctx, "g", []byte("sealed")))
+	mid := store.RefreshToken{Hash: sha256.Sum256([]byte("mid")), GrantID: "g", ClientID: "c", CreatedAt: t0, IdleExpiresAt: t0.Add(time.Hour)}
+	must(t, s.RotateRefreshToken(ctx, store.RotateRequest{Old: old.Hash, Next: mid, IdPTokens: []byte("sealed"), Now: t0}))
 	next := store.RefreshToken{Hash: sha256.Sum256([]byte("next")), GrantID: "g", ClientID: "c", CreatedAt: t0, IdleExpiresAt: t0.Add(time.Hour)}
-	must(t, s.RotateRefreshToken(ctx, store.RotateRequest{Old: old.Hash, Next: next, IdPTokens: []byte{}, Now: t0}))
+	must(t, s.RotateRefreshToken(ctx, store.RotateRequest{Old: mid.Hash, Next: next, IdPTokens: []byte{}, Now: t0}))
 	if got, err := s.Grant(ctx, "g"); err != nil || got.IdPTokens != nil {
 		t.Fatalf("after a rotation with empty IdP tokens: %#v, %v; want nil", got.IdPTokens, err)
 	}

@@ -492,12 +492,12 @@ func (s *Store) RedeemGrant(ctx context.Context, id string, at, expiresAt time.T
 }
 
 // SetIdPTokens implements store.Grants.
-func (s *Store) SetIdPTokens(ctx context.Context, id string, sealed []byte) error {
-	if len(sealed) == 0 {
+func (s *Store) SetIdPTokens(ctx context.Context, id string, held, sealed []byte) error {
+	if len(held) == 0 || len(sealed) == 0 {
 		return store.ErrInvalid
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, "UPDATE grants SET idp_tokens = ? WHERE id = ?", sealed, id)
+		res, err := tx.ExecContext(ctx, "UPDATE grants SET idp_tokens = ? WHERE id = ? AND idp_tokens = ?", sealed, id, held)
 		if err != nil {
 			return err
 		}

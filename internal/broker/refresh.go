@@ -131,7 +131,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 	// has the ordinary lost answer, which the grace covers.
 	ended := shutdown.Ended(ctx)
 	if sealed != nil && (!ok || ended) {
-		b.keepIdPTokens(r, g.ID, sealed)
+		b.keepIdPTokens(r, g, sealed)
 	}
 	switch {
 	case !ok && ended && e != signInAgain:
@@ -169,7 +169,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, invalid)
 		return
 	case err != nil:
-		b.keepIdPTokens(r, g.ID, sealed) // the IdP may have revoked the tokens the grant holds
+		b.keepIdPTokens(r, g, sealed) // the IdP may have revoked the tokens the grant holds
 		b.unavailable(w, r, "rotating a refresh token failed", err)
 		return
 	}
@@ -186,8 +186,9 @@ var signInAgain = tokenError{http.StatusBadRequest, "invalid_grant", "sign in ag
 // refreshIdP renews the grant's IdP tokens and re-checks the user (ADR-0006 §6, ADR-0012). It
 // returns the new sealed IdP tokens, or the error to send; when the IdP says the user must sign in
 // again, or the identity no longer matches or passes the gate, the grant is revoked (signInAgain).
-// When the gate cannot decide, it returns the error together with the sealed new tokens, for the
-// caller to keep. r's context is not the request's: it outlives it (refresh).
+// When the IdP's tokens cannot be checked for now, or the gate cannot decide, it returns the error
+// together with sealed tokens for the caller to keep: the grant's own, with the IdP's new refresh
+// token. r's context is not the request's: it outlives it (refresh).
 func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now time.Time) ([]byte, assertedClaims, time.Time, tokenError, bool) {
 	ctx := r.Context()
 	// end revokes the grant; revoke logs why, with the IdP's name and attrs when attrs are given.
@@ -203,6 +204,19 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now t
 	if err != nil || old.RefreshToken == "" {
 		return end("the grant holds no usable IdP refresh token; grant revoked")
 	}
+	// keep seals what the grant holds with the IdP's new refresh token in place of the old one, which the
+	// IdP may have revoked. That grants nothing: only a refresh reads it, and it checks the user again. The
+	// access token, which IdPAccessToken hands out, and the claims stay the last ones that were checked
+	// and that the gate let in. It is nil when the IdP gave no new one or sealing fails: nothing to keep.
+	keep := func(refreshToken string) []byte {
+		if refreshToken == "" {
+			return nil
+		}
+		t := old
+		t.RefreshToken = refreshToken
+		sealed, _ := b.sealIdPTokens(ctx, g, t, held.Claims)
+		return sealed
+	}
 	start := time.Now()
 	id, fresh, err := b.cfg.IdP.Refresh(ctx, old.RefreshToken)
 	b.observeIdP(ctx, OpRefresh, start, err)
@@ -215,10 +229,10 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now t
 			return end("the IdP ended the session; grant revoked", append([]any{"error", err}, idpAttrs(err)...)...)
 		case errors.As(err, &ie) && ie.Class == idp.Unavailable:
 			b.cfg.Log.WarnContext(ctx, "IdP refresh unavailable", append([]any{"error", err}, idpAttrs(err)...)...)
-			return nil, assertedClaims{}, time.Time{}, idpUnavailable, false
+			return keep(fresh.RefreshToken), assertedClaims{}, time.Time{}, idpUnavailable, false
 		default:
 			b.cfg.Log.ErrorContext(ctx, "IdP refresh failed", append([]any{"error", err}, idpAttrs(err)...)...)
-			return nil, assertedClaims{}, time.Time{}, cannotRefresh, false
+			return keep(fresh.RefreshToken), assertedClaims{}, time.Time{}, cannotRefresh, false
 		}
 	}
 	switch {
@@ -229,19 +243,16 @@ func (b *Broker) refreshIdP(r *http.Request, g store.Grant, res *Resource, now t
 	case id.Subject != g.Subject || id.Issuer != g.Issuer:
 		return end("the IdP returned another user on refresh; grant revoked", "reason", "OIDC Core §12.2: sub and iss must not change")
 	}
-	if fresh.RefreshToken == "" {
-		fresh.RefreshToken = old.RefreshToken // the IdP kept its refresh token (idp.Refresher)
-	}
 	if denied, err := b.admit(r, res, *id, g.ClientID, g.ID); err != nil {
 		// A failure to decide is not a denial (the Gate contract): keep the grant and our refresh
-		// token, and the IdP's new tokens, since the IdP may have revoked the ones the grant holds.
-		// That grants nothing: only a refresh reads them, and it runs the gate again.
+		// token, and the IdP's new refresh token.
 		b.cfg.Log.ErrorContext(ctx, "the access gate could not decide on refresh", "error", err)
-		// The claims stay as they were: the gate has not approved the new identity.
-		sealed, _ := b.sealIdPTokens(ctx, g, fresh, held.Claims) // nil when sealing fails: nothing to keep
-		return sealed, assertedClaims{}, time.Time{}, cannotRefresh, false
+		return keep(fresh.RefreshToken), assertedClaims{}, time.Time{}, cannotRefresh, false
 	} else if denied {
 		return end("the access gate refused the user on refresh; grant revoked")
+	}
+	if fresh.RefreshToken == "" {
+		fresh.RefreshToken = old.RefreshToken // the IdP kept its refresh token (idp.Refresher)
 	}
 	asserted := claimsOf(res, *id)
 	sealed, err := b.sealIdPTokens(ctx, g, fresh, asserted)
@@ -277,17 +288,21 @@ const CallbackTimeout = 20 * time.Second
 // refresh whose rotation hangs can take longer: a shutdown ends that rotation.
 const RefreshTimeout = 20 * time.Second
 
-// keepIdPTokens stores the IdP's new tokens for a refresh that renewed them but failed afterwards or
-// whose request ended, so an IdP that revoked the old refresh token does not force a new sign-in
-// (#92, #1242). It is best effort: the refresh gives its client no token either way, and a grant
-// revoked meanwhile stays revoked.
-func (b *Broker) keepIdPTokens(r *http.Request, grantID string, sealed []byte) {
+// keepIdPTokens stores what refreshIdP says to keep for a refresh that renewed the IdP's tokens but
+// failed afterwards or whose request ended: all the new ones, or the refresh token alone. The user
+// then needs no new sign-in when the IdP revoked the old refresh token (#92, #1242, #1247). It is best
+// effort: the refresh gives its client no token either way. A grant revoked meanwhile stays revoked,
+// and tokens another replica's refresh stored meanwhile stay.
+func (b *Broker) keepIdPTokens(r *http.Request, g store.Grant, sealed []byte) {
 	ctx := r.Context()
 	// Detached from cancellation: a client that gave up is a common reason byward's token was not
 	// rotated, and the IdP has already spent the old token either way.
 	keep, cancel := detached(ctx)
 	defer cancel()
-	if err := b.cfg.Store.SetIdPTokens(keep, grantID, sealed); err != nil && !errors.Is(err, store.ErrNotFound) {
+	switch err := b.cfg.Store.SetIdPTokens(keep, g.ID, g.IdPTokens, sealed); {
+	case errors.Is(err, store.ErrNotFound):
+		b.cfg.Log.DebugContext(ctx, "the IdP's new tokens were not kept: the grant is gone, or its tokens were replaced meanwhile")
+	case err != nil:
 		b.cfg.Log.WarnContext(ctx, "keeping the IdP's new tokens failed", "error", err)
 	}
 }

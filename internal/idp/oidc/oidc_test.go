@@ -865,21 +865,66 @@ func TestConcurrentFirstLoginsShareDiscovery(t *testing.T) {
 	}
 }
 
-func TestRefreshWhileJWKSIsDownIsUnavailable(t *testing.T) {
-	clock := fakeclock.New(now())
-	e := newEnv(t, Config{Now: clock.Now}, fakeidp.WithClock(clock.Now))
-	e.p.fetch.Backoff = 0 // the outage fails fast instead of sleeping through retries
-	_, tok, err := e.p.Callback(context.Background(), signIn(t, e, login), login)
-	if err != nil {
-		t.Fatal(err)
+// The IdP answered the refresh, but its ID token doesn't pass byward's checks. When only the key to
+// check it with is missing for now, the new refresh token comes with the error, and nothing else of the
+// answer does (#1247). An ID token that is wrong returns nothing.
+func TestARefreshReturnsTheNewRefreshTokenAloneOnlyWhenTheKeysAreMissing(t *testing.T) {
+	claims := func(c map[string]any) func(*env, *fakeclock.Clock) {
+		return func(e *env, _ *fakeclock.Clock) {
+			u := e.fake.User()
+			u.Claims = c
+			e.fake.Set(fakeidp.WithUser(u))
+		}
 	}
-	e.fake.RotateKeys(t)
-	e.fake.Set(fakeidp.WithJWKSUnavailable(true))
-	clock.Advance(idp.MinJWKSRefresh)
-	_, _, err = e.p.Refresh(context.Background(), tok.RefreshToken)
-	var ie *idp.Error
-	if !errors.As(err, &ie) || ie.Class != idp.Unavailable || ie.OperatorHint != "" {
-		t.Fatalf("err = %#v, want Unavailable without a hint", err)
+	for _, tc := range []struct {
+		name  string
+		setup func(*env, *fakeclock.Clock)
+		class idp.Class
+		kept  bool
+	}{
+		{"JWKS down", func(e *env, c *fakeclock.Clock) {
+			e.fake.RotateKeys(t)
+			e.fake.Set(fakeidp.WithJWKSUnavailable(true))
+			c.Advance(idp.MinJWKSRefresh)
+		}, idp.Unavailable, true},
+		{"new key", func(e *env, _ *fakeclock.Clock) { e.fake.RotateKeys(t) }, idp.Fatal, true},
+		{"bad signature", func(e *env, _ *fakeclock.Clock) { e.fake.Set(fakeidp.WithSignatureMismatch(true)) }, idp.Fatal, false},
+		{"another issuer", claims(map[string]any{"iss": "https://other.example"}), idp.Fatal, false},
+		{"another audience", claims(map[string]any{"aud": "other"}), idp.Fatal, false},
+		{"expired", claims(map[string]any{"exp": now().Add(-time.Hour).Unix()}), idp.Fatal, false},
+		{"malformed", func(e *env, _ *fakeclock.Clock) {
+			e.p.fetch.Client = &http.Client{Transport: answering{status: http.StatusOK,
+				body: `{"access_token":"a","token_type":"Bearer","expires_in":3600,"id_token":"not-a-jwt","refresh_token":"new"}`}}
+		}, idp.Fatal, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := fakeclock.New(now())
+			e := newEnv(t, Config{Now: clock.Now}, fakeidp.WithClock(clock.Now))
+			e.p.fetch.Backoff = 0
+			_, tok, err := e.p.Callback(context.Background(), signIn(t, e, login), login)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(e, clock)
+			got, fresh, err := e.p.Refresh(context.Background(), tok.RefreshToken)
+			if err == nil || idp.ClassOf(err) != tc.class || got != nil {
+				t.Fatalf("identity %v, err %v; want none and class %v", got, err, tc.class)
+			}
+			if (fresh.RefreshToken != "") != tc.kept || fresh.RefreshToken == tok.RefreshToken {
+				t.Errorf("returned a refresh token: %v, want %v, and never the old one", fresh.RefreshToken != "", tc.kept)
+			}
+			if fresh != (idp.Tokens{RefreshToken: fresh.RefreshToken}) {
+				t.Error("an unchecked answer returned more than its refresh token")
+			}
+			if !tc.kept {
+				return
+			}
+			e.fake.Set(fakeidp.WithJWKSUnavailable(false))
+			clock.Advance(idp.MinJWKSRefresh)
+			if _, _, err := e.p.Refresh(context.Background(), fresh.RefreshToken); err != nil {
+				t.Errorf("the refresh token returned with the error does not refresh: %v", err)
+			}
+		})
 	}
 }
 
