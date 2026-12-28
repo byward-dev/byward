@@ -768,16 +768,16 @@ var forwardingHeaders = []string{"X-Real-IP", "True-Client-IP", "X-Client-IP", "
 	"Fastly-Client-IP", "X-Cluster-Client-IP", "X-Original-URL", "X-Rewrite-URL", "X-Original-Host", "X-Host",
 	"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
-// None of forwardingHeaders reaches the upstream (invariant 16, #1176), over HTTP/1.1 or HTTP/2, in
-// any case, with "_" for "-", repeated, or named in Connection. Where the proxy sets such a header
-// itself, the upstream gets the proxy's value alone. Headers with similar names pass.
+// None of forwardingHeaders reaches the upstream (invariant 16, #1176), over HTTP/1.1 or HTTP/2, on
+// any method, in any case, with "_" for "-", repeated, or named in Connection. Where the proxy sets
+// such a header itself, the upstream gets the proxy's value alone. Headers with similar names pass.
 func TestNoClientAddressOrOverrideHeaderReachesTheUpstream(t *testing.T) {
 	setAll := WithInject(func(_ context.Context, h http.Header) {
 		for _, n := range forwardingHeaders {
 			h.Set(n, "ours")
 		}
 	})
-	similar := []string{"X-Real-Id", "X-Client-Id", "X-Original-Id", "X-Host-Id", "X-Http-Methods"}
+	similar := []string{"X-Real-Id", "X-Client-Id", "X-Original-Id", "X-Host-Id", "X-Http-Methods", "Cf-Ray"}
 	for _, tc := range []struct {
 		name  string
 		major int // the HTTP major version the client speaks
@@ -819,44 +819,46 @@ func TestNoClientAddressOrOverrideHeaderReachesTheUpstream(t *testing.T) {
 			if form.http1Only && tc.major != 1 {
 				continue
 			}
-			t.Run(tc.name+"/"+form.name, func(t *testing.T) {
-				req, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader("{}"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, n := range forwardingHeaders {
-					form.send(req.Header, n)
-				}
-				for _, n := range similar {
-					req.Header.Set(n, "kept")
-				}
-				before := len(up.Requests())
-				res, err := srv.Client().Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				_ = res.Body.Close()
-				if n := len(up.Requests()) - before; res.StatusCode != http.StatusOK || res.ProtoMajor != tc.major || n != 1 {
-					t.Fatalf("status %d over HTTP/%d, %d requests upstream; want 200 over HTTP/%d and one", res.StatusCode, res.ProtoMajor, n, tc.major)
-				}
-				got, _ := up.Last()
-				for _, n := range forwardingHeaders {
-					var arrived []string
-					for k, v := range got.Header {
-						if strings.EqualFold(strings.ReplaceAll(k, "_", "-"), n) {
-							arrived = append(arrived, v...)
+			for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+				t.Run(tc.name+"/"+form.name+"/"+method, func(t *testing.T) {
+					req, err := http.NewRequest(method, srv.URL+"/mcp", strings.NewReader("{}"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, n := range forwardingHeaders {
+						form.send(req.Header, n)
+					}
+					for _, n := range similar {
+						req.Header.Set(n, "kept")
+					}
+					before := len(up.Requests())
+					res, err := srv.Client().Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = res.Body.Close()
+					if n := len(up.Requests()) - before; res.StatusCode != http.StatusOK || res.ProtoMajor != tc.major || n != 1 {
+						t.Fatalf("status %d over HTTP/%d, %d requests upstream; want 200 over HTTP/%d and one", res.StatusCode, res.ProtoMajor, n, tc.major)
+					}
+					got, _ := up.Last()
+					for _, n := range forwardingHeaders {
+						var arrived []string
+						for k, v := range got.Header {
+							if strings.EqualFold(strings.ReplaceAll(k, "_", "-"), n) {
+								arrived = append(arrived, v...)
+							}
+						}
+						if !slices.Equal(arrived, tc.want) {
+							t.Errorf("the upstream got %s %q, want %q", n, arrived, tc.want)
 						}
 					}
-					if !slices.Equal(arrived, tc.want) {
-						t.Errorf("the upstream got %s %q, want %q", n, arrived, tc.want)
+					for _, n := range similar {
+						if got.Header.Get(n) != "kept" {
+							t.Errorf("%s did not reach the upstream", n)
+						}
 					}
-				}
-				for _, n := range similar {
-					if got.Header.Get(n) != "kept" {
-						t.Errorf("%s did not reach the upstream", n)
-					}
-				}
-			})
+				})
+			}
 		}
 	}
 }
