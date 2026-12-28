@@ -159,7 +159,7 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 		began := time.Now()
 		refused := false
 		if err == nil {
-			refused, err = st.listenOnce(ctx, as, id, authed)
+			refused, err = st.listenOnce(as, id, authed)
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -206,10 +206,10 @@ func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed
 }
 
 // listenOnce holds one subscriptions/listen to the upstream for req's caller, whose request carries
-// id when authed (from acting), and hands heard the kind of each list change the upstream sends on it, until it ends, ctx
-// ends, or byward no longer acts for id (ended). refused is the upstream refusing listens: HTTP 404 or
-// 405, or a JSON-RPC "Method not found".
-func (st *upstreamState) listenOnce(ctx context.Context, req request, id resource.Identity, authed bool) (refused bool, err error) {
+// id when authed (from acting), and hands heard the kind of each list change the upstream sends on
+// it, until it ends, req's context ends, or byward no longer acts for id (ended). refused is the
+// upstream refusing listens: HTTP 404 or 405, or a JSON-RPC "Method not found".
+func (st *upstreamState) listenOnce(req request, id resource.Identity, authed bool) (refused bool, err error) {
 	sub, err := st.c.request(req, "subscriptions/listen", upstreamListenParams, "")
 	if err != nil {
 		return false, err
