@@ -1,13 +1,11 @@
-# Serve several MCP servers as one (gateway mode, preview)
+# Serve several MCP servers as one (gateway mode)
 
-Preview, since v0.9.0 ([upgrade guide](upgrade.md#v09-gateway-mode-preview-one-gateway-at-the-same-url)).
+Since v0.9.0, as a preview until v0.10 ([upgrade guide](upgrade.md#v09-gateway-mode-one-gateway-at-the-same-url)).
 How to put several MCP servers behind one byward URL, as one MCP server: one sign-in, one consent, one
 list of tools, prompts and resources. Background: [ADR-0036](../adr/0036-resource-modes.md). Terms:
 [CONTEXT.md](../../CONTEXT.md) (**gateway mode**, **direct mode**).
 
-## What the preview serves
-
-Gateway mode is being built in slices. What v0.9.0 serves:
+## What gateway mode serves
 
 - **2026-07-28 and 2025-11-25 clients.** A 2025-11-25 client initializes and gets a session of the
   gateway resource's own, sealed and bound to the caller and the resource. It opens at any replica;
