@@ -81,6 +81,35 @@ func TestAFormatCharacterIsLoggedEscapedAndTheValueIsKept(t *testing.T) {
 	}
 }
 
+// A line break in a logged value never starts a new record: whoever sends the value cannot forge a
+// log line, in either format, whether it is logged as the message, an attribute or an error. This is
+// the evidence that CodeQL's go/log-injection alerts on calls through this package are false positives.
+func TestALineBreakInALoggedValueNeverStartsANewRecord(t *testing.T) {
+	const breaks = "\n\r\v\f\u0085\u2028\u2029" // every line break Unicode names (UAX #14)
+	for _, brk := range append(strings.Split(breaks, ""), "\r\n") {
+		value := "x" + brk + `{"level":"INFO","msg":"forged"}`
+		for at, log := range map[string]func(*slog.Logger){
+			"message":   func(l *slog.Logger) { l.Warn(value) },
+			"attribute": func(l *slog.Logger) { l.Warn("x", "client_id", value) },
+			"error":     func(l *slog.Logger) { l.Warn("x", "error", errors.New(value)) },
+		} {
+			for _, format := range []string{"json", "text"} {
+				t.Run(strconv.Quote(brk)+"/"+at+"/"+format, func(t *testing.T) {
+					var buf bytes.Buffer
+					log(New(&buf, format))
+					record, ended := strings.CutSuffix(buf.String(), "\n")
+					if !ended || !strings.Contains(record, "forged") {
+						t.Fatalf("the value is not logged: %q", buf.String())
+					}
+					if strings.ContainsAny(record, breaks) {
+						t.Errorf("a raw line break in the record: %q", record)
+					}
+				})
+			}
+		}
+	}
+}
+
 // Above U+FFFF, the JSON escape is a UTF-16 surrogate pair, as JSON requires.
 func TestAFormatCharacterAboveTheBMPIsASurrogatePair(t *testing.T) {
 	var buf bytes.Buffer
