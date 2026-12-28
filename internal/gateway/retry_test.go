@@ -24,7 +24,7 @@ import (
 // with status, then serves as up does, and records when each of those lists came, since start.
 // during, when set, runs once inside the first of those lists it serves, before it answers.
 type recovering struct {
-	up     *fakeUpstream
+	up     http.Handler
 	status int
 	method string
 	during func()

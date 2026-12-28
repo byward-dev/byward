@@ -81,15 +81,16 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   listen is open. One the upstream ends or fails is opened again after 1 second, then twice as long
   each time, up to 30 seconds. A token is passed over for at least 30 seconds when byward answers
   its request itself: it can get no downstream token for the user, or the upstream answers `401` or
-  `403`, or not in time. Another of the caller's streams' tokens is then used, if there is one, and
-  one that joins is tried at once. An upstream that answers a caller's listen `404`, `405` or
-  `-32601` is not asked again for that caller for 10 minutes, and its changes reach that caller when
-  its lists expire; other callers' listens go on. One that byward takes for 2025-11-25, as a
-  router's brief `404` to the era probe makes it do, is not asked for anyone's for up to 10 minutes.
-  After that it is asked again, for the streams still open. A change the upstream makes while no
-  listen is open is not announced when one opens again: the client sees it once its list expires.
-  Each replica with a stream of the caller holds its own, so a change may reach a stream on another
-  replica twice.
+  `403`, or not in time. Another of the caller's streams' tokens is then used, if there is one;
+  while there is none, one that joins is tried at once. An upstream that answers a caller's listen
+  `404`, `405` or `-32601` is not asked again for that caller for 10 minutes, and its changes reach
+  that caller when its lists expire; other callers' listens go on. Both waits last while the caller
+  has a stream open: when its last one has closed, its next one is asked for at once. An upstream
+  that byward takes for 2025-11-25, as a router's brief `404` to the era probe makes it do, is asked
+  for no caller's listen for up to 10 minutes. After that it is asked again, for the streams still
+  open. A change the upstream makes while no listen is open is not announced when one opens again:
+  the client sees it once its list expires. Each replica with a stream of the caller holds its own,
+  so a change may reach a stream on another replica twice.
 - **A 2025-11-25 upstream's elicitation, passed to a 2025-11-25 client.** In a sealed session, the
   upstream is offered elicitation as the client declared it (`form`, `url`), and never roots or
   sampling. An `elicitation/create` it sends during a call reaches the client on that call's event

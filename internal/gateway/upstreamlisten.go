@@ -28,15 +28,16 @@ type upstreamListen struct {
 	stop   context.CancelFunc
 }
 
-// listenToken tells one access token of a caller's from another: its grant and its expiry. Streams
-// opened with one token share what byward answered it.
+// listenToken tells one access token of a caller's from another: its grant and when it was issued and
+// expires, as tokens refreshed near their grant's end share its expiry. Streams opened with one token
+// share what byward answered it.
 type listenToken struct {
-	grant  string
-	expiry int64
+	grant          string
+	issued, expiry int64
 }
 
 func tokenOf(id resource.Identity) listenToken {
-	return listenToken{id.GrantID, id.ExpiresAt.UnixNano()}
+	return listenToken{id.GrantID, id.IssuedAt.UnixNano(), id.ExpiresAt.UnixNano()}
 }
 
 // upstreamListenParams are the params of an upstream listen: every list change byward tells clients
@@ -135,7 +136,8 @@ func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 	}
 }
 
-// awaitJoin waits d, or until a stream joins l, and reports whether one did.
+// awaitJoin is pause (backoff.go; this is the 2nd copy) that a stream joining l ends early, one that
+// joined since the last awaitJoin included. It reports whether one did.
 func (l *upstreamListen) awaitJoin(ctx context.Context, d time.Duration) (joined bool) {
 	t := time.NewTimer(d)
 	defer t.Stop()
