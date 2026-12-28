@@ -3,7 +3,8 @@
 # client against the Foundation's conformance suite, run locally in Docker. Not certification: see
 # docs/security/oidf-rp-conformance.md for what the runs show and why some modules cannot finish.
 # The suite's nginx certificate names only "localhost", so a throwaway CA issues one for the suite's
-# hostname. The CA, its keys and the results stay in build/oidf-rp, which git ignores.
+# hostname. The certificates and the results stay in build/oidf-rp, which git ignores; the CA's key is
+# deleted as soon as it has signed.
 # Results: build/oidf-rp/results (a table, a record per module and the suite's log export per plan).
 # Do not publish the exports as they are: they hold the run's throwaway private keys and tokens.
 set -eu
@@ -32,7 +33,9 @@ name=byward-oidf-rp-$$
 
 cleanup() {
   docker logs "$name-server" > "$work/server.log" 2>&1 || true
-  docker rm -f "$name-driver" "$name-nginx" "$name-server" "$name-mongo" >/dev/null 2>&1 || true
+  rm -f "$work/tls/ca.key"
+  # -v: MongoDB's volumes hold the run's keys and tokens.
+  docker rm -fv "$name-driver" "$name-nginx" "$name-server" "$name-mongo" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

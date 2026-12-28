@@ -28,15 +28,37 @@ Each plan ran twice, once per client authentication method byward has (`client_s
 | **All, as run** | **75** | **39** | **30** | **4** | **2** |
 
 The Comprehensive plan holds the Config plan's six modules too, so those six count twice.
-[oidf-rp-results.tsv](oidf-rp-results.tsv) has every run's result and what byward answered.
+[oidf-rp-results.tsv](oidf-rp-results.tsv) has every run's result, what byward answered and why it refused.
 
-**What the passes show.** byward refused an ID token with a wrong issuer, audience, nonce or
-signature, or without a subject, audience or `iat`. It refused discovery that names another issuer,
-and a refreshed ID token with another issuer or subject.
+### What a pass shows
 
-**Two passes show less than their names say.** `discovery-webfinger-acct` and
-`discovery-webfinger-url` finish at the first discovery request. byward has no WebFinger: it takes its
-issuer from its configuration, and it refused these sign-ins because the issuer differed.
+Most of the suite's passes don't prove by themselves that byward checked anything. The table's last
+two columns, byward's own answer and its logged reason, do. Of the 20 passed modules:
+
+- **12 send a bad ID token or refresh response and expect the client to stop.** The suite notices a
+  client that carries on only by its UserInfo request. byward never sends one, so the suite would
+  pass these even if byward accepted the token. In every one byward refused, for the reason the module
+  is about:
+
+  | Module | byward refused because of |
+  |---|---|
+  | `nonce-invalid` | the nonce |
+  | `invalid-iss`, `refresh-token-invalid-issuer` | the issuer |
+  | `invalid-aud`, `missing-aud` | the audience |
+  | `missing-sub`, `refresh-token-invalid-sub` | the subject: missing, or another user's on refresh |
+  | `missing-iat` | the missing `iat` |
+  | `invalid-sig-rs256`, `invalid-sig-es256` | the signature |
+  | `invalid-sig-hs256` | the algorithm: byward allows no HMAC algorithm |
+  | `kid-absent-multiple-jwks` | the missing `kid`, with several keys published |
+
+- **`discovery-issuer-mismatch`** (in two plans) fails a client that goes on to the authorization
+  endpoint, so its pass does show that byward refused.
+- **`discovery-jwks-uri-keys`** (in two plans) passes once the client has fetched the keys from the
+  address discovery gave. byward then accepted the sign-in too.
+- **`discovery-openid-config`** (in two plans), **`discovery-webfinger-acct`** and
+  **`discovery-webfinger-url`** pass at the first discovery request, whatever follows. byward has no
+  WebFinger: it takes its issuer from its configuration, and it refused the two WebFinger sign-ins
+  because the issuer differed.
 
 ## Every module that did not pass
 
@@ -52,11 +74,11 @@ request when the driver stopped the module. No waiting module had a failed check
 | `refresh-token` | Refresh token | Waiting | The same: the refresh succeeded. |
 | `scope-userinfo-claims`, `userinfo-bearer-header`, `userinfo-bearer-body`, `userinfo-invalid-sub`, `userinfo-signed`, `aggregated-claims`, `distributed-claims` | Comprehensive | Waiting | They test the UserInfo call or its response, so byward has nothing to test. It accepted the sign-in from the ID token alone. |
 | `kid-absent-single-jwks` | Comprehensive | Waiting | byward refused the sign-in. See [no key ID](#an-id-token-without-a-key-id). |
-| `idtoken-sig-none` | Config, Comprehensive | Skipped | byward refused the unsigned ID token. The suite allows that and records it as "skipped". |
+| `idtoken-sig-none` | Config, Comprehensive | Skipped | byward refused the unsigned ID token, as its log says. The suite allows both answers, and records "skipped" when no UserInfo request follows. |
 | `client-secret-basic` | Comprehensive | Failed | It requires `client_secret_basic`, which byward doesn't have. |
 
-- **No UserInfo call:** in the code flow, the suite ends a success module only after a UserInfo
-  request. byward reads its claims from the ID token and never sends one.
+- **No UserInfo call:** in the code flow, the suite ends these success modules only after a
+  UserInfo request. byward reads its claims from the ID token and never sends one.
 - **The Basic certification plan was not run.** It fixes `client_secret_basic`, so byward would fail
   at its token requests. Its modules are in the Comprehensive plan.
 - Whether byward should get `client_secret_basic` and an optional UserInfo call is open:

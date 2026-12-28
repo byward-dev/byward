@@ -9,10 +9,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"html"
 	"io"
@@ -22,16 +19,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/answerbody"
 	"github.com/byward-dev/byward/internal/testutil/clientsim"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
@@ -66,7 +67,7 @@ type oidfResult struct {
 	Warnings []string `json:"warnings,omitempty"`
 	Requests []string `json:"requests,omitempty"`
 	Byward   []string `json:"byward"`
-	Log      []string `json:"byward_log,omitempty"`
+	Reasons  []string `json:"reasons,omitempty"`
 }
 
 // TestIntegrationOIDFRelyingParty records byward's results in the OpenID Foundation conformance
@@ -100,9 +101,9 @@ func TestIntegrationOIDFRelyingParty(t *testing.T) {
 	}
 	results := slices.Concat(perPlan...)
 	// The table has nothing that differs between runs, so run.sh compares it with the committed one.
-	table := "plan\tclient_auth_type\tmodule\tstatus\tresult\tbyward\n"
+	table := "plan\tclient_auth_type\tmodule\tstatus\tresult\tbyward\treason\n"
 	for _, r := range results {
-		table += strings.Join([]string{r.Plan, r.Auth, r.Module, r.Status, cmp.Or(r.Result, "-"), strings.Join(r.Byward, ", ")}, "\t") + "\n"
+		table += strings.Join([]string{r.Plan, r.Auth, r.Module, r.Status, cmp.Or(r.Result, "-"), strings.Join(r.Byward, ", "), cmp.Or(strings.Join(r.Reasons, "; "), "-")}, "\t") + "\n"
 	}
 	if err := os.WriteFile(filepath.Join(out, "results.tsv"), []byte(table), 0o600); err != nil { //nolint:gosec // G703: the results directory run.sh names
 		t.Fatal(err)
@@ -118,7 +119,7 @@ func oidfRunPlan(t *testing.T, s *oidfSuite, name, auth string, key *ecdsa.Priva
 	t.Helper()
 	client := map[string]any{"client_id": oidfClientID, "redirect_uri": oidfPublic + "/callback/oidc", "scope": "openid profile email offline_access"}
 	if auth == "private_key_jwt" {
-		client["jwks"] = map[string]any{"keys": []any{oidfPublicJWK(t, key)}}
+		client["jwks"] = map[string]any{"keys": []any{jose.JSONWebKey{Key: &key.PublicKey, KeyID: "byward-1", Use: "sig", Algorithm: "ES256"}}}
 	} else {
 		client["client_secret"] = oidfSecret
 	}
@@ -131,7 +132,7 @@ func oidfRunPlan(t *testing.T, s *oidfSuite, name, auth string, key *ecdsa.Priva
 	for _, m := range plan.Modules {
 		r := oidfResult{Plan: name, Auth: auth, Module: m.TestModule}
 		r.ID = s.startModule(plan.ID, m.TestModule, m.Variant)
-		r.Byward, r.Log = oidfDrive(t, s, auth, m.TestModule, r.ID, key)
+		r.Byward, r.Reasons = oidfDrive(t, s, auth, m.TestModule, r.ID, key)
 		s.finish(&r)
 		results = append(results, r)
 		t.Logf("%s: %s %s; byward: %s; failures %q warnings %q", r.Module, r.Status, r.Result, strings.Join(r.Byward, ", "), r.Failures, r.Warnings)
@@ -142,13 +143,13 @@ func oidfRunPlan(t *testing.T, s *oidfSuite, name, auth string, key *ecdsa.Priva
 
 // oidfDrive runs a fresh byward against the suite's issuer and plays a user and an MCP client: a
 // sign-in, a second one for the key-rotation module, and a refresh for the refresh-token ones. It
-// returns what each step answered and byward's warnings and errors.
-func oidfDrive(t *testing.T, s *oidfSuite, auth, module, id string, key *ecdsa.PrivateKey) (steps, logged []string) {
+// returns what each step answered and why byward refused (oidfReasons).
+func oidfDrive(t *testing.T, s *oidfSuite, auth, module, id string, key *ecdsa.PrivateKey) (steps, reasons []string) {
 	t.Helper()
 	env := append(oidcEnv(t, "oidc", s.base+"/test/a/"+s.alias+"/", oidfClientID, oidfSecret), "BYWARD_PUBLIC_URL="+oidfPublic+"/mcp", "BYWARD_UPSTREAM_URL=http://127.0.0.1:1/mcp")
 	if auth == "private_key_jwt" {
 		env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "BYWARD_OIDC_CLIENT_SECRET_FILE=") })
-		env = append(env, "BYWARD_OIDC_CLIENT_KEY_FILE="+oidfKeyFile(t, key), "BYWARD_OIDC_CLIENT_KEY_ID=byward-1")
+		env = append(env, "BYWARD_OIDC_CLIENT_KEY_FILE="+fileOf(t, string(fakeidp.PrivateKeyPEM(t, key)), 0o600), "BYWARD_OIDC_CLIENT_KEY_ID=byward-1")
 	}
 	cfg, _, err := config.Load(nil, env, os.ReadFile)
 	if err != nil {
@@ -167,12 +168,12 @@ func oidfDrive(t *testing.T, s *oidfSuite, auth, module, id string, key *ecdsa.P
 		}
 	}()
 	b := newTestBrowser(t, h.URL, oidfPublic)
-	code, step := s.signIn(b, id)
+	code, step := s.signIn(b, module, id)
 	steps = append(steps, step)
 	if module == "oidcc-client-test-signing-key-rotation" {
 		// byward refetches the keys for an unknown kid at most once a minute (ADR-0011 §7).
 		time.Sleep(idp.MinJWKSRefresh + time.Second)
-		code, step = s.signIn(b, id)
+		code, step = s.signIn(b, module, id)
 		steps = append(steps, "second "+step)
 	}
 	if code != "" {
@@ -185,12 +186,29 @@ func oidfDrive(t *testing.T, s *oidfSuite, auth, module, id string, key *ecdsa.P
 			steps = append(steps, strings.TrimSpace(fmt.Sprintf("refresh %d %s", status, reason)))
 		}
 	}
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if line != "" {
-			logged = append(logged, line)
+	return steps, oidfReasons(t, logs.String())
+}
+
+// oidfQuoted is a value a log line quotes: an issuer with the plan's alias, or a random key ID.
+var oidfQuoted = regexp.MustCompile(`"[^"]+"`)
+
+// oidfReasons is why byward refused, from its log, without the values that differ between runs. An
+// IdP byward could not reach fails the test: byward answers it as it answers a token it refuses, and
+// the suite passes both, though nothing was checked.
+func oidfReasons(t *testing.T, log string) (reasons []string) {
+	t.Helper()
+	for _, l := range logsink.Records[struct {
+		Msg, Error string
+		Type       string `json:"log.type"`
+	}](t, log) {
+		if strings.Contains(l.Error, "idp: unavailable") {
+			t.Fatalf("byward could not reach the suite, so the module was not run: %s: %s", l.Msg, l.Error)
+		}
+		if l.Type != "audit" && (l.Error != "" || strings.Contains(l.Msg, "revoked")) {
+			reasons = append(reasons, oidfQuoted.ReplaceAllString(strings.TrimSuffix(l.Msg+": "+l.Error, ": "), `"…"`))
 		}
 	}
-	return steps, logged
+	return reasons
 }
 
 func oidfToken(b *testBrowser, form url.Values) (int, map[string]any) {
@@ -204,7 +222,7 @@ func oidfToken(b *testBrowser, form url.Values) (int, map[string]any) {
 
 // signIn plays one sign-in and returns byward's code, if any, and the step it ended at. Unlike
 // testBrowser's, it takes a refusal at any step as an outcome.
-func (s *oidfSuite) signIn(b *testBrowser, id string) (code, step string) {
+func (s *oidfSuite) signIn(b *testBrowser, module, id string) (code, step string) {
 	s.t.Helper()
 	page := b.send(http.MethodGet, "/authorize?"+authorizeQuery(url.Values{"scope": {"mcp offline_access"}}).Encode(), nil, nil)
 	body := answerbody.Read(s.t, page)
@@ -226,8 +244,14 @@ func (s *oidfSuite) signIn(b *testBrowser, id string) (code, step string) {
 	if !strings.HasPrefix(to, s.base) {
 		return "", "sign-in refused before the IdP"
 	}
-	// A module about discovery alone has ended by now, and takes any further request as an error.
-	if i := s.info(id); i.Status == "FINISHED" {
+	if module == "oidcc-client-test-discovery-openid-config" {
+		// It ends at the discovery request, a moment after answering it, and then takes any further
+		// request as an error: the user's browser stops here.
+		for deadline := time.Now().Add(10 * time.Second); s.info(id).Status != "FINISHED"; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				s.t.Fatalf("%s did not end at byward's discovery request", module)
+			}
+		}
 		return "", "stopped before the IdP: the module had finished"
 	}
 	atIdP, err := s.c.Get(to)
@@ -394,27 +418,4 @@ func (s *oidfSuite) export(plan, file string) {
 	if err := os.WriteFile(file, b, 0o600); err != nil { //nolint:gosec // G703: the results directory run.sh names
 		s.t.Fatal(err)
 	}
-}
-
-func oidfPublicJWK(t *testing.T, key *ecdsa.PrivateKey) map[string]any {
-	t.Helper()
-	point, err := key.PublicKey.Bytes() // 0x04, x, y
-	if err != nil {
-		t.Fatal(err)
-	}
-	enc := base64.RawURLEncoding.EncodeToString
-	return map[string]any{"kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "kid": "byward-1", "x": enc(point[1:33]), "y": enc(point[33:])}
-}
-
-func oidfKeyFile(t *testing.T, key *ecdsa.PrivateKey) string {
-	t.Helper()
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "client-key.pem")
-	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return file
 }
