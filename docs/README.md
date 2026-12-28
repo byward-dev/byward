@@ -98,6 +98,8 @@ Then, for every deployment:
 
 ### Your MCP clients
 
+- [Connect a client](how-to/connect-a-client.md): Claude Code, Claude.ai, ChatGPT, VS Code, Copilot CLI and
+  Cursor, step by step, for the people who use the MCP server.
 - [Client metadata documents (CIMD)](how-to/cimd.md), [dynamic registration (DCR)](how-to/dcr.md), and
   [static clients](reference/static-clients.md).
 - [Headless callers with Entra app-only tokens](how-to/app-tokens.md).
