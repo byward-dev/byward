@@ -119,9 +119,10 @@ func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 }
 
 // listenUpstream runs l, req's caller's listen to the upstream, until ctx ends (its last stream's
-// release, Close, or shutdown) or the upstream is no longer a 2026-07-28 one. An upstream that
-// refused a listen, this caller's or another's, is not asked within eraFor of it, and asked again
-// after, so a stream that stays open is not cut off for good. Each
+// release, Close, or shutdown). An upstream that refused a listen, this caller's or another's, is
+// not asked within eraFor of it, and asked again after; one held for 2025-11-25 (its sessions' GET
+// listeners hear it, listener.go) is asked again once that verdict is stale, as a router's brief 404
+// gives one: a stream that stays open is not cut off for good. Each
 // listen carries a token of the caller's streams that byward acts for (acting), and ends at the
 // keepAlive after that token does. While byward acts for none, none is opened, and acting is asked
 // again after the backoff: those streams end of themselves, and a deny list that could not be read
@@ -130,6 +131,7 @@ func (st *upstreamState) endListen(caller string, l *upstreamListen) {
 // (backoff); one that held for RetryMax was no failure in a row.
 func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *upstreamListen) {
 	wait := newBackoff(st.retryFirst, st.retryMax)
+	saidLegacy := false
 	for {
 		id, authed, ok := st.acting(l)
 		if !ok {
@@ -153,9 +155,20 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 			as.r = req.r.WithContext(resource.WithIdentity(ctx, id))
 		}
 		legacy, err := st.isLegacy(st.c, as)
-		if err == nil && legacy { // a 2025-11-25 upstream: its sessions' GET listeners hear it (listener.go)
-			return
+		if err == nil && legacy {
+			if !saidLegacy {
+				st.c.log.Info("a gateway upstream answers as 2025-11-25; its listen is asked again once that verdict is stale", "upstream", st.c.u.Name)
+				saidLegacy = true
+			}
+			st.mu.Lock()
+			left := st.eraFor - st.now().Sub(st.verdictAt)
+			st.mu.Unlock()
+			if !pause(ctx, max(left, st.retryFirst)) {
+				return
+			}
+			continue
 		}
+		saidLegacy = false
 		began := time.Now()
 		refused := false
 		if err == nil {

@@ -621,8 +621,10 @@ decides something):
         it is asked again after the backoff. It is the caller's request, with byward's own `_meta`
         and every list kind, and counts against the upstream's stream cap (§15). One that ends or
         fails is opened again after the retries' backoff (§5); an
-        upstream that refuses it (`404`, `405`, `-32601`) is not asked again within the era verdict's
-        time. A stdio upstream gets none (§14 as amended). What it hears is announced as a legacy
+        upstream that refuses it (`404`, `405`, `-32601`), or is held for 2025-11-25, is not asked
+        again within the era verdict's time, and then is, for the streams still open; nothing is
+        announced for a change made while no listen was open. A stdio upstream gets none (§14 as
+        amended). What it hears is announced as a legacy
         upstream's change is: the replica drops the caller's list, tells its own streams and publishes
         the event. Each replica with a stream of the caller holds its own listen, so a stream may be
         told of one change twice, once by its replica and once through the store: a `list_changed` is

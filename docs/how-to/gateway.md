@@ -79,9 +79,12 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   client of the same user. While no such token is left, no listen is open. One the upstream ends
   or fails is opened again after 1 second,
   then twice as long each time, up to 30 seconds. An upstream that answers it `404`, `405` or
-  `-32601` is not asked again for 10 minutes, and its changes reach clients when their lists expire.
-  Each replica with a stream of the caller holds its own, so a change may reach a stream on another
-  replica twice.
+  `-32601` is not asked again for 10 minutes, and its changes reach clients when their lists expire;
+  so is one taken for 2025-11-25 (a router's brief `404` to the era probe gives that verdict). After
+  the 10 minutes it is asked again, for the streams still open. A change the upstream makes while
+  no listen is open is not announced when one opens again: the client sees it once its list
+  expires. Each replica with a stream of the caller holds its own, so a change may reach a stream
+  on another replica twice.
 - **A 2025-11-25 upstream's elicitation, passed to a 2025-11-25 client.** In a sealed session, the
   upstream is offered elicitation as the client declared it (`form`, `url`), and never roots or
   sampling. An `elicitation/create` it sends during a call reaches the client on that call's event

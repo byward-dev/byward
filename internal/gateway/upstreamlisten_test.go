@@ -768,9 +768,9 @@ func TestAListensEraProbeGoesAsTheTokenItCarries(t *testing.T) {
 	}
 }
 
-// A listen that ends at a 2025-11-25 verdict is forgotten (unhold): once EraFor has passed and the
-// upstream speaks 2026-07-28, the caller's next stream gets a listen, though its first is still open.
-func TestAStreamAfterALegacyVerdictGetsAListenOnceTheUpstreamUpgrades(t *testing.T) {
+// A stream held by a 2025-11-25 upstream gets a listen once that upstream speaks 2026-07-28: the
+// verdict is asked again once stale, for the stream that stayed open, with no new one.
+func TestAStreamHeldAtA2025UpstreamGetsAListenOnceTheUpstreamUpgrades(t *testing.T) {
 	var legacy atomic.Bool
 	legacy.Store(true)
 	modern, old := &listenedUpstream{}, &listenedUpstream{legacy: true}
@@ -782,11 +782,34 @@ func TestAStreamAfterALegacyVerdictGetsAListenOnceTheUpstreamUpgrades(t *testing
 		modern.ServeHTTP(w, r)
 	})
 	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.EraFor = 100 * time.Millisecond })
-	holdAs(t, g, "alice-1", time.Hour)
+	holdAs(t, g, "alice", time.Hour)
 	st := g.states["a"]
 	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.verdict == eraLegacy })
 	legacy.Store(false)
-	time.Sleep(150 * time.Millisecond) // past EraFor: the verdict is stale
-	holdAs(t, g, "alice-2", time.Hour)
 	waitFor(t, func() bool { _, open := modern.state(); return open == 1 })
+}
+
+// A listen lost to a brief 404 from in front of a 2026-07-28 upstream (a router during a deploy),
+// which a stale verdict's probe reads as 2025-11-25, comes back for the stream that stayed open once
+// the upstream is back and the verdict is stale (found by the #1206 review).
+func TestAListenLostToABrief404ComesBackForTheStreamThatStayedOpen(t *testing.T) {
+	f := &listenedUpstream{}
+	var away atomic.Bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if away.Load() {
+			http.Error(w, "no route", http.StatusNotFound)
+			return
+		}
+		f.ServeHTTP(w, r)
+	})
+	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.EraFor = 50 * time.Millisecond })
+	holdAs(t, g, "alice", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	time.Sleep(80 * time.Millisecond) // the era verdict goes stale
+	away.Store(true)
+	sent(t, f.to("alice"), "") // the upstream restarts: the listen ends, and the probe meets the 404
+	st := g.states["a"]
+	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.verdict == eraLegacy })
+	away.Store(false)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
 }
