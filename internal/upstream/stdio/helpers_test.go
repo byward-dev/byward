@@ -152,9 +152,10 @@ func (h *harness) lease(t *testing.T, key string, id Identity) (*Process, func()
 // and returns its PID; the test kills it at cleanup.
 func detached(t *testing.T, p *Process) int {
 	t.Helper()
-	pid, err := strconv.Atoi(call(t, p, "detach"))
-	if err != nil {
-		t.Fatalf("fake did not start a detached grandchild: %v", err)
+	answer := call(t, p, "detach")
+	pid, err := strconv.Atoi(answer)
+	if err != nil || pid <= 1 { // the cleanup signals it
+		t.Fatalf("detach answered %q, want a grandchild's PID", answer)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid { // its own session leads its own group

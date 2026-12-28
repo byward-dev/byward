@@ -157,9 +157,10 @@ func TestAnOrphansParentIsReadPastANameThatHoldsAParenthesis(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
-	if comm, _ := os.ReadFile("/proc/" + strconv.Itoa(c.Process.Pid) + "/comm"); !strings.Contains(string(comm), ")") { //nolint:gosec // G304: a fixed /proc path
-		t.Fatalf("the child's name is %q: the probe proves nothing", comm)
-	}
+	eventually(t, "the child to take its file's name", func() bool { // Start can return just before the kernel sets it
+		comm, _ := os.ReadFile("/proc/" + strconv.Itoa(c.Process.Pid) + "/comm") //nolint:gosec // G304: a fixed /proc path
+		return strings.Contains(string(comm), ")")
+	})
 	if ppid, ok := parentOf(c.Process.Pid); !ok || ppid != os.Getpid() {
 		t.Fatalf("parentOf = %d (%v), want the test binary %d", ppid, ok, os.Getpid())
 	}
@@ -407,60 +408,78 @@ func TestAReaperSignalsNeitherAReusedPIDNorAnothersChild(t *testing.T) {
 	waitDone(t, p)
 }
 
-// Where pidfds are refused, killChild checks the process and signals its PID; and it checks again after a
-// refused pidfd signal, so a process that ended meanwhile, whose PID may be another's by then, is not
-// signalled.
-func TestAReaperWithoutPidfdsSignalsThePIDOnlyWhileItIsStillTheChild(t *testing.T) {
+// killChild signals through a pidfd opened before it checks the process, and by PID only where pidfds are
+// refused, after checking again. So a process that ended meanwhile, whose PID may be another's by then, is
+// not signalled.
+func TestAReaperSignalsByPIDOnlyWithoutPidfdsAndOnlyItsOwnChild(t *testing.T) {
 	realOpen, realSend, realKill := pidfdOpen, pidfdSendSignal, killPID
 	t.Cleanup(func() { pidfdOpen, pidfdSendSignal, killPID = realOpen, realSend, realKill })
 	for _, tc := range []struct {
-		name       string
-		open, send error
-		ends       bool // the child ends, and is reaped, as the pidfd signal is refused
-		want       bool
+		name         string
+		open, send   error
+		endsAt       string // the call during which the child ends and is reaped
+		later        uint64 // how much later than the child the process looked for started
+		want         bool
+		sends, kills int // the signals tried through the pidfd and by PID
 	}{
-		{"no pidfds in the kernel", unix.ENOSYS, nil, false, true},
-		{"opening one is refused", unix.EPERM, nil, false, true},
-		{"signalling through one is refused", nil, unix.EPERM, false, true},
-		{"signalling is refused and the child ended", nil, unix.EPERM, true, false},
+		{name: "pidfds work", want: true, sends: 1},
+		{name: "the child ends as its pidfd is opened", endsAt: "open"},
+		{name: "no pidfds in the kernel", open: unix.ENOSYS, want: true, kills: 1},
+		{name: "opening one is refused", open: unix.EPERM, want: true, kills: 1},
+		{name: "no pidfds and a reused PID", open: unix.ENOSYS, later: 1},
+		{name: "signalling through one is refused", send: unix.EPERM, want: true, sends: 1, kills: 1},
+		{name: "signalling is refused and the child ended", send: unix.EPERM, endsAt: "send", sends: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := exec.Command(fakeBin, "sleep") //nolint:gosec // G204: the fake
 			if err := c.Start(); err != nil {
 				t.Fatal(err)
 			}
+			child := c.Process.Pid
 			end := sync.OnceFunc(func() { _ = c.Process.Kill(); _ = c.Wait() })
 			t.Cleanup(end)
-			st, ok := statOf(c.Process.Pid)
+			st, ok := statOf(child)
 			if !ok {
 				t.Fatal("the child is gone")
 			}
+			sends, kills := 0, 0
 			pidfdOpen = func(pid, flags int) (int, error) {
 				if tc.open != nil {
 					return -1, tc.open
 				}
-				return realOpen(pid, flags)
-			}
-			pidfdSendSignal = func(int, unix.Signal, *unix.Siginfo, int) error {
-				if tc.ends {
+				fd, err := realOpen(pid, flags)
+				if tc.endsAt == "open" {
 					end()
 				}
-				return tc.send
+				return fd, err
 			}
-			var signalled []int
+			pidfdSendSignal = func(fd int, sig unix.Signal, info *unix.Siginfo, flags int) error {
+				sends++
+				if tc.endsAt == "send" {
+					end()
+				}
+				if tc.send != nil {
+					return tc.send
+				}
+				return realSend(fd, sig, info, flags)
+			}
 			killPID = func(pid int, sig syscall.Signal) error {
-				signalled = append(signalled, pid)
-				if tc.ends {
+				kills++
+				if pid != child || sig != syscall.SIGKILL {
+					t.Errorf("signalled %d with %v, want the child %d with SIGKILL", pid, sig, child)
+					return nil
+				}
+				if tc.endsAt != "" {
 					return nil // never the real one: the PID is free
 				}
 				return realKill(pid, sig)
 			}
-			got := killChild(process{c.Process.Pid, st.start})
-			if got != tc.want || (len(signalled) == 1) != tc.want {
-				t.Errorf("killChild = %v, PIDs signalled %v; want %v", got, signalled, tc.want)
+			got := killChild(process{child, st.start + tc.later})
+			if got != tc.want || sends != tc.sends || kills != tc.kills {
+				t.Errorf("killChild = %v with %d signals through the pidfd and %d by PID; want %v, %d and %d", got, sends, kills, tc.want, tc.sends, tc.kills)
 			}
 			if tc.want {
-				eventually(t, "the child to end", func() bool { return pidGone(c.Process.Pid) })
+				eventually(t, "the child to end", func() bool { return pidGone(child) })
 			}
 		})
 	}
@@ -474,9 +493,15 @@ func TestAReaperForgetsAProcessWhoseLaunchFails(t *testing.T) {
 		c.Clock, c.Reaper, c.Isolation = realClock{}, r, &Isolation{Launcher: fakeLauncher(t, report("args", 0, syscall.EINVAL))}
 	})
 	var launched int
-	h.m.start = func(c *exec.Cmd) error { err := c.Start(); launched = c.Process.Pid; return err }
-	if _, _, err := h.m.Get(context.Background(), "s1", alice); err == nil {
-		t.Fatal("Get succeeded, want the launcher's failure")
+	h.m.start = func(c *exec.Cmd) error {
+		err := c.Start()
+		if err == nil {
+			launched = c.Process.Pid
+		}
+		return err
+	}
+	if _, _, err := h.m.Get(context.Background(), "s1", alice); !errors.Is(err, syscall.EINVAL) {
+		t.Fatalf("Get = %v, want the launcher's failure, EINVAL", err)
 	}
 	if launched <= 1 {
 		t.Fatalf("the launcher's PID is %d: it never started, so the test proves nothing", launched)

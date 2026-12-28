@@ -317,7 +317,7 @@ func TestAGatewayUpstreamsFileMetadataSettingIsItsAloneAndNamedInTheWarning(t *t
 		if !allowed { // where seccomp(2) is refused, the way out is b's own setting too
 			h := hostIsolation()
 			h.filter = func() error { return syscall.EPERM }
-			if _, findings, err := planIsolation(e.cfg, u, h); err != nil || findings[0].status != doctor.Fail || !strings.Contains(findings[0].fix, "upstream b: stdio-isolation-file-metadata to allow") {
+			if _, findings, err := planIsolation(e.cfg, u, h); err != nil || len(findings) == 0 || findings[0].status != doctor.Fail || !strings.Contains(findings[0].fix, "upstream b: stdio-isolation-file-metadata to allow") {
 				t.Errorf("b with a refused filter: %+v, %v; want a failure whose fix names b's own setting", findings, err)
 			}
 		}

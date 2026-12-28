@@ -509,10 +509,10 @@ amendment closes the first and, at shutdown, the second.
      orphan when children exited all the time. A pidfd opened before the process is checked keeps a
      reused PID from being signalled; without pidfds (before Linux 5.3, or refused by a seccomp
      profile), only a PID reused between the check and the signal could be.
-   - A descendant that keeps starting a child and exiting outruns the shutdown's kill loop, which ends
-     one generation per look and waits for it. One such server makes every stop take the shutdown's
-     whole time, and what it left then still goes to PID 1. `descendants` in the log counts what was
-     killed, not what was left.
+   - A descendant that keeps starting a child and exiting can outrun the shutdown's kill loop, which ends
+     one generation per look and waits for it. Seen only with byward and the descendant on one CPU: there
+     it outran 3 stops of 4. Such a stop takes the shutdown's whole time, and what is left then goes to
+     PID 1. `descendants` in the log counts what was killed or reaped, not what was left.
    - macOS has no subreaper; byward's darwin builds are for development.
 
 **Considered.**
