@@ -42,6 +42,9 @@ Two tables, one for how MCP clients sign in and one for what reaches the MCP ser
 are in the order of the [versions table](#versions-and-licences). Auth-only peers are the open-source
 proxies that front MCP servers one by one, without merging them, and have had a release since 2026-09-08.
 
+For the other products, a bare "Yes" under Aggregation means that what is merged was not compared, and
+a cell under Access control that says nothing about tools means that this was not checked.
+
 ### Signing clients in
 
 | Product | Who issues the client's token | CIMD / DCR | Refresh tokens | Consent and revocation | Access control |
