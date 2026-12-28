@@ -27,9 +27,10 @@ supply ([Serve TLS at the proxy](tls.md), [ADR-0019](../adr/0019-packaging.md) Â
       container. The default `127.0.0.1:8080` is reachable only from the same host or pod.
 - [ ] Set `BYWARD_TRUSTED_PROXIES` to the ingress's addresses or CIDRs, e.g. `10.0.0.0/8`.
       Without it, every request seems to come from the ingress. All users then share one rate-limit
-      budget, and logs and audit records show the ingress address. List only proxies you control: a
-      trusted CIDR that includes client networks lets those clients choose their own address. How
-      the address is read from `X-Forwarded-For`: [rate limits](../reference/rate-limits.md#client-address).
+      budget, and logs and audit records show the ingress address. List only proxies you control, and
+      a CDN's ranges if one is in front of them: a trusted CIDR that includes client networks lets
+      those clients choose their own address. How the address is read from `X-Forwarded-For`:
+      [rate limits](../reference/rate-limits.md#client-address).
 - [ ] For an IdP or upstream with a private CA, add only that CA with `SSL_CERT_FILE`. Don't
       mount over the image's `/etc/ssl/certs`, or set `SSL_CERT_DIR` without it beside
       `SSL_CERT_FILE`: either drops the public roots, and doctor's "trust store" line warns of the
@@ -492,14 +493,12 @@ client can forge each of them, and byward can't tell a forged value from one you
 or `CF-Connecting-IP`, its value no longer reaches the upstream, as `X-Forwarded-For` never did. An
 upstream that logs or rate-limits by address sees byward's address for every user. For the client's
 address use byward's own logs (`remote_ip` in the [audit
-stream](../reference/observability.md#audit-stream) and the request log), with an ingress that sends
-`X-Forwarded-For`, the only header byward [reads it
-from](../reference/rate-limits.md#client-address), and `BYWARD_TRUSTED_PROXIES` listing every proxy
-in front of byward. Behind a CDN, include the CDN's address ranges, or `remote_ip` is the CDN's
-address. To tell users apart at the upstream, use the [identity
-assertion](../reference/identity-assertion.md). An address header not named here, such as
-`X-Azure-ClientIP`, still passes: list it in `BYWARD_UPSTREAM_STRIP_HEADERS` if your upstream
-believes it.
+stream](../reference/observability.md#audit-stream) and the request log). byward reads it only from
+`X-Forwarded-For`, and only with `BYWARD_TRUSTED_PROXIES` set: see [client
+address](../reference/rate-limits.md#client-address), also for a CDN before the ingress. To tell
+users apart at the upstream, use the [identity assertion](../reference/identity-assertion.md). An
+address header not named here, such as `X-Azure-ClientIP`, still passes: list it in
+`BYWARD_UPSTREAM_STRIP_HEADERS` if your upstream believes it.
 
 - [ ] Read your upstream's documentation for settings it takes from request headers, and list
       those headers in `BYWARD_UPSTREAM_STRIP_HEADERS`, comma-separated. Names match in any case,
