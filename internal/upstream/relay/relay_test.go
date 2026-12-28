@@ -1486,24 +1486,17 @@ func TestTheRelayBoundsTheDialAndTheTLSHandshakeAt10s(t *testing.T) {
 	if dialer.Timeout != 10*time.Second {
 		t.Errorf("the relay's dial is bounded at %s, want 10s", dialer.Timeout)
 	}
-	// The transport dials with dialer: one that marks its dials stands in for it while a transport is
-	// built. No test in this package runs in parallel, and only transport reads dialer.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
+	// A relay dials with dialer: one that marks its dials and refuses them stands in while a request
+	// is relayed. No test in this package runs in parallel.
 	saved, marked := dialer, false
-	dialer = &net.Dialer{Timeout: saved.Timeout, Control: func(string, string, syscall.RawConn) error { marked = true; return nil }}
-	tr := transport(options{})
-	dialer = saved
-	if c, err := tr.DialContext(context.Background(), "tcp", ln.Addr().String()); err != nil {
-		t.Fatal(err)
-	} else {
-		_ = c.Close()
-	}
+	t.Cleanup(func() { dialer = saved })
+	d := *saved
+	d.Control = func(string, string, syscall.RawConn) error { marked = true; return net.ErrClosed }
+	dialer = &d
+	New(slog.New(slog.DiscardHandler), &url.URL{Scheme: "http", Host: "127.0.0.1:9", Path: "/mcp"}).
+		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", nil))
 	if !marked {
-		t.Error("the relay's transport does not dial with dialer, so the 10 s dial bound is not its")
+		t.Error("the relay does not dial with dialer, so the 10 s dial bound is not its")
 	}
 	if got := transport(options{}).TLSHandshakeTimeout; got != 10*time.Second {
 		t.Errorf("the relay's TLS handshake is bounded at %s, want 10s", got)
