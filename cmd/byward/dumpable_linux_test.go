@@ -3,7 +3,6 @@
 package main
 
 import (
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,15 +73,7 @@ exec sleep 1000`
 		}
 	})
 	addr := listening(t)
-	go func() { // starts the upstream process; never answered
-		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
-		req.Host = "127.0.0.1:8080"
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		if res, err := http.DefaultClient.Do(req); err == nil {
-			_ = res.Body.Close()
-		}
-	}()
+	go postInitialize(addr)
 	var got []byte
 	for deadline := time.Now().Add(10 * time.Second); got == nil; time.Sleep(20 * time.Millisecond) {
 		got, _ = os.ReadFile(out) //nolint:gosec // G304: the test's own temp file

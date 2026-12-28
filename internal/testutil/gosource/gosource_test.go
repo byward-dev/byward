@@ -28,6 +28,9 @@ func TestTreeIsTheNonTestGoFilesOutsideSkippedDirs(t *testing.T) {
 // Read gives each file Tree lists with its contents, in Tree's order.
 func TestReadIsTreesFilesWithTheirContents(t *testing.T) {
 	root := tree(t, "a.go", "a_test.go", "p/b.go", "p/testdata/x.go")
+	if err := os.WriteFile(filepath.Join(root, "p", "b.go"), []byte("package other\n"), 0o600); err != nil { // not a.go's text
+		t.Fatal(err)
+	}
 	got := Read(t, root)
 	if len(got) != 2 || got[0].Rel != "a.go" || got[1].Rel != "p/b.go" {
 		t.Fatalf("Read = %+v, want a.go then p/b.go", got)

@@ -388,9 +388,9 @@ by /64. The budgets per endpoint: [rate limits](../reference/rate-limits.md#budg
       token revocation in flight can be lost.
 - [ ] Under systemd, set `KillMode=mixed`, so stdio upstreams are stopped by byward, not signalled
       all at once.
-- [ ] With a stdio upstream that starts children it does not wait for, run an init as PID 1
-      (`docker run --init`, Compose `init: true`), or its exited children stay as zombies
-      ([deploy](deploy.md#a-stdio-upstream-that-leaves-processes-behind)).
+- [ ] Up to v0.9, with a stdio upstream that starts children it does not wait for, run an init as
+      PID 1 (`docker run --init`, Compose `init: true`), or its exited children stay as zombies. From
+      v0.10 byward reaps them itself ([deploy](deploy.md#a-stdio-upstream-that-leaves-processes-behind)).
 
 ## Isolate stdio upstream processes
 

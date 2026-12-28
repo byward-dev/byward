@@ -43,6 +43,7 @@ func TestOnlyTheStdioAdapterAndTheTestFakesStartAChildProcess(t *testing.T) {
 		{"a shared fake runs a command", "internal/testutil/pgtest/pgtest.go", `import "os/exec"`, 0},
 		{"a core package imports os/exec", "internal/broker/run.go", `import "os/exec"`, 1},
 		{"the command starts a process", "cmd/byward/main.go", `os.StartProcess("/bin/x", nil, nil)`, 1},
+		{"a package starts a process with syscall", "internal/server/start.go", `syscall.StartProcess("/bin/x", nil, nil)`, 1},
 		{"a package forks with syscall", "internal/server/fork.go", `syscall.ForkExec("/bin/x", nil, nil)`, 1},
 		{"a package forks with x/sys", "internal/doctor/fork.go", `unix.ForkExec("/bin/x", nil, nil)`, 1},
 		{"a package under stdio is not stdio", "internal/upstream/stdio/sub/x.go", `import "os/exec"`, 1},

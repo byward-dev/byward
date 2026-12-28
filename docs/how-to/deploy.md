@@ -223,15 +223,16 @@ Give it 30 s:
 
 ### A stdio upstream that leaves processes behind
 
-In a container, byward is PID 1 (the image's `ENTRYPOINT`), and it does not reap processes it did
-not start. When a stdio upstream starts a child and exits without waiting for it, the child is
-handed to PID 1, and once it exits it stays a zombie until the container stops. A test with byward
-v0.4.1 had an upstream that started 5 such children: 3 sessions left 15 zombies, and none with
-`--init`.
+When a stdio upstream starts a child and exits without waiting for it, the child is handed to
+byward, and byward reaps it once it exits, so no zombie is left (#1183). This holds in a container,
+where byward is PID 1 (the image's `ENTRYPOINT`), and on a Linux host. Up to v0.9, byward did not reap
+such children: each stayed a zombie until the container stopped, unless an init was PID 1.
 
-A zombie holds almost no memory, but it keeps its process ID until the container stops. If your stdio
-server starts children this way (a shell script that backgrounds a command, for example), run an
-init as PID 1. It forwards the stop signal to byward and reaps the zombies:
+A child that keeps running in a session of its own is ended by byward's shutdown, but not when the
+shutdown runs out of time or a second stop signal cuts it short
+([stdio upstream](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)). As PID 1,
+byward takes those with it when the container stops. An init is optional: it also works, forwards the
+stop signal to byward, and is what a v0.9 deployment needs:
 
 | Runtime | Set |
 |---|---|

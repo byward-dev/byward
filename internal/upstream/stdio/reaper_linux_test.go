@@ -3,7 +3,6 @@
 package stdio
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -51,6 +50,20 @@ func withReaper(t *testing.T) *Reaper {
 // reaperHarness is a harness whose Manager has r, with real grace periods.
 func reaperHarness(t *testing.T, r *Reaper) *harness {
 	return newHarness(t, func(c *Config) { c.Clock, c.KillGrace, c.Reaper = realClock{}, 50*time.Millisecond, r })
+}
+
+// orphaned starts a grandchild of p in a session of its own, crashes p, and returns the grandchild's
+// PID once it is the test binary's child. It does not wait for p's Done, which the grandchild, holding
+// p's pipes, can put off for KillGrace.
+func orphaned(t *testing.T, p *Process) int {
+	t.Helper()
+	pid := detached(t, p)
+	_ = p.Send(context.Background(), []byte("crash"))
+	eventually(t, "the grandchild "+strconv.Itoa(pid)+" to become the test binary's child", func() bool {
+		ppid, ok := parentOf(pid)
+		return ok && ppid == os.Getpid()
+	})
+	return pid
 }
 
 // reaped reports whether pid is no process at all: not even a zombie, which kill(pid, 0) still finds.
@@ -107,12 +120,8 @@ func TestWithAReaperShutdownEndsTheDescendantsAnOrphanStartedToo(t *testing.T) {
 func TestWithAReaperKillEndsTheOrphansThatAreBywardsAlready(t *testing.T) {
 	h := reaperHarness(t, withReaper(t))
 	p := h.get(t, "s1", alice)
-	pid := detached(t, p)
-	_ = p.Send(context.Background(), []byte("crash")) // the parent exits; the grandchild is byward's now
+	pid := orphaned(t, p)
 	waitDone(t, p)
-	if ppid, ok := parentOf(pid); !ok || ppid != os.Getpid() {
-		t.Fatalf("the grandchild's parent is %d (%v), want the test binary %d", ppid, ok, os.Getpid())
-	}
 	held := make(chan struct{})
 	go func() { // a brief holder of the Reaper's lock, as a reap on SIGCHLD is: Kill waits it out
 		h.m.cfg.Reaper.mu.Lock()
@@ -136,14 +145,8 @@ func TestWithAReaperShutdownsDeadlineStillKillsTheOrphans(t *testing.T) {
 		c.Command = []string{fakeBin, "-stubborn"} // survives stdin closing and SIGTERM
 	})
 	a := h.get(t, "a1", alice)
-	pid := detached(t, a)
-	_ = a.Send(context.Background(), []byte("crash")) // its parent exits; the grandchild is byward's now
-	// Not Done: the grandchild holds a's pipes, so a's Done waits out KillGrace too.
-	eventually(t, "the grandchild "+strconv.Itoa(pid)+" to become the test binary's child", func() bool {
-		ppid, ok := parentOf(pid)
-		return ok && ppid == os.Getpid()
-	})
-	h.get(t, "b1", bob) // holds Shutdown for KillGrace, past its ctx
+	pid := orphaned(t, a) // not a's Done: the grandchild holds a's pipes, so it waits out KillGrace too
+	h.get(t, "b1", bob)   // holds Shutdown for KillGrace, past its ctx
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if err := h.m.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
@@ -172,22 +175,33 @@ func TestAnOrphansParentIsReadPastANameThatHoldsAParenthesis(t *testing.T) {
 	}
 }
 
-// Kill waits for the Reaper's lock only so long: a Shutdown kill loop that holds it while its orphans
-// exit has killed them already, and a second stop signal must end byward at once (#710).
+// Kill waits for the Reaper's lock only so long: a Shutdown kill loop that holds it longer has killed
+// its current round's orphans, and a second stop signal must end byward at once (#710).
 func TestKillGivesUpOnTheReapersLockWhileAKillLoopHoldsIt(t *testing.T) {
 	r := withReaper(t)
 	h := reaperHarness(t, r)
-	r.mu.Lock() // as a Shutdown's killOrphans holds it, waiting for its orphans
+	p := h.get(t, "s1", alice)
+	pid := orphaned(t, p) // one to kill, for a Kill that went on without the lock
+	waitDone(t, p)
+	const atMost = 2 * time.Second // a literal: a longer nowWait must fail here
+	r.mu.Lock()                    // as a Shutdown's killOrphans holds it, waiting for its orphans
 	killed := make(chan struct{})
 	go func() { h.m.Kill(); close(killed) }()
 	select {
 	case <-killed:
-	case <-time.After(nowWait + 2*time.Second):
-		t.Errorf("Kill still waits for the lock %s after it began, want it to give up after %s", nowWait+2*time.Second, nowWait)
+	case <-time.After(atMost):
+		t.Errorf("Kill still waits for the lock %s after it began", atMost)
+	}
+	got, gone := h.log.with("killed upstream descendants outside their process group"), false
+	for end := time.Now().Add(200 * time.Millisecond); !gone && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		gone = pidGone(pid) // watched for a while: a SIGKILL takes a moment to end it
 	}
 	r.mu.Unlock()
 	<-killed
-	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 0 {
+	if gone {
+		t.Errorf("Kill ended the orphan %d without the lock", pid)
+	}
+	if len(got) != 0 {
 		t.Errorf("Kill logged %v without the lock, want no kill", got)
 	}
 }
@@ -200,11 +214,8 @@ func TestAReapersScanLeavesAnExitedRegisteredProcessForOsExec(t *testing.T) {
 	if err := r.start(cmd, (*exec.Cmd).Start); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the process to exit, unreaped", func() bool {
-		st, _ := os.ReadFile("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/stat") //nolint:gosec // G304: a fixed /proc path
-		i := bytes.LastIndexByte(st, ')')
-		return i > 0 && len(st) > i+2 && st[i+2] == 'Z'
-	})
+	// pidGone holds for a process already reaped too, but then Wait fails below.
+	eventually(t, "the process to exit", func() bool { return pidGone(cmd.Process.Pid) })
 	r.reapExited()
 	err := cmd.Wait()
 	r.forget(cmd.Process.Pid)
@@ -215,16 +226,12 @@ func TestAReapersScanLeavesAnExitedRegisteredProcessForOsExec(t *testing.T) {
 }
 
 // An orphan that exits while byward runs is reaped at once, so none stays a zombie until the stop.
-func TestAReaperReapsAnOrphanThatExitsWhileByWardRuns(t *testing.T) {
+func TestAReaperReapsAnOrphanThatExitsWhileBywardRuns(t *testing.T) {
 	r := withReaper(t)
 	h := reaperHarness(t, r)
 	p := h.get(t, "s1", alice)
-	pid := detached(t, p)
-	_ = p.Send(context.Background(), []byte("crash")) // the parent exits; the grandchild is byward's now
+	pid := orphaned(t, p)
 	waitDone(t, p)
-	if ppid, ok := parentOf(pid); !ok || ppid != os.Getpid() {
-		t.Fatalf("the grandchild's parent is %d (%v), want the test binary %d", ppid, ok, os.Getpid())
-	}
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}

@@ -84,15 +84,7 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 			addr := listening(t)
-			go func() { // starts the upstream process; never answered, ended by the shutdown
-				req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
-				req.Host = "127.0.0.1:8080"
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Accept", "application/json, text/event-stream")
-				if res, err := http.DefaultClient.Do(req); err == nil {
-					_ = res.Body.Close()
-				}
-			}()
+			go postInitialize(addr)
 			upstream := 0
 			for deadline := time.Now().Add(10 * time.Second); upstream == 0; time.Sleep(20 * time.Millisecond) {
 				if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
@@ -145,6 +137,18 @@ func TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// postInitialize sends byward at addr a legacy initialize, which starts its stdio upstream's process.
+// The upstreams of these tests never answer it, so it runs in a goroutine and ends with byward.
+func postInitialize(addr string) {
+	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if res, err := http.DefaultClient.Do(req); err == nil {
+		_ = res.Body.Close()
 	}
 }
 

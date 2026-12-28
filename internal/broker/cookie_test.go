@@ -129,9 +129,11 @@ func TestEveryCookieTheBrokerSetsIsNamedInCookieNames(t *testing.T) {
 // is the one file that assigns them.
 func TestOnlySetCookieWritesACookie(t *testing.T) {
 	root := filepath.Join("..", "..") // the repository: internal/ and cmd/
+	seen := false                     // setCookie's own call: without it the scan has gone blind
 	for _, f := range gosource.Read(t, root) {
 		p, src := f.Rel, f.Src
 		if p == "internal/broker/cookie.go" {
+			seen = bytes.Contains(src, []byte("http.SetCookie("))
 			continue
 		}
 		patterns := []string{"http.SetCookie(", `.Set("Set-Cookie"`, `.Add("Set-Cookie"`, `["Set-Cookie"] =`}
@@ -143,5 +145,8 @@ func TestOnlySetCookieWritesACookie(t *testing.T) {
 				t.Errorf("%s writes a cookie (%s) outside the broker's setCookie", p, s)
 			}
 		}
+	}
+	if !seen {
+		t.Error("the scan does not see internal/broker/cookie.go call http.SetCookie: it went blind, or the call moved and this test should say so")
 	}
 }

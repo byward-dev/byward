@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/testutil/commanddir"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 )
 
 // byward's main makes it a child subreaper, so a stdio upstream's descendant in a session of its own
@@ -40,15 +40,7 @@ func TestAStopEndsAnUpstreamDescendantInASessionOfItsOwn(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	addr := listening(t)
-	go func() { // starts the upstream process; never answered, ended by the stop
-		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
-		req.Host = "127.0.0.1:8080"
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		if res, err := http.DefaultClient.Do(req); err == nil {
-			_ = res.Body.Close()
-		}
-	}()
+	go postInitialize(addr)
 	detached := 0
 	for deadline := time.Now().Add(10 * time.Second); detached == 0; time.Sleep(20 * time.Millisecond) {
 		if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
@@ -59,14 +51,10 @@ func TestAStopEndsAnUpstreamDescendantInASessionOfItsOwn(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { _ = syscall.Kill(detached, syscall.SIGKILL) })
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) { // setsid execs sleep in its own session
-		if sid, err := unix.Getsid(detached); err == nil && sid == detached {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("descendant %d never led a session of its own", detached)
-		}
-	}
+	poll.Until(t, "descendant "+strconv.Itoa(detached)+" to lead a session of its own", 5*time.Second, 20*time.Millisecond, func() bool {
+		sid, err := unix.Getsid(detached) // setsid execs sleep in its own session
+		return err == nil && sid == detached
+	})
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
