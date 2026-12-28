@@ -423,6 +423,7 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 	inShared := ", which is inside " + shared + ", which BYWARD_STDIO_ISOLATION_PATHS lists read-write: one upstream process could rewrite it, and the next, another user's, would run it: move code to a read-only path and keep :rw for data"
 	noLandlock := testHost(t, 9)
 	noLandlock.abi = func() (int, error) { return 0, errors.New("unsupported") }
+	t.Chdir(shared) // byward's working directory, which the process inherits: a relative argument names a file there
 	cases := []struct {
 		name      string
 		own       []config.IsolationPath // the off upstream's own extra paths
@@ -432,6 +433,8 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 		want      string // the whole refusal; "" for planned
 	}{
 		{"a script in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a relative script in byward's working directory, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "server.js"}, testHost(t, 9), "the argument " + shared + "/server.js is named as a script (.js)" + inShared},
+		{"a script given as a --flag=/path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=" + script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
 		{"the command in an isolated upstream's :rw path", nil, "on", []string{server}, testHost(t, 9), "the command runs " + server + inShared},
 		{"a script outside every :rw path", nil, "auto", []string{"/bin/sh", outside}, testHost(t, 9), ""},
 		{"a script in its own :rw path", rw, "off", []string{"/bin/sh", script}, testHost(t, 9), ""},
