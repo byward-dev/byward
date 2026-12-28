@@ -108,12 +108,19 @@ func controlReason(s string) string {
 	return ""
 }
 
+// joiners removes the zero-width non-joiner and joiner: formatting characters, but part of how words are
+// spelled, as in Persian and Hindi, and of emoji.
+var joiners = strings.NewReplacer("\u200c", "", "\u200d", "")
+
+// nameCharReason is controlReason for a name or an identifier, which may hold a joiner.
+func nameCharReason(s string) string { return controlReason(joiners.Replace(s)) }
+
 // parseName reads a name or an identifier taken as given, such as a client ID: what names it in a
 // refusal. Every setting shown as given refuses a control or formatting character
-// (TestEverySettingShownAsGivenRefusesAControlOrFormattingCharacter).
+// (TestEverySettingShownAsGivenRefusesAControlCharacter).
 func parseName(val Value, what string) (string, error) {
 	raw := val.Given.raw()
-	if reason := controlReason(raw); reason != "" {
+	if reason := nameCharReason(raw); reason != "" {
 		return "", refusedForm(val, whole, raw, what+" without control or formatting characters", reason)
 	}
 	return raw, nil
@@ -219,14 +226,11 @@ func guidReason(s string) string {
 // names is a list of names a token carries, such as roles or groups: gate's name rule, at most 256
 // bytes and no control character, a copy TestConfigsGateRulesAreGates keeps in step with gate's.
 func names(what string) entryCheck {
-	return entryCheck{what + ", each at most 256 bytes without control characters", func(s string) string {
-		switch {
-		case len(s) > 256:
+	return entryCheck{what + ", each at most 256 bytes without control or formatting characters", func(s string) string {
+		if len(s) > 256 {
 			return "it is longer than 256 bytes"
-		case strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }):
-			return "it has a control character"
 		}
-		return ""
+		return nameCharReason(s)
 	}}
 }
 

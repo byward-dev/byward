@@ -254,7 +254,7 @@ func parseClaimName(val Value, example string) (string, error) {
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return "", refusedForm(val, whole, raw, "a claim name such as "+example, "it is blank or has white space at an end")
 	}
-	if reason := controlReason(raw); reason != "" {
+	if reason := nameCharReason(raw); reason != "" {
 		return "", refusedForm(val, whole, raw, "a claim name such as "+example, reason)
 	}
 	return raw, nil

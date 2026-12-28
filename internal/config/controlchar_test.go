@@ -14,8 +14,12 @@ var namesTakenAsGiven = []string{
 	"oidc-name", "obo-audience", "obo-client-id", "obo-client-key-id", "operator-name", "scope-description",
 }
 
-// Every setting shown as given, and every list, refuses a control character, naming the setting and not
-// showing the value; one that takes any name says why, and refuses a formatting character too. Paths,
+// wordingSettings are those of namesTakenAsGiven read by parseWording, which refuses every formatting
+// character; the others take a zero-width joiner, which some languages' words hold.
+var wordingSettings = []string{"oidc-name", "operator-name", "scope-description"}
+
+// Every setting shown as given, and every list, refuses a control or formatting character, naming the
+// setting and not showing the value; one that takes any name says why. Paths,
 // secrets, commands and environment lines have other shapes. A new setting is covered with no code to
 // add, and one that takes any name must be in namesTakenAsGiven.
 func TestEverySettingShownAsGivenRefusesAControlCharacter(t *testing.T) {
@@ -29,15 +33,16 @@ func TestEverySettingShownAsGivenRefusesAControlCharacter(t *testing.T) {
 			_, _, err := Load(c.args, append(without(s.Env())(slices.Clone(c.env)), s.Env()+"="+value), c.files)
 			return err
 		}
-		values := []string{"na\amé", "na\x7fmé", "na\u009fmé"}
 		takesAName := s.shape == asGivenShape && load("namé") == nil
 		if takesAName {
 			named = append(named, s.Name)
-			values = append(values, "na\u202emé", "na\u200bmé")
-		} else if s.shape == listShape {
-			values = values[:2] // a list's own rule: gate.New's is ASCII control characters
+			for _, word := range []string{"می\u200cخواهم", "क्\u200dष"} {
+				if err := load(word); (err != nil) != slices.Contains(wordingSettings, s.Name) {
+					t.Errorf("%s=%q: %v; want a word with a joiner refused only by page wording", s.Env(), word, err)
+				}
+			}
 		}
-		for _, value := range values {
+		for _, value := range []string{"na\amé", "na\x7fmé", "na\u009fmé", "na\u202emé", "na\u200bmé"} {
 			err := load(value)
 			switch {
 			case err == nil || !isConfigError(err) || !strings.Contains(err.Error(), s.Env()):
@@ -46,6 +51,8 @@ func TestEverySettingShownAsGivenRefusesAControlCharacter(t *testing.T) {
 				t.Errorf("%s=%q: the refusal shows the value: %v", s.Env(), value, err)
 			case takesAName && !strings.Contains(err.Error(), "it has a control or formatting character"):
 				t.Errorf("%s=%q: %v; want the reason to be the character", s.Env(), value, err)
+			case !strings.Contains(err.Error(), "not shown"):
+				t.Errorf("%s=%q: %v; want the value itself refused, not the settings beside it: give the setting a context it is read in (readContextOf)", s.Env(), value, err)
 			}
 		}
 	}

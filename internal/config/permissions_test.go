@@ -251,8 +251,8 @@ func TestOutsideEntraCallerSetsAreNamesComparedExactly(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ kind, value, want string }{
-		{"roles", `a\u0001b`, "callers: staff: roles: want role names, each at most 256 bytes without control characters"},
-		{"groups", strings.Repeat("g", 257), "callers: staff: groups: want group names, each at most 256 bytes without control characters"},
+		{"roles", `a\u0001b`, "callers: staff: roles: want role names, each at most 256 bytes without control or formatting characters"},
+		{"groups", strings.Repeat("g", 257), "callers: staff: groups: want group names, each at most 256 bytes without control or formatting characters"},
 	} {
 		if _, err := load(`{"staff": {"` + tc.kind + `": ["` + tc.value + `"]}}`); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s %q: %v, want %q", tc.kind, tc.value, err, tc.want)

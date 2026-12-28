@@ -161,7 +161,7 @@ func parseAudience(val Value, want string) (string, error) {
 	if raw != "" && (strings.TrimSpace(raw) != raw || len(strings.Fields(raw)) != 1) {
 		return "", refusedForm(val, whole, raw, want, "it has white space")
 	}
-	if reason := controlReason(raw); reason != "" {
+	if reason := nameCharReason(raw); reason != "" {
 		return "", refusedForm(val, whole, raw, want, reason)
 	}
 	return raw, nil

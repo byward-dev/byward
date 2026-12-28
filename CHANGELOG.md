@@ -79,8 +79,10 @@ What changed in each byward release, for the operators who run it. The format fo
   `BYWARD_OIDC_CLIENT_KEY_ID`, `BYWARD_OIDC_AUDIENCE`, the subject, roles and groups claim settings,
   `BYWARD_OBO_AUDIENCE`, `BYWARD_OBO_CLIENT_ID` and `BYWARD_OBO_CLIENT_KEY_ID` accepted one, such as an
   invisible character pasted with the value. It only showed later, as the IdP's `invalid_client` or a
-  claim that was never found. Each now refuses it, as `BYWARD_OIDC_NAME` did, and
-  `byward check --offline` reports it. Letters of any script are still accepted. See
+  claim that was never found. `BYWARD_GATE_ROLES`, `BYWARD_GATE_GROUPS`
+  and the `roles` and `groups` of a resources file's `callers` accepted one that is not ASCII.
+  Each now refuses it, as `BYWARD_OIDC_NAME` did, and `byward check --offline` reports it. Letters of any
+  script are still accepted, and so are the zero-width joiners some words need. See
   [upgrading](docs/how-to/upgrade.md#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup).
 - **A bare `?` or `#` at the end of the public URL or an upstream URL stops startup** ([#1259](https://github.com/byward-dev/byward/issues/1259)).
   Both already refused a query or a fragment, but not an empty one: with

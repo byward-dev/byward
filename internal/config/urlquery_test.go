@@ -59,6 +59,15 @@ func TestEveryURLSettingRefusesOrKeepsAQueryAndAFragment(t *testing.T) {
 		if s.PerResource {
 			ways["in a resources file"] = inFile
 		}
+		if s.Name == "upstream-url" {
+			ways["in a gateway"] = func(v string) (*Config, error) {
+				b, err := json.Marshal(map[string]any{"resources": []any{map[string]any{"name": "a", "path": "/a", "upstreams": []any{map[string]string{"name": "u", s.Name: v}}}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return loadResources(t, string(b), nil)
+			}
+		}
 		for way, loadAs := range ways {
 			if _, err := loadAs(rule.ok); err != nil {
 				t.Fatalf("%s %s: %s: %v, want it to load", s.Name, way, rule.ok, err)
@@ -79,6 +88,20 @@ func TestEveryURLSettingRefusesOrKeepsAQueryAndAFragment(t *testing.T) {
 	for name := range queryRules {
 		if !slices.Contains(urls, name) {
 			t.Errorf("queryRules has %s, which is not a URL setting", name)
+		}
+	}
+}
+
+// Beside a resources file the public URL is an origin, checked apart from an endpoint's URL.
+func TestAPublicURLBesideAResourcesFileRefusesAQueryAndAFragment(t *testing.T) {
+	const file, origin = `{"resources":[{"name":"a","path":"/a","upstream-url":"http://a:9000/mcp"}]}`, "https://mcp.example.com"
+	if _, err := loadResources(t, file, nil, "BYWARD_PUBLIC_URL="+origin); err != nil {
+		t.Fatalf("%s: %v, want it to load", origin, err)
+	}
+	for _, end := range []string{"?", "#", "?q=1", "#f"} {
+		_, err := loadResources(t, file, nil, "BYWARD_PUBLIC_URL="+origin+end)
+		if err == nil || !isConfigError(err) || !strings.Contains(err.Error(), "BYWARD_PUBLIC_URL: want a URL without a query or fragment") {
+			t.Errorf("%s: %v, want it refused for its query or fragment", origin+end, err)
 		}
 	}
 }

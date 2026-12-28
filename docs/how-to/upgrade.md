@@ -167,7 +167,9 @@ client ID, a key ID, an audience, a claim name or a resource name stops startup,
 character usually came with a copied value; type the value again instead of pasting it. The settings
 are `BYWARD_RESOURCE_NAME`, `BYWARD_OIDC_CLIENT_ID`, `BYWARD_OIDC_CLIENT_KEY_ID`, `BYWARD_OIDC_AUDIENCE`,
 `BYWARD_OIDC_SUBJECT_CLAIM`, `BYWARD_OIDC_ROLES_CLAIM`, `BYWARD_OIDC_GROUPS_CLAIM`, `BYWARD_OBO_AUDIENCE`,
-`BYWARD_OBO_CLIENT_ID` and `BYWARD_OBO_CLIENT_KEY_ID`, and `resource-name` and `obo-audience` in a resources file.
+`BYWARD_OBO_CLIENT_ID`, `BYWARD_OBO_CLIENT_KEY_ID`, `BYWARD_GATE_ROLES` and `BYWARD_GATE_GROUPS`, and the same
+keys where a resources file has them, the `roles` and `groups` of its `callers` included. The zero-width joiners (U+200C, U+200D) that some words need are
+still accepted.
 
 `BYWARD_PUBLIC_URL` and `BYWARD_UPSTREAM_URL`, or a resources file's `upstream-url`, that end in a bare
 `?` or `#` stop startup too: remove it. If clients were set up with the public URL with its `?`, give
