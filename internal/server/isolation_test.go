@@ -519,6 +519,25 @@ func TestACodeRefusalNamesBothResourcesSettingsAsGiven(t *testing.T) {
 	}
 }
 
+// A command given after -- has no flag or variable the operator typed, so the refusal of its argument
+// says so, whichever mode checks it.
+func TestACodeRefusalNamesACommandGivenAfterDashes(t *testing.T) {
+	shared := resolved(t, t.TempDir())
+	script := fileIn(t, shared, "server.js")
+	for _, mode := range []string{"off", "auto"} {
+		cfg, _, err := config.Load([]string{"--", "/bin/sh", script}, append(stdioAuthEnv(t), "BYWARD_PUBLIC_URL=https://mcp.example.com/mcp", "BYWARD_STDIO_ISOLATION="+mode), os.ReadFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Resources = append(cfg.Resources, config.Resource{Upstream: config.Upstream{Command: []string{"/bin/sh"}, StdioIsolation: "auto",
+			StdioIsolationPaths: []config.IsolationPath{{Path: shared, Write: true}}}})
+		_, _, err = planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
+		if want := "argument 1 of the command after -- is named as a script (.js), "; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v, want a refusal starting %q", mode, err, want)
+		}
+	}
+}
+
 // A link loop ends the walk at the cap instead of running forever (a confined process could make one
 // between the command's resolution and the check).
 func TestALinkLoopEndsTheWalkForCodeUnderAReadWritePath(t *testing.T) {
