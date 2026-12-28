@@ -175,7 +175,8 @@ in the issue's Evidence section.
      default paths still follow links, since `/lib` and `/bin` are links on merged-usr hosts; no
      process can write where they are.
    - **2026-12-27 (#1198):** a command, or an argument that names code (an absolute path, a path
-     relative to byward's working directory, or a `--flag=` value, and a relative command), inside any isolated upstream's `:rw` extra path is refused, naming the path, why it is code and the
+     relative to byward's working directory, or a `--flag=` value, and a relative command), inside any isolated upstream's `:rw` extra path is refused, naming the command's path, or the argument by its position
+     (never its text, which can be a token; amended 2026-12-28, #1255), why it is code and the
      setting. Any isolated upstream's, of any resource: one process could rewrite the file, no link
      needed, and the next process, another user's, would run it with its own rules and tokens. The
      check covers every upstream's command, one with isolation `off` included, since a confined

@@ -473,7 +473,7 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 	}
 }
 
-// An argument can hold a token, so no refusal prints one (#1255), however it names the file: the operator
+// An argument can hold a token, so no refusal of code prints one (#1255), however it names the file: the operator
 // gets the argument's position and the setting that gave the command.
 func TestACodeRefusalNeverPrintsTheArgument(t *testing.T) {
 	shared := resolved(t, t.TempDir())
@@ -497,22 +497,25 @@ func TestACodeRefusalNeverPrintsTheArgument(t *testing.T) {
 
 // A refusal for another resource's :rw path names that resource's key as the resources file gives it,
 // not the flat setting, and so does the name of the command whose argument it refuses.
-func TestACodeRefusalNamesTheOtherResourcesSettingAsGiven(t *testing.T) {
+func TestACodeRefusalNamesBothResourcesSettingsAsGiven(t *testing.T) {
 	shared := resolved(t, t.TempDir())
 	script := fileIn(t, shared, "server.js")
 	file := filepath.Join(t.TempDir(), "resources.json")
 	body, _ := json.Marshal(map[string]any{"resources": []map[string]any{
 		{"name": "a", "path": "/a", "scope": "files", "upstream-command": []string{"/bin/sh", script}},
+		{"name": "off", "path": "/off", "scope": "off", "upstream-command": []string{"/bin/sh", script}, "stdio-isolation": "off"},
 		{"name": "b", "path": "/b", "scope": "mail", "upstream-command": []string{"/bin/sh"}, "stdio-isolation-paths": []string{shared + ":rw"}},
 	}})
 	if err := os.WriteFile(file, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := loadResourcesFile(t, stdioAuthEnv(t), file)
-	_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
-	want := "argument 1 of BYWARD_RESOURCES_FILE: resource a: upstream-command is named as a script (.js), which is inside " + shared + ", which BYWARD_RESOURCES_FILE: resource b: stdio-isolation-paths lists read-write"
-	if err == nil || !strings.HasPrefix(err.Error(), want) {
-		t.Fatalf("%v, want a refusal starting %q", err, want)
+	for i, name := range []string{"a", "off"} {
+		_, _, err := planIsolation(cfg, &cfg.Resources[i].Upstream, testHost(t, 9))
+		want := "argument 1 of BYWARD_RESOURCES_FILE: resource " + name + ": upstream-command is named as a script (.js), which is inside " + shared + ", which BYWARD_RESOURCES_FILE: resource b: stdio-isolation-paths lists read-write"
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%v, want a refusal starting %q", err, want)
+		}
 	}
 }
 
