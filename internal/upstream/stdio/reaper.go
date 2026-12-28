@@ -6,6 +6,7 @@ import (
 	"context"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -24,6 +25,9 @@ type Reaper struct {
 	// it, and a PID the Reaper reaps or kills is never one os/exec waits for.
 	mu      sync.Mutex
 	started map[int]struct{}
+	// killing is set once a killOrphansNow has begun: byward is ending at once, so the reaps on SIGCHLD
+	// stop, or a stream of exits would keep mu from it for all of nowWait.
+	killing atomic.Bool
 	stop    chan struct{}
 	done    chan struct{}
 }
@@ -107,8 +111,8 @@ func (r *Reaper) killOrphans(ctx context.Context) (int, error) {
 	}
 }
 
-// nowWait bounds how long killOrphansNow waits for mu. Its brief holders, a start, a forget, a reap
-// on SIGCHLD, are normally done within it. A killOrphans, or other Managers' killOrphansNow, holding
+// nowWait bounds how long killOrphansNow waits for mu. Its brief holders, a start, a forget, the reap
+// on SIGCHLD under way (no other begins, see killing), are normally done within it. A killOrphans, or other Managers' killOrphansNow, holding
 // it longer have killed the orphans they found, and those that become byward's later are left to PID 1.
 const nowWait = 100 * time.Millisecond
 
@@ -119,6 +123,7 @@ func (r *Reaper) killOrphansNow() int {
 	if r == nil {
 		return 0
 	}
+	r.killing.Store(true)
 	for deadline := time.Now().Add(nowWait); !r.mu.TryLock(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			return 0

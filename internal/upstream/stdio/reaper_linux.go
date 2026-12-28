@@ -26,8 +26,12 @@ func (r *Reaper) watch() {
 	}
 }
 
-// reapExited reaps every orphan that has exited.
+// reapExited reaps every orphan that has exited, unless a killOrphansNow has begun: byward is ending,
+// and PID 1 reaps what is left.
 func (r *Reaper) reapExited() {
+	if r.killing.Load() {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, pid := range r.orphansLocked() {

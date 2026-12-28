@@ -31,17 +31,8 @@ func TestAStopEndsAnUpstreamDescendantInASessionOfItsOwn(t *testing.T) {
 		t.Skipf("no setsid here: %v", err)
 	}
 	cmd := exec.Command(os.Args[0], "--", "/bin/sh", "-c", `"$1" sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > "$0"; exec sleep 1000`, pidFile, setsid) //nolint:gosec // G204: this test binary, run as byward
-	cmd.Env = append([]string{asMain + "=1", "PATH=" + os.Getenv("PATH"), "BYWARD_INSECURE_NO_AUTH=true", "BYWARD_STDIO_ISOLATION_PATHS=" + pidDir + ":rw"},
-		without(serveEnv("http://127.0.0.1:8080/mcp", "127.0.0.1:0"), "BYWARD_UPSTREAM_URL=")...)
-	logs, listening := listenWatch()
-	cmd.Stderr = logs
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	addr := listening(t)
-	go postInitialize(addr)
-	detached := 0
+	_, logs := startByward(t, cmd, "BYWARD_STDIO_ISOLATION_PATHS="+pidDir+":rw")
+	detached := 0 // read as TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce reads its PID file
 	for deadline := time.Now().Add(10 * time.Second); detached == 0; time.Sleep(20 * time.Millisecond) {
 		if b, err := os.ReadFile(pidFile); err == nil { //nolint:gosec // G304: the test's own temp file
 			detached, _ = strconv.Atoi(strings.TrimSpace(string(b)))

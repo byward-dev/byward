@@ -131,7 +131,8 @@ func TestWithAReaperKillEndsTheOrphansThatAreBywardsAlready(t *testing.T) {
 	}()
 	<-held
 	h.m.Kill()
-	eventually(t, "the orphan "+strconv.Itoa(pid)+" to be reaped after Kill", func() bool { return reaped(pid) })
+	// Ended, maybe not reaped: byward exits after Kill, and PID 1 reaps what is left.
+	eventually(t, "the orphan "+strconv.Itoa(pid)+" to end after Kill", func() bool { return pidGone(pid) })
 	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 1 || got[0].attrs["descendants"] != int64(1) {
 		t.Errorf("the kill was logged as %v, want once with descendants 1", got)
 	}
@@ -204,6 +205,26 @@ func TestKillGivesUpOnTheReapersLockWhileAKillLoopHoldsIt(t *testing.T) {
 	if len(got) != 0 {
 		t.Errorf("Kill logged %v without the lock, want no kill", got)
 	}
+}
+
+// Once Kill has begun, the reap on SIGCHLD no longer takes the Reaper's lock: a stream of exits would
+// keep it from Kill for all of its wait, and Kill would leave the orphans.
+func TestOnceKillHasBegunAReapDoesNotWaitForTheReapersLock(t *testing.T) {
+	r := withReaper(t)
+	h := reaperHarness(t, r)
+	r.mu.Lock() // so a reap that wants the lock cannot return
+	killed, reapedOnce := make(chan struct{}), make(chan struct{})
+	go func() { h.m.Kill(); close(killed) }()
+	eventually(t, "Kill to begin", r.killing.Load)
+	go func() { r.reapExited(); close(reapedOnce) }()
+	select {
+	case <-reapedOnce:
+	case <-time.After(2 * time.Second):
+		t.Error("a reap still waits for the lock after Kill has begun")
+	}
+	r.mu.Unlock()
+	<-killed
+	<-reapedOnce
 }
 
 // A scan for orphans leaves a registered process that has exited for os/exec, so its Wait gets its
