@@ -42,6 +42,12 @@ func (s *Servers) Kill() {
 	}
 }
 
+// hardened is a listener's server with the limits of ADR-0018 §4. A write deadline ends an HTTP/2
+// stream by a frame on the connection, which a client that does not read its socket holds back too,
+// so WriteByteTimeout closes a connection that does not take a write in as long (#1239): over TLS, as
+// byward serves HTTP/2, each frame whole, since a TLS connection cannot go on after a write that
+// timed out. A frame is 16 KiB at most unless the client allows more, as Go's does (1 MiB). It runs
+// only while there is something to write: a quiet stream is not cut.
 func hardened(addr string, h http.Handler, log *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -50,6 +56,7 @@ func hardened(addr string, h http.Handler, log *slog.Logger) *http.Server {
 		ReadTimeout:       ReadTimeout,
 		IdleTimeout:       IdleTimeout,
 		MaxHeaderBytes:    MaxHeaderBytes,
+		HTTP2:             &http.HTTP2Config{WriteByteTimeout: writeDeadline},
 		ErrorLog:          stdlog.New(serverErrors{log}, "", 0),
 	}
 }

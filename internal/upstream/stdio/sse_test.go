@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/byward-dev/byward/internal/mcpstream"
+	"github.com/byward-dev/byward/internal/testutil/writedeadlines"
 )
 
 func TestQuietSignalsAfterTheIntervalAndAWriteDropsADueSignal(t *testing.T) {
@@ -354,6 +356,81 @@ func TestTheQuietPeriodStartsBeforeTheStreamAndBeforeEachWrite(t *testing.T) {
 				b.clk.Advance(mcpstream.KeepAliveInterval)
 				w.open()
 				eventually(t, "the keep-alive the period was due", func() bool { return strings.Contains(w.written(), ":\r\n") })
+			})
+		}
+	}
+}
+
+// shortDeadlines brings each write deadline set on it forward to d from now, so a test need not wait
+// mcpstream.WriteTimeout, and passes a lift on. testutil/writedeadlines.Recorder records them instead.
+type shortDeadlines struct {
+	http.ResponseWriter
+	d time.Duration
+}
+
+func (w shortDeadlines) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w shortDeadlines) SetWriteDeadline(at time.Time) error {
+	if !writedeadlines.IsLift(at) {
+		at = time.Now().Add(w.d)
+	}
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(at)
+}
+
+// #1200: an answer stream that sends one event and then stays quiet for longer than a write may take
+// (mcpstream.WriteTimeout, shortened here) still delivers its result, over HTTP/2 and HTTP/1.1, in
+// both eras. Each write lifts its deadline once written: HTTP/2 resets a stream whose deadline
+// passes, written to or not, and a stdio answer stream sends no keep-alives.
+func TestAnAnswerQuietPastTheWriteTimeoutAfterAnEventStillDeliversItsResult(t *testing.T) {
+	const timeout = time.Second
+	type sender func(body string) *http.Response
+	eras := []struct {
+		name          string
+		bridge        func(*testing.T, func(*Config)) *bridgeHarness
+		connect       func(*testing.T, *bridgeHarness) sender
+		call, release string
+	}{
+		{"2025-11-25", newBridge, func(t *testing.T, b *bridgeHarness) sender {
+			sid := b.initialize(t, "alice")
+			return func(body string) *http.Response { return b.post(t, "alice", sid, body) }
+		}, `{"jsonrpc":"2.0","id":1,"method":"progresshold","params":{}}`, `{"jsonrpc":"2.0","id":2,"method":"release","params":{}}`},
+		{"2026-07-28", newModernBridge, func(t *testing.T, b *bridgeHarness) sender {
+			return func(body string) *http.Response { return b.modern(t, "alice", body) }
+		}, modernBody(`1`, "progresshold", `"progressToken":"p"`, ""), modernBody(`2`, "release", "", "")},
+	}
+	for _, proto := range []struct {
+		name  string
+		http2 bool
+		major int
+	}{{"HTTP/2", true, 2}, {"HTTP/1.1", false, 1}} {
+		for _, era := range eras {
+			t.Run(proto.name+", "+era.name, func(t *testing.T) {
+				t.Parallel() // each row is quiet for three timeouts
+				b := era.bridge(t, nil)
+				b.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b.bridge.ServeHTTP(shortDeadlines{w, timeout}, r)
+				}))
+				b.srv.EnableHTTP2 = proto.http2
+				b.srv.StartTLS()
+				t.Cleanup(b.srv.Close)
+				send := era.connect(t, b)
+				res := send(era.call)
+				if res.ProtoMajor != proto.major {
+					t.Fatalf("answered over %s, want HTTP/%d", res.Proto, proto.major)
+				}
+				ev := eventsOf(t, res)
+				if got, ok := ev.next(); !ok || !strings.Contains(got, "notifications/progress") {
+					t.Fatalf("first event %q (%v), want the progress notification", got, ok)
+				}
+				time.Sleep(3 * timeout)
+				readEvents(t, send(era.release))
+				got := ev.all()
+				if ev.err != nil {
+					t.Fatalf("the stream was cut off after %q: %v", got, ev.err)
+				}
+				if len(got) != 1 || !strings.Contains(got[0], `"id":1`) || !strings.Contains(got[0], "released") {
+					t.Fatalf("events %q after the quiet, want the result of 1, then the stream's end", got)
+				}
 			})
 		}
 	}

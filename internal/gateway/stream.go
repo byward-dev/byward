@@ -17,7 +17,7 @@ import (
 // lists (ADR-0036 §10), and reports whether it did. It opens none, and r gets 405 from ServeHTTP,
 // unless r presents one session of this resource and its caller and this replica has a hub: a GET
 // opens no session, and a refused session ID is told to Rejected as a POST's is (invariant 13).
-func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
+func (g *Gateway) serveStream(w *clientWriter, r *http.Request) bool {
 	ids := r.Header.Values(mcpsession.Header)
 	if g.c.Sessions.Box == nil || g.c.Changes == nil || len(ids) != 1 {
 		return false
@@ -33,7 +33,7 @@ func (g *Gateway) serveStream(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "unsupported "+mcpheader.ProtocolVersion+": this session speaks "+st.Version, http.StatusBadRequest)
 		return true
 	}
-	request{client: w}.unbounded() // quiet until its first change or keep-alive, whose write sets its own deadline
+	w.unbounded() // quiet until its first change or keep-alive, whose write sets its own deadline
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, st.Caller)
 	defer cancel()
 	g.streamChanges(r, mcpstream.Start(r.Context(), w), changes, func(c ListChange) [][]byte { return notices(c, kinds, nil) })

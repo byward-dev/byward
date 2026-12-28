@@ -24,8 +24,19 @@ var (
 // default), Cloudflare's proxy read timeout (125 s).
 const KeepAliveInterval = 15 * time.Second
 
-// WriteTimeout bounds each write to a stream, its flush included.
+// WriteTimeout bounds each write to a stream, its flush included. The deadline is lifted once the
+// write is done, so it bounds only the write: over HTTP/2 a deadline left set resets the stream
+// when it passes, written to or not, and a stdio answer stream sends no keep-alives (#1200).
 const WriteTimeout = 30 * time.Second
+
+// LiftWriteDeadline lets rc's answer take as long as it needs until its next write deadline is set. It
+// sets one a century away instead of none: over HTTP/2, net/http stops a stream's deadline when the
+// stream ends only if it has one, and a deadline set later, as the server's is once every handler is
+// done, would then send a reset on the closed stream, which RFC 9113 §5.1 forbids, and keep the
+// stream's state until it passes.
+func LiftWriteDeadline(rc *http.ResponseController) {
+	_ = rc.SetWriteDeadline(time.Now().Add(100 * 365 * 24 * time.Hour))
+}
 
 // Writer writes server-sent events, each flushed and bounded by WriteTimeout. A write that fails has
 // lost its MCP client, so it records the stream of ctx, its request's, as cut off
@@ -36,13 +47,15 @@ type Writer struct {
 	ctx context.Context
 }
 
-// Start answers 200 with an event stream and flushes the headers.
+// Start answers 200 with an event stream and flushes the headers, within WriteTimeout as each write.
 func Start(ctx context.Context, w http.ResponseWriter) Writer {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream") // Cache-Control is the MCP endpoint's: no-store (internal/server/nostore.go, #811)
 	h.Set("X-Accel-Buffering", "no")           // reverse proxies must not buffer a stream (2026-07-28 streamable-http)
 	w.WriteHeader(http.StatusOK)
 	s := Writer{w: w, rc: http.NewResponseController(w), ctx: ctx}
+	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	defer LiftWriteDeadline(s.rc)
 	_ = s.rc.Flush()
 	return s
 }
@@ -50,6 +63,7 @@ func Start(ctx context.Context, w http.ResponseWriter) Writer {
 // KeepAlive writes a comment line, which carries no event: it keeps a quiet stream open.
 func (s Writer) KeepAlive() error {
 	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	defer LiftWriteDeadline(s.rc)
 	if _, err := s.w.Write(comment); err != nil {
 		return s.cutOff(err)
 	}
@@ -66,6 +80,7 @@ func (s Writer) Write(msg []byte) error {
 		}
 	}
 	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	defer LiftWriteDeadline(s.rc)
 	for _, part := range [][]byte{eventPrefix, msg, eventEnd} { // buffered by net/http; no copy of msg
 		if _, err := s.w.Write(part); err != nil {
 			return s.cutOff(err)

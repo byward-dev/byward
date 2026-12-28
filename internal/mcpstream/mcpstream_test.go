@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/testutil/writedeadlines"
 )
 
 // failingWriter is a ResponseWriter whose Write or Flush fails once broken names it, as when the
-// client has gone but the request's context has not ended. It records each write deadline. The stdio
+// client has gone but the request's context has not ended. It records each write deadline, and whether
+// one was in force at every write and flush. The stdio
 // bridge's brokenWriter (internal/upstream/stdio/sse_test.go) is the first copy, with that bridge's
 // extras.
 type failingWriter struct {
@@ -21,6 +23,13 @@ type failingWriter struct {
 	body      bytes.Buffer
 	broken    string // "", "write" or "flush": what fails
 	deadlines []time.Time
+	unbounded bool // a write or flush was made with no deadline in force
+}
+
+func (w *failingWriter) checkBound() {
+	if n := len(w.deadlines); n == 0 || writedeadlines.IsLift(w.deadlines[n-1]) {
+		w.unbounded = true
+	}
 }
 
 var errBrokenPipe = errors.New("broken pipe")
@@ -30,6 +39,7 @@ func (w *failingWriter) Header() http.Header { return w.header }
 func (w *failingWriter) WriteHeader(int) {}
 
 func (w *failingWriter) Write(p []byte) (int, error) {
+	w.checkBound()
 	if w.broken == "write" {
 		return 0, errBrokenPipe
 	}
@@ -38,6 +48,7 @@ func (w *failingWriter) Write(p []byte) (int, error) {
 
 // FlushError is what http.ResponseController calls in preference to Flush.
 func (w *failingWriter) FlushError() error {
+	w.checkBound()
 	if w.broken == "flush" {
 		return errBrokenPipe
 	}
@@ -89,8 +100,9 @@ func TestEachWriteIsOneFramedEvent(t *testing.T) {
 	}
 }
 
-// Each event and keep-alive sets its own deadline, WriteTimeout (30 s) from its start: a client that
-// stops reading cannot hold a stream's goroutine past it.
+// Each event and keep-alive sets its own deadline, WriteTimeout (30 s) from its start, and lifts it
+// once written: a client that stops reading cannot hold a stream's goroutine past it, and a quiet
+// stream is not reset when it passes (#1200).
 func TestEachWriteIsBoundedByWriteTimeout(t *testing.T) {
 	if WriteTimeout != 30*time.Second || KeepAliveInterval != 15*time.Second {
 		t.Fatalf("WriteTimeout %v, KeepAliveInterval %v; want 30s and 15s", WriteTimeout, KeepAliveInterval)
@@ -101,19 +113,31 @@ func TestEachWriteIsBoundedByWriteTimeout(t *testing.T) {
 	} {
 		t.Run(op, func(t *testing.T) {
 			w := &failingWriter{header: http.Header{}}
+			start := time.Now()
 			s := Start(context.Background(), w)
-			for range 2 {
+			if len(w.deadlines) != 2 || w.unbounded || !writedeadlines.IsLift(w.deadlines[1]) ||
+				w.deadlines[0].Before(start.Add(WriteTimeout)) || w.deadlines[0].After(time.Now().Add(WriteTimeout)) {
+				t.Fatalf("Start set deadlines %v, want WriteTimeout for its flush, then the lift", w.deadlines)
+			}
+			w.deadlines = nil
+			for i := range 2 {
 				before := time.Now()
 				if err := do(s); err != nil {
 					t.Fatal(err)
 				}
-				d := w.deadlines[len(w.deadlines)-1]
+				if len(w.deadlines) != 2*(i+1) {
+					t.Fatalf("%d deadlines set after %d writes, want a deadline and its lift for each", len(w.deadlines), i+1)
+				}
+				d, lifted := w.deadlines[2*i], w.deadlines[2*i+1]
 				if d.Before(before.Add(WriteTimeout)) || d.After(time.Now().Add(WriteTimeout)) {
 					t.Fatalf("deadline %v; want WriteTimeout (%v) from the write's start (%v)", d, WriteTimeout, before)
 				}
-			}
-			if len(w.deadlines) != 2 {
-				t.Fatalf("%d deadlines set for 2 writes", len(w.deadlines))
+				if !writedeadlines.IsLift(lifted) {
+					t.Fatalf("after the write the deadline is %v, want it lifted", lifted)
+				}
+				if w.unbounded {
+					t.Fatal("a write or its flush was made with no deadline in force, want it lifted only after the flush")
+				}
 			}
 		})
 	}

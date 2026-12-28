@@ -101,8 +101,8 @@ func (cs *clientStream) relay(upstream string, msg []byte) error {
 }
 
 // keepAlive writes a keep-alive every cs.every until the answer is written or the stream fails: a
-// person may take longer to answer than a write may wait (mcpstream.WriteTimeout), or a proxy lets a
-// quiet stream live (mcpstream.KeepAliveInterval), as streamChanges' streams.
+// person may take longer to answer than a proxy lets a quiet stream live (mcpstream.KeepAliveInterval),
+// as streamChanges' streams.
 func (cs *clientStream) keepAlive() {
 	quiet := time.NewTicker(cs.every)
 	defer quiet.Stop()
@@ -122,6 +122,15 @@ func (cs *clientStream) keepAlive() {
 			return
 		}
 	}
+}
+
+// unbounded lifts the write deadline from w, cs's writer, once a relay or keep-alive under way is
+// written: during it, the lift would take that write's own deadline, and a client that does not read
+// would hold it, and the answer waiting for cs.mu behind it, for good.
+func (cs *clientStream) unbounded(w *clientWriter) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	w.unbounded()
 }
 
 // answered marks the answer as begun: no relay may write after it, and a stream's keep-alives stop;

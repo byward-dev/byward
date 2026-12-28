@@ -29,7 +29,7 @@
 // params.tag "holdack" is held the same way, unacknowledged, writing "holding listen" to stderr. With
 // -mcp, a tools/call is held, silently, until a "release", except a call to the tool "elicit",
 // which asks the client. Flag -mcp makes it a 2025-11-25
-// JSON-RPC server instead (see serveMCP); with -stubborn as well, it then
+// JSON-RPC server instead (see serveMCP), whose "progresshold" is the modern one's; with -stubborn as well, it then
 // keeps running after stdin closes, ignoring SIGTERM. Flag -init=error, -init=exit or -init=hold
 // makes initialize fail with a JSON-RPC error, exit the process, or be answered only on SIGUSR1 (writing
 // "holding initialize" to stderr once it has read it); -init=block writes "blocking" to stderr and
@@ -485,6 +485,9 @@ func serveMCP() {
 				write(message{Method: "notifications/progress", Params: json.RawMessage(fmt.Sprintf(`{"progress":%d}`, i))})
 			}
 			result(m.ID, "done")
+		case "progresshold": // one progress notification, then held like "hold" until a "release"
+			held = append(held, m.ID) // before the notification: a client releasing once it reads it finds it held (#1054)
+			write(message{Method: "notifications/progress", Params: json.RawMessage(`{"progress":1}`)})
 		case "progressfor":
 			var p struct {
 				Method string          `json:"method"`

@@ -137,6 +137,7 @@ func (b *bridgeHarness) initialize(t *testing.T, user string) string {
 type events struct {
 	t        *testing.T
 	ch       chan string
+	err      error        // what cut the stream off, nil at its end; read once ch is closed
 	comments atomic.Int64 // comment lines seen, which a client ignores: keep-alives
 }
 
@@ -160,6 +161,7 @@ func eventsOf(t *testing.T, res *http.Response) *events {
 				e.ch <- d
 			}
 		}
+		e.err = sc.Err()
 	}()
 	return e
 }

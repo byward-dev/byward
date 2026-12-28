@@ -315,6 +315,7 @@ func TestNewConfiguresHardenedLimitsAndLoopbackBind(t *testing.T) {
 			"ReadTimeout":       {srv.ReadTimeout, 30 * time.Second},
 			"IdleTimeout":       {srv.IdleTimeout, 120 * time.Second},
 			"WriteTimeout":      {srv.WriteTimeout, 0}, // 0 so streams run (ADR-0018 §4)
+			"WriteByteTimeout":  {srv.HTTP2.WriteByteTimeout, 30 * time.Second},
 		} {
 			if d.got != d.want {
 				t.Errorf("%s listener: %s %v, want %v", name, field, d.got, d.want)

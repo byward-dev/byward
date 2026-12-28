@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -225,3 +225,60 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
     gateway resource, a call within its upstream's in-flight cap and a stream within the resource's
     stream cap.
   - `WriteTimeout` stays 0: it would cut the relayed streams and slow answers too.
+
+## Amendment 2026-12-28 (a stream's write deadline is lifted after each write, and an answer's end is bounded, #1200)
+
+- **§4 `http.Server`:** a stream set its write deadline 30 s out for each write and left it set. Over
+  HTTP/2 that deadline is a timer on the stream, written to or not, so a stream quiet for 30 s after
+  its last write was reset (`RST_STREAM INTERNAL_ERROR`). A stdio upstream's answer stream sends no
+  keep-alives, so a tool that sent one progress notification and then worked for more than 30 s lost
+  its result. Each write and keep-alive now lifts the deadline once it returns, so the deadline bounds
+  the write itself, as "a stream bounds each of its own writes" says. A quiet stream is held by its
+  caller's caps (§7), as before.
+- **§4, an answer once its upstream has given it (#1171):** where the deadline had been lifted, nothing
+  bounded the writing of an upstream's answer to a client that stopped reading. A gateway resource's
+  call gives its in-flight slot back before its answer is written, so the caps of §7 did not either:
+  an HTTP/2 client that granted no flow-control window, calling a gateway resource's tools one at a
+  time, held every answered call for as long as it stayed connected, past the cap of 64.
+  - At a gateway resource, an answer whose deadline was lifted has one of its own again while it is
+    written: 30 s (`mcpstream.WriteTimeout`) for each MiB of it, so a client that reads slowly can
+    still get a large answer whole. Measured as below, with and without the connection timeout of
+    #1239: a client that read 64 KiB a second got the whole answer, and one that read 48 KiB a second
+    did not, though that is more than 1 MiB in 30 s. A client that reads just fast enough can hold an
+    answer of the 16 MiB a call may have for about 8 minutes. All its answers go through one writer
+    (the gateway's `clientWriter`), the resume of a parked call's and a 2025-11-25 client's included.
+  - net/http writes the rest of an answer after its handler returns: a small answer whole, a stream's
+    last chunk over HTTP/1.1. For that, every answer on both listeners gets a write deadline of 30 s
+    again when its handler is done, an aborted handler included.
+  - It reaches no other request: net/http clears it before an HTTP/1.1 connection's next request, and
+    over HTTP/2 it belongs to the stream and stops with it. That needs a deadline in place when the
+    stream ends, so a lift sets one a century away, not none: with none, every stream its client
+    cancelled was reset again 30 s later, a frame on a closed stream that RFC 9113 §5.1 forbids. A
+    stream that ends before net/http has taken even its first deadline can still get that reset.
+  - A bounded answer can therefore take up to 30 s from its handler's end, not only from its request's
+    start.
+  - This bounds the time each answer is held, not how many answered calls a client holds at once: that
+    can still pass the cap of 64.
+  - A 2025-11-25 client's event stream can be under way when the gateway lifts the deadline, if an
+    upstream asked for input while the call's lists were fetched. The lift waits for a write under way,
+    so it never takes that write's own deadline.
+- **§4, an HTTP/2 client that stops reading its connection (#1239):** a write deadline ends an HTTP/2
+  stream with a `RST_STREAM`, a frame on the connection. A client that grants a large window but does
+  not read its socket holds that frame back too, so no write deadline ended its handlers. Both
+  listeners now set net/http's `HTTP2Config.WriteByteTimeout` to 30 s: a connection that does not take
+  a write for that long is closed, which ends every handler on it, at a direct resource too. Closing a
+  TLS connection can add 5 s: in a run against the real listener, every handler had ended after 35 s.
+  It does not run while nothing waits to be written, so a quiet stream is not cut. net/http starts it
+  again when part of a write was taken, but a TLS connection, the only one byward serves HTTP/2 on,
+  cannot go on after a write that timed out. So the limit is one frame in 30 s, and the client sets the
+  largest frame: 16 KiB by default, 1 MiB for Go's client. When a client misses it, the whole
+  connection closes, its quiet streams included, where the write deadline alone reset only the large
+  answer's stream. Measured on Linux over loopback, with TLS, 16 KiB frames and a 6 MiB answer from a
+  direct resource: a client that read 16 KiB a second lost its connection after 32 s, and one that read
+  32 KiB a second got the whole answer. The likely reason, not traced, is that the kernel's send buffer
+  makes a frame wait for more than its own size. Accepted: only a client that itself reads that slowly
+  is cut, and a longer timeout would hold a stalled client's handlers for longer.
+- **Not bounded, at a direct resource:** a write of an upstream's answer has no deadline of its own,
+  unless it is an event of a stream byward writes itself (`mcpstream`). A client that keeps its
+  connection moving but grants the answer no window, or stops reading over HTTP/1.1, holds the answer
+  and its in-flight slot (§7) until it disconnects.

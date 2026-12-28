@@ -63,6 +63,11 @@ What changed in each byward release, for the operators who run it. The format fo
   fetched that URL again, so the client could make byward fetch it on demand, up to the per-address
   OAuth budget. The key set is now kept for a minute per client (at most 1,000 of them), so a client
   causes at most one fetch a minute, and a key it adds, removes or replaces is seen within a minute.
+- **A stdio answer stream quiet for 30 s after an event is no longer reset over HTTP/2** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1200](https://github.com/byward-dev/byward/issues/1200)).
+  With TLS at byward, a stdio tool call that sent one event, such as a progress notification, and
+  then worked silently for more than 30 s was reset with `INTERNAL_ERROR`, and its result was lost:
+  each event's write deadline stayed set after the write. It is now lifted once each write returns.
+  HTTP/1.1 was not affected.
 - **One slow site no longer holds every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
   An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
   slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
@@ -211,14 +216,31 @@ What changed in each byward release, for the operators who run it. The format fo
   rotation. With `BYWARD_REFRESH_GRACE=0s`, two refreshes of one token at the same moment could also
   both succeed on one replica; the second is now a reuse, which revokes the grant.
 
-- **A client that stops reading an answer holds its handler for 30 seconds at most** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1171](https://github.com/byward-dev/byward/issues/1171)).
-  Over HTTP/2, with TLS at byward, a client that granted no flow-control window held every handler
-  answering it, the metadata, consent pages and refusals included, for as long as it liked. Every
-  answer on both listeners now has a write deadline 30 seconds from its request's start. A direct
-  resource lifts it for an MCP request admitted to its upstream; a gateway resource lifts it only
-  where it relays a call to an upstream or holds a session's GET stream open, so its own answers
-  stay bounded. The deadline cuts no relayed stream or slow call; a stream's own per-write
-  bound still applies.
+- **A client that stops reading a gateway resource's answers holds each for a bounded time** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1171](https://github.com/byward-dev/byward/issues/1171)).
+  A gateway resource's call gives its in-flight slot back before its answer is written, and the answer
+  had no write deadline by then. With TLS at byward, an HTTP/2 client that granted no flow-control
+  window could call the tools one at a time and hold every answer, more than the 64 the cap allows, for
+  as long as it stayed connected. Such an answer now has 30 seconds for each MiB, so a slow client can
+  still get a large one whole: on Linux, one that read 64 KiB a second did, and one that read 48 KiB a
+  second did not. What is left of any answer once its handler is done has 30 seconds. The time of each
+  is bounded, not how many a client can hold at once.
+- **An HTTP/2 client that stops reading its connection no longer holds its handlers** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1239](https://github.com/byward-dev/byward/issues/1239)).
+  The write deadline ends an HTTP/2 stream with a frame, which such a client held back too, so with TLS
+  at byward its handlers stayed for as long as it was connected. byward now closes an HTTP/2 connection
+  that does not take a frame within 30 seconds, which with the close takes about 35. The whole
+  connection closes, its quiet streams included. The client sets the largest frame: 16 KiB by default,
+  1 MiB for Go's client. A client that itself reads a large answer very slowly can lose the connection
+  this way: on Linux over loopback, with TLS, 16 KiB frames and a 6 MiB answer, one that read 16 KiB a
+  second lost it after 32 seconds, and one that read 32 KiB a second got the whole answer. A connection
+  with nothing to send is not closed by this.
+- **A client that stops reading an answer holds its handler for about 30 seconds at most** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1171](https://github.com/byward-dev/byward/issues/1171)).
+  This holds for every answer but an upstream's. Over HTTP/2, with TLS at byward, a client that granted
+  no flow-control window held every handler answering it, the metadata, consent pages and refusals
+  included, for as long as it liked. Every answer on both listeners now has a write deadline 30 seconds
+  from its request's start. A direct resource lifts it for an MCP request admitted to its upstream; a
+  gateway resource lifts it only where it relays a call to an upstream or holds a session's GET stream
+  open, so its own answers stay bounded. The deadline cuts no relayed stream or slow call; a stream's
+  own per-write bound still applies.
 
 ### Security
 

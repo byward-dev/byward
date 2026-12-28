@@ -25,6 +25,21 @@ type deadlines struct {
 	atUpstream []bool
 }
 
+// endsAtKeepAlive is a stream's writer that ends the stream once a keep-alive is written.
+type endsAtKeepAlive struct {
+	http.ResponseWriter
+	end func()
+}
+
+func (w endsAtKeepAlive) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w endsAtKeepAlive) Write(b []byte) (int, error) {
+	if string(b) == ":\r\n" {
+		w.end()
+	}
+	return w.ResponseWriter.Write(b)
+}
+
 // through is g, its answers recorded.
 func (d *deadlines) through(g http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +66,8 @@ func (d *deadlines) upstream(l http.Handler) http.Handler {
 // it refuses, a session's GET it refuses) stay bounded. A resume lifts it before the upstream gets
 // the answer; a call's order, and its streams, a listen and a session's GET stream, are pinned
 // through the server
-// (TestAGatewayResourcesCallsAndStreamsRunPastTheWriteDeadline).
+// (TestAGatewayResourcesCallsAndStreamsRunPastTheWriteDeadline). Lifted, it is set again before any of
+// the answer is written: the call has given its in-flight slot back by then (#1200).
 func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing.T) {
 	modern := func(t *testing.T) http.Handler {
 		// one upstream: the lift is the request's, whichever upstream it reaches.
@@ -143,6 +159,21 @@ func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing
 			g, sid, rejected := streaming(t)
 			refusedGET(t, d.through(g), rejected, sid, Version, http.StatusBadRequest, "")
 		}, false},
+		{"a session's GET stream", func(t *testing.T, d *deadlines) {
+			g, sid, _ := streaming(t)
+			g.c.keepAlive = time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { d.through(g).ServeHTTP(endsAtKeepAlive{w, cancel}, r) })
+			w := legacyPost(h, "s", sid, "", func(r *http.Request) {
+				*r = *r.WithContext(ctx)
+				r.Method, r.Body = http.MethodGet, http.NoBody
+				r.Header.Set("MCP-Protocol-Version", LegacyVersion)
+			})
+			if !strings.Contains(w.Body.String(), ":\r\n") {
+				t.Fatalf("the stream answered %d %q, want keep-alives", w.Code, w.Body)
+			}
+		}, true},
 		{"a state that resumes nothing", func(t *testing.T, d *deadlines) {
 			g, _ := parked(t, elicitsOnce())
 			served(d.through(g), "tid:oid", "tools/call", resumeParams("byw_rs_nothing", "1"), elicits(`{}`))
@@ -178,6 +209,9 @@ func TestTheGatewayLiftsTheWriteDeadlineOnlyWhereItRelaysToAnUpstream(t *testing
 			}
 			if d.rec.Lifted() != tc.lifted {
 				t.Errorf("deadlines set %v; want it lifted: %t", d.rec.Set, tc.lifted)
+			}
+			if d.rec.Unbounded {
+				t.Errorf("deadlines set %v; want one in force whenever the answer is written, not the lift", d.rec.Set)
 			}
 			if tc.lifted && d.wrapped && len(d.atUpstream) == 0 {
 				t.Error("the upstream got no request of the answer")

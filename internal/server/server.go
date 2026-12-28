@@ -109,7 +109,7 @@ func Handler(cfg *config.Config, log *slog.Logger, mounts []mount, register func
 			}
 		}
 		// A gateway resource lifts the write deadline itself, where it relays to an upstream or
-		// holds a session's GET stream open (gateway request.unbounded): its own answers stay bounded.
+		// holds a session's GET stream open (the gateway's clientWriter.unbounded): its own answers stay bounded.
 		h := m.up
 		if !m.resource.IsGateway() {
 			h = unbounded(h)

@@ -512,8 +512,8 @@ func (w *lockedRecorder) String() string {
 }
 
 // While the client answers a passed-on elicitation, its stream is quiet for as long as the person
-// takes: it gets a keep-alive each period, so neither a write deadline (mcpstream.WriteTimeout) nor a
-// proxy's idle timeout ends it before the call's answer; once that answer is written, they stop.
+// takes: it gets a keep-alive each period, so no proxy's idle timeout ends it before the call's
+// answer; once that answer is written, they stop.
 func TestAStreamWaitingOnTheClientsAnswerIsKeptAlive(t *testing.T) {
 	w := &lockedRecorder{header: http.Header{}}
 	cs := &clientStream{w: w, ctx: context.Background(), id: json.RawMessage(`1`), every: time.Millisecond}

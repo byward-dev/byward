@@ -81,7 +81,7 @@ func (g *Gateway) legacyClient(r *http.Request, method string) bool {
 // upstream request it names (answerUpstream). A GET opens the session's stream of list changes
 // (stream.go), and a DELETE is answered 405 before this (ServeHTTP): a sealed session cannot be ended
 // early, which 2025-11-25 allows.
-func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.Envelope, msg []byte) {
+func (g *Gateway) legacy(w *clientWriter, r *http.Request, env mcpmessage.Envelope, msg []byte) {
 	ids := r.Header.Values(mcpsession.Header)
 	if env.Method == "initialize" {
 		switch {
@@ -136,7 +136,7 @@ func (g *Gateway) legacy(w http.ResponseWriter, r *http.Request, env mcpmessage.
 	if caps := upstreamCaps(st.Caps); caps != nil && acceptsStream(r) {
 		relay = declares(caps["elicitation"], out.relay)
 	}
-	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up, relay: relay, client: w})
+	g.dispatch(held, request{r: coreRequest(r), caller: st.Caller, id: env.ID, method: env.Method, params: modernParams(p.Params, st), version: Version, sealed: st.Up, relay: relay, lift: func() { out.unbounded(w) }})
 	legacyAnswer(out, held, env.Method, env.ID)
 }
 

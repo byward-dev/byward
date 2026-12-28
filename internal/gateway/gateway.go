@@ -272,24 +272,21 @@ type request struct {
 	// relay passes a 2025-11-25 upstream's request, sent in a sealed session during the call, to the
 	// 2025-11-25 client on its POST stream (§3's last build step); nil when nothing can carry it.
 	relay func(upstream string, msg []byte) error
-	// client is the writer of the client's own request, whose write deadline unbounded lifts; nil in
-	// a request the gateway makes itself.
-	client http.ResponseWriter
+	// lift lifts the write deadline from the client's answer (clientWriter.unbounded), a 2025-11-25
+	// client's between its stream's writes (clientStream.unbounded); nil in a request the gateway
+	// makes itself.
+	lift func()
 }
 
-// unbounded lifts the write deadline (ADR-0018 §4 as amended, #1171) from req's answer once the
-// gateway relays it to an upstream or holds a session's GET stream open: the server bounds every
-// answer of its own, this resource's refusals and lists included, but no call to an upstream nor a
-// stream that may be quiet. A listen writes its acknowledgement at once, and each write of a stream
-// sets a deadline of its own (mcpstream.WriteTimeout), so it needs no lift. A second copy of
-// server.unbounded, which a direct resource's mount applies.
+// unbounded lifts the write deadline from req's answer.
 func (req request) unbounded() {
-	if req.client != nil {
-		_ = http.NewResponseController(req.client).SetWriteDeadline(time.Time{})
+	if req.lift != nil {
+		req.lift()
 	}
 }
 
-func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	w := &clientWriter{ResponseWriter: rw}
 	if r.Method == http.MethodGet && g.serveStream(w, r) { // a 2025-11-25 session's list changes (stream.go)
 		return
 	}
@@ -353,7 +350,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, answer.Error(env.ID, mcpmessage.CodeInvalidRequest, "Invalid Request: ambiguous message"))
 		return
 	}
-	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version, optIn: optIn, client: w})
+	g.dispatch(w, request{r: r, caller: callerOf(r), id: env.ID, method: env.Method, params: p.Params, version: version, optIn: optIn, lift: w.unbounded})
 }
 
 // dispatch serves req, a request in the core's 2026-07-28 terms, whichever era's client sent it: a
