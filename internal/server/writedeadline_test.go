@@ -305,19 +305,18 @@ func gatewayOverTLS(upstreamURL string) func(*testing.T, ...string) *config.Conf
 	}
 }
 
-// stillOpen fails t if the stream s ends, or is cut, within one write deadline.
+// stillOpen fails t if the stream s ends, or is cut, within one write deadline. It reads all s has:
+// what a bufio.Reader still holds, or one more event, does not show that s is open.
 func stillOpen(t *testing.T, s io.Reader) {
 	t.Helper()
 	ended := make(chan error, 1)
 	go func() {
-		_, err := s.Read(make([]byte, 1))
+		_, err := io.Copy(io.Discard, s)
 		ended <- err
 	}()
 	select {
 	case err := <-ended:
-		if err != nil {
-			t.Fatalf("the stream ended: %v", err)
-		}
+		t.Fatalf("the stream ended (error: %v)", err)
 	case <-time.After(writeDeadline):
 	}
 }
