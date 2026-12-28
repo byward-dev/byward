@@ -11,9 +11,10 @@
 > On this page, **(run)** marks a result seen in those runs, **(source)** something read in
 > agentgateway's 1.8.1 code or docs, and **(not run)** a claim nobody checked here.
 
-byward gets each user one downstream token, for one API
-([downstream APIs](../downstream-apis.md)). When several MCP servers each need a token for their own
-API, put [agentgateway](https://github.com/agentgateway/agentgateway) (Apache-2.0) behind byward
+byward gets each user one downstream token for each upstream
+([downstream APIs](../downstream-apis.md)), and can serve several MCP servers itself, each with a
+token for its own API ([several MCP servers](../several-resources.md), [gateway mode](../gateway.md)).
+When you want agentgateway's own features as well, put [agentgateway](https://github.com/agentgateway/agentgateway) (Apache-2.0) behind byward
 and chain the exchanges:
 
 1. byward exchanges the user's sign-in for a token for **agentgateway's** API (On-Behalf-Of on

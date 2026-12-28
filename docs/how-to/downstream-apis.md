@@ -49,8 +49,11 @@ BYWARD_OBO_SCOPES="https://graph.microsoft.com/User.Read"
     whose ID Microsoft lists as the token audience in
     [its kubelogin guide](https://learn.microsoft.com/en-us/azure/aks/kubelogin-authentication).
     Use one form for all of an API's scopes: `api://<app ID>/…` and `<app ID>/…` are not mixed.
-- Several MCP servers that each need a token for their own API: put an aggregator behind byward
-  that exchanges the token once per server ([agentgateway behind byward](behind-byward/agentgateway.md)).
+- Several MCP servers that each need a token for their own API: give each its own `obo-scopes`
+  (and `obo-audience`, outside Entra) in a
+  [resources file](several-resources.md), at its own URL or in [gateway mode](gateway.md). Or put an
+  aggregator behind byward that exchanges the token once per server
+  ([agentgateway behind byward](behind-byward/agentgateway.md)).
 - Never give sign-in scopes (`openid`, `offline_access`): byward requests those itself.
 - Empty (the default) turns On-Behalf-Of off.
 
