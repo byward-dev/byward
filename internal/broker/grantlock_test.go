@@ -153,6 +153,76 @@ func TestARefreshWaitingForAnotherOfItsGrantEndsWithItsRequest(t *testing.T) {
 	}
 }
 
+// The grace runs from the rotation, not from the start of the refresh that rotated: a slow IdP takes
+// nothing off the time a client has to retry a lost answer.
+func TestTheGraceRunsFromTheRotation(t *testing.T) {
+	const slow = 10 * time.Second
+	for name, tc := range map[string]struct {
+		after  time.Duration // from the rotation to the retry
+		status int
+	}{
+		"a retry within the grace":     {grace - time.Second, http.StatusOK},
+		"a reuse as the grace is over": {grace, http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *Config) { c.RefreshGrace = grace })
+			f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
+			h := e.holdRefresh(t, f)
+			e.now = e.now.Add(slow)
+			h.release()
+			if w := <-h.answered; w.Code != http.StatusOK {
+				t.Fatalf("the slow refresh: %d %s, want 200", w.Code, w.Body)
+			}
+			e.now = e.now.Add(tc.after)
+			if w := <-e.refreshing(context.Background(), f); w.Code != tc.status {
+				t.Errorf("the token presented again %v after its rotation: %d, want %d", tc.after, w.Code, tc.status)
+			}
+			if gone, want := e.grantGone(t, lastGrant(e.st)), tc.status != http.StatusOK; gone != want {
+				t.Errorf("grant gone: %v, want %v", gone, want)
+			}
+		})
+	}
+}
+
+// Two refreshes of one token at once, each slower at the IdP than the grace. With a grace, the second
+// is a retry however long it waited, as it arrived before the first rotated. With none it is a reuse,
+// even where its clock read earlier than the first's.
+func TestARefreshThatWaitedIsJudgedByWhenItArrived(t *testing.T) {
+	for name, tc := range map[string]struct {
+		grace  time.Duration
+		status int
+	}{
+		"with a grace": {grace, http.StatusOK},
+		"with none":    {0, http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *Config) { c.RefreshGrace = tc.grace })
+			f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
+			real := e.b.cfg.IdP
+			e.b.cfg.IdP = refresherFunc{IdP: real, refresh: func(ctx context.Context, rt string) (*idp.Identity, idp.Tokens, error) {
+				e.now = e.now.Add(grace + time.Second) // the refreshes ask in turn, so nothing else reads it now
+				return real.Refresh(ctx, rt)
+			}}
+			grantID, start := lastGrant(e.st), e.now
+			e.now = start.Add(50 * time.Millisecond)
+			h := e.holdRefresh(t, f)
+			e.now = start
+			second := e.refreshing(context.Background(), f)
+			e.awaitSecondRefresh(t, grantID)
+			h.release()
+			if w := <-h.answered; w.Code != http.StatusOK {
+				t.Fatalf("the first refresh: %d %s, want 200", w.Code, w.Body)
+			}
+			if w := <-second; w.Code != tc.status {
+				t.Errorf("the refresh that waited: %d, want %d", w.Code, tc.status)
+			}
+			if gone, want := e.grantGone(t, grantID), tc.status != http.StatusOK; gone != want {
+				t.Errorf("grant gone: %v, want %v", gone, want)
+			}
+		})
+	}
+}
+
 // One grant's refresh, slow at the IdP, does not delay another grant's, even of the same client and
 // user (#1176).
 func TestARefreshDoesNotWaitForAnotherGrants(t *testing.T) {

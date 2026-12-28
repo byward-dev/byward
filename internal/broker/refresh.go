@@ -130,7 +130,14 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next, nextHash := token.NewRefreshToken()
-	err = b.cfg.Store.RotateRefreshToken(ctx, store.RotateRequest{Old: hash, Now: now, Grace: b.cfg.RefreshGrace, IdPTokens: sealed,
+	// The next grace runs from the rotation, not from this request's start, so a slow IdP takes nothing
+	// off it. This request is still judged by when it arrived: the time it waited since is no reuse.
+	// Without a grace every reuse ends the grant, so there is nothing to extend.
+	rotatedAt, grace := b.cfg.Now(), b.cfg.RefreshGrace
+	if grace > 0 {
+		grace += rotatedAt.Sub(now)
+	}
+	err = b.cfg.Store.RotateRefreshToken(ctx, store.RotateRequest{Old: hash, Now: rotatedAt, Grace: grace, IdPTokens: sealed,
 		Next: store.RefreshToken{Hash: nextHash, GrantID: g.ID, ClientID: client.ID(), CreatedAt: now,
 			IdleExpiresAt: minTime(now.Add(b.cfg.RefreshIdleLifetime), g.ExpiresAt)}})
 	switch {
