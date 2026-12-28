@@ -3,7 +3,7 @@ pre-registered static client, refreshing its access token and calling the upstre
 
 Usage: python client.py <MCP URL> <client ID> <callback port> <text> [<credentials file>]
 The credentials file is JSON: {"method": "client_secret_basic" or "client_secret_post", "secret":
-...} for a client with a secret, or {"jwk": <private ES256 JWK>, ...} for private_key_jwt.
+...} for a client with a secret, or {"jwk": <private ES256 JWK>} for private_key_jwt.
 Without one the client is public.
 It prints "Please navigate to: <URL>" on stderr; the Go test plays the browser and requests the
 callback, and "RESULT: <text>" on stdout once the tool answered.
@@ -60,7 +60,7 @@ async def main() -> None:
         token_endpoint_auth_method=CREDENTIALS.get("method"),
         assertion_provider=assertion_provider(),
     )
-    # byward's static client registered this exact redirect URI, with no {issuer_hash}.
+    # byward's static client registered this loopback path, on any port, with no {issuer_hash}.
     settings = ServerSettings(client=client, redirect_uri=REDIRECT, allow_fixed_redirect_uri=True)
     browser = BrowserAuth("python-sdk-real-client", server_settings={MCP_URL: settings}, open_url=show_authorization_url)
     async with httpx2.AsyncClient(auth=browser) as http_client:
@@ -70,7 +70,7 @@ async def main() -> None:
                 # The access token has expired: the SDK refreshes it before its next request.
                 auth = browser.for_server(MCP_URL)
                 tokens = await auth.get_tokens()
-                await auth.set_tokens(tokens.model_copy(update={"expires_at": time.time() - 1}))
+                await auth.set_tokens(tokens.model_copy(update={"expires_at": 1.0}))
                 result = await session.call_tool("echo", {"text": TEXT})
                 print(f"RESULT: {result.content[0].text}", flush=True)
 

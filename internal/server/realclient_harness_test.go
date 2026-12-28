@@ -146,6 +146,19 @@ type realClientEnv struct {
 	mu        sync.Mutex
 	echoed    []string // the text of every echo call the upstream answered
 	tokenAuth []string // each /token request's grant type and client auth method, e.g. "refresh_token client_secret_basic"
+	auds      []string // the aud form of each client assertion byward accepted (broker.Config.ObserveAssertionAud)
+}
+
+// requireAssertionAuds fails the test unless byward accepted exactly the client assertions whose aud
+// has the forms want, "issuer" or "token_endpoint" alone, in order (#997, #1062).
+func (e *realClientEnv) requireAssertionAuds(t *testing.T, want ...string) {
+	t.Helper()
+	e.mu.Lock()
+	got := slices.Clone(e.auds)
+	e.mu.Unlock()
+	if !slices.Equal(got, want) {
+		t.Fatalf("client assertions with aud %q, want %q", got, want)
+	}
 }
 
 // requireTokenRequests fails the test unless byward's /token saw exactly want, each request as its
@@ -273,6 +286,13 @@ func newRealClientEnvAs(t *testing.T, client staticClient) *realClientEnv {
 			t.Fatal(err)
 		}
 		c.IdP, c.IdPScopes = prov, prov.Scope()
+		observe := c.ObserveAssertionAud
+		c.ObserveAssertionAud = func(form string) {
+			env.mu.Lock()
+			env.auds = append(env.auds, form)
+			env.mu.Unlock()
+			observe(form)
+		}
 		return c
 	})
 

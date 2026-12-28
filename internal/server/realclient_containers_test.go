@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -63,6 +64,9 @@ type containerClient struct {
 	refreshes bool
 	// gaps are rows byward fails today, each skipped with its issue until fixed.
 	gaps map[string]string
+	// assertionAud is the aud form of the private_key_jwt row's assertions: "token_endpoint", which
+	// the row's credentials file asks for, or "issuer", the client's own choice.
+	assertionAud string
 	// defaultAud runs private_key_jwt once more with the client's own default assertion aud, not
 	// byward's token endpoint (#997).
 	defaultAud bool
@@ -84,15 +88,15 @@ var containerClients = map[string]containerClient{
 		// and byward accepts too (#997).
 		// It sends HTTP Basic unencoded, not as RFC 6749 §2.3.1 asks; byward compares the secret as
 		// sent too (#1001), and every row's secret has + and %.
-		defaultAud: true},
+		assertionAud: "token_endpoint", defaultAud: true},
 	// mcp 2.4.1 (requirements.txt, hashes, wheels only), through mcp.client.oauth, which replaces
 	// the deprecated OAuthClientProvider (mcp 2.4.0, python-sdk#4136). A pre-registered
-	// RegisteredClient sends the method it names (src/mcp/client/oauth/_token_endpoint.py L125-128);
-	// with an assertion_provider it sends private_key_jwt on the code exchange and on each refresh,
-	// the SDK calling the provider with the authorization server's issuer as the audience (L112-115).
-	// So its private_key_jwt row's aud is the issuer alone: the credentials file's audience goes
-	// unused (client.py), which RFC 10070 §4 makes the only value allowed and byward accepts (#997,
-	// #1062). Before 2.4.0 the SDK signed one only for client_credentials (python-sdk#4145).
+	// RegisteredClient with a secret sends the method it names, and without one sends none
+	// (src/mcp/client/oauth/_token_endpoint.py L117-128). With an assertion_provider it sends
+	// private_key_jwt on the code exchange and on each refresh, the SDK calling the provider with the
+	// authorization server's issuer as the audience (L112-115): the aud is the issuer alone, the only
+	// value RFC 10070 §4 allows (#997, #1062). Before 2.4.0 the SDK signed an assertion only for
+	// client_credentials (python-sdk#4145).
 	"PythonSDK": {dir: "python", image: pythonImage,
 		install: []string{"pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--require-hashes", "--no-deps",
 			"--only-binary", ":all:", "--target", "/w/site", "-r", "requirements.txt"},
@@ -102,7 +106,8 @@ var containerClients = map[string]containerClient{
 		env: []string{"PYTHONPATH=/w/site"},
 		sends: map[string]string{"none": "none", "client_secret_basic": "client_secret_basic", "client_secret_post": "client_secret_post",
 			"private_key_jwt": "private_key_jwt"},
-		refreshes: true},
+		refreshes:    true,
+		assertionAud: "issuer"},
 	// @modelcontextprotocol/inspector 2.12.0 (package-lock.json), its CLI's own OAuth sign-in. Its
 	// OAuth runs on the v2 SDK (@modelcontextprotocol/client 2.3.1), a second client code path.
 	"InspectorCLI": {dir: "inspector", image: nodeImageRef, install: npmCI,
@@ -185,13 +190,17 @@ func TestIntegrationRealClientsSignInAndCallATool(t *testing.T) {
 func containerClientSignsIn(t *testing.T, c containerClient, image, work string, client staticClient, sends string, defaultAud bool) {
 	t.Helper()
 	env := newRealClientEnvAs(t, client)
+	aud := c.assertionAud
+	if defaultAud {
+		aud = "issuer"
+	}
 	credentials := ""
 	if client.Method != "none" {
 		credentials = "/w/credentials.json"
 		file := map[string]any{"method": client.Method, "secret": client.Secret}
 		if client.Key != nil {
 			file = map[string]any{"jwk": client.jwk(true)}
-			if !defaultAud {
+			if aud == "token_endpoint" {
 				file["audience"] = env.public + "/token"
 			}
 		}
@@ -216,6 +225,11 @@ func containerClientSignsIn(t *testing.T, c containerClient, image, work string,
 		want = want[:1]
 	}
 	env.requireTokenRequests(t, want...)
+	var auds []string
+	if client.Key != nil {
+		auds = slices.Repeat([]string{aud}, len(want)) // the code exchange's and the refresh's
+	}
+	env.requireAssertionAuds(t, auds...)
 }
 
 func requireRealClients(t *testing.T) {

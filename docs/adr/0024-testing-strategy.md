@@ -129,7 +129,7 @@ direct one; opening a sealed token took 0.3 µs, signing the ES256 assertion 17 
   |---|---|---|
   | go-sdk | v1.8.0 | in process |
   | TypeScript SDK | 1.32.2 | pinned container |
-  | Python SDK `mcp` | 2.3.0 | pinned container |
+  | Python SDK `mcp` | 2.4.1 | pinned container |
   | Inspector CLI | 2.12.0 | pinned container; its own OAuth, which runs on the v2 SDK `@modelcontextprotocol/client` 2.3.1 |
 
   - byward runs in-process with its Entra adapter reaching the fake IdP through its HTTP client, so
