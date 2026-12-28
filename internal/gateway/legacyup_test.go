@@ -600,8 +600,12 @@ func TestACallerSlowerThanTheFloorFailsNoRequestBesideARefusedPoller(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+			var herProbes atomic.Int32
 			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if id, _ := resource.IdentityFrom(r.Context()); id.Subject == "tid:mallory" {
+					if r.Header.Get(mcpheader.Method) == "server/discover" {
+						herProbes.Add(1)
+					}
 					http.Error(w, "not found", http.StatusNotFound)
 					return
 				}
@@ -634,6 +638,9 @@ func TestACallerSlowerThanTheFloorFailsNoRequestBesideARefusedPoller(t *testing.
 					}
 				}
 				clock.Advance(time.Second)
+			}
+			if herProbes.Load() == 0 {
+				t.Fatal("mallory's lists made no probe: the scenario did not happen")
 			}
 			if failed != 0 {
 				t.Errorf("the caller failed %d of %d requests; want 0", failed, total)
@@ -723,8 +730,8 @@ func TestABurstOfOneCallersRequestsUnderAContradictedVerdictAllSucceed(t *testin
 
 // An answer byward wrote itself, not the upstream, decides no era (#1205, the Fable review of #1206):
 // here one user's On-Behalf-Of exchange is refused, as relay.Answer answers it (a JSON-RPC -32603,
-// marked as byward's), for every request of hers. Her probe stores no verdict, and her initialize
-// counts as no refusal, so another caller still finds the 2026-07-28 upstream it is.
+// marked as byward's), for every request of hers. Her probes store no verdict, so another caller
+// still finds the 2026-07-28 upstream it is.
 func TestAnAnswerBywardWroteItselfDecidesNoEra(t *testing.T) {
 	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
 	var probes atomic.Int32
@@ -752,6 +759,9 @@ func TestAnAnswerBywardWroteItselfDecidesNoEra(t *testing.T) {
 	for range 3 {
 		postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
 	}
+	if probes.Load() == 0 {
+		t.Fatal("mallory's lists made no probe: the scenario did not happen")
+	}
 	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
 		t.Fatalf("another caller listed %v after mallory's refused lists; want l_x", listed(t, Tools, out))
 	}
@@ -761,6 +771,38 @@ func TestAnAnswerBywardWroteItselfDecidesNoEra(t *testing.T) {
 	}
 	if probes.Load() != before {
 		t.Error("the next list probed again: the other caller's probe stored no 2026-07-28 verdict")
+	}
+}
+
+// An initialize byward answered itself is no refusal of the upstream's, whatever its status (#1205),
+// here 404: the 2025-11-25 verdict is kept, and the request is not sent as 2026-07-28 instead.
+func TestAnInitializeBywardAnsweredItselfIsNoRefusal(t *testing.T) {
+	l := &fakelegacy.Upstream{}
+	var versioned atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		id, _ := resource.IdentityFrom(r.Context())
+		switch {
+		case r.Header.Get(mcpheader.ProtocolVersion) == Version && !bytes.Contains(body, []byte(`"server/discover"`)):
+			versioned.Add(1)
+		case id.Subject == "tid:mallory" && bytes.Contains(body, []byte(`"initialize"`)):
+			answer.MarkProxyAnswer(r.Context())
+			http.Error(w, "byward's own", http.StatusNotFound)
+			return
+		}
+		l.ServeHTTP(w, r)
+	})
+	g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+	postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
+	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+		t.Errorf("another caller listed %v, want l_x", listed(t, Tools, out))
+	}
+	if _, _, probes := l.Record(); probes != 1 {
+		t.Errorf("%d probes, want 1: byward's own answer drops no verdict", probes)
+	}
+	if n := versioned.Load(); n != 0 {
+		t.Errorf("%d requests sent as 2026-07-28, want none", n)
 	}
 }
 

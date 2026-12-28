@@ -220,7 +220,7 @@ func (st *upstreamState) probe(c conn, req request) (era, error) {
 		return eraUnknown, fmt.Errorf("its era is unknown: %w", err)
 	}
 	if byward() { // a refusal of its caller's, or byward's own timeout: nothing of the upstream's
-		return eraUnknown, errors.New("its era is unknown: byward answered server/discover itself")
+		return eraUnknown, fmt.Errorf("its era is unknown: %w", errProxyAnswered)
 	}
 	switch {
 	case w.status == http.StatusOK:
@@ -508,7 +508,7 @@ func (st *upstreamState) initialize(c conn, req request, s *legacySession, caps 
 		return err
 	}
 	if byward() { // byward refused its caller, or answered for an upstream that did not: no refusal of the upstream's
-		return errors.New("byward answered initialize itself")
+		return fmt.Errorf("initialize: %w", errProxyAnswered)
 	}
 	if w.status != http.StatusOK {
 		if refusedOutsideSession(w.status) {
@@ -577,6 +577,10 @@ func (st *upstreamState) dropLegacyVerdict() {
 	}
 	st.mu.Unlock()
 }
+
+// errProxyAnswered is a request of the gateway's own that byward answered itself, not the upstream
+// (answer.WatchProxyAnswer).
+var errProxyAnswered = errors.New("byward answered it itself")
 
 // errAnsweredAsVersion is a 2025-11-25 initialize answered as a 2026-07-28 server answers one
 // (dropLegacyVerdict): nothing of the request it opened a session for reached the upstream, so the

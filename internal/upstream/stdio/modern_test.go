@@ -550,7 +550,7 @@ func TestARequestEndedWithoutAnAnswerGetsItsQueuedAnswerElseAnErrorOrForAListenB
 			if tc.queued != "" {
 				q.final <- []byte(tc.queued)
 			}
-			got := exitAnswer(q, tc.chosen)
+			got := exitAnswer(t.Context(), q, tc.chosen)
 			if tc.queued != "" { // the upstream's own answer goes out unchanged, byte for byte
 				if string(got) != tc.wantBody {
 					t.Fatalf("got %s, want %s", got, tc.wantBody)

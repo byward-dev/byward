@@ -773,6 +773,37 @@ func TestAHiddenPromptOrResourceIsWarnedOfAndAuditedOnce(t *testing.T) {
 	}
 }
 
+// An upstream's 401 or 403 to the era probe says nothing of its era, though its relay answers the
+// probe 200 with an error of byward's (ADR-0025): no verdict is kept, so the upstream is never sent a
+// 2025-11-25 initialize, and the next list finds it 2026-07-28 (ADR-0036 §3, #1205).
+func TestAnUpstreamsRefusalOfTheEraProbeDecidesNoEra(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true})
+			access, _ := e.tokenFor(gatewayResource)
+			var refused atomic.Bool
+			answering := gatewayUpstream(&atomic.Bool{}, gatewayTools["b"])
+			e.ups[resourceB].Handler = func(w http.ResponseWriter, r *http.Request) {
+				if refused.CompareAndSwap(false, true) { // its first request, the probe
+					w.WriteHeader(status)
+					return
+				}
+				answering(w, r)
+			}
+			readAnswer(t, e.modern(access, "tools/list", ""))
+			if got := readAnswer(t, e.modern(access, "tools/list", "")).toolNames(); !slices.Equal(got, []string{"a_x", "b_y"}) {
+				t.Errorf("after the refused probe: tools %v, want a_x and b_y", got)
+			}
+			if n := len(methodRequests(e.ups[resourceB], "initialize")); n != 0 {
+				t.Errorf("b was sent %d 2025-11-25 initializes, want none", n)
+			}
+			if n := len(methodRequests(e.ups[resourceB], "server/discover")); n != 2 {
+				t.Errorf("b was probed %d times, want 2: the refused probe stored no verdict", n)
+			}
+		})
+	}
+}
+
 // A left-out upstream is listed again in the background through its own relay, with its own
 // identity assertion, and once it answers, its tools are called again without a new tools/list
 // (ADR-0036 §5).

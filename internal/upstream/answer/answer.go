@@ -102,9 +102,9 @@ func ListenComplete(id json.RawMessage) []byte {
 type proxyAnswerKey struct{}
 
 // MarkProxyAnswer records, for a request whose sender asked (WatchProxyAnswer), that byward answers
-// it itself, not its upstream: a refusal decided before relaying (relay.Answer) or the relay's own
-// timeout answer. What such an answer says is not the upstream's, so its era or its refusal of an
-// initialize is read from it by no one (#1205).
+// it itself, not its upstream: a refusal decided before relaying (relay.Answer), an upstream refusal
+// (401, 403) the relay rewrites (ADR-0025), a timeout, or a stdio process that exited. Such an
+// answer says nothing of the upstream's era, nor that it refused an initialize (#1205).
 func MarkProxyAnswer(ctx context.Context) {
 	if ours, ok := ctx.Value(proxyAnswerKey{}).(*atomic.Bool); ok {
 		ours.Store(true)

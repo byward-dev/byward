@@ -510,6 +510,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			// for no waiting request. The process keeps serving the session.
 			s.dropPost(st)
 			s.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+s.timeout.String())
+			answer.MarkProxyAnswer(r.Context())
 			if initialize { // nothing was sent yet: a plain JSON answer, without a session ID, and no session
 				reason = "upstream_timeout"
 				w.Header().Set("Content-Type", "application/json")
@@ -527,6 +528,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 				return
 			}
 			begin()
+			answer.MarkProxyAnswer(r.Context())
 			_ = out.Write(answer.Error(id, mcpmessage.CodeInternalError, "upstream process exited"))
 			return
 		case <-r.Context().Done():

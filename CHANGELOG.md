@@ -181,8 +181,8 @@ What changed in each byward release, for the operators who run it. The format fo
   sent as 2026-07-28 instead, within that request, and the era every caller shares is dropped at
   most once per 30 seconds: such an upstream is probed once per 30 seconds, and neither a caller it
   refuses alone nor a moment's refusal makes another caller's request fail. An answer byward wrote
-  itself, such as one user's On-Behalf-Of refusal, no longer decides an upstream's era for every
-  caller.
+  itself, such as one user's On-Behalf-Of refusal or its rewrite of an upstream's 401 or 403, no
+  longer decides an upstream's era for every caller.
 
 - **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
   An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the

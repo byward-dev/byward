@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 const toolsCall = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ping"}}`
@@ -104,6 +105,8 @@ func TestUpstreamRefusalBecomesAReadableJSONRPCResponse(t *testing.T) {
 
 // Every 401 or 403 from the upstream is observed once with its status, by every observer, whether
 // it is answered as a JSON-RPC message, accepted, or answered 502; any other status is not a refusal.
+// Its answer is marked as byward's own (answer.WatchProxyAnswer), since the status the upstream gave
+// is gone: the gateway's era probe reads nothing from a 401 or 403 (#1205).
 func TestEachUpstreamRefusalIsObservedOnce(t *testing.T) {
 	for _, c := range []struct {
 		name       string
@@ -127,9 +130,13 @@ func TestEachUpstreamRefusalIsObservedOnce(t *testing.T) {
 			h := relayTo(t, up, "/mcp", WithRefusalObserver(func(status int) { first = append(first, status) }),
 				WithRefusalObserver(func(status int) { second = append(second, status) }))
 			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("POST", "/mcp", strings.NewReader(c.body)))
+			ctx, byward := answer.WatchProxyAnswer(t.Context())
+			h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(c.body)))
 			if w.Code != c.wantStatus {
 				t.Fatalf("answered %d, want %d", w.Code, c.wantStatus)
+			}
+			if refused := c.want != nil; byward() != refused {
+				t.Errorf("marked as byward's own: %v, want %v", byward(), refused)
 			}
 			if !slices.Equal(first, c.want) || !slices.Equal(second, c.want) {
 				t.Fatalf("observed %v and %v, want %v by each observer", first, second, c.want)

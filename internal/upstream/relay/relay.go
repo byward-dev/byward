@@ -21,6 +21,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // stripped are removed from every inbound request before anything of ours is set (invariant 16):
@@ -186,6 +187,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			ctx := res.Request.Context()
 			status := res.StatusCode
 			c, _ := ctx.Value(captureKey{}).(*capture)
+			answer.MarkProxyAnswer(ctx) // whatever translate makes of it: the status the upstream gave is gone
 			o := translate(res, c)
 			hint := "upstream denied the proxy's identity; check the roles or groups it requires"
 			if status == http.StatusUnauthorized {

@@ -171,8 +171,9 @@ decides something):
        as a 2026-07-28 server answers one is sent as 2026-07-28 instead, within that request, since
        nothing of it reached the upstream; and the verdict is dropped at once the first time, then
        at most once per floor of 30 seconds. An answer byward wrote itself, not the upstream (an
-       On-Behalf-Of refusal of the caller, byward's own timeout answer), decides no era and is no
-       refusal of an `initialize` (the Fable review of #1206).
+       On-Behalf-Of refusal of the caller, its rewrite of an upstream's 401 or 403 (ADR-0025), its
+       timeout answer, or a stdio process that exited), decides no era and is no refusal of an
+       `initialize` (the Fable review of #1206).
        A session sealed for a 2025-11-25 client declares each elicitation mode its
        client declared as `{}`, never the client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
        its `initialize` fail and so drop the verdict for every caller, an upstream that refused every

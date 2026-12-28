@@ -383,7 +383,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	}
 	finish := func(m []byte) { drain(); _ = out.Write(m) }
 	// endListen ends a listen byward chose to end with its completion result and cancels it upstream.
-	endListen := func() { finish(exitAnswer(q, true)); c.cancel(q) }
+	endListen := func() { finish(exitAnswer(r.Context(), q, true)); c.cancel(q) }
 	first := awaitFirstAnswer(c.p.clock, c.timeout, method)
 	defer first.arrived()
 	for {
@@ -410,10 +410,11 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 			// keeps serving its other requests.
 			c.cancel(q)
 			c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+c.timeout.String())
+			answer.MarkProxyAnswer(r.Context())
 			_ = out.Write(answer.Timeout(method, q.id))
 			return
 		case <-c.ended:
-			finish(exitAnswer(q, c.p.endedByChoice()))
+			finish(exitAnswer(r.Context(), q, c.p.endedByChoice()))
 			return
 		case <-draining:
 			endListen()
@@ -441,7 +442,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 // the server's choice, so it gets a completion result (2026-07-28 subscriptions: a server ending a
 // subscription on its own initiative "SHOULD respond to the original subscriptions/listen request
 // with a completion result before closing the stream").
-func exitAnswer(q *modernRequest, chosen bool) []byte {
+func exitAnswer(ctx context.Context, q *modernRequest, chosen bool) []byte {
 	select {
 	case m := <-q.final:
 		return m
@@ -450,6 +451,7 @@ func exitAnswer(q *modernRequest, chosen bool) []byte {
 	if q.listen && chosen {
 		return answer.ListenComplete(q.id)
 	}
+	answer.MarkProxyAnswer(ctx)
 	return answer.Error(q.id, mcpmessage.CodeInternalError, "upstream process exited")
 }
 
