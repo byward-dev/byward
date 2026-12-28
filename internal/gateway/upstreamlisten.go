@@ -186,10 +186,14 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 		switch {
 		case ctx.Err() != nil:
 			return
-		case authed && errors.Is(err, errProxyAnswered): // the next listen carries another stream's token, or waits
+		case authed && errors.Is(err, errProxyAnswered):
 			st.mu.Lock()
 			held.refusedAt = st.now()
 			st.mu.Unlock()
+			st.c.log.Info("byward answered its own listen to a gateway upstream; another stream's token is tried, if there is one", "upstream", st.c.u.Name, "error", fmt.Sprint(err))
+			// At once: a pause of retryMax would end with this token up again, and it would keep the
+			// caller's others from ever being tried. With none left, acting's wait above applies.
+			continue
 		case refused:
 			st.mu.Lock()
 			st.noListenAt = st.now()

@@ -864,25 +864,37 @@ func TestACallerBywardRefusesIsNotTriedAtEachBackoffStep(t *testing.T) {
 	}
 }
 
-// When byward refuses one of a caller's streams' tokens, the listen carries another's.
+// When byward refuses one of a caller's streams' tokens, the listen carries another's, even once the
+// backoff has grown to RetryMax, as long as the refused token is passed over: it is the newest, so it
+// would be the first tried again.
 func TestAListenPassesOverATokenBywardRefuses(t *testing.T) {
-	f := &listenedUpstream{}
-	var asked atomic.Int64
-	refused, both := refusing(f, "alice-new", "subscriptions/listen", &asked), make(chan struct{})
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-both // the refusal comes with both tokens held
-		refused.ServeHTTP(w, r)
-	})
-	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) { c.RetryMax = time.Hour })
-	holdAs(t, g, "alice-new", 2*time.Hour)
-	holdAs(t, g, "alice-old", time.Hour)
-	close(both)
-	waitFor(t, func() bool {
-		subjects, open := f.state()
-		return open == 1 && slices.Equal(subjects, []string{"alice-old"})
-	})
-	if n := asked.Load(); n != 1 {
-		t.Errorf("asked %d times as the refused token, want once", n)
+	for _, c := range []struct {
+		name       string
+		first, max time.Duration
+	}{
+		{"at the first step of the backoff", time.Millisecond, time.Hour},
+		{"with the backoff at RetryMax", 50 * time.Millisecond, 50 * time.Millisecond},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &listenedUpstream{}
+			var asked atomic.Int64
+			refused, both := refusing(f, "alice-new", "subscriptions/listen", &asked), make(chan struct{})
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				<-both // the refusal comes with both tokens held
+				refused.ServeHTTP(w, r)
+			})
+			g, _ := listenedGateway(t, h, time.Hour, func(cf *Config) { cf.RetryFirst, cf.RetryMax = c.first, c.max })
+			holdAs(t, g, "alice-new", 2*time.Hour)
+			holdAs(t, g, "alice-old", time.Hour)
+			close(both)
+			waitFor(t, func() bool {
+				subjects, open := f.state()
+				return open == 1 && slices.Equal(subjects, []string{"alice-old"})
+			})
+			if n := asked.Load(); n != 1 {
+				t.Errorf("asked %d times as the refused token, want once", n)
+			}
+		})
 	}
 }
 
