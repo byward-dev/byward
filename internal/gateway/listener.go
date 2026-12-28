@@ -39,7 +39,8 @@ func (st *upstreamState) listen(s *legacySession, key, caller string) {
 	s.listener = l
 	st.listeners.Go(func() {
 		defer st.unlisten(s, l)
-		st.listening(ctx, s, key, caller)
+		// After a panic, s's next request starts another.
+		_ = contain(ctx, st.c.log, st.c.u.Name, func() { st.listening(ctx, s, key, caller) })
 	})
 }
 

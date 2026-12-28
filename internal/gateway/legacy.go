@@ -130,7 +130,7 @@ func (g *Gateway) legacy(w *clientWriter, r *http.Request, env mcpmessage.Envelo
 		return
 	}
 	held := &capture{header: http.Header{}, limit: math.MaxInt64}
-	out := &clientStream{w: w, ctx: r.Context(), id: env.ID, every: g.c.keepAlive}
+	out := &clientStream{w: w, ctx: r.Context(), id: env.ID, every: g.c.keepAlive, log: g.c.Log}
 	defer out.end() // a retry after the answer relays nothing
 	var relay func(string, []byte) error
 	if caps := upstreamCaps(st.Caps); caps != nil && acceptsStream(r) {
@@ -198,7 +198,9 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 		}
 		left++
 		go func() {
-			s, err := u.st.open(conn{u: u, log: g.c.Log}, req, caps)
+			var s *legacySession
+			var err error
+			_ = contain(ctx, g.c.Log, u.Name, func() { s, err = u.st.open(conn{u: u, log: g.c.Log}, req, caps) }) // none opened, after a panic
 			if err != nil {
 				g.c.Log.WarnContext(ctx, "gateway upstream session not opened at initialize", "upstream", u.Name, "error", err)
 			}
@@ -220,7 +222,7 @@ func (g *Gateway) openUpstreams(r *http.Request, st sessionState) map[string]sea
 				}
 			}
 		case <-ctx.Done():
-			go func() { // those still opening fail with ctx; one that opened all the same is ended
+			go func() { // those still opening fail with ctx; one that opened all the same is ended (later contains a panic in it)
 				for ; left > 0; left-- {
 					if o := <-got; o.s != nil {
 						o.u.st.closeLater([]*legacySession{o.s})

@@ -125,23 +125,9 @@ func (c conn) captured(sub *http.Request, limit int64) (*capture, error) {
 	return w, nil
 }
 
-// serve runs c's handler for sub into w. A panic in it is the upstream being unavailable, never
-// re-raised, since a fan-out runs it on a goroutine nothing else recovers, where a panic would end
-// the process (invariant 15). It is logged as the server's recoverer logs one, which leaves
-// http.ErrAbortHandler, an answer broken off on purpose, unlogged.
-func (c conn) serve(w http.ResponseWriter, sub *http.Request) (err error) {
-	defer func() {
-		switch p := recover(); p {
-		case nil:
-		case http.ErrAbortHandler:
-			err = errors.New("its answer broke off")
-		default:
-			c.log.ErrorContext(sub.Context(), "panic", "upstream", c.u.Name, "panic", fmt.Sprint(p))
-			err = errors.New("its handler panicked")
-		}
-	}()
-	c.u.Handler.ServeHTTP(w, sub)
-	return nil
+// serve runs c's handler for sub into w. A panic in it is the upstream being unavailable (contain).
+func (c conn) serve(w http.ResponseWriter, sub *http.Request) error {
+	return contain(sub.Context(), c.log, c.u.Name, func() { c.u.Handler.ServeHTTP(w, sub) })
 }
 
 // subContext is the context of a sub-request: the client request's, for its identity, deadline and

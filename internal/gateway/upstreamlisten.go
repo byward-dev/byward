@@ -99,7 +99,9 @@ func (st *upstreamState) holdListen(req request) (release func()) {
 		sub := request{r: req.r.WithContext(ctx), caller: req.caller, version: req.version}
 		st.listeners.Go(func() {
 			defer st.unhold(req.caller, l)
-			st.listenUpstream(ctx, sub, l)
+			// After a panic it goes on, since no later request of a stream that stays open would start another.
+			for contain(ctx, st.c.log, st.c.u.Name, func() { st.listenUpstream(ctx, sub, l) }) != nil && pause(ctx, st.retryMax) {
+			}
 		})
 	}
 	held := &id
@@ -287,18 +289,22 @@ func (st *upstreamState) listenOnce(req request, id resource.Identity, authed bo
 	sw, done := st.c.streamed(sub.WithContext(lctx), maxListenBytes)
 	watch := make(chan struct{})
 	go func() { // the deny list is asked every keepAlive while the listen is open, as a client's stream asks it
-		t := time.NewTicker(st.keepAlive)
-		defer t.Stop()
-		for {
-			select {
-			case <-watch:
-				return
-			case <-t.C:
-				if authed && ended(id, st.now(), st.revoked) { // the next listen carries another stream's, if any
-					cancel()
+		if contain(lctx, st.c.log, st.c.u.Name, func() {
+			t := time.NewTicker(st.keepAlive)
+			defer t.Stop()
+			for {
+				select {
+				case <-watch:
 					return
+				case <-t.C:
+					if authed && ended(id, st.now(), st.revoked) { // the next listen carries another stream's, if any
+						cancel()
+						return
+					}
 				}
 			}
+		}) != nil {
+			cancel() // a listen nothing checks any more does not go on
 		}
 	}()
 	defer func() {

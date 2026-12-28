@@ -260,7 +260,10 @@ func New(c Config) *Gateway {
 			panic("gateway: Config.Relay needs Parks.Relay")
 		}
 		g.relayed.ctx, g.relayed.stop = context.WithCancel(c.Lifetime)
-		g.relayed.wg.Go(g.pickUp)
+		g.relayed.wg.Go(func() { // after a panic it goes on: no call parked here would get its answer otherwise
+			for contain(g.relayed.ctx, c.Log, "", g.pickUp) != nil && pause(g.relayed.ctx, c.RelayPoll) {
+			}
+		})
 	}
 	for _, u := range c.Upstreams {
 		u.st.heard = func(caller string, k *Kind) { g.announce(caller, u.Name, k) }

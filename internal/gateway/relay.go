@@ -277,7 +277,7 @@ func (g *Gateway) takeAnswers(ctx context.Context, failing *logging.Failing) {
 		}
 		failing.Recovered()
 		for _, a := range as {
-			g.relayed.wg.Go(func() { g.resumeRelayed(a) })
+			g.relayed.wg.Go(func() { _ = contain(ctx, g.c.Log, "", func() { g.resumeRelayed(a) }) })
 		}
 		if len(as) < relayBatch {
 			return
@@ -318,7 +318,10 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	// The waiting replica prefixes links. No other reason than unavailable goes back: past its park, only
 	// a stdio upstream's call has one, and only a store shared by replicas relays, which serves no stdio
 	// upstream (ADR-0007 §4).
-	out, _ := g.proceed(cctx, p.x.r, p, ra.Result, nil, nil)
+	var out []byte
+	if contain(ctx, g.c.Log, p.upstream, func() { out, _ = g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) }) != nil {
+		p.end() // frees its in-flight slot
+	}
 	if out == nil {
 		out = unavailable(nil, p.k, p.upstream) // which that replica reads as the call's failure (relayAnswer)
 	}

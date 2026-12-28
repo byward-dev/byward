@@ -117,38 +117,13 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 		}
 		fetched = true
 		wg.Go(func() {
-			items, err := g.list(req, k, u)
-			l := &upstreamList{at: g.c.Now(), items: items, ok: err == nil}
-			if err != nil {
-				if cached != nil {
-					l.items = cached.items // the last good list, for calls only
-				}
-				reason := OmittedUnavailable
-				if le, ok := errors.AsType[*listError](err); ok {
-					reason = le.reason
-				}
-				l.busy = reason == OmittedBusy
-				g.c.Log.WarnContext(req.r.Context(), "an upstream is left out of a list", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
-				if g.c.Omitted != nil {
-					g.c.Omitted(req.r, k, u.Name, reason)
-				}
+			ctx := req.r.Context()
+			err := contain(ctx, g.c.Log, u.Name, func() { lists[i] = g.fetch(req, k, u, key, cached) })
+			if err == nil {
+				return
 			}
-			if err == nil || req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
-				g.lists.put(key, l)
-				if err == nil {
-					g.listed(k, u.Name, items)
-					if g.answered(k, u.Name, l.at) { // this caller has the new list; the others whose list left it out are told, while it is served
-						g.retries.mu.Lock()
-						if !g.retries.shut { // Close waits for it, as for a retry loop (leftOut); once shut, the other replicas fetch anew within CacheFor
-							g.retries.loops.Go(func() { g.recovered("", u.Name, k) })
-						}
-						g.retries.mu.Unlock()
-					}
-				} else {
-					g.leftOut(req, k, u, l.at)
-				}
-			}
-			lists[i] = l
+			lists[i] = &upstreamList{at: g.c.Now(), items: lastGood(cached)} // left out, as one that cannot list
+			_ = contain(ctx, g.c.Log, u.Name, func() { g.omitted(req, k, u.Name, failed(OmittedError, err)) })
 		})
 	}
 	wg.Wait()
@@ -190,6 +165,56 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 		}
 	}
 	return cat
+}
+
+// fetch lists k from u for req's caller, caches the list under key, and is it: a failed one holds
+// cached's items.
+func (g *Gateway) fetch(req request, k *Kind, u Upstream, key listKey, cached *upstreamList) *upstreamList {
+	items, err := g.list(req, k, u)
+	l := &upstreamList{at: g.c.Now(), items: items, ok: err == nil}
+	if err != nil {
+		l.items = lastGood(cached)
+		l.busy = g.omitted(req, k, u.Name, err) == OmittedBusy
+		if req.r.Context().Err() == nil { // a list its client gave up on says nothing of the upstream
+			g.lists.put(key, l)
+			g.leftOut(req, k, u, l.at)
+		}
+		return l
+	}
+	g.lists.put(key, l)
+	g.listed(k, u.Name, items)
+	if g.answered(k, u.Name, l.at) { // this caller has the new list; the others whose list left it out are told, while it is served
+		g.retries.mu.Lock()
+		if !g.retries.shut { // Close waits for it, as for a retry loop (leftOut); once shut, the other replicas fetch anew within CacheFor
+			g.retries.loops.Go(func() {
+				_ = contain(g.c.Lifetime, g.c.Log, u.Name, func() { g.recovered("", u.Name, k) })
+			})
+		}
+		g.retries.mu.Unlock()
+	}
+	return l
+}
+
+// lastGood is the items of the last good list cached holds, for calls only; none when cached is nil.
+func lastGood(cached *upstreamList) []item {
+	if cached == nil {
+		return nil
+	}
+	return cached.items
+}
+
+// omitted logs that upstream is left out of req's list of k for err, tells Omitted, if set, and is the
+// Omitted* reason.
+func (g *Gateway) omitted(req request, k *Kind, upstream string, err error) string {
+	reason := OmittedUnavailable
+	if le, ok := errors.AsType[*listError](err); ok {
+		reason = le.reason
+	}
+	g.c.Log.WarnContext(req.r.Context(), "an upstream is left out of a list", "upstream", upstream, "method", k.list, "reason", reason, "error", err.Error())
+	if g.c.Omitted != nil {
+		g.c.Omitted(req.r, k, upstream, reason)
+	}
+	return reason
 }
 
 // item is one tool, prompt or resource of an upstream's list, as the upstream gave it; name is its
@@ -244,9 +269,18 @@ func (e *listError) Unwrap() error { return e.err }
 
 func failed(reason string, err error) error { return &listError{reason: reason, err: err} }
 
-// list reads u's whole list of k for req's caller, page by page, within ListTimeout and the bounds
+// list reads u's whole list of k for req's caller (readList). A panic in it fails the list with
+// OmittedError, so it is retried as one the upstream failed.
+func (g *Gateway) list(req request, k *Kind, u Upstream) (items []item, err error) {
+	if p := contain(req.r.Context(), g.c.Log, u.Name, func() { items, err = g.readList(req, k, u) }); p != nil {
+		return nil, failed(OmittedError, p)
+	}
+	return items, err
+}
+
+// readList reads u's whole list of k for req's caller, page by page, within ListTimeout and the bounds
 // (#917 G7).
-func (g *Gateway) list(req request, k *Kind, u Upstream) ([]item, error) {
+func (g *Gateway) readList(req request, k *Kind, u Upstream) ([]item, error) {
 	ctx, cancel := context.WithTimeoutCause(req.r.Context(), g.c.ListTimeout, fmt.Errorf("its %s timed out", k.list))
 	defer cancel()
 	ctx, busy := answer.WatchBusy(ctx)

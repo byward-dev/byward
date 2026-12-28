@@ -58,7 +58,11 @@ func (g *Gateway) leftOut(req request, k *Kind, u Upstream, now time.Time) {
 	}
 	p := &retrying{req: req, asked: now}
 	g.retries.pending[key] = p
-	g.retries.loops.Go(func() { g.retry(k, u, p) })
+	g.retries.loops.Go(func() {
+		if contain(g.c.Lifetime, g.c.Log, u.Name, func() { g.retry(k, u, p) }) != nil {
+			g.drop(key, p) // else no other loop would start
+		}
+	})
 }
 
 // stopRetries stops new retry loops and recovery notices and waits for those running, which end
@@ -126,7 +130,7 @@ func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
 			}
 			return
 		}
-		reason := OmittedUnavailable // as catalogue maps it; this is the 2nd copy
+		reason := OmittedUnavailable // as omitted (catalogue.go) maps it; this is the 2nd copy
 		if le, ok := errors.AsType[*listError](err); ok {
 			reason = le.reason
 		}
@@ -176,7 +180,7 @@ func (g *Gateway) retryFor(key retryKey, p *retrying) (request, bool) {
 	return p.req, true
 }
 
-// drop removes retry loop p, ending at the lifetime's end, unless another loop owns its key by now.
+// drop removes retry loop p, ending at the lifetime's end or in a panic, unless another loop owns its key by now.
 func (g *Gateway) drop(key retryKey, p *retrying) {
 	g.retries.mu.Lock()
 	if g.retries.pending[key] == p {

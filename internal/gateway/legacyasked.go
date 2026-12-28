@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -69,6 +70,7 @@ type clientStream struct {
 	ctx   context.Context // the POST's: a stream cut off is recorded in its request's record (mcpstream)
 	id    json.RawMessage // the client's request, for an answer the stream cannot carry as it is
 	every time.Duration   // the stream's keep-alive period (Config.keepAlive), while the client answers
+	log   *slog.Logger
 	mu    sync.Mutex
 	out   *mcpstream.Writer // the event stream, once a relay started it
 	ended bool              // the answer is written: a later relay is refused
@@ -95,7 +97,7 @@ func (cs *clientStream) relay(upstream string, msg []byte) error {
 	if cs.out == nil {
 		out := mcpstream.Start(cs.ctx, cs.w)
 		cs.out, cs.done = &out, make(chan struct{})
-		go cs.keepAlive()
+		go func() { _ = contain(cs.ctx, cs.log, "", cs.keepAlive) }()
 	}
 	return cs.out.Write(answer.Encode(m))
 }
@@ -112,16 +114,21 @@ func (cs *clientStream) keepAlive() {
 			return
 		case <-quiet.C:
 		}
-		cs.mu.Lock()
-		err := errAnswered
-		if !cs.ended {
-			err = cs.out.KeepAlive()
-		}
-		cs.mu.Unlock()
-		if err != nil {
+		if cs.beat() != nil {
 			return
 		}
 	}
+}
+
+// beat writes one keep-alive, unless the answer is written. cs.mu is freed even when the write panics,
+// for the answer that waits for it.
+func (cs *clientStream) beat() error {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.ended {
+		return errAnswered
+	}
+	return cs.out.KeepAlive()
 }
 
 // unbounded lifts the write deadline from w, cs's writer, once a relay or keep-alive under way is

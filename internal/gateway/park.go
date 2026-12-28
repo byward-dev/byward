@@ -202,7 +202,7 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 		id, round := p.id, p.round
 		p.timer = time.AfterFunc(g.c.ParkFor, func() { // set before put: whoever takes p stops it
 			if p := g.parks.take(id, round); p != nil {
-				p.x.stop()
+				_ = contain(g.c.Lifetime, g.c.Log, p.upstream, p.x.stop)
 			}
 		})
 		if !g.parks.put(p) {

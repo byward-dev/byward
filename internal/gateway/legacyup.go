@@ -650,7 +650,11 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		res, err = x.finish(event{err: fmt.Errorf("it answered HTTP %d", x.sw.status)})
 		return res, false, err
 	}
-	go x.read(mayPark)
+	go func() {
+		if err := contain(x.ctx, c.log, c.u.Name, func() { x.read(mayPark) }); err != nil {
+			x.events <- event{err: err} // read ended without its answer, so there is room
+		}
+	}()
 	ev := x.next()
 	if ev.ask != nil {
 		return response{asked: x, ask: ev.ask}, false, nil
@@ -818,6 +822,7 @@ func (x *exchange) close(err error) {
 		x.st.cancelLater(x.c, x.client, x.s, x.id)
 	}
 	if x.held {
+		x.held = false // released once, though a call that panicked while ending is ended again (resumeRelayed)
 		x.st.release(x.s)
 	}
 }
@@ -964,7 +969,7 @@ func (st *upstreamState) later(f func()) {
 		f()
 		return
 	}
-	st.closing.Go(f)
+	st.closing.Go(func() { _ = contain(st.lifetime, st.c.log, st.c.u.Name, f) })
 	st.mu.Unlock()
 }
 
@@ -990,7 +995,7 @@ func (st *upstreamState) close(ctx context.Context) {
 			}
 			defer func() { <-s.opening }()
 			if s.open {
-				st.end(st.c, ctx, s)
+				_ = contain(ctx, st.c.log, st.c.u.Name, func() { st.end(st.c, ctx, s) }) // the other sessions are still ended
 			}
 		})
 	}
@@ -1005,7 +1010,7 @@ func (st *upstreamState) close(ctx context.Context) {
 // ctx's error when ctx ends first.
 func (g *Gateway) Close(ctx context.Context) error {
 	done := make(chan struct{})
-	go func() {
+	go func() { // not contained: a panic here, past each session's own (close), ends a process that is ending
 		defer close(done)
 		if g.relayed.stop != nil {
 			g.relayed.stop() // no answer is taken any more, and a call resumed from one is cancelled
