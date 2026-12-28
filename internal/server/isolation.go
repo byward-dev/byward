@@ -325,7 +325,7 @@ var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py
 // (reachedEntries): a link there, to code outside, could be repointed.
 func rewritable(cp stdio.CommandPath, command bool, resolved string, writable []writablePath) error {
 	fi, err := os.Stat(resolved)
-	if err != nil || !fi.Mode().IsRegular() { // a directory, socket or FIFO runs nothing
+	if err != nil || fi.IsDir() || (command && !fi.Mode().IsRegular()) { // only a regular file can be executed
 		return nil
 	}
 	what := "the command runs " + cp.Path
@@ -394,7 +394,7 @@ func reachedEntries(p string) []string {
 // codeArgument names why the argument file at p (resolved to resolved) is code, or is "" for data:
 // it is executable, or its name, or its target's, has one of codeExtensions.
 func codeArgument(p, resolved string, fi fs.FileInfo) string {
-	if fi.Mode()&0o111 != 0 {
+	if fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 { // a socket's or FIFO's mode bits run nothing; its name still counts
 		return "the argument " + p + " is executable"
 	}
 	for _, name := range []string{p, resolved} {

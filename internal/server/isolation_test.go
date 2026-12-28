@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -267,6 +268,25 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 	if err := os.Chmod(fifo, 0o755); err != nil { //nolint:gosec // G302: the execute bits are what the row checks
 		t.Fatal(err)
 	}
+	// A FIFO named as a script, and a script name in the :rw path linking to a FIFO outside: an
+	// interpreter runs what a process writes into it.
+	fifoScript, fifoLink := filepath.Join(tools, "in.py"), filepath.Join(tools, "pipe.js")
+	if err := syscall.Mkfifo(fifoScript, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(elsewhere, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, "pipe"), fifoLink); err != nil {
+		t.Fatal(err)
+	}
+	// A socket with execute bits, as bind leaves it under umask 022: data, unless named as a script.
+	// Its own short :rw path, as a socket's path is limited (104 bytes on macOS).
+	sockets := shortDir(t)
+	sock, sockScript := listenUnix(t, filepath.Join(sockets, "srv.sock")), listenUnix(t, filepath.Join(sockets, "srv.js"))
+	sockRW := []config.IsolationPath{{Path: sockets, Write: true}}
+	// A script named through a link to the :rw path's parent: the walk goes on from where it leads.
+	parentArg := filepath.Join(linkTo(t, filepath.Dir(shared)), filepath.Base(shared), "tools", "server.js")
 	// ".." after a link steps up from where the link leads, not from the text: in the argument, and
 	// in a relative link's target.
 	dotDot := linkTo(t, tools) + "/../tools/server.js"
@@ -332,6 +352,12 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 		{"a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", dotDot}, nil, "the argument " + dotDot + " is named as a script (.js)" + inShared},
 		{"a link whose relative target has a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", viaRel}, nil, "the argument " + viaRel + " is named as a script (.js)" + inShared},
 		{"an executable FIFO in a :rw path", rw, nil, false, []string{"/bin/sh", fifo}, nil, ""},
+		{"a FIFO named as a script in a :rw path", rw, nil, false, []string{"/bin/sh", fifoScript}, nil, "the argument " + fifoScript + " is named as a script (.py)" + inShared},
+		{"a script name in a :rw path linking to a FIFO outside", rw, nil, false, []string{"/bin/sh", fifoLink}, nil, "the argument " + fifoLink + " is named as a script (.js)" + inShared},
+		{"an executable socket in a :rw path", sockRW, nil, false, []string{"/bin/sh", sock}, nil, ""},
+		{"a socket named as a script in a :rw path", sockRW, nil, false, []string{"/bin/sh", sockScript}, nil,
+			"the argument " + sockScript + " is named as a script (.js), which is inside " + sockets + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix},
+		{"a script named through a link to the :rw path's parent", rw, nil, false, []string{"/bin/sh", parentArg}, nil, "the argument " + parentArg + " is named as a script (.js)" + inShared},
 		{"the command through a link in a :rw path", rw, nil, false, []string{shellLink}, nil, "the command runs " + shellLink + inShared},
 		{"a script under a linked directory in a :rw path", nil, rw, false, []string{"/bin/sh", filepath.Join(libLink, "lib.js")}, nil,
 			"the argument " + filepath.Join(libLink, "lib.js") + " is named as a script (.js)" + inShared},
@@ -456,6 +482,32 @@ func TestALinkLoopEndsTheWalkForCodeUnderAReadWritePath(t *testing.T) {
 	if got := reachedEntries(a); !slices.Contains(got, a) || !slices.Contains(got, b) {
 		t.Errorf("reached %v, want both links", got)
 	}
+}
+
+// shortDir is a new directory with a short path, resolved, for a Unix socket (t.TempDir's can exceed
+// the 104 bytes macOS allows).
+func shortDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "byw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return resolved(t, d)
+}
+
+// listenUnix leaves a Unix socket at p with mode 0755, as a server's bind under umask 022 does.
+func listenUnix(t *testing.T, p string) string {
+	t.Helper()
+	l, err := net.Listen("unix", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	if err := os.Chmod(p, 0o755); err != nil { //nolint:gosec // G302: the execute bits are what the rows check
+		t.Fatal(err)
+	}
+	return p
 }
 
 // linkTo is a new symbolic link to p.
