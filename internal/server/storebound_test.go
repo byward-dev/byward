@@ -3,13 +3,10 @@ package server
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/byward-dev/byward/internal/audit"
-	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/testutil/memstore"
 )
@@ -22,11 +19,7 @@ import (
 func TestTheWiredOAuthStoreCallsEndAtTheBound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ms := memstore.New()
-		origStore := wireStore
-		t.Cleanup(func() { wireStore = origStore })
-		wireStore = func(context.Context, *config.Config, *slog.Logger, *audit.Log) (openedStore, error) {
-			return plainStore{ms}, nil
-		}
+		withWiredStore(t, plainStore{ms})
 		got := captureBroker(t, nil)
 		a, err := buildAuth(context.Background(), loadConfig(t, "https://mcp.example.com/mcp"), discard, Observability{})
 		if err != nil {

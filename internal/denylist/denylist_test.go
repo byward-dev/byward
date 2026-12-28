@@ -218,6 +218,34 @@ func TestRunKeepsTheListFreshAndStopsWithItsContext(t *testing.T) {
 	})
 }
 
+// Run syncs every 5 s, the interval docs/reference/outbound-connections.md gives, as a literal, so
+// moving syncInterval fails here (#1241). Fake time in the bubble.
+func TestRunSyncsEveryFiveSeconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := &timedRevocations{src: &source{}}
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { New(src, nil).Run(runCtx, slog.New(slog.DiscardHandler), time.Second); close(done) }()
+		t.Cleanup(func() { cancel(); <-done })
+		syncs := func() int {
+			synctest.Wait()
+			src.mu.Lock()
+			defer src.mu.Unlock()
+			return len(src.errs)
+		}
+		for want := range 3 {
+			time.Sleep(5*time.Second - time.Nanosecond)
+			if got := syncs(); got != want {
+				t.Fatalf("%d syncs just under %v, want %d", got, time.Duration(want+1)*5*time.Second, want)
+			}
+			time.Sleep(time.Nanosecond)
+			if got := syncs(); got != want+1 {
+				t.Fatalf("%d syncs at %v, want %d", got, time.Duration(want+1)*5*time.Second, want+1)
+			}
+		}
+	})
+}
+
 // A sync on a store that stops answering ends at Run's bound, and the next sync, on a store that
 // answers again, makes the list fresh: one silent connection does not keep the list stale, and so
 // every token refused, for good (#1180). Fake time in the bubble.

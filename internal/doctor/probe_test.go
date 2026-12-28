@@ -191,6 +191,25 @@ func serve(t *testing.T, p proxy) (origin string) {
 	return origin
 }
 
+// The self-probe reads an answer of up to 64 KiB, the bound docs/reference/outbound-connections.md
+// gives, as a literal, so moving maxMetadata fails here (#1241).
+func TestTheSelfProbeReadsAnswersOfUpTo64KiB(t *testing.T) {
+	for _, tc := range []struct {
+		size    int
+		refused bool
+	}{{64 << 10, false}, {64<<10 + 1, true}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(strings.Repeat("x", tc.size)))
+		}))
+		t.Cleanup(srv.Close)
+		p := prober{ctx: context.Background(), client: srv.Client()}
+		r := p.do(http.MethodGet, srv.URL, nil, nil)
+		if refused := r.err != nil && strings.Contains(r.err.Error(), "larger than"); refused != tc.refused || (!tc.refused && len(r.body) != tc.size) {
+			t.Errorf("an answer of %d bytes: %d bytes read, err %v; want it refused: %v", tc.size, len(r.body), r.err, tc.refused)
+		}
+	}
+}
+
 // probeAt probes origin with client as given: SelfProbe itself must keep redirects unfollowed.
 func probeAt(t *testing.T, origin string, client *http.Client) map[string]Result {
 	t.Helper()

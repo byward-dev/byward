@@ -199,11 +199,14 @@ func openStoreFor(ctx context.Context, cfg *config.Config, log *slog.Logger, rec
 	return st, nil
 }
 
+// postgresOpen is postgres.Open; tests replace it with a store that never answers.
+var postgresOpen = postgres.Open
+
 // openPostgres opens the PostgreSQL store. Development mode accepts a connection without
 // verify-full TLS, which config lists among its relaxations. The log names the database, never the
 // DSN.
 func openPostgres(ctx context.Context, cfg *config.Config, log *slog.Logger, mustExist bool) (*postgres.Store, error) {
-	st, err := postgres.Open(ctx, postgres.Options{DSN: cfg.StorePostgresDSN, AllowPlaintext: cfg.Dev, MustExist: mustExist, Log: log})
+	st, err := postgresOpen(ctx, postgres.Options{DSN: cfg.StorePostgresDSN, AllowPlaintext: cfg.Dev, MustExist: mustExist, Log: log})
 	if err != nil {
 		if fix := operatorFix(err); mustExist && fix != "" {
 			return nil, fmt.Errorf("%s: %w; %s (see docs/how-to/postgres.md)", cfg.Values.NameAsGiven("store-postgres-dsn"), err, fix)

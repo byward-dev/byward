@@ -102,9 +102,7 @@ func TestAGatewayResourceParksOnEveryStoreAndRelaysOnTheStoreReplicasShare(t *te
 
 	// On the PostgreSQL store, its relay reaches the gateway, which takes the answers relayed to it.
 	st := &wakeRecorder{relayStore: relayStore{memory.New()}, woke: make(chan struct{}, 1)}
-	orig := wireStore
-	t.Cleanup(func() { wireStore = orig })
-	wireStore = func(context.Context, *config.Config, *slog.Logger, *audit.Log) (openedStore, error) { return st, nil }
+	withWiredStore(t, st)
 	pgCfg := loadConfig(t, "https://mcp.example.com/mcp")
 	pgCfg.StorePostgresDSN = "host=db sslmode=verify-full"
 	pa, err := buildAuth(context.Background(), pgCfg, discard, Observability{})
@@ -166,6 +164,13 @@ func TestOnlyAStoreReplicasShareGivesItsRelayAndPostgreSQLMustHaveOne(t *testing
 			}
 		})
 	}
+}
+
+// withWiredStore makes the server run on st for the test.
+func withWiredStore(t *testing.T, st openedStore) {
+	orig := wireStore
+	t.Cleanup(func() { wireStore = orig })
+	wireStore = func(context.Context, *config.Config, *slog.Logger, *audit.Log) (openedStore, error) { return st, nil }
 }
 
 // plainStore is an opened store with no relay; relayStore one with the memory store's.

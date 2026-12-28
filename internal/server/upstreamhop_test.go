@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -13,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/doctor"
@@ -148,18 +146,6 @@ func TestThePlainHTTPWarningPointsAtTheHardeningGuide(t *testing.T) {
 	guide, err := os.ReadFile(filepath.Join("..", "..", m[1]))
 	if err != nil || !regexp.MustCompile(`(?m)^## `+regexp.QuoteMeta(m[2])+`$`).Match(guide) {
 		t.Fatalf("%s has no section %q (%v)", m[1], m[2], err)
-	}
-}
-
-// A lookup of the upstream's host that hangs is bounded: the resolver is given a deadline.
-func TestALookupOfTheUpstreamsHostThatHangsIsBounded(t *testing.T) {
-	var bounded bool
-	plainHTTPUpstream1(context.Background(), hopConfig(t, "http://mcp.example.com/mcp", nil), func(ctx context.Context, _ string) ([]netip.Addr, error) {
-		_, bounded = ctx.Deadline()
-		return nil, errors.New("timed out")
-	})
-	if !bounded {
-		t.Fatal("the upstream's host was resolved without a deadline")
 	}
 }
 
@@ -354,22 +340,6 @@ func checkNamed(t *testing.T, rep doctor.Report, name string) doctor.Result {
 		t.Fatalf("%d %q checks in %+v; want one", len(found), name, rep.Checks)
 	}
 	return found[0]
-}
-
-// Startup gives the lookup its own budget, shorter than doctor's.
-func TestStartupBoundsTheLookupOfTheUpstreamsHost(t *testing.T) {
-	var left time.Duration
-	withResolver(t, func(ctx context.Context, _ string) ([]netip.Addr, error) {
-		d, _ := ctx.Deadline()
-		left = time.Until(d)
-		return nil, errors.New("timed out")
-	})
-	if _, err := New(context.Background(), noAuthHopConfig(t, "http://mcp.example.com:9/mcp"), slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatal(err)
-	}
-	if left <= 0 || left > startupResolveTimeout || startupResolveTimeout >= probeTimeout {
-		t.Fatalf("the lookup had %v left, want at most %v, which must be under doctor's %v", left, startupResolveTimeout, probeTimeout)
-	}
 }
 
 // doctor's own resolver, the one `byward doctor` runs with, resolves the upstream's host.

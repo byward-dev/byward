@@ -96,7 +96,13 @@ func TestKeySetRateLimitsRefetchForUnknownKid(t *testing.T) {
 		t.Fatalf("fetches = %d, want 1 (cached, rate-limited)", n)
 	}
 	f.RotateKeys(t)
-	c.Advance(MinJWKSRefresh)
+	// A minute as a literal, as docs/reference/outbound-connections.md gives it, so moving
+	// MinJWKSRefresh fails here (#1241).
+	c.Advance(time.Minute - time.Nanosecond)
+	if _, err := ks.Key(ctx, jwksKid(t, f)); err == nil || js.hits.Load() != 1 {
+		t.Fatalf("just under a minute after the first fetch: err %v, fetches = %d; want no refetch", err, js.hits.Load())
+	}
+	c.Advance(time.Nanosecond)
 	if _, err := ks.Key(ctx, jwksKid(t, f)); err != nil {
 		t.Fatalf("rotated key not found after the interval: %v", err)
 	}
