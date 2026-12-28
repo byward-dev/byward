@@ -3,6 +3,7 @@
 package stdio
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -168,6 +169,48 @@ func TestAnOrphansParentIsReadPastANameThatHoldsAParenthesis(t *testing.T) {
 	}
 	if ppid, ok := parentOf(c.Process.Pid); !ok || ppid != os.Getpid() {
 		t.Fatalf("parentOf = %d (%v), want the test binary %d", ppid, ok, os.Getpid())
+	}
+}
+
+// Kill waits for the Reaper's lock only so long: a Shutdown kill loop that holds it while its orphans
+// exit has killed them already, and a second stop signal must end byward at once (#710).
+func TestKillGivesUpOnTheReapersLockWhileAKillLoopHoldsIt(t *testing.T) {
+	r := withReaper(t)
+	h := reaperHarness(t, r)
+	r.mu.Lock() // as a Shutdown's killOrphans holds it, waiting for its orphans
+	killed := make(chan struct{})
+	go func() { h.m.Kill(); close(killed) }()
+	select {
+	case <-killed:
+	case <-time.After(nowWait + 2*time.Second):
+		t.Errorf("Kill still waits for the lock %s after it began, want it to give up after %s", nowWait+2*time.Second, nowWait)
+	}
+	r.mu.Unlock()
+	<-killed
+	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 0 {
+		t.Errorf("Kill logged %v without the lock, want no kill", got)
+	}
+}
+
+// A scan for orphans leaves a registered process that has exited for os/exec, so its Wait gets its
+// own exit status, not ECHILD: only os/exec reaps what a Manager started.
+func TestAReapersScanLeavesAnExitedRegisteredProcessForOsExec(t *testing.T) {
+	r := withReaper(t)
+	cmd := exec.Command("/bin/sh", "-c", "exit 3")
+	if err := r.start(cmd, (*exec.Cmd).Start); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the process to exit, unreaped", func() bool {
+		st, _ := os.ReadFile("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/stat") //nolint:gosec // G304: a fixed /proc path
+		i := bytes.LastIndexByte(st, ')')
+		return i > 0 && len(st) > i+2 && st[i+2] == 'Z'
+	})
+	r.reapExited()
+	err := cmd.Wait()
+	r.forget(cmd.Process.Pid)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
+		t.Fatalf("Wait = %v, want the process's own exit status 3", err)
 	}
 }
 

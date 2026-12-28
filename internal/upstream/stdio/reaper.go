@@ -108,13 +108,13 @@ func (r *Reaper) killOrphans(ctx context.Context) (int, error) {
 }
 
 // nowWait bounds how long killOrphansNow waits for mu. Its brief holders, a start, a forget, a reap
-// on SIGCHLD, are done well within it; a killOrphans holding it longer is waiting for orphans it has
-// killed already.
+// on SIGCHLD, are done well within it; a killOrphans holding it longer has killed the orphans of its
+// current round, and those that become byward's after that round's look are left to PID 1.
 const nowWait = 100 * time.Millisecond
 
 // killOrphansNow kills every orphan once and reaps those already gone, without waiting for them: for
 // a stop that cannot wait (Manager.Kill). Its first round is killOrphans', without the wait. It waits
-// up to nowWait for mu, then gives up, as the killOrphans then holding it has killed them.
+// up to nowWait for mu, then gives up: the killOrphans then holding it has killed its round's.
 func (r *Reaper) killOrphansNow() int {
 	if r == nil {
 		return 0
