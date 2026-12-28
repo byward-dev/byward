@@ -295,7 +295,11 @@ func TestAnUpstreamThatRefusedAListenIsAskedAgainAfterEraFor(t *testing.T) {
 	waitFor(t, func() bool { return !refusedAt(g).IsZero() })
 	opened(t, srv, "alice") // within EraFor: it joins the listen waiting it out
 	closeFirst()
-	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "alice"}) })
+	// asked again once per EraFor while refused: at least once more, as alice alone
+	waitFor(t, func() bool {
+		subjects, _ := f.state()
+		return len(subjects) >= 2 && !slices.ContainsFunc(subjects, func(s string) bool { return s != "alice" })
+	})
 }
 
 // A listen that fails otherwise, or that the upstream completes at once, as JSON or on its stream,
@@ -716,7 +720,7 @@ func TestAnotherCallersStreamOpenedWithinEraForIsAskedAfterIt(t *testing.T) {
 	if subjects, _ := f.state(); !slices.Equal(subjects, []string{"alice"}) {
 		t.Fatalf("listens of %v within EraFor, want alice's alone", subjects)
 	}
-	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "bob"}) })
+	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Contains(subjects, "bob") }) // then once per EraFor
 }
 
 // A listen's era probe goes as the token the listen carries, as the listen does, never as the first
