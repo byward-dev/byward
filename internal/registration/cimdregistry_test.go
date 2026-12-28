@@ -94,7 +94,8 @@ type step struct {
 }
 
 func TestCIMDCacheFollowsTheDocumentAndTheDraft(t *testing.T) {
-	// The steps are literals: a copy is cached 1 min to 24 h, as docs/reference/outbound-connections.md says.
+	// The cache steps are literals: a copy is cached 1 min to 24 h, as docs/reference/outbound-connections.md
+	// says. The error rows step MinCIMDRetry, which no doc gives a number for.
 	for name, tc := range map[string]struct {
 		replies []reply
 		steps   []step
