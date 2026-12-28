@@ -583,6 +583,9 @@ func TestTokenEndpointRechecks(t *testing.T) {
 }
 
 func TestExpiredCodeIsRejected(t *testing.T) {
+	if CodeLifetime != 60*time.Second {
+		t.Fatalf("an authorization code lives %s, want the 60 s docs/quality-lenses.md and docs/security-posture.md give", CodeLifetime)
+	}
 	e := newEnv(t)
 	code := e.signIn(t, nil).Query().Get("code")
 	e.now = e.now.Add(CodeLifetime + time.Second)

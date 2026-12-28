@@ -477,6 +477,9 @@ func TestStopClosesStdinFirstAndAWellBehavedServerExits(t *testing.T) {
 
 func TestIdleProcessIsStoppedAndTrafficKeepsItAlive(t *testing.T) {
 	h := newHarness(t, nil)
+	if got := h.m.cfg.IdleTimeout; got != 30*time.Minute {
+		t.Fatalf("a Manager without IdleTimeout set stops an idle process after %s, want the 30 min docs/quality-lenses.md and ADR-0003 give", got)
+	}
 	p := h.get(t, "s1", alice)
 
 	h.clk.Advance(DefaultIdleTimeout - time.Minute)

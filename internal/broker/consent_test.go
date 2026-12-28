@@ -94,7 +94,7 @@ func TestConsentBindsThePageToTheBrowserWithAHostOnlyCookie(t *testing.T) {
 	c := newEnv(t).showConsent(t, nil).binding
 	// A browser drops a __Host- cookie that carries a Domain.
 	if !strings.HasPrefix(c.Name, "__Host-byw_consent_") || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" ||
-		c.Domain != "" || c.MaxAge != int(FlowLifetime.Seconds()) {
+		c.Domain != "" || c.MaxAge != 600 /* the consent state's 10 min: docs/quality-lenses.md, ADR-0010 */ {
 		t.Fatalf("binding cookie %+v: want __Host- prefix, HttpOnly, Secure, SameSite=Lax, Path=/, lasting the flow's lifetime", c)
 	}
 }

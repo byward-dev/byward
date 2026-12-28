@@ -94,6 +94,7 @@ type step struct {
 }
 
 func TestCIMDCacheFollowsTheDocumentAndTheDraft(t *testing.T) {
+	// The steps are literals: a copy is cached 1 min to 24 h, as docs/reference/outbound-connections.md says.
 	for name, tc := range map[string]struct {
 		replies []reply
 		steps   []step
@@ -101,14 +102,14 @@ func TestCIMDCacheFollowsTheDocumentAndTheDraft(t *testing.T) {
 		"max-age is honoured": {[]reply{ok("public, max-age=300")}, []step{
 			{0, 1, nil}, {299 * time.Second, 1, nil}, {time.Second, 2, nil}}},
 		"VS Code's no-store,no-cache,max-age=0 is reused for the minimum": {[]reply{ok("no-store,no-cache,max-age=0")}, []step{
-			{0, 1, nil}, {MinCIMDTTL - time.Second, 1, nil}, {time.Second, 2, nil}}},
-		"no header gets the minimum": {[]reply{ok("")}, []step{{0, 1, nil}, {MinCIMDTTL - time.Second, 1, nil}, {time.Second, 2, nil}}},
+			{0, 1, nil}, {59 * time.Second, 1, nil}, {time.Second, 2, nil}}},
+		"no header gets the minimum": {[]reply{ok("")}, []step{{0, 1, nil}, {59 * time.Second, 1, nil}, {time.Second, 2, nil}}},
 		"a short max-age is raised to the minimum": {[]reply{ok("max-age=30")}, []step{
-			{0, 1, nil}, {MinCIMDTTL - time.Second, 1, nil}, {time.Second, 2, nil}}},
-		"no-cache wins over a long max-age": {[]reply{ok("no-cache, max-age=300")}, []step{{0, 1, nil}, {MinCIMDTTL - time.Second, 1, nil}, {time.Second, 2, nil}}},
+			{0, 1, nil}, {59 * time.Second, 1, nil}, {time.Second, 2, nil}}},
+		"no-cache wins over a long max-age": {[]reply{ok("no-cache, max-age=300")}, []step{{0, 1, nil}, {59 * time.Second, 1, nil}, {time.Second, 2, nil}}},
 		"no-store wins over a long max-age": {[]reply{ok("no-store, max-age=300")}, []step{{0, 1, nil}, {MinCIMDTTL, 2, nil}}},
 		"a long max-age is clamped to a day": {[]reply{ok("max-age=31536000")}, []step{
-			{0, 1, nil}, {MaxCIMDTTL - time.Second, 1, nil}, {time.Second, 2, nil}}},
+			{0, 1, nil}, {24*time.Hour - time.Second, 1, nil}, {time.Second, 2, nil}}},
 		"an error is not kept, and is refetched after MinCIMDRetry": {[]reply{gone(), ok("max-age=300")}, []step{
 			{0, 1, ErrUnknownClient}, {MinCIMDRetry, 2, nil}}},
 		"an invalid document is not kept, and is refetched after MinCIMDRetry": {[]reply{invalidDoc(), ok("max-age=300")}, []step{

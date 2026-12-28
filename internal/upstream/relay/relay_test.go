@@ -1478,3 +1478,14 @@ func TestAnUnderscoreSpellingOfAHeaderTheProxyReliesOnNeverReachesTheUpstream(t 
 		}
 	}
 }
+
+// The relay bounds the dial and the TLS handshake at 10 s each, as
+// docs/reference/outbound-connections.md says.
+func TestTheRelayBoundsTheDialAndTheTLSHandshakeAt10s(t *testing.T) {
+	if dialer.Timeout != 10*time.Second {
+		t.Errorf("the relay's dial is bounded at %s, want 10s", dialer.Timeout)
+	}
+	if got := transport(options{}).TLSHandshakeTimeout; got != 10*time.Second {
+		t.Errorf("the relay's TLS handshake is bounded at %s, want 10s", got)
+	}
+}

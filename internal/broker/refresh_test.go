@@ -146,8 +146,8 @@ func withoutRefreshGrant(c *Config) { c.Clients = refreshGrantWhen{c.Clients, ne
 func TestAbandonedLoginLeavesOnlyAShortLivedGrant(t *testing.T) {
 	e := newEnv(t)
 	e.signIn(t, url.Values{"scope": {"mcp offline_access"}}) // the code is never redeemed
-	if g, _ := e.st.Grant(context.Background(), firstGrant(e.st)); !g.ExpiresAt.Equal(e.now.Add(LoginLifetime)) {
-		t.Fatalf("unredeemed grant expires %v, want LoginLifetime after the callback", g.ExpiresAt)
+	if g, _ := e.st.Grant(context.Background(), firstGrant(e.st)); !g.ExpiresAt.Equal(e.now.Add(10 * time.Minute)) {
+		t.Fatalf("unredeemed grant expires %v, want the login lifetime after the callback: the 10 min docs/security-posture.md gives", g.ExpiresAt)
 	}
 }
 

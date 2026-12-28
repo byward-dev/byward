@@ -415,7 +415,7 @@ func TestTheRelayLifecycleMatrix(t *testing.T) {
 	}
 	m := map[lifecycle.Cell]lifecycle.Case{
 		at(lifecycle.Completes, lifecycle.NotStarted): lifecycle.Unreachable("a request that completes was sent to the upstream"),
-		at(lifecycle.Timeout, lifecycle.NotStarted):   lifecycle.NotRun("the dial bound is the transport's 10 s; a refused dial is the upstream-gone cell"),
+		at(lifecycle.Timeout, lifecycle.NotStarted):   lifecycle.NotRun("the dial bound is the transport's 10 s (TestTheRelayBoundsTheDialAndTheTLSHandshakeAt10s); a refused dial is the upstream-gone cell"),
 
 		at(lifecycle.Timeout, lifecycle.BodyInFlight): lifecycle.Unreachable(afterBody),
 

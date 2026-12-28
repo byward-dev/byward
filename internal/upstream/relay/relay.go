@@ -109,6 +109,24 @@ func WithTLS(c *tls.Config) Option {
 	return func(o *options) { o.tls = c.Clone() }
 }
 
+// dialer dials the upstream for every relay. A net.Dialer is safe for concurrent use.
+var dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+
+// transport is the relay's connection to the upstream, before envproxy.Redact wraps it.
+func transport(o options) *http.Transport {
+	return &http.Transport{
+		Proxy:                 o.proxy,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConnsPerHost:   64,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		ResponseHeaderTimeout: o.headerTimeout,
+		TLSClientConfig:       o.tls,
+	}
+}
+
 // New returns a handler relaying each request to target, the upstream's MCP endpoint URL: the
 // request path is replaced by target's path; the query is kept.
 func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
@@ -124,17 +142,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 		// response body that could quote the address Go dialled, part of the proxy's credentials
 		// (invariant 2), says only envproxy.Cause. So neither ErrorHandler's log line nor
 		// ReverseProxy's own (proxyErrorLog) can quote it.
-		Transport: envproxy.Redact(&http.Transport{
-			Proxy:                 o.proxy,
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConnsPerHost:   64,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: time.Second,
-			ResponseHeaderTimeout: o.headerTimeout,
-			TLSClientConfig:       o.tls,
-		}),
+		Transport:     envproxy.Redact(transport(o)),
 		FlushInterval: -1, // MCP responses may stream; never hold bytes back
 		// The proxy owns CORS, HSTS and the auth challenge on the MCP endpoint. An upstream's CORS headers
 		// would duplicate Access-Control-Allow-Origin (browsers reject that), and its

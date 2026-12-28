@@ -306,8 +306,8 @@ func TestAHangingExchangeTimesOut(t *testing.T) {
 		}, Request{Scopes: []string{"s"}}, 0, func() time.Time { return t0 })
 		start := time.Now()
 		_, _, err := c.Token(context.Background(), user("alice"))
-		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != ExchangeTimeout {
-			t.Fatalf("err %v after %v, want the deadline after %v", err, time.Since(start), ExchangeTimeout)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 30*time.Second {
+			t.Fatalf("err %v after %v, want the deadline after the 30 s docs/reference/outbound-connections.md and ADR-0029 give", err, time.Since(start))
 		}
 	})
 }
