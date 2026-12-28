@@ -196,7 +196,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			ctx := res.Request.Context()
 			status := res.StatusCode
 			c, _ := ctx.Value(captureKey{}).(*capture)
-			answer.MarkProxyAnswer(ctx) // whatever translate makes of it: the status the upstream gave is gone
+			answer.MarkProxyAnswer(ctx, answer.FailedRefused) // whatever translate makes of it: the status the upstream gave is gone
 			o := translate(res, c)
 			hint := "upstream denied the proxy's identity; check the roles or groups it requires"
 			if status == http.StatusUnauthorized {

@@ -74,7 +74,7 @@ func runShutdownProxy(t *testing.T, tr shutdownTransport, args []string, setting
 }
 
 // send starts a POST /mcp whose body is body, and returns its answer, or its error, on a channel.
-func (p *shutdownProxy) send(t *testing.T, tr shutdownTransport, body io.Reader) <-chan answer {
+func (p *shutdownProxy) send(t *testing.T, tr shutdownTransport, body io.Reader) <-chan sentAnswer {
 	t.Helper()
 	scheme := "http"
 	if tr.tls {
@@ -89,22 +89,22 @@ func (p *shutdownProxy) send(t *testing.T, tr shutdownTransport, body io.Reader)
 	// The proxy asks for the body only once its handler reads it, so a first write that returns
 	// means the handler is reading.
 	req.Header.Set("Expect", "100-continue")
-	answers := make(chan answer, 1)
+	answers := make(chan sentAnswer, 1)
 	go func() {
 		res, err := p.client.Do(req)
-		answers <- answer{res, err}
+		answers <- sentAnswer{res, err}
 	}()
 	return answers
 }
 
-// answer is a request's response, or why it has none.
-type answer struct {
+// sentAnswer is a request's response, or why it has none.
+type sentAnswer struct {
 	res *http.Response
 	err error
 }
 
 // got is a's response, failing t if it has none.
-func (a answer) got(t *testing.T) *http.Response {
+func (a sentAnswer) got(t *testing.T) *http.Response {
 	t.Helper()
 	if a.err != nil {
 		t.Fatalf("no answer: %v", a.err)
@@ -114,7 +114,7 @@ func (a answer) got(t *testing.T) *http.Response {
 }
 
 // shutDown starts the shutdown and waits up to cutBound for answer.
-func (p *shutdownProxy) shutDown(t *testing.T, answers <-chan answer) *http.Response {
+func (p *shutdownProxy) shutDown(t *testing.T, answers <-chan sentAnswer) *http.Response {
 	t.Helper()
 	p.cancel()
 	select {

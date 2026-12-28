@@ -748,7 +748,7 @@ func TestAnAnswerBywardWroteItselfDecidesNoEra(t *testing.T) {
 				Method string
 			}
 			_ = json.Unmarshal(body, &m)
-			answer.MarkProxyAnswer(r.Context())
+			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(answer.JSONRPC(m.Method, m.ID, "This tool needs your consent first.", map[string]string{"downstream": "consent_required"}))
 			return
@@ -789,7 +789,7 @@ func TestAnInitializeBywardAnsweredItselfIsNoRefusal(t *testing.T) {
 			versioned.Add(1)
 		case id.Subject == "tid:mallory" && bytes.Contains(body, []byte(`"initialize"`)):
 			refused.Add(1)
-			answer.MarkProxyAnswer(r.Context())
+			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
 			http.Error(w, "byward's own", http.StatusNotFound)
 			return
 		}

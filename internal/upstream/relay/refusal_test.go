@@ -137,6 +137,7 @@ func TestEachUpstreamRefusalIsObservedOnce(t *testing.T) {
 				WithRefusalObserver(func(status int) { second = append(second, status) }))
 			w := httptest.NewRecorder()
 			ctx, byward := answer.WatchProxyAnswer(t.Context())
+			ctx, failure := answer.WatchFailure(ctx)
 			h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(c.body)))
 			if w.Code != c.wantStatus {
 				t.Fatalf("answered %d, want %d", w.Code, c.wantStatus)
@@ -146,6 +147,9 @@ func TestEachUpstreamRefusalIsObservedOnce(t *testing.T) {
 			}
 			if refused := c.want != nil; byward() != refused {
 				t.Errorf("marked as byward's own: %v, want %v", byward(), refused)
+			}
+			if want := map[bool]string{true: "upstream_refused"}[c.want != nil]; failure() != want {
+				t.Errorf("failed as %q, want %q (#1261)", failure(), want)
 			}
 			if !slices.Equal(first, c.want) || !slices.Equal(second, c.want) {
 				t.Fatalf("observed %v and %v, want %v by each observer", first, second, c.want)

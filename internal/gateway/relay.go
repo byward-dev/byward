@@ -72,18 +72,14 @@ func relayCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 func (g *Gateway) relayUntil(c stateClaims) time.Time { return c.expires().Add(g.c.ParkFor) }
 
 // spend spends the round c resumes here, in the store relay when there is one, so an answer relayed
-// at another replica cannot resume it too. false: it was spent already, or the store failed.
-func (g *Gateway) spend(ctx context.Context, c stateClaims) bool {
+// at another replica cannot resume it too: ErrConsumed when it was spent already.
+func (g *Gateway) spend(ctx context.Context, c stateClaims) error {
 	if g.c.Relay == nil {
-		return true // one replica: the park table's take spends it
+		return nil // one replica: the park table's take spends it
 	}
 	rctx, cancel := relayCtx(ctx)
 	defer cancel()
-	err := g.c.Relay.SpendRound(rctx, c.round(), g.c.Now(), c.expires())
-	if err != nil && !errors.Is(err, store.ErrConsumed) {
-		g.c.Log.WarnContext(ctx, "gateway relay: a round not spent", "error", err)
-	}
-	return err == nil
+	return g.c.Relay.SpendRound(rctx, c.round(), g.c.Now(), c.expires())
 }
 
 // seal seals v for the relay until exp, as the raw box: the store bounds what it holds by bytes, so
@@ -154,13 +150,14 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	// The replica holding the call answered a request it never saw: the answer is this request's.
 	// parseAnswer's rule, a result or an error (a second copy): the outcome's id is null, which
 	// parseAnswer refuses.
-	var res response
+	var res outcome
 	if err := json.Unmarshal(out, &res); err != nil || (res.Result == nil) == (res.Error == nil) {
 		g.c.Log.WarnContext(ctx, "gateway relay: an outcome unreadable", "upstream", c.Upstream, "error", err)
 		g.fail(w, req, k, c.Upstream, FailedUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, c.Upstream, res).withID(req.id))
+	g.failed(req, k, res.Failed)
+	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, c.Upstream, response{Result: res.Result, Error: res.Error}).withID(req.id))
 }
 
 // putRelayed puts a, for the round c resumes, in the store relay, addressed to the replica holding
@@ -315,11 +312,32 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	p.timer.Stop()
 	cctx, cancel := context.WithDeadline(ctx, a.Expires)
 	defer cancel()
-	out, ok := g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) // the waiting replica prefixes links
-	if !ok {
+	out, failed := g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) // the waiting replica prefixes links
+	switch {
+	case out == nil:
 		out = unavailable(nil, p.k, p.upstream) // which that replica reads as the call's failure (relayAnswer)
+	case failed != "":
+		out = withFailed(out, failed)
 	}
 	g.putOutcome(ctx, a, out)
+}
+
+// outcome is what the relay carries back: the call's JSON-RPC answer, and beside it why byward gave it
+// in the upstream's place (response.failed), for the waiting replica's audit. The holding replica
+// builds the message from the upstream's result or error alone (withID), so no upstream can set
+// Failed; a replica of an earlier release passes it over.
+type outcome struct {
+	Result json.RawMessage `json:"result"`
+	Error  json.RawMessage `json:"error"`
+	Failed string          `json:"byward_failed"`
+}
+
+// withFailed is out, a JSON-RPC answer of withID's, with why it failed, as outcome reads it.
+func withFailed(out []byte, failed string) []byte {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(out, &m) // withID encoded it
+	m["byward_failed"] = answer.Encode(failed)
+	return answer.Encode(m)
 }
 
 // putOutcome puts body, the outcome of a's round, back for the replica waiting for it.

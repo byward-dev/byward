@@ -538,11 +538,12 @@ func TestARequestEndedWithoutAnAnswerGetsItsQueuedAnswerElseAnErrorOrForAListenB
 		name             string
 		listen, chosen   bool
 		queued, wantBody string
-		byward           bool // marked as byward's own answer in the process's place (answer.WatchProxyAnswer)
+		byward           bool   // marked as byward's own answer in the process's place (answer.WatchProxyAnswer)
+		failed           string // why the request failed (answer.WatchFailure, #1261)
 	}{
-		{name: "a request whose process crashed", wantBody: exited, byward: true},
+		{name: "a request whose process crashed", wantBody: exited, byward: true, failed: "upstream_exited"},
 		{name: "a request whose process byward stopped", chosen: true, wantBody: exited, byward: true},
-		{name: "a listen whose process crashed", listen: true, wantBody: exited, byward: true},
+		{name: "a listen whose process crashed", listen: true, wantBody: exited, byward: true, failed: "upstream_exited"},
 		{name: "a listen byward ended (its process retired, or byward draining)", listen: true, chosen: true, wantBody: complete},
 		{name: "a queued answer goes first", listen: true, chosen: true, queued: answered, wantBody: answered},
 	}
@@ -553,9 +554,10 @@ func TestARequestEndedWithoutAnAnswerGetsItsQueuedAnswerElseAnErrorOrForAListenB
 				q.final <- []byte(tc.queued)
 			}
 			ctx, byward := answer.WatchProxyAnswer(t.Context())
+			ctx, failure := answer.WatchFailure(ctx)
 			got := exitAnswer(ctx, q, tc.chosen)
-			if byward() != tc.byward {
-				t.Errorf("marked as byward's own: %v, want %v", byward(), tc.byward)
+			if byward() != tc.byward || failure() != tc.failed {
+				t.Errorf("marked as byward's own: %v, failed as %q; want %v, %q", byward(), failure(), tc.byward, tc.failed)
 			}
 			if tc.queued != "" { // the upstream's own answer goes out unchanged, byte for byte
 				if string(got) != tc.wantBody {

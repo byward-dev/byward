@@ -35,7 +35,11 @@ func TestAnswerFollowsTheRefusalShapes(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			ctx, byward := answer.WatchProxyAnswer(t.Context())
-			Answer(w, httptest.NewRequestWithContext(ctx, c.method, "/mcp", strings.NewReader(c.body)), msg, data, http.StatusServiceUnavailable)
+			ctx, failure := answer.WatchFailure(ctx)
+			Answer(w, httptest.NewRequestWithContext(ctx, c.method, "/mcp", strings.NewReader(c.body)), msg, data, http.StatusServiceUnavailable, answer.FailedDownstreamToken)
+			if failure() != "downstream_token_refused" {
+				t.Errorf("failed as %q, want the reason given", failure())
+			}
 			if !byward() {
 				t.Error("the answer is not marked as byward's own")
 			}

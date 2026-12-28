@@ -144,7 +144,8 @@ type Config struct {
 	// (#1184).
 	StateRefused func(r *http.Request, k *Kind, reason string)
 	// Failed is told of a call of kind k answered that its upstream is unavailable, and why (a Failed*
-	// reason): over HTTP 200, so the audit records the failure from here (§15 as amended, #1252).
+	// reason, #1252), or answered by byward in its upstream's place (an answer.Failed* reason, #1261):
+	// over HTTP 200, so the audit records the failure from here (§15 as amended).
 	Failed func(r *http.Request, k *Kind, reason string)
 	// Changes hands list changes to this replica's open streams; Events carries them to the other
 	// replicas, which Follow applies, and Replica is this replica's ID on them (§10). Nil Changes: no
@@ -535,13 +536,14 @@ func (g *Gateway) route(w http.ResponseWriter, req request, k *Kind) {
 	res, err := g.upstream(e.upstream).send(sub, k.call, params, e.original, g.c.MaxCallBytes)
 	if err != nil {
 		g.c.Log.WarnContext(req.r.Context(), "gateway upstream unavailable", "upstream", e.upstream, "error", err)
-		g.fail(w, req, k, e.upstream, failedReason(busy()))
+		g.fail(w, req, k, e.upstream, cmp.Or(res.failed, failedReason(busy())))
 		return
 	}
 	if res.asked != nil {
 		g.park(w, req, k, e, name, res.asked, res.ask)
 		return
 	}
+	g.failed(req, k, res.failed)
 	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, e.upstream, res).withID(req.id))
 }
 
@@ -578,10 +580,15 @@ func failedReason(busy bool) string {
 
 // fail answers req, a call of k, that upstream is unavailable, and tells Failed why.
 func (g *Gateway) fail(w http.ResponseWriter, req request, k *Kind, upstream, reason string) {
-	if g.c.Failed != nil {
+	g.failed(req, k, reason)
+	writeJSON(w, http.StatusOK, unavailable(req.id, k, upstream))
+}
+
+// failed tells Failed why req, a call of k, failed; nothing for one that did not.
+func (g *Gateway) failed(req request, k *Kind, reason string) {
+	if g.c.Failed != nil && reason != "" {
 		g.c.Failed(req.r, k, reason)
 	}
-	writeJSON(w, http.StatusOK, unavailable(req.id, k, upstream))
 }
 
 // serves reports whether upstream serves r's caller (Config.Serves).

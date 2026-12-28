@@ -815,8 +815,14 @@ decides something):
       A call whose client went away, or that the shutdown of the replica its client reached ended, is
       no failure, as in direct mode. The shutdown of another replica that holds the call is one: the
       waiting replica learns only that the call failed there.
-      When the call itself times out at its upstream, gets its 401 or 403, or loses its stdio process,
-      byward gives another answer over 200, and the record stays a success, as in direct mode (#1261).
+    - _Amended 2026-12-29 (#1261):_ a call byward answers in its upstream's place is audited as a failure
+      too, with ADR-0021 §3's reasons: `upstream_refused`, `upstream_timeout`, `upstream_exited` or
+      `downstream_token_refused`. Only the call's own request counts, never the list, the era probe, the
+      session's initialize or an acknowledgement sent on its way. A call too large for the relay's copy,
+      which the client is told is unavailable, keeps the reason. For a parked call, the reason comes back
+      with the outcome from the replica that held it. A round the store fails to spend at the replica
+      holding the call is `upstream_unavailable`, answered so, and the call stays parked; before, it was
+      answered and audited as an expired `requestState`.
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
     - **In-flight cap** (amended 2026-12-12, #917)**:** ADR-0018 §7's cap stays per upstream. Each
       upstream's handler in a gateway resource is wrapped with the same `admit` as a direct resource, its

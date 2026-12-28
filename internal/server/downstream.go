@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/tokensocket"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 	"github.com/byward-dev/byward/internal/upstream/relay"
 	"github.com/byward-dev/byward/internal/upstream/stdio"
 )
@@ -176,7 +177,7 @@ const opOnBehalfOf = "on_behalf_of"
 // refuse answers a request without a downstream token, alerts the operator and records it.
 func (d *downstreamTokens) refuse(w http.ResponseWriter, r *http.Request, id resource.Identity, outcome string, err error) {
 	d.record(r.Context(), r, id, outcome, err)
-	relay.Answer(w, r, refusalMessage(outcome, d.resource), map[string]string{"downstream": outcome}, http.StatusServiceUnavailable)
+	relay.Answer(w, r, refusalMessage(outcome, d.resource), map[string]string{"downstream": outcome}, http.StatusServiceUnavailable, answer.FailedDownstreamToken)
 }
 
 // record alerts the operator to a refused token and records it: the metric, the audit record (for

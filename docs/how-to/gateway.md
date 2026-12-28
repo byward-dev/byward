@@ -275,7 +275,9 @@ store staying where they are.
   `mcp_tool`, `mcp_prompt` or `mcp_resource`; a name the caller's list lacks has the reason
   `unknown_tool`, `unknown_prompt` or `unknown_resource`, and a call answered that its
   upstream is temporarily unavailable is a failure with the reason `upstream_unavailable`, or `busy`
-  when byward's own cap refused it
+  when byward's own cap refused it. A call its upstream refuses (401 or 403), does not answer in time,
+  or loses its stdio process on is one with `upstream_refused`, `upstream_timeout` or `upstream_exited`,
+  and one byward gets no downstream token for with `downstream_token_refused`
   ([observability](../reference/observability.md)).
 
 ## 6. See who can reach which tool

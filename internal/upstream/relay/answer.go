@@ -16,9 +16,10 @@ import (
 //   - a request whose id cannot be read (a batch, an oversized or malformed body): fallback, with
 //     msg as plain text.
 //
+// reason is why the request failed, for the audit (answer.MarkProxyAnswer).
 // It reads at most one byte past the capture limit of r's body, which has not been relayed yet.
-func Answer(w http.ResponseWriter, r *http.Request, msg string, data any, fallback int) {
-	answer.MarkProxyAnswer(r.Context())
+func Answer(w http.ResponseWriter, r *http.Request, msg string, data any, fallback int, reason string) {
+	answer.MarkProxyAnswer(r.Context(), reason)
 	var body []byte
 	if r.Method == http.MethodPost && r.Body != nil {
 		body, _ = io.ReadAll(io.LimitReader(r.Body, captureLimit+1))

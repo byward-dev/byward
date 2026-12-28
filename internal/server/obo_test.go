@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/broker"
 	"github.com/byward-dev/byward/internal/config"
 	"github.com/byward-dev/byward/internal/downstream"
@@ -280,6 +281,10 @@ func TestDownstreamRefusalsAreAnsweredInTheProxysName(t *testing.T) {
 			if audit, ok := auditRecord(t, logs, "downstream_token_refused"); !ok || !strings.Contains(logs, c.logWant) || !strings.Contains(audit, c.auditWant) ||
 				strings.Count(logs, `"event":"downstream_token_refused"`) != 1 {
 				t.Fatalf("logs lack %s, or exactly one audit record with %s (got %q):\n%s", c.logWant, c.auditWant, audit, logs)
+			}
+			// The request itself failed too, over its 200 (#1261).
+			if r := auditRecords(t, logs, audit.MCPRequestHandled); len(r) != 1 || r[0]["outcome"] != audit.Failure || r[0]["reason"] != "downstream_token_refused" {
+				t.Errorf("mcp_request_handled records %v, want one failure, downstream_token_refused", r)
 			}
 			// No token in the log: not the proxy's access token, nor any JWT (the identity assertion
 			// and the IdP token included).

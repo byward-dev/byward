@@ -225,6 +225,15 @@ What changed in each byward release, for the operators who run it. The format fo
   unchanged but for one rare case: a call that waited for its client's answer, whose result another
   replica passed back through the store and which cannot be opened, is answered that its upstream is
   temporarily unavailable, not `-32602` expired. Not breaking: the record gains information.
+- **A request the upstream refuses, times out on or exits on is audited as a failure** ([#1261](https://github.com/byward-dev/byward/issues/1261)).
+  byward answers such a request itself, mostly over HTTP 200, and its `mcp_request_handled` record had
+  `outcome` `success`, in direct and gateway mode. It now has `outcome` `failure` and `reason`
+  `upstream_refused` (the upstream's 401 or 403), `upstream_timeout`, `upstream_exited` (its stdio
+  process exited), or `downstream_token_refused` when byward got no downstream token for it. An alert on
+  `mcp_request_handled` failures may count more than before. The client's answer is unchanged but for one
+  rare case: when the store fails as a client answers a waiting gateway call at the replica holding it,
+  the client is told that the upstream is temporarily unavailable, not `-32602` expired, and may send the
+  same answer again. Not breaking: the record gains information.
 
 ### Security
 

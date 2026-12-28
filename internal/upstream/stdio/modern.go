@@ -410,7 +410,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 			// keeps serving its other requests.
 			c.cancel(q)
 			c.log.ErrorContext(r.Context(), "upstream did not answer in time", "reason", "no answer within "+c.timeout.String())
-			answer.MarkProxyAnswer(r.Context())
+			answer.MarkProxyAnswer(r.Context(), answer.FailedTimeout)
 			_ = out.Write(answer.Timeout(method, q.id))
 			return
 		case <-c.ended:
@@ -451,8 +451,18 @@ func exitAnswer(ctx context.Context, q *modernRequest, chosen bool) []byte {
 	if q.listen && chosen {
 		return answer.ListenComplete(q.id)
 	}
-	answer.MarkProxyAnswer(ctx)
+	answer.MarkProxyAnswer(ctx, exitFailure(chosen))
 	return answer.Error(q.id, mcpmessage.CodeInternalError, "upstream process exited")
+}
+
+// exitFailure is why a request failed whose process ended before answering it: none when byward chose
+// to end the process (retire). With a request waiting that is only the client's own DELETE of its
+// session or byward's shutdown: a cap or the idle timeout never ends a process with one.
+func exitFailure(chosen bool) string {
+	if chosen {
+		return ""
+	}
+	return answer.FailedExited
 }
 
 func (c *userConn) register(id, token []byte, logs, listen bool) *modernRequest {

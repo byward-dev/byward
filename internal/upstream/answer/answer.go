@@ -107,9 +107,37 @@ type proxyAnswerKey struct{}
 // process exited on. Such an answer says nothing of the upstream's era, nor that it refused an
 // initialize (#1205). The stdio bridge's 400 for a process its own probe found to be 2025-11-25 is
 // not marked: it tells the era.
-func MarkProxyAnswer(ctx context.Context) {
+//
+// reason is why the request failed (a Failed* reason), for the sender that asked for it
+// (WatchFailure), since the answer's status may be 200; empty for one that is no failure.
+func MarkProxyAnswer(ctx context.Context, reason string) {
 	if ours, ok := ctx.Value(proxyAnswerKey{}).(*atomic.Bool); ok {
 		ours.Store(true)
+	}
+	if failed, ok := ctx.Value(failureKey{}).(*atomic.Value); ok && reason != "" {
+		failed.Store(reason)
+	}
+}
+
+// Why byward answered a request in its upstream's place: a closed set, for the audit's reason (#1261).
+const (
+	FailedRefused         = "upstream_refused"         // the upstream answered it 401 or 403
+	FailedTimeout         = "upstream_timeout"         // the upstream did not answer it in time
+	FailedExited          = "upstream_exited"          // its stdio process exited before answering it
+	FailedDownstreamToken = "downstream_token_refused" // no downstream token could be had for it, so it was not relayed
+)
+
+// failureKey marks a request whose sender asked to learn why byward answered it in its upstream's
+// place (WatchFailure).
+type failureKey struct{}
+
+// WatchFailure returns ctx for a request whose failure failure then reports (MarkProxyAnswer): a
+// Failed* reason, or empty for a request that did not fail so.
+func WatchFailure(ctx context.Context) (_ context.Context, failure func() string) {
+	failed := &atomic.Value{}
+	return context.WithValue(ctx, failureKey{}, failed), func() string {
+		reason, _ := failed.Load().(string)
+		return reason
 	}
 }
 

@@ -627,7 +627,9 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		cancel()
 		return response{}, false, err
 	}
-	x := &exchange{st: st, c: c, s: s, id: id, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
+	watched, failure := answer.WatchFailure(sub.Context()) // this request's own, never one sent on its way (postAck)
+	sub = sub.WithContext(watched)
+	x := &exchange{st: st, failure: failure, c: c, s: s, id: id, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
 		limit: limit, events: make(chan event, 2), resume: make(chan struct{}, 1)}
 	if mayPark {
 		x.unbind = context.AfterFunc(req.r.Context(), cancel)
@@ -642,11 +644,11 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 		x.close(nil)
 		return response{}, true, nil
 	case x.sw.status == 0:
-		_, err = x.finish(event{err: errNoAnswer})
-		return response{}, false, err
+		res, err = x.finish(event{err: errNoAnswer})
+		return res, false, err
 	case x.sw.status != http.StatusOK:
-		_, err = x.finish(event{err: fmt.Errorf("it answered HTTP %d", x.sw.status)})
-		return response{}, false, err
+		res, err = x.finish(event{err: fmt.Errorf("it answered HTTP %d", x.sw.status)})
+		return res, false, err
 	}
 	go x.read(mayPark)
 	ev := x.next()
@@ -677,6 +679,7 @@ type exchange struct {
 	held    bool                                    // the session is held for it (send): freed when it ends
 	sw      *stream
 	limit   int64
+	failure func() string // why byward answered it in the upstream's place (answer.WatchFailure)
 	handled chan struct{} // closed once the upstream's handler returned
 	events  chan event    // the reader's: an ask, then the answer; room for both, so the reader never blocks on a call that ended
 	resume  chan struct{} // the client's answer went to the upstream: the reader goes on
@@ -781,13 +784,14 @@ func (x *exchange) answer(id, result json.RawMessage) error {
 // finish is the call's answer from ev, once its stream is closed.
 func (x *exchange) finish(ev event) (response, error) {
 	x.close(ev.err)
+	res := ev.res
+	res.failed = x.failure()
 	if ev.err != nil {
 		if x.sw.over.Load() { // an answer read within the bound stands, whatever the upstream writes after it
-			return response{}, fmt.Errorf("%w: its answer is over %d bytes", errOverLimit, x.limit)
+			return res, fmt.Errorf("%w: its answer is over %d bytes", errOverLimit, x.limit)
 		}
-		return response{}, ev.err
+		return res, ev.err
 	}
-	res := ev.res
 	if res.Result != nil {
 		res.Result = complete(res.Result)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 // handled is what the layers after auditRequests learn of a request, for its mcp_request_handled
@@ -35,8 +36,9 @@ type handled struct {
 	// stateReason is why a call's requestState of byward's resumed nothing (a gateway.State* reason),
 	// which the record gives as request_state_<stateReason> (#1184); empty for any other request.
 	stateReason string
-	// failed is why a call was answered that its upstream is unavailable (a gateway.Failed* reason,
-	// #1252); empty for any other request.
+	// failed is why byward answered the request in its upstream's place (an answer.Failed* reason,
+	// #1261), or, in a gateway resource, answered a call that its upstream is unavailable (a
+	// gateway.Failed* reason, #1252); empty for any other request.
 	failed string
 }
 
@@ -61,6 +63,17 @@ func recordMinted(ctx context.Context, jti string) {
 // holding its call refused it is dropped (#1184).
 func (h *handled) stateRefused(k *gateway.Kind, reason string) {
 	h.kind, h.upstream, h.routed, h.rule, h.stateReason = k, "", "", "", reason
+}
+
+// answered records reason, why byward answered the request in its upstream's place, if it did. In a
+// gateway resource the request reaches several upstreams, a list all of them, so there the gateway
+// says which failure is the call's own (gateway.Config.Failed).
+func (h *handled) answered(reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.read {
+		h.failed = reason
+	}
 }
 
 // fill sets e's fields from what was learnt of the request.
@@ -113,8 +126,9 @@ func auditedMethods(cfg *config.Config) func(method string) bool {
 // authentication), what its headers claim it asks (Mcp-Method, and Mcp-Name as audit.MCPName shows
 // it), the assertion's jti, the status sent and how long it took. It reads no body (ADR-0021 §1).
 // A response cut off after its headers is recorded with its status and why (error_type), as the
-// request line is. The outcome is a failure for a status of 400 or more, but for a request ended by
-// the proxy's shutdown or by its client going away. idp is the IdP's name. A nil audited records nothing.
+// request line is. The outcome is a failure for a status of 400 or more, and for a request byward
+// answered in its failed upstream's place, whatever the status, with why (answer.WatchFailure); but
+// not for a request ended by the proxy's shutdown or by its client going away. idp is the IdP's name. A nil audited records nothing.
 func auditRequests(rec *audit.Log, idp string, audited func(method string) bool, next http.Handler) http.Handler {
 	if audited == nil {
 		return next
@@ -127,13 +141,17 @@ func auditRequests(rec *audit.Log, idp string, audited func(method string) bool,
 		}
 		start := time.Now()
 		facts := &handled{}
-		r = r.WithContext(context.WithValue(r.Context(), handledKey{}, facts))
+		ctx, failure := answer.WatchFailure(context.WithValue(r.Context(), handledKey{}, facts))
+		r = r.WithContext(ctx)
 		logging.Observe(w, r, next, func(status int, cut logging.CutOff) {
 			e := audit.Event{Name: audit.MCPRequestHandled, Outcome: audit.Success, MCPMethod: method,
 				MCPName: audit.MCPName(method, r.Header.Get("Mcp-Name")), Status: status,
 				DurationMS: time.Since(start).Milliseconds(), ErrorType: string(cut)}
-			if status >= http.StatusBadRequest && !shutdown.Ended(r.Context()) { // its 503 or 499 is no failure
-				e.Outcome = audit.Failure
+			if !shutdown.Ended(r.Context()) { // its 503 or 499 is no failure
+				if status >= http.StatusBadRequest {
+					e.Outcome = audit.Failure
+				}
+				facts.answered(failure())
 			}
 			facts.fill(&e)
 			if id, ok := resource.IdentityFrom(r.Context()); ok {

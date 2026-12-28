@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -280,8 +281,16 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		g.relayAnswer(w, req, k, c, rule, result) // relay.go
 		return
 	}
-	if !g.spend(req.r.Context(), c) {
+	switch err := g.spend(req.r.Context(), c); {
+	case errors.Is(err, store.ErrConsumed):
 		g.refuseState(w, req, k, StateExpired)
+		return
+	case err != nil: // as an answer the store did not take, at another replica (relayAnswer): the call stays parked
+		g.c.Log.WarnContext(req.r.Context(), "gateway relay: a round not spent", "upstream", c.Upstream, "error", err)
+		if g.c.Routed != nil {
+			g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
+		}
+		g.fail(w, req, k, c.Upstream, FailedUnavailable)
 		return
 	}
 	p := g.parks.take(c.Park, c.Round)
@@ -294,42 +303,47 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
 	}
 	links := func(res response) response { return g.prefixLinks(req, k, p.upstream, res) }
-	out, ok := g.proceed(req.r.Context(), req.r, p, result, req.id, links)
-	if !ok { // never busy: the answer goes on the call's own in-flight slot (WithinCall)
-		g.fail(w, req, k, p.upstream, FailedUnavailable)
+	out, failed := g.proceed(req.r.Context(), req.r, p, result, req.id, links)
+	if out == nil { // never busy: the answer goes on the call's own in-flight slot (WithinCall)
+		g.fail(w, req, k, p.upstream, failed)
 		return
 	}
+	g.failed(req, k, failed)
 	writeJSON(w, http.StatusOK, out)
 }
 
 // proceed sends result, the client's answer, to p's upstream for its elicitation, and is the answer
-// to the request id: the call's result or its next round's input request; false when the upstream
-// failed it or its next round could not be parked, for its caller to answer unavailable. ctx is the call's now: the resuming request's,
+// to the request id: the call's result or its next round's input request; nil when the upstream
+// failed it or its next round could not be parked, for its caller to answer unavailable. failed is
+// why the call failed, when it did, with an answer or without (route's reasons). ctx is the call's now: the resuming request's,
 // or at the replica holding a call whose answer came through the store relay, the round's
 // (relay.go); r is the request it is bound to, for the record of a request of the upstream's
 // refused. links prefixes the result's resource links for the caller's request (links.go); nil
 // leaves them for the replica the request reached, which has it.
-func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, result, id json.RawMessage, links func(response) response) ([]byte, bool) {
+func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, result, id json.RawMessage, links func(response) response) (out []byte, failed string) {
 	x := p.x
 	x.client, x.r, x.unbind = ctx, r, context.AfterFunc(ctx, x.cancel) // the call is this request's now
 	if err := x.answer(p.elicitID, result); err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
 		x.stop()
-		return nil, false
+		return nil, FailedUnavailable
 	}
 	ev := x.next()
 	if ev.ask != nil {
-		return g.hold(ctx, p, ev.ask, id)
+		if out, ok := g.hold(ctx, p, ev.ask, id); ok {
+			return out, ""
+		}
+		return nil, FailedUnavailable
 	}
 	res, err := x.finish(ev)
 	if err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
-		return nil, false
+		return nil, cmp.Or(res.failed, FailedUnavailable)
 	}
 	if links != nil {
 		res = links(res)
 	}
-	return res.withID(id), true
+	return res.withID(id), res.failed
 }
 
 // withdraw ends the call c resumes, which the tool permissions refused: here, it is taken and

@@ -1,6 +1,6 @@
 # ADR-0025: Upstream refusals are answered as JSON-RPC responses
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-29 (§6)
 - Date: 2026-11-06
 - Issue: #48 (follow-up to the slice 1.1 review)
 
@@ -48,7 +48,9 @@ headers are dropped, and:
      `data.upstreamStatus`.
 5. **If the `id` can't be read** (a batch, a truncated copy, or not JSON-RPC): 502.
 6. **Every case** is logged at error level with the request ID, the upstream status and a hint
-   (check the upstream credential, or the roles it requires).
+   (check the upstream credential, or the roles it requires). _Amended 2026-12-29 (#1261):_ and its
+   audit record, `mcp_request_handled`, is a failure with reason `upstream_refused`, whatever status the
+   client gets, also when the answer relayed is the upstream's own JSON-RPC one (ADR-0021 §3).
 
 To answer with the right `id`, the relay keeps a bounded copy (64 KiB) of each request body as it
 streams to the upstream, and parses it only on this path. The upstream body is always closed, after
