@@ -85,28 +85,23 @@ var containerClients = map[string]containerClient{
 		// It sends HTTP Basic unencoded, not as RFC 6749 §2.3.1 asks; byward compares the secret as
 		// sent too (#1001), and every row's secret has + and %.
 		defaultAud: true},
-	// mcp 2.3.0 (requirements.txt, hashes, wheels only). It sends the method its client record
-	// names (OAuthContext.prepare_token_auth).
+	// mcp 2.4.1 (requirements.txt, hashes, wheels only), through mcp.client.oauth, which replaces
+	// the deprecated OAuthClientProvider (mcp 2.4.0, python-sdk#4136). A pre-registered
+	// RegisteredClient sends the method it names (src/mcp/client/oauth/_token_endpoint.py L125-128);
+	// with an assertion_provider it sends private_key_jwt on the code exchange and on each refresh,
+	// the SDK calling the provider with the authorization server's issuer as the audience (L112-115).
+	// So its private_key_jwt row's aud is the issuer alone: the credentials file's audience goes
+	// unused (client.py), which RFC 10070 §4 makes the only value allowed and byward accepts (#997,
+	// #1062). Before 2.4.0 the SDK signed one only for client_credentials (python-sdk#4145).
 	"PythonSDK": {dir: "python", image: pythonImage,
 		install: []string{"pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--require-hashes", "--no-deps",
 			"--only-binary", ":all:", "--target", "/w/site", "-r", "requirements.txt"},
 		run: func(u, id, credentials string, port int, text string) []string {
 			return append([]string{"python", "client.py", u, id, strconv.Itoa(port), text}, nonEmpty(credentials)...)
 		},
-		env:   []string{"PYTHONPATH=/w/site"},
-		sends: map[string]string{"none": "none", "client_secret_basic": "client_secret_basic", "client_secret_post": "client_secret_post"},
-		// mcp 2.3.0 has no private_key_jwt for authorization_code (#1063):
-		// - PrivateKeyJWTOAuthProvider only builds a client_credentials request
-		//   (src/mcp/client/auth/extensions/client_credentials.py L378-380, L396-401), which byward
-		//   refuses (ADR-0022).
-		// - OAuthClientProvider, the authorization_code flow, "holds no key to sign a
-		//   private_key_jwt assertion" and refuses a registration that assigns it
-		//   (src/mcp/client/auth/oauth2.py L64-L107).
-		// The assertion's aud would be the metadata's issuer as published: OAuthMetadata keeps an
-		// empty path (url_preserve_empty_path, src/mcp/shared/auth.py L206), so no "/" is added.
-		skips: map[string]string{"private_key_jwt": "Python SDK mcp 2.3.0 signs a private_key_jwt assertion only for the client_credentials grant " +
-			"(PrivateKeyJWTOAuthProvider), which byward refuses; its authorization_code flow (OAuthClientProvider) signs none " +
-			"(modelcontextprotocol/python-sdk#4145)"},
+		env: []string{"PYTHONPATH=/w/site"},
+		sends: map[string]string{"none": "none", "client_secret_basic": "client_secret_basic", "client_secret_post": "client_secret_post",
+			"private_key_jwt": "private_key_jwt"},
 		refreshes: true},
 	// @modelcontextprotocol/inspector 2.12.0 (package-lock.json), its CLI's own OAuth sign-in. Its
 	// OAuth runs on the v2 SDK (@modelcontextprotocol/client 2.3.1), a second client code path.
