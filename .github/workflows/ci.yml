@@ -187,6 +187,11 @@ jobs:
       - run: mise run test:invariants
         env:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
+      # The one test that needs root, to mount a read-only tmpfs. `mise run test` skips it as the
+      # runner's user, so this step runs it with sudo and fails unless it passed.
+      - run: mise run test:root
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
 
   # The unit tests again, built with the FIPS 140-3 variant's module and run in FIPS 140-3 mode
   # (`test:fips`; ADR-0019, #190). Docs-only changes skip it: the docs-reading tests run in `test`.

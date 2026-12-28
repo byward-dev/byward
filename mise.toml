@@ -108,7 +108,7 @@ run = "sh scripts/helm-kind.sh"
 
 [tasks."test:scripts"]
 description = "Table tests for the release and CI shell scripts (no network, no Docker)"
-run = ["sh scripts/docs-lint_test.sh", "sh scripts/posture-tests-check_test.sh", "sh scripts/dependency-table-check_test.sh", "sh scripts/ci-docs-only_test.sh", "sh scripts/test-affected_test.sh", "sh scripts/go-version-check_test.sh", "sh scripts/postgres-lane-check_test.sh", "sh scripts/invariant-tests_test.sh", "sh scripts/test-pins-check_test.sh", "sh scripts/conformance/compare_test.sh", "sh scripts/real-entra/run_test.sh", "sh scripts/fuzz/run_test.sh", "sh scripts/bench_test.sh"]
+run = ["sh scripts/docs-lint_test.sh", "sh scripts/posture-tests-check_test.sh", "sh scripts/dependency-table-check_test.sh", "sh scripts/ci-docs-only_test.sh", "sh scripts/test-affected_test.sh", "sh scripts/go-version-check_test.sh", "sh scripts/postgres-lane-check_test.sh", "sh scripts/invariant-tests_test.sh", "sh scripts/root-tests_test.sh", "sh scripts/test-pins-check_test.sh", "sh scripts/conformance/compare_test.sh", "sh scripts/real-entra/run_test.sh", "sh scripts/fuzz/run_test.sh", "sh scripts/bench_test.sh"]
 
 [tasks."test:conformance"]
 description = "MCP conformance server suite for each pinned spec revision (scripts/conformance/run.sh), direct vs through --insecure-no-auth in a pinned node container; results must match (needs Docker)"
@@ -178,6 +178,11 @@ extends = "go-test"
 [tasks."test:invariants"]
 description = "Every test the security posture's invariants cite, run with -v, failing unless each passed: a skip or a test that did not run fails, and a cited PostgreSQL test must be in test:postgres (scripts/invariant-tests.sh). For CI's Linux test job: elsewhere the Linux-only tests count as not run"
 run = "sh scripts/invariant-tests.sh"
+extends = "go-test"
+
+[tasks."test:root"]
+description = "The test that mounts a read-only tmpfs, run as root with sudo, failing unless it passed: everywhere else it skips (scripts/root-tests.sh). For CI's Linux test job"
+run = "sh scripts/root-tests.sh"
 extends = "go-test"
 
 [tasks."test:integration"]
