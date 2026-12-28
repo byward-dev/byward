@@ -334,48 +334,50 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 		want       string // the whole refusal; "" for planned
 	}
 	cases := []row{
-		{"a script in its own :rw path", rw, nil, false, []string{"/bin/sh", script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a script in its own :rw path", rw, nil, false, []string{"/bin/sh", script}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"the command in its own :rw path", rw, nil, false, []string{server}, nil, "the command runs " + server + inShared},
-		{"an executable argument without an extension", rw, nil, false, []string{"/bin/sh", "-c", "true", tool}, nil, "the argument " + tool + " is executable" + inShared},
-		{"a script after flags", nil, rw, false, []string{"/bin/sh", "-u", "--flag", script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
-		{"a script in another resource's :rw path", nil, rw, false, []string{"/bin/sh", script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
-		{"a script in a gateway upstream's :rw path", nil, rw, true, []string{"/bin/sh", script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
+		{"an executable argument without an extension", rw, nil, false, []string{"/bin/sh", "-c", "true", tool}, nil, "argument 3 of BYWARD_UPSTREAM_COMMAND is executable" + inShared},
+		{"a script after flags", nil, rw, false, []string{"/bin/sh", "-u", "--flag", script}, nil, "argument 3 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a script in another resource's :rw path", nil, rw, false, []string{"/bin/sh", script}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a script in a gateway upstream's :rw path", nil, rw, true, []string{"/bin/sh", script}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"a script listed :rw itself", []config.IsolationPath{{Path: script, Write: true}}, nil, false, []string{"/bin/sh", script}, nil,
-			"the argument " + script + " is named as a script (.js), which is inside " + script + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix},
+			"argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js), which is inside " + script + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix},
 		{"found on the operator's PATH, in another's :rw path", nil, rw, false, []string{"shared-server"}, map[string]string{"PATH": bin},
 			"the command, found on the PATH from the upstream environment (not shown), is inside a path BYWARD_STDIO_ISOLATION_PATHS" + suffix},
-		{"a script through a link in a :rw path", rw, nil, false, []string{"/bin/sh", scriptLink}, nil, "the argument " + scriptLink + " is named as a script (.sh)" + inShared},
-		{"a link without an extension to a script", rw, nil, false, []string{"/bin/sh", current}, nil, "the argument " + current + " is named as a script (.js)" + inShared},
-		{"a link outside a :rw path to a script inside it", rw, nil, false, []string{"/bin/sh", entry}, nil, "the argument " + entry + " is named as a script (.js)" + inShared},
-		{"a linked directory to a link in a :rw path", rw, nil, false, []string{"/bin/sh", linkToLink}, nil, "the argument " + linkToLink + " is named as a script (.sh)" + inShared},
-		{"a chain of links whose middle one is in a :rw path", rw, nil, false, []string{"/bin/sh", argChain}, nil, "the argument " + argChain + " is named as a script (.js)" + inShared},
-		{"a relative chain of links whose middle one is in a :rw path", rw, nil, false, []string{"/bin/sh", relChain}, nil, "the argument " + relChain + " is named as a script (.js)" + inShared},
+		{"a script through a link in a :rw path", rw, nil, false, []string{"/bin/sh", scriptLink}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.sh)" + inShared},
+		{"a link without an extension to a script", rw, nil, false, []string{"/bin/sh", current}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a link outside a :rw path to a script inside it", rw, nil, false, []string{"/bin/sh", entry}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a linked directory to a link in a :rw path", rw, nil, false, []string{"/bin/sh", linkToLink}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.sh)" + inShared},
+		{"a chain of links whose middle one is in a :rw path", rw, nil, false, []string{"/bin/sh", argChain}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a relative chain of links whose middle one is in a :rw path", rw, nil, false, []string{"/bin/sh", relChain}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"the command through a chain of links via a :rw path", rw, nil, false, []string{cmdChain}, nil, "the command runs " + cmdChain + inShared},
-		{"a script under a chain of directory links via a :rw path", rw, nil, false, []string{"/bin/sh", filepath.Join(dirChain, "lib.js")}, nil, "the argument " + filepath.Join(dirChain, "lib.js") + " is named as a script (.js)" + inShared},
-		{"a chain of 30 links outside a :rw path before one in it", rw, nil, false, []string{"/bin/sh", deepStart}, nil, "the argument " + deepStart + " is named as a script (.sh)" + inShared},
-		{"a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", dotDot}, nil, "the argument " + dotDot + " is named as a script (.js)" + inShared},
-		{"a link whose relative target has a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", viaRel}, nil, "the argument " + viaRel + " is named as a script (.js)" + inShared},
-		{"a relative script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "server.js"}, nil, "the argument " + filepath.Join(wd, "server.js") + " is named as a script (.js)" + inShared},
-		{"a ./ script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "./server.js"}, nil, "the argument " + wd + "/./server.js is named as a script (.js)" + inShared},
-		{"a relative argument whose .. steps up from where the linked working directory leads, in a :rw path", rw, nil, false, []string{"/bin/sh", "../tools/server.js"}, nil, "the argument " + wd + "/../tools/server.js is named as a script (.js)" + inShared},
-		{"a script given as a relative --flag=path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=server.js"}, nil, "the argument " + wd + "/server.js is named as a script (.js)" + inShared},
-		{"a script given as a ./ --flag=path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--require=./server.js"}, nil, "the argument " + wd + "/./server.js is named as a script (.js)" + inShared},
+		{"a script under a chain of directory links via a :rw path", rw, nil, false, []string{"/bin/sh", filepath.Join(dirChain, "lib.js")}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a chain of 30 links outside a :rw path before one in it", rw, nil, false, []string{"/bin/sh", deepStart}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.sh)" + inShared},
+		{"a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", dotDot}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a link whose relative target has a .. after a link into a :rw path", rw, nil, false, []string{"/bin/sh", viaRel}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a relative script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "server.js"}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a ./ script argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "./server.js"}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a relative argument whose .. steps up from where the linked working directory leads, in a :rw path", rw, nil, false, []string{"/bin/sh", "../tools/server.js"}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a script given as a relative --flag=path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=server.js"}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a script given as a ./ --flag=path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--require=./server.js"}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"a relative command whose .. steps up from where the linked working directory leads, in a :rw path", rw, nil, false, []string{"../bin/shared-server"}, nil, "the command runs " + wd + "/../bin/shared-server" + inShared},
-		{"a script given as a --flag=/path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=" + script}, nil, "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a script given as a --flag=/path argument, in a :rw path", rw, nil, false, []string{"/bin/sh", "--script=" + script}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a relative script after other arguments, in a :rw path", rw, nil, false, []string{"/bin/sh", "-u", "app.db", "server.js"}, nil, "argument 3 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a --flag=path script after other arguments, in a :rw path", rw, nil, false, []string{"/bin/sh", "-u", db, "--script=server.js"}, nil, "argument 3 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"a relative data argument in byward's working directory, in a :rw path", rw, nil, false, []string{"/bin/sh", "app.db", "--db=" + db}, nil, ""},
 		{"an executable FIFO in a :rw path", rw, nil, false, []string{"/bin/sh", fifo}, nil, ""},
-		{"a FIFO named as a script in a :rw path", rw, nil, false, []string{"/bin/sh", fifoScript}, nil, "the argument " + fifoScript + " is named as a script (.py)" + inShared},
-		{"a script name in a :rw path linking to a FIFO outside", rw, nil, false, []string{"/bin/sh", fifoLink}, nil, "the argument " + fifoLink + " is named as a script (.js)" + inShared},
+		{"a FIFO named as a script in a :rw path", rw, nil, false, []string{"/bin/sh", fifoScript}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.py)" + inShared},
+		{"a script name in a :rw path linking to a FIFO outside", rw, nil, false, []string{"/bin/sh", fifoLink}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"an executable socket in a :rw path", sockRW, nil, false, []string{"/bin/sh", sock}, nil, ""},
 		{"a socket named as a script in a :rw path", sockRW, nil, false, []string{"/bin/sh", sockScript}, nil,
-			"the argument " + sockScript + " is named as a script (.js), which is inside " + sockets + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix},
-		{"a script named through a link to the :rw path's parent", rw, nil, false, []string{"/bin/sh", parentArg}, nil, "the argument " + parentArg + " is named as a script (.js)" + inShared},
+			"argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js), which is inside " + sockets + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix},
+		{"a script named through a link to the :rw path's parent", rw, nil, false, []string{"/bin/sh", parentArg}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"the command through a link in a :rw path", rw, nil, false, []string{shellLink}, nil, "the command runs " + shellLink + inShared},
 		{"a script under a linked directory in a :rw path", nil, rw, false, []string{"/bin/sh", filepath.Join(libLink, "lib.js")}, nil,
-			"the argument " + filepath.Join(libLink, "lib.js") + " is named as a script (.js)" + inShared},
+			"argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"a script in a :rw path given through a link", []config.IsolationPath{{Path: sharedLink, Write: true}}, nil, false, []string{"/bin/sh", script}, nil,
-			"the argument " + script + " is named as a script (.js), which is inside " + sharedLink + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix},
-		{"a script given through a link into a :rw path", nil, rw, false, []string{"/bin/sh", linkIntoShared}, nil, "the argument " + linkIntoShared + " is named as a script (.js)" + inShared},
+			"argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js), which is inside " + sharedLink + ", which BYWARD_STDIO_ISOLATION_PATHS" + suffix},
+		{"a script given through a link into a :rw path", nil, rw, false, []string{"/bin/sh", linkIntoShared}, nil, "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"a data file in a :rw path", nil, rw, false, []string{"/bin/sh", "--db-path", db}, nil, ""},
 		{"a directory argument in a :rw path", nil, rw, false, []string{"/bin/sh", "-c", "true", tools}, nil, ""},
 		{"code under a read-only extra path", []config.IsolationPath{{Path: shared}}, nil, false, []string{"/bin/sh", script, tool}, nil, ""},
@@ -385,7 +387,7 @@ func TestACommandOrCodeInsideAnIsolatedUpstreamsReadWritePathIsRefusedUnderAutoA
 	for _, ext := range []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".pyc", ".pyz", ".sh", ".bash", ".zsh", ".rb", ".pl", ".php", ".jar", ".wasm", ".dll", ".tsx", ".jsx", ".PY", ".Js"} {
 		named := fileIn(t, tools, "code"+ext)
 		cases = append(cases, row{"an argument named " + ext, nil, rw, false, []string{"/bin/sh", named}, nil,
-			"the argument " + named + " is named as a script (" + ext + ")" + inShared})
+			"argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (" + ext + ")" + inShared})
 		outside := fileIn(t, beside, "code"+ext)
 		cases = append(cases, row{"an argument named " + ext + " outside every :rw path", nil, rw, false, []string{"/bin/sh", outside}, nil, ""})
 	}
@@ -439,11 +441,11 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 		host      isolationHost
 		want      string // the whole refusal; "" for planned
 	}{
-		{"a script in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
-		{"a relative script in byward's working directory, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "server.js"}, testHost(t, 9), "the argument " + wd + "/server.js is named as a script (.js)" + inShared},
-		{"a script given as a relative --flag=path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=server.js"}, testHost(t, 9), "the argument " + wd + "/server.js is named as a script (.js)" + inShared},
+		{"a script in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", script}, testHost(t, 9), "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a relative script in byward's working directory, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "server.js"}, testHost(t, 9), "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
+		{"a script given as a relative --flag=path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=server.js"}, testHost(t, 9), "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"a relative command whose .. steps up from where the linked working directory leads, in an isolated upstream's :rw path", nil, "auto", []string{"../" + filepath.Base(shared) + "/shared-server"}, testHost(t, 9), "the command runs " + wd + "/../" + filepath.Base(shared) + "/shared-server" + inShared},
-		{"a script given as a --flag=/path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=" + script}, testHost(t, 9), "the argument " + script + " is named as a script (.js)" + inShared},
+		{"a script given as a --flag=/path argument, in an isolated upstream's :rw path", nil, "auto", []string{"/bin/sh", "--script=" + script}, testHost(t, 9), "argument 1 of BYWARD_UPSTREAM_COMMAND is named as a script (.js)" + inShared},
 		{"the command in an isolated upstream's :rw path", nil, "on", []string{server}, testHost(t, 9), "the command runs " + server + inShared},
 		{"an absolute command whose .. steps up from where a link leads, in an isolated upstream's :rw path", nil, "auto", []string{wd + "/../" + filepath.Base(shared) + "/shared-server"}, testHost(t, 9), "the command runs " + wd + "/../" + filepath.Base(shared) + "/shared-server" + inShared},
 		{"a bare command name that a file in byward's working directory has too", nil, "auto", []string{"sh"}, testHost(t, 9), ""},
@@ -471,8 +473,30 @@ func TestAnUnisolatedUpstreamsCodeInsideAnIsolatedUpstreamsReadWritePathIsRefuse
 	}
 }
 
+// An argument can hold a token, so no refusal prints one (#1255), however it names the file: the operator
+// gets the argument's position and the setting that gave the command.
+func TestACodeRefusalNeverPrintsTheArgument(t *testing.T) {
+	shared := resolved(t, t.TempDir())
+	const secret = "ghp_LK7CANARYLK7CANARYLK7CANARYLK7CANARY0"
+	script, tool := fileIn(t, shared, secret+".js"), executableIn(t, shared, secret)
+	t.Chdir(shared)
+	for _, arg := range []string{script, tool, secret + ".js", "./" + secret, "--token=" + script, "--token=" + secret} {
+		for _, mode := range []string{"off", "auto", "on"} {
+			cfg := isolationCfg(t, mode)
+			u := &cfg.Resources[0].Upstream
+			u.Command = []string{"/bin/sh", "-u", arg}
+			cfg.Resources = append(cfg.Resources, config.Resource{Upstream: config.Upstream{Command: []string{"/bin/sh"}, StdioIsolation: "auto",
+				StdioIsolationPaths: []config.IsolationPath{{Path: shared, Write: true}}}})
+			_, _, err := planIsolation(cfg, u, testHost(t, 9))
+			if err == nil || strings.Contains(err.Error(), "CANARY") || !strings.HasPrefix(err.Error(), "argument 2 of BYWARD_UPSTREAM_COMMAND is ") {
+				t.Errorf("%s, %s: %v, want a refusal of argument 2 of BYWARD_UPSTREAM_COMMAND that does not print it", mode, arg, err)
+			}
+		}
+	}
+}
+
 // A refusal for another resource's :rw path names that resource's key as the resources file gives it,
-// not the flat setting.
+// not the flat setting, and so does the name of the command whose argument it refuses.
 func TestACodeRefusalNamesTheOtherResourcesSettingAsGiven(t *testing.T) {
 	shared := resolved(t, t.TempDir())
 	script := fileIn(t, shared, "server.js")
@@ -486,7 +510,7 @@ func TestACodeRefusalNamesTheOtherResourcesSettingAsGiven(t *testing.T) {
 	}
 	cfg := loadResourcesFile(t, stdioAuthEnv(t), file)
 	_, _, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9))
-	want := "the argument " + script + " is named as a script (.js), which is inside " + shared + ", which BYWARD_RESOURCES_FILE: resource b: stdio-isolation-paths lists read-write"
+	want := "argument 1 of BYWARD_RESOURCES_FILE: resource a: upstream-command is named as a script (.js), which is inside " + shared + ", which BYWARD_RESOURCES_FILE: resource b: stdio-isolation-paths lists read-write"
 	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("%v, want a refusal starting %q", err, want)
 	}

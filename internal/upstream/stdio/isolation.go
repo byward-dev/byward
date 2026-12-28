@@ -116,6 +116,9 @@ func (m *Manager) launchError(f isolation.Failure, rules []isolation.Rule) error
 // CommandPath is a file or directory the configured command runs from.
 type CommandPath struct {
 	Path string
+	// Arg is the position in the command of what names it: 0 is the command itself, 1 its first
+	// argument, as a message that must not show an argument, which can be a token, names it (#1255).
+	Arg int
 	// Hidden marks the executable found on the PATH the operator env sets, whose directory is secret
 	// (security invariant 2): it is never shown.
 	Hidden bool
@@ -134,12 +137,12 @@ func CommandPaths(argv []string, operatorEnv map[string]string, lookupEnv func(s
 		return nil, fmt.Errorf("stdio: command: %w", err)
 	}
 	out := []CommandPath{{Path: path, Hidden: c.pathHidden}}
-	for _, a := range c.args {
+	for i, a := range c.args {
 		if !filepath.IsAbs(a) || strings.Contains(a, SessionDirPlaceholder) {
 			continue
 		}
 		if _, err := os.Stat(a); err == nil {
-			out = append(out, CommandPath{Path: a})
+			out = append(out, CommandPath{Path: a, Arg: i + 1})
 		}
 	}
 	return out, nil

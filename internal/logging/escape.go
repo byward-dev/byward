@@ -81,9 +81,13 @@ func appendEscapingIgnorable(b, p []byte) []byte {
 	return b
 }
 
+// JSONWriter is w for one JSON document or record per Write, escaped as the JSON log is (jsonEscaper):
+// doctor --json, which can quote what a remote answered, writes its report through it (#1255).
+func JSONWriter(w io.Writer) io.Writer { return jsonEscaper{w} }
+
 // jsonEscaper writes each JSON log line with every rune strconv.IsPrint rejects, such as a Unicode
 // format character (U+202E, U+200B, U+FEFF), or that is default-ignorable (U+034F, #739), as a JSON
-// \uXXXX escape (#690). slog's JSON handler writes those raw, so a terminal would show the line
+// \uXXXX escape (#690). slog's JSON handler, as encoding/json, writes those raw, so a terminal would show the line
 // reordered or with hidden characters; textEscaper does the same for the text handler. The escape is
 // JSON's own, so the line still decodes to the same value, and the same value always logs the same
 // way.
@@ -91,7 +95,7 @@ func appendEscapingIgnorable(b, p []byte) []byte {
 // It rewrites encoded bytes, which is safe because every JSON structural byte is ASCII: a rune at or
 // above U+0080 can only be inside a string. It relies on slog writing each record in one Write, as
 // JSONHandler.Handle documents (Go 1.27.4, log/slog/handler.go:321), and as valid UTF-8 (slog writes
-// an invalid byte as U+FFFD). A byte that does not decode, as half of a rune split across two
+// an invalid byte as U+FFFD); json.Encoder.Encode does both too. A byte that does not decode, as half of a rune split across two
 // Writes would be, is written through unchanged.
 type jsonEscaper struct{ w io.Writer }
 

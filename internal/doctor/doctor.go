@@ -111,12 +111,13 @@ func (r Report) WriteText(w io.Writer) {
 	}
 }
 
-// WriteJSON prints the report as one JSON document.
+// WriteJSON prints the report as one JSON document, with what WriteText escapes in a message or fix
+// written as JSON's own \u escapes, so it decodes to the same text (#1255).
 func (r Report) WriteJSON(w io.Writer) error {
 	if r.Checks == nil {
 		r.Checks = []Result{}
 	}
-	enc := json.NewEncoder(w)
+	enc := json.NewEncoder(logging.JSONWriter(w))
 	enc.SetIndent("", "  ")
 	return enc.Encode(r)
 }

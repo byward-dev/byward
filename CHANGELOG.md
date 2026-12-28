@@ -160,6 +160,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
+- **`byward doctor --json` escapes control and invisible characters** ([#1255](https://github.com/byward-dev/byward/issues/1255)).
+  A bidirectional mark, a C1 control or an invisible character in what the IdP, or whatever answered
+  at the public URL, sent was printed raw, so a terminal could show the report reordered or with
+  text hidden. Each is now a JSON `\uXXXX` escape, as in the JSON log: the document decodes to the
+  same text. `jq -r` decodes it again, so its output is still the raw text. The text report already
+  escaped them.
 - **A gateway resource's cached lists age out, and its once-only warnings are capped** ([#1208](https://github.com/byward-dev/byward/pull/1208), [#1169](https://github.com/byward-dev/byward/issues/1169)).
   A caller's cached list of an upstream, up to 1000 items and 4 MiB, was dropped only past 10,000
   lists, so the cache grew with distinct callers and never shrank: a list is now dropped an hour

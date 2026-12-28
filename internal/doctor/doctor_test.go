@@ -89,6 +89,27 @@ func TestWriteTextEscapesWhatATerminalWouldNotShowAsItself(t *testing.T) {
 	}
 }
 
+// The JSON report escapes the same characters as JSON's own \u escapes, so the document shows none of
+// them raw and a program still reads back the text as it was (#1255).
+func TestWriteJSONEscapesWhatATerminalWouldNotShowAsItself(t *testing.T) {
+	message, fix := "resource is \"https://a.example/\u202emcp\u3164\x1b[2J\x7f\"", "route\u0085 it, caf\u00e9 \U000e0041"
+	var b bytes.Buffer
+	if err := (Report{Checks: []Result{{Class: ClassProxy, Name: "metadata", Status: Fail, Message: message, Fix: fix}}}).WriteJSON(&b); err != nil {
+		t.Fatal(err)
+	}
+	got := b.String()
+	if !strings.Contains(got, `"message": "resource is \"https://a.example/\u202emcp\u3164\u001b[2J\u007f\""`) || !strings.Contains(got, `"fix": "route\u0085 it, café \udb40\udc41"`) {
+		t.Errorf("JSON %q, want each character a terminal would not show written as a \\u escape", got)
+	}
+	var back Report
+	if err := json.Unmarshal(b.Bytes(), &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Checks) != 1 || back.Checks[0].Message != message || back.Checks[0].Fix != fix {
+		t.Errorf("the JSON decodes to %+q, want message %+q and fix %+q", back.Checks, message, fix)
+	}
+}
+
 func TestSecretExpiryWarnsWithin30DaysAndFailsOnceExpired(t *testing.T) {
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 	cases := []struct {

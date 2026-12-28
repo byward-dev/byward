@@ -321,7 +321,9 @@ directory, which the process inherits (`node server.js`), or the value of a `--f
 argument, absolute or relative (`--script=/srv/shared/x.js`, `--require=./hook.js`); a command
 given as a relative path (`./server`) is read from the working directory too. A command whose path
 has a `..` after a link is checked both as written and with the `..` removed, and refused if either
-is inside a `:rw` path: write the command's real path instead, as `realpath` prints it. Any other file is data
+is inside a `:rw` path: write the command's real path instead, as `realpath` prints it. The refusal
+names an argument by its position, the first after the program being argument 1, and the setting that
+gives the command, never by its text, which can be a token. Any other file is data
 and is allowed, such as `--db-path /srv/shared/app.db` for a server that writes its database, and
 so is a directory argument, such as a filesystem server's root. Keep code on a read-only path, such
 as `/opt/tools`, and `:rw` for data. byward cannot tell code from data in general, so it does not
@@ -331,7 +333,7 @@ once it runs, or a directory the program runs as code: `python /srv/shared/app` 
 `__main__.py`), `node /srv/shared/app` (its `package.json` main or `index.js`), `uv run --directory`,
 `npm --prefix` or `dotnet run --project` pointing there. Don't keep any of those under a `:rw` path
 either. The check reads the file at each start, so a process that makes a data
-file executable there makes the next start refuse, naming the file. Don't run byward with its
+file executable there makes the next start refuse, naming the argument by its position. Don't run byward with its
 working directory inside a `:rw` path: any argument naming an executable file there is refused, so a
 process could create one and block the next start. `byward check --offline` and `doctor` read
 relative paths against their own working directory: run them from the service's. The check reads the mode bits the file system reports, and

@@ -84,7 +84,8 @@ With Landlock available, a stdio command, or an argument that names code (an abs
 path relative to byward's working directory, or a `--flag=` value, or a relative command),
 inside any isolated upstream's `:rw` extra path stops startup, whatever the mode of the upstream
 that runs it, `off` included, and `byward check --offline` reports it,
-naming the path, why it is code and the setting that lists it read-write (#1198). An argument is
+naming the command's path, or the argument by its position (the first after the program is argument
+1, never its text, which can be a token, #1255), why it is code and the setting that lists it read-write (#1198). An argument is
 code when it is executable or named as a script or module (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.py`, `.pyc`, `.pyz`, `.sh`, `.bash`, `.zsh`, `.rb`, `.pl`, `.php`, `.jar`, `.wasm`, `.dll`, `.tsx` or `.jsx`, in any case). This holds for any
 isolated upstream's `:rw` path, another resource's or a gateway upstream's included. With
 `/srv/shared:rw` and `node /srv/shared/tools/server.js`, one upstream process could rewrite

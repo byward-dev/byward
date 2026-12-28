@@ -122,7 +122,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	modeName, pathsName := cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation"), cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-paths")
 	if u.StdioIsolation == "off" {
 		if _, err := h.abi(); err == nil { // without Landlock no process is confined, so none can rewrite more than another
-			if err := refuseRewritable(u, h, writablePaths(cfg, h)); err != nil {
+			if err := refuseRewritable(u, cfg.ValuesOfUpstream(u).CommandNameAsGiven(), h, writablePaths(cfg, h)); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -172,7 +172,7 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	if err := nestedUnderReadWrite(u.StdioIsolationPaths, iso.Paths, pathsName); err != nil {
 		return nil, nil, err
 	}
-	if err := refuseRewritable(u, h, writablePaths(cfg, h)); err != nil {
+	if err := refuseRewritable(u, cfg.ValuesOfUpstream(u).CommandNameAsGiven(), h, writablePaths(cfg, h)); err != nil {
 		return nil, nil, err
 	}
 	defaults := resolvedDefaults(h)
@@ -342,34 +342,22 @@ func commandDirs(u *config.Upstream, h isolationHost, own []ownPath, rules []iso
 
 // refuseRewritable refuses u's command, or a code argument, inside any isolated upstream's read-write
 // extra path (writable, #1198), whatever u's own mode: one confined process could rewrite it, and the
-// next, another user's or an unconfined one, would run it.
-func refuseRewritable(u *config.Upstream, h isolationHost, writable []writablePath) error {
+// next, another user's or an unconfined one, would run it. commandName is the setting that gave the
+// command, as the refusal of an argument names it.
+func refuseRewritable(u *config.Upstream, commandName string, h isolationHost, writable []writablePath) error {
 	paths, err := stdio.CommandPaths(u.Command, u.Env, h.lookup)
 	if err != nil {
 		return nil // the manager refuses the command itself, naming its settings
 	}
-	for i, cp := range paths {
-		if resolved, err := h.resolve(cp.Path); err == nil {
-			if err := rewritable(cp, i == 0, resolved, writable); err != nil { // CommandPaths puts the command first
-				return err
-			}
-		}
-	}
 	wd, _ := os.Getwd()
-	for _, p := range relativePaths(u.Command, wd) {
-		if resolved, err := h.resolve(p.path); err == nil {
-			if err := rewritable(stdio.CommandPath{Path: p.path}, p.command, resolved, writable); err != nil {
+	for _, cp := range append(paths, relativePaths(u.Command, wd)...) {
+		if resolved, err := h.resolve(cp.Path); err == nil {
+			if err := rewritable(cp, commandName, resolved, writable); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// relativePath is a file the command names that CommandPaths leaves out, and whether it is the command.
-type relativePath struct {
-	path    string
-	command bool
 }
 
 // relativePaths are the files argv names that CommandPaths leaves out or reads elsewhere, which the
@@ -379,27 +367,27 @@ type relativePath struct {
 // server.js); and the value of a --flag=value argument, split at the first =, absolute or relative
 // (--require=./hook.js). A relative one is joined to wd, not cleaned, so the walk takes its .. from
 // where a linked directory leads, as the kernel does. Without wd only absolute values are returned.
-func relativePaths(argv []string, wd string) []relativePath {
-	var out []relativePath
-	join := func(p string, command bool) {
+func relativePaths(argv []string, wd string) []stdio.CommandPath {
+	var out []stdio.CommandPath
+	join := func(p string, arg int) {
 		if filepath.IsAbs(p) {
-			out = append(out, relativePath{p, command})
+			out = append(out, stdio.CommandPath{Path: p, Arg: arg})
 		} else if wd != "" {
-			out = append(out, relativePath{wd + string(filepath.Separator) + p, command}) // not cleaned
+			out = append(out, stdio.CommandPath{Path: wd + string(filepath.Separator) + p, Arg: arg}) // not cleaned
 		}
 	}
 	if len(argv) > 0 && strings.ContainsRune(argv[0], filepath.Separator) { // a bare name is found on the PATH
-		join(argv[0], true)
+		join(argv[0], 0)
 	}
-	for _, a := range argv[min(1, len(argv)):] {
-		if strings.Contains(a, stdio.SessionDirPlaceholder) {
+	for i, a := range argv {
+		if i == 0 || strings.Contains(a, stdio.SessionDirPlaceholder) {
 			continue
 		}
 		if _, v, ok := strings.Cut(a, "="); ok && v != "" {
-			join(v, false)
+			join(v, i)
 		}
 		if !filepath.IsAbs(a) {
-			join(a, false)
+			join(a, i)
 		}
 	}
 	return out
@@ -415,18 +403,21 @@ var codeExtensions = []string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py
 // rewrite it, and the next, another user's, would run it. A directory, and any other file, is data,
 // as a filesystem server's root or a database is; a directory's rule is exact, so it cannot be moved
 // (#1165). Inside means the file itself, or any entry the kernel passes through to reach it
-// (reachedEntries): a link there, to code outside, could be repointed.
-func rewritable(cp stdio.CommandPath, command bool, resolved string, writable []writablePath) error {
+// (reachedEntries): a link there, to code outside, could be repointed. An argument is named by its
+// position in commandName, never by its text, which can be a token (#1255).
+func rewritable(cp stdio.CommandPath, commandName, resolved string, writable []writablePath) error {
+	command := cp.Arg == 0
 	fi, err := os.Stat(resolved)
 	if err != nil || fi.IsDir() || (command && !fi.Mode().IsRegular()) { // only a regular file can be executed
 		return nil
 	}
 	what := "the command runs " + cp.Path
 	if !command {
-		what = codeArgument(cp.Path, resolved, fi)
-		if what == "" {
+		why := codeArgument(cp.Path, resolved, fi)
+		if why == "" {
 			return nil
 		}
+		what = fmt.Sprintf("argument %d of %s is %s", cp.Arg, commandName, why)
 	}
 	reached := reachedEntries(cp.Path)
 	for _, w := range writable {
@@ -488,11 +479,11 @@ func reachedEntries(p string) []string {
 // it is executable, or its name, or its target's, has one of codeExtensions.
 func codeArgument(p, resolved string, fi fs.FileInfo) string {
 	if fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 { // a socket's or FIFO's mode bits run nothing; its name still counts
-		return "the argument " + p + " is executable"
+		return "executable"
 	}
 	for _, name := range []string{p, resolved} {
 		if ext := filepath.Ext(name); slices.Contains(codeExtensions, strings.ToLower(ext)) {
-			return "the argument " + p + " is named as a script (" + ext + ")"
+			return "named as a script (" + ext + ")"
 		}
 	}
 	return ""
