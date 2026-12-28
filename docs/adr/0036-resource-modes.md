@@ -166,11 +166,16 @@ decides something):
        _Amended 2026-12-28 (#1205):_ one probe runs at a time: a request that finds no verdict while
        it runs waits for it and takes its verdict. A probe that failed is no other caller's answer:
        it goes through its own caller's admission and token exchange, so each request waiting for
-       it probes on its own. After a drop, no other counts for a floor of 30 seconds; the first
-       counts at once. A session sealed for a 2025-11-25 client declares each elicitation mode its
+       it probes on its own. A refused `initialize` is its caller's own evidence, and the verdict
+       every caller's: the caller speaks 2026-07-28 to that upstream for a floor of 30 seconds,
+       unprobed, and the verdict is dropped at once the first time, then at most once per floor.
+       A session sealed for a 2025-11-25 client declares each elicitation mode its
        client declared as `{}`, never the client's value. _Why:_ a caller declaring an elicitation value a strict upstream refused made
        its `initialize` fail and so drop the verdict for every caller, an upstream that refused every
-       `initialize` was probed again at each request, and concurrent requests each probed.
+       `initialize` was probed again at each request, and concurrent requests each probed. A floor that
+       only kept the verdict against drops pinned a mistaken one for every caller: an upstream
+       that refuses one caller alone, or refuses for a moment, made every caller's `initialize` fail
+       for the floor (the Fable review of #1220).
      - **Legacy upstream sessions held by the core, and their GET listeners, expire when idle,** and get
        a `DELETE` at shutdown (F7, P2). The core holds one GET listener per legacy upstream session, to
        hear its `list_changed` (§10), and each holds one of that upstream's stream slots. A request the

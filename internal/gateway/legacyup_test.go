@@ -247,10 +247,16 @@ func TestAModernUpstreamTakenForLegacyIsProbedAgainOnTheNextRequest(t *testing.T
 		t.Fatalf("listed %v, omitted %v, after a probe the upstream refused with 400; want nothing, and l unavailable", listed(t, Tools, out), ev.omitted)
 	}
 	if _, out := post(g, "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
-		t.Errorf("the next list, within EraFor, listed %v; want l_x", listed(t, Tools, out))
+		t.Errorf("the next list, within EraFor, listed %v; want l_x: the refused caller speaks 2026-07-28", listed(t, Tools, out))
+	}
+	if probes := len(up.listedAt()); probes != 1 {
+		t.Errorf("%d probes, want 1: the refused caller speaks 2026-07-28 without a probe", probes)
+	}
+	if _, out := postAs(g, resource.PrincipalUser, "tid:other", "tools/list", "", time.Time{}); !slices.Equal(listed(t, Tools, out), []string{"l_x"}) {
+		t.Errorf("another caller listed %v; want l_x", listed(t, Tools, out))
 	}
 	if probes := len(up.listedAt()); probes != 2 {
-		t.Errorf("%d probes, want 2: the refused initialize drops the verdict", probes)
+		t.Errorf("%d probes, want 2: the refused initialize dropped the verdict, so another caller probes", probes)
 	}
 }
 
@@ -310,7 +316,7 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 			l.Lock()
 			l.Hold = nil
 			l.Unlock()
-			post(g, "tools/list", "", time.Time{})
+			postAs(g, resource.PrincipalUser, "tid:other", "tools/list", "", time.Time{}) // the verdict every caller shares
 			if _, _, probes := l.Record(); probes != tc.probes {
 				t.Errorf("%d probes after two lists, want %d", probes, tc.probes)
 			}
@@ -320,8 +326,9 @@ func TestOnlyAnInitializeAnswerA2026_07_28ServerGivesDropsTheVerdict(t *testing.
 
 // An upstream that refuses every initialize as a 2026-07-28 server would (here -32602, which many
 // servers older than 2025-11-25 also send) while its probe finds it 2025-11-25 is probed once per
-// eraDropFloor, not at every request (#1205): the first refusal drops the verdict, the probe after
-// it finds the upstream 2025-11-25 again, and refusals within the floor of that drop keep it.
+// eraDropFloor, not at every request, however many callers it refuses (#1205): the first refusal
+// drops the verdict, the probe after it finds the upstream 2025-11-25 again, refusals within the
+// floor of that drop keep it, and each refused caller speaks 2026-07-28 for the floor, unprobed.
 func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
 	l := &fakelegacy.Upstream{Init: func(w http.ResponseWriter, id json.RawMessage) {
 		rpcError(w, http.StatusOK, id, -32602, "unsupported protocol version")
@@ -331,19 +338,105 @@ func TestAnUpstreamRefusingEveryInitializeIsProbedOncePerFloor(t *testing.T) {
 	lists := func(n int, want int) {
 		t.Helper()
 		for range n {
-			post(g, "tools/list", "", time.Time{})
+			for _, subject := range []string{"tid:a", "tid:b", "tid:c"} {
+				postAs(g, resource.PrincipalUser, subject, "tools/list", "", time.Time{})
+			}
 		}
 		if _, _, probes := l.Record(); probes != want {
 			t.Errorf("%d probes, want %d", probes, want)
 		}
 	}
-	lists(1, 1)                     // its refused initialize drops the verdict at once
-	lists(5, 2)                     // the next list probes; within the floor of that drop, refusals keep the verdict
+	lists(1, 2)                     // a's refusal drops the verdict at once, and b's list probes again
+	lists(5, 2)                     // within the floor: each refused caller speaks 2026-07-28, unprobed
 	clock.Advance(29 * time.Second) // the floor the docs give: 30 s
 	lists(5, 2)
 	clock.Advance(time.Second)
-	lists(1, 2) // the first refusal past the floor drops it
-	lists(5, 3) // the next list probes, and the floor starts again
+	lists(1, 3) // the first refusal past the floor drops it, and the next list probes
+	lists(5, 3)
+	clock.Advance(30 * time.Second)
+	lists(5, 4)
+}
+
+// One caller that a 2026-07-28 upstream refuses alone, here answering it 404 for everything as a
+// server hiding itself from a user it does not know would, pins no mistaken 2025-11-25 verdict for
+// the others (#1205, the Fable review of #1220): its probe finds 2025-11-25, its own refused
+// initialize makes it speak 2026-07-28 for the floor, and the next caller probes and lists.
+func TestACallerTheUpstreamRefusesAloneLeavesTheOthersItsTools(t *testing.T) {
+	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, _ := resource.IdentityFrom(r.Context()); id.Subject == "tid:mallory" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		up.ServeHTTP(w, r)
+	})
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, h, onlyL)
+	lists := func() bool {
+		_, out := post(g, "tools/list", "", time.Time{})
+		return slices.Equal(listed(t, Tools, out), []string{"l_x"})
+	}
+	if !lists() {
+		t.Fatal("the caller lists nothing at the start")
+	}
+	clock.Advance(11 * time.Minute) // past EraFor: the next list probes
+	failed, total := 0, 0
+	for range 4 { // 4 floors: mallory lists twice, then the caller once a second
+		postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
+		postAs(g, resource.PrincipalUser, "tid:mallory", "tools/list", "", time.Time{})
+		for range 29 {
+			clock.Advance(time.Second)
+			total++
+			if !lists() {
+				failed++
+			}
+		}
+		clock.Advance(time.Second)
+	}
+	if failed != 0 {
+		t.Errorf("the caller failed %d of %d lists while mallory, whom the upstream refuses alone, listed twice per floor; want 0", failed, total)
+	}
+}
+
+// A 2026-07-28 upstream that answers 404 for a moment around the verdict's expiry, as during a
+// deploy, is listed again at the caller's next request once it recovers (#1205, the Fable review of
+// #1220): the caller whose initialize was refused speaks 2026-07-28 at once, not after a floor.
+func TestAnUpstreamRefusingForAMomentIsListedAgainOnceItRecovers(t *testing.T) {
+	up := &fakeUpstream{name: "l", tools: []string{"x"}, strictMeta: true}
+	refusing := false
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refusing {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		up.ServeHTTP(w, r)
+	})
+	clock := fakeclock.New(time.Now())
+	g := legacyUpGateway(t, clock, h, onlyL)
+	lists := func() bool {
+		_, out := post(g, "tools/list", "", time.Time{})
+		return slices.Equal(listed(t, Tools, out), []string{"l_x"})
+	}
+	if !lists() {
+		t.Fatal("the caller lists nothing at the start")
+	}
+	clock.Advance(11 * time.Minute)
+	refusing = true
+	lists()
+	clock.Advance(time.Second)
+	lists()
+	clock.Advance(time.Second)
+	refusing = false
+	failed := 0
+	for range 60 {
+		if !lists() {
+			failed++
+		}
+		clock.Advance(time.Second)
+	}
+	if failed != 0 {
+		t.Errorf("after 2 s of 404s, the caller failed %d of its next 60 lists; want 0", failed)
+	}
 }
 
 // Requests that find no verdict while a probe runs wait for it rather than each probing (#1205): n
@@ -413,6 +506,89 @@ func TestRequestsWaitingForAProbeWhoseCallerGaveUpProbeOnTheirOwn(t *testing.T) 
 		}
 		if _, _, probes := l.Record(); probes != n {
 			t.Errorf("%d probes answered, want %d: each waiting request probed on its own", probes, n)
+		}
+	})
+}
+
+// A failed probe leaves no probe running (#1205, the Fable review of #1220): after a probe answered
+// 503, n lists at once still make one probe, as before any failure.
+func TestConcurrentRequestsAfterAFailedProbeStillMakeOneProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const n = 5
+		l := &fakelegacy.Upstream{}
+		var mu sync.Mutex
+		failed, probes := false, 0
+		hold, entered := make(chan struct{}), make(chan struct{}, n)
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"server/discover"`)) {
+				mu.Lock()
+				first := !failed
+				failed = true
+				probes++
+				mu.Unlock()
+				if first {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				entered <- struct{}{}
+				<-hold
+			}
+			l.ServeHTTP(w, r)
+		})
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), h, onlyL)
+		if _, out := post(g, "tools/list", "", time.Time{}); len(listed(t, Tools, out)) != 0 {
+			t.Fatalf("listed %v after a probe answered 503; want nothing", listed(t, Tools, out))
+		}
+		got := make(chan []string, n)
+		for range n {
+			go func() {
+				_, out := post(g, "tools/list", "", time.Time{})
+				got <- listed(t, Tools, out)
+			}()
+		}
+		synctest.Wait()
+		if len(entered) != 1 {
+			t.Errorf("%d probes sent while one was held, after a failed one; want 1", len(entered))
+		}
+		close(hold)
+		for range n {
+			if names := <-got; !slices.Equal(names, []string{"l_x"}) {
+				t.Errorf("listed %v, want l_x", names)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if probes != 2 {
+			t.Errorf("%d probes, want 2: the failed one, then one for the %d lists", probes, n)
+		}
+	})
+}
+
+// A request waiting for another's probe returns once its own context ends, while that probe is
+// still held (#1205, the Fable review of #1220).
+func TestARequestWaitingForAProbeReturnsWhenItsCallerGivesUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hold, entered := make(chan struct{}), make(chan string, 1)
+		defer close(hold)
+		l := &fakelegacy.Upstream{Hold: hold, HoldOn: "server/discover", Entered: entered}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, onlyL)
+		go post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(context.WithoutCancel(r.Context())) })
+		<-entered
+		ctx, cancel := context.WithCancel(context.Background())
+		waiter := make(chan struct{})
+		go func() {
+			defer close(waiter)
+			post(g, "tools/list", "", time.Time{}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		}()
+		synctest.Wait() // it waits for the held probe
+		cancel()
+		synctest.Wait()
+		select {
+		case <-waiter:
+		default:
+			t.Error("the waiting request is still blocked after its caller gave up")
 		}
 	})
 }
