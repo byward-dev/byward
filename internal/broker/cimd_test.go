@@ -209,8 +209,9 @@ func TestOtherSiteComparesRegistrableDomains(t *testing.T) {
 		{"example.co.uk", "https://other.co.uk/cb", true},
 		{"203.0.113.7", "https://203.0.113.7/cb", false}, // no registrable domain: compared exactly
 		{"203.0.113.7", "https://203.0.113.8/cb", true},
-		{"198.51.3.4", "https://203.0.3.4/cb", true}, // the default suffix rule would make both "3.4"
+		{"198.51.3.4", "https://203.0.3.4/cb", true}, // neither is "3.4", as the default suffix rule has it for a name
 		{"2001:db8::1", "https://[2001:db8::1]/cb", false},
+		{"::ffff:198.51.3.4", "https://[::ffff:203.0.3.4]/cb", true}, // nor is an IPv6 address
 		{"claude.ai", "://bad", true},
 		// The site of the name the browser goes to (host.BrowserName).
 		{"claude.ai", "https://ｃｌａｕｄｅ.ai/cb", false},

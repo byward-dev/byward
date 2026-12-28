@@ -3,7 +3,6 @@ package broker
 import (
 	"fmt"
 	"html/template"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -213,13 +212,10 @@ func site(h string) string {
 	} else {
 		h = strings.TrimSuffix(strings.ToLower(h), ".")
 	}
-	if net.ParseIP(h) != nil {
-		return h // the public suffix list's default rule would make 203.0.113.7 "113.7"
-	}
 	if s, err := publicsuffix.EffectiveTLDPlusOne(h); err == nil {
 		return s
 	}
-	return h
+	return h // an IP address, a public suffix or a single label is its own site
 }
 
 var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype html>
