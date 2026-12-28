@@ -217,6 +217,12 @@ What changed in each byward release, for the operators who run it. The format fo
   resource's), `request_state_other_caller`, `request_state_other_tool` or `request_state_expired`,
   and no upstream. An alert on `mcp_request_handled` failures now also counts these refusals. The
   client's answer, a `-32602` over HTTP 200, is unchanged. Not breaking: the record gains information.
+- **A gateway call to an unavailable upstream is audited as a failure** ([#1252](https://github.com/byward-dev/byward/issues/1252)).
+  Its `mcp_request_handled` record had `outcome` `success` and no `reason`, like a call that worked.
+  It now has `outcome` `failure` and `reason` `upstream_unavailable`, or `busy` when byward's own cap
+  refused it, and still names the upstream and the tool, prompt or resource. An alert on
+  `mcp_request_handled` failures now also counts these calls. The client's answer, over HTTP 200, is
+  unchanged. Not breaking: the record gains information.
 
 ### Security
 

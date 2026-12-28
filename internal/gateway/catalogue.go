@@ -25,6 +25,7 @@ type entry struct {
 	original string          // the upstream's own name or URI
 	def      json.RawMessage // the definition under the prefixed name or URI
 	live     bool            // its upstream answered the list it came from
+	busy     bool            // not live, as byward's own cap refused that list (OmittedBusy)
 	rule     string          // the tool permission that allows it, "" when its upstream has none (§4)
 }
 
@@ -126,6 +127,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 				if le, ok := errors.AsType[*listError](err); ok {
 					reason = le.reason
 				}
+				l.busy = reason == OmittedBusy
 				g.c.Log.WarnContext(req.r.Context(), "an upstream is left out of a list", "upstream", u.Name, "method", k.list, "reason", reason, "error", err.Error())
 				if g.c.Omitted != nil {
 					g.c.Omitted(req.r, k, u.Name, reason)
@@ -165,7 +167,7 @@ func (g *Gateway) catalogue(req request, k *Kind, fresh bool) *catalogue {
 				}
 				continue
 			}
-			e := &entry{name: prefixed, upstream: up, original: t.name, def: t.renamed(k.key(), prefixed), live: l.ok}
+			e := &entry{name: prefixed, upstream: up, original: t.name, def: t.renamed(k.key(), prefixed), live: l.ok, busy: l.busy}
 			if _, dup := cat.byName[prefixed]; dup { // an upstream that lists a name twice: the first stays
 				continue
 			}
@@ -329,6 +331,7 @@ type upstreamList struct {
 	at    time.Time
 	items []item
 	ok    bool      // the upstream answered it; else items are its last good list, for calls only
+	busy  bool      // not ok, as byward's own cap refused it (OmittedBusy)
 	kept  time.Time // when the cache was given it, for listAge; expire keeps it, though it zeroes at
 }
 

@@ -16,7 +16,8 @@
   §6, resource URIs inside results); amended 2026-12-18 (#978: §3, the last build step); amended
   2026-12-27 (#1053: §14, a cap refusal's reason is `busy`); amended 2026-12-27 (#1122: §10, the
   core's listens to 2026-07-28 upstreams); amended 2026-12-28 (#1184: §15, a refused
-  `requestState` is audited as a failure)
+  `requestState` is audited as a failure); amended 2026-12-29 (#1252: §15, a call to an
+  unavailable upstream is audited as a failure)
 - Issue: #871 (direction); #907 (the §17 prototype)
 
 ## Context
@@ -804,6 +805,12 @@ decides something):
       keeps the method and name the body gives, and names no upstream: the call reached none. A relayed
       answer the holding replica took and gave no outcome for may have reached its upstream, so its
       record keeps the routing.
+    - _Amended 2026-12-29 (#1252):_ a call answered that its upstream is unavailable (§5) is audited as a
+      failure with reason `upstream_unavailable`, though its status is 200: the upstream failed it, or
+      was left out of the caller's list, or failed a parked call after its answer, at whichever replica
+      held it. The reason is `busy` when byward's own cap refused the call or that list, as §14 has it
+      for a list. The record keeps the upstream, the name and the permission rule. A call whose client
+      went away, or that the proxy's shutdown ended, is no failure, as in direct mode.
     - **Metrics:** an `upstream` label, bounded by the configuration, as ADR-0035 bounds `resource`.
     - **In-flight cap** (amended 2026-12-12, #917)**:** ADR-0018 §7's cap stays per upstream. Each
       upstream's handler in a gateway resource is wrapped with the same `admit` as a direct resource, its

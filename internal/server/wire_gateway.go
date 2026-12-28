@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/permission"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -146,6 +147,11 @@ func gatewayHandler(ctx context.Context, r *config.Resource, handlers []http.Han
 		},
 		StateRefused: func(req *http.Request, k *gateway.Kind, reason string) {
 			withHandled(req.Context(), func(h *handled) { h.stateRefused(k, reason) })
+		},
+		Failed: func(req *http.Request, k *gateway.Kind, reason string) {
+			if !shutdown.Ended(req.Context()) { // its client went away, or the proxy stopped: no failure, as auditRequests has it
+				withHandled(req.Context(), func(h *handled) { h.kind, h.failed = k, reason })
+			}
 		},
 		Unknown: func(req *http.Request, k *gateway.Kind) {
 			withHandled(req.Context(), func(h *handled) { h.kind, h.unknown = k, true })

@@ -110,6 +110,9 @@ func (g *Gateway) open(raw []byte) ([]byte, error) {
 // its routing stands (#1184).
 func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c stateClaims, rule string, result json.RawMessage) {
 	ctx := req.r.Context()
+	if g.c.Routed != nil { // refuseState drops the routing again
+		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
+	}
 	err := g.putRelayed(ctx, c, relayAnswer{Result: result})
 	switch {
 	case errors.Is(err, store.ErrConsumed):
@@ -117,11 +120,8 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 		return
 	case err != nil:
 		g.c.Log.WarnContext(ctx, "gateway relay: an answer not put", "upstream", c.Upstream, "error", err)
-		writeJSON(w, http.StatusOK, unavailable(req.id, k, c.Upstream))
+		g.fail(w, req, k, c.Upstream, FailedUnavailable)
 		return
-	}
-	if g.c.Routed != nil {
-		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
 	}
 	out, ok, unpicked := g.awaitOutcome(ctx, c)
 	switch {
@@ -134,6 +134,9 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	case bytes.Equal(out, stateRefusal(nil, StateExpired)): // resumeRelayed's, or an upstream's error that copies it byte for byte
 		g.refuseState(w, req, k, StateExpired)
 		return
+	case bytes.Equal(out, unavailable(nil, k, c.Upstream)): // resumeRelayed's, or an upstream's answer that copies it byte for byte
+		g.fail(w, req, k, c.Upstream, FailedUnavailable)
+		return
 	}
 	// The replica holding the call answered a request it never saw: the answer is this request's.
 	// parseAnswer's rule, a result or an error (a second copy): the outcome's id is null, which
@@ -141,7 +144,7 @@ func (g *Gateway) relayAnswer(w http.ResponseWriter, req request, k *Kind, c sta
 	var res response
 	if err := json.Unmarshal(out, &res); err != nil || (res.Result == nil) == (res.Error == nil) {
 		g.c.Log.WarnContext(ctx, "gateway relay: an outcome unreadable", "upstream", c.Upstream, "error", err)
-		writeJSON(w, http.StatusOK, unavailable(req.id, k, c.Upstream))
+		g.fail(w, req, k, c.Upstream, FailedUnavailable)
 		return
 	}
 	writeJSON(w, http.StatusOK, g.prefixLinks(req, k, c.Upstream, res).withID(req.id))
@@ -303,7 +306,11 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	p.timer.Stop()
 	cctx, cancel := context.WithDeadline(ctx, a.Expires)
 	defer cancel()
-	g.putOutcome(ctx, a, g.proceed(cctx, p.x.r, p, ra.Result, nil, nil)) // the waiting replica prefixes links
+	out, ok := g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) // the waiting replica prefixes links
+	if !ok {
+		out = unavailable(nil, p.k, p.upstream) // which that replica reads as the call's failure (relayAnswer)
+	}
+	g.putOutcome(ctx, a, out)
 }
 
 // putOutcome puts body, the outcome of a's round, back for the replica waiting for it.

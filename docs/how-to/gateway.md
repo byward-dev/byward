@@ -273,7 +273,8 @@ store staying where they are.
 - **Audit and metrics:** each routed call's `mcp_request_handled` record names its `upstream`
   (for the methods `BYWARD_AUDIT_MCP_METHODS` records, `all` by default), with
   `mcp_tool`, `mcp_prompt` or `mcp_resource`; a name the caller's list lacks has the reason
-  `unknown_tool`, `unknown_prompt` or `unknown_resource`
+  `unknown_tool`, `unknown_prompt` or `unknown_resource`, and a call whose upstream is unavailable
+  is a failure with the reason `upstream_unavailable`, or `busy` when byward's own cap refused it
   ([observability](../reference/observability.md)).
 
 ## 6. See who can reach which tool

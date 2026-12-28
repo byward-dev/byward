@@ -174,12 +174,17 @@ func stateOf(params map[string]json.RawMessage) (string, bool) {
 // client answers or ParkFor passes. name is the name the client called.
 func (g *Gateway) park(w http.ResponseWriter, req request, k *Kind, e *entry, name string, x *exchange, ask []byte) {
 	p := &parked{x: x, id: randomID(), caller: req.caller, method: k.call, name: name, upstream: e.upstream, original: e.original, k: k}
-	writeJSON(w, http.StatusOK, g.hold(req.r.Context(), p, ask, req.id))
+	out, ok := g.hold(req.r.Context(), p, ask, req.id)
+	if !ok {
+		g.fail(w, req, k, p.upstream, FailedUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // hold parks p on ask, the upstream's elicitation/create, for its next round, and is the answer to
-// the request id: the input request with its requestState, or the upstream unavailable.
-func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMessage) []byte {
+// the request id: the input request with its requestState; false when p could not be parked, and ended.
+func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMessage) ([]byte, bool) {
 	var m struct {
 		ID     json.RawMessage `json:"id"`
 		Params json.RawMessage `json:"params"`
@@ -207,7 +212,7 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 	if err != nil {
 		g.c.Log.WarnContext(ctx, "gateway call not parked", "upstream", p.upstream, "error", err)
 		p.x.stop()
-		return unavailable(id, p.k, p.upstream)
+		return nil, false
 	}
 	params := m.Params
 	if params == nil {
@@ -217,7 +222,7 @@ func (g *Gateway) hold(ctx context.Context, p *parked, ask []byte, id json.RawMe
 		"resultType":    "input_required",
 		"inputRequests": map[string]any{inputKey: map[string]any{"method": "elicitation/create", "params": params}},
 		"requestState":  statePrefix + sealed,
-	})}.withID(id)
+	})}.withID(id), true
 }
 
 // resume answers req, a call that carries a requestState of byward's, sealed: the client's answer
@@ -289,23 +294,28 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 		g.c.Routed(req.r, k, c.Upstream, c.Original, rule)
 	}
 	links := func(res response) response { return g.prefixLinks(req, k, p.upstream, res) }
-	writeJSON(w, http.StatusOK, g.proceed(req.r.Context(), req.r, p, result, req.id, links))
+	out, ok := g.proceed(req.r.Context(), req.r, p, result, req.id, links)
+	if !ok { // never busy: the answer goes on the call's own in-flight slot (WithinCall)
+		g.fail(w, req, k, p.upstream, FailedUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // proceed sends result, the client's answer, to p's upstream for its elicitation, and is the answer
-// to the request id: the call's result, its next round's input request, or the upstream
-// unavailable. ctx is the call's now: the resuming request's, or at the replica holding a call
-// whose answer came through the store relay, the round's (relay.go); r is the request it is
-// bound to, for the record of a request of the upstream's refused. links prefixes the result's
-// resource links for the caller's request (links.go); nil leaves them for the replica the request
-// reached, which has it.
-func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, result, id json.RawMessage, links func(response) response) []byte {
+// to the request id: the call's result or its next round's input request; false when the upstream
+// failed it, for its caller to answer unavailable. ctx is the call's now: the resuming request's,
+// or at the replica holding a call whose answer came through the store relay, the round's
+// (relay.go); r is the request it is bound to, for the record of a request of the upstream's
+// refused. links prefixes the result's resource links for the caller's request (links.go); nil
+// leaves them for the replica the request reached, which has it.
+func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, result, id json.RawMessage, links func(response) response) ([]byte, bool) {
 	x := p.x
 	x.client, x.r, x.unbind = ctx, r, context.AfterFunc(ctx, x.cancel) // the call is this request's now
 	if err := x.answer(p.elicitID, result); err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
 		x.stop()
-		return unavailable(id, p.k, p.upstream)
+		return nil, false
 	}
 	ev := x.next()
 	if ev.ask != nil {
@@ -314,12 +324,12 @@ func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, resul
 	res, err := x.finish(ev)
 	if err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
-		return unavailable(id, p.k, p.upstream)
+		return nil, false
 	}
 	if links != nil {
 		res = links(res)
 	}
-	return res.withID(id)
+	return res.withID(id), true
 }
 
 // withdraw ends the call c resumes, which the tool permissions refused: here, it is taken and

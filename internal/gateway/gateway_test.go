@@ -176,6 +176,7 @@ type events struct {
 	omittedFrom             []string // the list method each omission was of
 	refused                 []string // each request of an upstream's byward refused: "<upstream> <method> <reason>"
 	stateRefused            []string // each requestState of byward's that resumed nothing: "<noun> <reason>"
+	failed                  []string // each call answered that its upstream is unavailable: "<noun> <reason>"
 	fannedOut               int
 }
 
@@ -202,6 +203,7 @@ func newGateway(t testing.TB, now func() time.Time, ups ...*fakeUpstream) (*Gate
 		StateRefused: func(_ *http.Request, k *Kind, reason string) {
 			ev.add(&ev.stateRefused, k.Noun+" "+reason)
 		},
+		Failed:    func(_ *http.Request, k *Kind, reason string) { ev.add(&ev.failed, k.Noun+" "+reason) },
 		Hidden:    func(k *Kind, u, name string) { ev.add(&ev.hidden, k.Noun+" "+u+"/"+name) },
 		FannedOut: func(*http.Request) { ev.mu.Lock(); ev.fannedOut++; ev.mu.Unlock() },
 		AskRefused: func(_ *http.Request, u, method, reason string) {

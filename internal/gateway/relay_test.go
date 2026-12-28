@@ -417,3 +417,55 @@ func TestARoundAnsweredAtBothReplicasAtOnceResumesTheCallOnce(t *testing.T) {
 		}
 	}
 }
+
+// brokenRelay is a store relay that fails: put, when set, is each PutAnswer's error; outcome, when
+// set, replaces the body of each outcome taken.
+type brokenRelay struct {
+	store.Relay
+	put     error
+	outcome func() []byte
+}
+
+func (b *brokenRelay) PutAnswer(ctx context.Context, a store.RelayAnswer, now time.Time) error {
+	if b.put != nil {
+		return b.put
+	}
+	return b.Relay.PutAnswer(ctx, a, now)
+}
+
+func (b *brokenRelay) TakeOutcome(ctx context.Context, r store.RelayRound, now time.Time) ([]byte, bool, error) {
+	out, ok, err := b.Relay.TakeOutcome(ctx, r, now)
+	if ok && b.outcome != nil {
+		out = b.outcome()
+	}
+	return out, ok, err
+}
+
+// A call answered at another replica than the one holding it, and then answered unavailable, is told
+// to Failed at the replica its client reached, once and with its routing, as one resumed where it is
+// held is (#1252): its upstream failed it there, the store took no answer, or its outcome is unreadable.
+func TestACallThatFailsAfterItsAnswerAtAnotherReplicaIsToldThere(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fault func(relay *brokenRelay, other func() *Gateway, c *Config)
+	}{
+		{"its upstream failed it", func(_ *brokenRelay, _ func() *Gateway, c *Config) { c.MaxCallBytes = 1000 }},
+		{"its answer was not put", func(b *brokenRelay, _ func() *Gateway, _ *Config) { b.put = errors.New("the store is down") }},
+		{"its outcome is unreadable", func(b *brokenRelay, other func() *Gateway, _ *Config) {
+			b.outcome = func() []byte { sealed, _ := other().seal([]byte(`{}`), time.Now().Add(time.Hour)); return sealed }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := fakeclock.New(time.Now())
+			l := &fakelegacy.Upstream{Ask: "elicitation/create", CallPad: 2000}
+			relay := &brokenRelay{Relay: memory.New()}
+			var other *Gateway
+			owner, other, ev := replicasEvents(t, clock, l, relay, func(c *Config) { tc.fault(relay, func() *Gateway { return other }, c) })
+			state := park(t, owner, "tid:oid")
+			unavailableIn(t, parkKinds[0], served(other, "tid:oid", Tools.call, resumeParams(state, "1"), elicits(`{}`)), ev)
+			if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/x"}) || len(refused) != 0 {
+				t.Errorf("told Routed %q and StateRefused %q, want [l/x] and nothing", routed, refused)
+			}
+		})
+	}
+}

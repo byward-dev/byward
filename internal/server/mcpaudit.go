@@ -35,6 +35,9 @@ type handled struct {
 	// stateReason is why a call's requestState of byward's resumed nothing (a gateway.State* reason),
 	// which the record gives as request_state_<stateReason> (#1184); empty for any other request.
 	stateReason string
+	// failed is why a call was answered that its upstream is unavailable (a gateway.Failed* reason,
+	// #1252); empty for any other request.
+	failed string
 }
 
 type handledKey struct{}
@@ -87,6 +90,8 @@ func (h *handled) fill(e *audit.Event) {
 		e.Outcome, e.Reason = audit.Failure, "refused_"+h.kind.Noun
 	case h.unknown:
 		e.Outcome, e.Reason = audit.Failure, "unknown_"+h.kind.Noun
+	case h.failed != "":
+		e.Outcome, e.Reason = audit.Failure, h.failed
 	}
 }
 

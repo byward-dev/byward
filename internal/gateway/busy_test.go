@@ -39,6 +39,55 @@ func TestOnlyBywardsOwnCapLeavesAnUpstreamOutAsBusy(t *testing.T) {
 	}
 }
 
+// A call answered unavailable is busy only when byward's own cap refused it, or the list its upstream
+// was left out for (#1252); an upstream's own 503 is upstream_unavailable, as for a list.
+func TestOnlyBywardsOwnCapFailsACallAsBusy(t *testing.T) {
+	ownCap := func(w http.ResponseWriter, r *http.Request) { answer.Busy(w, r, "1") }
+	upstreams503 := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "upstream busy", http.StatusServiceUnavailable)
+	}
+	for _, c := range []struct {
+		name   string
+		refuse http.HandlerFunc
+		list   bool // the refusal starts with a list, which leaves the upstream out before the call
+		want   string
+	}{
+		{"byward's cap refused the call", ownCap, false, FailedBusy},
+		{"byward's cap refused the list before it", ownCap, true, FailedBusy},
+		{"the upstream's own 503", upstreams503, false, FailedUnavailable},
+		{"the upstream's own 503 to the list before it", upstreams503, true, FailedUnavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g, ev := newGateway(t, time.Now)
+			var refusing atomic.Bool
+			var calls atomic.Int32
+			up := &fakeUpstream{name: "a", tools: []string{"x"}}
+			setUpstreams(g, Upstream{Name: "a", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Mcp-Method") == Tools.call {
+					calls.Add(1)
+				}
+				if refusing.Load() {
+					c.refuse(w, r)
+					return
+				}
+				up.ServeHTTP(w, r)
+			})})
+			post(g, Tools.list, "", time.Time{}) // a's last good list
+			refusing.Store(true)
+			wantCalls := int32(1)
+			if c.list {
+				post(g, Tools.list, "", time.Time{})
+				wantCalls = 0
+			}
+			post(g, Tools.call, `"name":"a_x"`, time.Time{})
+			if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + c.want}) || calls.Load() != wantCalls {
+				t.Errorf("Failed was told %q after %d calls sent, want [tool %s] after %d", failed, calls.Load(), c.want, wantCalls)
+			}
+		})
+	}
+}
+
 // A list whose 2025-11-25 initialize the upstream failed is unavailable even when byward's own cap
 // refuses the DELETE that ends the session: that refusal is not why the list failed.
 func TestAListTheUpstreamFailedIsUnavailableWhenItsSessionsEndIsRefusedAsBusy(t *testing.T) {
