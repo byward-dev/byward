@@ -316,16 +316,17 @@ Left open by every layer:
   times. Changing them, byward's keys or another user's `{session_dir}` included, is closed (#1183).
 - **Inode flags of a file it can open** (`chattr`, the `FS_IOC_SETFLAGS` and `FS_IOC_FSSETXATTR`
   ioctls). The seccomp filter does not look at `ioctl`, so a process can set flags such as
-  `noatime` or `sync` on its own files and on a file of byward's uid under a read-only path. It
-  needs the file open, so byward's keys and another user's `{session_dir}` stay out of reach, and
-  the immutable and append-only flags need `CAP_LINUX_IMMUTABLE`.
+  `noatime` or `sync` on its own files and on a file of byward's uid under a read-only path. The
+  ioctls need the file open, so byward's keys and another user's `{session_dir}` stay out of reach;
+  `file_setattr(2)` (Linux 6.17), which sets the same flags by path, is refused. The immutable and
+  append-only flags need `CAP_LINUX_IMMUTABLE`.
 - **A descendant that leaves its process group** (`setsid`, `setpgid`), until byward shuts down.
   byward kills process groups (`kill(-pid)`), so the idle stop and every other stop of its process
   leave it running, outside the process caps. It stays in its process's Landlock domain, so it reads
   nothing more than its process could. On Linux, byward's shutdown ends it (amendment
-  2026-12-28), except when the shutdown's deadline passes or a second stop signal ends byward at
-  once; a container's PID 1 exiting, or stopping a systemd unit under `KillMode=mixed` (the deploy
-  guide's setting) or `control-group`, ends it then.
+  2026-12-28). When the shutdown's deadline passes, or a second stop signal ends byward at once,
+  byward tries for 100 ms and can miss one; a container's PID 1 exiting, or stopping a systemd unit
+  under `KillMode=mixed` (the deploy guide's setting) or `control-group`, ends that one.
 - **Abstract Unix sockets below ABI 6.**
 - **In `auto`, one of byward's own paths under a default path** (decision 5): that file or
   directory stays readable by every upstream process. If it is the temporary directory, every
@@ -448,13 +449,16 @@ amendment closes the first and, at shutdown, the second.
    - `chown`, `fchown`, `fchownat`, `lchown`;
    - `utime`, `utimes`, `utimensat`, `futimesat`;
    - `setxattr`, `lsetxattr`, `fsetxattr`, `setxattrat`, and the `removexattr` family;
+   - `file_setattr` (Linux 6.17), which sets inode flags by path without opening the file;
    - `io_uring_setup`, as io_uring sets extended attributes without a system call the filter sees.
 
    arm64 has only the `*at` and descriptor forms; the filter names each arch's own numbers (x86-64
    and arm64, byward's release arches). A call of another ABI, a 32-bit or x32 one, kills the
    process: the filter's numbers are the 64-bit ones, and another ABI's numbers would pass it. On an
    arch with no table the launcher refuses to run the command, as it never runs one unconfined. A
-   failed install is the launcher's failure step `seccomp`.
+   failed install is the launcher's failure step `seccomp`. A container's seccomp profile can refuse
+   `seccomp(2)` itself, and then no process can start: startup probes it, so `auto` warns and
+   `doctor` fails, naming the profile, and `on` refuses to start.
 2. **Every metadata change, the process's own files included.** seccomp sees no paths, so it cannot
    allow `{session_dir}` and refuse byward's files. The cost, measured 2026-12-28 on arm64, kernel
    7.0: npm's cache lock refreshes itself with `utimes`, so `npx -y` stops with `ECOMPROMISED`
@@ -462,29 +466,43 @@ amendment closes the first and, at shutdown, the second.
    permitted". Installed in the image (`npm install -g`, `uv pip install`, `go build`), the same
    servers start, and so does `go run pkg@version`. The stdio guide already advised installing the
    server in the image, and `npx` and `uvx` re-download it into each process's own `HOME` at every
-   start. Startup and `doctor` warn when an isolated command runs `npx` or `uvx`.
+   start. Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. The same refusal
+   meets ordinary work in `{session_dir}` that changes a mode or a time by path: `git init` and
+   `git clone` (a `chmod` of `.git/config.lock`), `python -m venv`, `shutil.copy` and `copytree`,
+   Node's `fs.copyFile`, `fs.cp` and `fs.utimes`, `cp -p`, `tar -x`. The upgrade guide lists them.
 3. **A child subreaper.** byward's main calls `prctl(PR_SET_CHILD_SUBREAPER)`, so a descendant
    whose parent ends becomes byward's child, not PID 1's. Not in `run`: a test binary runs `run`
    and starts children of its own. One `stdio.Reaper` per process registers every process a Manager
    starts, under the lock its scans take, so os/exec alone waits for those; any other child of
-   byward is an orphan. On each `SIGCHLD` it reaps the orphans that exited, so none stays a zombie.
+   byward is an orphan. A child byward had before the Reaper was made, by PID and start time, is no
+   upstream's, such as a helper the entrypoint script starts before it execs byward: it is reaped
+   when it exits and never killed. What is reparented to byward later is taken for an upstream's, so
+   as PID 1 byward's stop also ends what `docker exec` or that helper leaves behind. On each `SIGCHLD` it reaps the orphans that exited, so none stays a zombie.
    At `Shutdown`, once every process is Done, it kills every orphan, waits for each, and looks again,
-   since an orphan's own descendants become byward's as it dies; it returns when a look finds none.
+   since an orphan's own descendants become byward's as it dies; it returns when a look finds none,
+   or at the shutdown's deadline.
    The kernel reparents a process's children before the process can be reaped, so by Done every
    descendant of a process that left its group is already byward's.
 4. **What stays open.**
    - A descendant that left its group still outlives its own process's idle stop and every stop
      before shutdown: once reparented it names no process it belonged to.
-   - At the shutdown's deadline, and on a second stop signal, the orphans are killed once, not
-     waited for, and descendants not yet reparented are missed.
+   - At the shutdown's deadline, and on a second stop signal, byward does not wait for exits. It
+     kills every child it has, looks again every 2 ms for what their end hands to it, and stops after
+     100 ms or when none is alive; what is left then, or is not byward's yet, goes to PID 1. This
+     takes no lock: an earlier version waited for the one the reaping holds, and could miss every
+     orphan when children exited all the time. A pidfd opened before the process is checked keeps a
+     reused PID from being signalled; without pidfds (before Linux 5.3, or refused by a seccomp
+     profile), only a PID reused between the check and the signal could be.
    - macOS has no subreaper; byward's darwin builds are for development.
 
 **Considered.**
 
 - **A cgroup per process, ended with `cgroup.kill`.** Rejected for now: it needs a delegated,
   writable cgroup, which the default container runtimes do not give.
-- **Allowing the descriptor forms only** (`fchmod`, `futimens`). Rejected: npm and uv change
-  metadata by path, so it saves neither.
+- **Allowing the descriptor forms only** (`fchmod`, `utimensat` with a NULL path). Rejected.
+  Measured, it lets Node's `fs.copyFile` and `touch` of an existing file work, but not `npx -y`,
+  `uvx`, `git init`, `git clone`, `venv`, `shutil.copy` or `cp -p`, which change metadata by path. It
+  would also let a process change the mode of a file of byward's uid that it may only read.
 - **seccomp user notification, with byward checking each path.** Rejected: a path checked in
   another process can change before the call runs.
 - **A setting that turns the filter off for servers that install at start.** Rejected for now: no

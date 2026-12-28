@@ -25,6 +25,7 @@ import (
 // isolationHost is the host as the isolation plan sees it; tests replace it.
 type isolationHost struct {
 	abi     func() (int, error)          // isolation.ABI
+	filter  func() error                 // isolation.FilterAvailable
 	resolve func(string) (string, error) // filepath.EvalSymlinks
 	tempDir string                       // the parent of every session directory
 	lookup  func(string) (string, bool)  // byward's environment, for the command's PATH and the OTLP client key
@@ -33,7 +34,7 @@ type isolationHost struct {
 
 // hostIsolation is the running host.
 var hostIsolation = func() isolationHost {
-	return isolationHost{abi: isolation.ABI, resolve: filepath.EvalSymlinks, tempDir: os.TempDir(), lookup: os.LookupEnv, goos: runtime.GOOS}
+	return isolationHost{abi: isolation.ABI, filter: isolation.FilterAvailable, resolve: filepath.EvalSymlinks, tempDir: os.TempDir(), lookup: os.LookupEnv, goos: runtime.GOOS}
 }
 
 // isolationFinding is one line the plan reports: logged at every start (a pass at INFO, the rest at
@@ -71,8 +72,8 @@ func isolationResults(findings []isolationFinding) []doctor.Result {
 }
 
 // metadataFilter ends the pass line: Landlock handles no metadata rights at any ABI, so the
-// launcher's seccomp filter refuses changes to mode, owner, times and extended attributes (#1183), and the line that says processes
-// are isolated names it.
+// launcher's seccomp filter refuses changes to mode, owner, times and extended attributes (#1183),
+// and the line that says processes are isolated names it.
 const metadataFilter = "and a seccomp filter refuses changes to file mode, owner, times and extended attributes"
 
 // The ABI gaps of decision 8, each reported at every start where the running ABI leaves it open.
@@ -139,6 +140,10 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			message: "stdio upstream processes run without isolation, because Landlock is unavailable: " + cause,
 			fix:     "run byward on a Linux kernel with Landlock (5.13 or later, with landlock in its LSM list), or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)"}}, nil
 	}
+	filterErr := h.filter()
+	if filterErr != nil && u.StdioIsolation == "on" {
+		return nil, nil, fmt.Errorf("%s is on, but %s: %s", modeName, filterRefused(filterErr), filterFix)
+	}
 	own, err := ownPaths(cfg, h)
 	if err != nil {
 		return nil, nil, err
@@ -184,7 +189,12 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			findings = append(findings, underDefault(o, d.Path, modeName))
 		}
 	}
-	findings = append([]isolationFinding{{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + "), " + metadataFilter}}, findings...)
+	first := isolationFinding{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + "), " + metadataFilter}
+	if filterErr != nil { // the launcher never runs a command without the filter
+		first = isolationFinding{status: doctor.Fail, setting: modeName, fix: filterFix + ", or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)",
+			message: "no stdio upstream process can start: " + filterRefused(filterErr)}
+	}
+	findings = append([]isolationFinding{first}, findings...)
 	if f, ok := installsAtStart(cfg, u); ok {
 		findings = append(findings, f)
 	}
@@ -196,6 +206,13 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 	}
 	return iso, findings, nil
 }
+
+// filterRefused says why the launcher cannot install its seccomp filter, and filterFix what to do.
+func filterRefused(err error) string {
+	return "the seccomp filter for upstream processes cannot be installed (" + err.Error() + "), as where the container's seccomp profile refuses the seccomp system call"
+}
+
+const filterFix = "allow the seccomp system call in the container's seccomp profile, as Docker's default profile does"
 
 // installsAtStart is the warning for a command run through npx or uvx under isolation: each installs
 // the server into the process's HOME at every start, and the seccomp filter refuses the metadata

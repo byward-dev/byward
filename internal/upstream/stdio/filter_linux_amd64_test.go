@@ -17,7 +17,7 @@ var metadataCalls = map[string]uint32{
 	"chmod": 90, "fchmod": 91, "chown": 92, "fchown": 93, "lchown": 94, "utime": 132,
 	"setxattr": 188, "lsetxattr": 189, "fsetxattr": 190, "removexattr": 197, "lremovexattr": 198, "fremovexattr": 199,
 	"utimes": 235, "fchownat": 260, "futimesat": 261, "fchmodat": 268, "utimensat": 280,
-	"io_uring_setup": 425, "fchmodat2": 452, "setxattrat": 463, "removexattrat": 466,
+	"io_uring_setup": 425, "fchmodat2": 452, "setxattrat": 463, "removexattrat": 466, "file_setattr": 469,
 }
 
 // An x32 call carries x86-64's arch with bit 30 set in its number; the filter names only the 64-bit

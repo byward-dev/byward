@@ -62,7 +62,8 @@ What changed in each byward release, for the operators who run it. The format fo
   the process's own files included. A server installed at each start no longer starts under
   isolation: `npx -y` stops with `npm error code ECOMPROMISED` ("Lock compromised"), `uvx` with
   "Operation not permitted". Startup and `doctor` warn when an isolated command runs `npx` or
-  `uvx`. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
+  `uvx`. A server that runs `git init`, `git clone` or `python -m venv`, or copies files with their
+  modes or times, gets the same error, and a 32-bit or x32 program is killed. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
 
 ### Fixed
 
@@ -80,7 +81,9 @@ What changed in each byward release, for the operators who run it. The format fo
   byward kills process groups, so a descendant that called `setsid` outlived the shutdown. On Linux
   byward is now a child subreaper: such a descendant becomes byward's child when its parent ends,
   is reaped when it exits, and is killed at shutdown, which logs `killed upstream descendants outside
-  their process group`. It still outlives its own process's stop until then.
+  their process group`. It still outlives its own process's stop until then. byward spares a child it
+  had before it started, such as an entrypoint script's helper; what is handed to it later, as to PID 1
+  of a container, ends with it.
 - **One slow site no longer holds every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
   An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
   slow host, so every CIMD client without a cached copy got 503, and was then locked out for a

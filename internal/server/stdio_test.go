@@ -522,7 +522,7 @@ func TestEveryStdioSettingReachesTheAdapterItConfigures(t *testing.T) {
 	real, sessions, extra := hostIsolation, t.TempDir(), t.TempDir()
 	hostIsolation = func() isolationHost {
 		h := real()
-		h.abi, h.tempDir = func() (int, error) { return 8, nil }, sessions
+		h.abi, h.filter, h.tempDir = func() (int, error) { return 8, nil }, func() error { return nil }, sessions
 		return h
 	}
 	t.Cleanup(func() { hostIsolation = real })

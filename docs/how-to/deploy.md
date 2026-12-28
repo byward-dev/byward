@@ -229,8 +229,7 @@ where byward is PID 1 (the image's `ENTRYPOINT`), and on a Linux host. Up to v0.
 such children: each stayed a zombie until the container stopped, unless an init was PID 1.
 
 A child that keeps running in a session of its own is killed by byward's shutdown. When the shutdown
-runs out of time, or a second stop signal cuts it short, byward kills those it already has without
-waiting for them, and can miss one whose parent is still ending
+runs out of time, or a second stop signal cuts it short, byward tries for 100 ms and can miss one
 ([stdio upstream](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)). As PID 1,
 byward takes any it missed with it when the container stops. An init is optional: it also works, forwards the
 stop signal to byward, and is what a v0.9 deployment needs:

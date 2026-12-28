@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ import (
 // withReaper makes the test binary a child subreaper, as byward's main makes byward, and returns a
 // Reaper; both end with the test, after the harness made later has shut down. The tests of this
 // package run one at a time, but an earlier one can leave a child of the test binary behind: the
-// Reaper takes those already there as registered, so it counts and kills only this test's orphans.
+// Reaper never kills a child that was there before it, so it counts and kills only this test's.
 func withReaper(t *testing.T) *Reaper {
 	t.Helper()
 	if err := isolation.ChildSubreaper(); err != nil {
@@ -32,11 +33,6 @@ func withReaper(t *testing.T) *Reaper {
 		t.Fatal("ChildSubreaper took no effect: IsChildSubreaper is false")
 	}
 	r := NewReaper()
-	r.mu.Lock()
-	for _, pid := range children() {
-		r.started[pid] = struct{}{}
-	}
-	r.mu.Unlock()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), guard)
 		defer cancel()
@@ -50,6 +46,12 @@ func withReaper(t *testing.T) *Reaper {
 // reaperHarness is a harness whose Manager has r, with real grace periods.
 func reaperHarness(t *testing.T, r *Reaper) *harness {
 	return newHarness(t, func(c *Config) { c.Clock, c.KillGrace, c.Reaper = realClock{}, 50*time.Millisecond, r })
+}
+
+// parentOf is pid's parent, as the Reaper reads it.
+func parentOf(pid int) (int, bool) {
+	st, ok := statOf(pid)
+	return st.ppid, ok
 }
 
 // orphaned starts a grandchild of p in a session of its own, crashes p, and returns the grandchild's
@@ -113,31 +115,6 @@ func TestWithAReaperShutdownEndsTheDescendantsAnOrphanStartedToo(t *testing.T) {
 	}
 }
 
-// A second stop signal's Kill cannot wait, but it still kills, once, the descendants outside their
-// group that are byward's already, so they do not go to PID 1 as byward exits; a brief holder of the
-// Reaper's lock, such as a reap on SIGCHLD, which Kill's own group kill sets off, does not make it
-// skip them.
-func TestWithAReaperKillEndsTheOrphansThatAreBywardsAlready(t *testing.T) {
-	h := reaperHarness(t, withReaper(t))
-	p := h.get(t, "s1", alice)
-	pid := orphaned(t, p)
-	waitDone(t, p)
-	held := make(chan struct{})
-	go func() { // a brief holder of the Reaper's lock, as a reap on SIGCHLD is: Kill waits it out
-		h.m.cfg.Reaper.mu.Lock()
-		close(held)
-		time.Sleep(20 * time.Millisecond)
-		h.m.cfg.Reaper.mu.Unlock()
-	}()
-	<-held
-	h.m.Kill()
-	// Ended, maybe not reaped: byward exits after Kill, and PID 1 reaps what is left.
-	eventually(t, "the orphan "+strconv.Itoa(pid)+" to end after Kill", func() bool { return pidGone(pid) })
-	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 1 || got[0].attrs["descendants"] != int64(1) {
-		t.Errorf("the kill was logged as %v, want once with descendants 1", got)
-	}
-}
-
 // At Shutdown's deadline the kill loop runs once without waiting: an orphan that is byward's
 // already is killed even while another process holds Shutdown past its ctx.
 func TestWithAReaperShutdownsDeadlineStillKillsTheOrphans(t *testing.T) {
@@ -176,55 +153,141 @@ func TestAnOrphansParentIsReadPastANameThatHoldsAParenthesis(t *testing.T) {
 	}
 }
 
-// Kill waits for the Reaper's lock only so long: a Shutdown kill loop that holds it longer has killed
-// its current round's orphans, and a second stop signal must end byward at once (#710).
-func TestKillGivesUpOnTheReapersLockWhileAKillLoopHoldsIt(t *testing.T) {
+// Kill takes no lock a reap or a Shutdown's kill loop can hold: with the Reaper's lock held for good, a
+// second stop signal still ends byward at once (#710), and Kill first ends the orphan that is byward's
+// already and the descendant that becomes byward's only as Kill ends its parent.
+func TestKillEndsEveryDescendantWhileTheReapersLockIsHeldForGood(t *testing.T) {
 	r := withReaper(t)
 	h := reaperHarness(t, r)
-	p := h.get(t, "s1", alice)
-	pid := orphaned(t, p) // one to kill, for a Kill that went on without the lock
-	waitDone(t, p)
-	const atMost = 2 * time.Second // a literal: a longer nowWait must fail here
-	r.mu.Lock()                    // as a Shutdown's killOrphans holds it, waiting for its orphans
+	a := h.get(t, "a1", alice)
+	held := orphaned(t, a)
+	waitDone(t, a)
+	late := detached(t, h.get(t, "b1", bob)) // its parent is alive until Kill
+	r.mu.Lock()
+	unlock := sync.OnceFunc(r.mu.Unlock)
+	defer unlock() // on a failure too: the cleanups need the lock
 	killed := make(chan struct{})
 	go func() { h.m.Kill(); close(killed) }()
 	select {
 	case <-killed:
-	case <-time.After(atMost):
-		t.Errorf("Kill still waits for the lock %s after it began", atMost)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Kill waits for the Reaper's lock")
 	}
-	got, gone := h.log.with("killed upstream descendants outside their process group"), false
-	for end := time.Now().Add(200 * time.Millisecond); !gone && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		gone = pidGone(pid) // watched for a while: a SIGKILL takes a moment to end it
+	for _, pid := range []int{held, late} { // ended, maybe not reaped: byward exits next
+		eventually(t, "descendant "+strconv.Itoa(pid)+" to end", func() bool { return pidGone(pid) })
 	}
-	r.mu.Unlock()
-	<-killed
-	if gone {
-		t.Errorf("Kill ended the orphan %d without the lock", pid)
-	}
-	if len(got) != 0 {
-		t.Errorf("Kill logged %v without the lock, want no kill", got)
+	if got := h.log.with("killed upstream descendants outside their process group"); len(got) != 1 || got[0].attrs["descendants"] != int64(2) {
+		t.Errorf("Kill logged %v, want the two descendants once, and not their processes", got)
 	}
 }
 
-// Once Kill has begun, the reap on SIGCHLD no longer takes the Reaper's lock: a stream of exits would
-// keep it from Kill for all of its wait, and Kill would leave the orphans.
-func TestOnceKillHasBegunAReapDoesNotWaitForTheReapersLock(t *testing.T) {
+// killOrphans ends with its ctx even while it waits for the Reaper's lock, and between two looks, where
+// descendants that fork and exit could keep it going for ever.
+func TestAReapersKillLoopEndsAtItsDeadline(t *testing.T) {
+	t.Run("the lock is held", func(t *testing.T) {
+		r := withReaper(t)
+		r.mu.Lock()
+		unlock := sync.OnceFunc(r.mu.Unlock)
+		defer unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		ended := make(chan error, 1)
+		go func() { _, err := r.killOrphans(ctx); ended <- err }()
+		select {
+		case err := <-ended:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("killOrphans = %v, want its deadline", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("killOrphans waits for the lock past its deadline")
+		}
+		unlock()
+		time.Sleep(20 * time.Millisecond) // the lock goes to what is still queued for it
+		eventually(t, "the lock it queued for to be free again", func() bool {
+			ok := r.mu.TryLock()
+			if ok {
+				r.mu.Unlock()
+			}
+			return ok
+		})
+	})
+	t.Run("each look finds more", func(t *testing.T) {
+		r := withReaper(t)
+		h := reaperHarness(t, r)
+		p := h.get(t, "s1", alice)
+		var pids []int
+		for f := range strings.FieldsSeq(call(t, p, "detachtree")) { // the grandchild becomes byward's as the child ends
+			pid, _ := strconv.Atoi(f)
+			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+			pids = append(pids, pid)
+		}
+		_ = p.Send(context.Background(), []byte("crash"))
+		eventually(t, "the child to become the test binary's", func() bool { ppid, ok := parentOf(pids[0]); return ok && ppid == os.Getpid() })
+		if n, err := r.killOrphans(endedUnannounced{context.Background()}); n != 1 || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("killOrphans = %d, %v; want one round's kill and the deadline", n, err)
+		}
+	})
+}
+
+// endedUnannounced is a ctx that has ended, but whose Done never says so: only code that asks Err sees it.
+type endedUnannounced struct{ context.Context }
+
+func (endedUnannounced) Err() error { return context.DeadlineExceeded }
+
+// A child byward had before the Reaper was made is no upstream's: a helper an entrypoint script starts
+// before it execs byward. Neither Shutdown nor Kill ends it.
+func TestAReaperNeverKillsAChildThatWasThereBeforeIt(t *testing.T) {
+	helper := exec.Command(fakeBin, "sleep") //nolint:gosec // G204: the fake
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = helper.Process.Kill(); _ = helper.Wait() })
 	r := withReaper(t)
 	h := reaperHarness(t, r)
-	r.mu.Lock() // so a reap that wants the lock cannot return
-	killed, reapedOnce := make(chan struct{}), make(chan struct{})
-	go func() { h.m.Kill(); close(killed) }()
-	eventually(t, "Kill to begin", r.killing.Load)
-	go func() { r.reapExited(); close(reapedOnce) }()
-	select {
-	case <-reapedOnce:
-	case <-time.After(2 * time.Second):
-		t.Error("a reap still waits for the lock after Kill has begun")
+	orphan := orphaned(t, h.get(t, "s1", alice)) // the control: this one is killed
+	if err := h.m.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	r.mu.Unlock()
-	<-killed
-	<-reapedOnce
+	h.m.Kill()
+	if !reaped(orphan) {
+		t.Errorf("the orphan %d outlived Shutdown: the test proves nothing", orphan)
+	}
+	if pidGone(helper.Process.Pid) {
+		t.Errorf("the helper %d, byward's child before the Reaper, was killed", helper.Process.Pid)
+	}
+	if later := (process{helper.Process.Pid, 1}); r.before[later] { // its PID, another start time
+		t.Error("a later process with the helper's PID is spared too")
+	}
+}
+
+// The last kill, which byward exits after, ends the Managers' own processes too, and looks again for
+// what their end hands to byward; it counts only the descendants no Manager started.
+func TestAReapersLastKillLooksAgainUntilNoChildIsLeft(t *testing.T) {
+	r := withReaper(t)
+	p := reaperHarness(t, r).get(t, "s1", alice)
+	late := detached(t, p) // p's child at the first look, which finds p alone
+	if n := r.killAllNow(); n != 1 {
+		t.Errorf("killAllNow counted %d, want 1: the descendant, not the Manager's process", n)
+	}
+	waitDone(t, p)
+	eventually(t, "the descendant "+strconv.Itoa(late)+" to end", func() bool { return pidGone(late) })
+}
+
+// A process is forgotten by its own exec.Cmd: a late forget leaves a newer process with its PID registered.
+func TestAReaperForgetsAProcessOnlyByItsOwnCommand(t *testing.T) {
+	r := withReaper(t)
+	older, newer := &exec.Cmd{Process: &os.Process{Pid: 1 << 30}}, &exec.Cmd{Process: &os.Process{Pid: 1 << 30}}
+	started := func(*exec.Cmd) error { return nil }
+	_ = r.start(older, started)
+	_ = r.start(newer, started) // the PID, reused before older was forgotten
+	r.forget(older)
+	if !r.registered(1 << 30) {
+		t.Error("forgetting the older process unregistered the newer one")
+	}
+	r.forget(newer)
+	if r.registered(1 << 30) {
+		t.Error("the newer process is still registered after its own forget")
+	}
 }
 
 // A scan for orphans leaves a registered process that has exited for os/exec, so its Wait gets its
@@ -239,7 +302,7 @@ func TestAReapersScanLeavesAnExitedRegisteredProcessForOsExec(t *testing.T) {
 	eventually(t, "the process to exit", func() bool { return pidGone(cmd.Process.Pid) })
 	r.reapExited()
 	err := cmd.Wait()
-	r.forget(cmd.Process.Pid)
+	r.forget(cmd)
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
 		t.Fatalf("Wait = %v, want the process's own exit status 3", err)
@@ -281,7 +344,7 @@ func TestAReaperLeavesTheProcessesItsManagersStartedAlone(t *testing.T) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.started[p.pid]; ok {
+	if r.registered(p.pid) {
 		t.Errorf("the Reaper still holds %d after the process was reaped", p.pid)
 	}
 }

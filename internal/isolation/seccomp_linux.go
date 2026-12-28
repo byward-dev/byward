@@ -60,3 +60,17 @@ func installFilter(prog []unix.SockFilter) error {
 	}
 	return nil
 }
+
+// FilterAvailable reports why the launcher could not install its filter here, nil when it could: a
+// container's seccomp profile that refuses seccomp(2) (EPERM as a rule), or an arch without a table
+// (ENOSYS). It installs nothing.
+func FilterAvailable() error {
+	if refusedCalls == nil {
+		return unix.ENOSYS
+	}
+	action := uint32(unix.SECCOMP_RET_ERRNO)
+	if _, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_GET_ACTION_AVAIL, 0, uintptr(unsafe.Pointer(&action))); e != 0 { //nolint:gosec // G103: the syscall reads the action
+		return e
+	}
+	return nil
+}

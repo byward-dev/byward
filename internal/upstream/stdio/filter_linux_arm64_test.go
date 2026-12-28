@@ -7,5 +7,5 @@ package stdio
 var metadataCalls = map[string]uint32{
 	"setxattr": 5, "lsetxattr": 6, "fsetxattr": 7, "removexattr": 14, "lremovexattr": 15, "fremovexattr": 16,
 	"fchmod": 52, "fchmodat": 53, "fchownat": 54, "fchown": 55, "utimensat": 88,
-	"io_uring_setup": 425, "fchmodat2": 452, "setxattrat": 463, "removexattrat": 466,
+	"io_uring_setup": 425, "fchmodat2": 452, "setxattrat": 463, "removexattrat": 466, "file_setattr": 469,
 }

@@ -26,7 +26,7 @@ func withABI(t *testing.T, abi func() (int, error)) {
 	real := hostIsolation
 	hostIsolation = func() isolationHost {
 		h := real()
-		h.abi, h.goos = abi, "linux"
+		h.abi, h.filter, h.goos = abi, func() error { return nil }, "linux"
 		return h
 	}
 	t.Cleanup(func() { hostIsolation = real })

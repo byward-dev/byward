@@ -24,7 +24,7 @@ import (
 // a directory of the test's own.
 func testHost(t *testing.T, abi int) isolationHost {
 	t.Helper()
-	return isolationHost{abi: func() (int, error) { return abi, nil }, resolve: filepath.EvalSymlinks, tempDir: t.TempDir(),
+	return isolationHost{abi: func() (int, error) { return abi, nil }, filter: func() error { return nil }, resolve: filepath.EvalSymlinks, tempDir: t.TempDir(),
 		lookup: func(k string) (string, bool) {
 			if k == "PATH" {
 				return "/usr/bin:/bin", true
@@ -715,6 +715,33 @@ func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) 
 	cfg.Resources[0].Upstream.StdioIsolationPaths = []config.IsolationPath{{Path: filepath.Dir(cmd)}, {Path: filepath.Dir(script)}, {Path: data}}
 	if _, findings, err := planIsolation(cfg, &cfg.Resources[0].Upstream, testHost(t, 9)); err != nil || len(findings) != 1 {
 		t.Fatalf("with all three listed: %v, findings %+v; want a start with only the pass", err, findings)
+	}
+}
+
+// Where seccomp(2) is refused the launcher starts nothing, as it never runs a command without its
+// filter (#1183): startup says so instead of the pass, and on refuses to start.
+func TestARefusedSeccompFilterFailsThePlanNamingTheContainersProfile(t *testing.T) {
+	h := testHost(t, 9)
+	h.filter = func() error { return syscall.EPERM }
+	const why = "cannot be installed (operation not permitted), as where the container's seccomp profile refuses the seccomp system call"
+	iso, findings, err := planIsolationFor(t, "auto", h)
+	if err != nil || iso == nil {
+		t.Fatalf("auto: isolation %v, error %v; want a start that stays isolated", iso, err)
+	}
+	if f := findings[0]; f.status != doctor.Fail || f.setting != "BYWARD_STDIO_ISOLATION" || !strings.HasPrefix(f.message, "no stdio upstream process can start: ") ||
+		!strings.Contains(f.message, why) || !strings.Contains(f.fix, "allow the seccomp system call") {
+		t.Errorf("auto: first finding %+v, want a failure naming the profile and the fix", f)
+	}
+	for _, f := range findings {
+		if f.status == doctor.Pass {
+			t.Errorf("auto: %+v still says processes are isolated", f)
+		}
+	}
+	if _, _, err := planIsolationFor(t, "on", h); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION is on, but ") || !strings.Contains(err.Error(), why) {
+		t.Errorf("on: %v, want a refusal naming the profile", err)
+	}
+	if _, findings, err := planIsolationFor(t, "off", h); err != nil || len(findings) != 1 || findings[0].status != doctor.Warn {
+		t.Errorf("off: %+v, %v; want only the off warning", findings, err)
 	}
 }
 

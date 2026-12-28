@@ -9,4 +9,7 @@ func (r *Reaper) watch() {
 }
 
 // children finds none: without /proc, the Reaper reaps and kills nothing.
-func children() []int { return nil }
+func children() []child { return nil }
+
+// killChild is never called: children finds none.
+func killChild(process) bool { return false }

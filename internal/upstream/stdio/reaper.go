@@ -6,7 +6,6 @@ import (
 	"context"
 	"os/exec"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -16,20 +15,33 @@ import (
 // is a child subreaper (isolation.ChildSubreaper), so such a descendant becomes byward's child when
 // its parent ends. Every process a Manager starts is registered here, and only os/exec may wait for
 // those; any other child of byward is an orphan, which the Reaper reaps when it exits and kills when
-// the upstreams shut down. Without /proc (macOS) it finds no orphans.
+// the upstreams shut down. A child byward had before the Reaper was made is no upstream's, such as a
+// helper its entrypoint script started before the exec: it is reaped, never killed. Without /proc
+// (macOS) the Reaper finds no orphans.
 //
 // One Reaper serves every Manager of the process. A nil *Reaper does nothing, for a process that is
 // not a subreaper.
 type Reaper struct {
-	// mu orders the starts, the reaps and the kills: a process is registered before any scan can see
-	// it, and a PID the Reaper reaps or kills is never one os/exec waits for.
+	// mu orders the starts, the reaps and killOrphans: a process is registered before any of their scans
+	// can see it, and a PID they reap or kill is never one os/exec waits for.
 	mu      sync.Mutex
-	started map[int]struct{}
-	// killing is set once a killOrphansNow has begun: byward is ending at once, so the reaps on SIGCHLD
-	// stop, or a stream of exits would keep mu from it for all of nowWait.
-	killing atomic.Bool
+	reg     sync.Mutex // guards started alone; never held across a system call
+	started map[int]*exec.Cmd
+	before  map[process]bool // byward's children when the Reaper was made; never changes
 	stop    chan struct{}
 	done    chan struct{}
+}
+
+// process is one process: its PID, which can be reused, and its start time, in clock ticks since boot.
+type process struct {
+	pid   int
+	start uint64 //nolint:unused // read on Linux only; macOS has no /proc to read it from
+}
+
+// child is a child of byward as a scan of /proc found it. ended: it has exited and waits to be reaped.
+type child struct {
+	process
+	ended bool
 }
 
 // reapPoll is how often killOrphans checks that the orphans it killed have exited.
@@ -37,7 +49,10 @@ const reapPoll = 5 * time.Millisecond
 
 // NewReaper returns a Reaper that reaps each orphan as it exits, on SIGCHLD. Close stops that.
 func NewReaper() *Reaper {
-	r := &Reaper{started: map[int]struct{}{}, stop: make(chan struct{}), done: make(chan struct{})}
+	r := &Reaper{started: map[int]*exec.Cmd{}, before: map[process]bool{}, stop: make(chan struct{}), done: make(chan struct{})}
+	for _, c := range children() {
+		r.before[c.process] = true
+	}
 	go r.watch()
 	return r
 }
@@ -61,35 +76,76 @@ func (r *Reaper) start(cmd *exec.Cmd, start func(*exec.Cmd) error) error {
 	defer r.mu.Unlock()
 	err := start(cmd)
 	if err == nil {
-		r.started[cmd.Process.Pid] = struct{}{}
+		r.reg.Lock()
+		r.started[cmd.Process.Pid] = cmd
+		r.reg.Unlock()
 	}
 	return err
 }
 
-// forget unregisters pid once os/exec has reaped it. Until then a scan skips it, as it skips any
-// process registered under a PID reused since.
-func (r *Reaper) forget(pid int) {
+// forget unregisters cmd once os/exec has reaped it. Its PID may be a newer registered process's by
+// then, which stays. Until then a scan skips the PID, as it skips any registered one.
+func (r *Reaper) forget(cmd *exec.Cmd) {
 	if r == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.started, pid)
+	r.reg.Lock()
+	defer r.reg.Unlock()
+	if r.started[cmd.Process.Pid] == cmd {
+		delete(r.started, cmd.Process.Pid)
+	}
+}
+
+func (r *Reaper) registered(pid int) bool {
+	r.reg.Lock()
+	defer r.reg.Unlock()
+	_, ok := r.started[pid]
+	return ok
+}
+
+// lockBefore locks mu, unless ctx ends first; it reports whether it did. The goroutine queues for mu,
+// where polling could miss each moment it is free.
+func (r *Reaper) lockBefore(ctx context.Context) bool {
+	if r.mu.TryLock() {
+		return true
+	}
+	locked := make(chan struct{})
+	go func() {
+		r.mu.Lock()
+		select {
+		case locked <- struct{}{}:
+		case <-ctx.Done():
+			r.mu.Unlock()
+		}
+	}()
+	select {
+	case <-locked:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // killOrphans kills every orphan, waits until each has exited and reaps it, then looks again: an
 // orphan's own descendants become byward's children as it dies, before it can be reaped. It returns
-// when a look finds none, with how many it killed, or when ctx ends, with ctx's error: the orphans
-// killed in that round are then not waited for, nor their descendants reached.
+// when a look finds none, with how many it killed, or when ctx ends, with ctx's error, even while
+// descendants that fork and exit keep each look finding more.
 func (r *Reaper) killOrphans(ctx context.Context) (int, error) {
 	if r == nil {
 		return 0, nil
 	}
-	r.mu.Lock()
+	if !r.lockBefore(ctx) {
+		return 0, ctx.Err()
+	}
 	defer r.mu.Unlock()
 	killed := 0
 	for {
-		orphans := r.orphansLocked()
+		var orphans []int
+		for _, c := range r.orphansLocked() {
+			if !r.before[c.process] {
+				orphans = append(orphans, c.pid)
+			}
+		}
 		if len(orphans) == 0 {
 			return killed, nil
 		}
@@ -97,45 +153,52 @@ func (r *Reaper) killOrphans(ctx context.Context) (int, error) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 		killed += len(orphans)
-		for len(orphans) > 0 {
-			orphans = reapEach(orphans)
-			if len(orphans) == 0 {
-				break
-			}
+		for orphans = reapEach(orphans); len(orphans) > 0; orphans = reapEach(orphans) {
 			select {
 			case <-ctx.Done():
 				return killed, ctx.Err()
 			case <-time.After(reapPoll):
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return killed, err
+		}
 	}
 }
 
-// nowWait bounds how long killOrphansNow waits for mu. Its brief holders, a start, a forget, the reap
-// on SIGCHLD under way (no other begins, see killing), are normally done within it. A killOrphans, or other Managers' killOrphansNow, holding
-// it longer have killed the orphans they found, and those that become byward's later are left to PID 1.
-const nowWait = 100 * time.Millisecond
+// killNowFor and killNowPoll bound killAllNow: how long it goes on looking, and how often.
+const (
+	killNowFor  = 100 * time.Millisecond
+	killNowPoll = 2 * time.Millisecond
+)
 
-// killOrphansNow kills every orphan once and reaps those already gone, without waiting for them: for
-// a stop that cannot wait (Manager.Kill). Its first round is killOrphans', without the wait. It waits
-// up to nowWait for mu, then gives up.
-func (r *Reaper) killOrphansNow() int {
+// killAllNow is for a stop that cannot wait for exits: a second stop signal (Manager.Kill) or the end
+// of Shutdown's deadline. It kills every living child of byward, registered or not, and looks again
+// until a look finds none alive, as a killed process's own descendants become byward's; or until
+// killNowFor has passed, and what is left goes to PID 1. It takes no lock that a reap or a killOrphans
+// can hold, and reaps nothing: byward exits next. It returns how many it killed that no Manager started.
+func (r *Reaper) killAllNow() int {
 	if r == nil {
 		return 0
 	}
-	r.killing.Store(true)
-	for deadline := time.Now().Add(nowWait); !r.mu.TryLock(); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			return 0
+	n, seen := 0, map[process]bool{}
+	for end := time.Now().Add(killNowFor); ; time.Sleep(killNowPoll) {
+		alive := false
+		for _, c := range children() {
+			if c.ended || r.before[c.process] {
+				continue
+			}
+			alive = true
+			orphan := !r.registered(c.pid) // before the kill: os/exec may reap and forget it right after
+			if killChild(c.process) && orphan && !seen[c.process] {
+				seen[c.process] = true
+				n++
+			}
+		}
+		if !alive || time.Now().After(end) {
+			return n
 		}
 	}
-	defer r.mu.Unlock()
-	orphans := r.orphansLocked()
-	for _, pid := range orphans {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}
-	reapEach(orphans)
-	return len(orphans)
 }
 
 // reapEach reaps each of pids that has exited and returns the rest.
@@ -150,11 +213,11 @@ func reapEach(pids []int) []int {
 }
 
 // orphansLocked are byward's children that no Manager started. Callers hold mu.
-func (r *Reaper) orphansLocked() []int {
-	var out []int
-	for _, pid := range children() {
-		if _, ok := r.started[pid]; !ok {
-			out = append(out, pid)
+func (r *Reaper) orphansLocked() []child {
+	var out []child
+	for _, c := range children() {
+		if !r.registered(c.pid) {
+			out = append(out, c)
 		}
 	}
 	return out

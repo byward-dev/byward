@@ -168,10 +168,18 @@ Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. Install 
 image and run it directly, as the [stdio guide](stdio-upstream.md#6-container-image) shows:
 `npm install -g <package>@<version>`, `uv tool install <package>==<version>` (or `uv pip install`),
 or `go build`, then set the command to the installed program. A server that changes the metadata of
-its own files while it runs gets the same error. Measured in `{session_dir}`: `touch` of a file,
-`cp -p` and `cp -a`, `tar -x` ("Cannot utime"), and Python's `shutil.copy` and `shutil.copy2` fail;
-plain `cp`, `shutil.copyfile`, `pathlib.Path.touch` on a new file, `mkdir`, `rename` and writes
-work. Run such a server with `BYWARD_STDIO_ISOLATION=off` only if you accept that its processes are
+its own files while it runs gets the same error, in `{session_dir}` too. Measured on Linux 7.0:
+
+| Fails | Works |
+|---|---|
+| `git init`, `git clone` ("chmod on …/config.lock failed") | `git config --file`; reading a repository |
+| `python -m venv`; `shutil.copy`, `copy2`, `copytree`; `os.chmod`, `os.utime` | `shutil.copyfile`; `pathlib.Path.touch` |
+| Node's `fs.copyFile`, `fs.cp`, `fs.utimes`, `fs.chmod` | `fs.writeFile` with a `mode`, `fs.rename`, `fs.mkdtemp` |
+| `cp -p`, `cp -a`, `tar -x`, `touch` of an existing file, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
+
+Try your server with v0.10 before you upgrade. A 32-bit or x32 program is killed at its first system
+call. If the container's seccomp profile refuses the `seccomp` system call, no process can start, and
+startup and `doctor` say so. Run such a server with `BYWARD_STDIO_ISOLATION=off` only if you accept that its processes are
 not isolated.
 
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup

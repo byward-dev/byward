@@ -230,13 +230,22 @@ the server at each start fails under isolation. Measured 2026-12-28 on Linux 7.0
 | a go-sdk v1.9.1 server (Go) | starts (`go build`) | `go run pkg@version` starts, with `GOPATH` and `GOCACHE` in `HOME` |
 
 Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. An install at each start
-also downloads the server again into every process's own `HOME`.
+also downloads the server again into every process's own `HOME`. A server that runs `git init`, `git
+clone` or `python -m venv`, or copies files with their modes, fails there too: see the
+[list](upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata). A 32-bit or x32 program
+is killed at its first system call.
+
+The filter needs the `seccomp` system call, which Docker's default profile allows. Where a container's
+profile refuses it, no process can start: startup warns, `doctor` fails, and `on` refuses to start.
 
 **Descendants outside the process group.** byward stops a process's group, so a descendant that
 starts its own session (`setsid`) or group outlives the stop of its process. On Linux byward is a
 child subreaper: such a descendant becomes byward's child when its parent ends, and byward's
-shutdown kills it (#1183). Until the shutdown it keeps running; at the shutdown's deadline, or on a
-second stop signal, the shutdown does not wait for it. Run byward in a container, as PID 1 or under
+shutdown kills it (#1183). Until the shutdown it keeps running. At the shutdown's deadline, or on a
+second stop signal, byward tries for 100 ms and can miss one. byward never kills a child it had before
+it started its upstreams, such as a helper your entrypoint script starts before `exec byward`; it takes
+a process handed to it later for an upstream's, so as PID 1 its stop also ends what a `docker exec`
+leaves running. Run byward in a container, as PID 1 or under
 the init `--init` adds, which exits with byward, or under systemd with `KillMode=mixed`
 ([Deploy](deploy.md)), so whatever remains ends with byward.
 

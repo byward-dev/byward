@@ -92,3 +92,11 @@ func TestTheBuildsFilterRefusesEachOfItsCalls(t *testing.T) {
 		t.Errorf("getpid: %#x, want allowed", got)
 	}
 }
+
+// Startup's probe agrees with the launcher on a host that allows seccomp(2), as this test's does: the
+// stdio package's tests install the filter there.
+func TestTheFilterIsAvailableWhereSeccompIsAllowed(t *testing.T) {
+	if err := FilterAvailable(); err != nil {
+		t.Fatalf("FilterAvailable = %v, want nil", err)
+	}
+}

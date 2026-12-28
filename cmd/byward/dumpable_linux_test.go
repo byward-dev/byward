@@ -43,8 +43,7 @@ func TestBywardIsNotDumpableAfterAnyCommand(t *testing.T) {
 
 // A stdio upstream process cannot read byward's environment or memory, or see what byward's fds
 // are (security invariant 20, #786), while it still reads its own environment and byward's stat.
-// The upstream writes what it could read and stays. Launching byward and starting its upstream
-// follow TestASecondSignalEndsTheProcessAndItsUpstreamAtOnce (stop_test.go).
+// The upstream writes what it could read and stays.
 //
 // Isolation is off: Landlock would also deny the reads (a process cannot ptrace outside its own
 // domain), so under auto this would pass without the dumpable guarantee, which holds in every mode.
