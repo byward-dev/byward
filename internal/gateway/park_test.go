@@ -658,23 +658,35 @@ func TestAResumedCallWhoseUpstreamThenFailsIsUnavailable(t *testing.T) {
 
 // A call that cannot be parked, its requestState not sealed (here by a box whose clock is a park time
 // ahead, so every state would be expired), is not answered input_required: its client gets
-// unavailable in its kind's shape, and the call is cancelled at the upstream.
+// unavailable in its kind's shape, and the call is cancelled at the upstream. So is one that cannot
+// be parked at a later round, once its client has answered the first (#1252).
 func TestACallThatCannotBeParkedIsUnavailable(t *testing.T) {
 	for _, pk := range parkKinds {
-		t.Run(pk.k.Noun, func(t *testing.T) {
-			clock := fakeclock.New(time.Now())
-			l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-			g, ev := legacyUpGatewayEvents(t, clock, l, withParks(t, clock), func(c *Config) {
-				ahead := func() time.Time { return clock.Now().Add(c.ParkFor) }
-				box, err := token.NewBox(legacyRing(t), token.PurposeRequestState, ahead)
-				if err != nil {
-					t.Fatal(err)
+		for _, later := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/later round %t", pk.k.Noun, later), func(t *testing.T) {
+				clock := fakeclock.New(time.Now())
+				l := &fakelegacy.Upstream{Ask: "elicitation/create", Rounds: 2}
+				g, ev := legacyUpGatewayEvents(t, clock, l, withParks(t, clock), func(c *Config) {
+					ahead := func() time.Time {
+						if later && len(l.Answered()) == 0 {
+							return clock.Now()
+						}
+						return clock.Now().Add(c.ParkFor)
+					}
+					box, err := token.NewBox(legacyRing(t), token.PurposeRequestState, ahead)
+					if err != nil {
+						t.Fatal(err)
+					}
+					c.Parks.Box = box
+				})
+				out := served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`))
+				if later {
+					out = served(g, "tid:oid", pk.k.call, resumeOf(pk.call, inputRequired(t, out), "1"), elicits(`{}`))
 				}
-				c.Parks.Box = box
+				unavailableIn(t, pk, out, ev)
+				endedAtUpstream(t, l)
 			})
-			unavailableIn(t, pk, served(g, "tid:oid", pk.k.call, pk.call, elicits(`{}`)), ev)
-			endedAtUpstream(t, l)
-		})
+		}
 	}
 }
 

@@ -238,6 +238,9 @@ func TestAnAnswerTakenWhoseOutcomeNeverComesEndsAParkTimeAfterItsRound(t *testin
 	if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/x"}) || len(refused) != 0 {
 		t.Errorf("the waiting replica told Routed %q and StateRefused %q, want [l/x] and nothing", routed, refused)
 	}
+	if failed := ev.recorded(&ev.failed); len(failed) != 0 { // the upstream may have run the call: nobody knows (ADR-0036 §15)
+		t.Errorf("Failed was told %q, want nothing", failed)
+	}
 }
 
 // A call answered late in its round at another replica runs on at the replica holding it past the
@@ -455,17 +458,19 @@ func TestACallAnsweredAtAnotherReplicaThatFailsIsReportedAsFailedThere(t *testin
 			b.outcome = func() []byte { sealed, _ := other().seal([]byte(`{}`), time.Now().Add(time.Hour)); return sealed }
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			clock := fakeclock.New(time.Now())
-			l := &fakelegacy.Upstream{Ask: "elicitation/create", CallPad: 2000}
-			relay := &brokenRelay{Relay: memory.New()}
-			var other *Gateway
-			owner, other, ev := replicasEvents(t, clock, l, relay, func(c *Config) { tc.fault(relay, func() *Gateway { return other }, c) })
-			state := park(t, owner, "tid:oid")
-			unavailableIn(t, parkKinds[0], served(other, "tid:oid", Tools.call, resumeParams(state, "1"), elicits(`{}`)), ev)
-			if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/x"}) || len(refused) != 0 {
-				t.Errorf("told Routed %q and StateRefused %q, want [l/x] and nothing", routed, refused)
-			}
-		})
+		for _, pk := range parkKinds {
+			t.Run(tc.name+"/"+pk.k.Noun, func(t *testing.T) {
+				clock := fakeclock.New(time.Now())
+				l := &fakelegacy.Upstream{Ask: "elicitation/create", CallPad: 2000}
+				relay := &brokenRelay{Relay: memory.New()}
+				var other *Gateway
+				owner, other, ev := replicasEvents(t, clock, l, relay, func(c *Config) { tc.fault(relay, func() *Gateway { return other }, c) })
+				state := inputRequired(t, served(owner, "tid:oid", pk.k.call, pk.call, elicits(`{}`)))
+				unavailableIn(t, pk, served(other, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`)), ev)
+				if routed, refused := ev.recorded(&ev.routed), ev.takeStateRefused(); !slices.Equal(routed, []string{"l/" + pk.own}) || len(refused) != 0 {
+					t.Errorf("told Routed %q and StateRefused %q, want [l/%s] and nothing", routed, refused, pk.own)
+				}
+			})
+		}
 	}
 }

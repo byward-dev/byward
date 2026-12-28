@@ -425,6 +425,18 @@ func TestAssertionsMintedConcurrentlyForOneRequestAreAuditedOnceWithOneOfThem(t 
 	}
 }
 
+// The record of a call answered unavailable keeps where it was routed and the permission rule that
+// allowed it, so an operator sees whose call failed and where (#1252).
+func TestAFailedCallsRecordKeepsItsRoutingAndRule(t *testing.T) {
+	h := &handled{kind: gateway.Tools, upstream: "b", routed: "y", rule: "b.tools[0]", failed: gateway.FailedUnavailable}
+	var e audit.Event
+	h.fill(&e)
+	if e.Outcome != audit.Failure || e.Reason != "upstream_unavailable" || e.Upstream != "b" || e.MCPTool != "y" || e.PermissionRule != "b.tools[0]" {
+		t.Errorf("the record has outcome %q, reason %q, upstream %q, mcp_tool %q, permission_rule %q; want a failure, upstream_unavailable, b, y and b.tools[0]",
+			e.Outcome, e.Reason, e.Upstream, e.MCPTool, e.PermissionRule)
+	}
+}
+
 // A relayed answer is routed before the replica holding its call refuses its requestState: the
 // record of that refusal names no upstream, routed tool or permission rule, as a refusal at the
 // replica the answer reached does not (#1184).
