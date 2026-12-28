@@ -262,7 +262,7 @@ func TestAnUpstreamListenThatEndsIsOpenedAgain(t *testing.T) {
 // An upstream that refuses a listen, with HTTP 404 or 405 or a JSON-RPC "Method not found", as JSON
 // or on the listen's event stream, is not asked again within EraFor: its list changes reach clients
 // when their lists expire.
-func TestAnUpstreamThatRefusesAListenIsNotAskedAgain(t *testing.T) {
+func TestAnUpstreamThatRefusesAListenIsNotAskedAgainWithinEraFor(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		f    *listenedUpstream
@@ -632,7 +632,7 @@ func TestAnUpstreamListenIsOpenedAfterAFailedProbe(t *testing.T) {
 
 // A listen that keeps failing is asked again once per backoff, never in a busy loop against the
 // upstream.
-func TestAFailingUpstreamListenIsAskedAgainOncePerBackoff(t *testing.T) {
+func TestAFailingUpstreamListenIsAskedAtMostOncePerBackoff(t *testing.T) {
 	f := &listenedUpstream{refuse: http.StatusServiceUnavailable}
 	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.RetryFirst, c.RetryMax = 20*time.Millisecond, 20*time.Millisecond })
 	start := time.Now()
@@ -717,4 +717,49 @@ func TestAnotherCallersStreamOpenedWithinEraForIsAskedAfterIt(t *testing.T) {
 		t.Fatalf("listens of %v within EraFor, want alice's alone", subjects)
 	}
 	waitFor(t, func() bool { subjects, _ := f.state(); return slices.Equal(subjects, []string{"alice", "bob"}) })
+}
+
+// A listen's era probe goes as the token the listen carries, as the listen does, never as the first
+// stream's once that is revoked: an upstream that refuses the revoked grant's requests (as an
+// On-Behalf-Of upstream does) still gives the caller's other stream its listen back.
+func TestAListensEraProbeGoesAsTheTokenItCarries(t *testing.T) {
+	f := &listenedUpstream{}
+	var revoked atomic.Bool
+	var mu sync.Mutex
+	var probes []string
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := resource.IdentityFrom(r.Context())
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"server/discover"`)) {
+			mu.Lock()
+			probes = append(probes, id.Subject)
+			mu.Unlock()
+		}
+		if revoked.Load() && id.Subject == "alice-a" {
+			http.Error(w, "no downstream token", http.StatusUnauthorized)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		f.ServeHTTP(w, r)
+	})
+	g, _ := listenedGateway(t, h, time.Hour, func(c *Config) {
+		c.keepAlive = 10 * time.Millisecond
+		c.EraFor = 30 * time.Millisecond // the verdict goes stale, so the next listen probes again
+		c.Revoked = func(id resource.Identity) bool { return revoked.Load() && id.Subject == "alice-a" }
+	})
+	releaseA := holdAs(t, g, "alice-a", time.Hour)
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	holdAs(t, g, "alice-b", 2*time.Hour)
+	time.Sleep(60 * time.Millisecond)
+	revoked.Store(true)
+	releaseA()
+	waitFor(t, func() bool {
+		subjects, open := f.state()
+		return open == 1 && slices.Equal(subjects, []string{"alice-a", "alice-b"})
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(probes) < 2 || slices.Contains(probes[1:], "alice-a") {
+		t.Errorf("probes as %v; want the first as alice-a, then none as alice-a once revoked", probes)
+	}
 }

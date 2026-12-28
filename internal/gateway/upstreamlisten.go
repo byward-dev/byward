@@ -148,14 +148,18 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 			}
 			continue
 		}
-		legacy, err := st.isLegacy(st.c, req)
+		as := req // as the identity acting picked, for the era probe as for the listen; never the first stream's
+		if authed {
+			as.r = req.r.WithContext(resource.WithIdentity(ctx, id))
+		}
+		legacy, err := st.isLegacy(st.c, as)
 		if err == nil && legacy { // a 2025-11-25 upstream: its sessions' GET listeners hear it (listener.go)
 			return
 		}
 		began := time.Now()
 		refused := false
 		if err == nil {
-			refused, err = st.listenOnce(ctx, req, id, authed)
+			refused, err = st.listenOnce(ctx, as, id, authed)
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -201,14 +205,11 @@ func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed
 	return id, true, ok
 }
 
-// listenOnce holds one subscriptions/listen to the upstream for req's caller, as id when authed (from
-// acting), and hands heard the kind of each list change the upstream sends on it, until it ends, ctx
+// listenOnce holds one subscriptions/listen to the upstream for req's caller, whose request carries
+// id when authed (from acting), and hands heard the kind of each list change the upstream sends on it, until it ends, ctx
 // ends, or byward no longer acts for id (ended). refused is the upstream refusing listens: HTTP 404 or
 // 405, or a JSON-RPC "Method not found".
 func (st *upstreamState) listenOnce(ctx context.Context, req request, id resource.Identity, authed bool) (refused bool, err error) {
-	if authed {
-		req.r = req.r.WithContext(resource.WithIdentity(ctx, id))
-	}
 	sub, err := st.c.request(req, "subscriptions/listen", upstreamListenParams, "")
 	if err != nil {
 		return false, err
