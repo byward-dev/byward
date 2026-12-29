@@ -2,6 +2,7 @@ package stdio
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -59,6 +60,51 @@ func TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards(t *t
 			}
 			if want := tc.failed != ""; byward() != want || failure() != tc.failed {
 				t.Errorf("marked as byward's own: %v, failed as %q; want %v, %q; answer %s", byward(), failure(), want, tc.failed, w.Body)
+			}
+		})
+	}
+}
+
+// A request whose stream can take no answer any more, as a parked gateway call's that nobody reads, is
+// marked with its process's exit too (#1261): when the write that was waiting fails, and when its
+// context ends. The second can also be marked as the session ends: which comes first is chance. A failed
+// write says nothing of a process that still runs.
+func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fail  error // of the waiting write
+		ends  bool  // the request's context does
+		lives bool  // the process does
+		want  string
+	}{
+		{name: "its waiting write fails", fail: errors.New("nobody reads it"), want: "upstream_exited"},
+		{name: "its context ends", ends: true, want: "upstream_exited"},
+		{name: "its waiting write fails while the process runs", fail: errors.New("nobody reads it"), lives: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBridge(t, nil)
+			sid := b.initialize(t, "alice")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx, failure := answer.WatchFailure(ctx)
+			w := newGatedWriter(2) // holds the write of the process's question
+			w.fail = tc.fail
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				b.bridge.ServeHTTP(w, b.request(ctx, http.MethodPost, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"elicit","arguments":{}}}`))
+			}()
+			<-w.blocked
+			if !tc.lives {
+				readEvents(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":6,"method":"crash"}`)) // answered once the session has ended
+			}
+			if tc.ends {
+				cancel()
+			}
+			w.open()
+			<-done
+			if got := failure(); got != tc.want {
+				t.Errorf("failed as %q, want %q", got, tc.want)
 			}
 		})
 	}

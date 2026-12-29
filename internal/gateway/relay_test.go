@@ -531,8 +531,8 @@ func TestACallWhoseRoundTheStoreFailsToSpendIsUnavailableAndStaysParked(t *testi
 	}
 }
 
-// bywardAnswers is next behind byward's own answers: see looks at each request and its body first, and
-// next serves those it does not answer.
+// bywardAnswers is next behind see, which looks at each request and its body first and may answer it in
+// next's place, mostly as byward does; next serves the others.
 func bywardAnswers(next http.Handler, see func(w http.ResponseWriter, r *http.Request, body []byte) (answered bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
