@@ -123,7 +123,7 @@ func New(upstreams ...Upstream) *Metrics {
 			Help: "Accepted private_key_jwt client assertions at /token and /revoke by the form of their aud (issuer; token_endpoint and issuer_and_token_endpoint, accepted until RFC 10070 is enforced)."},
 			[]string{"form"}),
 		appTokens: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_app_tokens_total",
-			Help: "App-only tokens at the MCP endpoint by outcome (accepted, expired, invalid, delegated, keys_unavailable, revoked, deny_list_stale, denied_role, denied_client, denied_tenant)."},
+			Help: "App-only tokens at the MCP endpoint by outcome (accepted, expired, invalid, delegated, keys_unavailable, too_old, revoked, deny_list_stale, denied_role, denied_client, denied_tenant)."},
 			[]string{"outcome"}),
 		downstream: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "byward_downstream_tokens_total",
 			Help: "On-Behalf-Of downstream tokens for upstream requests and stdio processes' asks by outcome (cached, issued, consent_required, interaction_required, unavailable, failed; for a stdio process also no_user, sign_in_expired)."},

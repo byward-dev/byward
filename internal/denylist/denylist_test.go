@@ -190,10 +190,10 @@ func TestLocalRevocationIsImmediateAndOutlivesALaggingStoreUntilRetentionEnds(t 
 		if !denied(t, l, "mine", "u", time.Now()) {
 			t.Fatal("a sync dropped a local revocation the store does not have")
 		}
-		time.Sleep(store.RevocationRetention + time.Second)
+		time.Sleep(store.GrantRevocationRetention + time.Second)
 		mustSync(t, l)
 		if denied(t, l, "mine", "u", time.Now()) {
-			t.Fatal("a local revocation was kept beyond RevocationRetention")
+			t.Fatal("a local revocation was kept beyond GrantRevocationRetention")
 		}
 	})
 }
@@ -426,7 +426,7 @@ func TestTheReportedSetStaysWithinTheRetentionWindow(t *testing.T) {
 		if len(*got) != 1 {
 			t.Fatalf("reported %v, want the revocation once", *got)
 		}
-		time.Sleep(store.RevocationRetention + time.Second)
+		time.Sleep(store.CutOffRetention + time.Second)
 		mustSync(t, l) // the store has not collected the row yet
 		mustSync(t, l)
 		if len(*got) != 1 {

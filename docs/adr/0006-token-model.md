@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242), 2026-12-29 (#1247) and 2026-12-29 (#1243)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242), 2026-12-29 (#1247), 2026-12-29 (#1243) and 2026-12-30 (#1295)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -171,8 +171,9 @@ day left (ADR-0008 §3).
    registration. Startup refuses an idle lifetime outside its range, naming both settings and the
    value each would need; it never adjusts one silently.
 2. **Revocations are kept for the longest access token, 1 h, whatever the setting**
-   (`store.RevocationRetention`). A token minted before a restart that lowered the lifetime keeps
+   (`store.GrantRevocationRetention`). A token minted before a restart that lowered the lifetime keeps
    its own `exp`, and its revocation must outlive it.
+   _Amended 2026-12-30 (#1295):_ this holds for a grant's revocation; a cut-off is kept for 29 h 1 min.
 3. **A grant keeps the end it was given.** A new absolute lifetime applies to new grants, and a new
    idle lifetime from a grant's next rotation, never past the grant's end. The IdP tokens sealed for a
    grant and an MCP session's binding last the absolute lifetime as configured when they are sealed.
@@ -318,3 +319,26 @@ the pending grant lives 10 minutes. Creating the grant at redemption instead of 
 rejected, the callback is where the IdP tokens arrive and the sealed grant ID goes into the code.
 Bounding login cookies by opening each to read its time: rejected, the box's expiry is in whole
 seconds, and the Cookie header's order already says it.
+
+## Amendment 2026-12-30 (cut-offs kept for app-only tokens, #1295)
+
+**Context.** `revoke-user` and `revoke-all` record a cut-off, which the deny list also applies to Entra
+app-only tokens (ADR-0022). Every revocation was kept for 61 minutes, sized for byward's own access tokens.
+Entra sets an app-only token's lifetime, so one could outlive its cut-off and be accepted again.
+
+**Decision.**
+
+1. **A cut-off is kept for 29 h 1 min** (`store.CutOffRetention`), a grant's revocation for 61 minutes as
+   before (`store.GrantRevocationRetention`): only byward's own tokens carry a grant.
+2. **byward refuses an app-only token 29 h after its `iat`,** whatever its `exp` (ADR-0022, amendment of the
+   same date). The retention is that bound plus a minute for clock skew between replicas, defined from it in
+   code, so neither changes alone.
+
+**Consequences.** The deny list holds each operator revocation about 28 times longer, one row per run
+([size replicas](../how-to/size-replicas.md#the-deny-list)). Cut-offs v0.9 already deleted do not come back
+with the upgrade. A restore that loses a cut-off brings back an app-only token for at most 29 h from its issue.
+
+**Considered.** Keeping cut-offs longer without a bound on the token: rejected, Microsoft states no maximum
+lifetime for an app-only token. Bounding the token's age at 61 minutes: rejected, Entra's default lifetime is
+60 to 90 minutes. A setting: rejected, no deployment needs another value. One row per subject instead of one
+per run: not needed at the sizes expected.

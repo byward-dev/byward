@@ -101,7 +101,8 @@ func TestAnAppOnlyTokenFailingAnyCheckIsRefused(t *testing.T) {
 		"no audience":               {claims: with("aud", nil)},
 		"expired":                   {claims: with("exp", now().Add(-idp.Leeway).Unix()), err: idp.ErrAppTokenExpired},
 		"no exp":                    {claims: with("exp", nil)},
-		"iat in the future":         {claims: with("iat", now().Add(time.Minute).Unix())},
+		"iat at the leeway":         {claims: with("iat", now().Add(idp.Leeway).Unix()), err: errIsOK},
+		"iat past the leeway":       {claims: with("iat", now().Add(idp.Leeway+time.Second).Unix())}, // else it would stretch the age bound (#1295)
 		"no iat":                    {claims: with("iat", nil)},
 		"not yet valid":             {claims: with("nbf", now().Add(time.Minute).Unix())},
 		"a delegated token's idtyp": {claims: with("idtyp", "user"), err: idp.ErrNotAppOnly},

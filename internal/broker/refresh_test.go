@@ -744,7 +744,7 @@ func TestMetadataAdvertisesRefreshAndRevocation(t *testing.T) {
 // access tokens for as long as they can be used: its deny list refuses a token after its next sync,
 // and still does at the token's last valid instant (DefaultAccessLifetime plus the validator's leeway),
 // after the store's expired rows are collected, while a token of an unrevoked grant issued at the
-// same instant still passes. Collect keeps a revocation for store.RevocationRetention after its
+// same instant still passes. Collect keeps a revocation for store.GrantRevocationRetention after its
 // stored time, so this holds only if the revocation is stored at about the time it is made, not
 // when the code, token or rotation it reuses was made. Each row therefore revokes a while after
 // those, at the instant the checked access token is issued.

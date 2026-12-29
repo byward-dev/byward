@@ -512,7 +512,8 @@ func (s *Store) collect(ctx context.Context, now time.Time, batch int) (passes i
 		{"grants", "expires_at <= $1", n}, // cascades to codes and refresh tokens
 		{"codes", "expires_at <= $1", n},
 		{"refresh_tokens", "idle_expires_at <= $1", n},
-		{"revocations", "at <= $1", ts(now.Add(-store.RevocationRetention))},
+		{"revocations", "at <= $1 AND grant_id <> ''", ts(now.Add(-store.GrantRevocationRetention))},
+		{"revocations", "at <= $1 AND grant_id = ''", ts(now.Add(-store.CutOffRetention))},
 		{"consents", "expires_at <= $1", n},
 		{"spent_logins", "expires_at <= $1", n},
 		{"spent_assertions", "expires_at <= $1", n},

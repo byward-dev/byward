@@ -127,7 +127,7 @@ func TestRevokeAllEndsEveryUsersAccessBesideARunningProxy(t *testing.T) {
 }
 
 // #469: an operator revocation is stored with the time it is made. Collect keeps it for
-// store.RevocationRetention after that time, and for that long another replica's deny list, synced
+// store.CutOffRetention after that time, and for that long another replica's deny list, synced
 // from the store, refuses the tokens it cut off. So at the last valid instant of a token issued at
 // the revocation (its lifetime plus the validator's leeway), after a Collect at that instant, a
 // freshly synced replica must still refuse it. A token the revocation does not cover still passes,

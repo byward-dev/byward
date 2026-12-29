@@ -1,6 +1,6 @@
 # ADR-0022: Machine-to-machine — accept Entra app-only tokens, opt-in, in v0.1
 
-- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64); amended by ADR-0034 (§10); amended by ADR-0035
+- Status: Accepted; amended 2026-11-06 (release), 2026-11-07 (#64), 2026-12-30 (#1295); amended by ADR-0034 (§10); amended by ADR-0035
 - Date: 2026-11-06
 - Issue: #16 (F15)
 
@@ -120,3 +120,25 @@ design in this ADR is unchanged. The exceptions:
   `byward_app_tokens_total{outcome}`.
 - Claude Code (docs, 2026-11-07) re-runs `headersHelper` and retries once when a tool call gets 401
   or 403; a credential refused at connect fails the connection, as the 2.1.142 run above observed.
+
+## Amendment 2026-12-30 (an age bound on app-only tokens, #1295)
+
+**Context.** byward accepted an app-only token until its `exp`, however far ahead. `revoke-user` and
+`revoke-all` refuse such a token only while their cut-off is kept, so the token needs a bound (ADR-0006,
+amendment of the same date). What Microsoft documents, read on 2026-12-30:
+
+- Access tokens of any kind: 60 to 90 minutes by default, and up to 28 hours in sessions with continuous access
+  evaluation ([configurable token lifetimes](https://learn.microsoft.com/en-us/entra/identity-platform/configurable-token-lifetimes)).
+- A token lifetime policy: at most 23:59:59, and not supported for managed identities (same page).
+- Continuous access evaluation for workload identities: up to 24 hours, only for Microsoft Graph
+  ([workload identities](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-continuous-access-evaluation-workload)).
+- Managed identities: no stated token lifetime, only a cache of "around 24 hours"
+  ([FAQ](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identities-faq)).
+
+None of these is a maximum for app-only tokens as such.
+
+**Decision.** byward refuses an app-only token 29 hours after its `iat`, whatever its `exp`
+(`store.AppTokenMaxAge`): 401 `invalid_token`, recorded and counted as `too_old`. The bound is byward's own; it
+leaves an hour above the longest lifetime Microsoft gives for any access token. An `iat` more than 30 s ahead is
+refused already, so it cannot stretch the bound. What byward does for the caller past the request, such as a
+gateway's stream, ends at the bound too.

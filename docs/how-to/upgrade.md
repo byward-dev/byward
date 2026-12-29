@@ -79,6 +79,7 @@ Back up the store in any case: v0.10 migrates its schema.
 | If you | Read |
 |---|---|
 | use PostgreSQL | [stop every v0.9 replica first](#v010-schema-migration-with-postgresql-stop-every-v09-replica-first), [the pool's ping](#v010-the-postgresql-pool-pings-within-2-s) |
+| set `BYWARD_APP_TOKENS=entra` | [repeat recent revocations](#v010-repeat-recent-revocations-of-app-only-callers) |
 | have an HTTP upstream | [X-Real-IP and similar headers](#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers), [a query in its URL](#v010-a-query-or-fragment-in-the-upstream-url-stops-startup) |
 | have a stdio upstream | [file metadata](#v010-an-isolated-stdio-process-cannot-change-file-metadata) (`npx`, `uvx`), [nested](#v010-an-extra-path-inside-a-rw-extra-path-stops-startup) and [code](#v010-a-stdio-command-or-script-inside-a-rw-isolation-path-stops-startup) paths under `:rw` |
 | use gateway mode | [the version probe](#v010-a-gateway-upstream-that-answers-the-version-probe-with-401-or-403-is-unavailable) |
@@ -351,6 +352,19 @@ now calls `prctl(PR_SET_CHILD_SUBREAPER)` before anything else, for every comman
 `PR_SET_DUMPABLE`, which v0.9 already needed. `byward check --offline` exits the same way, so run it under
 the same profile.
 
+## v0.10: repeat recent revocations of app-only callers
+
+Only with `BYWARD_APP_TOKENS=entra`. v0.9 kept a `revoke-user` or `revoke-all` for 61 minutes, though an app-only
+token can live longer: such a token was accepted again until it expired (#1295). v0.10 keeps the revocation for
+29 hours and 1 minute, and refuses an app-only token 29 hours after its issue.
+
+v0.10 cannot bring back a revocation v0.9 has deleted. After the upgrade, run `byward revoke-user` again for each
+app-only caller you cut off in the last 29 hours, or `byward revoke-all --yes` if you ran that. The repeat also
+refuses tokens issued since the first run.
+
+**If you roll back to v0.9,** a revocation lasts only 61 minutes again. For a caller that must stay out, set
+`BYWARD_APP_TOKENS=off`, or list the other callers in `BYWARD_APP_CLIENT_IDS`, until its tokens have expired.
+
 ## v0.10: alerts and log searches to check
 
 Nothing stops, but these records change, some in a field you may already alert on or compute a success rate
@@ -374,6 +388,8 @@ from ([observability](../reference/observability.md)):
   redeemed, ended by their cap of 20 (#1179).
 - **`tool_hidden`, `tool_name_long`, `prompt_hidden` and `resource_hidden`** stop after the first 1000
   names of a gateway resource on each replica, and one more (#1169).
+- **`app_token_rejected`** and `byward_app_tokens_total` have the new reason `too_old`: an app-only token issued
+  29 hours ago or more that has not expired (#1295).
 - **`stdio upstream processes are isolated with Landlock (ABI N)`**, the start line, goes on to name
   the seccomp filter (#1183).
 

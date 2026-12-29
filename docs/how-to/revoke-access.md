@@ -141,10 +141,14 @@ Audit:
 
 An Entra app-only caller has no grant; its key is its service principal's `tid:oid`. Remove its
 role assignment in Entra, and run `revoke-user` with that key to refuse the tokens it already holds:
-[cut a caller off](app-tokens.md#cut-a-caller-off) explains why it can stay out for up to an hour
+[cut a caller off](app-tokens.md#cut-a-caller-off) explains why it can stay out for a while
 even so. `revoke-all` refuses the tokens of app-only callers issued before it too.
 
-Audit: `app_token_rejected` with `reason` `revoked` on each refused request.
+The refusal lasts as long as such a token could be accepted: byward takes none more than 29 hours after its
+issue, and keeps the revocation a minute longer.
+
+Audit: `app_token_rejected` with `reason` `revoked` on each refused request, or `too_old` once the token is past
+those 29 hours.
 
 ## A leaked sealing key
 
@@ -168,7 +172,8 @@ Audit: `key_loaded` for each new key at startup; a key rotation as such is not r
 ## After restoring the store
 
 A restore from a backup loses the revocations recorded after the backup: an access token revoked
-since then is accepted again until it expires, at most an hour. Run `revoke-user` or `revoke-all`
+since then is accepted again until it expires, at most an hour, and an app-only token at most 29 hours after its
+issue. Run `revoke-user` or `revoke-all`
 again for those users.
 
 The SQLite store finds a restore by itself at startup ([restore detection](state.md#restore-detection)).

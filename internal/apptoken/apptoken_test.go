@@ -11,6 +11,7 @@ import (
 	"github.com/byward-dev/byward/internal/gate"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/store"
 )
 
 const (
@@ -99,15 +100,18 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 		outcome string
 		named   bool
 	}{
-		"expired":                {ver: verifier{err: fmt.Errorf("wrapped: %w", idp.ErrAppTokenExpired)}, want: resource.ErrExpired, outcome: Expired},
-		"a delegated token":      {ver: verifier{err: idp.ErrNotAppOnly}, want: resource.ErrInvalid, outcome: Delegated},
-		"the keys unavailable":   {ver: verifier{err: fmt.Errorf("x: %w", idp.ErrKeysUnavailable)}, want: resource.ErrInvalid, outcome: KeysUnavailable},
-		"a bad signature":        {ver: verifier{err: errors.New("idp: JWT signature")}, want: resource.ErrInvalid, outcome: Invalid},
-		"no role":                {ver: with(func(a *idp.App) { a.Roles = nil }), want: resource.ErrForbidden, outcome: "denied_role", named: true},
-		"another client":         {ver: with(func(a *idp.App) { a.ClientID = sp }), want: resource.ErrForbidden, outcome: "denied_client", named: true},
-		"another tenant":         {ver: with(func(a *idp.App) { a.Tenant = sp }), want: resource.ErrForbidden, outcome: "denied_tenant", named: true},
-		"revoked by revoke-user": {ver: verifier{app: app}, deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: Revoked, named: true},
-		"a stale deny list":      {ver: verifier{app: app}, deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: DenyListStale, named: true},
+		"expired":                  {ver: verifier{err: fmt.Errorf("wrapped: %w", idp.ErrAppTokenExpired)}, want: resource.ErrExpired, outcome: Expired},
+		"a delegated token":        {ver: verifier{err: idp.ErrNotAppOnly}, want: resource.ErrInvalid, outcome: Delegated},
+		"the keys unavailable":     {ver: verifier{err: fmt.Errorf("x: %w", idp.ErrKeysUnavailable)}, want: resource.ErrInvalid, outcome: KeysUnavailable},
+		"a bad signature":          {ver: verifier{err: errors.New("idp: JWT signature")}, want: resource.ErrInvalid, outcome: Invalid},
+		"past the age bound":       {ver: with(longLived(store.AppTokenMaxAge)), want: resource.ErrInvalid, outcome: TooOld, named: true},
+		"too old, and revoked":     {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: TooOld, named: true},
+		"too old, deny list stale": {ver: with(longLived(store.AppTokenMaxAge)), deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: TooOld, named: true},
+		"no role":                  {ver: with(func(a *idp.App) { a.Roles = nil }), want: resource.ErrForbidden, outcome: "denied_role", named: true},
+		"another client":           {ver: with(func(a *idp.App) { a.ClientID = sp }), want: resource.ErrForbidden, outcome: "denied_client", named: true},
+		"another tenant":           {ver: with(func(a *idp.App) { a.Tenant = sp }), want: resource.ErrForbidden, outcome: "denied_tenant", named: true},
+		"revoked by revoke-user":   {ver: verifier{app: app}, deny: denyList{cutoffs: map[string]time.Time{app.Key(): t0}}, want: resource.ErrInvalid, outcome: Revoked, named: true},
+		"a stale deny list":        {ver: verifier{app: app}, deny: denyList{err: errors.New("stale")}, want: resource.ErrInvalid, outcome: DenyListStale, named: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, tc.ver, tc.deny)
@@ -131,6 +135,37 @@ func TestEveryRefusalIsCountedAndRecordedWithItsReason(t *testing.T) {
 				t.Fatalf("outcomes = %v, want [%s]", f.outcomes, tc.outcome)
 			}
 		})
+	}
+}
+
+// longLived issues the app's token age before t0, to expire long after the age bound.
+func longLived(age time.Duration) func(*idp.App) {
+	return func(a *idp.App) { a.IssuedAt, a.Expiry = t0.Add(-age), t0.Add(100*24*time.Hour) }
+}
+
+// A token that outlives the age bound is accepted up to it, and its identity ends there, so nothing
+// that acts on the identity until its expiry (a gateway's stream or retry) outlives the bound.
+func TestALongLivedTokenIsGoodUntilTheAgeBound(t *testing.T) {
+	app := goodApp()
+	longLived(store.AppTokenMaxAge - time.Second)(&app)
+	f := newFixture(t, verifier{app: app}, denyList{})
+	id, err := f.v.Validate(context.Background(), "jwt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := t0.Add(time.Second); !id.ExpiresAt.Equal(want) {
+		t.Fatalf("the identity expires at %v, want %v, the age bound", id.ExpiresAt, want)
+	}
+}
+
+// A cut-off is kept longer than any app-only token it covers is accepted, with room for the clock skew
+// between replicas; the bound leaves room above the 28 h Microsoft gives for its longest-lived access tokens.
+func TestACutOffOutlivesTheTokensItCovers(t *testing.T) {
+	if margin := store.CutOffRetention - store.AppTokenMaxAge; margin < idp.Leeway {
+		t.Errorf("a cut-off is kept %v past the age bound, want at least %v", margin, idp.Leeway)
+	}
+	if store.AppTokenMaxAge <= 28*time.Hour {
+		t.Errorf("the age bound %v refuses tokens within the lifetimes Microsoft documents (28 h)", store.AppTokenMaxAge)
 	}
 }
 
