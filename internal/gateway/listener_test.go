@@ -260,7 +260,7 @@ func TestAnUpstreamWithoutAGetStreamIsAskedOnce(t *testing.T) {
 func refusedByByward(l *fakelegacy.Upstream, n int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, tries, _ := getState(l); r.Method == http.MethodGet && tries < n {
-			answer.MarkProxyAnswer(r.Context())
+			answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
 		}
 		l.ServeHTTP(w, r)
 	})
