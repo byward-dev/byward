@@ -126,7 +126,7 @@ What changed in each byward release, for the operators who run it. The format fo
   then worked silently for more than 30 s was reset with `INTERNAL_ERROR`, and its result was lost:
   each event's write deadline stayed set after the write. It is now lifted once each write returns.
   HTTP/1.1 was not affected.
-- **A second call that asks its user no longer hangs while another call waits for an answer** ([#1271](https://github.com/byward-dev/byward/issues/1271)).
+- **A second call that asks its user no longer hangs while another call waits for an answer** ([#1273](https://github.com/byward-dev/byward/pull/1273), [#1271](https://github.com/byward-dev/byward/issues/1271)).
   With a 2025-11-25 stdio server, a question went to the user's oldest call in flight, so a call that waited
   for an answer took the question of every later one. The later call was answered "did not answer in time"
   after `BYWARD_STDIO_REQUEST_TIMEOUT` (5 minutes by default), and in a gateway resource the first call

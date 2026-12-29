@@ -36,6 +36,9 @@ const (
 	// maxOpenQuestions is how many unanswered questions of the upstream's one request keeps by id
 	// (stream.asked), so an upstream that floods them does not grow byward.
 	maxOpenQuestions = 64
+	// maxQuestionKey is the longest id, in bytes of its key (idKey), that is kept: an id is the
+	// upstream's own text, as long as a stdout line may be.
+	maxQuestionKey = 256
 	// maxQueued notifications wait for the client to open a stream; past it the oldest is dropped.
 	maxQueued = 256
 	// writeTimeout bounds a detached send to the process, as it bounds each write to an HTTP stream.
@@ -374,9 +377,9 @@ type stream struct {
 
 	// asked are the upstream's questions this request's stream carried that the client has not
 	// answered yet, by id (idKey); route gives the next one to a request without any (#1271). A question
-	// past maxOpenQuestions sets askedMore instead, which no answer clears: the request then counts as
-	// asked until it ends. A question the upstream cancels stays here too, as a gateway's parked call
-	// goes on waiting for its client. Under session.mu.
+	// past maxOpenQuestions, or whose id is over maxQuestionKey, sets askedMore instead, which no answer
+	// clears: the request then counts as asked until it ends. A question the upstream cancels stays
+	// here too, as a gateway's parked call goes on waiting for its client. Under session.mu.
 	asked     map[string]struct{}
 	askedMore bool
 }
@@ -394,14 +397,15 @@ func (st *stream) hasOpenQuestion() bool { return len(st.asked) > 0 || st.askedM
 
 // ask records a question st carries to the client. Under session.mu.
 func (st *stream) ask(id json.RawMessage) {
-	if len(st.asked) == maxOpenQuestions {
+	key := idKey(id)
+	if len(st.asked) == maxOpenQuestions || len(key) > maxQuestionKey {
 		st.askedMore = true
 		return
 	}
 	if st.asked == nil {
 		st.asked = map[string]struct{}{}
 	}
-	st.asked[idKey(id)] = struct{}{}
+	st.asked[key] = struct{}{}
 }
 
 func (st *stream) end() { st.once.Do(func() { close(st.done) }) }
@@ -761,8 +765,8 @@ func (s *session) end() {
 // route sends one upstream message to its stream: a response to the request waiting for it; a
 // notifications/progress to the request that sent its token; any other notification to the oldest
 // in-flight request; a request of the upstream's to the oldest one without an open question
-// (requestStream). With no request in flight, both go to the GET stream. The tokens are the client's own, and a session
-// is one user's, so a token the upstream invents reaches no other user.
+// (requestStream). With no request in flight, both go to the GET stream. The tokens are the client's
+// own, and a session is one user's, so a token the upstream invents reaches no other user.
 func (s *session) route(msg []byte) {
 	env, err := mcpmessage.ParseEnvelope(msg)
 	if err != nil || env.Kind() == mcpmessage.KindInvalid {
@@ -799,7 +803,9 @@ func (s *session) route(msg []byte) {
 	if st != nil {
 		select {
 		case st.out <- msg:
-			if env.Kind() == mcpmessage.KindRequest && env.Method != "ping" { // the client answers a ping by itself, so it says nothing of whose question comes next
+			// The client answers a ping by itself, so it says nothing of whose question comes next. The
+			// GET stream is no call's.
+			if env.Kind() == mcpmessage.KindRequest && env.Method != "ping" && st != s.getStream {
 				st.ask(env.ID)
 			}
 			s.mu.Unlock()
@@ -841,10 +847,11 @@ func (s *session) requestStream() *stream {
 
 // answered notes that the client answered the upstream's question id, whichever request carried it.
 func (s *session) answered(id json.RawMessage) {
+	key := idKey(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, st := range s.posts {
-		delete(st.asked, idKey(id))
+		delete(st.asked, key)
 	}
 }
 

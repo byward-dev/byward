@@ -398,7 +398,7 @@ var probeTools bool
 //	env          the environment as the result
 //	asklater     the result, then a sampling/createMessage request after 50 ms (outside any request)
 //	floodlater   the result, then params.n notifications/message with params.i = 0..n-1 (outside any request)
-//	last         the last client response that matched none of these questions, or null
+//	last         the last client response that matched no "ask", variant of it or "elicit" tools/call, or null
 //	crash        exit with status 3
 //	closestdout  close stdout and keep reading stdin
 //	open         "ok" if params.path opens, else "error" and why

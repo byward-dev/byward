@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -196,6 +197,7 @@ func TestWhatCountsAsAnOpenQuestion(t *testing.T) {
 	ask := func(id, method string) func(*session) {
 		return func(s *session) { s.route([]byte(`{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `"}`)) }
 	}
+	long := func(n int) string { return `"` + strings.Repeat("q", n-2) + `"` } // an ID of n bytes, quotes included
 	answer := func(id string) func(*session) { return func(s *session) { s.answered(json.RawMessage(id)) } }
 	for _, tc := range []struct {
 		name    string
@@ -205,13 +207,19 @@ func TestWhatCountsAsAnOpenQuestion(t *testing.T) {
 		{"a roots/list", []func(*session){ask(`"q1"`, "roots/list")}, true},
 		{"an elicitation", []func(*session){ask(`"q1"`, "elicitation/create")}, true},
 		{"an answered one whose ID the client wrote in another form", []func(*session){ask(`"a/b"`, "roots/list"), answer(`"a\/b"`)}, false},
+		{"an answered one whose ID the upstream wrote in another form", []func(*session){ask(`"a\/b"`, "roots/list"), answer(`"a/b"`)}, false},
+		{"one its upstream cancelled", []func(*session){ask(`"q1"`, "elicitation/create"), func(s *session) {
+			s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"q1"}}`))
+		}}, true},
+		{"an answered one with the longest ID kept", []func(*session){ask(long(256), "roots/list"), answer(long(256))}, false},
+		{"an answered one with an ID too long to keep", []func(*session){ask(long(257), "roots/list"), answer(long(257))}, true},
 		{"a notification", []func(*session){func(s *session) { s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/message"}`)) }}, false},
 		{"one of two answered", []func(*session){
 			func(s *session) { s.posts[0].ask(json.RawMessage(`"q1"`)); s.posts[0].ask(json.RawMessage(`"q2"`)) }, answer(`"q1"`)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			older, newer := newStream(json.RawMessage(`1`)), newStream(json.RawMessage(`2`))
-			s := &session{posts: []*stream{older, newer}}
+			s := &session{posts: []*stream{older, newer}, getStream: newStream(nil)} // a client may keep a GET stream open
 			for _, step := range tc.before {
 				step(s)
 			}
@@ -238,8 +246,27 @@ func TestANotificationGoesToTheOldestCallThoughItWaitsForItsUser(t *testing.T) {
 	}
 }
 
+// An ID too long to keep is not kept: 64 of them would hold as much as the upstream cares to write.
+func TestAnIDTooLongToKeepIsNotStored(t *testing.T) {
+	st := newStream(json.RawMessage(`1`))
+	st.ask(json.RawMessage(`"` + strings.Repeat("q", 1<<20) + `"`))
+	if len(st.asked) != 0 || !st.hasOpenQuestion() {
+		t.Errorf("%d IDs kept, waiting %t; want none kept and the call waiting", len(st.asked), st.hasOpenQuestion())
+	}
+}
+
+// A question on the GET stream belongs to no call, and no answer would clear it there.
+func TestAQuestionOnTheGETStreamIsNotRecorded(t *testing.T) {
+	s := &session{getStream: newStream(nil)}
+	s.route([]byte(question(1)))
+	if len(s.getStream.out) != 1 || s.getStream.hasOpenQuestion() {
+		t.Errorf("%d messages on the GET stream, recorded %t; want 1 and not recorded", len(s.getStream.out), s.getStream.hasOpenQuestion())
+	}
+}
+
 // A question that a full stream could not take was refused to the upstream, so no answer will come:
-// the call does not count as waiting for one.
+// the call does not count as waiting for one. Set up as
+// TestFullStreamDropsNotificationsAndAnswersUpstreamRequestsWithAnErrorAtOnce is.
 func TestAQuestionRefusedForAFullStreamIsNotOpen(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"} })
 	st := newStream(json.RawMessage(`1`))
