@@ -68,7 +68,7 @@ func TestAShutdownWaitsForARefreshAtTheIdPAndKeepsItsToken(t *testing.T) {
 					s.Public.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests <- r.Context(); next.ServeHTTP(w, r) })
 					return startRun(t, s, logs)
 				}
-				refresh := func(ctx context.Context, p runningProxy, rt string) <-chan answer {
+				refresh := func(ctx context.Context, p runningProxy, rt string) <-chan sentAnswer {
 					form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"test-app"}}
 					req, err := http.NewRequestWithContext(ctx, http.MethodPost, scheme+p.addr+"/token", strings.NewReader(form.Encode()))
 					if err != nil {
@@ -76,11 +76,11 @@ func TestAShutdownWaitsForARefreshAtTheIdPAndKeepsItsToken(t *testing.T) {
 					}
 					req.Host = "mcp.example.com"
 					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-					got := make(chan answer, 1)
-					go func() { res, err := client.Do(req); got <- answer{res, err} }()
+					got := make(chan sentAnswer, 1)
+					go func() { res, err := client.Do(req); got <- sentAnswer{res, err} }()
 					return got
 				}
-				presented := func(p heldRefreshIdP, got <-chan answer) string {
+				presented := func(p heldRefreshIdP, got <-chan sentAnswer) string {
 					select {
 					case rt := <-p.asked:
 						return rt
