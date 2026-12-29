@@ -162,7 +162,10 @@ so per-user processes pile up until the idle timeout or the per-user limit recla
 | `DELETE` with the session | `204`; the process is stopped |
 | An `MCP-Protocol-Version` header other than the version the upstream's `InitializeResult` negotiated for this MCP session, or the header repeated | `400` with a JSON-RPC error; no header at all, or an empty one, passes (2025-11-25 transports, Protocol Version Header) |
 
-Messages the upstream sends during a request go out on that request's stream. Messages outside any
+Messages the upstream sends during a request go out on that request's stream. A 2025-11-25 server's
+question (elicitation, sampling, roots) doesn't say which request it belongs to: with several in flight it goes to
+the oldest one with no unanswered question, so it can show under another call of the same user, and the
+answer still reaches the right question ([known gaps](../security-posture.md#known-gaps)). Messages outside any
 request go to the session's GET stream; a second GET replaces the first. Until a GET stream is open,
 up to 256 notifications wait. Streams cannot be resumed (`Last-Event-ID` is ignored).
 

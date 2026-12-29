@@ -33,6 +33,9 @@ const (
 	// streamBuffer is how many upstream messages wait for one slow HTTP stream; past it a
 	// notification is dropped and a request is answered with an error.
 	streamBuffer = 64
+	// maxOpenQuestions is how many unanswered questions of the upstream's one request keeps by id
+	// (stream.asked), so an upstream that floods them does not grow byward.
+	maxOpenQuestions = 64
 	// maxQueued notifications wait for the client to open a stream; past it the oldest is dropped.
 	maxQueued = 256
 	// writeTimeout bounds a detached send to the process, as it bounds each write to an HTTP stream.
@@ -168,6 +171,9 @@ func (b *Bridge) post(w http.ResponseWriter, r *http.Request, id Identity, key s
 	case mcpmessage.KindRequest:
 		s.request(w, r, msg, env.ID, env.Method, key == "")
 	case mcpmessage.KindNotification, mcpmessage.KindResponse:
+		if env.Kind() == mcpmessage.KindResponse {
+			s.answered(env.ID) // before the upstream reads it: it may ask again at once
+		}
 		if err := s.p.Send(r.Context(), msg); err != nil {
 			s.sendFailed(w, r, err)
 			return
@@ -365,6 +371,14 @@ type stream struct {
 	final chan []byte     // the request's response; nil for the GET stream
 	done  chan struct{}   // closed when the stream must end: the session ended or a newer GET replaced it
 	once  sync.Once
+
+	// asked are the upstream's questions this request's stream carried that the client has not
+	// answered yet, by id (idKey); route gives the next one to a request without any (#1271). A question
+	// past maxOpenQuestions sets askedMore instead, which no answer clears: the request then counts as
+	// asked until it ends. A question the upstream cancels stays here too, as a gateway's parked call
+	// goes on waiting for its client. Under session.mu.
+	asked     map[string]struct{}
+	askedMore bool
 }
 
 func newStream(id json.RawMessage) *stream {
@@ -373,6 +387,21 @@ func newStream(id json.RawMessage) *stream {
 		st.final = make(chan []byte, 1)
 	}
 	return st
+}
+
+// hasOpenQuestion reports whether the client still owes an answer on st. Under session.mu.
+func (st *stream) hasOpenQuestion() bool { return len(st.asked) > 0 || st.askedMore }
+
+// ask records a question st carries to the client. Under session.mu.
+func (st *stream) ask(id json.RawMessage) {
+	if len(st.asked) == maxOpenQuestions {
+		st.askedMore = true
+		return
+	}
+	if st.asked == nil {
+		st.asked = map[string]struct{}{}
+	}
+	st.asked[idKey(id)] = struct{}{}
 }
 
 func (st *stream) end() { st.once.Do(func() { close(st.done) }) }
@@ -730,8 +759,9 @@ func (s *session) end() {
 }
 
 // route sends one upstream message to its stream: a response to the request waiting for it; a
-// notifications/progress to the request that sent its token; any other request or notification to
-// the oldest in-flight request, else the GET stream. The tokens are the client's own, and a session
+// notifications/progress to the request that sent its token; any other notification to the oldest
+// in-flight request, a request of the upstream's to the oldest one without an open question
+// (requestStream), either else to the GET stream. The tokens are the client's own, and a session
 // is one user's, so a token the upstream invents reaches no other user.
 func (s *session) route(msg []byte) {
 	env, err := mcpmessage.ParseEnvelope(msg)
@@ -759,6 +789,8 @@ func (s *session) route(msg []byte) {
 	}
 	switch {
 	case st != nil:
+	case len(s.posts) > 0 && env.Kind() == mcpmessage.KindRequest:
+		st = s.requestStream()
 	case len(s.posts) > 0:
 		st = s.posts[0]
 	case s.getStream != nil && (len(s.queue) == 0 || env.Kind() == mcpmessage.KindRequest): // queued notifications go first
@@ -767,6 +799,9 @@ func (s *session) route(msg []byte) {
 	if st != nil {
 		select {
 		case st.out <- msg:
+			if env.Kind() == mcpmessage.KindRequest && env.Method != "ping" { // the client answers a ping by itself, so it says nothing of whose question comes next
+				st.ask(env.ID)
+			}
 			s.mu.Unlock()
 			return
 		default:
@@ -789,6 +824,28 @@ func (s *session) route(msg []byte) {
 	}
 	s.mu.Unlock()
 	s.undeliverable(msg, "client_not_connected")
+}
+
+// requestStream is the in-flight request that a request of the upstream's most likely belongs to,
+// which a 2025-11-25 stdio message does not say: the oldest without an open question, since a call
+// waiting for its user's answer seldom asks again meanwhile, and in a gateway resource a parked call
+// reads nothing until then (#1271). When each has one, the oldest. Under s.mu, with one in flight.
+func (s *session) requestStream() *stream {
+	for _, st := range s.posts {
+		if !st.hasOpenQuestion() {
+			return st
+		}
+	}
+	return s.posts[0]
+}
+
+// answered notes that the client answered the upstream's question id, whichever request carried it.
+func (s *session) answered(id json.RawMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, st := range s.posts {
+		delete(st.asked, idKey(id))
+	}
 }
 
 // undeliverable handles an upstream message no stream could take. A notification is dropped; a

@@ -381,6 +381,9 @@ var probeTools bool
 //	             written as given, as its progressToken (none when params.token is absent), then the
 //	             result "ok"
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
+//	asktwo       two of them at once; the result is the later answer
+//	askagain     one, and another once it is answered; the result is the second answer
+//	pingask      a ping to the client at once, whose answer it ignores, and an "ask" at the next "release"
 //	tools/list   with -tools, the tools env, open, tokenat and elicit (probeTools); without, method not found
 //	tools/call   of the tool "elicit": an elicitation/create request to the client with
 //	             params.arguments as its params; the result is the client's answer. With -tools,
@@ -402,7 +405,7 @@ var probeTools bool
 //	tokenat      the answer of the token socket at params.path, or "error" and why
 //	relink       replace params.path with a symbolic link to params.target: "ok", or "error" and why
 //
-// A response from the client is matched to an "ask" or an "elicit" tools/call by id; others are kept for "last".
+// A response from the client is matched to an "ask", its variants or an "elicit" tools/call by id; others are kept for "last".
 // Notifications are ignored.
 // silentDiscover (flag -silentdiscover) makes serveMCP never answer server/discover, like a legacy
 // server that ignores unknown requests.
@@ -461,6 +464,15 @@ func serveMCP() {
 	var held []json.RawMessage
 	asks := map[string]json.RawMessage{} // our request id -> the client request waiting on it
 	n := 0
+	question := func(waiting json.RawMessage, method string, params json.RawMessage) { // the client request waiting gets its answer
+		n++
+		id := json.RawMessage(fmt.Sprintf(`"srv-%d"`, n))
+		asks[string(id)] = waiting
+		write(message{ID: id, Method: method, Params: params})
+	}
+	ask := func(waiting json.RawMessage) { question(waiting, "sampling/createMessage", json.RawMessage(`{}`)) }
+	more := map[string]func(json.RawMessage){} // what the first answer to a client request leads to, instead of its result
+	var onRelease []json.RawMessage            // pingask's, which ask at the next release
 	last := json.RawMessage("null")
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
@@ -472,6 +484,11 @@ func serveMCP() {
 		if m.Method == "" { // a response to one of our requests
 			if waiting, ok := asks[string(m.ID)]; ok {
 				delete(asks, string(m.ID))
+				if next, ok := more[string(waiting)]; ok {
+					delete(more, string(waiting))
+					next(waiting)
+					continue
+				}
 				answer := m.Result
 				if answer == nil {
 					answer = m.Error
@@ -556,10 +573,17 @@ func serveMCP() {
 			write(message{Method: p.Method, Params: json.RawMessage(params)})
 			result(m.ID, "ok")
 		case "ask":
-			n++
-			id := json.RawMessage(fmt.Sprintf(`"srv-%d"`, n))
-			asks[string(id)] = m.ID
-			write(message{ID: id, Method: "sampling/createMessage", Params: json.RawMessage(`{}`)})
+			ask(m.ID)
+		case "asktwo":
+			more[string(m.ID)] = func(json.RawMessage) {} // the other question's answer is the result
+			ask(m.ID)
+			ask(m.ID)
+		case "askagain":
+			more[string(m.ID)] = ask
+			ask(m.ID)
+		case "pingask":
+			onRelease = append(onRelease, m.ID)
+			write(message{ID: json.RawMessage(`"ping"`), Method: "ping"})
 		case "hold":
 			held = append(held, m.ID)
 			fmt.Fprintln(os.Stderr, "holding")
@@ -590,14 +614,15 @@ func serveMCP() {
 				held = append(held, m.ID)
 				break
 			}
-			n++ // as "ask"
-			id := json.RawMessage(fmt.Sprintf(`"srv-%d"`, n))
-			asks[string(id)] = m.ID
-			write(message{ID: id, Method: "elicitation/create", Params: call.Arguments})
+			question(m.ID, "elicitation/create", call.Arguments)
 			if args.Log {
 				write(message{Method: "notifications/message", Params: json.RawMessage(`{"level":"info","data":"waiting"}`)})
 			}
 		case "release":
+			for _, id := range onRelease { // before the held results: those requests are still in flight
+				ask(id)
+			}
+			onRelease = nil
 			for _, id := range held {
 				result(id, "released")
 			}

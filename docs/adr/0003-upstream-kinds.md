@@ -529,3 +529,20 @@ amendment closes the first and, at shutdown, the second.
   another process can change before the call runs.
 - **Refusing metadata changes always, without a setting.** Rejected once measured: it breaks not only
   installs at start but `git`, `venv` and ordinary copies, and pushed those servers to no isolation.
+
+## Amendment 2026-12-29 (whose question it is, #1271)
+
+A request that a 2025-11-25 upstream writes to stdout names no client request. byward gave it to the
+oldest request in flight. While a call waited for its user, it was the oldest and took the questions of
+every later call: that call got no first answer and was timed out, and in a gateway resource the waiting
+call, whose stream is not read meanwhile (ADR-0036 §3), asked its user the other call's question next.
+
+The upstream's request now goes to the oldest client request without an unanswered question, and to
+the oldest when each has one. The bridge learns this from its own traffic: the questions it routes and
+the answers the client posts. A `ping` is routed the same way but is no question, since the client
+answers it without its user. A question that the upstream cancels stays counted, because a gateway's parked
+call goes on waiting for its client: a question under the wrong call can be answered, a hanging one can't.
+
+- **Refuse or queue a second call that could ask** — rejected: byward can't know that a call will ask,
+  so it would serialize every call of a user whose first call waits, for up to 10 minutes.
+- **Known gaps only** — rejected: the second call never worked.

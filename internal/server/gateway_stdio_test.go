@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -275,6 +276,38 @@ func TestAListRefusedByAFullProcessCapLeavesItsUpstreamOutAsBusy(t *testing.T) {
 	for _, up := range []string{"a", "b"} {
 		if got := internalMetrics(t, e.internal); !strings.Contains(got, `byward_gateway_upstream_omitted_total{reason="busy",resource="g",upstream="`+up+`"} 1`) {
 			t.Errorf("/metrics does not count %s's busy omission:\n%s", up, grepLines(got, "upstream_omitted"))
+		}
+	}
+}
+
+// Two calls of one user on one stdio process each ask their user (#1271): the second call's question
+// reaches the client under the second call while the first waits, and each answer ends its own call.
+// Before, the second call's question went to the parked first call: the second call was timed out,
+// and the first, once answered, asked its user the second call's question.
+func TestTwoCallsOnOneStdioProcessEachGetTheirOwnQuestionAndAnswer(t *testing.T) {
+	e := severalServerWith(t, severalOptions{stdio: true, gateway: true, keys: map[string]map[string]any{"b": {"stdio-request-timeout": "10s"}}})
+	access, _ := e.tokenFor(gatewayResource)
+	readAnswer(t, e.modern(access, "tools/list", ""))
+	call := func(message string, extra map[string]any) map[string]any {
+		t.Helper()
+		params := map[string]any{"name": "b_elicit", "arguments": map[string]any{"message": message, "requestedSchema": map[string]any{"type": "object"}}}
+		maps.Copy(params, extra)
+		return answerMap(t, e.modernWith(access, "tools/call", map[string]any{"elicitation": map[string]any{}}, params))
+	}
+	states := map[string]string{}
+	for _, message := range []string{"first", "second"} {
+		out := call(message, nil)
+		states[message] = parkedState(t, out)
+		if raw, _ := json.Marshal(out); !strings.Contains(string(raw), `"message":"`+message+`"`) {
+			t.Fatalf("the %s call asks %s, want its own question", message, raw)
+		}
+	}
+	for _, message := range []string{"first", "second"} {
+		out := call(message, map[string]any{"requestState": states[message], "inputResponses": map[string]any{
+			"elicitation": map[string]any{"action": "accept", "content": map[string]any{"for": message}}}})
+		res, _ := out["result"].(map[string]any)
+		if content, _ := res["content"].(map[string]any); content["for"] != message { // fakestdio's elicit answers with the client's answer
+			t.Errorf("the %s call, answered, got %v, want its own answer as the result", message, out)
 		}
 	}
 }
