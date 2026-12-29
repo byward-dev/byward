@@ -2,7 +2,7 @@
 # Runs the one test that needs root, TestKeysOnAReadOnlyTmpfsWithMode1777Load (it mounts a tmpfs),
 # and fails unless it passed. `go test` skips it for any other user and exits 0, so without this no
 # lane would ever run it (#1245). The test is built as the calling user and only the test binary runs under
-# sudo, so root needs no Go and leaves no files in the build cache. For CI's Linux `test` job, whose
+# sudo, so root needs no Go and leaves no files in the build cache. For CI's Linux `test-invariants` job, whose
 # user has sudo without a password. The log check follows postgres-lane-check.sh and
 # invariant-tests.sh, whose messages and test lists are their lanes' own.
 # Exit 1: the test failed, skipped or did not run. Exit 2: it did not build.

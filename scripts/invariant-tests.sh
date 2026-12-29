@@ -4,7 +4,7 @@
 # Landlock is unavailable, or that did not run at all, is evidence that was never produced (#1196).
 # A cited test in an integration-tagged file needs PostgreSQL, so it must be one test:postgres's
 # -run selects; that lane fails when any of its tests skips (postgres-lane-check.sh). For CI's Linux
-# `test` job: elsewhere the Linux-only tests are not built and count as not run.
+# `test-invariants` job: elsewhere the Linux-only tests are not built and count as not run.
 # Exit 1: a cited test failed, skipped or did not run, or a cited integration test is outside the
 # postgres lane. Exit 2: nothing is cited, or the run left no output.
 # Usage: sh scripts/invariant-tests.sh [repository root]
@@ -37,7 +37,7 @@ find "$root" \( -name .git -o -name .claude -o -name node_modules -o -name testd
   done > "$tmp/defined"
 
 # test:postgres's -run and package directories, read from its run line as pgtest's laneSelection
-# (lane_test.go) reads them. That test, in the same CI job, refuses a run line with a flag that
+# (lane_test.go) reads them. That test, in CI's `test` job, refuses a run line with a flag that
 # could drop a test -run selects (-skip), or anything but packages after -run.
 runline=$(sed -n '/^\[tasks."test:postgres"\]/,/^\[/p' "$root/mise.toml" | grep '^run = ' || true)
 lane=$(printf '%s\n' "$runline" | sed -n "s/^run = \".*-run '\([^']*\)'.*/\1/p")

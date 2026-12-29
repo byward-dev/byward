@@ -148,7 +148,13 @@ jobs:
         env:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
 
+  # The unit tests in N parts at once, each test in exactly one of them (scripts/test-part.sh). N is
+  # the number of matrix entries: to split further, add one. A part's log gives the command that repeats it.
   test:
+    strategy:
+      fail-fast: false # a failing part must not hide the other's failures
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-latest
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -178,10 +184,34 @@ jobs:
             entry=$(printf '%s' "$entry" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
             if [ -n "$entry" ]; then echo "::add-mask::$entry"; fi
           done
-      - run: mise run test
+      - run: mise run test:part "$((INDEX + 1))" "$TOTAL"
         env:
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
           BYWARD_FORBIDDEN_IDENTIFIERS: ${{ secrets.BYWARD_FORBIDDEN_IDENTIFIERS }}
+
+  # The tests that must be seen to run, beside the parts of `test`. It restores the cache `test` saves
+  # and saves none: the repository's caches are over GitHub's 10 GB already.
+  test-invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: go
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ hashFiles('mise.toml', 'go.sum') }}
+          restore-keys: go-test-${{ runner.os }}-
       # Each test an invariant cites, again with -v: a skip, such as a Landlock test where Landlock
       # is unavailable, or a cited test that did not run fails the job (#1196).
       - run: mise run test:invariants
@@ -254,7 +284,7 @@ jobs:
   # passes only when `changes` succeeded and said docs-only.
   check:
     if: ${{ always() }}
-    needs: [changes, fmt-vet, lint, vuln-licenses, test, test-fips, scripts-docs-workflows]
+    needs: [changes, fmt-vet, lint, vuln-licenses, test, test-invariants, test-fips, scripts-docs-workflows]
     runs-on: ubuntu-latest
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0

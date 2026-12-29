@@ -74,6 +74,11 @@ description = "Unit tests (with the race detector)"
 run = "go test -race ./..."
 extends = "go-test"
 
+[tasks."test:part"]
+description = "Part K of N of `test`, each test in exactly one part: `mise run test:part 1 2` (scripts/test-part.sh). CI's test job runs all N at once"
+run = "sh scripts/test-part.sh"
+extends = "go-test"
+
 [tasks."test:fips"]
 description = "Unit tests built with the FIPS 140-3 variant's module and run in FIPS 140-3 mode (ADR-0019, #190)"
 # The module pinned in .goreleaser.yaml (build byward-fips). GOFIPS140 already turns FIPS 140-3 mode
@@ -108,7 +113,7 @@ run = "sh scripts/helm-kind.sh"
 
 [tasks."test:scripts"]
 description = "Table tests for the release and CI shell scripts (no network, no Docker)"
-run = ["sh scripts/docs-lint_test.sh", "sh scripts/posture-tests-check_test.sh", "sh scripts/dependency-table-check_test.sh", "sh scripts/ci-docs-only_test.sh", "sh scripts/test-affected_test.sh", "sh scripts/go-version-check_test.sh", "sh scripts/postgres-lane-check_test.sh", "sh scripts/invariant-tests_test.sh", "sh scripts/root-tests_test.sh", "sh scripts/snapshot-version_test.sh", "sh scripts/test-pins-check_test.sh", "sh scripts/conformance/compare_test.sh", "sh scripts/real-entra/run_test.sh", "sh scripts/fuzz/run_test.sh", "sh scripts/bench_test.sh"]
+run = ["sh scripts/docs-lint_test.sh", "sh scripts/posture-tests-check_test.sh", "sh scripts/dependency-table-check_test.sh", "sh scripts/ci-docs-only_test.sh", "sh scripts/test-affected_test.sh", "sh scripts/test-part_test.sh", "sh scripts/go-version-check_test.sh", "sh scripts/postgres-lane-check_test.sh", "sh scripts/invariant-tests_test.sh", "sh scripts/root-tests_test.sh", "sh scripts/snapshot-version_test.sh", "sh scripts/test-pins-check_test.sh", "sh scripts/conformance/compare_test.sh", "sh scripts/real-entra/run_test.sh", "sh scripts/fuzz/run_test.sh", "sh scripts/bench_test.sh"]
 
 [tasks."test:conformance"]
 description = "MCP conformance server suite for each pinned spec revision (scripts/conformance/run.sh), direct vs through --insecure-no-auth in a pinned node container; results must match (needs Docker)"
@@ -176,12 +181,12 @@ run = "sh scripts/postgres-lane.sh -race -count=1 -v -timeout 10m -tags=integrat
 extends = "go-test"
 
 [tasks."test:invariants"]
-description = "Every test the security posture's invariants cite, run with -v, failing unless each passed: a skip or a test that did not run fails, and a cited PostgreSQL test must be in test:postgres (scripts/invariant-tests.sh). For CI's Linux test job: elsewhere the Linux-only tests count as not run"
+description = "Every test the security posture's invariants cite, run with -v, failing unless each passed: a skip or a test that did not run fails, and a cited PostgreSQL test must be in test:postgres (scripts/invariant-tests.sh). For CI's Linux test-invariants job: elsewhere the Linux-only tests count as not run"
 run = "sh scripts/invariant-tests.sh"
 extends = "go-test"
 
 [tasks."test:root"]
-description = "The test that mounts a read-only tmpfs, run as root with sudo, failing unless it passed: everywhere else it skips (scripts/root-tests.sh). For CI's Linux test job"
+description = "The test that mounts a read-only tmpfs, run as root with sudo, failing unless it passed: everywhere else it skips (scripts/root-tests.sh). For CI's Linux test-invariants job"
 run = "sh scripts/root-tests.sh"
 extends = "go-test"
 
