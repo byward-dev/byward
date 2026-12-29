@@ -86,6 +86,7 @@ type Socket struct {
 	// bounds the read of a refused peer's request: tokenAnswerTimeout, tokenWriteMargin and
 	// refusalWait, shorter in tests.
 	timeout, margin, refusalWait time.Duration
+	parentOf                     func(int) (int, error) // parentOf; tests replace it
 }
 
 // Listen opens the token socket in dir, readable and writable by our uid only, inside
@@ -105,12 +106,13 @@ func Listen(dir string, log *slog.Logger, answer func(context.Context) Downstrea
 		return nil, fmt.Errorf("stdio: token socket: %w", err)
 	}
 	return &Socket{ln: ln, Path: path, log: log, answer: answer, timeout: tokenAnswerTimeout, margin: tokenWriteMargin,
-		refusalWait: refusalWait}, nil
+		refusalWait: refusalWait, parentOf: parentOf}, nil
 }
 
 // Serve answers requests from root (the upstream process) and its descendants until the socket is
-// closed, one at a time.
-func (s *Socket) Serve(root int) {
+// closed, one at a time. root is the process os/exec started, and only its Wait may reap it: root then
+// tells whether it has been reaped, which its PID cannot (#1269).
+func (s *Socket) Serve(root *os.Process) {
 	for {
 		c, err := s.ln.AcceptUnix()
 		if err != nil {
@@ -125,7 +127,7 @@ func (s *Socket) Close() { _ = s.ln.Close() }
 
 // handle answers one connection with one JSON line: the token, or an error code. The token is
 // never logged.
-func (s *Socket) handle(c *net.UnixConn, root int) {
+func (s *Socket) handle(c *net.UnixConn, root *os.Process) {
 	defer func() { _ = c.Close() }()
 	deadline := time.Now().Add(s.timeout)
 	_ = c.SetDeadline(deadline)
@@ -134,7 +136,7 @@ func (s *Socket) handle(c *net.UnixConn, root int) {
 		_, _ = c.Write(append(b, '\n'))
 	}
 	refuse := func(code string) { reply(tokenAnswer{Error: code}) }
-	peer, ok, err := peerIsDescendant(c, root)
+	peer, ok, err := peerIsDescendant(c, root, s.parentOf)
 	if !ok {
 		attrs := []any{"reason", "token_peer_refused", "peer_process", peer}
 		if err != nil {
@@ -186,8 +188,8 @@ var errNotDescendant = errors.New("not a descendant of the upstream process")
 var errAncestryChanged = errors.New("an ancestor of the peer exited while it was checked")
 
 // peerIsDescendant reports whether the peer of c runs as our uid and is root or a descendant of
-// root. peer is the peer's process ID, or 0 when it cannot be read.
-func peerIsDescendant(c *net.UnixConn, root int) (peer int, ok bool, err error) {
+// root, following parent. peer is the peer's process ID, or 0 when it cannot be read.
+func peerIsDescendant(c *net.UnixConn, root *os.Process, parent func(int) (int, error)) (peer int, ok bool, err error) {
 	rc, err := c.SyscallConn()
 	if err != nil {
 		return 0, false, err
@@ -204,7 +206,7 @@ func peerIsDescendant(c *net.UnixConn, root int) (peer int, ok bool, err error) 
 	if cred.uid != os.Getuid() {
 		return cred.pid, false, fmt.Errorf("peer runs as uid %d", cred.uid)
 	}
-	if err := descends(cred.pid, root, parentOf); err != nil {
+	if err := descends(cred.pid, root.Pid, parent); err != nil {
 		return cred.pid, false, err
 	}
 	// The ancestry was read from the process table after the peer connected. Where the kernel pins
@@ -212,6 +214,14 @@ func peerIsDescendant(c *net.UnixConn, root int) (peer int, ok bool, err error) 
 	// was reused inside the upstream's tree is not taken for its successor.
 	if !cred.stillSame() {
 		return cred.pid, false, errors.New("the peer exited while it was checked")
+	}
+	// The socket closes only after root is reaped, so a connection can be checked when root's PID is
+	// already another process's, which would pass as root (#1269). On Linux the os package knows: it
+	// signals through a pidfd or, without one, marks root done before it reaps it (ADR-0029). A root that
+	// is not done now has held its PID through every read above. Another error, such as EPERM, does not
+	// say that it is done.
+	if errors.Is(root.Signal(syscall.Signal(0)), os.ErrProcessDone) { // signal 0 is never delivered
+		return cred.pid, false, errors.New("the upstream process exited while the peer was checked")
 	}
 	return cred.pid, true, nil
 }

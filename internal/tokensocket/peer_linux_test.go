@@ -3,11 +3,14 @@
 package tokensocket
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -65,28 +68,23 @@ func TestAProcessNameCannotFakeItsParent(t *testing.T) {
 
 // A pinned peer is the same process only while it lives: once reaped, its pidfd says so.
 func TestAPinnedPeerIsTheSameProcessOnlyWhileItLives(t *testing.T) {
-	c := exec.Command("sleep", "30")
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
-	pidfd, err := unix.PidfdOpen(c.Process.Pid, 0)
+	p, end := sleeper(t)
+	pidfd, err := unix.PidfdOpen(p.Pid, 0)
 	if err != nil {
 		t.Skipf("no pidfd_open: %v", err)
 	}
 	t.Cleanup(func() { _ = unix.Close(pidfd) })
-	if !(peerCred{pid: c.Process.Pid, pidfd: pidfd}).stillSame() {
+	if !(peerCred{pid: p.Pid, pidfd: pidfd}).stillSame() {
 		t.Fatal("a live peer is not the same process")
 	}
-	if (peerCred{pid: c.Process.Pid + 1, pidfd: pidfd}).stillSame() {
+	if (peerCred{pid: p.Pid + 1, pidfd: pidfd}).stillSame() {
 		t.Fatal("a pidfd of another process passed")
 	}
-	if (peerCred{pid: c.Process.Pid, pidfd: 1 << 20}).stillSame() {
+	if (peerCred{pid: p.Pid, pidfd: 1 << 20}).stillSame() {
 		t.Fatal("an unreadable pidfd passed")
 	}
-	_ = c.Process.Kill()
-	_ = c.Wait()
-	if (peerCred{pid: c.Process.Pid, pidfd: pidfd}).stillSame() {
+	end()
+	if (peerCred{pid: p.Pid, pidfd: pidfd}).stillSame() {
 		t.Fatal("a reaped peer is still the same process")
 	}
 	if !(peerCred{pid: 42, pidfd: -1}).stillSame() {
@@ -126,5 +124,48 @@ func TestTheDescendantCheckReadsANonDumpableAskerFromANonDumpableProxy(t *testin
 	t.Cleanup(func() { _ = unix.Close(pidfd) })
 	if !(peerCred{pid: asker.Pid, pidfd: pidfd}).stillSame() {
 		t.Fatal("a live non-dumpable asker is not the same process")
+	}
+}
+
+// Without pidfds the os package tells a reaped process by its own record alone (ADR-0029), so the root's
+// check must hold there too: before Linux 5.4, and where a seccomp profile refuses one of the calls. The
+// child has such a filter from before it starts its first process, when the os package tries them.
+func TestAPeerIsRefusedOnceTheUpstreamProcessIsReapedWithoutPidfds(t *testing.T) {
+	const refusedCall = "TEST_REFUSED_CALL"
+	calls := map[string]uint32{"pidfd_open": unix.SYS_PIDFD_OPEN, "pidfd_send_signal": unix.SYS_PIDFD_SEND_SIGNAL}
+	if rerun.Child() {
+		refuseCall(t, calls[os.Getenv(refusedCall)])
+		p, _ := sleeper(t)
+		if err := p.WithHandle(func(uintptr) {}); !errors.Is(err, os.ErrNoHandle) {
+			t.Fatalf("the os package has a pidfd (%v), so this would test the same as with one", err)
+		}
+		refusedOnceReaped(t)
+		return
+	}
+	for name := range calls {
+		t.Run(name, func(t *testing.T) {
+			rerun.Run(t, "TestAPeerIsRefusedOnceTheUpstreamProcessIsReapedWithoutPidfds", refusedCall+"="+name)
+		})
+	}
+}
+
+// refuseCall makes the system call nr fail with EPERM in this whole process, for good, as
+// internal/isolation's installFilter does for one thread.
+func refuseCall(t *testing.T, nr uint32) {
+	t.Helper()
+	prog := []unix.SockFilter{
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS}, // the call's number
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 1, K: nr},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
+	}
+	fprog := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]} //nolint:gosec // G115: four instructions
+	runtime.LockOSThread()                                            // no_new_privs is the thread's; TSYNC gives both to the others
+	defer runtime.UnlockOSThread()
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&fprog))); e != 0 { //nolint:gosec // G103: the syscall's struct
+		t.Fatalf("install the seccomp filter: %v", e)
 	}
 }

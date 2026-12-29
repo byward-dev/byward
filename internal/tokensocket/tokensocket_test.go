@@ -96,15 +96,22 @@ type refusal struct {
 }
 
 // serveFor serves a token socket in a fresh directory for root, answering with k.
-func serveFor(t *testing.T, root int, k *tokens, log io.Writer) string {
+func serveFor(t *testing.T, root *os.Process, k *tokens, log io.Writer) string {
+	t.Helper()
+	s := listen(t, k, log)
+	go s.Serve(root)
+	return s.Path
+}
+
+// listen opens a token socket in a fresh directory, answered by k once it is served.
+func listen(t *testing.T, k *tokens, log io.Writer) *Socket {
 	t.Helper()
 	s, err := Listen(faketokensocket.Dir(t), slog.New(slog.NewJSONHandler(log, nil)), k.answer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	go s.Serve(root)
-	return s.Path
+	return s
 }
 
 // ask sends line to the socket at path and returns the answer.
@@ -138,7 +145,7 @@ func TestTheSocketGivesATokenForAJSONObjectAndRefusesAnyOtherLine(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The test process is the root of the tree here, so the peer check passes.
-			path := serveFor(t, os.Getpid(), &tokens{}, io.Discard)
+			path := serveFor(t, self(t), &tokens{}, io.Discard)
 			tok, _, code := answerOf(t, ask(t, path, tc.line))
 			if code != tc.wantCode || (tc.wantCode == "") != (tok == "tok-1") {
 				t.Fatalf("token %q, error %q; want error %q", tok, code, tc.wantCode)
@@ -297,21 +304,121 @@ func TestAnAnswerThatTakesItsWholeTimeStillReachesThePeer(t *testing.T) {
 	}
 	t.Cleanup(s.Close)
 	s.timeout, s.margin = 400*time.Millisecond, 200*time.Millisecond
-	go s.Serve(os.Getpid())
+	go s.Serve(self(t))
 	if _, _, code := answerOf(t, ask(t, s.Path, `{}`)); code != "unavailable" {
 		t.Fatalf("the peer got error %q, want unavailable", code)
 	}
 }
 
 // stranger is a process outside this test's ancestry, as a root that the test asks a socket for.
-func stranger(t *testing.T) int {
+func stranger(t *testing.T) *os.Process {
 	t.Helper()
-	other := exec.Command("sleep", "30")
-	if err := other.Start(); err != nil {
+	p, _ := sleeper(t)
+	return p
+}
+
+// sleeper starts a child process that only sleeps. end kills and reaps it, at the latest when the test ends.
+func sleeper(t *testing.T) (p *os.Process, end func()) {
+	t.Helper()
+	c := exec.Command("sleep", "30")
+	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
-	return other.Process.Pid
+	end = func() { _ = c.Process.Kill(); _ = c.Wait() }
+	t.Cleanup(end)
+	return c.Process, end
+}
+
+// self is this test's process, as a root that the test asks a socket for.
+func self(t *testing.T) *os.Process { t.Helper(); return find(t, os.Getpid()) }
+
+func find(t *testing.T, pid int) *os.Process {
+	t.Helper()
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The upstream process's PID can be another process's once it is reaped, and byward closes the socket only
+// after that: a connection checked in between must not be answered for whatever process has the PID now
+// (#1269).
+func TestAPeerIsRefusedOnceTheUpstreamProcessIsReaped(t *testing.T) { refusedOnceReaped(t) }
+
+// refusedOnceReaped asks a socket whose root is reaped at different moments. No PID is reused: the parent
+// links are the test's, and say throughout that the asker, this process, is the root's child, as they
+// would once a new process had the root's PID.
+func refusedOnceReaped(t *testing.T) {
+	const never = 0
+	for _, tc := range []struct {
+		name string
+		reap int // the read of a parent link during which the root is reaped
+		code string
+	}{
+		{name: "it lives", reap: never},
+		{name: "it is reaped during the walk", reap: 1, code: TokenRefused},
+		{name: "it is reaped as the links are read again", reap: 2, code: TokenRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, end := sleeper(t)
+			log, k := &logsink.Buffer{}, &tokens{}
+			s := listen(t, k, log)
+			reads := 0
+			s.parentOf = func(int) (int, error) {
+				if reads++; reads == tc.reap {
+					end()
+				}
+				return root.Pid, nil
+			}
+			go s.Serve(root)
+			wantAnswer(t, s, k, log, tc.code)
+		})
+	}
+	// The process that got the PID would be the root itself, with no parent link to read. This test's
+	// process stands in for it: a reaped root must be known as such whatever now has its PID.
+	t.Run("the asker has its PID", func(t *testing.T) {
+		root, end := sleeper(t)
+		end()
+		root.Pid = os.Getpid()
+		log, k := &logsink.Buffer{}, &tokens{}
+		s := listen(t, k, log)
+		go s.Serve(root)
+		wantAnswer(t, s, k, log, TokenRefused)
+	})
+}
+
+// wantAnswer asks s and wants a token, or with code the refusal of a root that has been reaped.
+func wantAnswer(t *testing.T, s *Socket, k *tokens, log *logsink.Buffer, code string) {
+	t.Helper()
+	tok, _, got := answerOf(t, ask(t, s.Path, `{}`))
+	if got != code || (tok != "") != (code == "") {
+		t.Fatalf("token %q, error %q; want error %q; log %s", tok, got, code, log.String())
+	}
+	if code == "" {
+		return
+	}
+	if k.count() != 0 {
+		t.Fatal("the token source was asked for a refused peer")
+	}
+	if recs := refusals(t, log.String()); len(recs) != 1 || recs[0].PeerProcess != os.Getpid() ||
+		!strings.Contains(log.String(), "the upstream process exited while the peer was checked") {
+		t.Fatalf("log %s, want one refusal naming this process and saying that the upstream process exited", log.String())
+	}
+}
+
+// An upstream process that changed its user cannot be signalled by byward, and lives all the same.
+// Process 1 stands in for it.
+func TestAnUpstreamProcessThatBywardMayNotSignalStillGetsItsAnswers(t *testing.T) {
+	root := find(t, 1)
+	if err := root.Signal(syscall.Signal(0)); !errors.Is(err, syscall.EPERM) {
+		t.Skipf("this test may signal process 1 (%v): it runs as root or as that process's user", err)
+	}
+	log, k := &logsink.Buffer{}, &tokens{}
+	s := listen(t, k, log)
+	s.parentOf = func(int) (int, error) { return 1, nil }
+	go s.Serve(root)
+	wantAnswer(t, s, k, log, "")
 }
 
 // #244: a refused peer that writes its request only after byward has decided still reads the

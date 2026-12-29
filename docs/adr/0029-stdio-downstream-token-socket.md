@@ -66,6 +66,23 @@ code that calls a socket (#181).
      and one older than itself, so a link that still holds shows that its parent had not exited. A pidfd
      for each ancestor was not needed. On macOS, for development only, that order is not established: the
      second read narrows the race there and is not shown to close it.
+   - 2026-12-29 (#1269): last, the spawned process must not have been reaped. The socket closes only after
+     the reap, and from the reap on that process's PID could be another process's, which passed. Closing it
+     before would not be enough: a connection already accepted is checked after it. byward asks the
+     `os.Process` it started, with signal 0, and `os.ErrProcessDone` refuses. A pidfd of byward's own was
+     built first and dropped: the `os` package has one already, and is right without one too. Checked in the
+     source of Go 1.27.5:
+     - With a pidfd, the signal goes through it, and fails with `ESRCH` once the process is reaped.
+     - Without one (before Linux 5.4, or where one of the calls fails, as under a seccomp profile), `Wait`
+       waits until the process has exited, marks it done, waits for signals under way, and only then
+       reaps it. Go's documentation does not promise that order. It needs `waitid`: where that call is
+       missing (`ENOSYS`), the process is marked done just after the reap, as on macOS. The tests fail if
+       a reaped process is no longer known as done, with and without pidfds; none can see the order
+       itself.
+     - It holds because only `cmd.Wait` reaps the process: the reaper of orphans (#1183) leaves every
+       upstream process alone.
+     - macOS has neither a pidfd nor that wait: the process is marked done just after the reap, which
+       leaves a gap of that length, for development only.
    - Any other peer gets `refused`, logged with its process ID. Its request is read (at most 1 s
      and 64 KiB) before the answer, so its write does not fail with a broken pipe (#244).
 5. **`byward downstream-token [--json]`** is the credential command (#181). It reads only

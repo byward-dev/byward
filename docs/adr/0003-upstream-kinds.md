@@ -346,8 +346,8 @@ Left open by every layer:
   - the reaper that closes the socket;
   - the descendant check's root.
 - **The descendant check runs in byward, which is not confined.** It reads the peer's uid and PID
-  with `SO_PEERCRED`, walks `/proc/<pid>/stat` up to the root, reads each parent again (#1176), and confirms the peer by its
-  pidfd.
+  with `SO_PEERCRED`, walks `/proc/<pid>/stat` up to the root, reads each parent again (#1176), confirms the peer by its
+  pidfd, and last that the root has not been reaped (#1269).
   - A Landlock domain restricts only the processes inside it, never byward's reads of them.
   - #786 measured that byward's read of a child's `/proc/<pid>/stat` and of its own
     `/proc/self/fdinfo` still work when byward is not dumpable.

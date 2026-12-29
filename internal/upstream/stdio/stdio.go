@@ -892,13 +892,12 @@ func (m *Manager) spawn(ctx context.Context, id Identity, onExit func(), latest 
 		log: m.log.With("process", cmd.Process.Pid, "user_key", id.Subject), clock: m.cfg.Clock,
 		idleFor: m.cfg.IdleTimeout, grace: m.cfg.KillGrace, maxMsg: m.cfg.MaxMessageBytes,
 	}
-	pid := cmd.Process.Pid
 	opts.reaped = func() { m.cfg.Reaper.forget(cmd) }
 	if sock != nil {
 		// Closed as soon as the process is reaped: a descendant that still holds its pipes must not
 		// keep a socket whose root's PID may already be reused.
 		opts.reaped = func() { sock.Close(); m.cfg.Reaper.forget(cmd) }
-		go sock.Serve(pid)
+		go sock.Serve(cmd.Process) // only cmd.Wait reaps it: the Reaper leaves registered processes alone
 	}
 	return startProcess(cmd, inW, outR, errR, dir, opts, onExit), nil
 }

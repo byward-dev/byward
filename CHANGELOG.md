@@ -185,6 +185,11 @@ What changed in each byward release, for the operators who run it. The format fo
   exited during the check and its ID went to a process of the upstream, another process of byward's
   user could have got the token. byward now reads the whole chain again and refuses if it changed. The
   window was very narrow: the ID had to be reused within the check.
+- **The stdio token socket no longer takes a reused process ID for the upstream's own process** ([#1269](https://github.com/byward-dev/byward/issues/1269)).
+  Between the end of an upstream's process and the close of its token socket just after, another process of
+  byward's user that got the same process ID could have got that upstream's user's token. byward now
+  refuses once that process is gone. The window was very narrow: the ID had to be reused as the
+  socket closed. On macOS, which is for development only, an even narrower one remains.
 - **Allow on the consent page needs its confirmation box ticked** ([#1189](https://github.com/byward-dev/byward/pull/1189), [#1178](https://github.com/byward-dev/byward/issues/1178)):
   the 1 s delay counted from the page's render, so a page that opened byward's consent page under
   its own could wait it out and have the second half of a double click land on Allow

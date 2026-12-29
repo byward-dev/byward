@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -32,7 +31,7 @@ func TestAskingTheTokenSocketGivesTheTokenOrTheErrorCode(t *testing.T) {
 		{name: "when the token source answers without a token", k: &tokens{empty: true}, wantCode: "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := os.Getpid()
+			root := self(t)
 			if tc.stranger {
 				root = stranger(t)
 			}

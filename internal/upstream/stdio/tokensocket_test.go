@@ -5,8 +5,10 @@ package stdio
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -185,5 +187,33 @@ func TestTheSocketClosesAsSoonAsTheProcessIsReapedEvenWhileADescendantHoldsItsPi
 	waitDone(t, p)
 	if forced := h.log.with("upstream pipes force-closed"); len(forced) != 1 {
 		t.Fatalf("force-close records = %v, want one: the force-close is what ends the process", forced)
+	}
+}
+
+// The socket asks the very process that was started, not a copy found by its PID (#1269). Here that
+// process has been reaped and another one, this test's child, has its PID as far as byward can tell.
+// cmd.Wait stays until its stdin's copy ends, which keeps the moment between the reap and the close open.
+func TestTheSocketRefusesAProcessThatGotTheReapedProcessesPID(t *testing.T) {
+	k := &tokens{}
+	h := tokenHarness(t, k)
+	h.m.start = func(c *exec.Cmd) error {
+		other := &exec.Cmd{Path: c.Path, Args: c.Args, Env: c.Env, Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, SysProcAttr: c.SysProcAttr}
+		held, release := io.Pipe()
+		t.Cleanup(func() { _ = release.Close() })
+		c.Stdin, c.Stdout, c.Stderr = held, nil, nil
+		if err := c.Start(); err != nil {
+			return err
+		}
+		_ = c.Process.Kill()
+		_, _ = c.Process.Wait()
+		if err := other.Start(); err != nil {
+			return err
+		}
+		t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+		c.Process.Pid = other.Process.Pid
+		return nil
+	}
+	if tok, _, code := answerOf(t, call(t, h.get(t, "a1", alice), "token")); tok != "" || code != tokensocket.TokenRefused {
+		t.Fatalf("token %q, error %q; want refused", tok, code)
 	}
 }

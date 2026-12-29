@@ -225,6 +225,8 @@ export function downstreamToken(): Promise<string> {
 - On Linux before 6.5, and on macOS (for development only), a narrow race remains: a process that
   hands its connection to another and exits, with its process ID reused inside the upstream's tree
   before byward checks it, would pass the check ([ADR-0017](../adr/0017-delegation-obo.md), amendment of 2026-11-08).
+  On macOS, so would a process that gets the upstream process's ID in the moment that process is reaped
+  ([Known gaps](../security-posture.md#known-gaps)).
 
 A server or SDK that takes a command printing a token (a credential command) can run
 `byward downstream-token` instead. It asks the socket as above and prints the access token alone on
