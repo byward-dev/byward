@@ -853,17 +853,15 @@ func TestAListenLostToABrief404ComesBackForTheStreamThatStayedOpen(t *testing.T)
 // on HTTP 200, as the relay passes on an upstream 403 with that JSON-RPC body: unmarked, it would
 // read as an upstream that refuses listens. asked counts them.
 func refusing(f http.Handler, subject, method string, asked *atomic.Int64) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if id, _ := resource.IdentityFrom(r.Context()); id.Subject == subject && bytes.Contains(body, []byte(`"`+method+`"`)) {
-			asked.Add(1)
-			answer.MarkProxyAnswer(r.Context())
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(methodNotFound))
-			return
+	return bywardAnswers(f, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if id, _ := resource.IdentityFrom(r.Context()); id.Subject != subject || !bytes.Contains(body, []byte(`"`+method+`"`)) {
+			return false
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		f.ServeHTTP(w, r)
+		asked.Add(1)
+		answer.MarkProxyAnswer(r.Context(), answer.FailedDownstreamToken)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(methodNotFound))
+		return true
 	})
 }
 
