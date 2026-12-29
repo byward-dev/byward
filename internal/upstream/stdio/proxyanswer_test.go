@@ -2,7 +2,6 @@ package stdio
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -77,9 +76,9 @@ func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *te
 		lives bool  // the process does
 		want  string
 	}{
-		{name: "its waiting write fails", fail: errors.New("nobody reads it"), want: "upstream_exited"},
+		{name: "its waiting write fails", fail: errBrokenPipe, want: "upstream_exited"},
 		{name: "its context ends", ends: true, want: "upstream_exited"},
-		{name: "its waiting write fails while the process runs", fail: errors.New("nobody reads it"), lives: true},
+		{name: "its waiting write fails while the process runs", fail: errBrokenPipe, lives: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBridge(t, nil)
