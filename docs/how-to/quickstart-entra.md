@@ -240,10 +240,9 @@ reaches it, or have byward serve TLS itself ([TLS](tls.md)). All settings: [sett
 To check the setup: `byward check --offline` with the same settings validates them, the key and the
 clients file, if there is one, without network access. Once the proxy runs, `byward doctor` fetches its discovery
 documents the way MCP clients do and checks the Entra tenant and the client ID; each problem comes
-with its fix ([commands reference](../reference/commands.md#byward-doctor)). With assignment required
-(step 1.6), Entra answers before it checks the secret, so doctor reports the secret as a skip and
-gives the `az ad app credential list` command that checks it by hand; a wrong secret then fails the
-first sign-in.
+with its fix ([commands reference](../reference/commands.md#byward-doctor)). It tests the
+secret with assignment required (step 1.6) too, but can't check the access token's version then, and
+gives the `az ad app show` command that does.
 
 ## 4. Connect Claude Code
 

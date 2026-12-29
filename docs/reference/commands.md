@@ -212,8 +212,8 @@ fail  idp    entra app and credential: Entra rejected the client secret (AADSTS7
 | `idp` | ID-JAG issuer | Since v0.8.0: with `BYWARD_ID_JAG` on: the discovery document of the issuer whose ID-JAGs are redeemed names it exactly, and its key set has a signing key. That issuer is `BYWARD_OIDC_ISSUER`, or with `okta` the org authorization server, its origin; a passing message says which and does not print it. Discovery, keys or a key set that fail are a failure, whose message adds the fetch's error. A resource whose upstream gets the user's IdP token (`BYWARD_OBO_AUDIENCE`) refuses ID-JAGs, and gets its own warning ([ADR-0036](../adr/0036-resource-modes.md) §7); in a gateway resource, one for each such upstream, naming it |
 | `idp` | entra tenant | the tenant's v2 discovery document exists and names its v2 issuer |
 | `idp` | entra signing keys | the tenant's key set has a signing key |
-| `idp` | entra app and credential | a client-credentials request for `api://<client-id>/.default` succeeds: Entra accepted the tenant, the client ID and the credential. Needs no app permission. A skip with assignment required (below) |
-| `idp` | entra access token | that token verifies, is version 2.0 (`requestedAccessTokenVersion: 2`) and has `aud` = the client ID |
+| `idp` | entra app and credential | a client-credentials request for `api://<client-id>/.default` succeeds: Entra accepted the tenant, the client ID and the credential. A secret or a certificate is first tried for `https://graph.microsoft.com/.default`, which tests it with assignment required too: a token for that is then enough for a pass (below). Needs no app permission |
+| `idp` | entra access token | the token for `api://<client-id>/.default` verifies, is version 2.0 (`requestedAccessTokenVersion: 2`) and has `aud` = the client ID |
 | `idp` | entra idtyp claim | the token carries `idtyp=app` (otherwise a warning, or a failure while `BYWARD_APP_TOKENS=entra`: app-only callers need it, ADR-0022) |
 | `idp` | entra redirect URI | always a skip: only Microsoft Graph can read it. The fix is the `az ad app show` command that checks it; a wrong redirect URI fails the first sign-in with AADSTS50011 |
 | `idp` | entra app roles | always a skip, for the same reason; the fix lists the roles the app must define for every access gate, the proxy's and, with a resources file, each resource's own, and the app roles for app-only callers (`BYWARD_APP_ROLES`) |
@@ -222,13 +222,23 @@ fail  idp    entra app and credential: Entra rejected the client secret (AADSTS7
 
 With assignment required on the app (as `init entra` sets it, and
 [hardening](../how-to/harden-a-deployment.md) recommends), Entra answers the client-credentials request
-with AADSTS501051 unless the app holds a role on itself. Entra answers so to a secret or a
-certificate before it checks it, a wrong one too, and at times to a federated token from an issuer
-the app does not trust, so since v0.9.0 doctor reports every credential as a skip here, with the
-command that checks it by hand: `az ad app credential list` (`--cert` for a certificate), or
-`az ad app federated-credential list` for a federated credential. The access token is a skip either
-way, with the `az ad app show` command that checks its version by hand. Before v0.9.0, doctor
-reported every credential as passed here, even a wrong one ([#1105](https://github.com/byward-dev/byward/issues/1105)).
+for the app's own resource with AADSTS501051 unless the app holds a role on itself, and it may answer so before it
+checks a secret or a certificate, so even for a wrong one. Since v0.10.0 doctor therefore first requests a token for
+Microsoft Graph with a secret or a certificate, which needs no assignment: a good one passes and a wrong one
+fails ([#1116](https://github.com/byward-dev/byward/issues/1116)). Every run
+makes this request, with assignment required or not, so the tenant's sign-in log may show the app asking for
+Microsoft Graph. Doctor drops that token unread and calls no Graph API. If Entra's token endpoint
+doesn't answer, doctor waits for the timeout of both requests, about 5 s each. Two cases stay a skip, with
+the command that checks the credential by hand
+(`az ad app credential list`, with `--cert` for a certificate, or `az ad app federated-credential list`):
+
+- a federated credential, which doctor doesn't try for Graph;
+- a secret or a certificate when the Graph request gets neither a token nor a code about the credential:
+  a Conditional Access policy blocks it, for one, or it times out.
+
+With assignment required and a credential that isn't refused, the access token is a skip, with the
+`az ad app show` command that checks its version by hand. On AADSTS501051, v0.9 reported any credential
+as a skip, and earlier releases as passed, even a wrong one ([#1105](https://github.com/byward-dev/byward/issues/1105)).
 
 With `BYWARD_INSECURE_NO_AUTH` there is no discovery and no IdP: doctor runs the TLS certificate and
 `configuration` checks (among them its relaxations, `AUTHENTICATION IS OFF` included), then

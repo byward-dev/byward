@@ -57,7 +57,12 @@ No `iss` parameter was returned in authorization responses.
    v0.1.
 9. **No `cp1`** (claims challenges) in v0.1; Conditional Access blocks surface as page 53003.
 10. **`doctor` (Entra part):** discovery, issuer and `{tenantid}` substitution, JWKS; a
-    client-credentials probe that validates the credential without any app permission; optional
+    client-credentials probe that validates the credential without any app permission (since #1116 a secret
+    or a certificate is first tried for a `https://graph.microsoft.com/.default` token: with assignment
+    required, Entra answered that by the credential alone in every request tried, with one app in one
+    tenant; no Microsoft document was found that promises it. So any answer but a token or a code about
+    the credential leaves it to the app's own resource. The token is dropped unread and no Graph API is
+    called, so §8 holds); optional
     `IDP_SECRET_EXPIRES_AT` warning at 30 days or less; a wrong redirect URI (50011) reported on the
     first real login.
 11. **Hints:** pass-through for `domain_hint`, `login_hint` and `prompt=select_account`.

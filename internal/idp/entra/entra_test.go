@@ -132,13 +132,19 @@ func TestGroupsOverageMakesGroupsUnavailable(t *testing.T) {
 	}
 }
 
-func TestCertificateCredential(t *testing.T) {
-	cert := fakeidp.NewCertificate(t)
-	ca, err := idp.PrivateKeyJWT(cert.Key, cert.X509, "")
+// certificateAuth is c as the client credential the proxy makes of it.
+func certificateAuth(t *testing.T, c *fakeidp.Certificate) idp.ClientAuth {
+	t.Helper()
+	ca, err := (&Certificate{Key: c.Key, X509: c.X509}).ClientAuth()
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newEnv(t, Config{ClientAuth: ca})
+	return ca
+}
+
+func TestCertificateCredential(t *testing.T) {
+	cert := fakeidp.NewCertificate(t)
+	e := newEnv(t, Config{ClientAuth: certificateAuth(t, cert)})
 	c := e.client
 	c.Secrets, c.Certificates = nil, []*fakeidp.Certificate{cert}
 	e.fake.Set(fakeidp.WithClient(c))
@@ -148,7 +154,7 @@ func TestCertificateCredential(t *testing.T) {
 
 	stranger, _ := idp.PrivateKeyJWT(fakeidp.NewCertificate(t).Key, cert.X509, "")
 	e.p.cfg.ClientAuth = stranger
-	_, _, err = callback(t, e)
+	_, _, err := callback(t, e)
 	var ie *idp.Error
 	if !errors.As(err, &ie) || ie.Code != 700027 || ie.Class != idp.Unavailable || ie.Alert != idp.AlertCredentialRejected {
 		t.Fatalf("wrong key: %#v", err)

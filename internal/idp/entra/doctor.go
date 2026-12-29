@@ -43,6 +43,7 @@ const (
 	codeSubjectNameCert   = 700030  // "Invalid certificate - subject name in certificate isn't authorized"
 	codeNoThumbprint      = 5002723 // a client assertion without a thumbprint (ADR-0012, real tenant)
 	appIDURIPrefix        = "api://"
+	graphResource         = "https://graph.microsoft.com"
 	defaultScopeSuffix    = "/.default"
 	accessTokenVersionFix = "set api.requestedAccessTokenVersion to 2 on the app registration (docs/how-to/quickstart-entra.md step 1.2)"
 	reachFix              = "check that the proxy's host can reach " + Authority + " (DNS, firewall, outbound proxy)"
@@ -50,10 +51,10 @@ const (
 )
 
 // Diagnose is doctor's Entra part (ADR-0012 §10): the tenant's discovery document and issuer, its
-// signing keys, and a client-credentials probe for the app's own resource that validates the
-// tenant, the client ID and the credential without any app permission, then checks the token
-// Entra issues. The redirect URI and the app roles cannot be read without Microsoft Graph, which
-// the proxy never calls (ADR-0012 §8); those results are skips that say how to check by hand.
+// signing keys, and client-credentials probes that validate the tenant, the client ID and the
+// credential without any app permission, then a check of the token Entra issues for the app's own
+// resource. The redirect URI and the app roles can be read only through the Microsoft Graph API,
+// which the proxy never calls (ADR-0012 §8); those results are skips that say how to check by hand.
 func (p *Provider) Diagnose(ctx context.Context, d Diagnosis) []doctor.Result {
 	out := []doctor.Result{p.diagnoseTenant(ctx, d), p.diagnoseKeys(ctx)}
 	cred, claims := p.diagnoseCredential(ctx, d)
@@ -90,9 +91,14 @@ func (p *Provider) diagnoseKeys(ctx context.Context) doctor.Result {
 
 // diagnoseCredential requests an app-only token for api://<client-id>/.default. A token means Entra
 // accepted the tenant, the client ID and the credential. AADSTS501051 (assignment required, and the
-// app holds no role on itself) proves nothing about the credential: Entra answers it to a secret or a
-// certificate before it checks the credential (#1105), and at times to a federated token it does not
-// trust, so the credential is a skip.
+// app holds no role on itself) proves nothing about the credential: Entra may answer it to a secret or
+// a certificate before it checks the credential (#1105), and to a federated token it does not trust.
+// So a secret or a certificate is first tried for a Microsoft Graph token, which needs no assignment:
+// the credential alone decided every such request tried on a real tenant (#1116). That token is
+// dropped unread, and no Graph API is called. Only a token, or a code about the credential itself
+// (refusesCredential), settles the credential there: any other answer, such as a Conditional Access
+// policy's, or none, leaves it to the app's own resource. A federated token was never tried so, and
+// is tried for the app's own resource only.
 func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, claims []doctor.Result) {
 	check := doctor.CheckEntraAppAndCredential
 	resource := appIDURIPrefix + p.cfg.ClientID
@@ -103,7 +109,19 @@ func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, c
 				p.credentialByHand(d)+fmt.Sprintf(", and az ad app show --id %s --query api.requestedAccessTokenVersion is 2", p.cfg.ClientID))},
 			nil
 	}
-	tr, err := p.token(ctx, url.Values{"grant_type": {"client_credentials"}, "scope": {resource + defaultScopeSuffix}})
+	probe := func(resource string) (*idp.TokenResponse, error) {
+		return p.token(ctx, url.Values{"grant_type": {"client_credentials"}, "scope": {resource + defaultScopeSuffix}})
+	}
+	var tr *idp.TokenResponse
+	var err error
+	accepted := false // the credential, whatever Entra says of the app's own resource
+	if d.CredentialKind != CredentialFederated {
+		_, err = probe(graphResource)
+		accepted = err == nil
+	}
+	if !refusesCredential(err, d.CredentialKind) {
+		tr, err = probe(resource)
+	}
 	if err == nil {
 		return []doctor.Result{check.Result(doctor.Pass, "Entra accepted the tenant, the client ID and the credential", "")}, p.diagnoseToken(ctx, tr.AccessToken, d)
 	}
@@ -114,10 +132,11 @@ func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, c
 	code := fmt.Sprintf("AADSTS%d", ie.Code)
 	switch ie.Code {
 	case codeAppNotAssigned:
-		// Entra may check assignment before any credential: a wrong secret or certificate gets it
-		// (#1105), and so, at times, does a federated token from an issuer the app does not trust.
-		verdict := check.Result(doctor.Skip, "the credential was not tested ("+code+"): Entra checked assignment before the credential, and the app holds no role on itself",
-			p.credentialByHand(d))
+		verdict := check.Result(doctor.Pass, "Entra accepted the tenant, the client ID and the credential", "")
+		if !accepted {
+			verdict = check.Result(doctor.Skip, "the credential was not tested ("+code+"): Entra checked assignment before the credential, and the app holds no role on itself",
+				p.credentialByHand(d))
+		}
 		return []doctor.Result{verdict},
 			[]doctor.Result{doctor.CheckEntraAccessToken.Result(doctor.Skip,
 				"Entra issued no token to check ("+code+"): assignment is required on the app, and the app holds no role on itself",
@@ -192,6 +211,22 @@ func (p *Provider) diagnoseCredential(ctx context.Context, d Diagnosis) (cred, c
 	return []doctor.Result{check.Result(doctor.Fail, "the client-credentials probe failed ("+code+")", fix)}, nil
 }
 
+// refusesCredential reports whether err is Entra's refusal of a credential of kind itself. Its codes
+// are those diagnoseCredential gives a fix for the credential.
+func refusesCredential(err error, kind string) bool {
+	var ie *idp.Error
+	if !errors.As(err, &ie) {
+		return false
+	}
+	switch ie.Code {
+	case codeInvalidSecret, codeExpiredSecret:
+		return kind == CredentialSecret
+	case codeBadAssertion, codeAuthFailed, codeSubjectNameCert, codeNoThumbprint:
+		return kind == CredentialCertificate
+	}
+	return false
+}
+
 // diagnoseToken checks the probe's token as the proxy checks its login tokens: signed by the
 // tenant, issuer, v2, audience = the client ID; and the idtyp claim app-only callers need (ADR-0022).
 func (p *Provider) diagnoseToken(ctx context.Context, raw string, d Diagnosis) []doctor.Result {
@@ -221,9 +256,9 @@ func (p *Provider) diagnoseToken(ctx context.Context, raw string, d Diagnosis) [
 		"add the idtyp optional claim to access tokens on the app registration (byward init entra prints the request)"))
 }
 
-// manualChecks are the app registration properties only Microsoft Graph can read.
+// manualChecks are the app registration properties only the Microsoft Graph API can read.
 func (p *Provider) manualChecks(d Diagnosis) []doctor.Result {
-	noGraph := "byward does not call Microsoft Graph (ADR-0012 §8), so it cannot read this"
+	noGraph := "byward calls no Microsoft Graph API (ADR-0012 §8), so it cannot read this"
 	out := []doctor.Result{doctor.CheckEntraRedirectURI.Result(doctor.Skip,
 		noGraph+"; a wrong redirect URI fails the first sign-in with AADSTS50011",
 		fmt.Sprintf("check by hand: az ad app show --id %s --query web.redirectUris must list %s", p.cfg.ClientID, p.cfg.RedirectURL))}

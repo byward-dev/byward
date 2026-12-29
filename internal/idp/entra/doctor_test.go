@@ -132,10 +132,6 @@ func TestDiagnoseReportsEachMisconfigurationWithItsFix(t *testing.T) {
 			inFix: "SECRET_SETTING must hold the client secret's value"},
 		{name: "no Application ID URI", setup: withClient(func(c *fakeidp.Client) { c.NoIdentifierURI = true }),
 			check: "entra app and credential", status: doctor.Fail, inMessage: "AADSTS500011", inFix: "set the Application ID URI to api://"},
-		// Entra answers AADSTS501051 to a secret before it checks it: a wrong one got it too (#1105).
-		{name: "assignment required: the secret is not tested", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
-			check: "entra app and credential", status: doctor.Skip, inMessage: "the credential was not tested (AADSTS501051)",
-			inFix: "lists an unexpired credential"},
 		{name: "assignment required: the token is not checked", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
 			check: "entra access token", status: doctor.Skip, inMessage: "AADSTS501051", inFix: "requestedAccessTokenVersion"},
 		{name: "v1 access tokens", setup: withClient(func(c *fakeidp.Client) { c.AccessTokenVersion = 1 }),
@@ -216,25 +212,103 @@ func TestDiagnoseOfAppRolesNamesTheRolesTheGateNeeds(t *testing.T) {
 	}
 }
 
-// The probe is the documented client-credentials request for the app's own resource, sent with our
-// credential and nothing a caller supplied (invariant 19 is about the MCP endpoint; this is ours).
-func TestDiagnoseProbesTheAppsOwnResource(t *testing.T) {
+// With assignment required, Entra may answer AADSTS501051 for the app's own resource before it checks a
+// secret or a certificate (#1105), so a Microsoft Graph token, which needs no assignment, settles the
+// credential (#1116). Only a token or a code about the credential does: after any other answer for
+// Graph, the app's own resource decides.
+func TestDiagnoseTriesASecretOrCertificateForGraphFirst(t *testing.T) {
+	const graph = "https://graph.microsoft.com/.default"
+	good, stranger := fakeidp.NewCertificate(t), fakeidp.NewCertificate(t)
+	notAssigned, blocked, unavailable := &fakeidp.AppNotAssigned, &fakeidp.BlockedByConditionalAccess, &fakeidp.TemporarilyUnavailable
+	noAnswer := &fakeidp.Failure{}
+	for _, tc := range []struct {
+		name       string
+		kind       string
+		credential idp.ClientAuth
+		graph, own *fakeidp.Failure // Entra's refusal for each resource; nil: what the fake answers; noAnswer: none comes
+		status     doctor.Status
+		inMessage  string
+		inFix      string
+		token      doctor.Status // of the access token's own result; "": there is none
+		probes     int
+	}{
+		{"a good secret", CredentialSecret, idp.ClientSecret(secret), nil, notAssigned, doctor.Pass, "accepted", "", doctor.Skip, 2},
+		{"a wrong secret", CredentialSecret, idp.ClientSecret("not-the-secret"), nil, notAssigned, doctor.Fail, "rejected the client secret (AADSTS7000215)", "SETTING must hold the secret's value", "", 1},
+		{"an expired secret", CredentialSecret, idp.ClientSecret(secret), &fakeidp.ExpiredClientSecret, notAssigned, doctor.Fail, "expired (AADSTS7000222)", "--append", "", 1},
+		{"a good certificate", CredentialCertificate, certificateAuth(t, good), nil, notAssigned, doctor.Pass, "accepted", "", doctor.Skip, 2},
+		{"a certificate the app does not have", CredentialCertificate, certificateAuth(t, stranger), nil, notAssigned, doctor.Fail, "does not accept the certificate (AADSTS700027)", "upload the certificate", "", 1},
+		{"a certificate whose thumbprint is not authorized", CredentialCertificate, certificateAuth(t, good), &fakeidp.CertificateNotAuthorized, notAssigned, doctor.Fail, "does not accept the certificate (AADSTS50012)", "upload the certificate", "", 1},
+		{"a certificate whose subject name is not authorized", CredentialCertificate, certificateAuth(t, good), &fakeidp.SubjectNameNotAuthorized, notAssigned, doctor.Fail, "does not accept the certificate (AADSTS700030)", "upload the certificate", "", 1},
+		{"a certificate sent without its thumbprint", CredentialCertificate, certificateAuth(t, good), &fakeidp.MissingThumbprint, notAssigned, doctor.Fail, "(AADSTS5002723)", "a byward bug", "", 1},
+		{"a secret, Graph blocked by policy", CredentialSecret, idp.ClientSecret(secret), blocked, notAssigned, doctor.Skip, "the credential was not tested (AADSTS501051)", "lists an unexpired credential", doctor.Skip, 2},
+		{"a certificate, Graph blocked by policy", CredentialCertificate, certificateAuth(t, good), blocked, notAssigned, doctor.Skip, "the credential was not tested (AADSTS501051)", "--cert lists this certificate, unexpired", doctor.Skip, 2},
+		{"a secret, Graph blocked by policy, no assignment required", CredentialSecret, idp.ClientSecret(secret), blocked, nil, doctor.Pass, "accepted", "", doctor.Pass, 2},
+		{"a secret, Graph answering a certificate's code", CredentialSecret, idp.ClientSecret(secret), &fakeidp.CertificateNotAuthorized, nil, doctor.Pass, "accepted", "", doctor.Pass, 2},
+		{"a certificate, Graph answering a secret's code", CredentialCertificate, certificateAuth(t, good), &fakeidp.InvalidClientSecret, nil, doctor.Pass, "accepted", "", doctor.Pass, 2},
+		{"a secret, both blocked by policy", CredentialSecret, idp.ClientSecret(secret), blocked, blocked, doctor.Fail, "(AADSTS53003)", "Conditional Access", "", 2},
+		{"a good secret, the app's own resource unknown", CredentialSecret, idp.ClientSecret(secret), nil, &fakeidp.ResourceNotFound, doctor.Fail, "(AADSTS500011)", "set the Application ID URI", "", 2},
+		{"a secret, Graph unavailable", CredentialSecret, idp.ClientSecret(secret), unavailable, notAssigned, doctor.Skip, "the credential was not tested (AADSTS501051)", "lists an unexpired credential", doctor.Skip, 2},
+		{"a secret, Graph unavailable, no assignment required", CredentialSecret, idp.ClientSecret(secret), unavailable, nil, doctor.Pass, "accepted", "", doctor.Pass, 2},
+		{"a secret, no answer for Graph", CredentialSecret, idp.ClientSecret(secret), noAnswer, notAssigned, doctor.Skip, "the credential was not tested (AADSTS501051)", "lists an unexpired credential", doctor.Skip, 2},
+		{"a secret, no answer for Graph, no assignment required", CredentialSecret, idp.ClientSecret(secret), noAnswer, nil, doctor.Pass, "accepted", "", doctor.Pass, 2},
+		{"a certificate, no answer for Graph", CredentialCertificate, certificateAuth(t, good), noAnswer, notAssigned, doctor.Skip, "the credential was not tested (AADSTS501051)", "--cert lists this certificate, unexpired", doctor.Skip, 2},
+		{"a secret, assignment required for Graph too", CredentialSecret, idp.ClientSecret(secret), notAssigned, notAssigned, doctor.Skip, "the credential was not tested (AADSTS501051)", "lists an unexpired credential", doctor.Skip, 2},
+		{"a secret, Graph unknown in the tenant", CredentialSecret, idp.ClientSecret(secret), &fakeidp.ResourceNotFound, notAssigned, doctor.Skip, "the credential was not tested (AADSTS501051)", "lists an unexpired credential", doctor.Skip, 2},
+		{"a secret, assignment required for Graph only", CredentialSecret, idp.ClientSecret(secret), notAssigned, nil, doctor.Pass, "accepted", "", doctor.Pass, 2},
+		{"a good secret, the app's own resource blocked by policy", CredentialSecret, idp.ClientSecret(secret), nil, blocked, doctor.Fail, "(AADSTS53003)", "Conditional Access", "", 2},
+		{"a secret the app's own resource refuses", CredentialSecret, idp.ClientSecret(secret), nil, &fakeidp.InvalidClientSecret, doctor.Fail, "rejected the client secret (AADSTS7000215)", "SETTING must hold the secret's value", "", 2},
+		{"a good secret, the app's own resource unavailable", CredentialSecret, idp.ClientSecret(secret), nil, unavailable, doctor.Fail, "HTTP 503", "can reach " + Authority, "", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, Config{})
+			e.fake.ChangeClient(e.client.ID, func(c *fakeidp.Client) { c.Certificates = []*fakeidp.Certificate{good} })
+			var form []string
+			rebuild(t, e, func(c *Config) {
+				c.ClientAuth = tc.credential
+				c.HTTPClient = &http.Client{Transport: recordForm{form: &form, base: e.fake.Transport(),
+					fake: e.fake, refuse: map[string]*fakeidp.Failure{graph: tc.graph, "api://" + e.client.ID + "/.default": tc.own}}}
+			})
+			d := diagnosis
+			d.CredentialKind, d.CredentialSetting = tc.kind, "SETTING"
+			got := diagnose(t, e.p, d)
+			if token := got["entra access token"]; token.Status != tc.token {
+				t.Errorf("access token %+v, want status %q", token, tc.token)
+			}
+			r := got["entra app and credential"]
+			if r.Status != tc.status || !strings.Contains(r.Message, tc.inMessage) || !strings.Contains(r.Fix, tc.inFix) {
+				t.Errorf("%+v\nwant status %s, message with %q, fix with %q", r, tc.status, tc.inMessage, tc.inFix)
+			}
+			want := []string{"grant_type=client_credentials scope=" + graph, "grant_type=client_credentials scope=api://" + e.client.ID + "/.default"}[:tc.probes]
+			if !slices.Equal(form, want) {
+				t.Errorf("token requests %q, want %q", form, want)
+			}
+		})
+	}
+}
+
+// Whether Entra checks a federated token for Microsoft Graph before anything else was never tried,
+// so it is tried for the app's own resource only.
+func TestDiagnoseTriesAFederatedTokenForTheAppsOwnResourceOnly(t *testing.T) {
 	var form []string
 	e := newEnv(t, Config{})
 	rebuild(t, e, func(c *Config) {
 		c.HTTPClient = &http.Client{Transport: recordForm{base: e.fake.Transport(), form: &form}}
 	})
-	diagnose(t, e.p, diagnosis)
-	want := "grant_type=client_credentials scope=api://" + e.client.ID + "/.default"
-	if !slices.Contains(form, want) {
-		t.Fatalf("token requests %q, want one with %q", form, want)
+	d := diagnosis
+	d.CredentialKind = CredentialFederated
+	diagnose(t, e.p, d)
+	if want := []string{"grant_type=client_credentials scope=api://" + e.client.ID + "/.default"}; !slices.Equal(form, want) {
+		t.Fatalf("token requests %q, want %q", form, want)
 	}
 }
 
-// recordForm notes the grant type and scope of every form POST.
+// recordForm notes the grant type and scope of every form POST, and has fake refuse one for a scope
+// in refuse with that failure; an empty failure is a request that gets no answer.
 type recordForm struct {
-	base http.RoundTripper
-	form *[]string
+	base   http.RoundTripper
+	form   *[]string
+	fake   *fakeidp.IdP
+	refuse map[string]*fakeidp.Failure
 }
 
 func (r recordForm) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -252,6 +326,13 @@ func (r recordForm) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		*r.form = append(*r.form, "grant_type="+q.Get("grant_type")+" scope="+q.Get("scope"))
+		if f := r.refuse[q.Get("scope")]; f != nil {
+			if *f == (fakeidp.Failure{}) {
+				return nil, errors.New("no answer")
+			}
+			r.fake.Set(fakeidp.FailToken(fakeidp.GrantClientCredentials, f))
+			defer r.fake.Set(fakeidp.FailToken(fakeidp.GrantClientCredentials, nil))
+		}
 	}
 	return r.base.RoundTrip(req)
 }
@@ -259,8 +340,16 @@ func (r recordForm) RoundTrip(req *http.Request) (*http.Response, error) {
 // Client credentials are documented only for a tenant GUID or domain, so organizations mode does
 // not probe and says how to check by hand.
 func TestDiagnoseInOrganizationsModeSkipsTheCredentialProbe(t *testing.T) {
-	e := newEnv(t, Config{Tenant: Organizations, AllowedTenants: []string{fakeidp.NewGUID()}})
+	e := newEnv(t, Config{})
+	var form []string
+	rebuild(t, e, func(c *Config) {
+		c.Tenant, c.AllowedTenants = Organizations, []string{fakeidp.NewGUID()}
+		c.HTTPClient = &http.Client{Transport: recordForm{base: e.fake.Transport(), form: &form}}
+	})
 	got := diagnose(t, e.p, diagnosis)
+	if len(form) != 0 {
+		t.Errorf("token requests %q, want none", form)
+	}
 	if c := got["entra app and credential"]; c.Status != doctor.Skip || !strings.Contains(c.Fix, "az ad app credential list --id "+e.client.ID) {
 		t.Fatalf("%+v", c)
 	}
@@ -337,12 +426,7 @@ func TestDiagnoseWithACertificateSaysHowToUploadIt(t *testing.T) {
 		inFix     string
 	}{
 		{name: "a key the app has no certificate for", setup: func(t *testing.T, e *env) {
-			stranger := fakeidp.NewCertificate(t)
-			ca, err := idp.PrivateKeyJWT(stranger.Key, stranger.X509, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			rebuild(t, e, func(c *Config) { c.ClientAuth = ca })
+			rebuild(t, e, func(c *Config) { c.ClientAuth = certificateAuth(t, fakeidp.NewCertificate(t)) })
 		}, status: doctor.Fail, inMessage: "Entra does not accept the certificate (AADSTS700027)", inFix: upload},
 		{name: "thumbprint not authorized", opts: []fakeidp.Option{fakeidp.FailToken(fakeidp.GrantClientCredentials, &fakeidp.CertificateNotAuthorized)},
 			status: doctor.Fail, inMessage: "Entra does not accept the certificate (AADSTS50012)", inFix: upload},
@@ -359,9 +443,6 @@ func TestDiagnoseWithACertificateSaysHowToUploadIt(t *testing.T) {
 		{name: "organizations mode", setup: func(t *testing.T, e *env) {
 			rebuild(t, e, func(c *Config) { c.Tenant, c.AllowedTenants = Organizations, []string{fakeidp.NewGUID()} })
 		}, status: doctor.Skip, inMessage: "not probed", inFix: "--cert lists this certificate, unexpired"},
-		// Entra answers AADSTS501051 to a certificate it was never given (#1105).
-		{name: "assignment required: the certificate is not tested", setup: withClient(func(c *fakeidp.Client) { c.AssignmentRequired = true }),
-			status: doctor.Skip, inMessage: "the credential was not tested (AADSTS501051)", inFix: "--cert lists this certificate, unexpired"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, Config{}, tc.opts...)

@@ -132,6 +132,13 @@ What changed in each byward release, for the operators who run it. The format fo
   This narrows the attack and does not close it: 8 slow sites still fill the 16 slots
   ([Known gaps](docs/security-posture.md#known-gaps)); `BYWARD_CIMD_ALLOWED_HOSTS` closes it.
 
+- **`byward doctor` tests an Entra secret or certificate when the app requires assignment** ([#1279](https://github.com/byward-dev/byward/pull/1279), [#1116](https://github.com/byward-dev/byward/issues/1116)).
+  With assignment required, which hardening recommends, Entra may answer before it checks the credential,
+  so v0.9 reported a good secret or certificate, and often a wrong one, as a skip. Doctor now first
+  requests a token for Microsoft Graph, which needs no assignment: a good credential passes and a wrong
+  one fails. The token is dropped unread and no Graph API is called. A federated credential can still be
+  a skip there.
+
 ### Security
 
 - **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
