@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/store/memory"
+	"github.com/byward-dev/byward/internal/testutil/fakeidp"
 	"github.com/byward-dev/byward/internal/testutil/fakelegacy"
 	"github.com/byward-dev/byward/internal/testutil/lifecycle"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
@@ -228,5 +229,20 @@ func TestACallWhoseProcessExitsWhileItIsParkedIsAuditedAsExited(t *testing.T) {
 	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
 	if r := recs[len(recs)-1]; r["mcp_tool"] != "elicit" || r["upstream"] != "b" || r["outcome"] != audit.Failure || r["reason"] != "upstream_exited" {
 		t.Errorf("answered %v, record %v; want b's elicit, a failure, upstream_exited", out, r)
+	}
+}
+
+// A gateway call byward gets no downstream token for is a failure with that reason, of the upstream
+// it was routed to (#1261).
+func TestAGatewayCallWithNoDownstreamTokenIsAuditedAsRefusedOne(t *testing.T) {
+	e := severalServerWith(t, severalOptions{gateway: true, keys: map[string]map[string]any{"b": {"obo-scopes": []string{graphUserRead}}}})
+	access, _ := e.tokenFor(gatewayResource)
+	e.fake.Set(fakeidp.WithTokenLifetime(20 * time.Second)) // too short to be cached, so the call exchanges again
+	readAnswer(t, e.modern(access, "tools/list", ""))
+	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.ConsentRequired))
+	w := e.modern(access, "tools/call", "b_y")
+	recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+	if r := recs[len(recs)-1]; w.Code != http.StatusOK || r["outcome"] != audit.Failure || r["reason"] != "downstream_token_refused" || r["upstream"] != "b" || r["mcp_tool"] != "y" {
+		t.Errorf("answered %d, record %v; want 200 and a failure, downstream_token_refused, upstream b, mcp_tool y", w.Code, r)
 	}
 }
