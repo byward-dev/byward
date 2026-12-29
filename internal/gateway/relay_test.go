@@ -714,13 +714,11 @@ func TestACallWhoseEraProbeOrInitializeBywardAnswersIsOnlyUnavailable(t *testing
 			served(g, "tid:oid", Tools.list, "")
 			clock.Advance(2 * time.Second) // the list is still fresh, so the call itself asks the era
 			refusing.Store(true)
-			served(g, "tid:oid", Tools.call, `"name":"l_x"`, elicits(`{}`)) // another session than the list's
+			out := served(g, "tid:oid", Tools.call, `"name":"l_x"`, elicits(`{}`)) // another session than the list's
 			if refused.Load() == 0 {
 				t.Fatalf("the call sent no %s", method)
 			}
-			if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedUnavailable}) {
-				t.Errorf("Failed was told %q, want [tool %s]", failed, FailedUnavailable)
-			}
+			unavailableIn(t, parkKinds[0], out, ev)
 		})
 	}
 }
@@ -741,13 +739,12 @@ func (f failingCall) Write(b []byte) (int, error) {
 // and is no failure of byward's (#1261).
 func TestARelayedCallThatEndsInTheUpstreamsErrorGivesTheClientThatError(t *testing.T) {
 	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
-	owner, g, ev := replicasEvents(t, fakeclock.New(time.Now()), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte(`"tools/call"`)) {
-			w = failingCall{w}
+	owner, g, ev := replicasEvents(t, fakeclock.New(time.Now()), bywardAnswers(l, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if !bytes.Contains(body, []byte(`"tools/call"`)) {
+			return false
 		}
-		l.ServeHTTP(w, r)
+		l.ServeHTTP(failingCall{w}, r)
+		return true
 	}), memory.New())
 	out := served(g, "tid:oid", Tools.call, resumeParams(park(t, owner, "tid:oid"), "1"), elicits(`{}`))
 	if e, _ := out["error"].(map[string]any); e["message"] != "the tool broke" {

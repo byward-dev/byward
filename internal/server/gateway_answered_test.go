@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -210,8 +211,16 @@ func TestALegacyClientsRequestThatIsNoCallGetsNoReasonFromAnUpstreamsRefusal(t *
 
 // A call parked on a real stdio process that then exits is audited as that when its client answers
 // (#1261): the bridge marks the call's own request, though the client is told the upstream is
-// unavailable.
+// unavailable. So it is when the process wrote a log message after it asked, which waits, unread, while
+// the call is parked.
 func TestACallWhoseProcessExitsWhileItIsParkedIsAuditedAsExited(t *testing.T) {
+	for _, logs := range []bool{false, true} {
+		t.Run(fmt.Sprintf("logs after it asked %t", logs), func(t *testing.T) { exitsWhileParked(t, logs) })
+	}
+}
+
+func exitsWhileParked(t *testing.T, logs bool) {
+	t.Helper()
 	e := severalServerWith(t, severalOptions{gateway: true, stdio: true})
 	access, _ := e.tokenFor(gatewayResource)
 	readAnswer(t, e.modern(access, "tools/list", ""))
@@ -219,7 +228,7 @@ func TestACallWhoseProcessExitsWhileItIsParkedIsAuditedAsExited(t *testing.T) {
 		return answerMap(t, e.modernWith(access, "tools/call", map[string]any{"elicitation": map[string]any{}}, params))
 	}
 	elicit := func(more map[string]any) map[string]any {
-		params := map[string]any{"name": "b_elicit", "arguments": map[string]any{"message": "m", "requestedSchema": map[string]any{"type": "object"}}}
+		params := map[string]any{"name": "b_elicit", "arguments": map[string]any{"log": logs, "message": "m", "requestedSchema": map[string]any{"type": "object"}}}
 		maps.Copy(params, more)
 		return call(params)
 	}

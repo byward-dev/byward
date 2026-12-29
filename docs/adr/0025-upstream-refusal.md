@@ -50,7 +50,8 @@ headers are dropped, and:
 6. **Every case** is logged at error level with the request ID, the upstream status and a hint
    (check the upstream credential, or the roles it requires). _Amended 2026-12-29 (#1261):_ and its
    audit record, `mcp_request_handled`, is a failure with reason `upstream_refused`, whatever status the
-   client gets, also when the answer relayed is the upstream's own JSON-RPC one (ADR-0021 §3).
+   client gets, also when the answer relayed is the upstream's own JSON-RPC one (ADR-0021 §3); in a
+   gateway resource, only when it is the call itself that is refused (ADR-0036 §15).
 
 To answer with the right `id`, the relay keeps a bounded copy (64 KiB) of each request body as it
 streams to the upstream, and parses it only on this path. The upstream body is always closed, after

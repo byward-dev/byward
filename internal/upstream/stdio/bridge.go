@@ -465,6 +465,13 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 		}
 		return true
 	}
+	// unanswered says why a request whose stream can take no answer failed, when its process has exited:
+	// its sender may still read it, as the gateway does of a parked call (#1261).
+	unanswered := func() {
+		if !initialize && s.isEnded() {
+			answer.MarkProxyAnswer(r.Context(), exitFailure(s.p.endedByChoice()))
+		}
+	}
 	first := awaitFirstAnswer(s.p.clock, s.timeout, method)
 	defer first.arrived()
 	for {
@@ -473,6 +480,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			first.arrived()
 			if !send(m) {
 				s.dropPost(st)
+				unanswered()
 				return
 			}
 		case m := <-st.final:
@@ -537,6 +545,7 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 			// started still records why it ended (shutdown.AnswerIfEnded); one whose stream has, keeps
 			// the status it sent and is recorded as cut off (#533).
 			s.dropPost(st)
+			unanswered()
 			if out != nil {
 				logging.StreamEnded(r.Context())
 				reason = requestEnded
