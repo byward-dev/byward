@@ -393,7 +393,7 @@ returns to a denied host: every sign-in stage refuses it, whichever of its redir
   SP 800-108r1-upd1's KDF in feedback mode and HMAC-SHA256 (Go's `hkdf.Expand`, checked against
   NIST's ACVP vectors), and each artifact is sealed and opened with its purpose's key only:
   ADR-0006 §8's separate key per purpose. The purpose or token type is also bound as associated data
-  ([upgrade](how-to/upgrade.md#sealing-keys-derived-per-purpose-every-user-signs-in-again-once)).
+  ([upgrade](how-to/upgrade.md#v09-sealing-keys-derived-per-purpose-every-user-signs-in-again-once)).
 - Rotation is covered in [sealing keys](how-to/sealing-keys.md). Every key and secret, with its
   cryptoperiod, is in [keys and secrets](reference/keys.md).
 

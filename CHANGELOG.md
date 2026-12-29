@@ -30,16 +30,19 @@ What changed in each byward release, for the operators who run it. The format fo
   send its own value in its place. byward now refuses a query or fragment there, as it does in the
   public URL, and `byward check --offline` reports it. See
   [upgrading](docs/how-to/upgrade.md#v010-a-query-or-fragment-in-the-upstream-url-stops-startup).
-- **An extra stdio isolation path inside a `:rw` one stops startup** ([#1165](https://github.com/byward-dev/byward/issues/1165)).
-  An entry of `BYWARD_STDIO_ISOLATION_PATHS`, or a resource's `stdio-isolation-paths`, that is a
-  `:rw` entry or inside one is refused in every mode, and `byward check --offline` reports it, naming
-  both entries. See [upgrading](docs/how-to/upgrade.md#v010-an-extra-path-inside-a-rw-extra-path-stops-startup).
-- **A stdio command or script inside a `:rw` isolation path stops startup** ([#1198](https://github.com/byward-dev/byward/issues/1198)).
-  A command, or an argument that names code (an absolute or relative path, or a `--flag=` value, and a relative command;
-  executable, or named as a script or module, such as `.js`, `.py` or `.sh`), of any upstream, one with stdio isolation `off` included, inside
-  any isolated upstream's `:rw` extra path, another resource's included, is refused wherever
-  Landlock is available, and `byward check --offline` reports it. One upstream process could rewrite the file and the next process, another user's, would run
-  it. A data file there, such as a database, still works. See
+- **An extra stdio isolation path inside a `:rw` one stops startup** ([#1190](https://github.com/byward-dev/byward/pull/1190), [#1165](https://github.com/byward-dev/byward/issues/1165)).
+  With isolation in effect (`BYWARD_STDIO_ISOLATION` `auto` with Landlock, or `on`), an entry of
+  `BYWARD_STDIO_ISOLATION_PATHS`, or a resource's `stdio-isolation-paths`, that is a `:rw` entry or
+  inside one is refused, and `byward check --offline` reports it, naming both entries. The attack it
+  prevents is under Security, "A symbolic link an isolated stdio process plants". See
+  [upgrading](docs/how-to/upgrade.md#v010-an-extra-path-inside-a-rw-extra-path-stops-startup).
+- **A stdio command or script inside a `:rw` isolation path stops startup** ([#1209](https://github.com/byward-dev/byward/pull/1209), [#1198](https://github.com/byward-dev/byward/issues/1198)).
+  One upstream process could rewrite the file, and the next process, another user's, would run it.
+  Wherever Landlock is available, byward refuses a command, or an argument that is executable or named
+  as a script or module (such as `.js`, `.py` or `.sh`), inside any isolated upstream's `:rw` extra
+  path. That holds for every upstream's command, one with isolation `off` included, and for another
+  resource's `:rw` path. `byward check --offline` reports it. A data file there, such as a database,
+  still works. See
   [upgrading](docs/how-to/upgrade.md#v010-a-stdio-command-or-script-inside-a-rw-isolation-path-stops-startup).
 - **A public URL whose path no resource can have stops startup** ([#1195](https://github.com/byward-dev/byward/pull/1195), [#1174](https://github.com/byward-dev/byward/issues/1174)).
   `BYWARD_PUBLIC_URL`'s path is now checked as a resources file's `path` is: segments of letters,
@@ -54,7 +57,14 @@ What changed in each byward release, for the operators who run it. The format fo
   with `exp`, `iat`, `nbf`, `auth_time` or `amr` nobody could sign in; with `iss`, `aud` or `azp`
   every user of the IdP was one user, sharing grants, consent and stdio processes.
   It now refuses them, as the roles and groups claims do, except `sub`, its default. See
-  [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-of-the-sign-in-itself-stops-startup).
+  [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-that-does-not-name-one-user-stops-startup).
+- **A subject claim that many users share stops startup** ([#1267](https://github.com/byward-dev/byward/pull/1267), [#1256](https://github.com/byward-dev/byward/issues/1256)).
+  `BYWARD_OIDC_SUBJECT_CLAIM` accepted `hd` (a Google Workspace domain), `tid` (an Entra tenant),
+  `org_id` and `org_name` (an Auth0 Organization), and `organization` (a Keycloak one), which made
+  every user of that domain, tenant or organization one user, sharing grants, consent and stdio
+  processes. It now refuses them. The roles and groups claims still accept them, since they merge
+  nobody there. See
+  [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-that-does-not-name-one-user-stops-startup).
 - **An isolated stdio process cannot change file metadata, so `npx -y` and `uvx` that install at start fail** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
   Landlock handles no metadata rights, so a process could change the mode, owner and times of any
   file of byward's uid it could name, byward's keys and another user's `{session_dir}` among them.
@@ -63,18 +73,13 @@ What changed in each byward release, for the operators who run it. The format fo
   isolation: `npx -y` stops with `npm error code ECOMPROMISED` ("Lock compromised"), `uvx` with
   "Operation not permitted". Startup and `doctor` warn when an isolated command runs `npx` or
   `uvx`. A server that runs `git init`, `git clone` or `python -m venv`, or copies files with their
-  modes or times, gets the same error, and a 32-bit or x32 program is killed. The way out, per upstream,
-  is `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, which turns off only this filter, with a warning at
+  modes or times, gets the same error, and a 32-bit or x32 program is killed. Where the container's seccomp
+  profile refuses the `seccomp` system call, `BYWARD_STDIO_ISOLATION=on` now stops startup, and under
+  `auto` no process can start. The start line `stdio upstream processes are isolated with Landlock
+  (ABI N)` goes on to name the filter, so a log search for the whole old line no longer matches. The way out, per upstream, is
+  `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, which turns off only this filter, with a warning at
   every start. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
-- **A subject claim that many users share stops startup** ([#1256](https://github.com/byward-dev/byward/issues/1256)).
-  `BYWARD_OIDC_SUBJECT_CLAIM` accepted `hd` (a Google Workspace domain), `tid` (an Entra tenant),
-  `org_id` and `org_name` (an Auth0 Organization), and `organization` (a Keycloak one), which made
-  every user of that domain, tenant or organization one user, sharing grants, consent and stdio
-  processes. It now refuses them. The roles and groups claims still accept them, since they merge
-  nobody there. See
-  [upgrading](docs/how-to/upgrade.md#v010-a-subject-claim-that-many-users-share-stops-startup).
-
-- **A control or formatting character in a name or an identifier stops startup** ([#1259](https://github.com/byward-dev/byward/issues/1259)).
+- **A control or formatting character in a name or an identifier stops startup** ([#1275](https://github.com/byward-dev/byward/pull/1275), [#1259](https://github.com/byward-dev/byward/issues/1259)).
   `BYWARD_RESOURCE_NAME` (and a resource's `resource-name`), `BYWARD_OIDC_CLIENT_ID`,
   `BYWARD_OIDC_CLIENT_KEY_ID`, `BYWARD_OIDC_AUDIENCE`, the subject, roles and groups claim settings,
   `BYWARD_OBO_AUDIENCE`, `BYWARD_OBO_CLIENT_ID` and `BYWARD_OBO_CLIENT_KEY_ID` accepted one, such as an
@@ -84,152 +89,34 @@ What changed in each byward release, for the operators who run it. The format fo
   Each now refuses it, as `BYWARD_OIDC_NAME` did, and `byward check --offline` reports it. Letters of any
   script are still accepted, and so are the zero-width joiners some words need. See
   [upgrading](docs/how-to/upgrade.md#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup).
-- **A bare `?` or `#` at the end of the public URL or an upstream URL stops startup** ([#1259](https://github.com/byward-dev/byward/issues/1259)).
+- **A bare `?` or `#` at the end of the public URL or an upstream URL stops startup** ([#1275](https://github.com/byward-dev/byward/pull/1275), [#1259](https://github.com/byward-dev/byward/issues/1259)).
   Both already refused a query or a fragment, but not an empty one: with
   `BYWARD_PUBLIC_URL=https://mcp.example.com/mcp?` the protected resource metadata named the resource
   with the `?`. See
   [upgrading](docs/how-to/upgrade.md#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup).
-
-### Fixed
-
-- **A bug that panics while a gateway resource works in the background no longer ends the whole process** ([#1221](https://github.com/byward-dev/byward/issues/1221)).
-  A gateway resource lists its upstreams, reads their answers, listens for their changes and retries them on
-  goroutines of their own, where a panic ended byward: every user's sessions and calls, and its stdio
-  processes. Such a panic now ends only that work and is logged without the request: a list leaves the
-  upstream out with reason `error` or `unavailable`, and a call is answered as its upstream unavailable. No way for a
-  client or an upstream to cause one is known.
-- **A client that disconnects during a refresh no longer costs its user a new sign-in** ([#1242](https://github.com/byward-dev/byward/issues/1242)).
-  If the client went away, or byward shut down, while the IdP was answering a refresh, byward dropped the
-  answer. With an IdP whose refresh tokens are single use (an option at Okta, Auth0 and Keycloak), the next
-  refresh then failed and the user had to sign in again. byward now finishes the refresh, within 20
-  seconds, and keeps the IdP's new token. The refresh token the client holds is not replaced, so it can retry with
-  it later. With several replicas, a retry that reaches another replica before the first has finished
-  still needs the IdP to allow some reuse. A shutdown waits for such a refresh, inside the same 25
-  seconds as before. See [which IdPs this concerns](docs/how-to/oidc.md#3-presets).
-- **An outage of the IdP's signing keys during a refresh no longer costs a new sign-in** ([#1247](https://github.com/byward-dev/byward/issues/1247)).
-  If byward could not fetch the IdP's keys, or they did not list the key of the new ID token (an IdP
-  that has just started to sign with a new one), byward could not check it and dropped the whole answer. With an IdP whose refresh tokens
-  are single use, the next refresh then ended the grant. byward now keeps the IdP's new refresh token,
-  and only that: the access token it could not check is never stored or used. The refresh still answers
-  503, or 500 for a key not listed, and works again within a minute of the key being available. With
-  several replicas, a refresh that failed on one also no longer overwrites what another just stored.
-- **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1247](https://github.com/byward-dev/byward/issues/1247)).
-  When the access gate could not decide during a refresh, byward stored the IdP's new access token all
-  the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new
-  refresh token then, and the access token stays the last one the gate let in.
-- **Over HTTP/2, a shutdown waits for a request whose client has left** ([#1242](https://github.com/byward-dev/byward/issues/1242)).
-  byward closed its store while such a request was still finishing. A `/revoke` could so lose its revocation,
-  a token refresh the IdP's new token, and a sign-in callback logged a false "broker error" (no sign-in was
-  lost). A request that hangs after its client left now holds the stop until its deadline, still within 25
-  seconds.
-- **One refused GET no longer ends a 2025-11-25 upstream session's list-change notifications** ([#1238](https://github.com/byward-dev/byward/issues/1238)).
-  In gateway mode byward listens for list changes on a GET in each such session. When the upstream
-  answered that GET once with 401 or 403 or not in time, or the caller's downstream token was refused,
-  byward read its own 405 as an upstream that offers no such stream, and never listened in that session
-  again: its clients saw a changed list only when their cached one expired. It now asks again, after 1 s
-  and then up to 30 s apart while refused, so an upstream that refuses every such GET is counted and
-  logged at each, while the session lasts.
-- **A registered client's `jwks_uri` is no longer fetched on every authentication** ([#1230](https://github.com/byward-dev/byward/pull/1230), [#1176](https://github.com/byward-dev/byward/issues/1176)).
-  Each `/token` and `/revoke` request from a DCR client using `private_key_jwt` with a `jwks_uri`
-  fetched that URL again, so the client could make byward fetch it on demand, up to the per-address
-  OAuth budget. The key set is now kept for a minute per client (at most 1,000 of them), so a client
-  causes at most one fetch a minute, and a key it adds, removes or replaces is seen within a minute.
-- **A stdio answer stream quiet for 30 s after an event is no longer reset over HTTP/2** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1200](https://github.com/byward-dev/byward/issues/1200)).
-  With TLS at byward, a stdio tool call that sent one event, such as a progress notification, and
-  then worked silently for more than 30 s was reset with `INTERNAL_ERROR`, and its result was lost:
-  each event's write deadline stayed set after the write. It is now lifted once each write returns.
-  HTTP/1.1 was not affected.
-- **A second call that asks its user no longer hangs while another call waits for an answer** ([#1273](https://github.com/byward-dev/byward/pull/1273), [#1271](https://github.com/byward-dev/byward/issues/1271)).
-  With a 2025-11-25 stdio server, a question went to the user's oldest call in flight, so a call that waited
-  for an answer took the question of every later one. The later call was answered "did not answer in time"
-  after `BYWARD_STDIO_REQUEST_TIMEOUT` (5 minutes by default), and in a gateway resource the first call
-  then asked the second one's question. A question now goes to the oldest call without an unanswered one.
-  The server doesn't say whose question it is, so it can still show under another call of the same user
-  ([Known gaps](docs/security-posture.md#known-gaps)); the answer reaches the right question.
-- **A stdio upstream's keep-alive ping is answered when no client can answer it** ([#1272](https://github.com/byward-dev/byward/issues/1272)).
-  A 2025-11-25 server that pings its client got no answer while a gateway call was parked for its user, and an
-  error when nothing was open. A server with keepalive on could then exit, and the user's answer failed
-  with `upstream process exited`. byward now answers such a ping itself; in direct mode a client with a
-  stream open still answers. The pings byward answers are not traffic, so such a server now stops by
-  byward's idle timeout, not at its first ping.
-- **A stdio process's descendant in a session of its own ends with byward's shutdown** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
-  byward kills process groups, so a descendant that called `setsid` outlived the shutdown. On Linux
-  byward is now a child subreaper: such a descendant becomes byward's child when its parent ends,
-  is reaped when it exits, and is killed at shutdown, which logs `killed upstream descendants outside
-  their process group`. It still outlives its own process's stop until then. byward spares a child it
-  had before it started, such as an entrypoint script's helper; what is handed to it later, as to PID 1
-  of a container, ends with it.
-- **One slow site no longer holds every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
-  An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
-  slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
-  further 10 s, because a lookup answered "busy" counted as a fetch attempt. One site now holds at
-  most 2 fetches: a registrable domain with its subdomains, or an IP address however it is spelt
-  (an IPv4-mapped address as the IPv4 one, an IPv6 address by its /64). A busy answer records no
-  attempt, and a rate-limited `/authorize` fetches no document: it uses only a copy already held.
-  This narrows the attack and does not close it: 8 slow sites still fill the 16 slots
-  ([Known gaps](docs/security-posture.md#known-gaps)); `BYWARD_CIMD_ALLOWED_HOSTS` closes it.
-
-- **`byward doctor` tests an Entra secret or certificate when the app requires assignment** ([#1279](https://github.com/byward-dev/byward/pull/1279), [#1116](https://github.com/byward-dev/byward/issues/1116)).
-  With assignment required, which hardening recommends, Entra may answer before it checks the credential,
-  so v0.9 reported a good secret or certificate, and often a wrong one, as a skip. Doctor now first
-  requests a token for Microsoft Graph, which needs no assignment: a good credential passes and a wrong
-  one fails. The token is dropped unread and no Graph API is called. A federated credential can still be
-  a skip there.
-
-### Security
-
-- **An HTTP upstream cannot configure reporting, browser policy or alternative routing for byward's origin** ([#1282](https://github.com/byward-dev/byward/pull/1282), [#1203](https://github.com/byward-dev/byward/issues/1203)). The relay drops upstream `NEL`, `Report-To`, `Reporting-Endpoints`, `Origin-Agent-Cluster`, `Permissions-Policy`, `Accept-CH`, `Critical-CH` and `Alt-Svc` response headers.
-- **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
-  With On-Behalf-Of, byward gives an upstream's token only to that upstream's process and its descendants.
-  It pinned the process that asks, but not the processes between it and the upstream's: if one of those
-  exited during the check and its ID went to a process of the upstream, another process of byward's
-  user could have got the token. byward now reads the whole chain again and refuses if it changed. The
-  window was very narrow: the ID had to be reused within the check.
-- **The stdio token socket no longer takes a reused process ID for the upstream's own process** ([#1269](https://github.com/byward-dev/byward/issues/1269)).
-  Between the end of an upstream's process and the close of its token socket just after, another process of
-  byward's user that got the same process ID could have got that upstream's user's token. byward now
-  refuses once that process is gone. The window was very narrow: the ID had to be reused as the
-  socket closed. On macOS, which is for development only, an even narrower one remains.
-- **Allow on the consent page needs its confirmation box ticked** ([#1189](https://github.com/byward-dev/byward/pull/1189), [#1178](https://github.com/byward-dev/byward/issues/1178)):
-  the 1 s delay counted from the page's render, so a page that opened byward's consent page under
-  its own could wait it out and have the second half of a double click land on Allow
-  (double-clickjacking). Allow now also needs the box above the buttons ticked, checked by byward:
-  an Allow without it shows the page again, audited as `authorization_refused` with reason
-  `unconfirmed`. Deny needs no tick. Remembered consent shows no page and is unchanged. A script
-  that answers the consent page ticks the box, or posts `confirm=yes` with `action=allow`
-  ([upgrading](docs/how-to/upgrade.md#v010-allow-needs-the-consent-pages-confirmation-box)).
-- **An HTTP upstream no longer gets the client's `X-Real-IP` and similar headers** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
-  byward removed `Forwarded` and `X-Forwarded-*` but passed on twenty-one other headers that claim a
-  client address, another URL or host, or another method, so a client could mislead an upstream that
-  believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `DO-Connecting-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
-  **Behind an ingress that sets `X-Real-IP` or `CF-Connecting-IP`, the upstream now sees no client
-  address from it:** use byward's own logs (the address comes from `X-Forwarded-For`, with
-  `BYWARD_TRUSTED_PROXIES` listing every proxy in front of byward) or the identity assertion instead. See
-  [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
-- **The replica's background store calls are bounded, and the PostgreSQL pool pings within 2 s**
-  ([#1186](https://github.com/byward-dev/byward/pull/1186), [#1180](https://github.com/byward-dev/byward/issues/1180)).
-  A PostgreSQL connection that goes silent, as after a failover, no longer stops the revocation
-  list's sync, and with it every access token, for good: each background store call ends at 5
-  seconds (the collection at 1 minute), and the pool's `pool_ping_timeout` is 2 seconds unless the
-  connection string sets one, so silent connections are given up quickly. A database whose ping
-  takes 2 seconds or more now fails at startup instead of running slowly: set
-  `pool_ping_timeout` longer, or to `-1s` for none. A store whose revocation reads take 5 to 10
-  seconds, which once kept the list fresh, now starts and then refuses every token once the list is
-  30 seconds old ([upgrade guide](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s)).
-
-- **Sign-ins nobody redeems no longer sign a user out, and abandoned ones no longer fill the
-  browser with cookies** ([#1202](https://github.com/byward-dev/byward/pull/1202), [#1179](https://github.com/byward-dev/byward/issues/1179)). A third-party
-  page could start about 100 silent sign-ins in a user's browser within 10 minutes; their grants
-  counted against the cap of 100 live sign-in grants per user, so the user's real sessions were
-  evicted as `grant_cap`. Only redeemed grants count toward the 100 now, from their redemption, and
-  unredeemed ones have a cap of 20 of their own: neither ends a grant of the other. Each sign-in a
-  browser starts also expires its login cookies beyond the newest 4, so about 50 abandoned sign-ins
-  no longer push its Cookie header past the limit and get every request answered 431. SQLite
-  schema v12 and PostgreSQL schema v9 add the column `grants.redeemed`, migrated on first start;
-  see [upgrading](docs/how-to/upgrade.md#v010-schema-migration).
+- **A PostgreSQL database that takes 2 s or more to answer a ping stops startup, and every background store call is bounded** ([#1186](https://github.com/byward-dev/byward/pull/1186), [#1180](https://github.com/byward-dev/byward/issues/1180)).
+  A PostgreSQL connection that goes silent, as after a failover, stopped the revocation list's sync,
+  and with it every access token, for good. The pool's `pool_ping_timeout` is now 2 seconds unless the
+  connection string sets one, so silent connections are given up quickly, and each background store
+  call ends at 5 seconds (the collection at 1 minute). A database that slow ran slowly before and now
+  fails at startup: set `pool_ping_timeout` longer, or to `-1s` for none. A store whose revocation
+  reads take 5 to 10 seconds, which once kept the list fresh, now starts and then refuses every token
+  once the list is 30 seconds old. `byward check --offline` connects to no database, so it can't report either. See
+  [upgrading](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s).
+- **A gateway upstream that answers byward's version probe with 401 or 403 is unavailable** ([#1220](https://github.com/byward-dev/byward/pull/1220), [#1205](https://github.com/byward-dev/byward/issues/1205)).
+  Gateway mode, a preview since v0.9, asks each upstream with `server/discover` which MCP version it
+  speaks. byward took a 401 or 403 for a 2025-11-25 server's answer, and sent the probe with the
+  query of the client whose request came first. It now takes a 401 or 403 for no answer, and sends no
+  query. So an upstream is unavailable when something before it refuses a method it doesn't know, or
+  when it takes its key from the client's query. `byward check --offline` can't report it. See
+  [upgrading](docs/how-to/upgrade.md#v010-a-gateway-upstream-that-answers-the-version-probe-with-401-or-403-is-unavailable).
 
 ### Added
 
+- **`BYWARD_STDIO_ISOLATION_FILE_METADATA`** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)), and
+  `stdio-isolation-file-metadata` in a resources file: `refuse`, the default, or `allow`, for a stdio
+  server that must change file metadata while it runs. See "An isolated stdio process cannot change
+  file metadata" under Breaking.
 - **`upstream_omitted` and `byward_gateway_upstream_omitted_total` have the reason `busy`** ([#1211](https://github.com/byward-dev/byward/pull/1211), [#1053](https://github.com/byward-dev/byward/issues/1053)):
   a gateway resource's upstream left out of a list because byward's own cap refused it, its 64
   requests in flight or a full stdio process cap, before the upstream saw it. Both were
@@ -263,11 +150,11 @@ What changed in each byward release, for the operators who run it. The format fo
 - **A gateway call whose `requestState` resumes nothing is audited as a failure** ([#1222](https://github.com/byward-dev/byward/pull/1222), [#1184](https://github.com/byward-dev/byward/issues/1184)).
   Its `mcp_request_handled` record had `outcome` `success`; one answered at another replica than the
   one holding its call also named the upstream it never reached. It now has `outcome` `failure`,
-  `reason` `request_state_unreadable` (tampered with, sealed by another key, or another gateway
+  a `reason` made of `request_state_` and the client's `data.reason`: `request_state_unreadable` (tampered with, sealed by another key, or another gateway
   resource's), `request_state_other_caller`, `request_state_other_tool` or `request_state_expired`,
   and no upstream. An alert on `mcp_request_handled` failures now also counts these refusals. The
   client's answer, a `-32602` over HTTP 200, is unchanged. Not breaking: the record gains information.
-- **A gateway call to an unavailable upstream is audited as a failure** ([#1252](https://github.com/byward-dev/byward/issues/1252)).
+- **A gateway call to an unavailable upstream is audited as a failure** ([#1268](https://github.com/byward-dev/byward/pull/1268), [#1252](https://github.com/byward-dev/byward/issues/1252)).
   Its `mcp_request_handled` record had `outcome` `success` and no `reason`, like a call that worked.
   It now has `outcome` `failure` and `reason` `upstream_unavailable`, or `busy` when byward's own cap
   refused it, and still names the upstream and the tool, prompt or resource. An alert on
@@ -275,7 +162,7 @@ What changed in each byward release, for the operators who run it. The format fo
   unchanged but for one rare case: a call that waited for its client's answer, whose result another
   replica passed back through the store and which cannot be opened, is answered that its upstream is
   temporarily unavailable, not `-32602` expired. Not breaking: the record gains information.
-- **A request the upstream refuses, times out on or exits on is audited as a failure** ([#1261](https://github.com/byward-dev/byward/issues/1261)).
+- **A request the upstream refuses, times out on or exits on is audited as a failure** ([#1268](https://github.com/byward-dev/byward/pull/1268), [#1261](https://github.com/byward-dev/byward/issues/1261)).
   byward answers such a request itself, mostly over HTTP 200, and its `mcp_request_handled` record had
   `outcome` `success`, in direct and gateway mode. It now has `outcome` `failure` and `reason`
   `upstream_refused` (the upstream's 401 or 403), `upstream_timeout`, `upstream_exited` (its stdio
@@ -286,9 +173,200 @@ What changed in each byward release, for the operators who run it. The format fo
   same answer again, which works unless the store had taken the first one before it failed. Not breaking:
   the record gains information.
 
+### Fixed
+
+- **A bug that panics while a gateway resource works in the background no longer ends the whole process** ([#1286](https://github.com/byward-dev/byward/pull/1286), [#1221](https://github.com/byward-dev/byward/issues/1221)).
+  A gateway resource lists its upstreams, reads their answers, listens for their changes and retries them on
+  goroutines of their own, where a panic ended byward: every user's sessions and calls, and its stdio
+  processes. Such a panic now ends only that work and is logged without the request: a list leaves the
+  upstream out with reason `error` or `unavailable`, and a call is answered as its upstream unavailable. No way for a
+  client or an upstream to cause one is known.
+- **A client that disconnects during a refresh no longer costs its user a new sign-in** ([#1274](https://github.com/byward-dev/byward/pull/1274), [#1242](https://github.com/byward-dev/byward/issues/1242)).
+  If the client went away, or byward shut down, while the IdP was answering a refresh, byward dropped the
+  answer. With an IdP whose refresh tokens are single use (an option at Okta, Auth0 and Keycloak), the next
+  refresh then failed and the user had to sign in again. byward now finishes the refresh, within 20
+  seconds, and keeps the IdP's new token. The refresh token the client holds is not replaced, so it can retry with
+  it later. With several replicas, a retry that reaches another replica before the first has finished
+  still needs the IdP to allow some reuse. A shutdown waits for such a refresh, inside the same 25
+  seconds as before. See [which IdPs this concerns](docs/how-to/oidc.md#3-presets).
+- **An outage of the IdP's signing keys during a refresh no longer costs a new sign-in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
+  If byward could not fetch the IdP's keys, or they did not list the key of the new ID token (an IdP
+  that has just started to sign with a new one), byward could not check it and dropped the whole answer. With an IdP whose refresh tokens
+  are single use, the next refresh then ended the grant. byward now keeps the IdP's new refresh token,
+  and only that: the access token it could not check is never stored or used. The refresh still answers
+  503, or 500 for a key not listed, and works again within a minute of the key being available. With
+  several replicas, a refresh that failed on one also no longer overwrites what another just stored.
+- **Over HTTP/2, a shutdown waits for a request whose client has left** ([#1274](https://github.com/byward-dev/byward/pull/1274), [#1242](https://github.com/byward-dev/byward/issues/1242)).
+  byward closed its store while such a request was still finishing. A `/revoke` could so lose its revocation,
+  a token refresh the IdP's new token, and a sign-in callback logged a false "broker error" (no sign-in was
+  lost). A request that hangs after its client left now holds the stop until its deadline, still within 25
+  seconds.
+- **One refused GET no longer ends a 2025-11-25 upstream session's list-change notifications** ([#1287](https://github.com/byward-dev/byward/pull/1287), [#1238](https://github.com/byward-dev/byward/issues/1238)).
+  In gateway mode byward listens for list changes on a GET in each such session. When the upstream
+  answered that GET once with 401 or 403 or not in time, or the caller's downstream token was refused,
+  byward read its own 405 as an upstream that offers no such stream, and never listened in that session
+  again: its clients saw a changed list only when their cached one expired. It now asks again, after 1 s
+  and then up to 30 s apart while refused, so an upstream that refuses every such GET is counted and
+  logged at each, while the session lasts.
+- **A registered client's `jwks_uri` is no longer fetched on every authentication** ([#1230](https://github.com/byward-dev/byward/pull/1230), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+  Each `/token` and `/revoke` request from a DCR client using `private_key_jwt` with a `jwks_uri`
+  fetched that URL again, so the client could make byward fetch it on demand, up to the per-address
+  OAuth budget. The key set is now kept for a minute per client (at most 1,000 of them), so a client
+  causes at most one fetch a minute, and a key it adds, removes or replaces is seen within a minute.
+- **A stdio answer stream quiet for 30 s after an event is no longer reset over HTTP/2** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1200](https://github.com/byward-dev/byward/issues/1200)).
+  With TLS at byward, a stdio tool call that sent one event, such as a progress notification, and
+  then worked silently for more than 30 s was reset with `INTERNAL_ERROR`, and its result was lost:
+  each event's write deadline stayed set after the write. It is now lifted once each write returns.
+  HTTP/1.1 was not affected.
+- **A second call that asks its user no longer hangs while another call waits for an answer** ([#1273](https://github.com/byward-dev/byward/pull/1273), [#1271](https://github.com/byward-dev/byward/issues/1271)).
+  With a 2025-11-25 stdio server, a question went to the user's oldest call in flight, so a call that waited
+  for an answer took the question of every later one. The later call was answered "did not answer in time"
+  after `BYWARD_STDIO_REQUEST_TIMEOUT` (5 minutes by default), and in a gateway resource the first call
+  then asked the second one's question. A question now goes to the oldest call without an unanswered one.
+  The server doesn't say whose question it is, so it can still show under another call of the same user
+  ([Known gaps](docs/security-posture.md#known-gaps)); the answer reaches the right question.
+- **A stdio upstream's keep-alive ping is answered when no client can answer it** ([#1284](https://github.com/byward-dev/byward/pull/1284), [#1272](https://github.com/byward-dev/byward/issues/1272)).
+  A 2025-11-25 server that pings its client got no answer while a gateway call was parked for its user, and an
+  error when nothing was open. A server with keepalive on could then exit, and the user's answer failed
+  with `upstream process exited`. byward now answers such a ping itself; in direct mode a client with a
+  stream open still answers. The pings byward answers are not traffic, so such a server now stops by
+  byward's idle timeout, not at its first ping.
+- **A stdio process's descendant in a session of its own ends with byward's shutdown** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
+  byward kills process groups, so a descendant that called `setsid` outlived the shutdown. On Linux
+  byward is now a child subreaper: such a descendant becomes byward's child when its parent ends,
+  is reaped when it exits, and is killed at shutdown, which logs `killed upstream descendants outside
+  their process group`. It still outlives its own process's stop until then. byward spares a child it
+  had before it started, such as an entrypoint script's helper; what is handed to it later, as to PID 1
+  of a container, ends with it. Run byward in a container, as PID 1 or under its init, or under systemd with
+  `KillMode=mixed`, so a descendant also ends with byward when a shutdown cannot wait for it
+  ([stdio upstream](docs/how-to/stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward),
+  [#1166](https://github.com/byward-dev/byward/issues/1166)).
+- **One slow site no longer holds every CIMD fetch slot** ([#1197](https://github.com/byward-dev/byward/pull/1197), [#1173](https://github.com/byward-dev/byward/issues/1173)).
+  An unauthenticated sender could hold all 16 client metadata fetches with distinct URLs on one
+  slow host, so every CIMD client without a cached copy got 503, and was then locked out for a
+  further 10 s, because a lookup answered "busy" counted as a fetch attempt. One site now holds at
+  most 2 fetches: a registrable domain with its subdomains, or an IP address however it is spelt
+  (an IPv4-mapped address as the IPv4 one, an IPv6 address by its /64). A busy answer records no
+  attempt, and a rate-limited `/authorize` fetches no document: it uses only a copy already held.
+  This narrows the attack and does not close it: 8 slow sites still fill the 16 slots
+  ([Known gaps](docs/security-posture.md#known-gaps)); `BYWARD_CIMD_ALLOWED_HOSTS` closes it.
+- **`byward doctor` tests an Entra secret or certificate when the app requires assignment** ([#1279](https://github.com/byward-dev/byward/pull/1279), [#1116](https://github.com/byward-dev/byward/issues/1116)).
+  With assignment required, which hardening recommends, Entra may answer before it checks the credential,
+  so v0.9 reported a good secret or certificate, and often a wrong one, as a skip. Doctor now first
+  requests a token for Microsoft Graph, which needs no assignment: a good credential passes and a wrong
+  one fails. The token is dropped unread and no Graph API is called. A federated credential can still be
+  a skip there.
+- **A parked gateway call resumes only at the gateway resource that parked it** ([#1185](https://github.com/byward-dev/byward/pull/1185), [#1167](https://github.com/byward-dev/byward/issues/1167)).
+  With PostgreSQL and two or more gateway resources, a caller could resume a call parked at one
+  resource through another with that resource's token, so the call went on at the first resource's
+  upstream after its tool permissions had withdrawn it. The `requestState` and the store relay's
+  rows now name the resource; another resource's state gets `-32602`, with `unreadable` as the
+  answer's `data.reason`. A call parked by v0.9 before the upgrade gets the same answer, and its client
+  calls again.
+- **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
+  An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the
+  session ID, which byward's session binding never checked; the relay now drops every `_` spelling
+  of a header the proxy, the transport or MCP relies on. An upstream's `Clear-Site-Data` could clear
+  byward's own cookies in a browser-based client; it is now dropped.
+- **A slow refresh no longer delays other users' refreshes, or a revocation** ([#1246](https://github.com/byward-dev/byward/pull/1246), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+  Refreshes took one of 64 locks and held it while the IdP answered, so a slow IdP made refreshes of
+  unrelated grants queue behind each other, and a request kept waiting after its client had gone. Each
+  grant now has a lock of its own. A refresh still waiting for it when its client goes away is
+  recorded as 499, and one waiting when byward shuts down is answered 503, without asking the IdP. A
+  reused refresh token, or a refresh by a denied or refused client, now revokes the grant at once
+  instead of after a refresh of it in flight; that refresh then gets no usable token.
+- **A slow IdP no longer shortens the refresh grace** ([#1246](https://github.com/byward-dev/byward/pull/1246), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+  `BYWARD_REFRESH_GRACE` ran from the start of the refresh that rotated the token, not from the
+  rotation. When the IdP took 10 seconds, a client that retried a lost answer 25 seconds after the
+  rotation was past the default 30 seconds, and its grant was revoked. The grace now runs from the
+  rotation. With `BYWARD_REFRESH_GRACE=0s`, two refreshes of one token at the same moment could also
+  both succeed on one replica; the second is now a reuse, which revokes the grant.
+- **With `BYWARD_REFRESH_GRACE=0s`, a rotated refresh token is refused even when clocks disagree** ([#1285](https://github.com/byward-dev/byward/pull/1285), [#1243](https://github.com/byward-dev/byward/issues/1243)).
+  A reuse was judged only by comparing the time of the rotation with the clock of the replica that got
+  the token again. When that clock read earlier, because the replicas' clocks differ or one was stepped
+  back, the token was accepted once more. With no grace, any second use now revokes the grant, whatever
+  the clocks say. With a grace above 0 nothing changes.
+- **One caller no longer decides which MCP version the gateway speaks to an upstream for every caller** ([#1194](https://github.com/byward-dev/byward/pull/1194), [#1168](https://github.com/byward-dev/byward/issues/1168); [#1220](https://github.com/byward-dev/byward/pull/1220), [#1205](https://github.com/byward-dev/byward/issues/1205)).
+  The probe forwarded the first caller's `_meta` and query, and took byward's own refusal of one user,
+  such as a failed On-Behalf-Of exchange, for the upstream's answer. One caller could so have a
+  2026-07-28 upstream taken for 2025-11-25 by every caller for ten minutes: one serving both versions
+  was spoken to as 2025-11-25, and one serving only 2026-07-28 had its tools hidden. What this
+  changes for an upstream that answers 401 or 403 is under Breaking. Now:
+  - the probe sends the protocol version, byward's client info, no client capabilities and no query,
+    and an answer byward gave in the upstream's place decides nothing;
+  - one probe runs at a time, and requests that arrive meanwhile wait for it, where each used to probe;
+  - a request whose 2025-11-25 `initialize` is answered as a 2026-07-28 server would (400, 404 or 405
+    among others) is sent as 2026-07-28 instead, within that request, and the upstream is probed again,
+    at most once per 30 seconds;
+  - a session sealed for a 2025-11-25 client declares each `elicitation` mode its client declared as
+    `{}`, not the client's own values, which a strict upstream could refuse.
+- **A client that stops reading no longer holds byward's handlers for as long as it likes** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1236](https://github.com/byward-dev/byward/pull/1236), [#1171](https://github.com/byward-dev/byward/issues/1171), [#1239](https://github.com/byward-dev/byward/issues/1239)).
+  Only streams had a write deadline. With TLS at byward, an HTTP/2 client that granted no flow-control
+  window, or stopped reading its connection, held every handler answering it, consent pages and
+  refusals included, and a gateway's tool answers past the cap of 64 in flight. Now, on both listeners:
+  - **an answer byward writes itself** has 30 seconds from its request's start;
+  - **a gateway resource's answer to a call it relayed** has 30 seconds for each MiB, so a slow client
+    still gets a large one whole: on Linux, one that read 64 KiB a second did, and one that read 48 KiB a
+    second did not;
+  - **what is left of any answer** once its handler is done has 30 seconds;
+  - **an HTTP/2 connection** that does not take a frame within 30 seconds is closed, after about 35 in
+    all, its quiet streams included. One with nothing to send stays open.
+
+  No deadline cuts a relayed stream or a slow call: a direct resource's answer from its upstream has
+  none until its handler is done, and a stream keeps its own bound on each write. A client that reads a
+  large answer very slowly can lose its connection: on Linux over loopback, with TLS, 16 KiB frames and
+  a 6 MiB answer, one that read 16 KiB a second lost it after 32 seconds, and one that read 32 KiB a
+  second got the whole answer. The time of each answer is bounded, not how many a client can hold at once.
+
 ### Security
 
-- **`byward doctor --json` escapes control and invisible characters** ([#1255](https://github.com/byward-dev/byward/issues/1255)).
+- **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
+  When the access gate could not decide during a refresh, byward stored the IdP's new access token all
+  the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new
+  refresh token then, and the access token stays the last one the gate let in.
+- **An HTTP upstream cannot configure reporting, browser policy or alternative routing for byward's origin** ([#1282](https://github.com/byward-dev/byward/pull/1282), [#1203](https://github.com/byward-dev/byward/issues/1203)).
+  The relay drops an upstream's `NEL`, `Report-To`, `Reporting-Endpoints`, `Origin-Agent-Cluster`,
+  `Permissions-Policy`, `Accept-CH`, `Critical-CH` and `Alt-Svc` response headers. See
+  [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
+- **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1270](https://github.com/byward-dev/byward/pull/1270), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+  With On-Behalf-Of, byward gives an upstream's token only to that upstream's process and its descendants.
+  It pinned the process that asks, but not the processes between it and the upstream's: if one of those
+  exited during the check and its ID went to a process of the upstream, another process of byward's
+  user could have got the token. byward now reads the whole chain again and refuses if it changed. The
+  window was very narrow: the ID had to be reused within the check.
+- **The stdio token socket no longer takes a reused process ID for the upstream's own process** ([#1291](https://github.com/byward-dev/byward/pull/1291), [#1269](https://github.com/byward-dev/byward/issues/1269)).
+  Between the end of an upstream's process and the close of its token socket just after, another process of
+  byward's user that got the same process ID could have got that upstream's user's token. byward now
+  refuses once that process is gone. The window was very narrow: the ID had to be reused as the
+  socket closed. On macOS, which is for development only, an even narrower one remains.
+- **Allow on the consent page needs its confirmation box ticked** ([#1189](https://github.com/byward-dev/byward/pull/1189), [#1178](https://github.com/byward-dev/byward/issues/1178)):
+  the 1 s delay counted from the page's render, so a page that opened byward's consent page under
+  its own could wait it out and have the second half of a double click land on Allow
+  (double-clickjacking). Allow now also needs the box above the buttons ticked, checked by byward:
+  an Allow without it shows the page again, audited as `authorization_refused` with reason
+  `unconfirmed`. Deny needs no tick. Remembered consent shows no page and is unchanged. A script
+  that answers the consent page ticks the box, or posts `confirm=yes` with `action=allow`
+  ([upgrading](docs/how-to/upgrade.md#v010-allow-needs-the-consent-pages-confirmation-box)).
+- **An HTTP upstream no longer gets the client's `X-Real-IP` and similar headers** ([#1265](https://github.com/byward-dev/byward/pull/1265), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+  byward removed `Forwarded` and `X-Forwarded-*` but passed on twenty-one other headers that claim a
+  client address, another URL or host, or another method, so a client could mislead an upstream that
+  believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `DO-Connecting-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
+  **Behind an ingress that sets `X-Real-IP` or `CF-Connecting-IP`, the upstream now sees no client
+  address from it:** use byward's own logs (the address comes from `X-Forwarded-For`, with
+  `BYWARD_TRUSTED_PROXIES` listing every proxy in front of byward) or the identity assertion instead. See
+  [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
+- **Sign-ins nobody redeems no longer sign a user out, and abandoned ones no longer fill the
+  browser with cookies** ([#1202](https://github.com/byward-dev/byward/pull/1202), [#1179](https://github.com/byward-dev/byward/issues/1179)). A third-party
+  page could start about 100 silent sign-ins in a user's browser within 10 minutes; their grants
+  counted against the cap of 100 live sign-in grants per user, so the user's real sessions were
+  evicted as `grant_cap`. Only redeemed grants count toward the 100 now, from their redemption, and
+  unredeemed ones have a cap of 20 of their own: neither ends a grant of the other. Each sign-in a
+  browser starts also expires its login cookies beyond the newest 4, so about 50 abandoned sign-ins
+  no longer push its Cookie header past the limit and get every request answered 431. SQLite
+  schema v12 and PostgreSQL schema v9 add the column `grants.redeemed`, migrated on first start.
+  **With PostgreSQL, stop every v0.9 replica before the first v0.10 one starts: no rolling upgrade.** See
+  [upgrading](docs/how-to/upgrade.md#v010-schema-migration-with-postgresql-stop-every-v09-replica-first).
+- **`byward doctor --json` escapes control and invisible characters** ([#1262](https://github.com/byward-dev/byward/pull/1262), [#1255](https://github.com/byward-dev/byward/issues/1255)).
   A bidirectional mark, a C1 control or an invisible character in what the IdP, or whatever answered
   at the public URL, sent was printed raw, so a terminal could show the report reordered or with
   text hidden. Each is now a JSON `\uXXXX` escape, as in the JSON log: the document decodes to the
@@ -302,108 +380,7 @@ What changed in each byward release, for the operators who run it. The format fo
   replica, and one more; no further ones are, so an upstream that varies its names grows neither the
   sets nor the log. `doctor`'s count of hidden names past the 1000 it shows is now a floor. A failed
   list is kept until the cap, so its caller is still told when its upstream answers again.
-- **The isolation docs name the two gaps Landlock leaves open** ([#1166](https://github.com/byward-dev/byward/issues/1166)):
-  file metadata, which an isolated stdio process could change on any file of byward's uid, and a
-  descendant that calls `setsid`, which outlived byward's stop of its process. This release closes
-  the first with a seccomp filter and ends the second at byward's shutdown (#1183, under Breaking and
-  Fixed). Run byward in a container, as PID 1 or under its init, or under systemd with
-  `KillMode=mixed`, so such a descendant also ends with byward when a shutdown cannot wait for it
-  ([stdio upstream](docs/how-to/stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
-  The start line `stdio upstream processes are isolated with Landlock (ABI N)` now goes on to name
-  the seccomp filter, so a log search for the whole old line no longer matches.
-
-### Fixed
-
-- **A parked gateway call resumes only at the gateway resource that parked it** ([#1185](https://github.com/byward-dev/byward/pull/1185), [#1167](https://github.com/byward-dev/byward/issues/1167)).
-  With PostgreSQL and two or more gateway resources, a caller could resume a call parked at one
-  resource through another with that resource's token, so the call went on at the first resource's
-  upstream after its tool permissions had withdrawn it. The `requestState` and the store relay's
-  rows now name the resource; another resource's state gets `-32602` with reason `unreadable`.
-  While replicas are upgraded, a call parked by v0.9 gets the same answer, and one whose answer
-  reaches a v0.9 replica ends with its upstream unavailable; either way its client calls again.
-- **A gateway upstream's era is probed with byward's own `_meta`, not a caller's** ([#1194](https://github.com/byward-dev/byward/pull/1194), [#1168](https://github.com/byward-dev/byward/issues/1168)).
-  The probe forwarded the first caller's `_meta`, so one caller whose `_meta` a strict 2026-07-28
-  upstream refused had that upstream taken for 2025-11-25 by every caller for ten minutes: an
-  upstream serving both eras, such as go-sdk's, was spoken to as 2025-11-25, and one serving only
-  2026-07-28 had its tools hidden. The probe now sends the protocol version, byward's client info and
-  no client capabilities. A 2025-11-25 `initialize` answered as a 2026-07-28 server would (HTTP 400 or
-  404, and defensively 405, method not found, invalid params or the 2026-07-28 version) drops the
-  verdict, so the next request probes again; any other failure keeps it.
-- **One caller, or an upstream refusing every `initialize`, no longer makes the gateway probe an upstream's era at each request** ([#1220](https://github.com/byward-dev/byward/pull/1220), [#1205](https://github.com/byward-dev/byward/issues/1205)).
-  A session sealed for a 2025-11-25 client declared its client's own `elicitation` values, so a
-  caller declaring `"form":"junk"` to a strict upstream had its `initialize` refused, dropping the
-  era every caller shares; and an upstream that refused every `initialize` was probed again at each
-  request, as were concurrent requests each. The sealed session now declares each mode the client
-  declared as `{}`. One probe runs at a time, and the requests that find no era meanwhile wait for
-  it. A request whose 2025-11-25 `initialize` an upstream answers as a 2026-07-28 server would is
-  sent as 2026-07-28 instead, within that request, and the era every caller shares is dropped at
-  most once per 30 seconds: such an upstream is probed once per 30 seconds, and neither a caller it
-  refuses alone nor a moment's refusal makes another caller's request fail. An answer byward gave in
-  the upstream's place, such as one user's On-Behalf-Of refusal or its 200 for an upstream's 401 or
-  403, no longer decides an upstream's era for every caller, nor does a query one caller sends:
-  `server/discover` carries none. **After upgrading, a 2025-11-25 upstream that answers
-  `server/discover` with 401 or 403 every time is unavailable:** byward used to take that answer for
-  a 2025-11-25 server's. Let the request reach the server, or have whatever refuses it (a
-  gateway or firewall that allows only the methods it knows) answer it 400, 404 or 405. **So is an
-  upstream of either version that answers 401 or 403 without a key in the client's query:** have it
-  take the key in a header, and configure that as its [upstream credential](docs/how-to/upstream-credential.md).
-
-- **A header the proxy relies on, spelled with `_`, never reaches the upstream, nor an upstream's `Clear-Site-Data` the client** ([#1199](https://github.com/byward-dev/byward/pull/1199), [#1175](https://github.com/byward-dev/byward/issues/1175)).
-  An upstream that folds `_` into `-`, such as Python's `wsgiref`, read `Mcp_Session_Id` as the
-  session ID, which byward's session binding never checked; the relay now drops every `_` spelling
-  of a header the proxy, the transport or MCP relies on. An upstream's `Clear-Site-Data` could clear
-  byward's own cookies in a browser-based client; it is now dropped.
-
-- **A slow refresh no longer delays other users' refreshes, or a revocation** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
-  Refreshes took one of 64 locks and held it while the IdP answered, so a slow IdP made refreshes of
-  unrelated grants queue behind each other, and a request kept waiting after its client had gone. Each
-  grant now has a lock of its own. A refresh still waiting for it when its client goes away is
-  recorded as 499, and one waiting when byward shuts down is answered 503, without asking the IdP. A
-  reused refresh token, or a refresh by a denied or refused client, now revokes the grant at once
-  instead of after a refresh of it in flight; that refresh then gets no usable token.
-
-- **A slow IdP no longer shortens the refresh grace** ([#1176](https://github.com/byward-dev/byward/issues/1176)).
-  `BYWARD_REFRESH_GRACE` ran from the start of the refresh that rotated the token, not from the
-  rotation. When the IdP took 10 seconds, a client that retried a lost answer 25 seconds after the
-  rotation was past the default 30 seconds, and its grant was revoked. The grace now runs from the
-  rotation. With `BYWARD_REFRESH_GRACE=0s`, two refreshes of one token at the same moment could also
-  both succeed on one replica; the second is now a reuse, which revokes the grant.
-
-- **With `BYWARD_REFRESH_GRACE=0s`, a rotated refresh token is refused even when clocks disagree** ([#1243](https://github.com/byward-dev/byward/issues/1243)).
-  A reuse was judged only by comparing the time of the rotation with the clock of the replica that got
-  the token again. When that clock read earlier, because the replicas' clocks differ or one was stepped
-  back, the token was accepted once more. With no grace, any second use now revokes the grant, whatever
-  the clocks say. With a grace above 0 nothing changes.
-
-- **A client that stops reading a gateway resource's answers holds each for a bounded time** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1171](https://github.com/byward-dev/byward/issues/1171)).
-  A gateway resource's call gives its in-flight slot back before its answer is written, and the answer
-  had no write deadline by then. With TLS at byward, an HTTP/2 client that granted no flow-control
-  window could call the tools one at a time and hold every answer, more than the 64 the cap allows, for
-  as long as it stayed connected. Such an answer now has 30 seconds for each MiB, so a slow client can
-  still get a large one whole: on Linux, one that read 64 KiB a second did, and one that read 48 KiB a
-  second did not. What is left of any answer once its handler is done has 30 seconds. The time of each
-  is bounded, not how many a client can hold at once.
-- **An HTTP/2 client that stops reading its connection no longer holds its handlers** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1239](https://github.com/byward-dev/byward/issues/1239)).
-  The write deadline ends an HTTP/2 stream with a frame, which such a client held back too, so with TLS
-  at byward its handlers stayed for as long as it was connected. byward now closes an HTTP/2 connection
-  that does not take a frame within 30 seconds, which with the close takes about 35. The whole
-  connection closes, its quiet streams included. The client sets the largest frame: 16 KiB by default,
-  1 MiB for Go's client. A client that itself reads a large answer very slowly can lose the connection
-  this way: on Linux over loopback, with TLS, 16 KiB frames and a 6 MiB answer, one that read 16 KiB a
-  second lost it after 32 seconds, and one that read 32 KiB a second got the whole answer. A connection
-  with nothing to send is not closed by this.
-- **A client that stops reading an answer holds its handler for about 30 seconds at most** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1171](https://github.com/byward-dev/byward/issues/1171)).
-  This holds for every answer but an upstream's. Over HTTP/2, with TLS at byward, a client that granted
-  no flow-control window held every handler answering it, the metadata, consent pages and refusals
-  included, for as long as it liked. Every answer on both listeners now has a write deadline 30 seconds
-  from its request's start. A direct resource lifts it for an MCP request admitted to its upstream; a
-  gateway resource lifts it only where it relays a call to an upstream or holds a session's GET stream
-  open, so its own answers stay bounded. The deadline cuts no relayed stream or slow call; a stream's
-  own per-write bound still applies.
-
-### Security
-
-- **A symbolic link an isolated stdio process plants no longer moves the next process's rule** ([#1165](https://github.com/byward-dev/byward/issues/1165)).
+- **A symbolic link an isolated stdio process plants no longer moves the next process's rule** ([#1190](https://github.com/byward-dev/byward/pull/1190), [#1165](https://github.com/byward-dev/byward/issues/1165)).
   byward resolved the extra isolation paths once, at startup, but the launcher opened each one again
   for every process and followed symbolic links. With a read-only extra path inside a `:rw` one, a
   hostile upstream process could replace the inner path with a link, and the next process, another
@@ -465,11 +442,11 @@ What changed in each byward release, for the operators who run it. The format fo
   Some clients, the MCP TypeScript SDK among them, send HTTP Basic without form-encoding it, so byward
   would read such an ID as another one, or refuse it as not form-encoded. A static clients file with one
   stops startup, and `byward check --offline` reports it; a client without a secret is not affected. See
-  [upgrading](docs/how-to/upgrade.md#static-client-ids-without---or--for-a-client-with-a-secret).
+  [upgrading](docs/how-to/upgrade.md#v09-static-client-ids-without---or--for-a-client-with-a-secret).
 - **A resource's path may not be under `/doctor`**, which the internal listener now serves
   ([#1026](https://github.com/byward-dev/byward/pull/1026), [#1004](https://github.com/byward-dev/byward/issues/1004)).
   A resources file with such a path stops startup, and `byward check --offline` reports it. See
-  [upgrading](docs/how-to/upgrade.md#no-resource-path-under-doctor).
+  [upgrading](docs/how-to/upgrade.md#v09-no-resource-path-under-doctor).
 
 ### Added
 
@@ -676,7 +653,7 @@ What changed in each byward release, for the operators who run it. The format fo
   - each grant's stored IdP tokens and MCP session IDs are dropped;
   - a rollback to v0.8 signs everyone out again.
 
-  See the [upgrade guide](docs/how-to/upgrade.md#sealing-keys-derived-per-purpose-every-user-signs-in-again-once)
+  See the [upgrade guide](docs/how-to/upgrade.md#v09-sealing-keys-derived-per-purpose-every-user-signs-in-again-once)
   ([#987](https://github.com/byward-dev/byward/pull/987), [#985](https://github.com/byward-dev/byward/issues/985),
   [#938](https://github.com/byward-dev/byward/issues/938)).
 - **A client assertion whose `aud` holds the token endpoint is recorded and warned about:** byward
