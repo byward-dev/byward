@@ -1020,8 +1020,8 @@ func TestARefusedExchangeForASessionsGetIsAskedAgain(t *testing.T) {
 	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, &fakeidp.ConsentRequired))
 	close(up.Hold) // the session is open: its list and its GET, in either order, are refused a token
 	readAnswer(t, <-listed)
-	eventually(t, "the exchanges of the list and the GET to be refused", func() bool {
-		return len(auditRecords(t, e.logs.String(), audit.DownstreamTokenRefused)) >= 2
+	eventually(t, "the GET's exchange to be refused", func() bool { // no client request is behind it, unlike the list's or its retry's
+		return slices.ContainsFunc(auditRecords(t, e.logs.String(), audit.DownstreamTokenRefused), func(r map[string]any) bool { return r["request_id"] == nil })
 	})
 	e.fake.Set(fakeidp.FailToken(fakeidp.GrantJWTBearer, nil))
 	eventually(t, "the session's next GET to open a stream", func() bool { up.Lock(); defer up.Unlock(); return up.Tries == 1 && up.Open == 1 })
