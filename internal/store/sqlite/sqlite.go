@@ -661,7 +661,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 			// Grace of its own rotation.
 			var curRotated sql.NullInt64
 			err := tx.QueryRowContext(ctx, "SELECT rotated_at FROM refresh_tokens WHERE hash = ?", successor).Scan(&curRotated)
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && (curRotated.Valid || r.Now.Sub(fromMicros(rotated.Int64)) >= r.Grace)) {
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && (curRotated.Valid || !store.WithinGrace(fromMicros(rotated.Int64), r.Now, r.Grace))) {
 				reused = true
 				return revokeGrant(ctx, tx, grantID, r.Now)
 			}

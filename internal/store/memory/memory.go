@@ -435,7 +435,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, r store.RotateRequest) e
 	rotating := old
 	if !old.t.RotatedAt.IsZero() {
 		cur, ok := s.tokens[old.successor]
-		if !ok || !cur.t.RotatedAt.IsZero() || r.Now.Sub(old.t.RotatedAt) >= r.Grace {
+		if !ok || !cur.t.RotatedAt.IsZero() || !store.WithinGrace(old.t.RotatedAt, r.Now, r.Grace) {
 			s.revokeGrantLocked(g, r.Now)
 			return store.ErrReused
 		}

@@ -337,7 +337,8 @@ plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops
       timestamps come from it, in UTC. Token checks allow only 30 s of skew
       (`internal/token/validator.go`, `internal/idp/idtoken.go`), and the upstream checks the
       60-second identity assertion against its own clock, so every replica, the IdP and the
-      upstream must agree on the time.
+      upstream must agree on the time. A replica whose clock is behind also accepts a just-rotated
+      refresh token for that much longer than `BYWARD_REFRESH_GRACE`, unless that is `0s`.
 - [ ] Tracing is off unless you set `OTEL_TRACES_EXPORTER`. When on, send it only to a collector you
       run.
 

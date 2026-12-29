@@ -13,7 +13,7 @@ ADR itself, with its issue. The last column lists both.
 | [0003](0003-upstream-kinds.md) | Upstream kinds: HTTP relay; stdio processes never shared between users | F1 | ADR-0025; ADR-0035; ADR-0036 (§1, §3); 2026-12-04 (#182, Landlock isolation) |
 | [0004](0004-spec-revisions-pass-through.md) | Spec revisions: serve both eras, pass through, never translate | F2 | ADR-0007; ADR-0036 (superseded for gateway mode); 2026-11-06 (#61); 2026-11-07 (#168) |
 | [0005](0005-auth-modes-broker-only.md) | Auth modes: broker only (a loopback no-auth mode added by ADR-0027) | F3 | ADR-0027; ADR-0035 |
-| [0006](0006-token-model.md) | Token model: minted, sealed proxy tokens with a revocation deny list | F4 | ADR-0007; 2026-11-14 (#287); 2026-11-28 (#722) |
+| [0006](0006-token-model.md) | Token model: minted, sealed proxy tokens with a revocation deny list | F4 | ADR-0007; 2026-11-14 (#287); 2026-11-28 (#722); 2026-12-13 (#804, #938); 2026-12-14 (#985); 2026-12-18 (#1075); 2026-12-27 (#1179); 2026-12-28 (#1242); 2026-12-29 (#1247, #1243) |
 | [0007](0007-state-and-storage.md) | State and storage: one store interface, embedded SQLite by default | F5 | ADR-0035; ADR-0036 (§4); 2026-11-07 (#150); 2026-11-13 (#227, PostgreSQL); 2026-11-14 (#365, §5: no generated keys) |
 | [0008](0008-client-registration.md) | Client registration: static, CIMD and DCR, strictly validated | F6 | ADR-0032 (§4, §8–9); 2026-11-14 (#338); 2026-12-14 (#997, §6) |
 | [0009](0009-redirect-uri-policy.md) | Redirect URI policy: exact HTTPS, any-port loopback, re-checked at /token | F8 | ADR-0010; 2026-11-06 (DCR); 2026-11-17 (diagnostics) |

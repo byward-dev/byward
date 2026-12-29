@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242) and 2026-12-29 (#1247)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242), 2026-12-29 (#1247) and 2026-12-29 (#1243)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -42,6 +42,8 @@ server.
 4. **Refresh token:** random, stored only as a hash, rotated on every use. Reuse of the
    immediately previous token within the grace window (default 30 s, range 0–60 s) issues a new
    token; any other reuse revokes the grant.
+   _Amended 2026-12-29 (#1243):_ with a window of 0 every reuse revokes the grant, without comparing
+   times: replicas' clocks may disagree, and one behind the rotation's would read a reuse as a retry.
    _Amended 2026-11-14 (#287):_ a refresh token goes to every client that registered the
    `refresh_token` grant, whether or not it asks for `offline_access`; see the amendment below.
 5. **Lifetimes (configurable, bounds checked at startup):** authorization code 60 s single-use (a

@@ -235,6 +235,38 @@ func TestARefreshThatWaitedIsJudgedByWhenItArrived(t *testing.T) {
 	}
 }
 
+// A rotated token presented by a clock that reads before the rotation, as another replica's may: a
+// retry with a grace, and with none a reuse, which ends the grant without asking the IdP (#1243).
+func TestARotatedTokenAtAClockBehindTheRotationIsARetryOnlyWithAGrace(t *testing.T) {
+	for name, tc := range map[string]struct {
+		grace    time.Duration
+		status   int
+		idpCalls int
+	}{
+		"with a grace": {grace, http.StatusOK, 1},
+		"with none":    {0, http.StatusBadRequest, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *Config) { c.RefreshGrace = tc.grace })
+			f := refreshForm(e.offline(t)["refresh_token"].(string), clientID)
+			if w := <-e.refreshing(context.Background(), f); w.Code != http.StatusOK {
+				t.Fatalf("the rotation: %d %s, want 200", w.Code, w.Body)
+			}
+			asked := len(e.idpOps)
+			e.now = e.now.Add(-time.Second)
+			if w := <-e.refreshing(context.Background(), f); w.Code != tc.status {
+				t.Errorf("the rotated token: %d, want %d", w.Code, tc.status)
+			}
+			if calls := len(e.idpOps) - asked; calls != tc.idpCalls {
+				t.Errorf("%d IdP refreshes, want %d", calls, tc.idpCalls)
+			}
+			if gone, want := e.grantGone(t, lastGrant(e.st)), tc.status != http.StatusOK; gone != want {
+				t.Errorf("grant gone: %v, want %v", gone, want)
+			}
+		})
+	}
+}
+
 // One grant's refresh, slow at the IdP, does not delay another grant's, even of the same client and
 // user (#1176).
 func TestARefreshDoesNotWaitForAnotherGrants(t *testing.T) {

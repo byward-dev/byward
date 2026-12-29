@@ -351,6 +351,12 @@ What changed in each byward release, for the operators who run it. The format fo
   rotation. With `BYWARD_REFRESH_GRACE=0s`, two refreshes of one token at the same moment could also
   both succeed on one replica; the second is now a reuse, which revokes the grant.
 
+- **With `BYWARD_REFRESH_GRACE=0s`, a rotated refresh token is refused even when clocks disagree** ([#1243](https://github.com/byward-dev/byward/issues/1243)).
+  A reuse was judged only by comparing the time of the rotation with the clock of the replica that got
+  the token again. When that clock read earlier, because the replicas' clocks differ or one was stepped
+  back, the token was accepted once more. With no grace, any second use now revokes the grant, whatever
+  the clocks say. With a grace above 0 nothing changes.
+
 - **A client that stops reading a gateway resource's answers holds each for a bounded time** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1171](https://github.com/byward-dev/byward/issues/1171)).
   A gateway resource's call gives its in-flight slot back before its answer is written, and the answer
   had no write deadline by then. With TLS at byward, an HTTP/2 client that granted no flow-control

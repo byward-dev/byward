@@ -69,3 +69,29 @@ func TestTheInputRulesRefuseEachInvalidFieldAndAcceptAValidValue(t *testing.T) {
 		})
 	}
 }
+
+// The window is open for less than grace after the rotation, and before it, since clocks may disagree;
+// a grace of 0 opens none, on either side (#1243).
+func TestWithinGrace(t *testing.T) {
+	const grace = 30 * time.Second
+	rotated := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name         string
+		after, grace time.Duration
+		want         bool
+	}{
+		{"at the rotation", 0, grace, true},
+		{"just inside", grace - 1, grace, true},
+		{"at the end", grace, grace, false},
+		{"by a clock behind the rotation", -time.Hour, grace, true},
+		{"no grace, just after the rotation", 1, 0, false},
+		{"no grace, at the rotation", 0, 0, false},
+		{"no grace, by a clock behind the rotation", -time.Hour, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := WithinGrace(rotated, rotated.Add(c.after), c.grace); got != c.want {
+				t.Errorf("WithinGrace %v after the rotation, with a grace of %v: %v, want %v", c.after, c.grace, got, c.want)
+			}
+		})
+	}
+}

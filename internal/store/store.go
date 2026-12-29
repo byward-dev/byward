@@ -274,7 +274,15 @@ type RotateRequest struct {
 	// have rotated its own refresh token during this refresh.
 	IdPTokens []byte
 	Now       time.Time
-	Grace     time.Duration // reuse of the immediate predecessor within Grace is allowed
+	Grace     time.Duration // reuse of the immediate predecessor within Grace is allowed (WithinGrace)
+}
+
+// WithinGrace reports whether a refresh token rotated at rotatedAt may be presented again at now: less
+// than grace after its rotation. A now before the rotation is within any grace: the request may have
+// arrived first, or the clocks may disagree (another replica's, or one stepped back). With no grace,
+// every reuse is refused whatever the clocks say.
+func WithinGrace(rotatedAt, now time.Time, grace time.Duration) bool {
+	return grace > 0 && now.Sub(rotatedAt) < grace
 }
 
 // RefreshTokens stores refresh tokens, rotated on every use.
@@ -286,7 +294,7 @@ type RefreshTokens interface {
 	// (the store was restored since, ADR-0007 §9) is ErrNotFound.
 	RefreshToken(ctx context.Context, hash [sha256.Size]byte, now time.Time) (RefreshToken, error)
 	// RotateRefreshToken is one atomic step. If Old is current, it is marked rotated and Next
-	// becomes current. If Old was rotated less than Grace ago and its successor is still current
+	// becomes current. If Old was rotated WithinGrace and its successor is still current
 	// (a retried refresh whose response was lost), that successor is rotated to Next instead. Any
 	// other reuse revokes Old's grant as RevokeGrant does, with Now as its at, and returns
 	// ErrReused. Old unknown, idle-expired or from an older epoch is ErrNotFound; Next for another

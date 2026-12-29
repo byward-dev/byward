@@ -69,7 +69,7 @@ func (b *Broker) refresh(w http.ResponseWriter, r *http.Request) {
 		b.tokenFail(w, r, invalid)
 		return
 	}
-	if !rt.RotatedAt.IsZero() && now.Sub(rt.RotatedAt) >= b.cfg.RefreshGrace {
+	if !rt.RotatedAt.IsZero() && !store.WithinGrace(rt.RotatedAt, now, b.cfg.RefreshGrace) {
 		// Clear reuse: revoke without calling the IdP. Retries within the window go on, and the
 		// store decides atomically below.
 		b.revoke(r, client.ID(), rt.GrantID, now, reasonRefreshReused)

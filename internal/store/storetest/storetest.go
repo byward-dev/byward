@@ -65,6 +65,7 @@ var runCases = []struct {
 	{"SetIdPTokensAndRevokeSubjectNeverRestoreAGrant", setIdPTokensAndRevokeSubjectNeverRestoreAGrant},
 	{"RotateMakesTheNextTokenCurrent", rotateMakesTheNextTokenCurrent},
 	{"RetryWithinGraceRotatesTheSuccessor", retryWithinGraceRotatesTheSuccessor},
+	{"RetryByAClockBehindTheRotationIsWithinTheGrace", retryByAClockBehindTheRotationIsWithinTheGrace},
 	{"ReuseRevokesTheGrant", reuseRevokesTheGrant},
 	{"RotateRefusesBadRequests", rotateRefusesBadRequests},
 	{"RotateAndRevokeGrantNeverRestoreAGrant", rotateAndRevokeGrantNeverRestoreAGrant},
@@ -974,19 +975,41 @@ func retryWithinGraceRotatesTheSuccessor(t *testing.T, s store.Store) {
 	wantErr(t, "retry at the end of the original window", s.RotateRefreshToken(ctx, rotation(t1, refresh("g1", 5), at.Add(grace))), store.ErrReused)
 }
 
+// With a grace, a retry whose clock reads before the rotation, as another replica's may, is still a
+// retry.
+func retryByAClockBehindTheRotationIsWithinTheGrace(t *testing.T, s store.Store) {
+	mustCreate(t, s, grant("g1", "tid:alice"))
+	t1, t3 := refresh("g1", 1), refresh("g1", 3)
+	must(t, s.PutRefreshToken(ctx, t1))
+	at := t0.Add(time.Minute)
+	must(t, s.RotateRefreshToken(ctx, rotation(t1, refresh("g1", 2), at)))
+	must(t, s.RotateRefreshToken(ctx, rotation(t1, t3, at.Add(-time.Second))))
+	got, err := s.RefreshToken(ctx, t3.Hash, at)
+	must(t, err)
+	if !got.RotatedAt.IsZero() {
+		t.Fatal("t3 is not current after the retry")
+	}
+}
+
 func reuseRevokesTheGrant(t *testing.T, s store.Store) {
+	// again rotates a token, then presents it once more by a clock that differs from the rotation's by
+	// after; below 0, one behind it.
+	again := func(grace, after time.Duration) func(*testing.T, store.Store, string) (time.Time, error) {
+		return func(t *testing.T, s store.Store, g string) (time.Time, error) {
+			t1 := refresh(g, 1)
+			must(t, s.PutRefreshToken(ctx, t1))
+			req := rotation(t1, refresh(g, 2), t0.Add(time.Minute))
+			req.Grace = grace
+			must(t, s.RotateRefreshToken(ctx, req))
+			req.Next, req.Now = refresh(g, 3), req.Now.Add(after)
+			return req.Now, s.RotateRefreshToken(ctx, req)
+		}
+	}
 	cases := []struct {
 		name  string
 		reuse func(t *testing.T, s store.Store, g string) (time.Time, error) // the reusing call's now
 	}{
-		{"at the end of the grace window", func(t *testing.T, s store.Store, g string) (time.Time, error) {
-			t1 := refresh(g, 1)
-			must(t, s.PutRefreshToken(ctx, t1))
-			at := t0.Add(time.Minute)
-			must(t, s.RotateRefreshToken(ctx, rotation(t1, refresh(g, 2), at)))
-			now := at.Add(grace)
-			return now, s.RotateRefreshToken(ctx, rotation(t1, refresh(g, 3), now))
-		}},
+		{"at the end of the grace window", again(grace, grace)},
 		{"an older token within the window", func(t *testing.T, s store.Store, g string) (time.Time, error) {
 			t1, t2 := refresh(g, 1), refresh(g, 2)
 			must(t, s.PutRefreshToken(ctx, t1))
@@ -996,16 +1019,8 @@ func reuseRevokesTheGrant(t *testing.T, s store.Store) {
 			now := at.Add(2 * time.Second)
 			return now, s.RotateRefreshToken(ctx, rotation(t1, refresh(g, 4), now))
 		}},
-		{"with no grace at all", func(t *testing.T, s store.Store, g string) (time.Time, error) {
-			t1 := refresh(g, 1)
-			must(t, s.PutRefreshToken(ctx, t1))
-			at := t0.Add(time.Minute)
-			req := rotation(t1, refresh(g, 2), at)
-			req.Grace = 0
-			must(t, s.RotateRefreshToken(ctx, req))
-			req.Next = refresh(g, 3)
-			return at, s.RotateRefreshToken(ctx, req)
-		}},
+		{"with no grace at all", again(0, 0)},
+		{"with no grace, by a clock behind the rotation", again(0, -time.Second)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
