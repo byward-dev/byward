@@ -335,7 +335,7 @@ func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, resul
 	res, err := x.finish(ev)
 	if err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
-		return nil, FailedUnavailable
+		return nil, cmp.Or(res.failed, FailedUnavailable) // as route: its stdio process may have exited
 	}
 	if links != nil {
 		res = links(res)

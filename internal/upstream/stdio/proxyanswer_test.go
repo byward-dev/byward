@@ -66,13 +66,13 @@ func TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards(t *t
 
 // A request whose stream can take no answer any more, as a parked gateway call's that nobody reads, is
 // marked with its process's exit too (#1261): when the write that was waiting fails, and when its
-// context ends. The second can also be marked as the session ends: which comes first is chance. A failed
-// write says nothing of a process that still runs.
+// context ends before the session has ended its stream (held in that moment here, since once it has,
+// which of the two is seen is chance). A failed write says nothing of a process that still runs.
 func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		fail  error // of the waiting write
-		ends  bool  // the request's context does
+		ends  bool  // the request's context does, before the ended session's stream
 		lives bool  // the process does
 		want  string
 	}{
@@ -94,11 +94,17 @@ func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *te
 				b.bridge.ServeHTTP(w, b.request(ctx, http.MethodPost, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"elicit","arguments":{}}}`))
 			}()
 			<-w.blocked
-			if !tc.lives {
-				readEvents(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":6,"method":"crash"}`)) // answered once the session has ended
-			}
-			if tc.ends {
+			switch {
+			case tc.ends:
+				b.bridge.mu.Lock()
+				s := b.bridge.sessions[sid]
+				b.bridge.mu.Unlock()
+				s.mu.Lock()
+				s.ended = true // as session.end, which ends the streams after it
+				s.mu.Unlock()
 				cancel()
+			case !tc.lives:
+				readEvents(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":6,"method":"crash"}`)) // answered once the session has ended
 			}
 			w.open()
 			<-done

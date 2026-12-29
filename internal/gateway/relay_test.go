@@ -544,18 +544,27 @@ func bywardAnswers(next http.Handler, see func(w http.ResponseWriter, r *http.Re
 }
 
 // A parked call whose stdio process exits is told to Failed as that, once (#1261): after the client's
-// answer, when the client gets the answer byward gave in the process's place; and while the call was
-// parked, when the answer cannot be passed on and the client is told the upstream is unavailable.
+// answer, when the client gets the answer byward gave in the process's place, or, if the stream ends
+// without one, is told the upstream is unavailable; and while the call was parked, when the answer
+// cannot be passed on and the client is told the same.
 func TestAResumedCallWhoseProcessExitedIsToldToFailedAsExited(t *testing.T) {
-	for _, parked := range []bool{false, true} {
+	for _, tc := range []struct {
+		name               string
+		parked, unanswered bool
+	}{{name: "after the answer"}, {name: "after the answer, its stream unanswered", unanswered: true}, {name: "while parked", parked: true}} {
 		for _, pk := range parkKinds {
-			t.Run(fmt.Sprintf("%s/while parked %t", pk.k.Noun, parked), func(t *testing.T) {
+			t.Run(pk.k.Noun+"/"+tc.name, func(t *testing.T) {
 				clock := fakeclock.New(time.Now())
 				l := &fakelegacy.Upstream{Ask: "elicitation/create"}
 				var call atomic.Value // the context of the call, which the bridge marks as its process exits
 				exit := func() { answer.MarkProxyAnswer(call.Load().(context.Context), answer.FailedExited) }
-				if !parked {
-					l.Working = exit
+				if !tc.parked {
+					l.Working = func() {
+						exit()
+						if tc.unanswered {
+							panic(http.ErrAbortHandler)
+						}
+					}
 				}
 				g, ev := legacyUpGatewayEvents(t, clock, bywardAnswers(l, func(_ http.ResponseWriter, r *http.Request, body []byte) bool {
 					if bytes.Contains(body, []byte(`"`+pk.k.call+`"`)) {
@@ -567,15 +576,15 @@ func TestAResumedCallWhoseProcessExitedIsToldToFailedAsExited(t *testing.T) {
 				if failed := ev.recorded(&ev.failed); len(failed) != 0 {
 					t.Fatalf("Failed was told %q of a call that parked", failed)
 				}
-				if parked {
+				if tc.parked {
 					exit()
 					l.Lock()
 					l.FailAck = http.StatusNotFound // the session ended with its process
 					l.Unlock()
 				}
 				out := served(g, "tid:oid", pk.k.call, resumeOf(pk.call, state, "1"), elicits(`{}`))
-				if b, _ := json.Marshal(out); strings.Contains(string(b), "temporarily unavailable") != parked {
-					t.Errorf("answered %s; want the upstream unavailable only when its process exited while the call was parked", b)
+				if b, _ := json.Marshal(out); strings.Contains(string(b), "temporarily unavailable") != (tc.parked || tc.unanswered) {
+					t.Errorf("answered %s; want the upstream unavailable only when nothing answered the call", b)
 				}
 				if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{pk.k.Noun + " upstream_exited"}) {
 					t.Errorf("Failed was told %q, want the %s once, upstream_exited", failed, pk.k.Noun)
@@ -654,42 +663,43 @@ func TestACallWhoseRoundWasSpentBeforeTheStoreFailedIsNotResumedByARetry(t *test
 
 // A call byward answers in its upstream's place is told to Failed with why, for each kind and in either era: with an
 // answer, which the client gets, or with a status byward cannot turn into one (a call over the relay's
-// copy), when the client is told the upstream is unavailable (#1261).
+// copy) or nothing at all (0), when the client is told the upstream is unavailable (#1261).
 func TestACallBywardAnswersForItsUpstreamIsToldToFailedWithWhy(t *testing.T) {
 	const own = `{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"byward's own"}}`
 	for _, modern := range []bool{false, true} {
-		for i, row := range slices.Repeat(parkKinds, 2) {
-			pk, status := row, http.StatusOK
-			if i >= len(parkKinds) {
-				status = http.StatusBadGateway
+		for _, status := range []int{http.StatusOK, http.StatusBadGateway, 0} {
+			for _, pk := range parkKinds {
+				t.Run(fmt.Sprintf("2026-07-28 %t/%s/%d", modern, pk.k.Noun, status), func(t *testing.T) {
+					var up http.Handler = &fakelegacy.Upstream{}
+					if modern {
+						up = &fakeUpstream{name: "l", tools: []string{"x"}, prompts: []string{"x"}, uris: []string{"file:///x"}, strictMeta: true}
+					}
+					g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(up, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+						var m struct {
+							ID     json.RawMessage
+							Method string
+						}
+						if _ = json.Unmarshal(body, &m); m.Method != pk.k.call {
+							return false
+						}
+						answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
+						if status == 0 {
+							panic(http.ErrAbortHandler)
+						}
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(status)
+						_, _ = fmt.Fprintf(w, own, m.ID)
+						return true
+					}))
+					out := served(g, "tid:oid", pk.k.call, pk.call)
+					if b, _ := json.Marshal(out); strings.Contains(string(b), "byward's own") != (status == http.StatusOK) || strings.Contains(string(b), "temporarily unavailable") != (status != http.StatusOK) {
+						t.Errorf("answered %s; want byward's answer, or without one that the upstream is unavailable", b)
+					}
+					if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{pk.k.Noun + " upstream_refused"}) {
+						t.Errorf("Failed was told %q, want the %s, upstream_refused", failed, pk.k.Noun)
+					}
+				})
 			}
-			t.Run(fmt.Sprintf("2026-07-28 %t/%s/%d", modern, pk.k.Noun, status), func(t *testing.T) {
-				var up http.Handler = &fakelegacy.Upstream{}
-				if modern {
-					up = &fakeUpstream{name: "l", tools: []string{"x"}, prompts: []string{"x"}, uris: []string{"file:///x"}, strictMeta: true}
-				}
-				g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), bywardAnswers(up, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
-					var m struct {
-						ID     json.RawMessage
-						Method string
-					}
-					if _ = json.Unmarshal(body, &m); m.Method != pk.k.call {
-						return false
-					}
-					answer.MarkProxyAnswer(r.Context(), answer.FailedRefused)
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(status)
-					_, _ = fmt.Fprintf(w, own, m.ID)
-					return true
-				}))
-				out := served(g, "tid:oid", pk.k.call, pk.call)
-				if b, _ := json.Marshal(out); strings.Contains(string(b), "byward's own") != (status == http.StatusOK) || strings.Contains(string(b), "temporarily unavailable") != (status != http.StatusOK) {
-					t.Errorf("answered %s; want byward's answer, or for a status alone that the upstream is unavailable", b)
-				}
-				if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{pk.k.Noun + " upstream_refused"}) {
-					t.Errorf("Failed was told %q, want the %s, upstream_refused", failed, pk.k.Noun)
-				}
-			})
 		}
 	}
 }
