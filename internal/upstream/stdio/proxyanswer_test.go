@@ -66,19 +66,32 @@ func TestTheBridgeMarksTheAnswersItWritesForASilentOrExitedProcessAsBywards(t *t
 
 // A request whose stream can take no answer any more, as a parked gateway call's that nobody reads, is
 // marked with its process's exit too (#1261): when the write that was waiting fails, and when its
-// context ends before the session has ended its stream (held in that moment here, since once it has,
-// which of the two is seen is chance). A failed write says nothing of a process that still runs.
+// context ends before the session has ended its stream. A failed write says nothing of a process that
+// still runs, and a process byward ended for the client's DELETE did not fail.
 func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *testing.T) {
+	crash := func(t *testing.T, b *bridgeHarness, sid string) {
+		readEvents(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":6,"method":"crash"}`)) // answered once the session has ended
+	}
+	// markEnded stands in for an exit seen by session.end that has not ended the streams yet: after a
+	// real one, whether the request sees its stream's end or its context's first is chance.
+	markEnded := func(_ *testing.T, b *bridgeHarness, sid string) {
+		b.bridge.mu.Lock()
+		s := b.bridge.sessions[sid]
+		b.bridge.mu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.ended = true
+	}
 	for _, tc := range []struct {
-		name  string
-		fail  error // of the waiting write
-		ends  bool  // the request's context does, before the ended session's stream
-		lives bool  // the process does
-		want  string
+		name   string
+		during func(t *testing.T, b *bridgeHarness, sid string) // what happens while the write waits; nil for nothing
+		fail   error                                            // of the waiting write; nil: it succeeds, and the request's context ends
+		want   string
 	}{
-		{name: "its waiting write fails", fail: errBrokenPipe, want: "upstream_exited"},
-		{name: "its context ends", ends: true, want: "upstream_exited"},
-		{name: "its waiting write fails while the process runs", fail: errBrokenPipe, lives: true},
+		{name: "its waiting write fails", during: crash, fail: errBrokenPipe, want: "upstream_exited"},
+		{name: "its context ends", during: markEnded, want: "upstream_exited"},
+		{name: "its waiting write fails while the process runs", fail: errBrokenPipe},
+		{name: "its waiting write fails after a DELETE", during: func(t *testing.T, b *bridgeHarness, sid string) { b.endSession(t, sid) }, fail: errBrokenPipe},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBridge(t, nil)
@@ -94,17 +107,11 @@ func TestARequestWhoseStreamIsUnreadIsMarkedAsExitedOnlyIfItsProcessExited(t *te
 				b.bridge.ServeHTTP(w, b.request(ctx, http.MethodPost, "alice", sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"elicit","arguments":{}}}`))
 			}()
 			<-w.blocked
-			switch {
-			case tc.ends:
-				b.bridge.mu.Lock()
-				s := b.bridge.sessions[sid]
-				b.bridge.mu.Unlock()
-				s.mu.Lock()
-				s.ended = true // as session.end, which ends the streams after it
-				s.mu.Unlock()
+			if tc.during != nil {
+				tc.during(t, b, sid)
+			}
+			if tc.fail == nil {
 				cancel()
-			case !tc.lives:
-				readEvents(t, b.post(t, "alice", sid, `{"jsonrpc":"2.0","id":6,"method":"crash"}`)) // answered once the session has ended
 			}
 			w.open()
 			<-done
