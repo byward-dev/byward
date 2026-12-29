@@ -383,7 +383,7 @@ var probeTools bool
 //	ask          a sampling/createMessage request to the client; the result is the client's answer
 //	asktwo       two of them at once; the result is the later answer
 //	askagain     one, and another once it is answered; the result is the second answer
-//	pingask      a ping to the client at once, whose answer it ignores, and an "ask" at the next "release"
+//	pingask      a ping to the client at once, whose answer it does not wait for, and an "ask" at the next "release"
 //	tools/list   with -tools, the tools env, open, tokenat and elicit (probeTools); without, method not found
 //	tools/call   of the tool "elicit": an elicitation/create request to the client with
 //	             params.arguments as its params; the result is the client's answer. With -tools,
@@ -398,7 +398,7 @@ var probeTools bool
 //	env          the environment as the result
 //	asklater     the result, then a sampling/createMessage request after 50 ms (outside any request)
 //	floodlater   the result, then params.n notifications/message with params.i = 0..n-1 (outside any request)
-//	last         the last client response that matched no "ask" or "elicit" tools/call, or null
+//	last         the last client response that matched none of these questions, or null
 //	crash        exit with status 3
 //	closestdout  close stdout and keep reading stdin
 //	open         "ok" if params.path opens, else "error" and why

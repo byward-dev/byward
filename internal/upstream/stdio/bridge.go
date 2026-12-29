@@ -760,8 +760,8 @@ func (s *session) end() {
 
 // route sends one upstream message to its stream: a response to the request waiting for it; a
 // notifications/progress to the request that sent its token; any other notification to the oldest
-// in-flight request, a request of the upstream's to the oldest one without an open question
-// (requestStream), either else to the GET stream. The tokens are the client's own, and a session
+// in-flight request; a request of the upstream's to the oldest one without an open question
+// (requestStream). With no request in flight, both go to the GET stream. The tokens are the client's own, and a session
 // is one user's, so a token the upstream invents reaches no other user.
 func (s *session) route(msg []byte) {
 	env, err := mcpmessage.ParseEnvelope(msg)

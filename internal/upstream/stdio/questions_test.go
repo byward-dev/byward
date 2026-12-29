@@ -3,9 +3,13 @@
 package stdio
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -129,7 +133,7 @@ func TestAPingGoesToACallThatDoesNotWaitForItsUser(t *testing.T) {
 
 // A call asked more questions than byward keeps by id counts as waiting until it ends, though every
 // kept one is answered: the rest may still be open.
-func TestACallAskedMoreThanBywardKeepsCountsAsWaitingUntilItEnds(t *testing.T) {
+func TestACallAskedMoreThanBywardKeepsStillCountsAsWaitingOnceTheKeptOnesAreAnswered(t *testing.T) {
 	flooded, free := newStream(json.RawMessage(`1`)), newStream(json.RawMessage(`2`))
 	s := &session{posts: []*stream{flooded, free}}
 	id := func(n int) json.RawMessage { return json.RawMessage(fmt.Sprintf(`"q%d"`, n)) }
@@ -147,22 +151,104 @@ func TestACallAskedMoreThanBywardKeepsCountsAsWaitingUntilItEnds(t *testing.T) {
 	}
 }
 
-// The upstream may ask again the moment it reads an answer, before the answer's own request is done:
-// the call already counts as answered, so with another call free, the question stays with its call.
-// Clearing it after the send loses that race in some rounds only, so there are several.
-func TestAQuestionAskedAsSoonAsAnAnswerIsReadStaysWithItsCall(t *testing.T) {
+// The upstream may ask again the moment it reads an answer, before the answer's own request is done,
+// so the call counts as answered before the answer is written.
+func TestACallCountsAsAnsweredBeforeTheUpstreamCanReadTheAnswer(t *testing.T) {
 	b := newBridge(t, nil)
 	a := asking{t, b, b.initialize(t, "alice")}
-	for round := range 40 {
-		id := fmt.Sprint(round)
-		again := a.open("again"+id, "askagain")
-		a.next("the first question", again, question(2*round+1))
-		held := a.open("held"+id, "hold")
-		a.answer(2*round + 1)
-		a.next("the question after the answer", again, question(2*round+2))
-		a.answer(2*round + 2)
-		a.next("the call, answered twice", again, result("again"+id, 2*round+2))
-		a.open("release"+id, "release").all()
-		held.all()
+	one := a.open("one", "ask")
+	a.next("the call", one, question(1))
+	b.bridge.mu.Lock()
+	s := b.bridge.sessions[a.s]
+	b.bridge.mu.Unlock()
+	s.p.wmu.Lock() // white-box: nothing can be written to the upstream meanwhile
+	unlock := sync.OnceFunc(s.p.wmu.Unlock)
+	defer unlock()
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		answered <- b.serve(context.Background(), http.MethodPost, "alice", a.s, `{"jsonrpc":"2.0","id":"srv-1","result":{"to":1}}`)
+	}()
+	eventually(t, "the call to count as answered while its answer is unwritten", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.posts[0].hasOpenQuestion()
+	})
+	unlock()
+	if res := <-answered; res.Code != http.StatusAccepted {
+		t.Errorf("the answer: status %d, want 202", res.Code)
+	}
+	a.next("the call, answered", one, result("one", 1))
+}
+
+// A client that refuses a question has answered it too: the call's next question stays with it.
+func TestAnErrorAnswerFreesTheCall(t *testing.T) {
+	b := newBridge(t, nil)
+	a := asking{t, b, b.initialize(t, "alice")}
+	one := a.open("one", "askagain")
+	a.next("the first call", one, question(1))
+	a.open("two", "hold")
+	b.post(t, "alice", a.s, `{"jsonrpc":"2.0","id":"srv-1","error":{"code":-1,"message":"User rejected sampling request"}}`)
+	a.next("the first call, its question refused", one, question(2))
+}
+
+// What makes the older of two calls count as waiting for its user, by where the next question goes.
+func TestWhatCountsAsAnOpenQuestion(t *testing.T) {
+	ask := func(id, method string) func(*session) {
+		return func(s *session) { s.route([]byte(`{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `"}`)) }
+	}
+	answer := func(id string) func(*session) { return func(s *session) { s.answered(json.RawMessage(id)) } }
+	for _, tc := range []struct {
+		name    string
+		before  []func(*session)
+		waiting bool
+	}{
+		{"a roots/list", []func(*session){ask(`"q1"`, "roots/list")}, true},
+		{"an elicitation", []func(*session){ask(`"q1"`, "elicitation/create")}, true},
+		{"an answered one whose ID the client wrote in another form", []func(*session){ask(`"a/b"`, "roots/list"), answer(`"a\/b"`)}, false},
+		{"a notification", []func(*session){func(s *session) { s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/message"}`)) }}, false},
+		{"one of two answered", []func(*session){
+			func(s *session) { s.posts[0].ask(json.RawMessage(`"q1"`)); s.posts[0].ask(json.RawMessage(`"q2"`)) }, answer(`"q1"`)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			older, newer := newStream(json.RawMessage(`1`)), newStream(json.RawMessage(`2`))
+			s := &session{posts: []*stream{older, newer}}
+			for _, step := range tc.before {
+				step(s)
+			}
+			to, want := len(newer.out), 0
+			if tc.waiting {
+				want = 1
+			}
+			ask(`"next"`, "sampling/createMessage")(s)
+			if got := len(newer.out) - to; got != want {
+				t.Errorf("%d next questions went to the newer call, want %d", got, want)
+			}
+		})
+	}
+}
+
+// A notification still goes to the oldest call, whether or not that one waits for its user.
+func TestANotificationGoesToTheOldestCallThoughItWaitsForItsUser(t *testing.T) {
+	older, newer := newStream(json.RawMessage(`1`)), newStream(json.RawMessage(`2`))
+	s := &session{posts: []*stream{older, newer}}
+	older.ask(json.RawMessage(`"q1"`))
+	s.route([]byte(`{"jsonrpc":"2.0","method":"notifications/message"}`))
+	if len(older.out) != 1 || len(newer.out) != 0 {
+		t.Errorf("the older call got %d messages and the newer %d, want 1 and 0", len(older.out), len(newer.out))
+	}
+}
+
+// A question that a full stream could not take was refused to the upstream, so no answer will come:
+// the call does not count as waiting for one.
+func TestAQuestionRefusedForAFullStreamIsNotOpen(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"} })
+	st := newStream(json.RawMessage(`1`))
+	s := &session{p: h.get(t, "s1", alice), log: slog.New(h.log), posts: []*stream{st}}
+	for range streamBuffer {
+		st.out <- []byte(`{}`)
+	}
+	s.route([]byte(question(1)))
+	if st.hasOpenQuestion() {
+		t.Error("the call counts as waiting for an answer to a question it never carried")
 	}
 }

@@ -292,7 +292,7 @@ func TestTwoCallsOnOneStdioProcessEachGetTheirOwnQuestionAndAnswer(t *testing.T)
 		t.Helper()
 		params := map[string]any{"name": "b_elicit", "arguments": map[string]any{"message": message, "requestedSchema": map[string]any{"type": "object"}}}
 		maps.Copy(params, extra)
-		return answerMap(t, e.modernWith(access, "tools/call", map[string]any{"elicitation": map[string]any{}}, params))
+		return answerMap(t, e.modernWith(access, "tools/call", nil, params, declaresElicitation))
 	}
 	states := map[string]string{}
 	for _, message := range []string{"first", "second"} {
