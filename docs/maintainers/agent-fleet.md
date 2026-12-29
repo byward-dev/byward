@@ -15,15 +15,27 @@ Several agents often work on this repo at once. These rules keep their work from
   `check:push` is `check` without `vuln`, `test:fips` and the whole test suite: it tests only the
   packages the change touches and those importing them. CI runs all of `check` on every push, and
   READY, like the merge gate, needs CI green on the PR's head commit.
+- **Trial until the v0.10 freeze: CI is the gate for a draft PR.** Before a push to a draft PR, these quick
+  checks replace `check:push` as the push check, chained and logged the same way:
+  - `mise run fmt` with no diff left, `go vet -tags integration ./...`, `mise run lint`, and
+    `mise run lint:docs` when docs changed;
+  - `go test` on the packages the change touches, on a Mac too when it touches platform code
+    (`internal/tokensocket`, `internal/store/sqlite`, `internal/upstream/stdio`, darwin build tags), since CI
+    tests on Linux.
+
+  What a merge needs doesn't change. Push once per round of fixes, not once per commit. Re-run a red CI
+  without a change only for a failure you can name as infrastructure. Report each push that fails in CI and
+  that `check:push` would have caught: the trial is judged by their number at the freeze.
 - **Share the machine.** Sweep and mutant runs use `go test -p 4` with `GOMAXPROCS=4`, and only one
   stress or mutant run is going at a time on the machine. A test that times out while the load
   average is far above the core count is a load failure, not a finding: re-run it when the load drops.
   A pipe (`| tee`, `| grep`, `| tail`) returns the last command's status and hides a failing check.
-- **Open PRs freely; merge one at a time.** Any number of PRs may be open and get CI. Don't
+- **Open PRs freely; merge conflicting ones one at a time.** Any number of PRs may be open and get CI. Don't
   rebase while you work, not even when `main` moves. Rebase earlier only when
-  `git merge-tree --write-tree origin/main HEAD` reports a conflict.
-- **The merge slot.** When the sweeps are clean, report READY. The coordinating session gives
-  the merge slot to one PR at a time. Holding it: rebase onto `origin/main`, keep both sides of
+  `git merge-tree --write-tree origin/main HEAD` reports a conflict. PRs that conflict neither with
+  `main` nor with each other merge together: GitHub's merge queue tests up to 5 at once.
+- **The merge slot.** When the sweeps are clean, report READY. Among PRs that conflict, the
+  coordinating session gives the merge slot to one at a time. Holding it: rebase onto `origin/main`, keep both sides of
   any conflict, re-run the push check and any sweep a code conflict touched, push, and report again.
   Also re-run the runtime angle when `main` changed, since the merge-base, a Go package the PR
   also changes (`git diff --name-only` on both sides, compared by directory), even without a text
@@ -32,7 +44,12 @@ Several agents often work on this repo at once. These rules keep their work from
 - **Generated files are never hand-merged.** `docs/reference/settings.md` conflicts are resolved
   by regenerating it: `BYWARD_UPDATE_REFERENCE=1 go test ./internal/config/`.
 - **Sweeps run as one subagent per angle** (runtime; reuse; 5 SOLID; 7 tests) through ordinary subagent
-  calls. Multi-agent workflow tooling needs the maintainer's explicit opt-in.
+  calls. Multi-agent workflow tooling needs the maintainer's explicit opt-in. Until the v0.10 freeze, one
+  subagent takes the five SOLID angles together and reports on each by name; the others stay one each.
+- **The independent review starts after sweep round 1.** For a Full-tier change, send the coordinating session
+  the SHA and the range once round 1's fixes are committed. It has them reviewed by an agent that hasn't seen
+  the sweeps, while the later rounds go on. Tell it when production logic changes after that SHA: it reads
+  the difference, and a large one gets a second review.
 - **A mutation result counts only if the run was real:** the baseline is green with the same
   toolchain (the pinned Go, not an untrusted tool setup that fails before tests run), and the killing
   test is named and seen failing on the mutant.
