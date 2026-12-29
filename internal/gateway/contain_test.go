@@ -116,13 +116,16 @@ func TestAPanicOpeningAnUpstreamSessionLeavesInitializeAnswered(t *testing.T) {
 // A call whose stream's reader panics is answered as its upstream unavailable, and does not hang.
 func TestAPanicReadingACallsStreamEndsTheCall(t *testing.T) {
 	logs := &logsink.Buffer{}
-	g := legacyUpGateway(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "roots/list"}, func(c *Config) {
+	g, ev := legacyUpGatewayEvents(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{Ask: "roots/list"}, func(c *Config) {
 		c.Log = slog.New(slog.NewJSONHandler(logs, nil))
 		c.AskRefused = func(*http.Request, string, string, string) { panic("bug in AskRefused") }
 	})
 	res := within(t, func() map[string]any { return callResult(g, "s", "l_x", time.Time{}) })
 	if res["isError"] != true || panics(logs) != 1 {
 		t.Errorf("result %v with %d panics logged, want an error result and one", res, panics(logs))
+	}
+	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedUnavailable}) {
+		t.Errorf("the call is audited as failed for %q, want tool %s once", failed, FailedUnavailable)
 	}
 }
 
@@ -307,13 +310,16 @@ func TestAPanicResumingARelayedCallEndsItAndAnswersTheWaitingReplica(t *testing.
 		t.Run(c.name, func(t *testing.T) {
 			clock := fakeclock.New(time.Now())
 			logs := logsink.NewWatch(func(p []byte) bool { return bytes.Contains(p, []byte("gateway upstream unavailable")) }, func() { panic("bug in a log line") }) // what the resume logs in both
-			owner, other := replicas(t, clock, c.l, memory.New(), func(cfg *Config) { cfg.Log, cfg.MaxCallBytes = slog.New(slog.NewJSONHandler(logs, nil)), 4096 })
+			owner, other, ev := replicasEvents(t, clock, c.l, memory.New(), func(cfg *Config) { cfg.Log, cfg.MaxCallBytes = slog.New(slog.NewJSONHandler(logs, nil)), 4096 })
 			state := park(t, owner, "tid:oid")
 			out := within(t, func() map[string]any {
 				return served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
 			})
 			if res, _ := out["result"].(map[string]any); res["isError"] != true || panics(logs) != 1 {
 				t.Errorf("the waiting replica got %v with %d panics logged, want its upstream unavailable and one", out, panics(logs))
+			}
+			if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedUnavailable}) {
+				t.Errorf("the waiting replica audits the call as failed for %q, want tool %s once", failed, FailedUnavailable)
 			}
 			endedAtUpstream(t, c.l)
 			noneInUse(t, owner)
@@ -410,7 +416,7 @@ func TestAPanicRecordingALeftOutUpstreamLeavesTheListServed(t *testing.T) {
 // An upstream left out by a panic is as one that failed its list: its last tools leave the list, a call
 // to one is answered as its upstream unavailable, not as an unknown tool.
 func TestAPanicInAListKeepsTheUpstreamsLastToolsKnown(t *testing.T) {
-	g, _, end := retryGateway(t, &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway})
+	g, ev, end := retryGateway(t, &recovering{up: &fakeUpstream{name: "b", tools: []string{"y"}}, status: http.StatusBadGateway})
 	defer end()
 	now := time.Now()
 	g.c.Now = func() time.Time { return now }
@@ -429,6 +435,9 @@ func TestAPanicInAListKeepsTheUpstreamsLastToolsKnown(t *testing.T) {
 	_, out = post(g, "tools/call", `"name":"b_y"`, time.Time{})
 	if res, _ := out["result"].(map[string]any); res["isError"] != true {
 		t.Errorf("a call of b_y got %v, want its upstream unavailable", out)
+	}
+	if failed := ev.recorded(&ev.failed); !slices.Equal(failed, []string{"tool " + FailedUnavailable}) {
+		t.Errorf("the call is audited as failed for %q, want tool %s once", failed, FailedUnavailable)
 	}
 }
 
