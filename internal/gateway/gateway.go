@@ -260,8 +260,9 @@ func New(c Config) *Gateway {
 			panic("gateway: Config.Relay needs Parks.Relay")
 		}
 		g.relayed.ctx, g.relayed.stop = context.WithCancel(c.Lifetime)
+		wait := newBackoff(c.RetryFirst, c.RetryMax)
 		g.relayed.wg.Go(func() { // after a panic it goes on: no call parked here would get an answer given at another replica otherwise
-			for contain(g.relayed.ctx, c.Log, "", g.pickUp) != nil && pause(g.relayed.ctx, c.RelayPoll) {
+			for contain(g.relayed.ctx, c.Log, "", g.pickUp) != nil && pause(g.relayed.ctx, wait.failed()) {
 			}
 		})
 	}

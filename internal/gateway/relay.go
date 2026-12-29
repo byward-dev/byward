@@ -320,9 +320,7 @@ func (g *Gateway) resumeRelayed(a store.RelayAnswer) {
 	// a stdio upstream's call has one, and only a store shared by replicas relays, which serves no stdio
 	// upstream (ADR-0007 §4).
 	var out []byte
-	if contain(ctx, g.c.Log, p.upstream, func() { out, _ = g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) }) != nil {
-		p.end() // frees its in-flight slot
-	}
+	_ = contain(ctx, g.c.Log, p.upstream, func() { out, _ = g.proceed(cctx, p.x.r, p, ra.Result, nil, nil) }) // proceed ends p when it panics
 	if out == nil {
 		out = unavailable(nil, p.k, p.upstream) // which that replica reads as the call's failure (relayAnswer)
 	}

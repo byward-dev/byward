@@ -319,6 +319,12 @@ func (g *Gateway) resume(w http.ResponseWriter, req request, k *Kind, name, seal
 // leaves them for the replica the request reached, which has it.
 func (g *Gateway) proceed(ctx context.Context, r *http.Request, p *parked, result, id json.RawMessage, links func(response) response) (out []byte, failed string) {
 	x := p.x
+	defer func() {
+		if v := recover(); v != nil { // it goes on once the call is ended, which frees its session and in-flight slot
+			p.end()
+			panic(v)
+		}
+	}()
 	x.client, x.r, x.unbind = ctx, r, context.AfterFunc(ctx, x.cancel) // the call is this request's now
 	if err := x.answer(p.elicitID, result); err != nil {
 		g.c.Log.WarnContext(ctx, "gateway upstream unavailable", "upstream", p.upstream, "error", err)
@@ -374,9 +380,10 @@ func stateRefusal(id json.RawMessage, reason string) []byte {
 		map[string]any{"reason": reason, "hint": "call the tool again without requestState"})
 }
 
-// closeParks ends every parked call, at shutdown: each is cancelled at its upstream.
+// closeParks ends every parked call, at shutdown: each is cancelled at its upstream, the others too
+// when one's end panics.
 func (g *Gateway) closeParks() {
 	for _, p := range g.parks.close() {
-		p.end()
+		_ = contain(g.c.Lifetime, g.c.Log, p.upstream, p.end)
 	}
 }

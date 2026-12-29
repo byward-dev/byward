@@ -1020,19 +1020,21 @@ func (st *upstreamState) close(ctx context.Context) {
 // ctx's error when ctx ends first.
 func (g *Gateway) Close(ctx context.Context) error {
 	done := make(chan struct{})
-	go func() { // not contained: a panic here, past each session's own (close), ends a process that is ending
+	go func() { // contained: a panic would end the process while other resources, their stdio processes among them, still shut down
 		defer close(done)
-		if g.relayed.stop != nil {
-			g.relayed.stop() // no answer is taken any more, and a call resumed from one is cancelled
-		}
-		g.closeParks() // each parked call is cancelled at its upstream before the sessions end
-		var wg sync.WaitGroup
-		for _, st := range g.states {
-			wg.Go(func() { st.close(ctx) })
-		}
-		wg.Go(g.stopRetries)
-		wg.Go(g.relayed.wg.Wait)
-		wg.Wait()
+		_ = contain(ctx, g.c.Log, "", func() {
+			if g.relayed.stop != nil {
+				g.relayed.stop() // no answer is taken any more, and a call resumed from one is cancelled
+			}
+			g.closeParks() // each parked call is cancelled at its upstream before the sessions end
+			var wg sync.WaitGroup
+			for name, st := range g.states {
+				wg.Go(func() { _ = contain(ctx, g.c.Log, name, func() { st.close(ctx) }) })
+			}
+			wg.Go(func() { _ = contain(ctx, g.c.Log, "", g.stopRetries) })
+			wg.Go(func() { _ = contain(ctx, g.c.Log, "", g.relayed.wg.Wait) })
+			wg.Wait()
+		})
 	}()
 	select {
 	case <-done:

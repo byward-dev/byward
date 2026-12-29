@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,34 @@ import (
 // panics is how many "panic" lines log has.
 func panics(log interface{ String() string }) int {
 	return strings.Count(log.String(), `"msg":"panic"`)
+}
+
+// within is what f, a request, answers; it fails the test when f has not in 10 s, as one left hanging by
+// a panic would not.
+func within(t *testing.T, f func() map[string]any) map[string]any {
+	t.Helper()
+	got := make(chan map[string]any, 1)
+	go func() { got <- f() }()
+	select {
+	case out := <-got:
+		return out
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request hangs")
+		return nil
+	}
+}
+
+// noneInUse checks that no request holds a session with g's upstream l.
+func noneInUse(t *testing.T, g *Gateway) {
+	t.Helper()
+	st := g.states["l"]
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, s := range st.sessions {
+		if s.inUse != 0 {
+			t.Errorf("a session is in use %d times, want 0", s.inUse)
+		}
+	}
 }
 
 // panicsAt is a Revoked that panics at its nth call, and otherwise revokes nothing.
@@ -90,7 +119,7 @@ func TestAPanicReadingACallsStreamEndsTheCall(t *testing.T) {
 		c.Log = slog.New(slog.NewJSONHandler(logs, nil))
 		c.AskRefused = func(*http.Request, string, string, string) { panic("bug in AskRefused") }
 	})
-	res := callResult(g, "s", "l_x", time.Time{})
+	res := within(t, func() map[string]any { return callResult(g, "s", "l_x", time.Time{}) })
 	if res["isError"] != true || panics(logs) != 1 {
 		t.Errorf("result %v with %d panics logged, want an error result and one", res, panics(logs))
 	}
@@ -248,10 +277,12 @@ func TestAPanicInTheRelaysPickUpDoesNotEndIt(t *testing.T) {
 	clock := fakeclock.New(time.Now())
 	logs := &logsink.Buffer{}
 	relay := &panicsTaking{Relay: memory.New()}
-	owner, other := replicas(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(logs, nil)) })
+	owner, other := replicas(t, clock, &fakelegacy.Upstream{Ask: "elicitation/create"}, relay, func(c *Config) { c.Log, c.RetryFirst = slog.New(slog.NewJSONHandler(logs, nil)), time.Millisecond })
 	state := park(t, owner, "tid:oid")
 	waitFor(t, func() bool { return panics(logs) == 2 }) // each replica's
-	out := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+	out := within(t, func() map[string]any {
+		return served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+	})
 	if res, _ := out["result"].(map[string]any); res == nil || res["isError"] == true {
 		t.Errorf("the relayed answer got %v, want the call's result", out)
 	}
@@ -277,20 +308,47 @@ func TestAPanicResumingARelayedCallEndsItAndAnswersTheWaitingReplica(t *testing.
 			logs := logsink.NewWatch(func(p []byte) bool { return bytes.Contains(p, []byte("gateway upstream unavailable")) }, func() { panic("bug in a log line") }) // what the resume logs in both
 			owner, other := replicas(t, clock, c.l, memory.New(), func(cfg *Config) { cfg.Log, cfg.MaxCallBytes = slog.New(slog.NewJSONHandler(logs, nil)), 4096 })
 			state := park(t, owner, "tid:oid")
-			out := served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+			out := within(t, func() map[string]any {
+				return served(other, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`))
+			})
 			if res, _ := out["result"].(map[string]any); res["isError"] != true || panics(logs) != 1 {
 				t.Errorf("the waiting replica got %v with %d panics logged, want its upstream unavailable and one", out, panics(logs))
 			}
 			endedAtUpstream(t, c.l)
-			st := owner.states["l"]
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			for _, s := range st.sessions {
-				if s.inUse != 0 {
-					t.Errorf("a session is in use %d times after its call ended, want 0", s.inUse)
-				}
-			}
+			noneInUse(t, owner)
 		})
+	}
+}
+
+// A resume that panics on its own request ends its call too, and the panic goes on to the server's
+// recoverer.
+func TestAPanicResumingACallEndsIt(t *testing.T) {
+	l := &fakelegacy.Upstream{Ask: "elicitation/create", FailAck: http.StatusInternalServerError}
+	logs := logsink.NewWatch(func(p []byte) bool { return bytes.Contains(p, []byte("gateway upstream unavailable")) }, func() { panic("bug in a log line") })
+	owner, _ := replicas(t, fakeclock.New(time.Now()), l, memory.New(), func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(logs, nil)) })
+	state := park(t, owner, "tid:oid")
+	err := contain(t.Context(), slog.New(slog.DiscardHandler), "", func() { served(owner, "tid:oid", "tools/call", resumeParams(state, "1"), elicits(`{}`)) })
+	if !errors.Is(err, errPanicked) {
+		t.Errorf("the resume ended with %v, want its panic", err)
+	}
+	endedAtUpstream(t, l)
+	noneInUse(t, owner)
+}
+
+// A parked call whose end panics at shutdown does not keep the others, or the sessions, from ending.
+func TestAPanicEndingAParkedCallLeavesCloseEndingTheOthers(t *testing.T) {
+	l := &fakelegacy.Upstream{Ask: "elicitation/create"}
+	owner, _ := replicas(t, fakeclock.New(time.Now()), l, memory.New(), func(*Config) {})
+	park(t, owner, "tid:oid")
+	for i := range 20 { // the table has no order: one of these comes before the real call
+		owner.parks.put(&parked{id: string(rune('a' + i)), upstream: "l", timer: time.NewTimer(time.Hour)}) // no exchange: its end panics
+	}
+	if err := owner.Close(t.Context()); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	endedAtUpstream(t, l)
+	if _, deletes, _ := l.Record(); len(deletes) != 1 {
+		t.Errorf("DELETEs %v, want the session's", deletes)
 	}
 }
 
@@ -411,7 +469,7 @@ func TestALoopThatKeepsPanickingWaitsBetweenPanics(t *testing.T) {
 			holdAs(t, g, "alice", time.Hour)
 		}, 1},
 		{"the relay's pick-up, of two replicas", func(t *testing.T) {
-			replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{}, alwaysPanicsTaking{memory.New()}, func(c *Config) { c.Log, c.RelayPoll = log, time.Hour })
+			replicas(t, fakeclock.New(time.Now()), &fakelegacy.Upstream{}, alwaysPanicsTaking{memory.New()}, func(c *Config) { c.Log, c.RelayPoll, c.RetryFirst = log, time.Millisecond, time.Hour })
 		}, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -426,20 +484,28 @@ func TestALoopThatKeepsPanickingWaitsBetweenPanics(t *testing.T) {
 	}
 }
 
-// uncontained are the functions that start a goroutine without contain, how many, and why.
-var uncontained = map[string]struct {
-	n   int
-	why string
+// outside are the calls a goroutine makes outside contain, by the function that starts it, and why they
+// are there: each frees what the contained work held, or waits, and does no work of a request's.
+var outside = map[string]struct {
+	calls []string
+	why   string
 }{
-	"streamed":      {1, "conn.serve, all it runs, contains"},
-	"openUpstreams": {1, "it drains a channel into later, which contains; the goroutine that opens a session contains"},
-	"Close":         {4, "shutdown: past each session's own, a panic ends a process that is ending"},
+	"New":           {[]string{"pause", "wait.failed"}, "the pick-up waits before it goes on"},
+	"catalogue":     {[]string{"req.r.Context", "g.c.Now", "lastGood"}, "after a panic, the list left in its place"},
+	"close":         {[]string{"ctx.Done"}, "it waits for a session still opening"},
+	"hold":          {[]string{"g.parks.take"}, "the park timer takes the call, whose end is contained"},
+	"holdListen":    {[]string{"st.unhold", "pause"}, "the listen is let go, or waits before it goes on"},
+	"leftOut":       {[]string{"g.drop"}, "after a panic, room for another retry loop"},
+	"listen":        {[]string{"st.unlisten"}, "the listener is let go"},
+	"listenOnce":    {[]string{"cancel"}, "after a panic, the listen ends"},
+	"openUpstreams": {[]string{"g.c.Log.WarnContext", "o.u.st.closeLater"}, "a log line, and later, which contains"},
+	"streamed":      {[]string{"sw.end", "c.serve"}, "conn.serve contains the handler; its end closes the stream"},
 }
 
-// Every goroutine the gateway starts, by go, a WaitGroup's Go or time.AfterFunc, runs its work in
-// contain, or its function is in uncontained with the reason (#1221).
+// Every goroutine the gateway starts, by go, a WaitGroup's Go or time.AfterFunc, does its work in
+// contain: what it calls outside it is in outside, with the reason (#1221).
 func TestEveryGoroutineContainsAPanic(t *testing.T) {
-	got := map[string]int{}
+	got := map[string][]string{}
 	fset := token.NewFileSet()
 	for _, path := range gosource.Package(t, ".") {
 		f, err := parser.ParseFile(fset, filepath.Clean(path), nil, parser.SkipObjectResolution)
@@ -447,80 +513,109 @@ func TestEveryGoroutineContainsAPanic(t *testing.T) {
 			t.Fatal(err)
 		}
 		gosource.EachDecl(f, func(owner string, n ast.Node) {
-			for _, at := range uncontainedIn(n) {
-				got[owner]++
-				if _, ok := uncontained[owner]; !ok {
-					t.Errorf("%s: %s starts a goroutine without contain, where a panic ends the process: contain it, or list %s in uncontained with the reason", fset.Position(at), owner, owner)
-				}
-			}
+			got[owner] = append(got[owner], callsOutsideContain(n)...)
 		})
 	}
-	for name, u := range uncontained {
-		if got[name] != u.n {
-			t.Errorf("%s starts %d goroutines without contain, uncontained says %d (%s)", name, got[name], u.n, u.why)
+	for owner, calls := range got {
+		if want := outside[owner].calls; !slices.Equal(calls, want) {
+			t.Errorf("%s starts goroutines that call %q outside contain, where a panic ends the process, want %q: contain them, or list them in outside with the reason", owner, calls, want)
+		}
+	}
+	for owner := range outside {
+		if len(got[owner]) == 0 {
+			t.Errorf("outside lists %s, which calls nothing outside contain", owner)
 		}
 	}
 }
 
-// uncontainedIn is where n starts a goroutine whose work does not call contain.
-func uncontainedIn(n ast.Node) []token.Pos {
-	var out []token.Pos
+// startedIn is the work n hands to a goroutine of its own: a go statement's call, or the function given
+// to a WaitGroup's Go or time.AfterFunc; nil when n starts none.
+func startedIn(n ast.Node) ast.Expr {
+	switch n := n.(type) {
+	case *ast.GoStmt:
+		if _, literal := n.Call.Fun.(*ast.FuncLit); literal {
+			return n.Call.Fun
+		}
+		return n.Call
+	case *ast.CallExpr:
+		sel, ok := n.Fun.(*ast.SelectorExpr)
+		if !ok || len(n.Args) == 0 {
+			return nil
+		}
+		x, _ := sel.X.(*ast.Ident)
+		if sel.Sel.Name == "Go" || sel.Sel.Name == "AfterFunc" && x != nil && x.Name == "time" {
+			return n.Args[len(n.Args)-1]
+		}
+	}
+	return nil
+}
+
+// callsOutsideContain are the functions that the goroutines started in n call outside contain, but for
+// the builtins close and len, in order. A goroutine started within another is one of its own.
+func callsOutsideContain(n ast.Node) []string {
+	var out []string
 	ast.Inspect(n, func(n ast.Node) bool {
-		var work ast.Node
-		switch n := n.(type) {
-		case *ast.GoStmt:
-			work = n.Call
-		case *ast.CallExpr:
-			sel, ok := n.Fun.(*ast.SelectorExpr)
-			if !ok || len(n.Args) == 0 {
-				return true
-			}
-			x, _ := sel.X.(*ast.Ident)
-			if sel.Sel.Name != "Go" && (sel.Sel.Name != "AfterFunc" || x == nil || x.Name != "time") {
-				return true
-			}
-			work = n.Args[len(n.Args)-1]
-		default:
+		work := startedIn(n)
+		if work == nil {
 			return true
 		}
-		contains := false
+		if _, literal := work.(*ast.FuncLit); !literal {
+			if call, ok := work.(*ast.CallExpr); ok {
+				work = call.Fun
+			}
+			out = append(out, types.ExprString(work))
+			return true
+		}
 		ast.Inspect(work, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "contain" {
-					contains = true
-				}
+			if startedIn(n) != nil {
+				return false
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if _, literal := call.Fun.(*ast.FuncLit); literal { // its body is looked through
+				return true
+			}
+			switch name := types.ExprString(call.Fun); name {
+			case "contain":
+				return false
+			case "close", "len":
+			default:
+				out = append(out, name)
 			}
 			return true
 		})
-		if !contains {
-			out = append(out, work.Pos())
-		}
 		return true
 	})
 	return out
 }
 
-// The scan finds each form of an uncontained goroutine, and no contained one.
-func TestTheGoroutineScanFindsOnlyAnUncontainedOne(t *testing.T) {
+// The scan finds what each form of goroutine calls outside contain, and nothing within it.
+func TestTheGoroutineScanFindsEachCallOutsideContain(t *testing.T) {
 	for _, c := range []struct {
 		name, body string
-		want       int
+		want       []string
 	}{
-		{"go", `go f()`, 1},
-		{"a WaitGroup's Go of a function", `g.wg.Go(f)`, 1},
-		{"a WaitGroup's Go of a literal", `wg.Go(func() { f() })`, 1},
-		{"time.AfterFunc", `time.AfterFunc(d, func() { f() })`, 1},
-		{"context.AfterFunc", `context.AfterFunc(ctx, cancel)`, 0},
-		{"a contained go", `go func() { _ = contain(ctx, l, "", f) }()`, 0},
-		{"a contained Go", `wg.Go(func() { for contain(ctx, l, "", f) != nil {} })`, 0},
+		{"go", `go f()`, []string{"f"}},
+		{"a WaitGroup's Go of a function", `g.wg.Go(f)`, []string{"f"}},
+		{"a WaitGroup's Go of a method", `wg.Go(p.x.stop)`, []string{"p.x.stop"}},
+		{"a WaitGroup's Go of a literal", `wg.Go(func() { f() })`, []string{"f"}},
+		{"time.AfterFunc", `time.AfterFunc(d, func() { f() })`, []string{"f"}},
+		{"context.AfterFunc", `context.AfterFunc(ctx, cancel)`, nil},
+		{"a contained go", `go func() { _ = contain(ctx, l, "", f) }()`, nil},
+		{"a contained Go", `wg.Go(func() { for contain(ctx, l, "", func() { f() }) != nil {} })`, nil},
+		{"work beside contain", `wg.Go(func() { f(); _ = contain(ctx, l, "", g) })`, []string{"f"}},
+		{"a deferred call", `go func() { defer f(); _ = contain(ctx, l, "", g) }()`, []string{"f"}},
+		{"a goroutine within one", `go func() { _ = contain(ctx, l, "", func() { go f() }) }()`, []string{"f"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\nfunc g() { "+c.body+" }", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := len(uncontainedIn(f)); got != c.want {
-				t.Errorf("found %d, want %d", got, c.want)
+			if got := callsOutsideContain(f); !slices.Equal(got, c.want) {
+				t.Errorf("found %q, want %q", got, c.want)
 			}
 		})
 	}
