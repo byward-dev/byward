@@ -5,6 +5,7 @@ package stdio
 import (
 	"context"
 	"errors"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -48,5 +49,28 @@ func TestASendRestartsTheIdleTimerOnlyIfItWritesItsMessage(t *testing.T) {
 			}
 			waitDone(t, p)
 		})
+	}
+}
+
+// A message the upstream writes is traffic too, though nothing was sent to it since.
+func TestAMessageFromTheUpstreamRestartsTheIdleTimer(t *testing.T) {
+	h := newHarness(t, nil)
+	p := h.get(t, "s1", alice)
+	if got := call(t, p, "pause"); got != "paused" {
+		t.Fatalf("got %q, want paused", got)
+	}
+	if err := p.Send(context.Background(), []byte("late")); err != nil {
+		t.Fatal(err)
+	}
+	h.clk.Advance(DefaultIdleTimeout - time.Minute)
+	if err := syscall.Kill(p.PID(), syscall.SIGUSR1); err != nil { // the fake reads on, and echoes
+		t.Fatal(err)
+	}
+	if got := string(<-p.Messages()); got != "late" {
+		t.Fatalf("got %q, want late", got)
+	}
+	h.clk.Advance(time.Minute)
+	if stops := h.log.with("stopping upstream process"); len(stops) != 0 {
+		t.Fatalf("stop records = %v, want none: the echo was traffic within the idle timeout", stops)
 	}
 }

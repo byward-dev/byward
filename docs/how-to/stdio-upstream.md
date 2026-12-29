@@ -121,7 +121,10 @@ completion result (`"resultType":"complete"`), and the client listens again. A p
 stopping still counts until it has exited.
 
 A process also stops after 30 minutes without traffic, counted from when its last request or
-stream ended; a process in use never idles out, even with no traffic.
+stream ended; a process in use never idles out, even with no traffic. A 2025-11-25 server's `ping` is
+not traffic, nor is byward's answer to it, so a server with keepalive on stops by this timeout too
+(since v0.10.0; before, it could exit at its first ping with nothing open). A client's answer to a
+`ping` is traffic.
 
 **Long-lived streams hold slots while they carry traffic.** A quiet stream gives up its process
 under a full cap once it has been quiet for `BYWARD_STDIO_STREAM_IDLE_TIMEOUT`, so idle streams
@@ -159,6 +162,7 @@ so per-user processes pile up until the idle timeout or the per-user limit recla
 | The upstream process crashes, exits or closes its stdout | Open requests, a `subscriptions/listen` too, get a JSON-RPC error (`-32603`, `upstream process exited`), later ones `404`. The process is not restarted; one that closed stdout but keeps running is stopped after 5 s |
 | The upstream process closes its stdin but keeps running | The next message to it fails: that request gets `404` within an MCP session, or `502` for a 2026-07-28 request once byward knows the server speaks that era, and the process is stopped 5 s later (`reason` `stdin_closed`). An `initialize` gets `502` too, and the process is stopped the same way. See the [stop reasons](../reference/observability.md#stdio-upstream-stop-reasons). The slot is free for another of the user's upstream processes once the process has exited |
 | The upstream asks the client something (sampling, elicitation, roots) while no stream is open | The proxy answers the upstream with a JSON-RPC error (`-32603`, `client not connected`) |
+| A 2025-11-25 upstream sends a `ping` | In direct mode the client answers it, on the stream of a request in flight or the GET stream; byward answers it with an empty result when no stream is open or the stream is full. In a [gateway resource](gateway.md) byward always answers it, also while a call waits for its user. Since v0.10.0 ([#1272](https://github.com/byward-dev/byward/issues/1272)); before, byward answered with an error, or a waiting call's upstream got no answer |
 | `DELETE` with the session | `204`; the process is stopped |
 | An `MCP-Protocol-Version` header other than the version the upstream's `InitializeResult` negotiated for this MCP session, or the header repeated | `400` with a JSON-RPC error; no header at all, or an empty one, passes (2025-11-25 transports, Protocol Version Header) |
 

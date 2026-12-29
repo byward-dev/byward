@@ -90,6 +90,11 @@ func WatchBusy(ctx context.Context) (_ context.Context, busy func() bool) {
 // the watched request's.
 func Unwatched(ctx context.Context) context.Context { return context.WithValue(ctx, busyKey{}, nil) }
 
+// Pong answers the ping with id: 2025-11-25 has its receiver "respond promptly with an empty response".
+func Pong(id json.RawMessage) []byte {
+	return Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+}
+
 // ListenComplete is the completion result of the 2026-07-28 subscriptions/listen with id, which ends
 // the subscription: it is named by the listen request's own id (2026-07-28 subscriptions).
 func ListenComplete(id json.RawMessage) []byte {

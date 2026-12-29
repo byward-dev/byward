@@ -37,6 +37,8 @@
 // makes initialize fail with a JSON-RPC error, exit the process, or be answered only on SIGUSR1 (writing
 // "holding initialize" to stderr once it has read it); -init=block writes "blocking" to stderr and
 // never reads stdin at all; a "hold" request writes "holding" to stderr once it is held;
+// a -mcp server pings its client on each SIGUSR2, under the id "keepalive", and writes "ping answered: "
+// and the answer to stderr;
 // -init=lognerror sends a notifications/message first, then the error; -init=lognhold sends the
 // notification and answers only on SIGUSR1. Flag -silentdiscover makes serveMCP never answer server/discover,
 // and -invaliddiscover answer it with -32602;
@@ -461,6 +463,13 @@ func serveMCP() {
 		answerInit = make(chan os.Signal, 1)
 		signal.Notify(answerInit, syscall.SIGUSR1)
 	}
+	pings := make(chan os.Signal, 1)
+	signal.Notify(pings, syscall.SIGUSR2)
+	go func() {
+		for range pings {
+			write(message{ID: json.RawMessage(`"keepalive"`), Method: "ping"})
+		}
+	}()
 	var held []json.RawMessage
 	asks := map[string]json.RawMessage{} // our request id -> the client request waiting on it
 	n := 0
@@ -495,6 +504,9 @@ func serveMCP() {
 				}
 				write(message{ID: waiting, Result: answer})
 			} else {
+				if string(m.ID) == `"keepalive"` {
+					fmt.Fprintln(os.Stderr, "ping answered: "+sc.Text())
+				}
 				last = append(json.RawMessage(nil), sc.Bytes()...)
 			}
 			continue

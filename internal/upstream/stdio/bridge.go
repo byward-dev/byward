@@ -56,6 +56,10 @@ type BridgeConfig struct {
 	// RequestTimeout bounds the wait for the upstream's first answer to a request
 	// (stdio-request-timeout); 0 never times one.
 	RequestTimeout time.Duration
+	// AnswerPings has the bridge answer every ping of the upstream's itself, for a gateway resource,
+	// whose core reads no stream of a call that waits for its user (#1272). Without it, a ping goes to
+	// the client, and the bridge answers only one that no stream can take.
+	AnswerPings bool
 }
 
 // Bridge serves a stdio upstream as an MCP Streamable HTTP endpoint for the legacy era (2025-11-25):
@@ -263,7 +267,7 @@ func (b *Bridge) start(w http.ResponseWriter, r *http.Request, id Identity) (*se
 		b.startFailed(w, r, id, err)
 		return nil, nil
 	}
-	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout}
+	s := &session{key: key, p: p, log: b.c.Log.With("process", p.PID(), "user_key", id.Subject), byID: map[string]*stream{}, byToken: map[string]*stream{}, timeout: b.c.RequestTimeout, answerPings: b.c.AnswerPings}
 	b.mu.Lock()
 	b.sessions[key] = s
 	b.mu.Unlock()
@@ -351,10 +355,11 @@ func (s *session) recordVersion(result json.RawMessage) {
 
 // session is one MCP session: its process and the HTTP streams its messages go out on.
 type session struct {
-	key     string
-	p       *Process
-	log     *slog.Logger
-	timeout time.Duration // the request timeout: how long a request waits for its first answer
+	key         string
+	p           *Process
+	log         *slog.Logger
+	timeout     time.Duration // the request timeout: how long a request waits for its first answer
+	answerPings bool          // BridgeConfig.AnswerPings
 
 	mu        sync.Mutex
 	posts     []*stream          // in-flight requests' streams, oldest first
@@ -765,12 +770,17 @@ func (s *session) end() {
 // route sends one upstream message to its stream: a response to the request waiting for it; a
 // notifications/progress to the request that sent its token; any other notification to the oldest
 // in-flight request; a request of the upstream's to the oldest one without an open question
-// (requestStream). With no request in flight, both go to the GET stream. The tokens are the client's
+// (requestStream). With no request in flight, both go to the GET stream. A ping is a request like any
+// other, unless the bridge answers it (BridgeConfig.AnswerPings). The tokens are the client's
 // own, and a session is one user's, so a token the upstream invents reaches no other user.
 func (s *session) route(msg []byte) {
 	env, err := mcpmessage.ParseEnvelope(msg)
 	if err != nil || env.Kind() == mcpmessage.KindInvalid {
 		s.log.Warn("upstream wrote a line that is not a JSON-RPC message", "reason", "invalid_upstream_message")
+		return
+	}
+	if s.answerPings && isPing(env) {
+		s.p.pong(env.ID)
 		return
 	}
 	s.mu.Lock()
@@ -805,7 +815,7 @@ func (s *session) route(msg []byte) {
 		case st.out <- msg:
 			// The client answers a ping by itself, so it says nothing of whose question comes next. The
 			// GET stream is no call's.
-			if env.Kind() == mcpmessage.KindRequest && env.Method != "ping" && st != s.getStream {
+			if env.Kind() == mcpmessage.KindRequest && !isPing(env) && st != s.getStream {
 				st.ask(env.ID)
 			}
 			s.mu.Unlock()
@@ -856,7 +866,8 @@ func (s *session) answered(id json.RawMessage) {
 }
 
 // undeliverable handles an upstream message no stream could take. A notification is dropped; a
-// request is answered at once with an error, so the upstream never waits on it.
+// request is answered at once with an error, so the upstream never waits on it, and a ping with its
+// empty result: an error could make an upstream that sends keep-alives exit (#1272).
 func (s *session) undeliverable(msg []byte, reason string) {
 	env, err := mcpmessage.ParseEnvelope(msg)
 	if err != nil {
@@ -864,6 +875,10 @@ func (s *session) undeliverable(msg []byte, reason string) {
 	}
 	if env.Kind() != mcpmessage.KindRequest {
 		s.log.Warn("upstream notification dropped", "reason", reason, "method", env.Method)
+		return
+	}
+	if isPing(env) {
+		s.p.pong(env.ID)
 		return
 	}
 	s.log.Warn("upstream request answered with an error: no client stream", "reason", reason, "method", env.Method)

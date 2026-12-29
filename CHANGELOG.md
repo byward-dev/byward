@@ -133,6 +133,12 @@ What changed in each byward release, for the operators who run it. The format fo
   then asked the second one's question. A question now goes to the oldest call without an unanswered one.
   The server doesn't say whose question it is, so it can still show under another call of the same user
   ([Known gaps](docs/security-posture.md#known-gaps)); the answer reaches the right question.
+- **A stdio upstream's keep-alive ping is answered when no client can answer it** ([#1272](https://github.com/byward-dev/byward/issues/1272)).
+  A 2025-11-25 server that pings its client got no answer while a gateway call waited for its user, and an
+  error when nothing was open. A server with keepalive on could then exit, and the user's answer failed
+  with `upstream process exited`. byward now answers such a ping itself; in direct mode a client with a
+  stream open still answers. The pings byward answers are not traffic, so such a server now stops by
+  byward's idle timeout, not at its first ping.
 - **A stdio process's descendant in a session of its own ends with byward's shutdown** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
   byward kills process groups, so a descendant that called `setsid` outlived the shutdown. On Linux
   byward is now a child subreaper: such a descendant becomes byward's child when its parent ends,

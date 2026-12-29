@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/upstream/answer"
 )
 
 var (
@@ -146,6 +150,15 @@ func (p *Process) Err() error {
 // stopped after the grace period, unless it exits first, rather than hold its slot until the idle
 // timeout (#562), and a crash is logged as one (#571).
 func (p *Process) Send(ctx context.Context, msg []byte) error {
+	err := p.send(ctx, msg)
+	if err == nil {
+		p.touch()
+	}
+	return err
+}
+
+// send is Send without counting the message as traffic.
+func (p *Process) send(ctx context.Context, msg []byte) error {
 	if len(msg) == 0 || bytes.IndexByte(msg, '\n') >= 0 {
 		return ErrInvalidMessage
 	}
@@ -191,7 +204,6 @@ func (p *Process) Send(ctx context.Context, msg []byte) error {
 		}
 		return fmt.Errorf("%w: %v", ErrExited, err)
 	}
-	p.touch()
 	return nil
 }
 
@@ -211,7 +223,7 @@ func (p *Process) touch() {
 	}
 }
 
-// lastTraffic is when the process last read or wrote a message, or started.
+// lastTraffic is when the process last read or wrote a message that counts as traffic, or started.
 func (p *Process) lastTraffic() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -300,12 +312,33 @@ func (p *Process) stopLocked(reason stopReason) {
 // sendDetached sends msg in the background, bounded by writeTimeout. Code that reads the
 // process's output uses it: the upstream may be blocked writing to us, so a write from there
 // could deadlock.
-func (p *Process) sendDetached(msg []byte) {
+func (p *Process) sendDetached(msg []byte) { detach(p.Send, msg) }
+
+// pong answers the upstream's ping id, as sendDetached sends. Neither the ping (readStdout) nor this
+// answer is traffic: an upstream that sends keep-alives would never idle out (#1272).
+func (p *Process) pong(id json.RawMessage) { detach(p.send, answer.Pong(id)) }
+
+func detach(send func(context.Context, []byte) error, msg []byte) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
-		_ = p.Send(ctx, msg)
+		_ = send(ctx, msg)
 	}()
+}
+
+// isPing reports whether env is a ping of the upstream's.
+func isPing(env mcpmessage.Envelope) bool {
+	return env.Kind() == mcpmessage.KindRequest && env.Method == "ping"
+}
+
+// countsAsTraffic reports whether the upstream's message msg does: any but a ping, whose answer does
+// when a client sends it (Send). Only a message that holds the word is parsed for it.
+func countsAsTraffic(msg []byte) bool {
+	if !bytes.Contains(msg, []byte(`"ping"`)) {
+		return true
+	}
+	env, err := mcpmessage.ParseEnvelope(msg)
+	return err != nil || !isPing(env)
 }
 
 // signalLocked signals the process group. It does nothing once the leader is reaped, so a
@@ -344,7 +377,9 @@ func (p *Process) readStdout(r io.Reader) {
 			return
 		}
 		if len(msg) > 0 {
-			p.touch()
+			if countsAsTraffic(msg) {
+				p.touch()
+			}
 			select {
 			case p.messages <- msg:
 			case <-p.abandon:

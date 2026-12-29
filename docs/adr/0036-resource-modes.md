@@ -253,7 +253,9 @@ decides something):
    - _Amended 2026-12-14 (#968, the legacy upstream adapter):_ two rules of 2025-11-25 that 2026-07-28
      has no word for.
      - **A `ping` a legacy upstream sends during a call gets its empty result,** not `-32601`: "The
-       receiver MUST respond promptly with an empty response" (2025-11-25, ping).
+       receiver MUST respond promptly with an empty response" (2025-11-25, ping). A stdio upstream's
+       ping gets it from the stdio bridge, also while its call is parked or none is in flight (amended
+       2026-12-29, #1272; ADR-0003): the core reads no parked call's stream.
      - **A call its caller gave up on is cancelled at a legacy upstream with
        `notifications/cancelled`.** Under 2026-07-28 a closed stream is the cancellation; under
        2025-11-25 "Disconnection SHOULD NOT be interpreted as the client cancelling its request", so the
