@@ -76,5 +76,10 @@ Several agents often work on this repo at once. These rules keep their work from
   copy of a rule, complexity, unrequested scope, a missing lifecycle cell, a single-instance
   assumption (#1078), or drift after a rebase (the merge slot above). A new class goes into
   a class issue, and a new rule into these docs.
+- **Work review at each release cut,** beside the fix review. The coordinating session measures the time
+  from finished to merged, the CI time, the sweep rounds per PR, which angles and reviews found real bugs,
+  and the time spent waiting for the maintainer. It proposes at most three changes to these rules, each a
+  trial with a target number and an end date, and says of each earlier trial whether to keep, change or
+  drop it. The maintainer decides. Between releases, only what blocks several PRs at once is changed.
 - **A rule that can be checked mechanically becomes a test** (a registry walk, a source scan or a
   golden), not prose.
