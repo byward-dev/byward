@@ -171,4 +171,4 @@ they only add, so replicas still on the older version keep working during a roll
 minor versions, follow the [upgrade guide](upgrade.md): v0.10 needs every v0.9 replica stopped
 before its first replica starts. A
 database migrated by a newer version is refused by an older one: downgrading needs the backup taken
-before the upgrade.
+before the upgrade, restored only once every newer replica is stopped ([roll back](upgrade.md#roll-back)).

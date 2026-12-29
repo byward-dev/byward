@@ -10,7 +10,8 @@ a new image.
    each one with breaking changes. Each release's GitHub release notes have the full detail.
 2. **Back up the store** and keep the backup until you no longer need to roll back. A release that
    migrates the schema can't be rolled back without it.
-   - SQLite: copy the state directory, without the restore counter ([state](state.md#backups)).
+   - SQLite: stop byward, then copy the state directory, without the restore counter
+     ([state](state.md#backups)). A copy made while byward runs can miss writes or be inconsistent.
    - PostgreSQL: `pg_dump`, or your database service's backups
      ([PostgreSQL](postgres.md#backup-and-restore)).
    - The keys, the static clients file and your settings are backed up separately
@@ -37,13 +38,39 @@ sign in again.
 ### Roll back
 
 - **Without a schema migration** between the two versions, start the older image again.
-- **With a migration**, restore the backup from step 2 first: an older byward refuses a schema that a
-  newer one migrated. On SQLite, byward detects the restore at the next start; on PostgreSQL, run
-  `byward store new-epoch --yes` after the restore ([PostgreSQL](postgres.md#backup-and-restore)).
+- **With a migration**, the backup from step 2 has to be restored: an older byward refuses a schema that a
+  newer one migrated. Keep this order:
+  1. **Stop every replica of the newer version, and wait until all are gone.** One that is running, or
+     restarts, after the restore migrates the database again, and the older version then fails at every start.
+  2. Restore the backup. On PostgreSQL, restore into an empty database.
+  3. Start the older version.
+  4. On PostgreSQL, run `byward store new-epoch --yes` ([PostgreSQL](postgres.md#backup-and-restore)). On
+     SQLite, byward detects the restore at its start.
+
   Users then sign in again and answer the consent page again, and revocations made since the backup
-  are lost ([restore detection](state.md#restore-detection)).
+  are lost ([restore detection](state.md#restore-detection)). The commands for the Helm chart on PostgreSQL
+  are [below](#roll-back-the-helm-chart-on-postgresql).
 - **Remove the settings the older version doesn't know.** byward refuses an unknown `BYWARD_`
-  variable at startup (`unknown setting BYWARD_…`).
+  variable at startup (`unknown setting BYWARD_…`). `helm rollback` brings back the older release's values.
+
+### Roll back the Helm chart on PostgreSQL
+
+`byward` and `mcp` are the release and the namespace; [the names to replace](#v010-schema-migration-with-postgresql-stop-every-v09-replica-first)
+are those of the upgrade. First stop the newer version; the first command must list its pods:
+
+```sh
+kubectl -n mcp get pods -l app.kubernetes.io/instance=byward
+kubectl -n mcp scale deployment/byward --replicas=0 &&
+kubectl -n mcp wait --for=delete pod -l app.kubernetes.io/instance=byward --timeout=120s
+```
+
+Go on only once the wait has succeeded. Restore the backup into an empty database, find the older version's
+revision with `helm history byward -n mcp`, then start it:
+
+```sh
+helm rollback byward <revision> -n mcp --wait &&
+kubectl -n mcp exec deployment/byward -- byward store new-epoch --yes
+```
 
 ## v0.10: what applies to you
 
@@ -59,22 +86,33 @@ Back up the store in any case: v0.10 migrates its schema.
 | have an unusual path in `BYWARD_PUBLIC_URL` | [the public URL's path](#v010-a-public-url-whose-path-no-resource-can-have-stops-startup) |
 | pasted a client ID, claim, audience or resource name into a setting | [invisible characters](#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup) |
 | set `BYWARD_CLIENT_DENYLIST` | [non-ASCII hosts](#v010-a-client-denylist-entry-with-a-non-ascii-host-stops-startup) |
+| run byward under a seccomp profile of your own | [the child subreaper](#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper) |
 | script the consent page | [the confirmation box](#v010-allow-needs-the-consent-pages-confirmation-box) |
 | alert on byward's records | [alerts and log searches](#v010-alerts-and-log-searches-to-check) |
 
 ## v0.10: schema migration; with PostgreSQL, stop every v0.9 replica first
 
 **With PostgreSQL, stop every v0.9 replica before the first v0.10 replica starts: no rolling
-upgrade to v0.10.** The replicas' downtime is one restart. With the Helm chart on PostgreSQL, which
-rolls its replicas, scale the release to zero and wait until its pods are gone, then upgrade:
+upgrade to v0.10.** byward is down from the moment they stop until a v0.10 replica is ready, so have v0.10's
+`check --offline` pass first (step 3). With the Helm chart on PostgreSQL, which rolls its replicas, scale the
+release to zero and wait until its pods are gone, then upgrade:
 
 ```sh
+kubectl -n mcp get pods -l app.kubernetes.io/instance=byward
 kubectl -n mcp scale deployment/byward --replicas=0 &&
 kubectl -n mcp wait --for=delete pod -l app.kubernetes.io/instance=byward --timeout=120s &&
 helm upgrade byward oci://ghcr.io/byward-dev/charts/byward --version <new> -n mcp -f byward-values.yaml
 ```
 
-`byward` is the release's name in each command. The upgrade starts the replicas your values give again.
+**Replace the names with yours, and check that the first command lists your v0.9 pods.** With a label that
+matches nothing, `kubectl wait` succeeds at once, and v0.10 starts while v0.9 still runs.
+
+- **`mcp`** is the namespace.
+- **`byward` after `instance=` and after `helm upgrade`** is the release's name (`helm list -n mcp`).
+- **`deployment/byward`** is the Deployment. It has the release's name only if that contains `byward`; for any
+  other release it is `<release>-byward`, such as `deployment/acme-byward`.
+
+The upgrade starts as many replicas as your values give.
 
 SQLite goes from schema v11 to v12, and PostgreSQL from v8 to v9, on first start: both add the column
 `redeemed` to `grants`, so the cap on a user's grants counts sign-ins whose code was never redeemed
@@ -91,15 +129,17 @@ silently, end it: the user is signed out of a session in use.
 With the PostgreSQL store, the pool now drops a connection that does not answer its ping within 2
 seconds (`pool_ping_timeout`, unless the connection string sets one), so a failover's silent
 connections no longer keep the revocation list stale (#1180). A database whose ping takes 2 seconds
-or more now fails every store call, and byward fails at startup, where v0.9 ran slowly. If yours is
-that slow, set `pool_ping_timeout` in the connection string to a longer duration, or to `-1s` for
-none ([PostgreSQL](postgres.md)). `byward check --offline` connects to no database, so it can't report this.
+or more now fails every store call, where v0.9 ran slowly: byward fails at startup, and a running byward's
+requests fail for as long as the database is that slow. If yours can be, set `pool_ping_timeout` in the
+connection string to a longer duration, or to a negative one, such as `-1s`, for none
+([PostgreSQL](postgres.md)). `0`, which meant none on v0.9, now means the 2 seconds.
+`byward check --offline` connects to no database, so it can't report this.
 
-The replica's background store calls are bounded too: each revocation list sync ends at 5 seconds.
-A store whose revocation reads steadily took 5 to 30 seconds kept the list fresh on v0.9; it now
-fails at startup if a read takes 10 seconds or more (the first sync's bound, as before), and
-otherwise starts and then refuses every access token once the list is 30 seconds old. Both fail
-closed: speed up the database, or its network path, before upgrading.
+The replica's background store calls are bounded too: each revocation list sync ends at 5 seconds,
+and starting a new epoch after a restored database at 30.
+A store whose revocation reads steadily take 5 to 10 seconds kept the list fresh on v0.9. It now starts, and
+then refuses every access token once the list is 30 seconds old: speed up the database, or its network
+path, before upgrading. One that takes longer than 10 seconds fails at startup, as on v0.9.
 
 ## v0.10: the upstream no longer gets X-Real-IP and similar headers
 
@@ -119,7 +159,7 @@ header still carries byward's value.
 
 **In the other direction,** a browser client no longer gets an HTTP upstream's own `Permissions-Policy`,
 `Alt-Svc`, `Accept-CH`, `Critical-CH`, `Origin-Agent-Cluster`, `NEL`, `Report-To` or `Reporting-Endpoints` header
-(#1203): each acts on byward's whole origin. No setting brings them back; if you need one there, set it at the
+(#1203), nor its `Clear-Site-Data` (#1175): each acts on byward's whole origin. No setting brings them back; if you need one there, set it at the
 ingress in front of byward.
 
 ## v0.10: an isolated stdio process cannot change file metadata
@@ -135,7 +175,7 @@ Startup and `doctor` warn when an isolated command runs `npx` or `uvx`. Install 
 image and run it directly, as the [stdio guide](stdio-upstream.md#6-container-image) shows:
 `npm install -g <package>@<version>`, `uv tool install <package>==<version>` (or `uv pip install`),
 or `go build`, then set the command to the installed program. A server that changes the metadata of
-its own files while it runs gets the same error, in `{session_dir}` too. Measured on Linux 7.0:
+its own files while it runs, or uses io_uring, gets the same error, in `{session_dir}` too. Measured on Linux 7.0:
 
 | Fails | Works |
 |---|---|
@@ -151,7 +191,8 @@ can: startup warns and `doctor` fails. Docker's default profile allows the call.
 
 Build what the server needs, such as a venv or a clone, into the image. Where it must change file
 metadata while it runs, set `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, per resource or gateway upstream
-in a resources file: its processes stay isolated by Landlock, but can then change the mode and times of
+in a resources file (with isolation `off` it stops startup, as there is nothing to allow). Its processes stay
+isolated by Landlock, but can then change the mode and times of
 byward's key and secret files and of other users' session directories
 ([what that means](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
 
@@ -201,8 +242,23 @@ its calls are answered as unavailable. `byward check --offline` can't report it,
   take the key in a header, and configure that as its [upstream credential](upstream-credential.md).
   The key is then byward's, one for every user.
 
-To find out before you switch, send the upstream a `server/discover` request with the credential
-byward uses and no query: 401 or 403 means it is affected.
+To find out before you switch, send the upstream byward's own probe, from where byward runs, with the
+upstream's URL and the credential byward sends it (leave out that header if there is none):
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' https://upstream.example.com/mcp \
+  -H 'Authorization: Bearer <the upstream credential>' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"byward-gateway","version":"1"}}}}'
+```
+
+`200`, `400`, `404` or `405` is fine; `401` or `403` means the upstream is affected. That holds only for an
+upstream that checks nothing else: one that checks byward's
+[identity assertion](../reference/identity-assertion.md) or a user's On-Behalf-Of token answers this command
+`401` because it carries neither, and byward's probe carries both. Try such an upstream with v0.10 itself.
 
 ## v0.10: a subject claim that does not name one user stops startup
 
@@ -234,8 +290,9 @@ letters, digits, `-`, `.`, `_` and `~`, with no `%`-escape, no empty, `.` or `..
 equal to or under a path byward serves itself (`/.well-known`, `/authorize`, `/token`, `/metrics` and
 the others the [resources file reference](../reference/settings.md#resources-file) lists). Some such
 paths never worked: `/token` made startup panic, `/{x}` answered 401 on every one-segment path, and `/a%2Fb` was
-served at `/a/b` while its metadata named `/a%2Fb`. A path such as `/mcp` needs no change; one with
-another character is refused too, such as `;` path parameters, even where it worked. If startup now
+served at `/a/b` while its metadata named `/a%2Fb`. A path such as `/mcp` needs no change.
+**Others worked on v0.9 and are refused too:** one with another character, such as `/mcp;v=1`, `/mcp:1` or
+`/@team/mcp`, and one byward keeps for itself, such as `/metrics`, `/doctor/x` or `/assets/mcp`. If startup now
 refuses yours, choose a path of those characters, such as `/mcp`, and give clients the new URL: it is
 the resource they hold. The issuer and the IdP's redirect URI are built from the origin alone, so
 they stay.
@@ -286,9 +343,18 @@ your own say, ticks the box before Allow, or, if it posts the form itself, sends
 `action=allow`: without it byward shows the page again and the sign-in never finishes
 ([running byward](run-byward.md)).
 
+## v0.10: a seccomp profile must let byward become a child subreaper
+
+Only for a container seccomp profile of your own that allows `prctl` for listed options. On Linux byward
+now calls `prctl(PR_SET_CHILD_SUBREAPER)` before anything else, for every command and with an HTTP upstream too
+(#1183), and exits with `cannot make byward a child subreaper` when that is refused. Allow the option beside
+`PR_SET_DUMPABLE`, which v0.9 already needed. `byward check --offline` exits the same way, so run it under
+the same profile.
+
 ## v0.10: alerts and log searches to check
 
-Nothing stops, but these records change ([observability](../reference/observability.md)):
+Nothing stops, but these records change, some in a field you may already alert on or compute a success rate
+from ([observability](../reference/observability.md)):
 
 - **`upstream_omitted` and `byward_gateway_upstream_omitted_total`** have the reason `busy` for an
   upstream byward's own cap refused, which was `unavailable` (#1053).
@@ -302,7 +368,10 @@ Nothing stops, but these records change ([observability](../reference/observabil
   `downstream_token_refused` can repeat without a client's request. A gateway resource now asks a 2025-11-25
   upstream that refuses its `GET` again, up to 30 s apart, while the session lasts. The rule
   `BywardUpstreamRefusing` can fire for that ([upstream refusals](respond-to-alerts.md#upstream-refusals), #1238).
-- **`grant_revoked` with reason `grant_cap`** now also covers the cap of 20 unredeemed sign-ins (#1179).
+- **`authorization_refused`** has the new reason `unconfirmed`: Allow without the consent page's box ticked. The
+  page is shown again, so a user who then ticks it still signs in (#1178).
+- **`grant_revoked` with reason `grant_cap`,** and `byward_grants_evicted_total`, now also count sign-ins nobody
+  redeemed, ended by their cap of 20 (#1179).
 - **`tool_hidden`, `tool_name_long`, `prompt_hidden` and `resource_hidden`** stop after the first 1000
   names of a gateway resource on each replica, and one more (#1169).
 - **`stdio upstream processes are isolated with Landlock (ABI N)`**, the start line, goes on to name

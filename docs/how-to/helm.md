@@ -109,7 +109,9 @@ store:
 The chart then creates no PersistentVolumeClaim and uses the rolling update strategy. If the
 database's certificate comes from a private CA, give the CA as a ConfigMap (`caBundle`, below); the
 connection string then needs no `sslrootcert`. After restoring the database, run
-`kubectl -n mcp exec deployment/byward -- byward store new-epoch --yes`.
+`kubectl -n mcp exec deployment/byward -- byward store new-epoch --yes`. To go back to an older version,
+stop every replica before the restore
+([roll back the chart](upgrade.md#roll-back-the-helm-chart-on-postgresql)).
 
 ## 4. Ingress, TLS and the network policy
 

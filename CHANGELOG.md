@@ -17,6 +17,13 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Breaking
 
+- **The store's schema migrates, and with PostgreSQL there is no rolling upgrade** ([#1202](https://github.com/byward-dev/byward/pull/1202), [#1179](https://github.com/byward-dev/byward/issues/1179)).
+  On first start SQLite goes to schema v12 and PostgreSQL to v9, which add the column `grants.redeemed`.
+  **With PostgreSQL, stop every v0.9 replica before the first v0.10 one starts:** a v0.9 replica that
+  redeems a sign-in started at a v0.10 one does not mark it redeemed, so the user can be signed out of a
+  session in use. Back up the store first: v0.9 refuses to start on the migrated schema, so a rollback
+  needs the backup, restored once every v0.10 replica is stopped. See
+  [upgrading](docs/how-to/upgrade.md#v010-schema-migration-with-postgresql-stop-every-v09-replica-first).
 - **A CIMD client ID whose host is not ASCII is refused, and so is a client-denylist entry with one** ([#1188](https://github.com/byward-dev/byward/pull/1188), [#1172](https://github.com/byward-dev/byward/issues/1172)).
   A percent-encoded Unicode host, such as `https://g%C4%B0thub.com/client.json`, passed: its host
   was compared with `BYWARD_CIMD_TRUSTED_HOSTS` and `BYWARD_CIMD_ALLOWED_HOSTS` lowered, so `İ` matched
@@ -40,16 +47,18 @@ What changed in each byward release, for the operators who run it. The format fo
   One upstream process could rewrite the file, and the next process, another user's, would run it.
   Wherever Landlock is available, byward refuses a command, or an argument that is executable or named
   as a script or module (such as `.js`, `.py` or `.sh`), inside any isolated upstream's `:rw` extra
-  path. That holds for every upstream's command, one with isolation `off` included, and for another
-  resource's `:rw` path. `byward check --offline` reports it. A data file there, such as a database,
-  still works. See
+  path, a relative path and the value of a `--flag=value` argument included. That holds for every
+  upstream's command, one with isolation `off` included, and for another resource's `:rw` path.
+  `byward check --offline` reports it. A data file there, such as a database, still works. See
   [upgrading](docs/how-to/upgrade.md#v010-a-stdio-command-or-script-inside-a-rw-isolation-path-stops-startup).
 - **A public URL whose path no resource can have stops startup** ([#1195](https://github.com/byward-dev/byward/pull/1195), [#1174](https://github.com/byward-dev/byward/issues/1174)).
   `BYWARD_PUBLIC_URL`'s path is now checked as a resources file's `path` is: segments of letters,
   digits, `-`, `.`, `_` and `~`, with no `%`-escape, no empty, `.` or `..` segment, and not a path
-  byward serves itself, such as `/token` or `/.well-known/…`. Before, such a path made startup panic
-  (`/token`), answered 401 on every one-segment path (`/{x}`), or was served at another path than the one
-  advertised (`/a%2Fb`). `byward check --offline` reports it. See
+  byward serves itself, such as `/token` or `/.well-known/…`. Some such paths never worked:
+  `/token` made startup panic, `/{x}` answered 401 on every one-segment path, and `/a%2Fb` was served at
+  another path than the one advertised. **Others worked and now stop startup too,** such as `/mcp;v=1`,
+  `/mcp:1`, `/@team/mcp`, `/metrics`, `/doctor/x` and `/assets/mcp`: choose another path, such as `/mcp`,
+  and give clients the new URL. `byward check --offline` reports it. See
   [upgrading](docs/how-to/upgrade.md#v010-a-public-url-whose-path-no-resource-can-have-stops-startup).
 - **A subject claim that is a claim of the sign-in itself stops startup** ([#1212](https://github.com/byward-dev/byward/pull/1212), [#1106](https://github.com/byward-dev/byward/issues/1106)).
   `BYWARD_OIDC_SUBJECT_CLAIM` accepted `iss`, `aud`, `exp` and the other claims about the sign-in
@@ -69,7 +78,8 @@ What changed in each byward release, for the operators who run it. The format fo
   Landlock handles no metadata rights, so a process could change the mode, owner and times of any
   file of byward's uid it could name, byward's keys and another user's `{session_dir}` among them.
   The isolation launcher now installs a seccomp filter that refuses every such change with `EPERM`,
-  the process's own files included. A server installed at each start no longer starts under
+  the process's own files included, and changes to extended attributes and the use of io_uring, which
+  could make them unseen. A server installed at each start no longer starts under
   isolation: `npx -y` stops with `npm error code ECOMPROMISED` ("Lock compromised"), `uvx` with
   "Operation not permitted". Startup and `doctor` warn when an isolated command runs `npx` or
   `uvx`. A server that runs `git init`, `git clone` or `python -m venv`, or copies files with their
@@ -90,16 +100,19 @@ What changed in each byward release, for the operators who run it. The format fo
   script are still accepted, and so are the zero-width joiners some words need. See
   [upgrading](docs/how-to/upgrade.md#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup).
 - **A bare `?` or `#` at the end of the public URL or an upstream URL stops startup** ([#1275](https://github.com/byward-dev/byward/pull/1275), [#1259](https://github.com/byward-dev/byward/issues/1259)).
-  Both already refused a query or a fragment, but not an empty one: with
+  The public URL already refused a query or a fragment, and the upstream URL now does (#1170, above), but
+  neither check saw an empty one: with
   `BYWARD_PUBLIC_URL=https://mcp.example.com/mcp?` the protected resource metadata named the resource
   with the `?`. See
   [upgrading](docs/how-to/upgrade.md#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup).
-- **A PostgreSQL database that takes 2 s or more to answer a ping stops startup, and every background store call is bounded** ([#1186](https://github.com/byward-dev/byward/pull/1186), [#1180](https://github.com/byward-dev/byward/issues/1180)).
+- **A PostgreSQL database that takes 2 s or more to answer a ping stops startup and fails store calls, and every background store call is bounded** ([#1186](https://github.com/byward-dev/byward/pull/1186), [#1180](https://github.com/byward-dev/byward/issues/1180)).
   A PostgreSQL connection that goes silent, as after a failover, stopped the revocation list's sync,
   and with it every access token, for good. The pool's `pool_ping_timeout` is now 2 seconds unless the
   connection string sets one, so silent connections are given up quickly, and each background store
-  call ends at 5 seconds (the collection at 1 minute). A database that slow ran slowly before and now
-  fails at startup: set `pool_ping_timeout` longer, or to `-1s` for none. A store whose revocation
+  call ends at 5 seconds (the collection at 1 minute, starting a new epoch after a restore at 30 seconds).
+  A database that slow ran slowly before. Now byward fails at startup, and a running byward's store calls
+  fail while the database is that slow: set `pool_ping_timeout` longer, or to `-1s` for none. `0` means
+  the 2 seconds too. A store whose revocation
   reads take 5 to 10 seconds, which once kept the list fresh, now starts and then refuses every token
   once the list is 30 seconds old. `byward check --offline` connects to no database, so it can't report either. See
   [upgrading](docs/how-to/upgrade.md#v010-the-postgresql-pool-pings-within-2-s).
@@ -108,21 +121,38 @@ What changed in each byward release, for the operators who run it. The format fo
   speaks. byward took a 401 or 403 for a 2025-11-25 server's answer, and sent the probe with the
   query of the client whose request came first. It now takes a 401 or 403 for no answer, and sends no
   query. So an upstream is unavailable when something before it refuses a method it doesn't know, or
-  when it takes its key from the client's query. `byward check --offline` can't report it. See
+  when it takes its key from the client's query. Let `server/discover` through, or have it answered 400, 404
+  or 405, and have the upstream take its key in a header. `byward check --offline` can't report it. See
   [upgrading](docs/how-to/upgrade.md#v010-a-gateway-upstream-that-answers-the-version-probe-with-401-or-403-is-unavailable).
+- **An HTTP upstream no longer gets the client's `X-Real-IP` and similar headers** ([#1265](https://github.com/byward-dev/byward/pull/1265), [#1176](https://github.com/byward-dev/byward/issues/1176)).
+  byward removed `Forwarded` and `X-Forwarded-*` but passed on twenty-one other headers that claim a
+  client address, another URL or host, or another method, so a client could mislead an upstream that
+  believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `DO-Connecting-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
+  **Behind an ingress that sets `X-Real-IP` or `CF-Connecting-IP`, the upstream now sees no client
+  address from it:** use byward's own logs (the address comes from `X-Forwarded-For`, with
+  `BYWARD_TRUSTED_PROXIES` listing every proxy in front of byward) or the identity assertion instead. See
+  [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
+- **A script that answers the consent page must tick its box, or post `confirm=yes`** ([#1189](https://github.com/byward-dev/byward/pull/1189), [#1178](https://github.com/byward-dev/byward/issues/1178)).
+  Without it Allow shows the page again and the sign-in never finishes. MCP clients are not affected. Why is
+  under Security, "Allow on the consent page needs its confirmation box ticked". See
+  [upgrading](docs/how-to/upgrade.md#v010-allow-needs-the-consent-pages-confirmation-box).
+- **A seccomp profile that allows `prctl` only for listed options must list `PR_SET_CHILD_SUBREAPER`** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
+  On Linux byward makes itself a child subreaper before anything else, with an HTTP upstream too, and
+  exits when that is refused. A profile that refuses `prctl` altogether already stopped v0.9. See
+  [upgrading](docs/how-to/upgrade.md#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper).
 
 ### Added
 
 - **`BYWARD_STDIO_ISOLATION_FILE_METADATA`** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)), and
   `stdio-isolation-file-metadata` in a resources file: `refuse`, the default, or `allow`, for a stdio
-  server that must change file metadata while it runs. See "An isolated stdio process cannot change
-  file metadata" under Breaking.
+  server that must change file metadata while it runs. `allow` with isolation `off` stops startup. See
+  "An isolated stdio process cannot change file metadata" under Breaking.
 - **`upstream_omitted` and `byward_gateway_upstream_omitted_total` have the reason `busy`** ([#1211](https://github.com/byward-dev/byward/pull/1211), [#1053](https://github.com/byward-dev/byward/issues/1053)):
   a gateway resource's upstream left out of a list because byward's own cap refused it, its 64
   requests in flight or a full stdio process cap, before the upstream saw it. Both were
   `unavailable`, which still means the upstream's own failure, so an operator can now tell a cap to
-  raise from an upstream that is down. A new value in an existing closed set: a query or an alert on
-  `unavailable` no longer counts these.
+  raise from an upstream that is down. The reason of these changes from `unavailable` to `busy`: check
+  queries and alerts on `unavailable`, which no longer count them.
 - **A gateway resource hears a 2026-07-28 upstream's list changes** ([#1206](https://github.com/byward-dev/byward/pull/1206), [#1122](https://github.com/byward-dev/byward/issues/1122)).
   While a caller has a client stream open at a replica, that replica holds one `subscriptions/listen`
   to each 2026-07-28 HTTP upstream that serves the caller, and a `list_changed` the upstream sends on
@@ -153,7 +183,8 @@ What changed in each byward release, for the operators who run it. The format fo
   a `reason` made of `request_state_` and the client's `data.reason`: `request_state_unreadable` (tampered with, sealed by another key, or another gateway
   resource's), `request_state_other_caller`, `request_state_other_tool` or `request_state_expired`,
   and no upstream. An alert on `mcp_request_handled` failures now also counts these refusals. The
-  client's answer, a `-32602` over HTTP 200, is unchanged. Not breaking: the record gains information.
+  client's answer, a `-32602` over HTTP 200, is unchanged. An existing field changes value: check
+  alerts and success-rate queries on `mcp_request_handled`.
 - **A gateway call to an unavailable upstream is audited as a failure** ([#1268](https://github.com/byward-dev/byward/pull/1268), [#1252](https://github.com/byward-dev/byward/issues/1252)).
   Its `mcp_request_handled` record had `outcome` `success` and no `reason`, like a call that worked.
   It now has `outcome` `failure` and `reason` `upstream_unavailable`, or `busy` when byward's own cap
@@ -161,7 +192,8 @@ What changed in each byward release, for the operators who run it. The format fo
   `mcp_request_handled` failures now also counts these calls. The client's answer, over HTTP 200, is
   unchanged but for one rare case: a call that waited for its client's answer, whose result another
   replica passed back through the store and which cannot be opened, is answered that its upstream is
-  temporarily unavailable, not `-32602` expired. Not breaking: the record gains information.
+  temporarily unavailable, not `-32602` expired. An existing field changes value: check
+  alerts and success-rate queries on `mcp_request_handled`.
 - **A request the upstream refuses, times out on or exits on is audited as a failure** ([#1268](https://github.com/byward-dev/byward/pull/1268), [#1261](https://github.com/byward-dev/byward/issues/1261)).
   byward answers such a request itself, mostly over HTTP 200, and its `mcp_request_handled` record had
   `outcome` `success`, in direct and gateway mode. It now has `outcome` `failure` and `reason`
@@ -170,8 +202,8 @@ What changed in each byward release, for the operators who run it. The format fo
   `mcp_request_handled` failures may count more than before. The client's answer is unchanged but for one
   rare case: when the store fails as a client answers a waiting gateway call at the replica holding it,
   the client is told that the upstream is temporarily unavailable, not `-32602` expired. It may send the
-  same answer again, which works unless the store had taken the first one before it failed. Not breaking:
-  the record gains information.
+  same answer again, which works unless the store had taken the first one before it failed. An existing
+  field changes value: check alerts and success-rate queries on `mcp_request_handled`.
 
 ### Fixed
 
@@ -212,7 +244,8 @@ What changed in each byward release, for the operators who run it. The format fo
   Each `/token` and `/revoke` request from a DCR client using `private_key_jwt` with a `jwks_uri`
   fetched that URL again, so the client could make byward fetch it on demand, up to the per-address
   OAuth budget. The key set is now kept for a minute per client (at most 1,000 of them), so a client
-  causes at most one fetch a minute, and a key it adds, removes or replaces is seen within a minute.
+  causes at most one fetch a minute, and a key it adds, removes or replaces is seen within a minute. A
+  failed fetch is remembered as long, so that client is refused for up to a minute after one.
 - **A stdio answer stream quiet for 30 s after an event is no longer reset over HTTP/2** ([#1236](https://github.com/byward-dev/byward/pull/1236), [#1200](https://github.com/byward-dev/byward/issues/1200)).
   With TLS at byward, a stdio tool call that sent one event, such as a progress notification, and
   then worked silently for more than 30 s was reset with `INTERNAL_ERROR`, and its result was lost:
@@ -231,11 +264,13 @@ What changed in each byward release, for the operators who run it. The format fo
   with `upstream process exited`. byward now answers such a ping itself; in direct mode a client with a
   stream open still answers. The pings byward answers are not traffic, so such a server now stops by
   byward's idle timeout, not at its first ping.
-- **A stdio process's descendant in a session of its own ends with byward's shutdown** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
+- **On Linux, a stdio process's descendant in a session of its own is killed at byward's shutdown** ([#1219](https://github.com/byward-dev/byward/pull/1219), [#1183](https://github.com/byward-dev/byward/issues/1183)).
   byward kills process groups, so a descendant that called `setsid` outlived the shutdown. On Linux
   byward is now a child subreaper: such a descendant becomes byward's child when its parent ends,
   is reaped when it exits, and is killed at shutdown, which logs `killed upstream descendants outside
-  their process group`. It still outlives its own process's stop until then. byward spares a child it
+  their process group`. It still outlives its own process's stop until then, and byward can miss one when the
+  shutdown's deadline passes or a second stop signal ends it at once
+  ([Known gaps](docs/security-posture.md#known-gaps)). byward spares a child it
   had before it started, such as an entrypoint script's helper; what is handed to it later, as to PID 1
   of a container, ends with it. Run byward in a container, as PID 1 or under its init, or under systemd with
   `KillMode=mixed`, so a descendant also ends with byward when a shutdown cannot wait for it
@@ -300,7 +335,7 @@ What changed in each byward release, for the operators who run it. The format fo
     at most once per 30 seconds;
   - a session sealed for a 2025-11-25 client declares each `elicitation` mode its client declared as
     `{}`, not the client's own values, which a strict upstream could refuse.
-- **A client that stops reading no longer holds byward's handlers for as long as it likes** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1236](https://github.com/byward-dev/byward/pull/1236), [#1171](https://github.com/byward-dev/byward/issues/1171), [#1239](https://github.com/byward-dev/byward/issues/1239)).
+- **A client that stops reading holds byward's own answers, a gateway resource's and an HTTP/2 connection only for a bounded time** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1236](https://github.com/byward-dev/byward/pull/1236), [#1171](https://github.com/byward-dev/byward/issues/1171), [#1239](https://github.com/byward-dev/byward/issues/1239)).
   Only streams had a write deadline. With TLS at byward, an HTTP/2 client that granted no flow-control
   window, or stopped reading its connection, held every handler answering it, consent pages and
   refusals included, and a gateway's tool answers past the cap of 64 in flight. Now, on both listeners:
@@ -317,6 +352,9 @@ What changed in each byward release, for the operators who run it. The format fo
   large answer very slowly can lose its connection: on Linux over loopback, with TLS, 16 KiB frames and
   a 6 MiB answer, one that read 16 KiB a second lost it after 32 seconds, and one that read 32 KiB a
   second got the whole answer. The time of each answer is bounded, not how many a client can hold at once.
+  **Not closed:** a client that reads nothing of a large answer from a direct resource's upstream, but keeps
+  its connection open, still holds one of the resource's 64 in-flight slots until it disconnects, and one
+  user can hold all 64 ([Known gaps](docs/security-posture.md#known-gaps)).
 
 ### Security
 
@@ -347,14 +385,6 @@ What changed in each byward release, for the operators who run it. The format fo
   `unconfirmed`. Deny needs no tick. Remembered consent shows no page and is unchanged. A script
   that answers the consent page ticks the box, or posts `confirm=yes` with `action=allow`
   ([upgrading](docs/how-to/upgrade.md#v010-allow-needs-the-consent-pages-confirmation-box)).
-- **An HTTP upstream no longer gets the client's `X-Real-IP` and similar headers** ([#1265](https://github.com/byward-dev/byward/pull/1265), [#1176](https://github.com/byward-dev/byward/issues/1176)).
-  byward removed `Forwarded` and `X-Forwarded-*` but passed on twenty-one other headers that claim a
-  client address, another URL or host, or another method, so a client could mislead an upstream that
-  believes one. They are removed now, in any case and with `_` for `-`: `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`, `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Forwarded`, `Forwarded-For`, `X-Appengine-User-IP`, `CF-Pseudo-IPv4`, `Fly-Client-IP`, `DO-Connecting-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`.
-  **Behind an ingress that sets `X-Real-IP` or `CF-Connecting-IP`, the upstream now sees no client
-  address from it:** use byward's own logs (the address comes from `X-Forwarded-For`, with
-  `BYWARD_TRUSTED_PROXIES` listing every proxy in front of byward) or the identity assertion instead. See
-  [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
 - **Sign-ins nobody redeems no longer sign a user out, and abandoned ones no longer fill the
   browser with cookies** ([#1202](https://github.com/byward-dev/byward/pull/1202), [#1179](https://github.com/byward-dev/byward/issues/1179)). A third-party
   page could start about 100 silent sign-ins in a user's browser within 10 minutes; their grants
@@ -362,16 +392,15 @@ What changed in each byward release, for the operators who run it. The format fo
   evicted as `grant_cap`. Only redeemed grants count toward the 100 now, from their redemption, and
   unredeemed ones have a cap of 20 of their own: neither ends a grant of the other. Each sign-in a
   browser starts also expires its login cookies beyond the newest 4, so about 50 abandoned sign-ins
-  no longer push its Cookie header past the limit and get every request answered 431. SQLite
-  schema v12 and PostgreSQL schema v9 add the column `grants.redeemed`, migrated on first start.
-  **With PostgreSQL, stop every v0.9 replica before the first v0.10 one starts: no rolling upgrade.** See
-  [upgrading](docs/how-to/upgrade.md#v010-schema-migration-with-postgresql-stop-every-v09-replica-first).
+  no longer push its Cookie header past the limit and get every request answered 431. A sign-in ended by
+  the cap of 20 is audited as `grant_cap` and counted in `byward_grants_evicted_total` too. The schema
+  migration this needs is under Breaking.
 - **`byward doctor --json` escapes control and invisible characters** ([#1262](https://github.com/byward-dev/byward/pull/1262), [#1255](https://github.com/byward-dev/byward/issues/1255)).
   A bidirectional mark, a C1 control or an invisible character in what the IdP, or whatever answered
   at the public URL, sent was printed raw, so a terminal could show the report reordered or with
   text hidden. Each is now a JSON `\uXXXX` escape, as in the JSON log: the document decodes to the
   same text. `jq` decodes the escapes too, with or without `-r`, and prints the raw text; `jq -a`
-  keeps them escaped. The text report already escaped them.
+  keeps them escaped. The text report escapes them too, also new in this release (#1201, below).
 - **A gateway resource's cached lists age out, and its once-only warnings are capped** ([#1208](https://github.com/byward-dev/byward/pull/1208), [#1169](https://github.com/byward-dev/byward/issues/1169)).
   A caller's cached list of an upstream, up to 1000 items and 4 MiB, was dropped only past 10,000
   lists, so the cache grew with distinct callers and never shrank: a list is now dropped an hour
