@@ -37,11 +37,15 @@ func (e *env) holdRefresh(t *testing.T, f url.Values) heldRefresh {
 	first <- struct{}{}
 	real := e.b.cfg.IdP
 	e.b.cfg.IdP = refresherFunc{IdP: real, refresh: func(ctx context.Context, rt string) (*idp.Identity, idp.Tokens, error) {
-		h.calls <- rt
-		select {
+		hold := false
+		select { // before the send, which lets the next refresh start
 		case <-first:
-			<-gate.Done()
+			hold = true
 		default:
+		}
+		h.calls <- rt
+		if hold {
+			<-gate.Done()
 		}
 		return real.Refresh(ctx, rt)
 	}}
