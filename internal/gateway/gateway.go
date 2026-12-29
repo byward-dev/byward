@@ -262,7 +262,15 @@ func New(c Config) *Gateway {
 		g.relayed.ctx, g.relayed.stop = context.WithCancel(c.Lifetime)
 		wait := newBackoff(c.RetryFirst, c.RetryMax)
 		g.relayed.wg.Go(func() { // after a panic it goes on: no call parked here would get an answer given at another replica otherwise
-			for contain(g.relayed.ctx, c.Log, "", g.pickUp) != nil && pause(g.relayed.ctx, wait.failed()) {
+			began := time.Now()
+			for contain(g.relayed.ctx, c.Log, "", g.pickUp) != nil {
+				if time.Since(began) >= c.RetryMax { // no failure in a row, as a listener's (listening)
+					wait.reset()
+				}
+				if !pause(g.relayed.ctx, wait.failed()) {
+					return
+				}
+				began = time.Now()
 			}
 		})
 	}

@@ -832,7 +832,7 @@ func (x *exchange) close(err error) {
 		x.st.cancelLater(x.c, x.client, x.s, x.id)
 	}
 	if x.held {
-		x.held = false // released once, though a call that panicked while ending is ended again (resumeRelayed)
+		x.held = false // released once, though a call that panicked while ending is ended again (proceed)
 		x.st.release(x.s)
 	}
 }

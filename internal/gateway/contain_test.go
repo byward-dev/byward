@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/byward-dev/byward/internal/resource"
@@ -484,13 +485,56 @@ func TestALoopThatKeepsPanickingWaitsBetweenPanics(t *testing.T) {
 	}
 }
 
+// panicsLater is a relay whose TakeAnswers panics at once for the first three pick-ups, and 10 s into the
+// fourth. began is when each pick-up began.
+type panicsLater struct {
+	store.Relay
+	began []time.Time
+}
+
+func (r *panicsLater) Wakeups(ctx context.Context, owner string) <-chan struct{} {
+	r.began = append(r.began, time.Now())
+	return r.Relay.Wakeups(ctx, owner)
+}
+
+func (r *panicsLater) TakeAnswers(context.Context, string, time.Time, int) ([]store.RelayAnswer, error) {
+	if n := len(r.began); n < 4 || n == 4 && time.Since(r.began[3]) >= 10*time.Second {
+		panic("bug in TakeAnswers")
+	}
+	return nil, nil
+}
+
+// The pick-up backs off from RetryFirst up to RetryMax while it panics in a row; after one that ran for
+// RetryMax, it goes on after RetryFirst again.
+func TestThePickUpGoesOnSoonAfterAPanicThatIsNotInARow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := &panicsLater{Relay: memory.New()}
+		clock := fakeclock.New(time.Now())
+		start := time.Now()
+		g := legacyUpGateway(t, clock, &fakelegacy.Upstream{}, withRelay(t, clock, legacyRing(t), relay), func(c *Config) {
+			c.RelayPoll, c.RetryFirst, c.RetryMax = 100*time.Millisecond, time.Second, 4*time.Second
+		})
+		time.Sleep(20 * time.Second)
+		if err := g.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+		var at []time.Duration
+		for _, b := range relay.began {
+			at = append(at, b.Sub(start))
+		}
+		if want := []time.Duration{0, time.Second, 3 * time.Second, 7 * time.Second, 18 * time.Second}; !slices.Equal(at, want) {
+			t.Errorf("pick-ups began at %v, want %v", at, want)
+		}
+	})
+}
+
 // outside are the calls a goroutine makes outside contain, by the function that starts it, and why they
 // are there: each frees what the contained work held, or waits, and does no work of a request's.
 var outside = map[string]struct {
 	calls []string
 	why   string
 }{
-	"New":           {[]string{"pause", "wait.failed"}, "the pick-up waits before it goes on"},
+	"New":           {[]string{"time.Now", "time.Since", "wait.reset", "pause", "wait.failed", "time.Now"}, "the pick-up waits before it goes on"},
 	"catalogue":     {[]string{"req.r.Context", "g.c.Now", "lastGood"}, "after a panic, the list left in its place"},
 	"close":         {[]string{"ctx.Done"}, "it waits for a session still opening"},
 	"hold":          {[]string{"g.parks.take"}, "the park timer takes the call, whose end is contained"},
