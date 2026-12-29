@@ -66,7 +66,7 @@ func TestAMessageFromTheUpstreamRestartsTheIdleTimer(t *testing.T) {
 	if err := syscall.Kill(p.PID(), syscall.SIGUSR1); err != nil { // the fake reads on, and echoes
 		t.Fatal(err)
 	}
-	if got := string(<-p.Messages()); got != "late" {
+	if got := receive(t, p); got != "late" {
 		t.Fatalf("got %q, want late", got)
 	}
 	h.clk.Advance(time.Minute)

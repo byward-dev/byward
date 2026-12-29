@@ -55,7 +55,7 @@ type Config struct {
 	// log (security invariant 2). What the upstream itself writes to stderr is logged as written.
 	Env map[string]string // values may contain SessionDirPlaceholder
 
-	IdleTimeout     time.Duration // no stdin or stdout traffic for this long stops the process
+	IdleTimeout     time.Duration // no stdin or stdout traffic (countsAsTraffic) for this long stops the process
 	SpawnTimeout    time.Duration // the exec start must finish within this
 	KillGrace       time.Duration // wait after closing stdin, and again after SIGTERM
 	MaxMessageBytes int           // longest stdout line; a longer one stops the process
@@ -68,7 +68,7 @@ type Config struct {
 	// settings' one.
 	Resource string
 	// StreamIdleTimeout lets the caps evict a process whose only leases are streams (a legacy GET, a
-	// subscriptions/listen) once it has had no stdin or stdout traffic for this long; 0 never does,
+	// subscriptions/listen) once it has had no such traffic for this long; 0 never does,
 	// so such a process is kept however long it stays quiet.
 	StreamIdleTimeout time.Duration
 

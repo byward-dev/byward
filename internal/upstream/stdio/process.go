@@ -58,7 +58,7 @@ const (
 )
 
 // Process is one upstream process: newline-delimited JSON-RPC in on stdin and out on stdout,
-// relayed as bytes. Create it with Manager.Get.
+// relayed as bytes. The one message it looks at is a ping, which is no traffic. Create it with Manager.Get.
 type Process struct {
 	pid      int
 	log      *slog.Logger

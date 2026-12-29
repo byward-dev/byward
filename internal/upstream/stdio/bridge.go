@@ -377,6 +377,7 @@ type stream struct {
 	token string          // the request's progress token (progressKey); "" when it sent none
 	out   chan []byte     // messages to write
 	final chan []byte     // the request's response; nil for the GET stream
+	heard chan struct{}   // the upstream pinged, and the bridge answered (session.heard); nil for the GET stream
 	done  chan struct{}   // closed when the stream must end: the session ended or a newer GET replaced it
 	once  sync.Once
 
@@ -393,6 +394,7 @@ func newStream(id json.RawMessage) *stream {
 	st := &stream{id: id, out: make(chan []byte, streamBuffer), done: make(chan struct{})}
 	if id != nil {
 		st.final = make(chan []byte, 1)
+		st.heard = make(chan struct{}, 1)
 	}
 	return st
 }
@@ -521,6 +523,8 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 				unanswered()
 				return
 			}
+		case <-st.heard:
+			first.arrived()
 		case m := <-st.final:
 			answered := true
 			if initialize { // only here: parsing a large result just to relay it costs for nothing
@@ -780,6 +784,7 @@ func (s *session) route(msg []byte) {
 		return
 	}
 	if s.answerPings && isPing(env) {
+		s.heard()
 		s.p.pong(env.ID)
 		return
 	}
@@ -853,6 +858,21 @@ func (s *session) requestStream() *stream {
 		}
 	}
 	return s.posts[0]
+}
+
+// heard gives a ping the bridge answers the one effect it has on a request: as the first message of the
+// request it would have gone to, it ends that one's wait for its first answer (timeout.go), so a call
+// that works in silence is not timed out on an upstream that sends keep-alives.
+func (s *session) heard() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.posts) == 0 {
+		return
+	}
+	select {
+	case s.requestStream().heard <- struct{}{}:
+	default: // it has one to read already
+	}
 }
 
 // answered notes that the client answered the upstream's question id, whichever request carried it.

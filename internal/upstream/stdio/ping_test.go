@@ -88,16 +88,62 @@ func TestBywardAnswersAPingNoClientCouldAnswer(t *testing.T) {
 	}
 }
 
-// A ping for a client stream whose buffer is full is answered by byward, as nothing else would.
-func TestBywardAnswersAPingAFullStreamCannotTake(t *testing.T) {
-	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"} })
-	st := newStream(nil)
-	for range streamBuffer {
-		st.out <- []byte(`{}`)
+// In direct mode byward answers a ping that a client stream was there for and could not deliver, as
+// nothing else would.
+func TestBywardAnswersAPingTheClientsStreamCannotDeliver(t *testing.T) {
+	for name, lose := range map[string]func(*session, *stream){
+		"its buffer is full": func(s *session, st *stream) {
+			for range streamBuffer {
+				st.out <- []byte(`{}`)
+			}
+			s.route([]byte(keepalive))
+		},
+		"the client left before it was written": func(s *session, st *stream) {
+			s.route([]byte(keepalive))
+			s.clearListen(st)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"} })
+			st := newStream(nil)
+			lose(&session{p: h.get(t, "s1", alice), log: slog.New(h.log), getStream: st}, st)
+			h.saidOnStderr(t, "ping answered: "+pong)
+		})
 	}
-	s := &session{p: h.get(t, "s1", alice), log: slog.New(h.log), getStream: st}
-	s.route([]byte(keepalive))
-	h.saidOnStderr(t, "ping answered: "+pong)
+}
+
+// A ping counts as the first answer of the call it would have gone to, though byward answers it: a call
+// that works in silence for longer than the request timeout completes, as in direct mode.
+func TestAPingBywardAnswersEndsItsCallsWaitForAFirstAnswer(t *testing.T) {
+	b := timed(pinged(newBridge(t, nil), true))
+	a := asking{t, b, b.initialize(t, "alice")}
+	call := a.open("one", "hold")
+	b.saidOnStderr(t, "holding")
+	if !b.clk.armedAt(requestTimeout) {
+		t.Fatal("the call is not timed")
+	}
+	b.ping(t)
+	eventually(t, "the call to be timed no more", func() bool { return !b.clk.armedAt(requestTimeout) })
+	b.clk.Advance(2 * requestTimeout)
+	a.open("two", "release")
+	a.next("the call, released", call, `{"jsonrpc":"2.0","id":"one","result":"released"}`)
+	if n := b.loggedTimeouts(); n != 0 {
+		t.Errorf("%d timeouts logged, want none", n)
+	}
+}
+
+// A client's answer to a ping is a message to the process, so it is traffic, unlike byward's own.
+func TestAClientsAnswerToAPingIsTraffic(t *testing.T) {
+	b := newBridge(t, nil)
+	s := b.initialize(t, "alice")
+	p := b.process(t)
+	b.clk.Advance(time.Minute)
+	if res := b.post(t, "alice", s, `{"jsonrpc":"2.0","id":"keepalive","result":{}}`); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("the client's answer: status %d, want 202", res.StatusCode)
+	}
+	if got, want := p.lastTraffic(), b.clk.Now(); !got.Equal(want) {
+		t.Errorf("last traffic at %v, want %v", got, want)
+	}
 }
 
 // In direct mode a ping that a client can answer reaches it, and byward adds no answer of its own.

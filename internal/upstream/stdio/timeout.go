@@ -9,7 +9,8 @@ import (
 )
 
 // A request to a stdio upstream waits at most the request timeout (stdio-request-timeout,
-// ADR-0018 §7) for the upstream's first answer: its response, or the first message on its stream.
+// ADR-0018 §7) for the upstream's first answer: its response, or the first message on its stream, a ping
+// that the bridge answers in the client's place included (session.heard).
 // Once that arrives, the answer is not limited, as the relay's header timeout does not limit a
 // stream. A request that waits longer gets the relay's timeout answer, as the last message on its
 // stream; its process is not stopped and keeps serving its other requests.

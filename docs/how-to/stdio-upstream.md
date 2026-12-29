@@ -129,8 +129,9 @@ not traffic, nor is byward's answer to it, so a server with keepalive on stops b
 **Long-lived streams hold slots while they carry traffic.** A quiet stream gives up its process
 under a full cap once it has been quiet for `BYWARD_STDIO_STREAM_IDLE_TIMEOUT`, so idle streams
 cannot starve other users. Nothing is stopped while the caps have room. Traffic is any message the
-process reads or writes; the proxy's keep-alive comments do not count. Streams that keep carrying
-notifications, and long 2026-07-28 requests, still hold their slots: one user can hold up to
+process reads or writes, except a 2025-11-25 server's `ping` and byward's own answer to it; the
+proxy's keep-alive comments do not count. Streams that keep carrying notifications, and long
+2026-07-28 requests, still hold their slots: one user can hold up to
 `BYWARD_STDIO_MAX_PROCESSES_PER_USER` busy slots, and that many users together can fill
 `BYWARD_STDIO_MAX_PROCESSES`, after which everyone else gets `503`. With the defaults (8 and 64)
 that is 8 users. If your users keep busy streams open, raise the upstream limit or lower the

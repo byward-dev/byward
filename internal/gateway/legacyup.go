@@ -841,7 +841,7 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 	switch m.Method {
 	case "ping":
 		method, reason = m.Method, ""
-		body = response{Result: json.RawMessage(`{}`)}.withID(m.ID)
+		body = answer.Pong(m.ID)
 	case "elicitation/create":
 		method, reason = m.Method, why
 		switch why {
