@@ -31,7 +31,7 @@ const headerProtocolVersion = "MCP-Protocol-Version"
 
 const (
 	// streamBuffer is how many upstream messages wait for one slow HTTP stream; past it a
-	// notification is dropped and a request is answered with an error.
+	// notification is dropped and a request is answered by byward (undeliverable).
 	streamBuffer = 64
 	// maxOpenQuestions is how many unanswered questions of the upstream's one request keeps by id
 	// (stream.asked), so an upstream that floods them does not grow byward.
@@ -57,7 +57,7 @@ type BridgeConfig struct {
 	// (stdio-request-timeout); 0 never times one.
 	RequestTimeout time.Duration
 	// AnswerPings has the bridge answer every ping of the upstream's itself, for a gateway resource,
-	// whose core reads no stream of a call that waits for its user (#1272). Without it, a ping goes to
+	// whose core reads no stream of a parked call (#1272). Without it, a ping goes to
 	// the client, and the bridge answers only one that no stream can take.
 	AnswerPings bool
 }
@@ -427,8 +427,9 @@ const requestEnded = "request_ended"
 // transports, Session Management: the ID goes on the response carrying the InitializeResult), and
 // never a 404 the client would read as a legacy HTTP+SSE server (backwards compatibility). If the
 // upstream sent other messages first, the stream has already started with the ID; it is not held
-// back, since an upstream may wait for a ping to be answered. Either way, an initialize that ends
-// without a result stops the process, so the ID leads nowhere: the client gets 404 and starts again.
+// back, since in direct mode an upstream may wait for its client to answer a ping. Either way, an
+// initialize that ends without a result stops the process, so the ID leads nowhere: the client gets
+// 404 and starts again.
 func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id json.RawMessage, method string, initialize bool) {
 	// For initialize, every way out but a written result stops the process, unless the process is
 	// already ending or Send has armed its stop (stop says so), which keeps a crash logged as a crash.

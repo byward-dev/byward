@@ -503,7 +503,7 @@ func TestAQuietStreamsProcessIsEvictableOnceQuietForTheTimeoutUnlessTrafficARequ
 		{name: "quiet for the timeout is evictable", timeout: streamIdle},
 		{name: "traffic within the timeout keeps it", timeout: streamIdle, traffic: true, wantBusy: true},
 		{name: "a message with no reply within the timeout keeps it", timeout: streamIdle, send: true, wantBusy: true},
-		{name: "a ping within the timeout does not", timeout: streamIdle, ping: true},
+		{name: "a ping within the timeout leaves it evictable", timeout: streamIdle, ping: true},
 		{name: "a request in flight keeps it", timeout: streamIdle, request: true, wantBusy: true},
 		{name: "0 keeps quiet streams however long", timeout: 0, wantBusy: true},
 		{name: "ended streams no longer count, so a quiet request keeps it", timeout: streamIdle, ended: true, wantBusy: true},
@@ -553,7 +553,7 @@ func TestAQuietStreamsProcessIsEvictableOnceQuietForTheTimeoutUnlessTrafficARequ
 				if err := syscall.Kill(p.PID(), syscall.SIGUSR2); err != nil {
 					t.Fatal(err)
 				}
-				if got := receive(t, p); got != keepalive {
+				if got := receive(t, p, "after the signal to ping"); got != keepalive {
 					t.Fatalf("the process wrote %q, want its ping", got)
 				}
 				h.clk.Advance(time.Second)

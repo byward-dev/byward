@@ -4,8 +4,10 @@ package stdio
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -19,29 +21,13 @@ const (
 // ping has the fake upstream ping its client, without any message to it.
 func (b *bridgeHarness) ping(t *testing.T) {
 	t.Helper()
-	if err := syscall.Kill(b.process(t).PID(), syscall.SIGUSR2); err != nil {
-		t.Fatal(err)
-	}
+	b.signal(t, syscall.SIGUSR2)
 }
 
 // pinged is b as the bridge of a gateway resource's upstream, or of a direct resource's.
 func pinged(b *bridgeHarness, gateway bool) *bridgeHarness {
 	b.bridge.c.AnswerPings = gateway
 	return b
-}
-
-// process is the harness's one session's process.
-func (b *bridgeHarness) process(t *testing.T) *Process {
-	t.Helper()
-	b.bridge.mu.Lock()
-	defer b.bridge.mu.Unlock()
-	if len(b.bridge.sessions) != 1 {
-		t.Fatalf("%d sessions, want 1", len(b.bridge.sessions))
-	}
-	for _, s := range b.bridge.sessions {
-		return s.p
-	}
-	return nil
 }
 
 // byward answers a ping itself when no client could answer it in time: any ping of a gateway
@@ -119,9 +105,7 @@ func TestAPingBywardAnswersEndsItsCallsWaitForAFirstAnswer(t *testing.T) {
 	a := asking{t, b, b.initialize(t, "alice")}
 	call := a.open("one", "hold")
 	b.saidOnStderr(t, "holding")
-	if !b.clk.armedAt(requestTimeout) {
-		t.Fatal("the call is not timed")
-	}
+	b.awaitTimed(t)
 	b.ping(t)
 	eventually(t, "the call to be timed no more", func() bool { return !b.clk.armedAt(requestTimeout) })
 	b.clk.Advance(2 * requestTimeout)
@@ -129,6 +113,55 @@ func TestAPingBywardAnswersEndsItsCallsWaitForAFirstAnswer(t *testing.T) {
 	a.next("the call, released", call, `{"jsonrpc":"2.0","id":"one","result":"released"}`)
 	if n := b.loggedTimeouts(); n != 0 {
 		t.Errorf("%d timeouts logged, want none", n)
+	}
+}
+
+// A ping byward answers ends the wait of one call alone, the one it would have gone to: the oldest whose
+// user has no question open. A newer call is still timed. The older one is then as any call whose answer
+// has started: no longer timed, it ends with its session at the latest.
+func TestAPingBywardAnswersLeavesOtherCallsTimed(t *testing.T) {
+	b := timed(pinged(newBridge(t, nil), true))
+	a := asking{t, b, b.initialize(t, "alice")}
+	asked := a.open("asked", "ask")
+	a.next("the asking call", asked, question(1))
+	const apart = time.Second
+	older := a.open("older", "hold")
+	b.awaitTimed(t)
+	b.clk.Advance(apart)
+	newer := a.open("newer", "hold")
+	b.awaitTimed(t)
+	b.ping(t)
+	eventually(t, "the older call to be timed no more", func() bool { return !b.clk.armedAt(requestTimeout - apart) })
+	b.clk.Advance(requestTimeout)
+	if got, _ := newer.next(); !strings.Contains(got, `"upstreamTimeout":true`) {
+		t.Fatalf("the newer call got %q, want the timeout answer", got)
+	}
+	b.clk.Advance(2 * requestTimeout)
+	if n := b.loggedTimeouts(); n != 1 {
+		t.Fatalf("%d timeouts logged, want the newer call's alone", n)
+	}
+	b.endSession(t, a.s)
+	if got, _ := older.next(); !strings.Contains(got, "upstream process exited") {
+		t.Errorf("the older call got %q as its session ended, want an error", got)
+	}
+}
+
+// Pings that a call has not read yet do not hold up the messages after them: its handler may still be
+// sending the call to a process that reads nothing.
+func TestPingsNoCallHasReadYetDoNotBlockTheSession(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.Command = []string{fakeBin, "-mcp"} })
+	s := &session{p: h.get(t, "s1", alice), log: slog.New(h.log), posts: []*stream{newStream(json.RawMessage(`1`))}, answerPings: true}
+	routed := make(chan struct{})
+	go func() {
+		defer close(routed)
+		for range 2 {
+			s.route([]byte(keepalive))
+		}
+	}()
+	select {
+	case <-routed:
+	case <-time.After(guard):
+		t.Fatal("the second ping blocks the session's messages")
 	}
 }
 

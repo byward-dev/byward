@@ -87,28 +87,28 @@ func (r *stdioRig) start(ctx context.Context, method, sid string, body io.Reader
 	return w, done
 }
 
-// process is the one live process the cell started.
-func (r *stdioRig) process(t *testing.T) *Process {
+// process is the one live process the harness started.
+func (b *bridgeHarness) process(t *testing.T) *Process {
 	t.Helper()
 	var p *Process
-	eventually(t, "the cell's process", func() bool {
-		r.m.mu.Lock()
-		defer r.m.mu.Unlock()
+	eventually(t, "the harness's process", func() bool {
+		b.m.mu.Lock()
+		defer b.m.mu.Unlock()
 		p = nil
-		for _, e := range r.m.entriesLocked() {
+		for _, e := range b.m.entriesLocked() {
 			if e.p != nil {
 				p = e.p
 			}
 		}
-		return p != nil && len(r.m.entriesLocked()) == 1
+		return p != nil && len(b.m.entriesLocked()) == 1
 	})
 	return p
 }
 
-// signal sends sig to the process the cell started.
-func (r *stdioRig) signal(t *testing.T, sig syscall.Signal) {
+// signal sends sig to the process the harness started.
+func (b *bridgeHarness) signal(t *testing.T, sig syscall.Signal) {
 	t.Helper()
-	if err := syscall.Kill(r.process(t).pid, sig); err != nil {
+	if err := syscall.Kill(b.process(t).pid, sig); err != nil {
 		t.Fatal(err)
 	}
 }

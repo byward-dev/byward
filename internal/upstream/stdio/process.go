@@ -76,7 +76,7 @@ type Process struct {
 	mu       sync.Mutex
 	idle     Timer
 	held     int       // open leases; the idle timer does not run while any is held
-	traffic  time.Time // the last stdin or stdout message, or the start
+	traffic  time.Time // the last stdin or stdout message that countsAsTraffic, or the start
 	reaped   func()    // processOptions.reaped
 	chosen   bool      // stopped by byward's choice (idle, a cap, a session's end, shutdown), not a fault
 	timers   []Timer
@@ -332,7 +332,8 @@ func isPing(env mcpmessage.Envelope) bool {
 }
 
 // countsAsTraffic reports whether the upstream's message msg does: any but a ping, whose answer does
-// when a client sends it (Send). Only a message that holds the word is parsed for it.
+// when a client sends it (Send). Only a message that holds the word is parsed for it, so a ping that
+// spells it with JSON escapes still counts, and keeps its process from idling out.
 func countsAsTraffic(msg []byte) bool {
 	if !bytes.Contains(msg, []byte(`"ping"`)) {
 		return true

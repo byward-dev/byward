@@ -172,20 +172,20 @@ func call(t *testing.T, p *Process, msg string) string {
 	if err := p.Send(ctx, []byte(msg)); err != nil {
 		t.Fatalf("Send(%q): %v", msg, err)
 	}
-	return receive(t, p)
+	return receive(t, p, fmt.Sprintf("after %q", msg))
 }
 
-// receive returns the next stdout message.
-func receive(t *testing.T, p *Process) string {
+// receive returns the next stdout message; when says which one, for the failure.
+func receive(t *testing.T, p *Process, when string) string {
 	t.Helper()
 	select {
 	case got, ok := <-p.Messages():
 		if !ok {
-			t.Fatal("stdout closed, want a message")
+			t.Fatalf("stdout closed %s", when)
 		}
 		return string(got)
 	case <-time.After(guard):
-		t.Fatal("no message on stdout")
+		t.Fatalf("no message %s", when)
 		return ""
 	}
 }

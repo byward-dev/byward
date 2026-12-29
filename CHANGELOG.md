@@ -134,7 +134,7 @@ What changed in each byward release, for the operators who run it. The format fo
   The server doesn't say whose question it is, so it can still show under another call of the same user
   ([Known gaps](docs/security-posture.md#known-gaps)); the answer reaches the right question.
 - **A stdio upstream's keep-alive ping is answered when no client can answer it** ([#1272](https://github.com/byward-dev/byward/issues/1272)).
-  A 2025-11-25 server that pings its client got no answer while a gateway call waited for its user, and an
+  A 2025-11-25 server that pings its client got no answer while a gateway call was parked for its user, and an
   error when nothing was open. A server with keepalive on could then exit, and the user's answer failed
   with `upstream process exited`. byward now answers such a ping itself; in direct mode a client with a
   stream open still answers. The pings byward answers are not traffic, so such a server now stops by

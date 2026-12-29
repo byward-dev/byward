@@ -24,10 +24,16 @@ func timed(b *bridgeHarness) *bridgeHarness {
 	return b
 }
 
+// awaitTimed waits until a request's timer is armed, now: it is only once the request is sent.
+func (b *bridgeHarness) awaitTimed(t *testing.T) {
+	t.Helper()
+	eventually(t, "the request timeout to be armed", func() bool { return b.clk.armedAt(requestTimeout) })
+}
+
 // expire moves the fake clock past the request timeout once the request's timer is armed.
 func (b *bridgeHarness) expire(t *testing.T) {
 	t.Helper()
-	eventually(t, "the request timeout to be armed", func() bool { return b.clk.armedAt(requestTimeout) })
+	b.awaitTimed(t)
 	b.clk.Advance(requestTimeout)
 }
 

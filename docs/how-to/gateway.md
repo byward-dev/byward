@@ -59,7 +59,7 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   offered no roots or sampling, and elicitation only for a client that declares it: a 2026-07-28
   client's call parks, and a 2025-11-25 client gets it passed on in a sealed session (both below).
   An `elicitation/create` it was not offered gets `-32602`, and a `ping` its empty result (a stdio
-  upstream's at any time, also while a call waits for its user). Each replica that holds or adopts a session with a 2025-11-25
+  upstream's at any time, also while a call is parked). Each replica that holds or adopts a session with a 2025-11-25
   upstream tries to hold a `GET` stream in it, as the caller, to hear its `list_changed`, unless the
   upstream answers the `GET` with `405` or `404`, or is stdio: there the `GET` would keep the
   process from eviction while the session lasts (ADR-0036 §14 as amended). The upstream lets one replica at a time hold it: the

@@ -552,8 +552,8 @@ can be answered, a hanging one can't.
 
 A 2025-11-25 upstream may `ping` its client, and one with keepalive on may exit when no answer comes
 (the go-sdk does, at the first miss by default). byward passed each ping to a client stream. In a gateway
-resource nobody reads the stream of a call that waits for its user, so the ping went unanswered; with no
-stream open, in either mode, byward answered it with an error. Either way such an upstream exited.
+resource nobody reads the stream of a parked call, so the ping went unanswered; with no stream open, in
+either mode, byward answered it with an error. Either way such an upstream exited.
 
 | Mode | A client stream can take the ping | None can |
 |---|---|---|
@@ -569,7 +569,8 @@ would never idle out. A client's answer to a ping is a message to the process, a
 
 A ping byward answers still ends the wait of `BYWARD_STDIO_REQUEST_TIMEOUT` for the call it would have gone
 to, as its first message (ADR-0018 §7). Otherwise a gateway's call that works in silence past the timeout,
-which used to succeed on such a server, would fail.
+which used to succeed on such a server, would fail. That is one call: the oldest without an open question.
+Of two silent calls the second is still timed out, as before.
 
 - **The gateway keeps reading a waiting call's stream and answers pings only** — rejected: more state per
   waiting call, and it leaves the ping with nothing in flight.
