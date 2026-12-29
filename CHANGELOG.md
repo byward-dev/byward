@@ -232,8 +232,9 @@ What changed in each byward release, for the operators who run it. The format fo
   process exited), or `downstream_token_refused` when byward got no downstream token for it. An alert on
   `mcp_request_handled` failures may count more than before. The client's answer is unchanged but for one
   rare case: when the store fails as a client answers a waiting gateway call at the replica holding it,
-  the client is told that the upstream is temporarily unavailable, not `-32602` expired, and may send the
-  same answer again. Not breaking: the record gains information.
+  the client is told that the upstream is temporarily unavailable, not `-32602` expired. It may send the
+  same answer again, which works unless the store had taken the first one before it failed. Not breaking:
+  the record gains information.
 
 ### Security
 
