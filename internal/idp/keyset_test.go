@@ -222,7 +222,7 @@ func TestKeySetRefetchDeadlineEndsAHungFetch(t *testing.T) {
 	}
 }
 
-func TestKeySetCachedLookupIsNotBlockedByARefetch(t *testing.T) {
+func TestKeySetCachedLookupInAFreshSetIsNotBlockedByARefetch(t *testing.T) {
 	f := fakeidp.New(t, fakeidp.Generic)
 	js := newJWKSServer(t, f)
 	c := testClock()
@@ -233,15 +233,20 @@ func TestKeySetCachedLookupIsNotBlockedByARefetch(t *testing.T) {
 	}
 	release := js.hold(t)
 	c.Advance(MinJWKSRefresh)
+	waiting := make(chan struct{}, 2)
+	ks.onWait = func() { waiting <- struct{}{} }
 	missed := make(chan error, 1)
 	go func() { _, err := ks.Key(context.Background(), "rotated-away"); missed <- err }()
 	<-js.entered // the refetch is in flight and held
-	// A cached key is returned before ctx is looked at, so an already-cancelled context proves the
-	// lookup did not wait for the held refetch (it would return context.Canceled otherwise).
+	<-waiting    // by the caller of the absent key
+	// The cancelled context ends a wait at once, so a lookup that waits fails below instead of hanging.
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := ks.Key(cancelled, old); err != nil {
-		t.Fatalf("cached lookup waited for the refetch: %v", err)
+		t.Fatalf("cached lookup during a refetch: %v", err)
+	}
+	if len(waiting) != 0 {
+		t.Fatal("cached lookup waited for the refetch")
 	}
 	if n := js.done.Load(); n != 1 { // only the warm-up has finished: the refetch is still held
 		t.Fatalf("cached lookup returned after the held refetch ended (%d fetches done)", n)

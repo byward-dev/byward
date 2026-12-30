@@ -80,6 +80,7 @@ Back up the store in any case: v0.10 migrates its schema.
 |---|---|
 | use PostgreSQL | [stop every v0.9 replica first](#v010-schema-migration-with-postgresql-stop-every-v09-replica-first), [the pool's ping](#v010-the-postgresql-pool-pings-within-2-s) |
 | set `BYWARD_APP_TOKENS=entra` | [repeat recent revocations](#v010-repeat-recent-revocations-of-app-only-callers) |
+| use an OIDC IdP or a preset | [when the IdP moves its keys](#v010-restart-byward-when-an-oidc-idp-moves-its-signing-keys) |
 | have an HTTP upstream | [X-Real-IP and similar headers](#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers), [a query in its URL](#v010-a-query-or-fragment-in-the-upstream-url-stops-startup) |
 | have a stdio upstream | [file metadata](#v010-an-isolated-stdio-process-cannot-change-file-metadata) (`npx`, `uvx`), [nested](#v010-an-extra-path-inside-a-rw-extra-path-stops-startup) and [code](#v010-a-stdio-command-or-script-inside-a-rw-isolation-path-stops-startup) paths under `:rw` |
 | use gateway mode | [the version probe](#v010-a-gateway-upstream-that-answers-the-version-probe-with-401-or-403-is-unavailable) |
@@ -438,6 +439,17 @@ The hosted domains need `BYWARD_IDP=google`. Keep the same Google client:
 - `idp` is `google` instead of `oidc` in the audit stream and on the metrics: change alerts and dashboards that
   select it.
 - A sign-in under way during the restart has to be started again.
+
+## v0.10: restart byward when an OIDC IdP moves its signing keys
+
+Only with an OIDC IdP or a preset, not Entra. byward reads the IdP's discovery document once, so it learns of a new
+`jwks_uri` only at a restart (#1337). When an IdP moves its keys and the old URL stops answering, v0.10
+**refuses every token the IdP signs from 24 hours after the last successful key load,** until you restart byward:
+nobody can sign in, and no ID-JAG is accepted. In v0.9, tokens signed by a key byward had already loaded kept
+working. The change is the price of refusing a key the IdP withdrew (#1300).
+
+byward warns from the first failed load: watch the log for `reloading the IdP's signing keys failed`. Its `reason`
+gives the time the keys stop being used.
 
 ## v0.10: alerts and log searches to check
 

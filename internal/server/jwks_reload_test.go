@@ -1,13 +1,11 @@
 package server
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,32 +23,18 @@ type keyReloadCase struct {
 	mint func() string
 	// present gives the token to the proxy's public handler and returns the status.
 	present func(t *testing.T, tok string) int
-	refused int
-	// down has the IdP's JWKS answer 503.
-	down *atomic.Bool
-	logs *logsink.Buffer
+	refused int // the status for a token whose key is not listed
+	// unavailable is the status once the keys can no longer be used.
+	unavailable int
+	logs        *logsink.Buffer
 	// discovered says the keys' URL came from the discovery document, so a restart can find a new one.
 	discovered bool
 }
 
-// keysDown answers 503 for the JWKS while down is set.
-type keysDown struct {
-	next http.RoundTripper
-	down *atomic.Bool
-}
-
-func (k keysDown) RoundTrip(r *http.Request) (*http.Response, error) {
-	if k.down.Load() && strings.HasSuffix(r.URL.Path, "/keys") {
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}, nil
-	}
-	return k.next.RoundTrip(r)
-}
-
 func appTokenReload(t *testing.T) keyReloadCase {
 	t.Helper()
-	down := &atomic.Bool{}
 	p := newAppProxy(t, func(p *appProxy) []string {
-		idpHTTPClient = &http.Client{Transport: keysDown{oneShot{p.fake.Transport()}, down}} // newAppProxy restores it
+		idpHTTPClient = &http.Client{Transport: oneShot{p.fake.Transport()}} // newAppProxy restores it
 		return nil
 	})
 	p.up.Handler = func(w http.ResponseWriter, _ *http.Request) {
@@ -58,19 +42,14 @@ func appTokenReload(t *testing.T) keyReloadCase {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
 	}
-	return keyReloadCase{fake: p.fake, refused: http.StatusUnauthorized, down: down, logs: p.logs,
+	return keyReloadCase{fake: p.fake, refused: http.StatusUnauthorized, unavailable: http.StatusUnauthorized, logs: p.logs,
 		mint: func() string {
-			now := time.Now()
-			return p.fake.Mint(map[string]any{"iss": "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0", "aud": fixtureClientID, "tid": fixtureTenant,
-				"oid": p.withRole.ServicePrincipalID, "sub": p.withRole.ServicePrincipalID, "azp": p.withRole.ID, "ver": "2.0", "idtyp": "app",
-				"roles": []string{"MCP.Invoke"}, "iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(time.Hour).Unix()})
+			return p.fake.Mint(entraClaims(p.withRole.ServicePrincipalID, p.withRole.ID, time.Hour, nil))
 		},
 		present: func(t *testing.T, tok string) int {
 			t.Helper()
 			r := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-			r.Header.Set("Authorization", "Bearer "+tok)
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Accept", "application/json, text/event-stream")
+			r.Header = mcpHeader(tok)
 			w := httptest.NewRecorder()
 			p.public.ServeHTTP(w, r)
 			return w.Code
@@ -79,12 +58,11 @@ func appTokenReload(t *testing.T) keyReloadCase {
 
 func idJAGReload(t *testing.T) keyReloadCase {
 	t.Helper()
-	down := &atomic.Bool{}
 	orig := idpHTTPClient
-	idpHTTPClient = &http.Client{Transport: keysDown{oneShot{http.DefaultTransport}, down}}
+	idpHTTPClient = &http.Client{Transport: oneShot{http.DefaultTransport}}
 	t.Cleanup(func() { idpHTTPClient = orig })
 	e := newIDJAGEnv(t)
-	return keyReloadCase{fake: e.fake, refused: http.StatusBadRequest, down: down, logs: e.logs, discovered: true,
+	return keyReloadCase{fake: e.fake, refused: http.StatusBadRequest, unavailable: http.StatusServiceUnavailable, logs: e.logs, discovered: true,
 		mint: func() string {
 			now := time.Now()
 			return e.fake.MintWithHeader("RS256", fakeidp.TypIDJAG, map[string]any{"iss": e.fake.Issuer(), "sub": e.fake.User().Subject, "aud": oboPublic,
@@ -92,16 +70,13 @@ func idJAGReload(t *testing.T) keyReloadCase {
 		},
 		present: func(t *testing.T, tok string) int {
 			t.Helper()
+			// The form is redeem's, whose real connection would hold the fake clock.
 			form := url.Values{"grant_type": {registration.GrantJWTBearer}, "assertion": {tok}, "client_id": {agent}, "client_secret": {agentSecret}}
-			r := httptest.NewRequest(http.MethodPost, oboPublic+"/token", strings.NewReader(form.Encode()))
-			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			w := httptest.NewRecorder()
-			e.proxy.Public.Handler.ServeHTTP(w, r)
-			var body map[string]any
-			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || (body["access_token"] != nil) != (w.Code == http.StatusOK) {
-				t.Fatalf("/token: %d %v %v", w.Code, body["error"], err)
+			status, body := postForm(e.proxy.Public.Handler, oboPublic+"/token", form)
+			if (body["access_token"] != nil) != (status == http.StatusOK) {
+				t.Fatalf("/token: %d %v", status, body["error"])
 			}
-			return w.Code
+			return status
 		}}
 }
 
@@ -144,11 +119,12 @@ func TestTokensAreAcceptedForADayWhileTheIdPsKeysCannotBeReloaded(t *testing.T) 
 				if s := c.present(t, c.mint()); s != http.StatusOK {
 					t.Fatalf("setup: with the JWKS up: %d", s)
 				}
-				c.down.Store(true)
+				c.fake.Set(fakeidp.WithJWKSUnavailable(true))
 				time.Sleep(time.Until(loaded.Add(23 * time.Hour)))
 				if s := c.present(t, c.mint()); s != http.StatusOK {
 					t.Errorf("23 h after the last load: %d, want 200", s)
 				}
+				synctest.Wait() // the warning is written after the callers are served
 				warned := c.logs.String()
 				if !strings.Contains(warned, "reloading the IdP's signing keys failed") || !strings.Contains(warned, "are used until "+loaded.Add(24*time.Hour).UTC().Format(time.RFC3339)) {
 					t.Errorf("no warning that says when the keys stop being used:\n%s", warned)
@@ -157,10 +133,13 @@ func TestTokensAreAcceptedForADayWhileTheIdPsKeysCannotBeReloaded(t *testing.T) 
 					t.Errorf("the warning advises a restart: %v, want %v:\n%s", got, c.discovered, warned)
 				}
 				time.Sleep(time.Until(loaded.Add(24*time.Hour + time.Minute)))
-				if s := c.present(t, c.mint()); s == http.StatusOK {
-					t.Error("a day after the last load the token is still accepted")
+				if s := c.present(t, c.mint()); s != c.unavailable {
+					t.Errorf("a day after the last load: %d, want %d", s, c.unavailable)
 				}
-				c.down.Store(false)
+				if l := c.logs.String(); !c.discovered && !strings.Contains(l, `"reason":"keys_unavailable"`) {
+					t.Errorf("the app-only token's refusal is not recorded as keys_unavailable:\n%s", l)
+				}
+				c.fake.Set(fakeidp.WithJWKSUnavailable(false))
 				time.Sleep(time.Minute)
 				if s := c.present(t, c.mint()); s != http.StatusOK {
 					t.Errorf("once the JWKS answers again: %d, want 200", s)

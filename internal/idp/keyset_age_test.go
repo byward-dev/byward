@@ -20,9 +20,9 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 )
 
-// jwksURL is a JWKS in memory, for tests on synctest's clock: jwksServer's connections would keep
+// jwksTransport is a JWKS in memory, which asks to be cached for a day as Entra's does, for tests on synctest's clock: jwksServer's connections would keep
 // that clock from advancing. Its fields are set between lookups, never during one.
-type jwksURL struct {
+type jwksTransport struct {
 	keys   []jose.JSONWebKey
 	answer string        // when set, the body instead of the keys
 	down   bool          // answer 503
@@ -32,7 +32,7 @@ type jwksURL struct {
 	hits int
 }
 
-func (u *jwksURL) RoundTrip(r *http.Request) (*http.Response, error) {
+func (u *jwksTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	u.mu.Lock()
 	u.hits++
 	u.mu.Unlock()
@@ -52,25 +52,25 @@ func (u *jwksURL) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		body = string(b)
 	}
-	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Cache-Control": {"max-age=86400"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
-func (u *jwksURL) fetches() int {
+func (u *jwksTransport) fetches() int {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.hits
 }
 
 // withdraw removes kid from the JWKS.
-func (u *jwksURL) withdraw(kid string) {
+func (u *jwksTransport) withdraw(kid string) {
 	u.keys = slices.DeleteFunc(slices.Clone(u.keys), func(k jose.JSONWebKey) bool { return k.KeyID == kid })
 }
 
 // inKeySet runs do on a fake clock with a key set that has just loaded the keys a and b. Each fetch is
 // one request, never retried, of at most 5 s.
-func inKeySet(t *testing.T, do func(t *testing.T, ks *KeySet, u *jwksURL)) {
+func inKeySet(t *testing.T, do func(t *testing.T, ks *KeySet, u *jwksTransport)) {
 	t.Helper()
-	u := &jwksURL{}
+	u := &jwksTransport{}
 	for _, kid := range []string{"a", "b"} {
 		u.keys = append(u.keys, jose.JSONWebKey{Key: &fakeidp.NewCertificate(t).Key.PublicKey, KeyID: kid, Use: "sig"})
 	}
@@ -102,7 +102,7 @@ func keyState(ks *KeySet, kid string) string {
 // The hours are literals, as ADR-0011 and docs/reference/outbound-connections.md give them, so moving
 // JWKSReloadAge or MaxJWKSAge fails here.
 func TestKeySetReloadsAnHourOldSetAndDropsAWithdrawnKey(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		u.withdraw("a")
 		time.Sleep(time.Hour - time.Nanosecond)
 		if got := keyState(ks, "a"); got != "ok" || u.fetches() != 1 {
@@ -119,7 +119,7 @@ func TestKeySetReloadsAnHourOldSetAndDropsAWithdrawnKey(t *testing.T) {
 }
 
 func TestKeySetKeepsTheOldSetADayWhenReloadsFail(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		start := time.Now()
 		u.down = true
 		for _, tc := range []struct {
@@ -148,7 +148,7 @@ func TestKeySetKeepsTheOldSetADayWhenReloadsFail(t *testing.T) {
 // Every caller that comes while a slow reload runs waits for that one, until the fetch's own limit at
 // most, and is then served from the old set; the tries after it cost no caller any time.
 func TestASlowJWKSDelaysCallersOnceByAtMostOneFetch(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		time.Sleep(time.Hour)
 		u.delay = time.Hour // never answers in time
 		start := time.Now()
@@ -158,6 +158,9 @@ func TestASlowJWKSDelaysCallersOnceByAtMostOneFetch(t *testing.T) {
 				time.Sleep(time.Duration(i) * 100 * time.Millisecond)
 				if _, err := ks.Key(context.Background(), "a"); err != nil {
 					t.Errorf("caller %d: %v", i, err)
+				}
+				if d := time.Since(start); d != 5*time.Second {
+					t.Errorf("caller %d was served after %v, want 5s, when the running fetch ends", i, d)
 				}
 			})
 		}
@@ -178,10 +181,30 @@ func TestASlowJWKSDelaysCallersOnceByAtMostOneFetch(t *testing.T) {
 	})
 }
 
+func TestASetThatTurnsADayOldDuringTheWaitIsNoLongerUsed(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		time.Sleep(24*time.Hour - 2*time.Second)
+		u.delay = time.Hour
+		if got := keyState(ks, "a"); got != "unavailable" {
+			t.Fatalf("%s, want unavailable", got)
+		}
+	})
+}
+
+// The waits ADR-0011 gives: for the IdP's keys, and for a client's, whose fetches are not retried.
+func TestTheLongestWaitForAReloadIsTheDocumentedOne(t *testing.T) {
+	if d := NewFetcher(nil).budget(); d > 18*time.Second {
+		t.Errorf("the IdP's keys: %v, want at most 18s", d)
+	}
+	if d := (&Fetcher{Client: &http.Client{}}).budget(); d != 6*time.Second {
+		t.Errorf("a client's keys: %v, want 6s", d)
+	}
+}
+
 // Without the wait, the first token after a quiet time would be checked against the old set although
 // the JWKS answers again.
 func TestKeySetWaitsForAReloadAfterAQuietHourOfAnOutage(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		time.Sleep(time.Hour)
 		u.down = true
 		if got := keyState(ks, "a"); got != "ok" {
@@ -198,7 +221,7 @@ func TestKeySetWaitsForAReloadAfterAQuietHourOfAnOutage(t *testing.T) {
 
 // A failed reload for an unknown key, before the set was due, is not the due one's failure.
 func TestKeySetWaitsForItsDueReloadAfterAnEarlierFailure(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		time.Sleep(50 * time.Minute)
 		u.down = true
 		if got := keyState(ks, "other"); got != "unavailable" {
@@ -216,7 +239,7 @@ func TestKeySetWaitsForItsDueReloadAfterAnEarlierFailure(t *testing.T) {
 // Both kinds of reload share one limit, so a load for an unknown key must count as the age's too, or
 // a client sending unknown key IDs all the time could keep a withdrawn key in use.
 func TestUnknownKeyIDsCannotKeepAWithdrawnKeyInUse(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		start := time.Now()
 		for time.Since(start) < 59*time.Minute {
 			time.Sleep(10 * time.Second)
@@ -239,23 +262,41 @@ func TestUnknownKeyIDsCannotKeepAWithdrawnKeyInUse(t *testing.T) {
 	})
 }
 
+func TestADueSetAndUnknownKeyIDsShareOneFetchAMinuteDuringAnOutage(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		time.Sleep(time.Hour)
+		u.down = true
+		before := u.fetches()
+		for range 60 { // 10 minutes
+			if known, unknown := keyState(ks, "a"), keyState(ks, "other"); known != "ok" || unknown != "unavailable" {
+				t.Fatalf("known key %s, unknown key %s; want ok and unavailable", known, unknown)
+			}
+			time.Sleep(10 * time.Second)
+		}
+		if n := u.fetches() - before; n != 10 {
+			t.Fatalf("%d fetches in 10 minutes for both, want 10", n)
+		}
+	})
+}
+
 func TestALoadForAnUnknownKeyRestartsTheHour(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		time.Sleep(30 * time.Minute)
 		keyState(ks, "other")
+		u.withdraw("a")
 		time.Sleep(59 * time.Minute)
-		if keyState(ks, "a"); u.fetches() != 2 {
-			t.Fatalf("%d fetches 59 minutes after the last load, want 2", u.fetches())
+		if got := keyState(ks, "a"); got != "ok" || u.fetches() != 2 {
+			t.Fatalf("59 minutes after the last load: %s after %d fetches, want ok after 2", got, u.fetches())
 		}
 		time.Sleep(time.Minute)
-		if keyState(ks, "a"); u.fetches() != 3 {
-			t.Fatalf("%d fetches an hour after the last load, want 3", u.fetches())
+		if got := keyState(ks, "a"); got != "unknown" || u.fetches() != 3 {
+			t.Fatalf("an hour after the last load: %s after %d fetches, want unknown after 3", got, u.fetches())
 		}
 	})
 }
 
 func TestACallerWhoseContextEndsDuringADueReloadGetsTheCachedKey(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		time.Sleep(time.Hour)
 		u.delay = 4 * time.Second
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -275,7 +316,7 @@ func TestOnlyAKeySetReplacesTheKeys(t *testing.T) {
 		`{"keys":[]}`: "unknown",
 	} {
 		t.Run(answer, func(t *testing.T) {
-			inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+			inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 				time.Sleep(time.Hour)
 				u.answer = answer
 				if got := keyState(ks, "a"); got != want || u.fetches() != 2 {
@@ -292,7 +333,7 @@ func TestOnlyAKeySetReplacesTheKeys(t *testing.T) {
 }
 
 func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
-	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksURL) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		logs := &logsink.Buffer{}
 		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "what else to do")
 		lines := func() []map[string]any { return logsink.Records[map[string]any](t, logs.String()) }
@@ -301,6 +342,7 @@ func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 		time.Sleep(2 * time.Hour)
 		for range 3 {
 			keyState(ks, "a")
+			keyState(ks, "other")
 		}
 		time.Sleep(22 * time.Hour)
 		keyState(ks, "a")
@@ -316,6 +358,12 @@ func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 				t.Errorf("line %d: %v\nwant reason %q", i+1, got[i], want)
 			}
 		}
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
+		time.Sleep(time.Minute)
+		keyState(ks, "a")
+		if got = lines(); len(got) != 3 || !strings.HasSuffix(got[2]["reason"].(string), "unless a later try succeeds") {
+			t.Errorf("without a hint:\n%s", logs.String())
+		}
 	})
 }
 
@@ -323,7 +371,7 @@ func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 func TestAFailedFirstLoadIsNotLoggedAsAReload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logsink.Buffer{}
-		ks := NewKeySet(&Fetcher{Client: &http.Client{Transport: &jwksURL{down: true}}}, "https://idp.example/keys", time.Now)
+		ks := NewKeySet(&Fetcher{Client: &http.Client{Transport: &jwksTransport{down: true}}}, "https://idp.example/keys", time.Now)
 		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
 		if got := keyState(ks, "a"); got != "unavailable" || logs.String() != "" {
 			t.Fatalf("%s, logged %q; want unavailable and nothing logged", got, logs.String())

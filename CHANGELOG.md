@@ -369,8 +369,9 @@ What changed in each byward release, for the operators who run it. The format fo
   key stayed trusted until then or until a restart. This mattered for app-only tokens
   (`BYWARD_APP_TOKENS=entra`) and the ID-JAG grant. byward now loads the keys again every hour while in
   use. When that fails, it uses the ones it has until 24 hours after the last successful load, and logs a
-  warning with that time. If an OIDC IdP moves its keys to another URL, restart byward. The keys at a
-  client's `jwks_uri` follow the same rule, without the warning.
+  warning with that time. If an OIDC IdP moves its keys to another URL, restart byward
+  ([upgrading](docs/how-to/upgrade.md#v010-restart-byward-when-an-oidc-idp-moves-its-signing-keys)). The keys at
+  a client's `jwks_uri` follow the same rule, without the warning.
 - **A revoked Entra app-only token stays refused until it expires** ([#1296](https://github.com/byward-dev/byward/pull/1296), [#1295](https://github.com/byward-dev/byward/issues/1295)).
   With `BYWARD_APP_TOKENS=entra`, byward forgot a `revoke-user` or `revoke-all` after 61 minutes, though an
   app-only token can live longer: it was then accepted again until it expired. byward now keeps the revocation for

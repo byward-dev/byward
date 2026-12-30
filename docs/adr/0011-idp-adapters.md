@@ -121,7 +121,9 @@ token named a key byward didn't know, or until a restart. Now (`KeySet`, `intern
 1. **A set is loaded again once it is 1 hour old,** at its next use. A key it no longer lists is
    refused from then on.
 2. **When a reload fails, the old set is used until 24 hours after its last successful load.** After
-   that, checks fail as "keys unavailable", which can be retried, not as an invalid token.
+   that, sign-in, refresh and the ID-JAG grant fail as unavailable, which can be retried. An app-only
+   token gets 401 `invalid_token`, as before when the keys can't be fetched, with the audit reason
+   `keys_unavailable`.
 3. **Both numbers are Microsoft's advice for this cache:** "The time-to-live of keys in the cache
    should be configured to 24 hours, with refreshes happening every hour. This makes sure the system
    can respond quickly to keys being removed, but has enough cache duration to not be affected by
@@ -133,8 +135,8 @@ token named a key byward didn't know, or until a restart. Now (`KeySet`, `intern
 4. **The caller that finds the set due waits for the reload,** as does every caller that comes while it
    runs, since otherwise the first token after a quiet time would be checked against the old set. The
    wait ends with the fetch: at most 18 s for the IdP's keys (three tries of 5 s each and the pauses
-   between them), 5 s for a client's. After a failure, later tries run in the background and nobody
-   waits, unless none was made for an hour.
+   between them), 6 s for a client's. After a failure, later tries run in the background while the old
+   set is in use and nobody waits, unless none was made for an hour.
 5. **One limit of one load a minute covers both reasons to reload,** and a load for either restarts the
    hour. So unknown key IDs neither add fetches nor keep a withdrawn key in use.
 6. **An answer without a `keys` array is a failed reload.** An empty array is a set without keys: it
@@ -145,7 +147,7 @@ token named a key byward didn't know, or until a restart. Now (`KeySet`, `intern
    the client's document or, for a DCR client, after a minute. Only a failed reload of the IdP's keys is
    logged: a client could fill the log with its own.
 
-Other libraries, read at their latest release on 2026-12-30:
+Other libraries, read at their latest GitHub release on 2026-12-30:
 
 | Library | Loads the keys again after | When that fails |
 |---|---|---|
@@ -155,4 +157,4 @@ Other libraries, read at their latest release on 2026-12-30:
 | Microsoft.IdentityModel 8.25.0 | 12 hours | the current set stays |
 
 The discovery document, with the JWKS's URL, is still read once per process
-([known gaps](../security-posture.md#known-gaps)).
+([known gaps](../security-posture.md#known-gaps), #1337).

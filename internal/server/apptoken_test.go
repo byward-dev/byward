@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -207,14 +208,23 @@ func TestTheAppClientAllowlistComesFromItsSetting(t *testing.T) {
 	}
 }
 
+// entraClaims are the claims of an app-only Entra v2 token for byward with the role MCP.Invoke, issued
+// now to the service principal oid of the application azp and valid for life; other replaces or adds
+// claims. Tests sign them with the fake's Mint, which needs no connection.
+func entraClaims(oid, azp string, life time.Duration, other map[string]any) map[string]any {
+	now := time.Now()
+	c := map[string]any{"iss": "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0", "aud": fixtureClientID, "tid": fixtureTenant,
+		"oid": oid, "sub": oid, "azp": azp, "ver": "2.0", "idtyp": "app", "roles": []string{"MCP.Invoke"},
+		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(life).Unix()}
+	maps.Copy(c, other)
+	return c
+}
+
 // A user's delegated Entra token for the proxy's own scope is never accepted at the MCP endpoint:
 // users go through the broker (ADR-0022 Consequences).
 func TestAUsersEntraTokenIsRefusedAtTheMCPEndpoint(t *testing.T) {
 	p := newAppProxy(t, nil)
-	now := time.Now()
-	delegated := p.fake.Mint(map[string]any{"iss": "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0", "aud": fixtureClientID, "tid": fixtureTenant,
-		"oid": fakeidp.NewGUID(), "sub": "pairwise", "azp": p.withRole.ID, "ver": "2.0", "scp": "access_as_user", "idtyp": "user", "roles": []string{"MCP.Invoke"},
-		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(time.Hour).Unix()})
+	delegated := p.fake.Mint(entraClaims(fakeidp.NewGUID(), p.withRole.ID, time.Hour, map[string]any{"sub": "pairwise", "scp": "access_as_user", "idtyp": "user"}))
 	if res := p.mcp(t, delegated); res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("%d, want 401", res.StatusCode)
 	}

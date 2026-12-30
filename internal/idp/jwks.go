@@ -78,9 +78,10 @@ func (k *KeySet) LogFailedReloads(log *slog.Logger, hint string) {
 
 // Key returns the public key for kid ("" matches a set with a single key). A cached key is returned
 // without waiting, unless its set is due for a reload (awaitReload): then the caller waits for that
-// one, at most the Fetcher's budget, and gets the cached key if the reload fails or ctx ends first. If
-// the key is absent and the last fetch failed, or ctx ends while waiting for the refetch, the error
-// wraps ErrKeysUnavailable (and ctx.Err() in the latter case); otherwise it wraps ErrUnknownKey.
+// one, at most the Fetcher's budget, and gets the cached key if ctx ends first, or if the reload fails
+// and the set is not MaxJWKSAge old by then. If the key is absent and the last fetch failed, or ctx
+// ends while waiting for the refetch, the error wraps ErrKeysUnavailable (and ctx.Err() in the latter
+// case); otherwise it wraps ErrUnknownKey.
 func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) {
 	k.mu.Lock()
 	now := k.now()
@@ -152,22 +153,27 @@ func (k *KeySet) refetch(parent context.Context, done chan struct{}) {
 	defer cancel()
 	set, err := k.safeLoad(ctx)
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	k.tried, k.lastErr = k.now(), err
+	log, reason := k.log, ""
 	if err == nil {
 		k.keys, k.loaded = set, k.tried
 	} else {
-		k.warnFailedReload(parent)
+		reason = k.failedReload()
 	}
 	k.running = nil
 	close(done)
+	k.mu.Unlock()
+	// Logged without the lock, so a log output that blocks holds up no lookup.
+	if log != nil && reason != "" {
+		log.WarnContext(parent, "reloading the IdP's signing keys failed", "reason", reason, "error", err.Error())
+	}
 }
 
-// warnFailedReload logs that the reload that just failed leaves an old set in use, and until when, or
-// that the set is now too old. Caller holds k.mu.
-func (k *KeySet) warnFailedReload(ctx context.Context) {
-	if k.log == nil || k.loaded.IsZero() {
-		return
+// failedReload says for the log that the reload that just failed leaves an old set in use, and until
+// when, or that the set is now too old; "" when no set was ever loaded. Caller holds k.mu.
+func (k *KeySet) failedReload() string {
+	if k.loaded.IsZero() {
+		return ""
 	}
 	age, end := k.tried.Sub(k.loaded).Round(time.Second), k.loaded.Add(MaxJWKSAge)
 	use := "are used until " + end.UTC().Format(time.RFC3339)
@@ -178,7 +184,7 @@ func (k *KeySet) warnFailedReload(ctx context.Context) {
 	if k.hint != "" {
 		reason += "; " + k.hint
 	}
-	k.log.WarnContext(ctx, "reloading the IdP's signing keys failed", "reason", reason, "error", k.lastErr.Error())
+	return reason
 }
 
 // safeLoad is load for the background refetch: no HTTP handler's recover protects that
