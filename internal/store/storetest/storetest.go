@@ -1186,12 +1186,11 @@ func client(id string) store.Client {
 	return store.Client{ID: id, Metadata: []byte(`{"client_name":"` + id + `"}`), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}
 }
 
-// createClient stores c with the cap max, and returns the clients that made room for it.
-func createClient(t *testing.T, s store.Store, c store.Client, max int) []string {
+// createClient stores c with the cap max.
+func createClient(t *testing.T, s store.Store, c store.Client, max int) {
 	t.Helper()
-	evicted, err := s.CreateClient(ctx, c, max)
+	_, err := s.CreateClient(ctx, c, max)
 	must(t, err)
-	return evicted
 }
 
 func clientsEqual(a, b store.Client) bool {
