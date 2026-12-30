@@ -43,6 +43,8 @@ func TestHostOutsideAllowlistGets421(t *testing.T) {
 		"internal":            http.StatusMisdirectedRequest,
 		"evil.example":        http.StatusMisdirectedRequest,
 		"mcp.example.com:444": http.StatusMisdirectedRequest,
+		"internal:8080:443":   http.StatusMisdirectedRequest, // no host[:port], whatever its beginning (#1321)
+		"internal:8080:80":    http.StatusMisdirectedRequest,
 		"":                    http.StatusMisdirectedRequest,
 	}
 	for host, want := range cases {

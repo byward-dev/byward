@@ -146,7 +146,7 @@ func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
 		t.Fatal("a DCR client may use the jwt-bearer grant")
 	}
 
-	stored := store.Client{ID: DCRIDPrefix + "stored", CreatedAt: clock.Now().Add(-time.Hour), ExpiresAt: clock.Now().Add(time.Hour),
+	stored := store.Client{ID: storedID, CreatedAt: clock.Now().Add(-time.Hour), ExpiresAt: clock.Now().Add(time.Hour),
 		Metadata: []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code","` + GrantJWTBearer + `"]}`)}
 	if _, err := st.CreateClient(context.Background(), stored, 10); err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestAStoredRegistrationOverTheKeyLimitsStillResolves(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, st := newClock(), memory.New()
-			rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: keyedRegistration(keys), CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
+			rec := store.Client{ID: storedID, Metadata: keyedRegistration(keys), CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
 			if _, err := st.CreateClient(context.Background(), rec, 10); err != nil {
 				t.Fatal(err)
 			}
@@ -317,12 +317,27 @@ func brokenClients() *memstore.Store {
 	return s
 }
 
+// storedID is a client ID of the form the registry issues.
+const storedID = DCRIDPrefix + "c3RvcmVkLWNsaWVudC0wMQ"
+
+// An ID the registry can't have issued is an unknown client, with nothing asked of the store: PostgreSQL refuses a
+// NUL or a byte that is not UTF-8, which would read as a store outage (#1321).
+func TestAnIDTheRegistryNeverIssuedIsUnknownWithoutAStoreRead(t *testing.T) {
+	r := newDCR(brokenClients(), newClock().Now, 0)
+	for _, id := range []string{"", DCRIDPrefix, DCRIDPrefix + "\x00", DCRIDPrefix + "\xff", DCRIDPrefix + "unknown", storedID[1:], storedID + "A",
+		storedID[:len(storedID)-1], storedID[:len(storedID)-1] + "R", storedID + "==", storedID + "\n", "x" + storedID} {
+		if _, err := r.Client(context.Background(), id); !errors.Is(err, ErrUnknownClient) || errors.Is(err, ErrStoreUnavailable) {
+			t.Errorf("%q: %v, want an unknown client and no store read", id, err)
+		}
+	}
+}
+
 // A store failure is a store outage (ErrStoreUnavailable): never a refusal of the client, and never
 // the CIMD "metadata could not be fetched" (ErrUnavailable), which the broker answers differently.
 func TestAStoreFailureIsAStoreOutageNotARefusal(t *testing.T) {
 	r := newDCR(brokenClients(), newClock().Now, 0)
 	_, regErr := r.Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`))
-	_, lookupErr := r.Client(context.Background(), DCRIDPrefix+"x")
+	_, lookupErr := r.Client(context.Background(), storedID)
 	for name, err := range map[string]error{"register": regErr, "lookup": lookupErr} {
 		if !errors.Is(err, ErrStoreUnavailable) || errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnknownClient) {
 			t.Errorf("%s: %v, want ErrStoreUnavailable only", name, err)
@@ -438,7 +453,7 @@ func TestAStoredRegistrationThatCannotBeUsedIsUnknown(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := memory.New()
-			rec.ID, rec.CreatedAt = DCRIDPrefix+"stored", c.Now().Add(-time.Hour)
+			rec.ID, rec.CreatedAt = storedID, c.Now().Add(-time.Hour)
 			if _, err := st.CreateClient(context.Background(), rec, 10); err != nil {
 				t.Fatal(err)
 			}
@@ -472,7 +487,7 @@ func TestAStoredRegistrationsLookupErrorShowsItsRefusedRedirectURIWithoutItsUser
 				t.Fatal(err)
 			}
 			st := memory.New()
-			rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: meta, CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
+			rec := store.Client{ID: storedID, Metadata: meta, CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
 			if _, err := st.CreateClient(context.Background(), rec, 10); err != nil {
 				t.Fatal(err)
 			}

@@ -169,8 +169,8 @@ func ClientKeyFiles(lookup func(string) (string, bool)) []KeyFile {
 	return out
 }
 
-// errorHandler logs OpenTelemetry's errors in place of its default, which prints them to stderr as
-// they are. Through an environment proxy Go misread, an export error quotes the address Go dialled
+// errorHandler logs OpenTelemetry's errors, as shownError shows them, in place of its default, which prints them to
+// stderr as they are. Through an environment proxy Go misread, an export error quotes the address Go dialled
 // from the setting's credentials, so every error then says only envproxy.Cause.
 func errorHandler(log *slog.Logger, misread bool) otel.ErrorHandlerFunc {
 	return func(err error) {
@@ -178,7 +178,7 @@ func errorHandler(log *slog.Logger, misread bool) otel.ErrorHandlerFunc {
 			log.Warn(tracingError, "error", envproxy.Cause)
 			return
 		}
-		log.Warn(tracingError, "error", err)
+		log.Warn(tracingError, "error", shownError(err))
 	}
 }
 

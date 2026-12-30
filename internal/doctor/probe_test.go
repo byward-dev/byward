@@ -415,8 +415,8 @@ func TestSelfProbeFollowsDiscoveryToTheAssertionKey(t *testing.T) {
 		"the JWKS too large":                   {proxy{jwksKey: "k1", hugeJWKS: true}, "larger than", "pass this path through unchanged"},
 		"jwks_uri only in RFC 8414's document": {proxy{jwksKey: "k1", noOpenIDJWKS: true}, "does not name the issuer", "pass this path through unchanged"},
 		"jwks_uri logs may not show, moved":    {proxy{jwksKey: "k1", jwksMoved: true}, "/jwks/moved)", "pass this path through unchanged"},
-		"jwks_uri unreachable":                 {proxy{jwksKey: "k1", jwksURI: "http://127.0.0.1:1/.well-known/jwks.json"}, "cannot reach http://127.0.0.1:1/.well-known/jwks.json", "start the proxy"},
-		"jwks_uri that does not parse":         {proxy{jwksKey: "k1", jwksURI: "http://admin:SECRET/@x/jwks"}, `cannot reach <invalid URL>: parse "<invalid URL>": not a URL`, "start the proxy"},
+		"jwks_uri at another address":          {proxy{jwksKey: "k1", jwksURI: "http://127.0.0.1:1/.well-known/jwks.json"}, "names the jwks_uri http://127.0.0.1:1/.well-known/jwks.json, which is not on http://127.0.0.1:", "pass this path through unchanged"},
+		"jwks_uri that does not parse":         {proxy{jwksKey: "k1", jwksURI: "http://admin:SECRET/@x/jwks"}, "names the jwks_uri <invalid URL>, which is not on", "pass this path through unchanged"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := probeSigning(t, tc.p, "k1")[keysByDisco]
@@ -505,5 +505,30 @@ func TestSelfProbeOfAResourcesFileNamesEachResourceAndWantsNoRootMetadata(t *tes
 				t.Errorf("root metadata: %+v, want %s", root, c.status)
 			}
 		})
+	}
+}
+
+// The discovery document can come from something other than the proxy, so doctor fetches the keys it names only from
+// the public URL's own scheme, host and port (#1321).
+func TestSelfProbeFetchesTheKeysOnlyFromThePublicURLsOwnAddress(t *testing.T) {
+	asked := make(chan string, 10)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { asked <- r.URL.String() }))
+	t.Cleanup(elsewhere.Close)
+	got := probeSigning(t, proxy{jwksKey: "k1", jwksURI: elsewhere.URL + "/.well-known/jwks.json"}, "k1")[keysByDisco]
+	if got.Status != Fail || len(asked) != 0 {
+		t.Fatalf("%+v, %d requests to the other address; want fail and none", got, len(asked))
+	}
+}
+
+// Two URLs have one address when their scheme, host and port are the same, however each is written.
+func TestSameOriginComparesSchemeHostAndPort(t *testing.T) {
+	for url, want := range map[string]bool{
+		"https://mcp.example.com/jwks": true, "https://MCP.example.com:443/jwks": true,
+		"http://mcp.example.com/jwks": false, "https://mcp.example.com:8443/jwks": false, "https://other.example/jwks": false,
+		"https://mcp.example.com.other.example/jwks": false, "https://mcp.example.com@other.example/jwks": false, "/jwks": false, "https:///jwks": false, "": false, "%": false,
+	} {
+		if got := sameOrigin(url, "https://mcp.example.com"); got != want {
+			t.Errorf("sameOrigin(%q) = %v, want %v", url, got, want)
+		}
 	}
 }

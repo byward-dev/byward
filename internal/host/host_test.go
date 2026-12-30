@@ -211,11 +211,11 @@ func TestHasEdgeHyphenIsALeadingOrTrailingHyphenInAnyLabel(t *testing.T) {
 }
 
 // MatchKey is a Host header as the Host check compares it with an allowed host: as Canonical writes
-// it, without one default port, trimmed once; nothing else is folded.
+// it, without a default port that is its only port; nothing else is folded.
 func TestMatchKeyFoldsCaseAddressSpellingAndOneDefaultPortAndNothingElse(t *testing.T) {
 	for given, want := range map[string]string{
 		"MCP.example:80": "mcp.example", "127.1:443": "127.0.0.1", "[0:0::1]:443": "[::1]", "::1": "[::1]",
-		"[::1]:80:443": "[::1]:80", "mcp.example:8443": "mcp.example:8443",
+		"[::1]:80:443": "[::1]:80:443", "mcp.example:8080:443": "mcp.example:8080:443", "mcp.example:8080:80": "mcp.example:8080:80", "[::1]": "[::1]", "mcp.example:8443": "mcp.example:8443",
 		"x:0443": "x:0443", "x:": "x:", "ｘ": "ｘ", "x.": "x.",
 	} {
 		if got := MatchKey(given); got != want {

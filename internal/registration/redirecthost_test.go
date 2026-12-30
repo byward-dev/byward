@@ -66,7 +66,7 @@ func TestEachRegistrationPathAppliesTheRedirectHostRule(t *testing.T) {
 				t.Fatal(err)
 			}
 			st := memory.New()
-			rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: meta, CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
+			rec := store.Client{ID: storedID, Metadata: meta, CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
 			if _, err := st.CreateClient(context.Background(), rec, 10); err != nil {
 				t.Fatal(err)
 			}

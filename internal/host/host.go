@@ -263,14 +263,13 @@ func LoopbackAsWritten(h string) bool {
 
 // MatchKey is a host[:port] as a Host header is compared with an allowed host (ADR-0032 §2, class
 // B): Canonical (so 127.1 matches 127.0.0.1, and any spelling of an IPv6 address its shortest form),
-// without one default port (:443 or :80), trimmed once, so [::1]:80:443 is not [::1]. Two entries
+// without its default port (:443 or :80), so [::1]:80:443 is not [::1], and name:8080:443, which has no
+// one port, is not name:8080 (#1321). Two entries
 // with one MatchKey name the same host.
 func MatchKey(hostport string) string {
 	h := Canonical(hostport)
-	for _, p := range []string{":443", ":80"} {
-		if t, ok := strings.CutSuffix(h, p); ok {
-			return t
-		}
+	if _, port, _ := Split(h); port == ":443" || port == ":80" { // no port with an error
+		return strings.TrimSuffix(h, port)
 	}
 	return h
 }

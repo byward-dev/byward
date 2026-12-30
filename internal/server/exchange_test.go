@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -426,4 +430,33 @@ func (d discoveryDown) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}, Request: r}, nil
 	}
 	return d.next.RoundTrip(r)
+}
+
+// An IdP that answers the token exchange with the token byward sent gives the upstream nothing: the call fails, and
+// the user's own IdP token stays with byward (invariant 1, #1321).
+func TestAnExchangeAnsweredWithTheUsersOwnTokenReachesNoUpstream(t *testing.T) {
+	var tokenURL, sent string
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if form, _ := url.ParseQuery(string(body)); form.Get("grant_type") == fakeidp.GrantTokenExchange {
+			sent = form.Get("subject_token")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": sent, "token_type": "Bearer", "issued_token_type": fakeidp.TokenTypeAccessToken, "expires_in": 3600})
+			return
+		}
+		to, _ := url.Parse(tokenURL) // the sign-in's requests go on to the fake itself
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		(&httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) { p.Out.URL, p.Out.Host = to, "" }}).ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	e := newExchangeEnvWithKey(t, "oidc", nil, []string{"BYWARD_OBO_SCOPES=downstream-api"}, fakeidp.WithDiscoveryMember("token_endpoint", front.URL+"/token"))
+	tokenURL = e.fake.TokenURL("")
+	access := e.signIn(t)["access_token"].(string)
+	status, body := e.mcp(t, access, oboToolsCall, nil)
+	if sent == "" {
+		t.Fatal("byward asked for no token exchange")
+	}
+	if got := e.upstreamHeaders(); len(got) != 0 || strings.Contains(body, sent) || strings.Contains(e.logs.String(), sent) {
+		t.Fatalf("the call was answered %d with %d requests relayed; want none, and the IdP token in neither the answer nor the log", status, len(got))
+	}
 }

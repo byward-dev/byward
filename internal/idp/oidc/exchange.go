@@ -74,6 +74,10 @@ func (p *Provider) TokenExchange(ctx context.Context, _, idpToken string, req do
 		(tr.IssuedTokenType != "" && tr.IssuedTokenType != tokenTypeAccessToken) {
 		return downstream.Token{}, &idp.Error{Class: idp.Fatal, Err: errors.New("oidc: the token exchange returned no usable bearer access token with a lifetime")}
 	}
+	if tr.AccessToken == idpToken { // the user's own IdP token, which never goes to the upstream (invariant 1, #1321)
+		return downstream.Token{}, &idp.Error{Class: idp.Fatal, Err: errors.New("oidc: the token exchange returned the IdP token byward sent"),
+			OperatorHint: "the IdP answered the token exchange with the user's own token instead of one for " + req.Audience + ": check that it supports RFC 8693 token exchange for that audience"}
+	}
 	return downstream.Token{AccessToken: tr.AccessToken, ExpiresAt: tr.Tokens(p.cfg.Now()).Expiry}, nil
 }
 
