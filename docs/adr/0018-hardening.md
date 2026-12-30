@@ -1,6 +1,6 @@
 # ADR-0018: Hardening — Origin and Host checks, bounded HTTP, Rewrite-only proxying
 
-- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200; §6, #1176; §9, #1242), 2026-12-29 (§9, #1247); amended by ADR-0032 (§1–2)
+- Status: Accepted; amended 2026-11-06 (#102, #103, #105), 2026-11-07 (#167), 2026-11-14 (§13), 2026-11-27 (§9, #672), 2026-11-28 (§9, #710), 2026-12-18 (§6, #1111), 2026-12-27 (§6, #1175; §4, #1171), 2026-12-28 (§4, #1200; §6, #1176; §9, #1242), 2026-12-29 (§9, #1247; §6, #1203), 2026-12-30 (§6, #1305); amended by ADR-0032 (§1–2)
 - Date: 2026-11-06
 - Issue: #18 (F17)
 
@@ -337,3 +337,34 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
 - The relay drops these headers on successful, failed and streamed answers; the wired gateway test
   pins the client-facing answer too. The body, status, content type and unrelated response headers
   remain relayed as before.
+
+## Amendment 2026-12-30 (upstream headers that steer a proxy in front of byward, #1305)
+
+- **§6 reverse proxy, outbound:** a reverse proxy, a CDN or a cache in front of byward takes some response
+  headers as instructions from byward, whoever wrote them. An upstream's are dropped, on every answer and
+  stream of a direct resource:
+
+  | Header | What a front proxy does with it | Source |
+  |---|---|---|
+  | any name ending in `-Cache-Control` | Obeys it before `Cache-Control`. RFC 9213 gives `CDN-Cache-Control` to all CDNs and lets each cache have a field of its own, so the ending is the rule here, not a list of vendors, though by the RFC (§2.4) it is only a convention: `Cloudflare-CDN-Cache-Control`, `Vercel-CDN-Cache-Control`, `Netlify-CDN-Cache-Control`, `Akamai-Cache-Control`, `X-LiteSpeed-Cache-Control` | [RFC 9213 §2](https://www.rfc-editor.org/rfc/rfc9213#section-2); [Cloudflare](https://developers.cloudflare.com/cache/concepts/cdn-cache-control/), [Vercel](https://vercel.com/docs/caching/cache-control-headers), [Netlify](https://docs.netlify.com/build/caching/caching-overview/), [Akamai](https://www.akamai.com/blog/news/targeted-cache-control) |
+  | `X-Accel-*`, but for `X-Accel-Buffering` | nginx: caching time (`-Expires`), an internal redirect (`-Redirect`), the send rate (`-Limit-Rate`), the charset (`-Charset`) | [nginx, `proxy_ignore_headers`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ignore_headers) |
+  | `X-Sendfile`, `X-Sendfile2`, `X-LIGHTTPD-*` | Apache's mod_xsendfile and lighttpd: serve a file instead of the answer; lighttpd: the send rate | [mod_xsendfile](https://tn123.org/mod_xsendfile/), [lighttpd](https://redmine.lighttpd.net/projects/lighttpd/wiki/X-LIGHTTPD-send-file), [its source](https://github.com/lighttpd/lighttpd1.4/blob/master/src/http-header-glue.c) |
+  | `X-Reproxy-*` | H2O and Perlbal: serve another URL or a file instead | [H2O](https://h2o.examp1e.net/configure/reproxy_directives.html), [Perlbal](https://metacpan.org/dist/Perlbal/view/doc/reproxying.txt) |
+  | `X-LiteSpeed-*` | LiteSpeed: serve another URI (`-Location`), purge, tag or vary its cache | [cache](https://docs.litespeedtech.com/lscache/devguide/controls/), [redirect](https://docs.litespeedtech.com/lsws/redirect/) |
+  | `Edge-Control`, `Cf-Edge-Cache` | Akamai, and Cloudflare's APO: whether and how long to cache | [Akamai](https://techdocs.akamai.com/property-mgr/docs/know-caching), [Cloudflare](https://developers.cloudflare.com/automatic-platform-optimization/get-started/verify-apo-works/) |
+  | `Surrogate-Key`, `Cache-Tag`, `Edge-Cache-Tag`, `Netlify-Cache-Tag`, `Netlify-Cache-ID`, `Vercel-Cache-Tag`, `CDN-Tag`, `xkey`; `Netlify-Vary` | Which purges reach the stored answer; what the cache key holds | [Fastly](https://www.fastly.com/documentation/reference/http/http-headers/Surrogate-Key/), [Cloudflare](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-tags/), [Google](https://cloud.google.com/cdn/docs/invalidating-cached-content), [Akamai](https://techdocs.akamai.com/property-mgr/docs/cache-tag), [Netlify](https://docs.netlify.com/build/caching/caching-overview/), [Vercel](https://vercel.com/docs/caching/cdn-cache/purge), [bunny.net](https://bunny.net/docs/cdn/purge-cache), [Varnish](https://github.com/varnish/varnish-modules/blob/main/src/vmod_xkey.vcc) |
+  | `Cache-Groups`, `Cache-Group-Invalidation` | Which stored answers are invalidated together, and which this answer invalidates | [RFC 9875](https://www.rfc-editor.org/rfc/rfc9875.html) |
+  | `Fly-Replay*`, and the type `application/vnd.fly.replay+json` | Fly Proxy: sends the client's request again to another app or machine, and remembers to | [Fly](https://docs.fly.io/networking/dynamic-request-routing) |
+  | `Grip-*`, and the type `application/grip-instruct` | A GRIP proxy, such as Pushpin: holds the client's connection open and sends it what is published on a channel | [GRIP](https://pushpin.org/docs/protocols/grip/), [Pushpin's source](https://github.com/fastly/pushpin/blob/main/src/handler/instruct.cpp) |
+  | `Endpoint-Load-Metrics*` | Google's load balancer: how loaded byward is, by which it picks a backend | [Google](https://docs.cloud.google.com/load-balancing/docs/https/applb-custom-metrics) |
+  | `X-Envoy-Immediate-Health-Check-Fail`, `-Ratelimited`, `-Upstream-Canary`, `-Decorator-Operation` | Envoy: takes byward out of load balancing, stops retrying, changes its statistics and its spans' names | [Envoy, headers consumed from upstream](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/router_filter) |
+  | `Refresh` | A browser goes to another URL, as with the redirects the relay already refuses | [MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Refresh) |
+
+- **The two types become `application/octet-stream`,** since the instructions are then in the body, which the relay
+  never changes. No MCP answer has either.
+- **`X-Accel-Buffering` still passes:** a streaming server turns nginx's buffering off with it, and it changes
+  nothing beyond its own answer. So does `Vary`, a standard field that stores nothing beside byward's `no-store`.
+- **A 1xx and a trailer never carried them:** the relay lets only `Link` and the sealed `Mcp-Session-Id` through on
+  a 1xx, and no trailer. A gateway resource writes its answers' headers itself.
+- **A header name the operator chose in the front proxy** can't be known here. nginx and Envoy can be told to
+  ignore or remove headers, and that stays the operator's to do for such a name.

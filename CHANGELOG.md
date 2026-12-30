@@ -373,6 +373,16 @@ What changed in each byward release, for the operators who run it. The format fo
   The relay drops an upstream's `NEL`, `Report-To`, `Reporting-Endpoints`, `Origin-Agent-Cluster`,
   `Permissions-Policy`, `Accept-CH`, `Critical-CH` and `Alt-Svc` response headers. See
   [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
+- **An HTTP upstream cannot steer a reverse proxy, CDN or cache in front of byward** ([#1329](https://github.com/byward-dev/byward/pull/1329), [#1305](https://github.com/byward-dev/byward/issues/1305)).
+  Such a proxy takes some response headers as byward's own instructions. byward dropped the common cache headers
+  and passed on others, so a direct resource's upstream could have one user's answer stored, another URL or
+  file of that proxy served in an answer's place, or the client's request sent on to another server. byward now drops `X-Accel-*`, `X-Sendfile`, `X-Sendfile2`,
+  `X-LIGHTTPD-*`, `X-Reproxy-*`, `X-LiteSpeed-*`, every `*-Cache-Control` field, `Edge-Control`, `Cf-Edge-Cache`,
+  cache tags such as `Surrogate-Key` and `Cache-Tag`, `Cache-Groups`, `Cache-Group-Invalidation`, `Netlify-Vary`,
+  `Fly-Replay*`, `Grip-*`, `Endpoint-Load-Metrics*`, `Refresh`, the four `X-Envoy-*` headers Envoy obeys, and
+  replaces the `Content-Type` of Fly's and GRIP's instructions with `application/octet-stream`. `X-Accel-Buffering` still passes, since streaming servers need it. The full list with its
+  sources is in [ADR-0018](docs/adr/0018-hardening.md). See
+  [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
 - **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1270](https://github.com/byward-dev/byward/pull/1270), [#1176](https://github.com/byward-dev/byward/issues/1176)).
   With On-Behalf-Of, byward gives an upstream's token only to that upstream's process and its descendants.
   It pinned the process that asks, but not the processes between it and the upstream's: if one of those

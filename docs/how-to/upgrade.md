@@ -163,6 +163,12 @@ header still carries byward's value.
 (#1203), nor its `Clear-Site-Data` (#1175): each acts on byward's whole origin. No setting brings them back; if you need one there, set it at the
 ingress in front of byward.
 
+**A proxy, CDN or cache in front of byward** no longer gets the upstream's headers that steer it (#1305), such as
+`X-Accel-Redirect`, `X-Sendfile`, `X-Accel-Expires`, `Surrogate-Key`, `Cache-Tag`, `Cloudflare-CDN-Cache-Control`,
+`Fly-Replay` or `Grip-Hold`
+([the full list](../adr/0018-hardening.md)). If your upstream let that proxy serve a file, cache an answer, send
+the request on or hold the connection that way through byward, it must now send the answer itself: byward passes on only the body it sent, which may be empty. `X-Accel-Buffering` still passes.
+
 ## v0.10: an isolated stdio process cannot change file metadata
 
 Under stdio isolation (`BYWARD_STDIO_ISOLATION` `auto` with Landlock, or `on`), a seccomp filter

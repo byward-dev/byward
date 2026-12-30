@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -171,10 +172,11 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			dropTrailers(res)
 			dropOwnSetCookies(res.Header, o.cookies)
 			for k := range res.Header {
-				if strings.HasPrefix(k, "Access-Control-") {
+				if strings.HasPrefix(k, "Access-Control-") || steersFrontProxy(k) {
 					delete(res.Header, k)
 				}
 			}
+			neutralType(res.Header)
 			res.Header.Del("WWW-Authenticate")
 			// Strict-Transport-Security is the proxy's, from its public URL (#225): an upstream's
 			// would come first, or alone after an informational response, and browsers keep only the
@@ -185,8 +187,8 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 			res.Header.Del("Clear-Site-Data")
 			// Caching is the proxy's too: every MCP endpoint answer is Cache-Control: no-store, set
 			// before the relay runs (#811). ReverseProxy adds the upstream's headers beside the
-			// proxy's, so an upstream's own would arrive with it, and a cache that reads Expires, a
-			// targeted field (CDN-Cache-Control, RFC 9213) or Surrogate-Control could store the answer.
+			// proxy's, so an upstream's own would arrive with it, and a cache that reads Expires or
+			// Surrogate-Control could store the answer. steersFrontProxy has the caches' own fields.
 			for _, h := range upstreamCacheHeaders {
 				res.Header.Del(h)
 			}
@@ -546,7 +548,65 @@ func builtIn(n string) bool {
 // upstreamCacheHeaders are the response headers that tell a cache whether, or for how long, to store
 // an answer; the relay drops each of an upstream's (#811). Pragma is a request field (RFC 9111
 // §5.4), dropped all the same.
-var upstreamCacheHeaders = []string{"Cache-Control", "Expires", "Pragma", "CDN-Cache-Control", "Surrogate-Control"}
+var upstreamCacheHeaders = []string{"Cache-Control", "Expires", "Pragma", "Surrogate-Control"}
+
+// steersFrontProxy reports whether a reverse proxy, a CDN or a cache in front of byward takes the
+// response header named k, in canonical form, as an instruction, such as to store or purge an answer, to
+// serve another URL or file in its place, to send the client's request elsewhere, to slow the answer
+// down, or to take byward out of service (#1305). The relay drops an upstream's, since that proxy would
+// take it for byward's. ADR-0018, amendment 2026-12-30, has the source of each. X-Accel-Buffering passes: a streaming server turns nginx's
+// buffering off with it.
+func steersFrontProxy(k string) bool {
+	switch {
+	case k == "X-Accel-Buffering":
+		return false
+	case strings.HasSuffix(k, "-Cache-Control"): // by convention a targeted field: CDN-Cache-Control, or one cache's own (RFC 9213 §2.2, §2.4)
+		return true
+	}
+	return frontProxyHeaders[k] || slices.ContainsFunc(frontProxyPrefixes, func(p string) bool { return strings.HasPrefix(k, p) })
+}
+
+// frontProxyPrefixes start the headers of nginx, lighttpd, LiteSpeed, H2O and Perlbal, Fly Proxy, GRIP
+// proxies (Pushpin), and of Google's load balancer.
+var frontProxyPrefixes = []string{"X-Accel-", "X-Lighttpd-", "X-Litespeed-", "X-Reproxy-", "Fly-Replay", "Grip-", "Endpoint-Load-Metrics"}
+
+// frontProxyHeaders are the other headers steersFrontProxy names. Refresh is a browser's: it leaves the
+// answer for another URL, as the redirects the relay refuses do.
+var frontProxyHeaders = map[string]bool{"X-Sendfile": true, "X-Sendfile2": true, "Edge-Control": true, "Cf-Edge-Cache": true,
+	"Surrogate-Key": true, "Cache-Tag": true, "Edge-Cache-Tag": true, "Netlify-Cache-Tag": true, "Vercel-Cache-Tag": true, "Cdn-Tag": true, "Xkey": true,
+	"Cache-Groups": true, "Cache-Group-Invalidation": true,
+	"Netlify-Cache-Id": true, "Netlify-Vary": true,
+	"X-Envoy-Immediate-Health-Check-Fail": true, "X-Envoy-Ratelimited": true, "X-Envoy-Upstream-Canary": true, "X-Envoy-Decorator-Operation": true,
+	"Refresh": true}
+
+// instructionTypes are the media types that make a front proxy read an answer's body as such
+// instructions: Fly Proxy's replay, and a GRIP proxy's hold.
+var instructionTypes = []string{"application/vnd.fly.replay+json", "application/grip-instruct"}
+
+// neutralType removes each Content-Type of h that is one of instructionTypes, as dropOwnSetCookies
+// removes a cookie. No MCP answer has one. When none is left it is application/octet-stream: without a
+// type, net/http guesses one or not by whether the body or ReverseProxy's flush comes first. The type is
+// not read with mime.ParseMediaType, which gives none for a value that repeats a parameter: a value goes
+// when any part of it between commas starts with such a type, quoted or not, whatever follows.
+func neutralType(h http.Header) {
+	instructs := func(part string) bool {
+		part = strings.TrimLeft(part, " \t\"")
+		return slices.ContainsFunc(instructionTypes, func(t string) bool { return strings.HasPrefix(part, t) })
+	}
+	sent := h["Content-Type"]
+	kept := make([]string, 0, len(sent))
+	for _, v := range sent {
+		if !slices.ContainsFunc(strings.Split(strings.ToLower(v), ","), instructs) {
+			kept = append(kept, v)
+		}
+	}
+	if len(kept) < len(sent) {
+		if len(kept) == 0 {
+			kept = []string{"application/octet-stream"}
+		}
+		h["Content-Type"] = kept
+	}
+}
 
 // upstreamOriginHeaders carry reporting, browser policy, client hints or alternative routing for an origin.
 var upstreamOriginHeaders = []string{

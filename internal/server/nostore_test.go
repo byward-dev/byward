@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// cacheHeaders are the response headers, besides Cache-Control, that tell a cache to store an answer:
-// relay.upstreamCacheHeaders without Cache-Control, as literals so the test cannot follow a change there.
+// cacheHeaders are response headers, besides Cache-Control, that tell any cache or CDN to store an answer,
+// as literals so the test cannot follow a change in the relay. steeringHeaders has one product's own.
 var cacheHeaders = []string{"Expires", "Pragma", "CDN-Cache-Control", "Surrogate-Control"}
 
 // wantNoStore fails unless res says Cache-Control: no-store, once, and nothing else a cache reads.
