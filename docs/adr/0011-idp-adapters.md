@@ -197,5 +197,5 @@ ID-JAG issuer of its own (ADR-0034 §2):
    Rejected: keeping the endpoint in the cookie, which would send the code to an endpoint the IdP has left.
 
 Of the libraries above, Microsoft.IdentityModel 8.25.0 also reads the document and the keys together, every 12 hours by
-default and when a token can't be validated.
+default and when a token's key, signature or issuer doesn't match.
 go-oidc v3.22.0 reads the document once, when its provider is made.

@@ -111,7 +111,13 @@ func authURL(t *testing.T, p *Provider) string {
 func TestTheEndpointsFollowAChangedDocumentAfterAnHour(t *testing.T) {
 	ctx := context.Background()
 	for name, first := range map[string]func(e *agedEnv, back url.Values, held idp.Tokens) error{
-		"a sign-in's start": func(e *agedEnv, _ url.Values, _ idp.Tokens) error { _, err := e.p.AuthCodeURL(ctx, login); return err },
+		"a sign-in's start": func(e *agedEnv, _ url.Values, _ idp.Tokens) error {
+			u, err := e.p.AuthCodeURL(ctx, login)
+			if err == nil && !strings.HasPrefix(u, e.fake.Issuer()+"/moved/authorize?") {
+				err = fmt.Errorf("it starts at %s, not at the moved endpoint", u)
+			}
+			return err
+		},
 		"a callback": func(e *agedEnv, back url.Values, _ idp.Tokens) error {
 			_, _, err := e.p.Callback(ctx, back, login)
 			return err
@@ -149,7 +155,7 @@ func TestTheEndpointsFollowAChangedDocumentAfterAnHour(t *testing.T) {
 			if got := authURL(t, e.p); got != moved {
 				t.Errorf("a sign-in then starts at %s, want %s", got, moved)
 			}
-			onlyChange(t, e, "authorization_endpoint is now "+moved+"; token_endpoint has another query, still at "+e.fake.TokenURL("")) // logs show no query
+			onlyChange(t, e, "authorization_endpoint is now "+moved+"; token_endpoint changed in a part not shown here: "+e.fake.TokenURL("")) // its query
 		})
 	}
 }
@@ -195,6 +201,9 @@ func TestARefusedOrUnreadableDocumentLeavesTheOldOneInUse(t *testing.T) {
 			lines := logsink.Records[map[string]any](t, e.logs.String())
 			if len(lines) != 1 || lines[0]["level"] != "WARN" || !strings.Contains(fmt.Sprint(lines[0]["error"]), tc.want) || !strings.Contains(fmt.Sprint(lines[0]["reason"]), "read 1h0m0s ago") {
 				t.Errorf("want one warning with the age and %q:\n%s", tc.want, e.logs.String())
+			}
+			if strings.Contains(e.logs.String(), "u:p") {
+				t.Errorf("the log shows an endpoint's user information:\n%s", e.logs.String())
 			}
 			// A good document is taken at the next try, which nobody waits for after a failure.
 			e.idp.setDown(false)

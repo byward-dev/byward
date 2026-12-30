@@ -166,8 +166,8 @@ func changes(old, next *metadata) []string {
 	for i, e := range next.endpoints() {
 		switch shown := logging.URL(e.url); {
 		case e.url == was[i].url:
-		case shown == logging.URL(was[i].url): // logs show no query
-			c = append(c, e.name+" has another query, still at "+shown)
+		case shown == logging.URL(was[i].url): // its query, for one, which logs don't show
+			c = append(c, e.name+" changed in a part not shown here: "+shown)
 		default:
 			c = append(c, e.name+" is now "+shown)
 		}
