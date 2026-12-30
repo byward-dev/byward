@@ -142,8 +142,9 @@ token named a key byward didn't know, or until a restart. Now (`KeySet`, `intern
 6. **An answer without a `keys` array is a failed reload.** An empty array is a set without keys: it
    withdraws them all, and the next token brings another load a minute later.
 7. **The JWKS's `Cache-Control` is ignored.** Entra sends `max-age=86400`, which would make the reload
-   daily. Each fetch sends `Cache-Control: no-cache`, so that a cache on the way, such as a
-   TLS-inspecting proxy's, asks the IdP instead of answering with an old set.
+   daily. Each fetch sends `Cache-Control: no-cache`, so that a cache on the way that honours it, as
+   Squid does, asks the IdP instead of answering with an old set. nginx and Varnish ignore it unless
+   configured otherwise: behind such a cache a withdrawn key passes for as long as the cache keeps the set.
 8. **The same rule holds for a client's `jwks_uri`** (ADR-0008 §2, §4), where a set is also dropped with
    the client's document or, for a DCR client, after a minute. Only a failed reload of the IdP's keys is
    logged: a client could fill the log with its own.

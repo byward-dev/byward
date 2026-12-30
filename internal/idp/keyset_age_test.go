@@ -21,7 +21,8 @@ import (
 )
 
 // jwksTransport is a JWKS in memory, which asks to be cached for a day as Entra's does, for tests on
-// synctest's clock: jwksServer's connections would keep that clock from advancing. Its fields are set between lookups, never during one.
+// synctest's clock: jwksServer's connections would keep that clock from advancing. Its fields are set
+// between lookups, never during one.
 type jwksTransport struct {
 	keys   []jose.JSONWebKey
 	answer string        // when set, the body instead of the keys
@@ -399,41 +400,29 @@ func TestAFailedFirstLoadIsNotLoggedAsAReload(t *testing.T) {
 	})
 }
 
-// lockLog is a log handler that notes, when a line is written, whether the key set was locked and
-// whether the callers waiting for the reload had been released.
-type lockLog struct {
-	slog.Handler
-	ks               *KeySet
-	done             chan struct{}
-	locked, released bool
-	lines            int
-}
-
-func (h *lockLog) Handle(context.Context, slog.Record) error {
-	h.lines++
-	if h.locked = !h.ks.mu.TryLock(); !h.locked {
-		h.ks.mu.Unlock()
-	}
-	select {
-	case <-h.done:
-		h.released = true
-	default:
-	}
-	return nil
-}
-
 // A log output that blocks must hold up no lookup, so the warning is written after the lock and the
 // waiting callers are released. The test runs the reload itself: a caller of Key would take the lock
-// at the moment the handler tries it.
+// at the moment the watch tries it.
 func TestAFailedReloadIsLoggedAfterTheLockAndTheCallersAreReleased(t *testing.T) {
 	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
-		h := &lockLog{Handler: slog.NewJSONHandler(t.Output(), nil), ks: ks, done: make(chan struct{})}
-		ks.LogFailedReloads(slog.New(h), "")
+		done := make(chan struct{})
+		var locked, released bool
+		logs := logsink.NewWatch(func([]byte) bool { return true }, func() {
+			if locked = !ks.mu.TryLock(); !locked {
+				ks.mu.Unlock()
+			}
+			select {
+			case <-done:
+				released = true
+			default:
+			}
+		})
+		ks.LogFailedReloads(slog.New(slog.NewJSONHandler(logs, nil)), "")
 		u.down = true
 		time.Sleep(time.Hour)
-		ks.refetch(context.Background(), h.done)
-		if h.lines != 1 || h.locked || !h.released {
-			t.Fatalf("%d lines, key set locked: %v, callers released: %v; want 1 line, unlocked, released", h.lines, h.locked, h.released)
+		ks.refetch(context.Background(), done)
+		if lines := strings.Count(logs.String(), "\n"); lines != 1 || locked || !released {
+			t.Fatalf("%d lines, key set locked: %v, callers released: %v; want 1 line, unlocked, released", lines, locked, released)
 		}
 	})
 }
