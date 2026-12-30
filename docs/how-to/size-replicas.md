@@ -149,12 +149,16 @@ revocations kept, not with traffic. Checking a token against the list costs 12�
 2026-12-05).
 
 Cut-offs add up when automation runs `revoke-user`: every run adds a row, also for a user already cut off.
-Scaled from the row above (about 0.9 µs a revocation), not measured:
+The CPU is scaled from the row above (about 0.9 µs a revocation), not measured. The memory of the 290,000 is
+measured on the list alone, about 215 bytes a cut-off; that of the 1,200 is scaled from it:
 
-| `revoke-user` runs | Cut-offs kept | CPU per rebuild |
-|---|---|---|
-| 1,000 a day | about 1,200 | about 1 ms |
-| 10,000 an hour, such as every disabled user again each hour | about 290,000 | about 250 ms, 5 % of a core on every replica |
+| `revoke-user` runs | Cut-offs kept, and read from the store every 5 s | CPU per rebuild | Memory held |
+|---|---|---|---|
+| 1,000 a day | about 1,200 | about 1 ms | under 1 MiB |
+| 10,000 an hour, such as every disabled user again each hour | about 290,000 | about 250 ms, 5 % of a core | about 60 MiB |
+
+Every replica pays this. Each rebuild of the 290,000 also allocates about 50 MiB for a moment, before what the
+store's driver needs.
 
 So revoke a user once, when they are disabled, not on every run of a sync job.
 

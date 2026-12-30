@@ -140,5 +140,6 @@ None of these is a maximum for app-only tokens as such.
 **Decision.** byward refuses an app-only token 29 hours after its `iat`, whatever its `exp`
 (`store.AppTokenMaxAge`): 401 `invalid_token`, recorded and counted as `too_old`. The bound is byward's own; it
 leaves an hour above the longest lifetime Microsoft gives for any access token. An `iat` more than 30 s ahead is
-refused already, so it cannot stretch the bound. What byward does for the caller past the request, such as a
-gateway's stream, ends at the bound too.
+refused already, so it cannot stretch the bound. In a gateway resource, what byward does for the caller past the
+request, such as its open stream or a background retry, ends at the bound too. A direct resource's open stream does
+not: neither the bound nor the token's expiry ends it (#1301).

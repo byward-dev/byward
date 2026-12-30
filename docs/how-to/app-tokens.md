@@ -194,8 +194,9 @@ comparison, its [longest-lived access tokens](https://learn.microsoft.com/en-us/
 of any kind last up to 28 hours, and a token lifetime policy allows at most a day.
 
 A token Entra issues after it works again unless the
-role is gone too. Expect the caller to stay out until the tokens it holds expire, about an
-hour by default: in the real-tenant test (2026-11-13), both the Azure CLI 2.92.0 (even after `az logout` and
+role is gone too. Expect the caller to stay out until the tokens it holds expire: about an
+hour by default, and for a managed identity several hours, up to about a day, since Azure
+[caches its tokens for around 24 hours](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identities-faq). In the real-tenant test (2026-11-13), both the Azure CLI 2.92.0 (even after `az logout` and
 `az login`) and Entra's token endpoint itself kept returning tokens issued before the revocation.
 Remove the role assignment as well when the caller must stay out. byward assumes an object ID is never both a user's and a service principal's in one
 tenant; Microsoft describes `oid` as identifying "the user or service principal" but does not state
