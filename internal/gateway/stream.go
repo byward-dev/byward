@@ -37,7 +37,11 @@ func (g *Gateway) serveStream(w *clientWriter, r *http.Request) bool {
 	changes, cancel := g.c.Changes.Subscribe(g.c.Resource, st.Caller)
 	defer cancel()
 	defer g.holdListens(request{r: r, caller: st.Caller, version: Version})() // as a listen's (serveListen)
-	g.streamChanges(r, mcpstream.Start(r.Context(), w), changes, func(c ListChange) [][]byte { return notices(c, kinds, nil) })
+	s := mcpstream.Start(r.Context(), w)
+	if s.Prime() != nil { // every session here is a 2025-11-25 one, whether or not its GET says so
+		return true
+	}
+	g.streamChanges(r, s, changes, func(c ListChange) [][]byte { return notices(c, kinds, nil) })
 	return true
 }
 
@@ -47,7 +51,7 @@ func (g *Gateway) serveStream(w *clientWriter, r *http.Request) bool {
 // client, who went away, or whose stream could not be written: a write that fails records the stream
 // as cut off (#533).
 func (g *Gateway) streamChanges(r *http.Request, s mcpstream.Writer, changes <-chan ListChange, events func(ListChange) [][]byte) bool {
-	tok := (&resource.TokenEnd{Revoked: g.c.Revoked, Now: g.c.Now, Every: g.c.keepAlive}).Stream(r.Context())
+	tok := (&resource.TokenEnd{Revoked: g.c.Revoked, Now: g.c.Now, Every: g.c.keepAlive}).Stream(r.Context(), false)
 	defer tok.Stop()
 	quiet := time.NewTicker(g.c.keepAlive)
 	defer quiet.Stop()

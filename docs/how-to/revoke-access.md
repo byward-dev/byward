@@ -28,9 +28,10 @@ the same store:
 
 To end running calls too, restart byward (every replica), or stop the upstream.
 
-An open stream of a direct resource does not end when its token expires, only when it is revoked or
-closed ([known gaps](../security-posture.md#known-gaps)). A gateway resource ends its clients' streams at expiry
-as well.
+A 2025-11-25 client's open `GET` stream also ends when byward starts to refuse its token, 30 seconds after the
+expiry. At a gateway resource every open stream does. At a direct resource a `subscriptions/listen`, and the
+stream of a client on an earlier revision, end only when the token is revoked or the stream closes
+([known gaps](../security-posture.md#known-gaps)).
 
 If a proxy can't read its store for more than 30 seconds, it can't tell who is revoked: it refuses every
 request and ends every open stream within the next 15 seconds. Clients connect again once the store is back.
@@ -47,7 +48,7 @@ A short lifetime can cost more refreshes than one per lifetime, each with a requ
 Claude Code refreshed before nearly every request ([measured](size-replicas.md#the-oauth-endpoints)).
 
 A client that holds an open stream and never refreshes is not noticed this way: on a direct resource
-its stream goes on until `revoke-user`, though it can send nothing once its token has expired.
+a stream that doesn't end with its token goes on until `revoke-user`, though it can send nothing once its token has expired.
 
 **The IdP doesn't tell byward.** No IdP signal reaches byward when a user is disabled.
 - Entra offers third-party resources neither Continuous Access Evaluation nor back-channel logout.

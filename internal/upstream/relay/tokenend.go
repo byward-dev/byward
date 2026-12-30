@@ -1,12 +1,15 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/resource"
 )
 
@@ -29,16 +32,24 @@ func cancellable(ctx context.Context) (context.Context, context.CancelCauseFunc)
 }
 
 // endWithToken makes res, the answer to a long-lived request, end as if the upstream had ended it once
-// its token has: the client then sees a stream that is over, not one that broke, and opens another.
+// its token has: the client then sees a stream that is over, not one that broke, and opens another. A
+// stream it can prime starts with byward's event ID, before anything the upstream sends.
 func endWithToken(res *http.Response, end *resource.TokenEnd) {
 	ctx := res.Request.Context()
 	cancel, ok := ctx.Value(cancelKey{}).(context.CancelCauseFunc)
 	if end == nil || !ok || !longLived(res.Request) {
 		return
 	}
-	tok := end.Stream(ctx)
+	primed := primable(res)
+	tok := end.Stream(ctx, primed)
 	if tok == nil {
 		return
+	}
+	if primed {
+		first := mcpstream.PrimingEvent(res.Request.Header.Get(mcpstream.LastEventID)) // the outbound request's: the upstream's own ID, if any
+		res.Body = primedBody{io.MultiReader(bytes.NewReader(first), res.Body), res.Body}
+		res.Header.Del("Content-Length")
+		res.ContentLength = -1
 	}
 	res.Body = tokenBody{res.Body, ctx}
 	go func() {
@@ -52,6 +63,19 @@ func endWithToken(res *http.Response, end *resource.TokenEnd) {
 		}
 		cancel(errTokenEnded)
 	}()
+}
+
+// primable reports whether byward can put its priming event in front of res: an event stream in plain
+// bytes, which answers a GET that may be primed.
+func primable(res *http.Response) bool {
+	ct, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	return res.StatusCode == http.StatusOK && ct == "text/event-stream" && res.Header.Get("Content-Encoding") == "" && mcpstream.Primable(res.Request)
+}
+
+// primedBody is a stream's body with byward's event in front of it.
+type primedBody struct {
+	io.Reader
+	io.Closer
 }
 
 // longLived reports whether r's answer may be a stream held open for as long as the client listens: a

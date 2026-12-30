@@ -108,8 +108,9 @@ func TestEachWriteIsBoundedByWriteTimeout(t *testing.T) {
 		t.Fatalf("WriteTimeout %v, KeepAliveInterval %v; want 30s and 15s", WriteTimeout, KeepAliveInterval)
 	}
 	for op, do := range map[string]func(Writer) error{
-		"an event":     func(s Writer) error { return s.Write([]byte(`{}`)) },
-		"a keep-alive": Writer.KeepAlive,
+		"an event":        func(s Writer) error { return s.Write([]byte(`{}`)) },
+		"a keep-alive":    Writer.KeepAlive,
+		"a priming event": Writer.Prime,
 	} {
 		t.Run(op, func(t *testing.T) {
 			w := &failingWriter{header: http.Header{}}
@@ -147,8 +148,9 @@ func TestEachWriteIsBoundedByWriteTimeout(t *testing.T) {
 // as cut off with client_closed: its MCP client is gone (#533). One that is written records nothing.
 func TestAWriteThatFailsRecordsItsStreamAsClientClosed(t *testing.T) {
 	for op, do := range map[string]func(Writer) error{
-		"an event":     func(s Writer) error { return s.Write([]byte(`{}`)) },
-		"a keep-alive": Writer.KeepAlive,
+		"an event":        func(s Writer) error { return s.Write([]byte(`{}`)) },
+		"a keep-alive":    Writer.KeepAlive,
+		"a priming event": Writer.Prime,
 	} {
 		for _, broken := range []string{"", "write", "flush"} {
 			name, want := op+", written", logging.CutOff("")

@@ -619,9 +619,13 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.T
 	// Before the stream starts, so a client that sees it start already has a running timer.
 	q := newQuiet(s.p.clock)
 	defer q.stop()
-	tok := end.Stream(r.Context())
+	primed := mcpstream.Primable(r)
+	tok := end.Stream(r.Context(), primed)
 	defer tok.Stop()
 	sse := mcpstream.Start(r.Context(), w)
+	if primed && sse.Prime() != nil {
+		return
+	}
 	for {
 		select {
 		case m := <-st.out:

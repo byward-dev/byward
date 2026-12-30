@@ -370,7 +370,7 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	if q.listen {
 		silence = newQuiet(c.p.clock) // before the stream starts, as for the GET stream
 		draining = c.draining
-		tok = end.Stream(r.Context())
+		tok = end.Stream(r.Context(), false)
 	}
 	defer silence.stop()
 	defer tok.Stop()

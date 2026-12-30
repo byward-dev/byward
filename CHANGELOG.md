@@ -459,6 +459,15 @@ What changed in each byward release, for the operators who run it. The format fo
   30 seconds earlier. What stays open is under
   [known gaps](docs/security-posture.md#known-gaps), and what clients notice under
   [upgrading](docs/how-to/upgrade.md#v010-open-streams-end-when-their-token-is-revoked).
+- **A direct resource's `GET` stream ends with its token** ([#1331](https://github.com/byward-dev/byward/issues/1331)).
+  A 2025-11-25 client that never renewed its token kept receiving what the upstream sent until it was revoked. Its
+  stream now ends when byward starts to refuse the token, as at a gateway resource, and it opens another with a
+  new token. byward starts each such stream with an event ID, so Go SDK clients keep their session, at gateway
+  resources too, where they lost it after about 6 hours. Some clients then start a new sign-in by themselves once
+  their grant has ended: see
+  [upgrading](docs/how-to/upgrade.md#v011-a-direct-resources-get-streams-end-with-their-token). A
+  `subscriptions/listen`, and the streams of clients on earlier revisions, still end only on a revocation
+  ([known gaps](docs/security-posture.md#known-gaps)).
 - **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
   When the access gate could not decide during a refresh, byward stored the IdP's new access token all
   the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new

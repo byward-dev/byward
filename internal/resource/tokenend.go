@@ -15,10 +15,11 @@ type TokenEnd struct {
 	Now     func() time.Time
 	// Every is how often a quiet stream's token is checked.
 	Every time.Duration
-	// OutlivesExpiry keeps a stream open past its token's expiry, for a direct resource: only a
-	// revocation then ends it, however long ago the token expired. Its clients count on it: go-sdk
-	// v1.9.1 takes each ended GET stream without event IDs for a failure, and closes the whole session
-	// at the sixth (modelcontextprotocol/go-sdk#1175). A gateway resource ends its streams at expiry too.
+	// OutlivesExpiry keeps a stream that was not primed open past its token's expiry, for a direct
+	// resource: only a revocation then ends it, however long ago the token expired. Such a stream's
+	// client may not get over its end: go-sdk v1.9.1 closes the whole session at the sixth without an
+	// event ID (mcpstream.Primable), and no SDK opens an ended listen again. A gateway resource ends
+	// every stream at expiry.
 	OutlivesExpiry bool
 }
 
@@ -40,13 +41,14 @@ func (id Identity) End() time.Time {
 
 // Stream watches the token of ctx's request for as long as a stream it opened. It is nil, whose
 // methods say the token never ends, for a nil e and for a request without an identity (no
-// authentication).
-func (e *TokenEnd) Stream(ctx context.Context) *TokenStream {
+// authentication). primed says that the stream starts with an event ID of byward's, so its client gets
+// over its end, and it ends at its token's expiry whatever OutlivesExpiry says.
+func (e *TokenEnd) Stream(ctx context.Context, primed bool) *TokenStream {
 	id, ok := IdentityFrom(ctx)
 	if e == nil || !ok {
 		return nil
 	}
-	if e.OutlivesExpiry {
+	if e.OutlivesExpiry && !primed {
 		id.ExpiresAt, id.RefusedFrom = time.Time{}, time.Time{} // never too old, still revocable: the deny list reads neither
 	}
 	s := &TokenStream{end: *e, id: id}

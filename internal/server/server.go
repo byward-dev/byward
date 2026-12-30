@@ -208,8 +208,8 @@ func named(name string, next http.Handler) http.Handler {
 // gateway's has at each keep-alive; tests shorten it.
 var streamTokenCheck = mcpstream.KeepAliveInterval
 
-// directStreamEnd is when a direct resource's streams end: once revoked says so. Their token is not
-// validated again, which would end them at its expiry.
+// directStreamEnd is when a direct resource's streams end: once revoked says so, and one that starts with
+// byward's event ID (mcpstream.Primable) at its token's expiry too.
 func directStreamEnd(revoked func(resource.Identity) bool) *resource.TokenEnd {
 	return &resource.TokenEnd{Revoked: revoked, Now: time.Now, Every: streamTokenCheck, OutlivesExpiry: true}
 }

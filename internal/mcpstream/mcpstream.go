@@ -70,6 +70,16 @@ func (s Writer) KeepAlive() error {
 	return s.cutOff(s.rc.Flush())
 }
 
+// Prime writes a priming event (PrimingEvent) that resumes no other stream.
+func (s Writer) Prime() error {
+	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	defer LiftWriteDeadline(s.rc)
+	if _, err := s.w.Write(PrimingEvent("")); err != nil {
+		return s.cutOff(err)
+	}
+	return s.cutOff(s.rc.Flush())
+}
+
 // Write sends msg, one JSON-RPC message, as one event. A bare CR ends an SSE line, and in JSON it
 // can only be whitespace, so a message holding one is compacted first.
 func (s Writer) Write(msg []byte) error {

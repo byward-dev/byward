@@ -68,6 +68,37 @@ func TestAGETStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 	}
 }
 
+// At a direct resource, whose streams outlive their tokens' expiry, a 2025-11-25 client's GET stream starts with
+// an event ID and ends at the expiry; one that names no version, as an earlier client may, gets neither.
+func TestOnlyAPrimedGETStreamEndsAtItsTokensExpiry(t *testing.T) {
+	for name, version := range map[string]string{"2025-11-25": "2025-11-25", "no version": ""} {
+		t.Run(name, func(t *testing.T) {
+			b := newBridge(t, nil)
+			b.bridge.c.TokenEnd = &resource.TokenEnd{Now: time.Now, Every: often, OutlivesExpiry: true}
+			b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && version != "" {
+					r.Header.Set("MCP-Protocol-Version", version)
+				}
+				b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", ExpiresAt: time.Now().Add(200 * time.Millisecond)})))
+			}))
+			t.Cleanup(b.srv.Close)
+			s := b.initialize(t, "alice")
+			stream := b.listen(t, context.Background(), s)
+			if version != "" {
+				if got := stream.all(); len(got) != 1 || got[0] != "" || stream.err != nil {
+					t.Fatalf("the stream got %q, error %v; want a priming event and a clean end", got, stream.err)
+				}
+				return
+			}
+			time.Sleep(400 * time.Millisecond) // past the expiry
+			readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"announce"}`))
+			if got, ok := stream.next(); !ok || !strings.Contains(got, "notifications/message") {
+				t.Fatalf("first event %q, %v; want the message sent past the token's expiry", got, ok)
+			}
+		})
+	}
+}
+
 // An upstream's request that finds the GET stream's token ended is not passed on, and is answered with an
 // error, so the upstream does not wait for an answer.
 func TestAnUpstreamsRequestAtTheEndOfAStreamsTokenIsAnsweredWithAnError(t *testing.T) {

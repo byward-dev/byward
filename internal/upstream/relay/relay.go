@@ -21,6 +21,7 @@ import (
 	"github.com/byward-dev/byward/internal/envproxy"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
@@ -289,6 +290,14 @@ func rewrite(target url.URL, o options) func(*httputil.ProxyRequest) {
 		// hop-by-hop headers, so Connection holds only the upgrade by now.
 		pr.Out.Header.Del("Upgrade")
 		pr.Out.Header.Del("Connection")
+		// The event ID byward primed the client's last stream with is not the upstream's.
+		if id := pr.Out.Header.Get(mcpstream.LastEventID); id != "" {
+			if up := mcpstream.UpstreamEventID(id); up != "" {
+				pr.Out.Header.Set(mcpstream.LastEventID, up)
+			} else {
+				pr.Out.Header.Del(mcpstream.LastEventID)
+			}
+		}
 		// A token in the query never reaches the upstream, with or without authentication.
 		pr.Out.URL.RawQuery = withoutAccessToken(pr.Out.URL.RawQuery)
 		// Ours, after the strip: trace context (the body, `params._meta`, is never touched) and the

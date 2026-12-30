@@ -92,6 +92,29 @@ unconfirmed (#1311). Nothing stops working, but look at these:
   byward has no page for, the user now sees a failed sign-in, and the log has an `IdP sign-in failed` line.
   Until now byward reported that the user declined.
 
+## v0.11: a direct resource's `GET` streams end with their token
+
+Nothing to do, but users and clients can notice (#1331). A 2025-11-25 client's open `GET` stream now ends when byward
+starts to refuse its token, 30 seconds after the expiry. The client opens another about a second later, with a
+new token. Gateway resources did this before.
+
+- **Some clients start a new sign-in by themselves once their grant has ended.** A grant ends 30 days after the
+  sign-in, or after 14 unused days, by default. The client's reconnect then can't renew its token:
+
+  | Client | What it does when its stream ends |
+  |---|---|
+  | TypeScript SDK (v1.32.3, v2.6.0) | starts two sign-ins, then stops listening until the application connects again |
+  | Python SDK v1.30.0 | starts one sign-in |
+  | Python SDK v2.4.1 | waits for the application's next call, which signs in |
+
+  An application built on one of these can open a browser window although its user did nothing. Before, a direct
+  resource's client asked at its next call. With a gateway resource, clients did this before too.
+- **A notification sent between the two streams can be lost,** unless the upstream keeps events and the client
+  asks for them with `Last-Event-ID`. The TypeScript SDK v1.32.3 drops that header when it renews its token.
+- **Go SDK clients keep their session.** byward starts each of these streams with a new event ID, so the Go SDK
+  no longer counts its end as a failure. That also ends the session loss at gateway resources after about 6 hours, and
+  a client setting such as a higher `MaxRetries` is no longer needed for it.
+
 ## v0.10: what applies to you
 
 Back up the store in any case: v0.10 migrates its schema.

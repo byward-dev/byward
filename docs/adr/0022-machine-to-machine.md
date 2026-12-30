@@ -142,4 +142,5 @@ None of these is a maximum for app-only tokens as such.
 leaves an hour above the longest lifetime Microsoft gives for any access token. An `iat` more than 30 s ahead is
 refused already, so it cannot stretch the bound. In a gateway resource, what byward does for the caller past the
 request, such as its open stream or a background retry, ends at the bound too. A direct resource's open stream does
-not: neither the bound nor the token's expiry ends it (#1301).
+not: neither the bound nor the token's expiry ends it (#1301), except a 2025-11-25 client's `GET` stream, which ends at
+either (#1331).
