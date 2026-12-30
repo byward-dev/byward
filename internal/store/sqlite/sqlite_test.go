@@ -1098,6 +1098,30 @@ func TestAReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.
 	}
 }
 
+// A registration at the cap whose deletion or insert fails reports that failure, not a full table, and
+// no client as evicted: the deletion is rolled back (#1343).
+func TestARegistrationThatFailsAtTheCapEvictsAndReportsNothing(t *testing.T) {
+	for _, op := range []string{"DELETE", "INSERT"} {
+		t.Run(op, func(t *testing.T) {
+			s := openTemp(t)
+			c := func(id string) store.Client {
+				return store.Client{ID: id, Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
+			}
+			_, err := s.CreateClient(ctx, c("old"), 1)
+			must(t, err)
+			_, err = s.db.ExecContext(ctx, "CREATE TRIGGER refuse BEFORE "+op+" ON clients BEGIN SELECT RAISE(ABORT, 'refused by the test'); END")
+			must(t, err)
+			evicted, err := s.CreateClient(ctx, c("new"), 1)
+			if evicted != nil || err == nil || errors.Is(err, store.ErrFull) || !strings.Contains(err.Error(), "refused by the test") {
+				t.Fatalf("evicted %v, err %v; want none and the trigger's refusal", evicted, err)
+			}
+			if _, err := s.Client(ctx, "old"); err != nil {
+				t.Fatalf("old: %v, want it kept", err)
+			}
+		})
+	}
+}
+
 // Making room for a client at the cap reads the clients in order of expiry from their index, never
 // the whole table with its metadata (#1302).
 func TestMakingRoomForAClientReadsTheExpiryIndexInOrder(t *testing.T) {
