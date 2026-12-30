@@ -586,13 +586,17 @@ var instructionTypes = []string{"application/vnd.fly.replay+json", "application/
 // neutralType removes each Content-Type of h that is one of instructionTypes, as dropOwnSetCookies
 // removes a cookie. No MCP answer has one. When none is left it is application/octet-stream: without a
 // type, net/http guesses one or not by whether the body or ReverseProxy's flush comes first. The type is
-// not read with mime.ParseMediaType, which gives none for a value that repeats a parameter.
+// not read with mime.ParseMediaType, which gives none for a value that repeats a parameter: a value goes
+// when any part of it between commas starts with such a type, quoted or not, whatever follows.
 func neutralType(h http.Header) {
+	instructs := func(part string) bool {
+		part = strings.TrimLeft(part, " \t\"")
+		return slices.ContainsFunc(instructionTypes, func(t string) bool { return strings.HasPrefix(part, t) })
+	}
 	sent := h["Content-Type"]
 	kept := make([]string, 0, len(sent))
 	for _, v := range sent {
-		t, _, _ := strings.Cut(v, ";")
-		if !slices.Contains(instructionTypes, strings.ToLower(strings.TrimSpace(t))) {
+		if !slices.ContainsFunc(strings.Split(strings.ToLower(v), ","), instructs) {
 			kept = append(kept, v)
 		}
 	}
