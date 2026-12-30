@@ -87,6 +87,20 @@ func TestAnIDJAGOfTheIssuerGivesItsUser(t *testing.T) {
 	}
 }
 
+func TestAnIDJAGKeyFetchUsesConfiguredClient(t *testing.T) {
+	fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClock(now), fakeidp.WithTLS())
+	p, err := New(Config{Preset: "okta", Issuer: fake.Issuer() + "/oauth2/default", ClientID: "c", RedirectURL: redirect,
+		HTTPClient: fake.HTTPClient(), Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := fake.User()
+	id, _, err := p.VerifyIDJAG(context.Background(), fake.MintWithHeader("RS256", TypIDJAG, idjagClaims(fake.Issuer(), u)), broker)
+	if err != nil || id.Subject != u.Subject || id.Issuer != fake.Issuer() {
+		t.Fatalf("ID-JAG: identity %+v, error %v", id, err)
+	}
+}
+
 // Every ID-JAG the adapter cannot vouch for is refused as Fatal: another typ (an ID token, a plain
 // JWT, the typ in another case), another issuer, another key's signature, HMAC, no subject, an
 // audience other than the broker only, a time claim out of bounds, no jti or client_id, a binding
@@ -230,10 +244,10 @@ func TestOktaIDJAGsComeFromTheOrgAuthorizationServer(t *testing.T) {
 // set has a signing key, and fails, naming which issuer, when discovery, the keys or the key set fail.
 // With okta, the issuer is the org authorization server, the origin of the configured one.
 func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
-	fake := fakeidp.New(t, fakeidp.Generic, fakeidp.WithClock(now))
 	for name, tc := range map[string]struct {
 		okta     bool
-		gone     bool                       // the configured issuer does not answer
+		gone     bool // the configured issuer does not answer
+		client   bool
 		issuer   func(origin string) string // what the origin's discovery names
 		keys     string                     // the origin's key set; "" serves none (404)
 		want     doctor.Status
@@ -247,8 +261,15 @@ func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
 		"keys out of reach":          {okta: true, issuer: func(o string) string { return o }, want: doctor.Fail, msg: "cannot fetch the signing keys of the org authorization server"},
 		"no signing key":             {okta: true, issuer: func(o string) string { return o }, keys: `{"keys":[]}`, want: doctor.Fail, msg: "has no signing key"},
 		"not a key set":              {okta: true, issuer: func(o string) string { return o }, keys: `{"keys":7}`, want: doctor.Fail, msg: "is not a JWK Set: idp: JWKS:"},
+		"an IdP only the configured client reaches": {client: true, want: doctor.Pass,
+			msg: "from the configured issuer: its discovery matches and its key set has 1 signing key(s)"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			fakeOpts := []fakeidp.Option{fakeidp.WithClock(now)}
+			if tc.client {
+				fakeOpts = append(fakeOpts, fakeidp.WithTLS())
+			}
+			fake := fakeidp.New(t, fakeidp.Generic, fakeOpts...)
 			issuer := fake.Issuer()
 			if tc.gone {
 				issuer = "http://" + closedport.Addr(t)
@@ -283,7 +304,11 @@ func TestDoctorChecksTheIDJAGIssuerAndItsKeys(t *testing.T) {
 			if tc.okta {
 				preset = "okta"
 			}
-			p, err := New(Config{Preset: preset, Issuer: issuer, ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now})
+			cfg := Config{Preset: preset, Issuer: issuer, ClientID: "c", RedirectURL: redirect, AllowLoopbackHTTP: true, Now: now}
+			if tc.client {
+				cfg.HTTPClient = fake.HTTPClient()
+			}
+			p, err := New(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
