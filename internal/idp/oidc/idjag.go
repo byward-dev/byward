@@ -80,7 +80,7 @@ func idjagOf(c map[string]any, issuer, audience string, now time.Time) (idp.IDJA
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has cnf, a binding this proxy cannot verify")
 	case c["tenant"] != nil:
 		// A multi-tenant issuer's: sub is unique only within the tenant, and byward trusts no tenant (D3).
-		// aud_tenant names a tenant of the authorization server's, not the issuer's, and is ignored.
+		// aud_tenant names a tenant of byward's side, not the issuer's, and is ignored.
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG has a tenant claim, which this proxy cannot check: the issuer must belong to one organization")
 	case c["scope"] != nil && !scopeIsString:
 		return idp.IDJAG{}, errors.New("oidc: the ID-JAG's scope is not a space-separated string")

@@ -91,8 +91,11 @@ new ID-JAG when the token expires. The `token_issued` audit record has `grant_or
 | The ID-JAG names two resources | `invalid_grant` |
 | The ID-JAG issuer's keys cannot be fetched | 503 with `Retry-After` |
 
-For a failed check on the ID-JAG, the audit record is `token_rejected` with `reason` `invalid_grant`. The
-log line `an ID-JAG was refused` says which check failed, with the same `request_id`.
+An `invalid_grant` is audited as `token_rejected`, with that code as its `reason`, at most 10 a minute per source
+([rate-limited records](../reference/observability.md#audit-stream)). When a check on the ID-JAG
+itself fails (the first item above), the log line `an ID-JAG was refused` says which, with the same `request_id`.
+For an ID-JAG of another client, two resources, a resource byward does not serve or a second use, the
+`error_description` of `/token`'s answer says so.
 
 ## Resources that refuse ID-JAGs
 

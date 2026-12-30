@@ -3,7 +3,7 @@ package idp
 import "time"
 
 // IDJAG is what the broker judges of a verified ID-JAG (ADR-0034 §3, §4, §7). Its IdP adapter has
-// already checked typ, signature, iss, aud, exp and iat, jti, sub, and refused cnf and
+// already checked typ, signature, iss, aud, exp and iat, jti, sub, and refused cnf, tenant (§2) and
 // authorization_details; the user it names is the Identity returned beside it.
 type IDJAG struct {
 	Issuer   string // iss, the ID-JAG issuer: with ID, the replay key
