@@ -344,8 +344,8 @@ func countsAsTraffic(msg []byte) bool {
 }
 
 // signalLocked signals the process and its group. It does nothing once the process has exited, which
-// wait records before it reaps it, so a reused PID is not signalled. Only where the wait for the exit fails is
-// it recorded after the reap, and a stop in between can still signal one. Callers hold p.mu.
+// wait records before it reaps it, so a reused PID is not signalled. Only where the wait for the exit fails on
+// a process that still runs is it recorded after the reap, and a stop in between can still signal one. Callers hold p.mu.
 func (p *Process) signalLocked(sig syscall.Signal) {
 	if !p.exited {
 		signalProcess(p.pid, sig)
@@ -442,15 +442,17 @@ func readMessage(br *bufio.Reader, maxLen int) ([]byte, error) {
 // and so can the group's number, if the group is empty (#1290).
 func (p *Process) wait(cmd *exec.Cmd, stdout, stderr *os.File, sessionDir string, onExit func()) {
 	exitErr := awaitExitUnreaped(p.pid)
-	if exitErr == nil {
-		p.markExited(true)
+	if exitErr == nil || errors.Is(exitErr, syscall.ECHILD) { // ECHILD: reaped already, by other than cmd.Wait
+		p.markExited(exitErr == nil)
+	}
+	if exitErr != nil {
+		p.log.Warn("cannot wait for the upstream process's exit before reaping it", "error", exitErr)
 	}
 	err := cmd.Wait()
 	if p.reaped != nil {
 		p.reaped()
 	}
 	if exitErr != nil { // reaped by now, so the group is not signalled: Shutdown's Reaper ends what is left of it on Linux, nothing on macOS
-		p.log.Warn("cannot wait for the upstream process's exit before reaping it", "error", exitErr)
 		p.markExited(false)
 	}
 	p.closeStdin()

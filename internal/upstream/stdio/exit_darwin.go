@@ -9,7 +9,8 @@ import (
 )
 
 // awaitExitUnreaped waits until the child pid has exited, without reaping it: pid stays its own until
-// os/exec does. It asks kqueue, as macOS's waitid also returns for a stopped child (golang/go#19314).
+// os/exec does. It fails with ECHILD where pid has been reaped already. It asks kqueue, as macOS's waitid
+// also returns for a stopped child (golang/go#19314).
 func awaitExitUnreaped(pid int) error {
 	kq, err := unix.Kqueue()
 	if err != nil {
@@ -26,7 +27,10 @@ func awaitExitUnreaped(pid int) error {
 		switch {
 		case errors.Is(err, unix.EINTR):
 			continue
-		case errors.Is(err, unix.ESRCH): // a child that has exited already
+		case errors.Is(err, unix.ESRCH): // a child that has exited already: a reaped one is no process at all
+			if unix.Kill(pid, 0) != nil { // wait4 cannot ask: on macOS it reaps, whatever WNOWAIT says
+				return unix.ECHILD
+			}
 			return nil
 		}
 		return err

@@ -199,6 +199,12 @@ func TestAStopSendsAProcessSIGTERMOnce(t *testing.T) {
 			}
 			h.clk.Advance(DefaultKillGrace)
 			waitDone(t, p)
+			kills := sent.with(syscall.SIGKILL) // to both, so that a process that leaves its group in between ends too
+			for _, pid := range []int{-p.PID(), p.PID()} {
+				if !slices.Contains(kills, sentSignal{pid: pid, sig: syscall.SIGKILL}) {
+					t.Errorf("sent %+v, want a SIGKILL to %d", kills, pid)
+				}
+			}
 		})
 	}
 }
@@ -234,6 +240,37 @@ func TestNoSignalIsSentOnceTheProcessIsReaped(t *testing.T) {
 	kills := sent.with(syscall.SIGKILL)
 	if len(kills) != 1 || kills[0] != (sentSignal{pid: -p.PID(), sig: syscall.SIGKILL}) {
 		t.Errorf("sent %+v, want the group killed once, before the reap", kills)
+	}
+}
+
+// Where byward finds its process reaped already, the PID and the group's number may be another's: it
+// warns, and no stop signals either, not even one before cmd.Wait returns (#1290).
+func TestAnExitSeenOnlyAfterTheReapIsWarnedOfAndSignalsNothing(t *testing.T) {
+	sent := recordSignals(t)
+	h := newHarness(t, nil)
+	held, release := io.Pipe()
+	t.Cleanup(func() { _ = release.Close() })
+	h.m.start = func(c *exec.Cmd) error { // reaped behind byward's back, so its wait gets ECHILD
+		c.Stdin = held
+		if err := c.Start(); err != nil {
+			return err
+		}
+		_ = syscall.Kill(c.Process.Pid, syscall.SIGKILL)
+		_, err := syscall.Wait4(c.Process.Pid, nil, 0, nil)
+		return err
+	}
+	p := h.get(t, "s1", alice)
+	eventually(t, "the warning", func() bool {
+		return len(h.log.with("cannot wait for the upstream process's exit before reaping it")) == 1
+	})
+	h.m.Kill() // before cmd.Wait returns: it waits for its stdin's copy
+	h.clk.Advance(h.m.cfg.IdleTimeout)
+	h.clk.Advance(DefaultKillGrace)
+	h.clk.Advance(DefaultKillGrace)
+	_ = release.Close()
+	waitDone(t, p)
+	if got := append(sent.with(syscall.SIGTERM), sent.with(syscall.SIGKILL)...); len(got) != 0 {
+		t.Errorf("sent %+v after the reap, want nothing", got)
 	}
 }
 
@@ -279,5 +316,8 @@ func TestAwaitExitUnreapedWaitsForTheExitAndLeavesTheStatus(t *testing.T) {
 	_ = cmd.Wait()
 	if got := cmd.ProcessState.ExitCode(); got != 3 {
 		t.Errorf("exit code %d after the waits, want 3", got)
+	}
+	if err := awaitExitUnreaped(cmd.Process.Pid); !errors.Is(err, syscall.ECHILD) {
+		t.Errorf("awaitExitUnreaped = %v for a reaped process, want ECHILD", err)
 	}
 }
