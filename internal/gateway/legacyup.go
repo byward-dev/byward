@@ -643,7 +643,7 @@ func (st *upstreamState) call(c conn, req request, s *legacySession, method stri
 	}
 	watched, failure := answer.WatchFailure(sub.Context()) // this request's own, never one sent on its way (postAck)
 	sub = sub.WithContext(watched)
-	x := &exchange{st: st, failure: failure, c: c, s: s, id: id, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
+	x := &exchange{st: st, failure: failure, c: c, s: s, id: id, method: method, caller: req.caller, r: req.r, ctx: ctx, cancel: cancel, client: req.r.Context(), unbind: func() bool { return false },
 		limit: limit, events: make(chan event, 2), resume: make(chan struct{}, 1)}
 	if mayPark {
 		x.unbind = context.AfterFunc(req.r.Context(), cancel)
@@ -686,6 +686,7 @@ type exchange struct {
 	c       conn
 	s       *legacySession
 	id      string                                  // the call's request ID in s
+	method  string                                  // the call's method
 	caller  string                                  // its caller (callerOf), whose parked calls are capped (Parks.PerCaller)
 	r       *http.Request                           // the request bound to it now, for the record of a request of the upstream's refused
 	relay   func(upstream string, msg []byte) error // passes an elicitation on to the client, in a sealed session (req.relay); nil in one of the replica's own
@@ -815,7 +816,7 @@ func (x *exchange) finish(ev event) (response, error) {
 		return res, ev.err
 	}
 	if res.Result != nil {
-		res.Result = complete(res.Result)
+		res.Result = complete(x.method, res.Result)
 	}
 	return res, nil
 }
@@ -1131,17 +1132,22 @@ func legacyParams(params map[string]json.RawMessage) map[string]json.RawMessage 
 	return p
 }
 
-// complete is a legacy result in Version's terms: with resultType "complete", which 2025-11-25 has
-// no word for. A result that is not an object, or names a resultType, is left as it is.
-func complete(result json.RawMessage) json.RawMessage {
+// complete is a legacy result of method in Version's terms: with resultType "complete", which
+// 2025-11-25 has no word for, unless it names one. A resources/read also gets the caching hints
+// Version requires of it (2026-07-28 caching), as a result not to be cached or shared between
+// callers: they replace any the upstream sent, since 2025-11-25 gives them no meaning, and a "public"
+// read made as one user could be served to another. A result that is not an object is left as it is.
+func complete(method string, result json.RawMessage) json.RawMessage {
 	var r map[string]json.RawMessage
 	if json.Unmarshal(result, &r) != nil || r == nil {
 		return result
 	}
-	if _, ok := r["resultType"]; ok {
-		return result
+	if _, named := r["resultType"]; !named {
+		r["resultType"] = json.RawMessage(`"complete"`)
 	}
-	r["resultType"] = json.RawMessage(`"complete"`)
+	if method == Resources.call {
+		r["ttlMs"], r["cacheScope"] = json.RawMessage(`0`), json.RawMessage(`"private"`)
+	}
 	return answer.Encode(r)
 }
 

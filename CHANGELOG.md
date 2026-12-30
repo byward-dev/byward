@@ -343,6 +343,11 @@ What changed in each byward release, for the operators who run it. The format fo
     at most once per 30 seconds;
   - a session sealed for a 2025-11-25 client declares each `elicitation` mode its client declared as
     `{}`, not the client's own values, which a strict upstream could refuse.
+- **A resource read from a 2025-11-25 upstream works in a strict 2026-07-28 client** ([#1368](https://github.com/byward-dev/byward/issues/1368)).
+  A gateway resource passed on the upstream's `resources/read` result without the `ttlMs` and `cacheScope` that
+  MCP 2026-07-28 requires. The TypeScript SDK's client (2.6.0) refused every such read, and a client may take a missing
+  `cacheScope` for `public`. byward now sends `ttlMs: 0` and `cacheScope: "private"`, whatever the upstream sent under
+  those names, which 2025-11-25 does not define.
 - **A client that stops reading holds byward's own answers, a gateway resource's and an HTTP/2 connection only for a bounded time** ([#1191](https://github.com/byward-dev/byward/pull/1191), [#1236](https://github.com/byward-dev/byward/pull/1236), [#1171](https://github.com/byward-dev/byward/issues/1171), [#1239](https://github.com/byward-dev/byward/issues/1239)).
   Only streams had a write deadline. With TLS at byward, an HTTP/2 client that granted no flow-control
   window, or stopped reading its connection, held every handler answering it, consent pages and

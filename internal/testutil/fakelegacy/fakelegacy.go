@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -63,6 +64,7 @@ type Upstream struct {
 	Entered chan string               // when set, told the method of each request that waits for Hold
 	ListPad int
 	CallPad int
+	Members map[string]any // members each call's result has beside its own
 	Trail   int
 	// Init, when set, answers initialize, given its ID, instead: no session opens.
 	Init func(http.ResponseWriter, json.RawMessage)
@@ -361,12 +363,12 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/call", "prompts/get", "resources/read":
 		text := session + ":" + m.Params.Name + m.Params.URI
 		if ask == "" && f.Trail == 0 {
-			writeMsg(w, m.ID, callResult(m.Method, m.Params.URI, text+strings.Repeat("p", f.CallPad)))
+			writeMsg(w, m.ID, f.callResult(m.Method, m.Params.URI, text+strings.Repeat("p", f.CallPad)))
 			return
 		}
 		if ask == "" { // the answer, then more than the bound in a comment, in one write: as a proxy copies a stream
 			w.Header().Set("Content-Type", "text/event-stream")
-			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": callResult(m.Method, m.Params.URI, text)})
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": f.callResult(m.Method, m.Params.URI, text)})
 			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n: %s\n\n", b, strings.Repeat("c", f.Trail))
 			return
 		}
@@ -401,21 +403,25 @@ func (f *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.Working != nil {
 			f.Working()
 		}
-		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": callResult(m.Method, m.Params.URI, text+strings.Repeat("p", f.CallPad))})
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": f.callResult(m.Method, m.Params.URI, text+strings.Repeat("p", f.CallPad))})
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 	}
 }
 
 // callResult is the upstream's result of a call of method, with text: a tool's content, a prompt's
-// message, or the contents of the resource uri.
-func callResult(method, uri, text string) map[string]any {
+// message, or the contents of the resource uri; and Members beside it.
+func (f *Upstream) callResult(method, uri, text string) map[string]any {
+	res := map[string]any{}
 	switch method {
 	case "prompts/get":
-		return map[string]any{"messages": []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": text}}}}
+		res["messages"] = []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": text}}}
 	case "resources/read":
-		return map[string]any{"contents": []map[string]any{{"uri": uri, "text": text}}}
+		res["contents"] = []map[string]any{{"uri": uri, "text": text}}
+	default:
+		res["content"] = []map[string]any{{"type": "text", "text": text}}
 	}
-	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
+	maps.Copy(res, f.Members)
+	return res
 }
 
 // nextAsk is the ID of the upstream's next ask (AskID, raw, for the first when set), and where the

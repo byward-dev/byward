@@ -103,6 +103,44 @@ func TestALegacyUpstreamIsListedAndCalledInASessionOfTheCallersOwn(t *testing.T)
 	}
 }
 
+// 2026-07-28 requires ttlMs and cacheScope of a complete resources/read result, and only of that one
+// of the three calls (#1368). 2025-11-25 has neither, so byward sets them: nothing cached, nothing
+// shared between callers, whatever the upstream sent under those names.
+func TestAReadFromALegacyUpstreamIsNeverCachedOrShared(t *testing.T) {
+	hints := func(t *testing.T, out map[string]any) string {
+		t.Helper()
+		res, ok := out["result"].(map[string]any)
+		if !ok || res["contents"] == nil && res["content"] == nil && res["messages"] == nil {
+			t.Fatalf("no result of a call: %v", out)
+		}
+		return fmt.Sprintf("%#v %#v %#v", res["resultType"], res["ttlMs"], res["cacheScope"]) // %#v: "0" is not 0
+	}
+	for _, c := range []struct {
+		name, method, params string
+		members              map[string]any // the upstream's own, in its result
+		want                 string         // resultType, ttlMs and cacheScope
+	}{
+		{"a read", "resources/read", `"uri":"l+file:///x"`, nil, `"complete" 0 "private"`},
+		{"a read said to be public", "resources/read", `"uri":"l+file:///x"`, map[string]any{"cacheScope": "public", "ttlMs": 60000}, `"complete" 0 "private"`},
+		{"a read with a ttlMs that is not valid", "resources/read", `"uri":"l+file:///x"`, map[string]any{"ttlMs": "soon"}, `"complete" 0 "private"`},
+		{"a public read with a resultType", "resources/read", `"uri":"l+file:///x"`, map[string]any{"resultType": "complete", "cacheScope": "public"}, `"complete" 0 "private"`},
+		{"a tool's call", "tools/call", `"name":"l_x","arguments":{}`, nil, `"complete" <nil> <nil>`},
+		{"a call with a resultType", "tools/call", `"name":"l_x","arguments":{}`, map[string]any{"resultType": "its own"}, `"its own" <nil> <nil>`},
+		{"a prompt", "prompts/get", `"name":"l_x"`, nil, `"complete" <nil> <nil>`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := sealingGateway(t, legacyRing(t), fakeclock.New(time.Now()), &fakelegacy.Upstream{Members: c.members})
+			if _, out := post(g, c.method, c.params, time.Time{}); hints(t, out) != c.want {
+				t.Errorf("a 2026-07-28 client got %s, want %s", hints(t, out), c.want)
+			}
+			out := decoded(t, legacyPost(g, "tid:oid", initialized(t, g, "tid:oid"), `{"jsonrpc":"2.0","id":1,"method":"`+c.method+`","params":{`+c.params+`}}`))
+			if hints(t, out) != "<nil> <nil> <nil>" {
+				t.Errorf("a 2025-11-25 client got %s, want none of them", hints(t, out))
+			}
+		})
+	}
+}
+
 // The probe gives a verdict only from an answer: no answer, a 5xx, or a 401, 403 or 429 gives none,
 // so the upstream is left out and asked again next time, never taken for 2025-11-25 and kept so
 // (§3 as amended).
