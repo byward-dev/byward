@@ -2,7 +2,7 @@
 
 - Status: Accepted; amended by ADR-0035
 - Date: 2026-11-14
-- Issue: #141 (PR #236), #181 (PR #283), #244 (PR #247), #307 (PR #312); amends ADR-0017
+- Issue: #141 (PR #236), #181 (PR #283), #244 (PR #247), #307 (PR #312), #1289 and #1326; amends ADR-0017
 
 ## Context
 
@@ -39,7 +39,14 @@ code that calls a socket (#181).
    writes one JSON object on one line (`{}`) and reads one line back: `{"access_token","expires_at"}`
    (RFC 3339, UTC), or `{"error"}` with `consent_required`, `interaction_required`,
    `sign_in_expired`, `no_user`, `unavailable`, `failed`, `refused` or `bad_request`. The socket
-   serves one connection at a time and answers within 40 s (the exchange takes at most 30 s).
+   answers within 40 s (the exchange takes at most 30 s).
+   - 2026-12-30 (#1326): it answers up to 16 connections at once, and the next one waits. It served one at a
+     time, so one that sent nothing kept the next one waiting for up to 40 s. The peers are still checked one by one
+     (§4), which waits for nothing they send. A refused peer takes no such place: up to 4 of them are given time
+     to send a request at once, and any more are refused without it.
+   - 2026-12-30 (#1289): an accept that fails while the socket is open, as when byward is out of file
+     descriptors, no longer ends it. byward warns once and accepts again, after 5 ms and then twice as long
+     each time, up to 1 s.
 2. **Which user, which grant.** The token is for the process's user, exchanged for the stored IdP
    token of the grant whose request the process served last, from the same cache as an HTTP
    upstream's. An app-only caller acts for no user: `no_user`. An expired, revoked or signed-out
@@ -84,7 +91,8 @@ code that calls a socket (#181).
      - macOS has neither a pidfd nor that wait: the process is marked done just after the reap, which
        leaves a gap of that length, for development only.
    - Any other peer gets `refused`, logged with its process ID. Its request is read (at most 1 s
-     and 64 KiB) before the answer, so its write does not fail with a broken pipe (#244).
+     and 64 KiB) before the answer, so its write does not fail with a broken pipe (#244), unless 4 others are
+     being read (§1).
 5. **`byward downstream-token [--json]`** is the credential command (#181). It reads only
    `BYWARD_DOWNSTREAM_TOKEN_SOCKET`, loads no configuration and logs nothing. It prints the token
    alone on stdout (with `--json`, the token and `expires_at`); on an error answer, the code alone on

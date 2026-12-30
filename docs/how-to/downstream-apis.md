@@ -167,7 +167,8 @@ Connect, write one JSON object on one line, and read one line back:
 ```
 
 Use `Bearer <access_token>` for the downstream API, and ask again before `expires_at`. Each answer
-is for the user this process serves, from the sign-in of the request it served last.
+is for the user this process serves, from the sign-in of the request it served last. byward answers up to 16
+connections at once and gives each at most 40 s, so close a connection you don't use.
 
 | `error` | Meaning |
 |---|---|

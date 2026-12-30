@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -51,16 +52,26 @@ const (
 	// bytes on Linux and 103 on macOS.
 	MaxPath = len(syscall.RawSockaddrUnix{}.Path) - 1
 	// tokenAnswerTimeout bounds one connection: the On-Behalf-Of exchange takes at most 30 s
-	// (downstream.ExchangeTimeout), and a peer that stalls must not block the next one for longer.
+	// (downstream.ExchangeTimeout), and a peer that stalls must not keep its place for longer.
 	tokenAnswerTimeout = 40 * time.Second
 	// tokenWriteMargin is kept from the connection's deadline for writing the answer, so an answer
 	// that takes its whole time still reaches the peer.
 	tokenWriteMargin = 5 * time.Second
 	maxTokenRequest  = 4 << 10
 	// refusalWait is how long a refused peer is given to send its request, which is read and
-	// discarded so its write does not fail with EPIPE (#244). It is short: the socket serves one
-	// connection at a time, and a stranger must not hold it for a legitimate process's bound.
+	// discarded so its write does not fail with EPIPE (#244). It is short: only maxRefusals strangers are
+	// given it at once.
 	refusalWait = time.Second
+	// maxAnswers is how many of the upstream's own connections are answered at once; the next one waits.
+	// One that sends nothing or waits for the IdP so delays no other (#1326).
+	maxAnswers = 16
+	// maxRefusals is how many refused peers are given refusalWait at once. Any more are refused without
+	// it, so strangers take no place of the upstream's own and few descriptors (#1326).
+	maxRefusals = 4
+	// firstAcceptWait and maxAcceptWait are the waits after failed accepts in a row, each twice the last,
+	// as net/http's Server.Serve has them.
+	firstAcceptWait = 5 * time.Millisecond
+	maxAcceptWait   = time.Second
 	// maxRefusedRequest bounds what is read from a refused peer before answering, past the socket
 	// buffer a large request would otherwise fill.
 	maxRefusedRequest = 64 << 10
@@ -86,7 +97,10 @@ type Socket struct {
 	// bounds the read of a refused peer's request: tokenAnswerTimeout, tokenWriteMargin and
 	// refusalWait, shorter in tests.
 	timeout, margin, refusalWait time.Duration
-	parentOf                     func(int) (int, error) // parentOf; tests replace it
+	parentOf                     func(int) (int, error)        // parentOf; tests replace it
+	accept                       func() (*net.UnixConn, error) // ln's AcceptUnix; tests replace it
+	closed                       chan struct{}                 // closed by Close, which ends a wait of Serve's
+	closeOnce                    sync.Once
 }
 
 // Listen opens the token socket in dir, readable and writable by our uid only, inside
@@ -106,51 +120,108 @@ func Listen(dir string, log *slog.Logger, answer func(context.Context) Downstrea
 		return nil, fmt.Errorf("stdio: token socket: %w", err)
 	}
 	return &Socket{ln: ln, Path: path, log: log, answer: answer, timeout: tokenAnswerTimeout, margin: tokenWriteMargin,
-		refusalWait: refusalWait, parentOf: parentOf}, nil
+		refusalWait: refusalWait, parentOf: parentOf, accept: ln.AcceptUnix, closed: make(chan struct{})}, nil
 }
 
 // Serve answers requests from root (the upstream process) and its descendants until the socket is
-// closed, one at a time. root is the process os/exec started, and only its Wait may reap it: root then
+// closed. Each peer is checked in turn, which takes no word from it; its request is then read and answered
+// beside the others'. root is the process os/exec started, and only its Wait may reap it: root then
 // tells whether it has been reaped, which its PID cannot (#1269).
 func (s *Socket) Serve(root *os.Process) {
+	answers, refusals := make(chan struct{}, maxAnswers), make(chan struct{}, maxRefusals)
 	for {
-		c, err := s.ln.AcceptUnix()
-		if err != nil {
+		c, ok := s.next()
+		if !ok {
 			return // closed when the process has exited
 		}
-		s.handle(c, root)
+		if !s.admit(c, root) {
+			select {
+			case refusals <- struct{}{}:
+				go func() { defer func() { <-refusals }(); s.refuse(c, s.refusalWait) }()
+			default:
+				s.refuse(c, 0)
+			}
+			continue
+		}
+		select {
+		case answers <- struct{}{}:
+			go func() { defer func() { <-answers }(); s.handle(c) }()
+		case <-s.closed:
+			_ = c.Close()
+			return
+		}
+	}
+}
+
+// next is the next connection, or false once the socket is closed. An accept can fail while the socket is
+// open, as when byward is out of file descriptors: next then waits and accepts again, so the process gets
+// its tokens once there are some again (#1289). It warns once for failures in a row.
+func (s *Socket) next() (*net.UnixConn, bool) {
+	for wait := firstAcceptWait; ; wait = min(2*wait, maxAcceptWait) {
+		c, err := s.accept()
+		if err == nil {
+			return c, true
+		}
+		if errors.Is(err, net.ErrClosed) {
+			return nil, false
+		}
+		if wait == firstAcceptWait {
+			s.log.Warn("token socket: accepting a connection failed; trying again until it works", "error", err)
+		}
+		select {
+		case <-s.closed:
+			return nil, false
+		case <-time.After(wait):
+		}
 	}
 }
 
 // Close stops the socket and removes its file.
-func (s *Socket) Close() { _ = s.ln.Close() }
+func (s *Socket) Close() {
+	s.closeOnce.Do(func() { close(s.closed) })
+	_ = s.ln.Close()
+}
 
-// handle answers one connection with one JSON line: the token, or an error code. The token is
+// admit reports whether c's peer may ask: root or a descendant of it. Any other is logged.
+func (s *Socket) admit(c *net.UnixConn, root *os.Process) bool {
+	peer, ok, err := peerIsDescendant(c, root, s.parentOf)
+	if ok {
+		return true
+	}
+	attrs := []any{"reason", "token_peer_refused", "peer_process", peer}
+	if err != nil {
+		attrs = append(attrs, "error", err)
+	}
+	s.log.Warn("token socket: the peer is not the upstream process or one of its descendants", attrs...)
+	return false
+}
+
+// refuse answers a peer that may not ask, and closes c. Its request is read first: a peer whose write found
+// the connection already closed would get EPIPE, not the refusal (#244). The read takes at most wait
+// and maxRefusedRequest, so a silent or flooding stranger is soon rid of; with no wait nothing is read.
+func (s *Socket) refuse(c *net.UnixConn, wait time.Duration) {
+	defer func() { _ = c.Close() }()
+	if wait > 0 {
+		_ = c.SetReadDeadline(time.Now().Add(wait))
+		discardLine(c, maxRefusedRequest)
+	}
+	_ = c.SetWriteDeadline(time.Now().Add(s.margin)) // a new connection's buffer takes the line at once
+	reply(c, tokenAnswer{Error: TokenRefused})
+}
+
+// reply writes v as one line.
+func reply(c *net.UnixConn, v tokenAnswer) {
+	b, _ := json.Marshal(v) //nolint:gosec // G117: the answer carries the token to the peer that passed the ancestry check
+	_, _ = c.Write(append(b, '\n'))
+}
+
+// handle answers one admitted connection with one JSON line: the token, or an error code. The token is
 // never logged.
-func (s *Socket) handle(c *net.UnixConn, root *os.Process) {
+func (s *Socket) handle(c *net.UnixConn) {
 	defer func() { _ = c.Close() }()
 	deadline := time.Now().Add(s.timeout)
 	_ = c.SetDeadline(deadline)
-	reply := func(v tokenAnswer) {
-		b, _ := json.Marshal(v) //nolint:gosec // G117: the answer carries the token to the peer that passed the ancestry check
-		_, _ = c.Write(append(b, '\n'))
-	}
-	refuse := func(code string) { reply(tokenAnswer{Error: code}) }
-	peer, ok, err := peerIsDescendant(c, root, s.parentOf)
-	if !ok {
-		attrs := []any{"reason", "token_peer_refused", "peer_process", peer}
-		if err != nil {
-			attrs = append(attrs, "error", err)
-		}
-		s.log.Warn("token socket: the peer is not the upstream process or one of its descendants", attrs...)
-		// Read its request before answering: a peer whose write found the connection already closed
-		// would get EPIPE, not the refusal (#244). The read takes at most refusalWait and
-		// maxRefusedRequest, so a silent or flooding stranger holds the socket only briefly.
-		_ = c.SetReadDeadline(time.Now().Add(s.refusalWait))
-		discardLine(c, maxRefusedRequest)
-		refuse(TokenRefused)
-		return
-	}
+	refuse := func(code string) { reply(c, tokenAnswer{Error: code}) }
 	line, err := bufio.NewReaderSize(c, maxTokenRequest).ReadSlice('\n')
 	var req map[string]json.RawMessage
 	if err != nil || json.Unmarshal(line, &req) != nil || req == nil {
@@ -168,7 +239,7 @@ func (s *Socket) handle(c *net.UnixConn, root *os.Process) {
 		refuse(code)
 		return
 	}
-	reply(tokenAnswer{AccessToken: t.AccessToken, ExpiresAt: t.ExpiresAt.UTC().Format(time.RFC3339)})
+	reply(c, tokenAnswer{AccessToken: t.AccessToken, ExpiresAt: t.ExpiresAt.UTC().Format(time.RFC3339)})
 }
 
 // discardLine reads from r up to the first newline, at most limit bytes, or until a read fails.
