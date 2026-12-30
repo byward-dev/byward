@@ -86,6 +86,7 @@ Back up the store in any case: v0.10 migrates its schema.
 | set `BYWARD_OIDC_SUBJECT_CLAIM` | [the refused claims](#v010-a-subject-claim-that-does-not-name-one-user-stops-startup) |
 | have an unusual path in `BYWARD_PUBLIC_URL` | [the public URL's path](#v010-a-public-url-whose-path-no-resource-can-have-stops-startup) |
 | pasted a client ID, claim, audience or resource name into a setting | [invisible characters](#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup) |
+| use `BYWARD_IDP=google` with `BYWARD_GATE_EMAIL_DOMAINS` | [hosted domains for a company](#v010-google-use-hosted-domains-for-a-company) |
 | set `BYWARD_CLIENT_DENYLIST` | [non-ASCII hosts](#v010-a-client-denylist-entry-with-a-non-ascii-host-stops-startup) |
 | run byward under a seccomp profile of your own | [the child subreaper](#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper) |
 | script the consent page | [the confirmation box](#v010-allow-needs-the-consent-pages-confirmation-box) |
@@ -364,6 +365,23 @@ refuses tokens issued since the first run.
 
 **If you roll back to v0.9,** a revocation lasts only 61 minutes again. For a caller that must stay out, set
 `BYWARD_APP_TOKENS=off`, or list the other callers in `BYWARD_APP_CLIENT_IDS`, until its tokens have expired.
+
+## v0.10: Google: use hosted domains for a company
+
+Nothing stops, but the Google guide's old example was wrong for a company. With `BYWARD_IDP=google`,
+`BYWARD_GATE_EMAIL_DOMAINS=example.com` also admits a personal Google Account with a verified address at
+`example.com`, such as a former employee's ([why](google.md#3-who-may-sign-in)). byward now warns of it at
+every start (#1297). If your company uses Google Workspace:
+
+1. Replace the setting with `BYWARD_GATE_HOSTED_DOMAINS=example.com`, your Workspace domain. In a resources
+   file, replace `gate-email-domains` with `gate-hosted-domains`. v0.9 has both settings too, so you can do this
+   before the upgrade.
+2. Restart byward and sign in with one Workspace account. If it is refused with `reason` `hosted_domain`, the
+   account's `hd` is another domain than the one you set.
+3. Everyone else stays signed in if they pass the new gate. A user who doesn't is refused at their next refresh,
+   and `access_denied` with `reason` `hosted_domain` in the audit stream shows who had access before.
+
+`BYWARD_GATE_EMAIL_DOMAINS=gmail.com`, for Gmail users, needs no change.
 
 ## v0.10: alerts and log searches to check
 

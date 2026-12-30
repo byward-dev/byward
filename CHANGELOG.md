@@ -365,6 +365,13 @@ What changed in each byward release, for the operators who run it. The format fo
   expired, as Microsoft states no maximum lifetime for them; the audit reason is `too_old`. Repeat
   recent revocations after the upgrade: see
   [upgrading](docs/how-to/upgrade.md#v010-repeat-recent-revocations-of-app-only-callers).
+- **With Google, byward warns when only email domains limit who may sign in** ([#1297](https://github.com/byward-dev/byward/issues/1297)).
+  The Google guide showed `BYWARD_GATE_EMAIL_DOMAINS` for a company, but a personal Google Account can have
+  a verified address at the company's domain, a former employee's for example, and byward let it in. The
+  guide now uses `BYWARD_GATE_HOSTED_DOMAINS`, which checks the `hd` claim, as Google's documentation says to.
+  byward warns at startup, in `byward check` and in `byward doctor` when the list has a domain other than
+  `gmail.com` and no hosted domains are set; it still starts. See
+  [upgrading](docs/how-to/upgrade.md#v010-google-use-hosted-domains-for-a-company).
 - **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
   When the access gate could not decide during a refresh, byward stored the IdP's new access token all
   the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new

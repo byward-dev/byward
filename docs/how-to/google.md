@@ -31,7 +31,7 @@ needed):
 BYWARD_IDP=google
 BYWARD_OIDC_CLIENT_ID=<client id>.apps.googleusercontent.com
 BYWARD_OIDC_CLIENT_SECRET_FILE=/run/secrets/google-client-secret
-BYWARD_GATE_EMAIL_DOMAINS=example.com       # or BYWARD_GATE_HOSTED_DOMAINS for Workspace
+BYWARD_GATE_HOSTED_DOMAINS=example.com      # your Google Workspace domain
 ```
 
 The `google` preset fills in the issuer (`https://accounts.google.com`).
@@ -41,12 +41,27 @@ The `google` preset fills in the issuer (`https://accounts.google.com`).
 Anyone with a Google account can sign in to Google, so an empty access gate refuses to start (unless
 `BYWARD_GATE_ALLOW_EMPTY=true`). Choose one:
 
-- `BYWARD_GATE_EMAIL_DOMAINS`: verified email domains, for example `gmail.com` or your company domain.
-  A user outside them gets "You don't have access to this server." and the audit records
-  `access_denied` with `reason` `email_domain`.
-- `BYWARD_GATE_HOSTED_DOMAINS`: Google Workspace domains (the `hd` claim), which a user cannot change.
-  Prefer it for a Workspace organisation. With one domain, Google also shows only that Workspace's
-  accounts.
+- **A company on Google Workspace: `BYWARD_GATE_HOSTED_DOMAINS`**, its Workspace domains (the `hd` claim).
+  With one domain, Google also shows only that Workspace's accounts. A user outside them gets "You don't
+  have access to this server." and the audit records `access_denied` with `reason` `hosted_domain`.
+- **Gmail accounts: `BYWARD_GATE_EMAIL_DOMAINS=gmail.com`**, which admits everyone with a Gmail address. A
+  user outside it is refused with `reason` `email_domain`.
+
+**Don't use `BYWARD_GATE_EMAIL_DOMAINS` alone for a company.** A personal Google Account can have an address
+at the company's domain, and it stays verified when its owner leaves the company. Google's documentation says so:
+
+- "You also can't rely on the domain of the `email` claim to identify users of Google Workspace or Cloud
+  organizations; use the `hd` claim instead."
+  ([ID token payload](https://developers.google.com/identity/openid-connect/openid-connect#an-id-tokens-payload))
+- Without `hd` and outside `gmail.com`, Google is not authoritative for the address: `email_verified` can be true
+  because Google verified it when the account was created, "however ownership of the third party email
+  account may have since changed."
+  ([verify the ID token](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token))
+
+byward warns at every start, and `byward check` and `byward doctor` report it, when the list has a domain other
+than `gmail.com` and no hosted domains are set. It still starts. When both lists are set, a user must pass
+both, so one gate can't admit a Workspace's users and Gmail users. A company without Google Workspace has
+no `hd` to check: use an identity provider the company controls.
 
 Google has no roles or groups claims for this; use the domain gates.
 

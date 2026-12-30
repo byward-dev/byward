@@ -101,7 +101,9 @@ reuse. From each IdP's documentation, read on 2026-12-28:
 An OIDC IdP usually lets anyone with an account sign in, so an empty
 [access gate](access-gate.md) refuses to start unless `BYWARD_GATE_ALLOW_EMPTY=true`. Useful lists:
 
-- `BYWARD_GATE_EMAIL_DOMAINS`: verified email domains.
+- `BYWARD_GATE_EMAIL_DOMAINS`: verified email domains. The IdP decides what "verified" means, and an
+  address can outlive its owner's job. With `google`, use the next list for a company
+  ([why](google.md#3-who-may-sign-in)).
 - `BYWARD_GATE_HOSTED_DOMAINS` (`google` only): Google Workspace domains (`hd`). With exactly one
   domain the proxy also asks Google to show only that Workspace's accounts.
 - `BYWARD_GATE_ROLES` and `BYWARD_GATE_GROUPS`: they read the top-level `roles` and `groups` claims
