@@ -31,8 +31,10 @@ Gateway mode is being built in slices. What v0.9.0 serves:
     `notifications/tools/list_changed`, and its prompts and resources counterparts, for its caller's
     lists, each naming the listen's id as its `subscriptionId`. A filter that is not an object, or a
     list key that is not `true` or `false`, gets `-32602`. The listen ends when the client closes it,
-    or with its completion result (`"resultType":"complete"`) once the caller's token expires, once
-    it is revoked (checked at each change and each 15 s keep-alive), or at shutdown;
+    or with its completion result (`"resultType":"complete"`) once a new
+    request with the caller's token would be refused for its age (30 s after it expires, or 29 h after an app-only token's issue), once it is
+    revoked (checked at each change and each 15 s keep-alive), or at shutdown. A 2025-11-25 session's
+    `GET` stream ends then too ([what that means for a Go SDK client](#known-gaps));
   - a 2025-11-25 client's `subscriptions/listen` gets `-32601`: its session's `GET` stream listens;
   - a 2026-07-28 upstream's answer that asks the client for input (`input_required`) reaches the
     client as the upstream gave it, and the client's retry, at any replica, reaches the upstream with
@@ -78,7 +80,7 @@ Gateway mode is being built in slices. What v0.9.0 serves:
   It ends with the caller's last stream there or at shutdown. It carries the token of a stream that
   was open when it was opened, one that had not expired or been revoked. It goes on with that token
   after that stream closes, as long as another of the caller's streams is open, and ends within 15 s
-  of the token expiring or being revoked; the next one carries another stream's, so one client's
+  of the token being refused for its age or revoked; the next one carries another stream's, so one client's
   revoked grant does not cut off another client of the same user. While no such token is left, no
   listen is open. One the upstream ends or fails is opened again after 1 second, then twice as long
   each time, up to 30 seconds. A token is passed over for at least 30 seconds when byward answers
@@ -337,6 +339,16 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   of that user's calls are in flight, since its messages don't say which call they belong to. The answer
   still reaches the question it answers ([security posture](../security-posture.md#known-gaps),
   [#1271](https://github.com/byward-dev/byward/issues/1271)).
+- **A Go SDK client loses its session, or its list changes, after some token lifetimes.** byward ends a
+  gateway client's stream when its token expires. The Go SDK (v1.9.1) counts each ended `GET` stream of a
+  2025-11-25 session as a failure, never resets the count, and closes the session at the sixth: after
+  about 6 hours with 1-hour tokens (calculated from a run with 5-second tokens). As a 2026-07-28 client
+  it keeps its session but doesn't open its `subscriptions/listen` again, so it hears no list changes
+  after the first expiry. The SDK's maintainers won't change the count
+  ([go-sdk#1175](https://github.com/modelcontextprotocol/go-sdk/issues/1175)). In the client, set a higher
+  `MaxRetries` on `StreamableClientTransport`, or `DisableStandaloneSSE: true` if it needs no
+  notifications ([#1331](https://github.com/byward-dev/byward/issues/1331)). A direct resource
+  doesn't end streams at expiry.
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the
   8 KB header limit of a proxy in front of byward. byward warns at startup above 16 upstreams.

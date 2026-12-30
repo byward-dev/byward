@@ -76,7 +76,7 @@ func TestAnAdmittedAppIsAClientPrincipal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if id.Subject != tenant+":"+sp || id.ClientID != caller || id.PrincipalType != resource.PrincipalClient || len(id.Roles) != 1 || id.Roles[0] != "MCP.Invoke" ||
-		id.Groups != nil || id.Email != "" || id.Name != "" || !id.ExpiresAt.Equal(t0.Add(time.Hour)) || !id.IssuedAt.Equal(t0) {
+		id.Groups != nil || id.Email != "" || id.Name != "" || !id.ExpiresAt.Equal(t0.Add(time.Hour)) || !id.RefusedFrom.Equal(t0.Add(time.Hour+30*time.Second)) || !id.IssuedAt.Equal(t0) {
 		t.Fatalf("identity = %+v", id)
 	}
 	if fmt.Sprint(f.outcomes) != "[accepted]" {
@@ -156,6 +156,29 @@ func TestALongLivedTokenIsGoodUntilTheAgeBound(t *testing.T) {
 	}
 	if want := t0.Add(time.Second); !id.ExpiresAt.Equal(want) {
 		t.Fatalf("the identity expires at %v, want %v, the age bound", id.ExpiresAt, want)
+	}
+}
+
+// The identity's RefusedFrom is the moment a new request with the token starts to be refused: its exp and
+// the leeway, or the age bound, which has none, when that comes first.
+func TestAnAppTokensIdentityNamesTheMomentItIsRefusedFrom(t *testing.T) {
+	bound := t0.Add(time.Minute)
+	for name, tc := range map[string]struct{ expiry, want time.Time }{
+		"the exp and its leeway before the bound": {bound.Add(-idp.Leeway - time.Second), bound.Add(-time.Second)},
+		"the bound within the exp's leeway":       {bound.Add(-time.Second), bound},
+		"the bound before the exp":                {bound.Add(time.Hour), bound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := goodApp()
+			app.IssuedAt, app.Expiry = bound.Add(-store.AppTokenMaxAge), tc.expiry
+			id, err := newFixture(t, verifier{app: app}, denyList{}).v.Validate(context.Background(), "jwt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !id.RefusedFrom.Equal(tc.want) {
+				t.Errorf("refused from %v, want %v", id.RefusedFrom, tc.want)
+			}
+		})
 	}
 }
 

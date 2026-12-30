@@ -204,7 +204,7 @@ func TestEachGatewayUpstreamPresentsOnlyItsOwnClientCertificate(t *testing.T) {
 	}
 	cfg := loadResourcesFile(t, authEnv(t), gatewayFile(t, ups...))
 	for _, u := range cfg.Resources[0].Upstreams() { // as New builds a gateway resource's relays
-		up, err := newUpstream(cfg, u, nil, slog.New(slog.DiscardHandler), Observability{}, nil, nil)
+		up, err := newUpstream(cfg, u, nil, slog.New(slog.DiscardHandler), Observability{}, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("upstream %s: %v", u.Name, err)
 		}

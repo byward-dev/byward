@@ -89,7 +89,7 @@ func New(cfg Config) (*Validator, error) {
 // Validate implements resource.Validator. Refusals are *resource.Rejection with an
 // app_token_rejected record: ErrExpired, ErrInvalid, or ErrForbidden when the gate refuses. A token
 // is good until its exp or store.AppTokenMaxAge after its iat, whichever is first, so no token
-// outlives the cut-off that covers it; the identity's ExpiresAt is that end.
+// outlives the cut-off that covers it; the identity's ExpiresAt is that end. Only the exp has a leeway.
 func (v *Validator) Validate(ctx context.Context, raw string) (resource.Identity, error) {
 	app, err := v.cfg.Verifier.VerifyApp(ctx, raw)
 	if err != nil {
@@ -106,6 +106,10 @@ func (v *Validator) Validate(ctx context.Context, raw string) (resource.Identity
 	end := app.IssuedAt.Add(store.AppTokenMaxAge)
 	if !v.cfg.Now().Before(end) {
 		return v.reject(resource.ErrInvalid, TooOld, &app)
+	}
+	refusedFrom := app.Expiry.Add(idp.Leeway) // as VerifyApp judges the exp
+	if refusedFrom.After(end) {
+		refusedFrom = end
 	}
 	if app.Expiry.After(end) {
 		app.Expiry = end
@@ -124,7 +128,7 @@ func (v *Validator) Validate(ctx context.Context, raw string) (resource.Identity
 		return v.reject(resource.ErrInvalid, Revoked, &app)
 	}
 	v.cfg.Count(Accepted)
-	id := resource.Identity{Subject: app.Key(), ClientID: app.ClientID, PrincipalType: resource.PrincipalClient, Roles: app.Roles, ExpiresAt: app.Expiry, IssuedAt: app.IssuedAt}
+	id := resource.Identity{Subject: app.Key(), ClientID: app.ClientID, PrincipalType: resource.PrincipalClient, Roles: app.Roles, ExpiresAt: app.Expiry, RefusedFrom: refusedFrom, IssuedAt: app.IssuedAt}
 	if v.firstUse(app) {
 		id.Audit = &audit.Event{Name: audit.AppTokenAccepted, Outcome: audit.Success, UserKey: app.Key(), ClientID: app.ClientID, IdP: v.cfg.IdP}
 	}

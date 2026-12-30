@@ -184,7 +184,8 @@ There is no consent page, refresh or On-Behalf-Of for app-only callers.
 ## Cut a caller off
 
 Remove its role assignment in Entra; tokens it already holds keep working until they expire (an hour
-or more, several hours for managed identities). To end its access at once:
+or more, several hours for managed identities), and an open stream of a direct resource goes on after
+that. To end its access [within seconds](revoke-access.md#how-fast-a-revocation-takes-effect):
 
 ```sh
 byward revoke-user <tenant ID>:<service principal object ID>

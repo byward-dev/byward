@@ -124,7 +124,7 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 // listenable reports whether s's listener goes on, with the identity its next GET carries and when
 // it checks again: not once s is no longer st's session under key, nor once s is idle past idleFor,
 // which ends s (as expire ends an idle session, legacyup.go; this is the 2nd copy), nor once the
-// newest identity of its caller has ended (ended). Revocation is asked before each GET: a GET held
+// newest identity of its caller has ended (resource.Ended). Revocation is asked before each GET: a GET held
 // open meanwhile ends at the next check.
 func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Identity, time.Time, bool) {
 	st.mu.Lock()
@@ -142,12 +142,12 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 	}
 	id := s.identity
 	st.mu.Unlock()
-	if id != nil && ended(*id, now, st.revoked) {
+	if id != nil && resource.Ended(*id, now, st.revoked) {
 		return nil, time.Time{}, false
 	}
 	next := idleAt
-	if id != nil && !id.ExpiresAt.IsZero() && id.ExpiresAt.Before(next) {
-		next = id.ExpiresAt
+	if id != nil && !id.End().IsZero() && id.End().Before(next) {
+		next = id.End()
 	}
 	if !next.After(now) { // in use past its idle time: checked again one idle time on
 		next = now.Add(st.idleFor)

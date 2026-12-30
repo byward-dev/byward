@@ -407,9 +407,10 @@ func TestARetryStopsActingForAUserRevokedAfterTheirTokenWasIssued(t *testing.T) 
 	}
 }
 
-// A retry stops acting for its caller once the deny list is too stale to say whether the caller was
-// revoked, as the validator then refuses every token.
-func TestARetryStopsActingForACallerOnceTheDenyListIsStale(t *testing.T) {
+// A retry stops acting for its caller, and a direct resource's stream ends, once the deny list is too
+// stale to say whether the caller was revoked, as the validator then refuses every token: a revocation
+// made while the store is out must not be missed.
+func TestARetryAndADirectStreamEndOnceTheDenyListIsStale(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadConfig(t, "https://mcp.example.com/mcp")
 		a, err := buildAuth(context.Background(), cfg, discard, Observability{})
@@ -424,9 +425,17 @@ func TestARetryStopsActingForACallerOnceTheDenyListIsStale(t *testing.T) {
 		if u.revoked(id) {
 			t.Fatal("revoked right after the deny list's sync")
 		}
+		stream := directStreamEnd(u.revoked).Stream(resource.WithIdentity(context.Background(), id))
+		defer stream.Stop()
+		if stream.Ended() {
+			t.Fatal("a direct stream ended right after the deny list's sync")
+		}
 		time.Sleep(3 * denylist.MaxStaleness) // no background sync: fake time inside the bubble
 		if !u.revoked(id) {
 			t.Errorf("a retry would still act for its caller %v after the deny list's last sync", 3*denylist.MaxStaleness)
+		}
+		if !stream.Ended() {
+			t.Errorf("a direct stream goes on %v after the deny list's last sync", 3*denylist.MaxStaleness)
 		}
 		if err := a.closeStore(); err != nil { // the store's goroutines must end inside the bubble
 			t.Fatal(err)

@@ -1,6 +1,6 @@
 # ADR-0006: Token model — minted, sealed proxy tokens with a revocation deny list
 
-- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242), 2026-12-29 (#1247), 2026-12-29 (#1243) and 2026-12-30 (#1295)
+- Status: Accepted; amended by ADR-0007, 2026-11-14 (#287), 2026-11-28 (#722), 2026-12-13 (#804), 2026-12-13 (#938), 2026-12-14 (#985), 2026-12-18 (#1075), 2026-12-27 (#1179), 2026-12-28 (#1242), 2026-12-29 (#1247), 2026-12-29 (#1243), 2026-12-30 (#1295) and 2026-12-30 (#1301)
 - Date: 2026-11-05
 - Issue: #5 (F4)
 
@@ -39,6 +39,7 @@ server.
 3. **Revocation deny list:** revoked grant IDs and per-user "issued before T" cut-offs, kept for
    one access-token lifetime, held in memory and synced from the store. A replica whose list is
    staler than 30 s rejects tokens (fail closed).
+   _Amended 2026-12-30 (#1301):_ the list also ends a request's open stream; see the amendment below.
 4. **Refresh token:** random, stored only as a hash, rotated on every use. Reuse of the
    immediately previous token within the grace window (default 30 s, range 0–60 s) issues a new
    token; any other reuse revokes the grant.
@@ -342,3 +343,25 @@ with the upgrade. A restore that loses a cut-off brings back an app-only token f
 lifetime for an app-only token. Bounding the token's age at 61 minutes: rejected, Entra's default lifetime is
 60 to 90 minutes. A setting: rejected, no deployment needs another value. One row per subject instead of one
 per run: not needed at the sizes expected.
+
+## Amendment 2026-12-30: a revocation ends open streams (#1301)
+
+**Problem.** §3's deny list was read when a request arrived. A direct resource's `GET` stream or
+`subscriptions/listen` stays open for as long as its client likes, so it went on after its token was
+revoked. A gateway resource's streams already ended (ADR-0036).
+
+**Decision.**
+
+1. **One rule decides when byward stops acting for a token** (`resource.TokenEnd`), for a gateway's client
+   streams, the relay and the stdio bridge. It asks the deny list as the validator does, every 15 s and, where
+   byward itself writes the stream, at each message. A list too stale to trust counts as revoked.
+2. **A direct resource's streams end on a revocation only, not at expiry.** The Go SDK closes a session once six
+   of its streams have ended (go-sdk#1175), so ending them at expiry would break clients that renew their
+   tokens. The check goes on after the expiry, so a later revocation still ends the stream.
+3. **A gateway resource's streams still end at expiry,** now at the moment its validator starts to refuse the
+   token (`Identity.RefusedFrom`: its expiry and the leeway, or an app-only token's age bound), so a
+   client that connects again gets a 401 and refreshes.
+4. **A call in flight finishes.** Cutting it off would lose a result the upstream has already acted on.
+
+**Considered.** Ending direct streams at expiry: rejected for the reason in 2. Ending them unless the
+sign-in was renewed since: left to #1331, as a replica must first learn of a renewal at another.

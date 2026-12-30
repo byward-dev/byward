@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpstream"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -60,6 +61,10 @@ type BridgeConfig struct {
 	// whose core reads no stream of a parked call (#1272). Without it, a ping goes to
 	// the client, and the bridge answers only one that no stream can take.
 	AnswerPings bool
+	// TokenEnd ends a GET stream and a subscriptions/listen once it says their token has ended; any other
+	// request in flight finishes. Nil: never, for a gateway resource, whose core ends its
+	// clients' streams, and without authentication.
+	TokenEnd *resource.TokenEnd
 }
 
 // Bridge serves a stdio upstream as an MCP Streamable HTTP endpoint for the legacy era (2025-11-25):
@@ -205,7 +210,7 @@ func (b *Bridge) get(w http.ResponseWriter, r *http.Request, id Identity, key st
 	if shutdown.AnswerIfEnded(w, r) { // an ended GET never replaces the session's live GET stream
 		return
 	}
-	s.listen(w, r)
+	s.listen(w, r, b.c.TokenEnd)
 }
 
 func (b *Bridge) delete(w http.ResponseWriter, r *http.Request, id Identity, key string) {
@@ -600,11 +605,11 @@ func (s *session) request(w http.ResponseWriter, r *http.Request, msg []byte, id
 	}
 }
 
-// listen serves the session's GET stream until the client leaves, the session ends or a newer GET
-// replaces it. Each message goes out on one stream only (2025-11-25 transports, Multiple
+// listen serves the session's GET stream until the client leaves, its token ends (end), the session
+// ends or a newer GET replaces it. Each message goes out on one stream only (2025-11-25 transports, Multiple
 // Connections), so the newest GET stream is the one used. A stream its request's end cut off is
 // recorded as such (#533), as is one a write to failed (sse).
-func (s *session) listen(w http.ResponseWriter, r *http.Request) {
+func (s *session) listen(w http.ResponseWriter, r *http.Request, end *resource.TokenEnd) {
 	st := newStream(nil)
 	if !s.setListen(st) {
 		http.Error(w, "session not found", http.StatusNotFound)
@@ -614,16 +619,26 @@ func (s *session) listen(w http.ResponseWriter, r *http.Request) {
 	// Before the stream starts, so a client that sees it start already has a running timer.
 	q := newQuiet(s.p.clock)
 	defer q.stop()
+	tok := end.Stream(r.Context())
+	defer tok.Stop()
 	sse := mcpstream.Start(r.Context(), w)
 	for {
 		select {
 		case m := <-st.out:
+			if tok.Ended() {
+				s.undeliverable(m, "token_ended")
+				return
+			}
 			q.writing()
 			if sse.Write(m) != nil {
 				s.undeliverable(m, "client_disconnected")
 				return
 			}
 			s.refill(st)
+		case <-tok.Due():
+			if tok.Ended() {
+				return
+			}
 		case <-q.elapsed():
 			q.writing()
 			if sse.KeepAlive() != nil {

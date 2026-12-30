@@ -46,12 +46,13 @@ type upstream struct {
 // command that does not exist fails here, at startup. With minter (authentication on), every
 // request to an HTTP upstream carries the identity assertion (ADR-0016); with down, a downstream
 // API token too, which a stdio process asks its token socket for instead (ADR-0017).
-// pool is the process caps every stdio upstream shares.
-func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens) (*upstream, error) {
+// pool is the process caps every stdio upstream shares. ends ends the upstream's streams with their
+// tokens; nil for a gateway resource's upstream, whose core does, and without authentication.
+func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *slog.Logger, o Observability, minter *assertion.Minter, down *downstreamTokens, ends *resource.TokenEnd) (*upstream, error) {
 	if u.Command == nil {
 		opts := []relay.Option{relay.WithRefusalObserver(func(status int) {
 			o.Metrics.UpstreamRefused(metrics.Upstream{Resource: u.Resource, Name: u.Name}, status)
-		})}
+		}), relay.WithTokenEnd(ends)}
 		tc, err := upstreamTLS(cfg, u, log, time.Now)
 		if err != nil {
 			return nil, err
@@ -83,7 +84,9 @@ func newUpstream(cfg *config.Config, u *config.Upstream, pool *stdio.Pool, log *
 	if err != nil {
 		return nil, err
 	}
-	b := newStdioBridge(stdioBridgeConfig(cfg, u, m, log.With("upstream", name)))
+	bc := stdioBridgeConfig(cfg, u, m, log.With("upstream", name))
+	bc.TokenEnd = ends
+	b := newStdioBridge(bc)
 	var h http.Handler = b
 	if down != nil {
 		// The same check as for an HTTP upstream: a request whose user has no downstream token is

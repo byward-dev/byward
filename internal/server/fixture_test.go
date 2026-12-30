@@ -250,8 +250,10 @@ func serveCIMDFrom(t testing.TB, served *clientdocs.Server) {
 
 const (
 	signedInSubject = fixtureTenant + ":11111111-1111-1111-1111-1111111111dd"
-	signedInIssuer  = "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0"
-	seededIdPToken  = "idp-refresh-1"
+	// offboardedSubject is a user the IdP has disabled: refreshingIdP refuses its refresh.
+	offboardedSubject = fixtureTenant + ":11111111-1111-1111-1111-1111111111ff"
+	signedInIssuer    = "https://login.microsoftonline.com/" + fixtureTenant + "/v2.0"
+	seededIdPToken    = "idp-refresh-1"
 )
 
 // refreshingIdP stands in for the IdP adapter where a test needs a signed-in user's refresh but
@@ -266,6 +268,9 @@ func (refreshingIdP) Refresh(_ context.Context, rt string) (*idp.Identity, idp.T
 			return nil, idp.Tokens{}, fmt.Errorf("unexpected IdP refresh token %q", rt)
 		}
 		subject = signedInSubject
+	}
+	if subject == offboardedSubject {
+		return nil, idp.Tokens{}, &idp.Error{Class: idp.SignInAgain, OAuth: "invalid_grant"}
 	}
 	return &idp.Identity{Subject: subject, Issuer: signedInIssuer, Claims: map[string]any{"tid": fixtureTenant}},
 		idp.Tokens{RefreshToken: rt}, nil

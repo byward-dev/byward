@@ -161,6 +161,30 @@ func TestATokenOfADeniedClientIsInvalid(t *testing.T) {
 	}
 }
 
+// The identity's RefusedFrom is the moment Validate itself starts to refuse the token: a stream ended
+// earlier would be opened again with the same token, and ended again.
+func TestAnAccessTokenIsRefusedFromTheMomentItsIdentityNames(t *testing.T) {
+	s := newSealer(t)
+	tok := mustSeal(t, s, Access, claims())
+	now := claims().IssuedAt
+	v, err := NewValidator(s, allowAll, nil, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := v.Validate(context.Background(), tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = id.RefusedFrom.Add(-time.Nanosecond)
+	if _, err := v.Validate(context.Background(), tok); err != nil {
+		t.Errorf("just before RefusedFrom: %v, want it accepted", err)
+	}
+	now = id.RefusedFrom
+	if _, err := v.Validate(context.Background(), tok); !errors.Is(err, resource.ErrExpired) {
+		t.Errorf("at RefusedFrom: %v, want %v", err, resource.ErrExpired)
+	}
+}
+
 // A valid access token's identity carries the user and every claim sealed in it, for the assertion
 // and the identity headers.
 func TestAValidAccessTokenGivesTheUserAndTheSealedClaims(t *testing.T) {
@@ -180,7 +204,10 @@ func TestAValidAccessTokenGivesTheUserAndTheSealedClaims(t *testing.T) {
 	if !got.IssuedAt.Equal(c.IssuedAt) { // what the deny list judges it by, again for a gateway's retry
 		t.Errorf("IssuedAt %v; want the token's issue %v", got.IssuedAt.UTC(), c.IssuedAt.UTC())
 	}
-	got.ExpiresAt, got.IssuedAt = time.Time{}, time.Time{}
+	if want := c.ExpiresAt.Add(Leeway + time.Nanosecond); !got.RefusedFrom.Equal(want) {
+		t.Errorf("RefusedFrom %v; want %v, the first moment Validate refuses it", got.RefusedFrom.UTC(), want.UTC())
+	}
+	got.ExpiresAt, got.RefusedFrom, got.IssuedAt = time.Time{}, time.Time{}, time.Time{}
 	want := resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Validate: %+v; want %+v", got, want)

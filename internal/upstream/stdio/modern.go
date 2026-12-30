@@ -17,6 +17,7 @@ import (
 	"github.com/byward-dev/byward/internal/mcpheader"
 	"github.com/byward-dev/byward/internal/mcpmessage"
 	"github.com/byward-dev/byward/internal/mcpstream"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -226,7 +227,7 @@ func (b *Bridge) modernPost(w http.ResponseWriter, r *http.Request, id Identity,
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	c.request(w, r, msg, env.Method, listen, meta)
+	c.request(w, r, msg, env.Method, listen, meta, b.c.TokenEnd)
 }
 
 // userProcessKey is the Manager key of a user's modern-era upstream process: one per user.
@@ -351,8 +352,8 @@ func (c *userConn) awaitProbe(deadline <-chan struct{}) (bool, error) {
 }
 
 // request relays one modern-era request under proxy-chosen ids; listen marks a
-// subscriptions/listen.
-func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, method string, listen bool, meta requestMeta) {
+// subscriptions/listen, which ends once its token does (end).
+func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, method string, listen bool, meta requestMeta, end *resource.TokenEnd) {
 	var token []byte
 	if meta.token != nil {
 		token = meta.token.Value(msg)
@@ -363,13 +364,16 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 		upstreamFailed(w, r, c.log, relayFailed, err)
 		return
 	}
-	var silence *quiet           // only a listen stream is long-lived enough to need a keep-alive
-	var draining <-chan struct{} // nil, never ready, but for a listen
+	var silence *quiet            // only a listen stream is long-lived enough to need a keep-alive
+	var draining <-chan struct{}  // nil, never ready, but for a listen
+	var tok *resource.TokenStream // nil, never ended, but for a listen
 	if q.listen {
 		silence = newQuiet(c.p.clock) // before the stream starts, as for the GET stream
 		draining = c.draining
+		tok = end.Stream(r.Context())
 	}
 	defer silence.stop()
+	defer tok.Stop()
 	out := mcpstream.Start(r.Context(), w) // a write that fails records the stream as cut off (#533)
 	drain := func() {                      // what the upstream sent before the end goes out first
 		for {
@@ -384,15 +388,26 @@ func (c *userConn) request(w http.ResponseWriter, r *http.Request, msg []byte, m
 	finish := func(m []byte) { drain(); _ = out.Write(m) }
 	// endListen ends a listen byward chose to end with its completion result and cancels it upstream.
 	endListen := func() { finish(exitAnswer(r.Context(), q, true)); c.cancel(q) }
+	// endToken ends one whose token has ended the same way, but passes on nothing more of the upstream's.
+	endToken := func() { _ = out.Write(answer.ListenComplete(q.id)); c.cancel(q) }
 	first := awaitFirstAnswer(c.p.clock, c.timeout, method)
 	defer first.arrived()
 	for {
 		select {
 		case m := <-q.out:
+			if tok.Ended() {
+				endToken()
+				return
+			}
 			first.arrived()
 			silence.writing()
 			if out.Write(m) != nil {
 				c.cancel(q)
+				return
+			}
+		case <-tok.Due():
+			if tok.Ended() {
+				endToken()
 				return
 			}
 		case <-silence.elapsed():

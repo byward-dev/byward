@@ -85,7 +85,7 @@ func stdioProxyRunning(t *testing.T, flags []string, env ...string) (*httptest.S
 	logs := &logsink.Buffer{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))
 	o := Observability{Audit: audit.New(log, nil, time.Now)}
-	up, err := newUpstream(cfg, &cfg.Resources[0].Upstream, testPool(cfg), log, o, nil, nil)
+	up, err := newUpstream(cfg, &cfg.Resources[0].Upstream, testPool(cfg), log, o, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
