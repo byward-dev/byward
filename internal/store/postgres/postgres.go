@@ -776,7 +776,7 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 			}
 			if over := n - max + 1; over > 0 {
 				tag, err := tx.Exec(ctx, `DELETE FROM clients WHERE id IN (SELECT id FROM clients
-					WHERE used_at IS NULL AND expires_at > $1 ORDER BY created_at, id LIMIT $2)`, ts(c.CreatedAt), over)
+					WHERE used_at IS NULL AND expires_at > $1 ORDER BY expires_at, id LIMIT $2)`, ts(c.CreatedAt), over)
 				if err != nil {
 					return err
 				}

@@ -553,7 +553,7 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 				return store.ErrFull
 			}
 			slices.SortFunc(unused, func(a, b store.Client) int {
-				return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+				return cmp.Or(a.ExpiresAt.Compare(b.ExpiresAt), strings.Compare(a.ID, b.ID))
 			})
 			for _, o := range unused[:over] {
 				delete(s.clients, o.ID)

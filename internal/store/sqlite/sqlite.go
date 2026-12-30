@@ -1054,6 +1054,12 @@ func ensureFile(path string) error {
 	return nil
 }
 
+// deleteUnusedSQL makes room for a new client. It walks clients_expires and stops at the rows it
+// deletes: used_at comes after metadata, so a scan would read every client's whole metadata, up to
+// 28 KiB each, while it holds the one writer.
+const deleteUnusedSQL = `DELETE FROM clients WHERE id IN (SELECT id FROM clients INDEXED BY clients_expires
+	WHERE used_at IS NULL AND expires_at > ? ORDER BY expires_at, id LIMIT ?)`
+
 // CreateClient implements store.Clients.
 func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error {
 	if err := c.CheckNew(); err != nil {
@@ -1069,8 +1075,7 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 				return err
 			}
 			if over := n - max + 1; over > 0 {
-				res, err := tx.ExecContext(ctx, `DELETE FROM clients WHERE id IN (SELECT id FROM clients
-					WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at, id LIMIT ?)`, micros(c.CreatedAt), over)
+				res, err := tx.ExecContext(ctx, deleteUnusedSQL, micros(c.CreatedAt), over)
 				if err != nil {
 					return err
 				}

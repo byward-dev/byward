@@ -1223,10 +1223,11 @@ func clientIDsAreUniqueAndIncompleteClientsInvalid(t *testing.T, s store.Store) 
 	wantErr(t, "the refused client", err, store.ErrNotFound)
 }
 
-// clientAt is client(id) registered n seconds after t0.
+// clientAt is client(id) registered n seconds after t0, for the same lifetime.
 func clientAt(id string, n int) store.Client {
 	c := client(id)
-	c.CreatedAt = t0.Add(time.Duration(n) * time.Second)
+	c.CreatedAt = c.CreatedAt.Add(time.Duration(n) * time.Second)
+	c.ExpiresAt = c.ExpiresAt.Add(time.Duration(n) * time.Second)
 	return c
 }
 

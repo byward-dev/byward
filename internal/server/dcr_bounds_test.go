@@ -38,7 +38,7 @@ func TestUnusedRegistrationsNeverKeepANewClientOut(t *testing.T) {
 	// In one statement: through the store, each row is a transaction of its own. dcr-1 is the oldest.
 	registered := time.Now().Add(-time.Hour)
 	exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO clients (id, metadata, created_at, expires_at) SELECT 'dcr-' || i, x'7b7d', ? + i, ? FROM n`,
+		INSERT INTO clients (id, metadata, created_at, expires_at) SELECT 'dcr-' || i, x'7b7d', ? + i, ? + i FROM n`,
 		registration.MaxDCRClients, registered.UnixMicro(), registered.Add(registration.DCRLifetime).UnixMicro())
 	exec("UPDATE clients SET used_at = created_at WHERE id = 'dcr-1'")
 

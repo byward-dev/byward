@@ -364,8 +364,9 @@ type Clients interface {
 	// CreateClient stores c. An existing ID is ErrExists; an empty ID or Metadata, a non-zero
 	// UsedAt, or an ExpiresAt not after CreatedAt is ErrInvalid. With max > 0 it caps the live clients
 	// (ExpiresAt after c.CreatedAt) at max, c included: while max or more are stored, it deletes the
-	// oldest never used (UsedAt zero; by CreatedAt, then ID), so registrations nobody uses never keep
-	// a new client out (#1302). A used client is never deleted for this: when too few unused ones are
+	// never used (UsedAt zero) that expires first (by ExpiresAt, then ID), so registrations nobody uses
+	// never keep a new client out (#1302). That is the oldest one, as every registration gets the same
+	// lifetime and only a use extends it; the expiry is what the stores index. A used client is never deleted for this: when too few unused ones are
 	// left to make room, it is ErrFull and nothing changes. The count, the deletion and the insert are
 	// one atomic step, so concurrent registrations never exceed max, nor delete a client a UseClient
 	// has marked used. max <= 0 is no cap.
