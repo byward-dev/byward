@@ -1,6 +1,6 @@
 // Shape 4: several resources, each in either mode.
 // "tools" is a gateway over two HTTP upstreams; "finance" relays one HTTP upstream unchanged;
-// "files" runs a stdio server, each process for one user only. Tool permissions on the gateway are planned (ADR-0036 §4).
+// "files" runs a stdio server, each process for one user only. The gateway's upstreams can have tool permissions too (ADR-0036 §4).
 {
   "$schema": "https://raw.githubusercontent.com/byward-dev/byward/main/docs/reference/resources-file.schema.json",
   "resources": [

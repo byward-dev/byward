@@ -338,10 +338,11 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   reach another replica, which does not hold that session, so the elicitation gets `-32602`. A session
   with a stdio upstream is never sealed, so its elicitation always gets that answer
   ([security posture](../security-posture.md#known-gaps), [#978](https://github.com/byward-dev/byward/issues/978)).
-- **A 2025-11-25 upstream's question in URL mode never reaches a 2026-07-28 client.** Only a form
-  parks. byward answers the upstream `-32602`, with an `upstream_request_refused` audit record whose
-  reason is `not_declared`, and the call goes on without the user's input. A 2025-11-25 client that
-  declared `url` gets the question in a sealed session.
+- **A 2025-11-25 upstream's `elicitation/create` in URL mode never reaches a 2026-07-28 client.** Only
+  a form parks. byward answers the upstream `-32602`, with an `upstream_request_refused` audit record
+  whose reason is `not_declared`, and the call goes on without the user's input. A call the upstream
+  fails with `-32042` instead reaches the client as that error. A 2025-11-25 client that declared
+  `url` gets the question in a sealed session.
 - **A gateway resource in front of another byward's gateway resource refuses its parked calls'
   states.** That one's `requestState` starts with `byw_rs_`, as this one's own does, so the client's
   answer is refused as `-32602` here and the call ends without the user's input
@@ -350,10 +351,17 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   of that user's calls are in flight, since its messages don't say which call they belong to. The answer
   still reaches the question it answers ([security posture](../security-posture.md#known-gaps),
   [#1271](https://github.com/byward-dev/byward/issues/1271)).
-- **A 2025-11-25 upstream's list change can go unheard while a replica takes over its `GET`.** Another
-  replica takes over within 30 s of the holder's stop, or later after a host or network failure. A
-  change sent before that reaches clients when their list expires
-  ([security posture](../security-posture.md#known-gaps)).
+- **Some list changes are not announced.** A 2026-07-28 client then sees the change once its list's
+  `ttlMs` has passed; a 2025-11-25 client, whose lists carry no `ttlMs`, when it next lists. byward
+  does not hear a change that:
+  - a 2025-11-25 upstream makes once the caller has sent it no request for 10 minutes, even while the
+    client's own stream is open: byward's session with it, or its `GET` stream there, has ended;
+  - a 2025-11-25 upstream sends while one replica takes over its `GET` stream from another that
+    stopped: up to 30 s, or longer after a host or network failure
+    ([security posture](../security-posture.md#known-gaps));
+  - a 2026-07-28 upstream makes while byward has no listen open there
+    ([security posture](../security-posture.md#known-gaps));
+  - a stdio upstream makes, or a 2025-11-25 upstream that offers no `GET` stream.
 - **Resource templates list as empty.** An upstream's templates are not shown, and reading a URI made
   from one gets "Resource not found", unless the caller's resources list holds that URI
   ([#1250](https://github.com/byward-dev/byward/issues/1250)).

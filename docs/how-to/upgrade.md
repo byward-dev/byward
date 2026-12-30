@@ -577,7 +577,7 @@ and the other settings you moved, which startup refuses beside the file. Moving 
   new names on their next list, and a saved name or an allow-list in a client needs the prefix.
 - **Protocol fidelity follows the gateway's adapters,** not pass-through: byward reads and answers
   the MCP messages itself, so what the gateway does not serve does not pass through: for example
-  resource subscriptions, argument completion, or an upstream's request for sampling or roots
+  resource subscriptions, argument completion, or a 2025-11-25 upstream's request for sampling or roots
   ([what gateway mode serves](gateway.md#what-gateway-mode-serves)).
 
 To roll back, give the resource its single `upstream-url` again in place of `upstreams` (direct mode at
