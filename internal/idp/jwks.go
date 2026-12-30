@@ -50,6 +50,8 @@ type KeySet struct {
 	mu      sync.Mutex
 	keys    jose.JSONWebKeySet
 	loaded  time.Time     // when keys was fetched; zero before the first success
+	due     time.Time     // when keys is to be loaded again: JWKSReloadAge after loaded, or once it moved
+	movedTo string        // the URL MovedTo gave last, "" for none
 	tried   time.Time     // when the last fetch ended, failed or not; zero before the first
 	lastErr error         // the last refetch's error, nil after a success
 	running chan struct{} // closed when the in-flight refetch ends; nil when none runs
@@ -82,6 +84,18 @@ func (k *KeySet) LogFailedReloads(log *slog.Logger) {
 	k.log = log
 }
 
+// MovedTo makes the set due for a reload, which locate then finds at url: keys loaded from another URL
+// may hold one the IdP has withdrawn. A load from another URL that is still running leaves the set due.
+// The limit of one load per MinJWKSRefresh holds, and so does MaxJWKSAge.
+func (k *KeySet) MovedTo(url string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.movedTo = url
+	if now := k.now(); now.Before(k.due) {
+		k.due = now
+	}
+}
+
 // Key returns the public key for kid ("" matches a set with a single key). A cached key is returned
 // without waiting, unless its set is due for a reload (awaitReload): then the caller waits for that
 // one, at most locate's time and the Fetcher's budget, and gets the cached key if ctx ends first, or if the reload fails
@@ -92,7 +106,7 @@ func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 	k.mu.Lock()
 	now := k.now()
 	key := k.lookup(kid, now)
-	if key != nil && now.Sub(k.loaded) < JWKSReloadAge {
+	if key != nil && now.Before(k.due) {
 		k.mu.Unlock()
 		return key, nil
 	}
@@ -135,7 +149,7 @@ func (k *KeySet) Key(ctx context.Context, kid string) (*jose.JSONWebKey, error) 
 // that the first token after a quiet time is not checked against the old set. After a failure it does
 // not, so an outage of the JWKS costs busy callers one wait, not one per try. Caller holds k.mu.
 func (k *KeySet) awaitReload(now time.Time) bool {
-	return k.tried.Before(k.loaded.Add(JWKSReloadAge)) || now.Sub(k.tried) >= JWKSReloadAge
+	return k.lastErr == nil || k.tried.Before(k.due) || now.Sub(k.tried) >= JWKSReloadAge
 }
 
 // found is Key's answer for key, the lookup of kid. Caller holds k.mu.
@@ -151,12 +165,15 @@ func (k *KeySet) found(key *jose.JSONWebKey, kid string) (*jose.JSONWebKey, erro
 
 // refetch loads the JWKS and stores the result; it closes done when finished.
 func (k *KeySet) refetch(parent context.Context, done chan struct{}) {
-	set, err := k.safeLoad(parent)
+	set, url, err := k.safeLoad(parent)
 	k.mu.Lock()
 	k.tried, k.lastErr = k.now(), err
 	log, reason := k.log, ""
 	if err == nil {
-		k.keys, k.loaded = set, k.tried
+		k.keys, k.loaded, k.due = set, k.tried, k.tried.Add(JWKSReloadAge)
+		if k.movedTo != "" && k.movedTo != url {
+			k.due = k.tried // the keys moved while this load ran
+		}
 	} else {
 		reason = k.failedReload()
 	}
@@ -186,7 +203,7 @@ func (k *KeySet) failedReload() string {
 // safeLoad is load for the background refetch: no HTTP handler's recover protects that
 // goroutine, so a panic while fetching or parsing becomes a fetch error instead of ending the
 // process.
-func (k *KeySet) safeLoad(ctx context.Context) (set jose.JSONWebKeySet, err error) {
+func (k *KeySet) safeLoad(ctx context.Context) (set jose.JSONWebKeySet, url string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			set, err = jose.JSONWebKeySet{}, fmt.Errorf("idp: JWKS load panicked: %v", r)
@@ -195,16 +212,17 @@ func (k *KeySet) safeLoad(ctx context.Context) (set jose.JSONWebKeySet, err erro
 	return k.load(ctx)
 }
 
-// load fetches the JWKS (see ParseJWKS) from where locate says.
-func (k *KeySet) load(ctx context.Context) (jose.JSONWebKeySet, error) {
-	url := k.locate(ctx)
+// load fetches the JWKS (see ParseJWKS) from where locate says, and returns that URL too.
+func (k *KeySet) load(ctx context.Context) (set jose.JSONWebKeySet, url string, err error) {
+	url = k.locate(ctx)
 	timeout := k.refetchTimeout
 	if timeout <= 0 {
 		timeout = k.fetch.budget()
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return FetchJWKS(ctx, k.fetch, url)
+	set, err = FetchJWKS(ctx, k.fetch, url)
+	return set, url, err
 }
 
 // ErrNotAKeySet marks FetchJWKS's error for a response that is JSON but not a JWK Set.

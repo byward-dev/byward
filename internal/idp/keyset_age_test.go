@@ -353,6 +353,63 @@ func TestOnlyAKeySetReplacesTheKeys(t *testing.T) {
 	}
 }
 
+// A set whose keys have moved is loaded again at its next use, a minute after the last load at the
+// earliest, and the caller waits for that; when the new URL fails, callers wait once, as at an hour.
+func TestAMovedSetIsReloadedAtItsNextUse(t *testing.T) {
+	const moved = "https://idp.example/moved"
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		ks.locate = func(context.Context) string { return moved }
+		ks.MovedTo(moved)
+		u.withdraw("a")
+		u.delay = 2 * time.Second
+		if got := keyState(ks, "a"); got != "ok" || u.fetches() != 1 {
+			t.Errorf("within a minute of the last load: %s after %d fetches, want the old set still", got, u.fetches())
+		}
+		time.Sleep(time.Minute)
+		if got := keyState(ks, "a"); got != "unknown" || u.fetches() != 2 {
+			t.Errorf("a minute after it: %s after %d fetches, want the withdrawn key refused by the reload", got, u.fetches())
+		}
+		time.Sleep(time.Hour - time.Second)
+		if got := keyState(ks, "b"); got != "ok" || u.fetches() != 2 {
+			t.Errorf("within an hour of the load from the new URL: %s after %d fetches, want no other", got, u.fetches())
+		}
+	})
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		ks.MovedTo(moved)
+		u.down, u.delay = true, 2*time.Second
+		time.Sleep(time.Minute)
+		for i, want := range []time.Duration{2 * time.Second, 0, 0} {
+			start := time.Now()
+			if _, err := ks.Key(t.Context(), "a"); err != nil || time.Since(start) != want {
+				t.Errorf("caller %d while the new URL fails: %v after %v, want the old key after %v", i+1, err, time.Since(start), want)
+			}
+			time.Sleep(time.Minute + 2*time.Second)
+		}
+	})
+}
+
+// A load from the old URL that ends after the keys moved does not count as a load of the moved set.
+func TestALoadFromTheOldURLThatEndsAfterTheMoveLeavesTheSetDue(t *testing.T) {
+	const old, moved = "https://idp.example/keys", "https://idp.example/moved"
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		u.delay = 2 * time.Second
+		time.Sleep(time.Hour)
+		go func() {
+			time.Sleep(time.Second)
+			ks.MovedTo(moved)
+		}()
+		if got := keyState(ks, "a"); got != "ok" {
+			t.Fatalf("the load from %s: %s", old, got)
+		}
+		ks.locate = func(context.Context) string { return moved }
+		u.withdraw("a")
+		time.Sleep(time.Minute)
+		if got := keyState(ks, "a"); got != "unknown" || u.fetches() != 3 {
+			t.Errorf("a minute later: %s after %d fetches, want the withdrawn key refused by a load from the new URL", got, u.fetches())
+		}
+	})
+}
+
 func TestAFailedReloadIsLoggedWithTheSetsAgeAndEnd(t *testing.T) {
 	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
 		logs := &logsink.Buffer{}

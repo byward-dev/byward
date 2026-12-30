@@ -1,7 +1,11 @@
 package oidc
 
 import (
+	"cmp"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +17,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/testutil/fakeclock"
@@ -315,8 +321,10 @@ func get(ctx context.Context, u string) *http.Request {
 // slowIdP is an IdP in memory, for tests on synctest's clock, as jwksTransport in internal/idp is a JWKS
 // (inSlowIdP is the second copy of inKeySet there). Its fields are set between calls.
 type slowIdP struct {
-	document, keys time.Duration // how long each answer takes
-	panics         bool          // reading the document panics
+	document, keys time.Duration     // how long each answer takes
+	panics         bool              // reading the document panics
+	jwksPath       string            // where the document says the keys are, "" for /keys
+	sets           map[string]string // the JWKS at each path; no keys when it has none
 
 	mu    sync.Mutex
 	reads int // of the document
@@ -340,10 +348,10 @@ func (s *slowIdP) RoundTrip(r *http.Request) (*http.Response, error) {
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
 	}
-	if strings.HasSuffix(r.URL.Path, "/keys") {
-		return jsonResponse(r, `{"keys":[]}`), nil
+	if !strings.HasSuffix(r.URL.Path, "/openid-configuration") {
+		return jsonResponse(r, cmp.Or(s.sets[r.URL.Path], `{"keys":[]}`)), nil
 	}
-	return jsonResponse(r, `{"issuer":"`+slowIssuer+`","authorization_endpoint":"`+slowIssuer+`/a","token_endpoint":"`+slowIssuer+`/t","jwks_uri":"`+slowIssuer+`/keys"}`), nil
+	return jsonResponse(r, `{"issuer":"`+slowIssuer+`","authorization_endpoint":"`+slowIssuer+`/a","token_endpoint":"`+slowIssuer+`/t","jwks_uri":"`+slowIssuer+cmp.Or(s.jwksPath, "/keys")+`"}`), nil
 }
 
 func (s *slowIdP) documentReads() int {
@@ -481,6 +489,82 @@ func TestTheLogTellsOfEachFailedReadAndOfNoUnchangedDocument(t *testing.T) {
 		}
 		if n := strings.Count(logs.String(), "reading the IdP's discovery document again failed"); n != 3 {
 			t.Errorf("%d warnings for 3 failed reads:\n%s", n, logs.String())
+		}
+	})
+}
+
+func setOf(t *testing.T, kid string) string {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(mustJSON(t, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &k.PublicKey, KeyID: kid, Use: "sig"}}}))
+}
+
+// The document can fail just before the hourly load of the keys, which then takes the old URL. A
+// withdrawn key is refused all the same once a document with the new URL is taken, not an hour later.
+func TestAMoveMissedByTheHourlyLoadIsFollowedOnceTheDocumentIsTaken(t *testing.T) {
+	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		s.sets = map[string]string{"/keys": setOf(t, "old"), "/moved": setOf(t, "new")}
+		key := func(kid string) error { _, err := p.doc.keys.Key(t.Context(), kid); return err }
+		if err := key("old"); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		s.jwksPath, s.document = "/moved", time.Hour
+		time.Sleep(time.Hour)
+		waited(t, t.Context(), p) // the document's one try fails
+		if err := key("old"); err != nil {
+			t.Fatalf("the hourly load from the old URL: %v", err)
+		}
+		s.document = 0
+		time.Sleep(time.Minute)
+		waited(t, t.Context(), p) // the next one is taken, in the background
+		synctest.Wait()
+		if err := key("old"); !errors.Is(err, idp.ErrUnknownKey) {
+			t.Errorf("the withdrawn key, a minute after the hour: %v, want it unknown", err)
+		}
+		if err := key("new"); err != nil {
+			t.Errorf("the new key: %v", err)
+		}
+	})
+}
+
+// The first load of the keys uses the document just read, and one that comes before any document
+// reads it.
+func TestTheFirstLoadOfTheKeysNeedsOneReadOfTheDocument(t *testing.T) {
+	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		if _, err := p.doc.keys.Key(t.Context(), "k"); !errors.Is(err, idp.ErrUnknownKey) || s.documentReads() != 1 {
+			t.Errorf("after a sign-in's read: %v, %d reads in all, want the keys loaded and 1", err, s.documentReads())
+		}
+		fresh, err := New(p.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fresh.doc.keys.Key(t.Context(), "k"); !errors.Is(err, idp.ErrUnknownKey) || s.documentReads() != 2 {
+			t.Errorf("before any other read: %v, %d reads in all, want the keys loaded and 2", err, s.documentReads())
+		}
+		s.panics = true
+		if fresh, err = New(p.cfg); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fresh.doc.keys.Key(t.Context(), "k"); !errors.Is(err, idp.ErrKeysUnavailable) {
+			t.Errorf("when that read panics: %v, want the keys unavailable", err)
+		}
+	})
+}
+
+// A document tried in vain within the hour, for a load of the keys, still makes the first caller at the
+// hour wait for the next read.
+func TestAFailedReadWithinTheHourDoesNotKeepTheFirstCallerAtTheHourFromWaiting(t *testing.T) {
+	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+		s.document = time.Hour
+		time.Sleep(30 * time.Minute)
+		_, _ = p.doc.keys.Key(t.Context(), "k")
+		s.document = 3 * time.Second
+		time.Sleep(30 * time.Minute)
+		if d := waited(t, t.Context(), p); d != 3*time.Second {
+			t.Errorf("waited %v, want the read's 3s", d)
 		}
 	})
 }

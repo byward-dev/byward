@@ -158,36 +158,47 @@ func (m *movedKeys) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+// movingCases are what an IdP's old URL answers once its keys have moved.
+var movingCases = map[string]func(oldKeys string) (int, string){
+	"the old URL is gone":                   func(string) (int, string) { return http.StatusNotFound, "" },
+	"the old URL still serves the old keys": func(oldKeys string) (int, string) { return http.StatusOK, oldKeys },
+}
+
+// movingReload is idJAGReload with an IdP whose keys move to another URL when move is called.
+func movingReload(t *testing.T, old func(oldKeys string) (int, string)) (c keyReloadCase, move func()) {
+	t.Helper()
+	m := &movedKeys{}
+	c = idJAGReloadOver(t, m)
+	res, err := (&http.Client{Transport: oneShot{http.DefaultTransport}}).Get(c.fake.JWKSURL(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldKeys, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("setup: the keys before they move: %d, %v", res.StatusCode, err)
+	}
+	return c, func() {
+		m.old = func(r *http.Request) (*http.Response, error) {
+			status, body := old(string(oldKeys))
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+		}
+		c.fake.Set(fakeidp.WithDiscoveryMember("jwks_uri", c.fake.Issuer()+"/moved-keys"))
+	}
+}
+
 // #1337: an IdP that moves its keys to another URL is followed without a restart, whether its old URL
-// is gone or still serves the old keys: the new key works at the first token that names it, and a
-// withdrawn one is refused once the keys byward has are an hour old. The steps in the middle are the
-// second copy of TestAKeyTheIdPWithdrewIsRefusedAnHourAfterTheLastLoad's.
-func TestKeysTheIdPMovedToAnotherURLAreFollowed(t *testing.T) {
-	for name, old := range map[string]func(oldKeys string) (int, string){
-		"the old URL is gone":                   func(string) (int, string) { return http.StatusNotFound, "" },
-		"the old URL still serves the old keys": func(oldKeys string) (int, string) { return http.StatusOK, oldKeys },
-	} {
+// is gone or still serves the old keys: a withdrawn key is refused once the keys byward has are an hour
+// old. The steps are the second copy of TestAKeyTheIdPWithdrewIsRefusedAnHourAfterTheLastLoad's.
+func TestAKeyWithdrawnAtAMovedURLIsRefusedAfterAnHour(t *testing.T) {
+	for name, old := range movingCases {
 		t.Run(name, func(t *testing.T) {
-			m := &movedKeys{}
-			c := idJAGReloadOver(t, m)
-			res, err := (&http.Client{Transport: oneShot{http.DefaultTransport}}).Get(c.fake.JWKSURL(""))
-			if err != nil {
-				t.Fatal(err)
-			}
-			oldKeys, err := io.ReadAll(res.Body)
-			_ = res.Body.Close()
-			if err != nil || res.StatusCode != http.StatusOK {
-				t.Fatalf("setup: the keys before they move: %d, %v", res.StatusCode, err)
-			}
+			c, move := movingReload(t, old)
 			synctest.Test(t, func(t *testing.T) {
 				if s := c.present(t, c.mint()); s != http.StatusOK {
 					t.Fatalf("setup: a token signed by a published key: %d", s)
 				}
-				m.old = func(r *http.Request) (*http.Response, error) {
-					status, body := old(string(oldKeys))
-					return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
-				}
-				c.fake.Set(fakeidp.WithDiscoveryMember("jwks_uri", c.fake.Issuer()+"/moved-keys"))
+				move()
 				time.Sleep(time.Hour + time.Minute)
 				withdrawn := c.mint()
 				c.fake.RotateKeys(t)
@@ -198,10 +209,25 @@ func TestKeysTheIdPMovedToAnotherURLAreFollowed(t *testing.T) {
 				if s := c.present(t, c.mint()); s != http.StatusOK {
 					t.Errorf("a token signed by the new key: %d, want 200", s)
 				}
+			})
+		})
+	}
+}
+
+// Within the hour, the first token that names a key only the new URL has makes byward look there.
+func TestANewKeyAtAMovedURLWorksWithinTheHour(t *testing.T) {
+	for name, old := range movingCases {
+		t.Run(name, func(t *testing.T) {
+			c, move := movingReload(t, old)
+			synctest.Test(t, func(t *testing.T) {
+				if s := c.present(t, c.mint()); s != http.StatusOK {
+					t.Fatalf("setup: a token signed by a published key: %d", s)
+				}
+				move()
 				c.fake.RotateKeys(t)
 				time.Sleep(time.Minute)
 				if s := c.present(t, c.mint()); s != http.StatusOK {
-					t.Errorf("a token signed by a key added at the new URL within the hour: %d, want 200", s)
+					t.Errorf("a token signed by the new key, a minute after the move: %d, want 200", s)
 				}
 			})
 		})

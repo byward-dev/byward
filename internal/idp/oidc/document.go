@@ -94,10 +94,19 @@ func (d *document) first(ctx context.Context) (*metadata, error) {
 }
 
 // jwksURI is where a load of the keys finds them: the document is read again first, unless it was
-// tried within idp.MinJWKSRefresh, so keys that moved are found by the load that needs them. The keys
-// are asked for only after current gave a document.
+// tried within idp.MinJWKSRefresh, so keys that moved are found by the load that needs them. Callers ask
+// for the keys only after current gave a document; without one it is read first, and "" when that
+// fails, which no load finds keys at.
 func (d *document) jwksURI(ctx context.Context) string {
 	d.mu.Lock()
+	if d.meta == nil {
+		d.mu.Unlock()
+		m, err := d.first(ctx)
+		if err != nil {
+			return ""
+		}
+		return m.JWKSURI
+	}
 	running := d.startReread(ctx, d.now())
 	d.mu.Unlock()
 	if running != nil {
@@ -110,7 +119,7 @@ func (d *document) jwksURI(ctx context.Context) string {
 
 // startReread starts reading the document again and returns what is closed when that ends: the read in
 // flight when one is, nil when the last one is too recent, as KeySet.Key does for a load of the keys.
-// Caller holds d.mu.
+// Caller holds d.mu, and there is a document.
 func (d *document) startReread(ctx context.Context, now time.Time) chan struct{} {
 	if d.running == nil && now.Sub(d.tried) >= idp.MinJWKSRefresh {
 		d.running = make(chan struct{})
@@ -129,6 +138,9 @@ func (d *document) reread(ctx context.Context, done chan struct{}) {
 	d.tried = d.now()
 	if err == nil {
 		d.meta, d.loaded = m, d.tried
+		if m.JWKSURI != old.JWKSURI {
+			d.keys.MovedTo(m.JWKSURI)
+		}
 	}
 	d.running = nil
 	close(done)

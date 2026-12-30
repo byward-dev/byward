@@ -174,6 +174,9 @@ ID-JAG issuer of its own (ADR-0034 §2):
    The limits of the amendment above stay: a load at an hour or for an unknown `kid`, at most one a
    minute, the old set for a day at most when loads fail. By age alone, a new key at a new URL would be refused for
    up to an hour. Only when the keys can't be loaded, an old URL that still answers would hide the move.
+   A document taken at any other time that names another `jwks_uri` makes the keys due at once (`KeySet.MovedTo`):
+   they are loaded from there at their next use, within the limit of one load a minute. Otherwise keys just
+   loaded from the old URL, after a read of the document that failed, would pass for fresh for another hour.
 2. **The authorization and token endpoints follow within an hour:** a document an hour old is read again
    at its next use. The caller waits for that as for a reload of the keys.
 3. **At most one read a minute, for either reason,** with one try of 5 s. So a token can wait 23 s for the
@@ -183,7 +186,8 @@ ID-JAG issuer of its own (ADR-0034 §2):
    URL. A refused or unreadable one leaves the old one in use, for any time: byward goes on
    loading the keys from the URL it names. A warning says so at each failed read. So while no new
    document is taken and the old URL still serves a key the IdP withdrew, that key is accepted, with no limit
-   of a day: each load succeeds. A limit there would end every sign-in when only the document fails.
+   of a day: each load succeeds. Once one is taken, the key is refused at the next load, which point 1 makes
+   due. A limit there would end every sign-in when only the document fails.
 5. **byward sends its client credential to a token endpoint that changed while it runs,** and with it
    authorization codes, users' refresh tokens and, for a token exchange, their IdP access tokens. Before, that
    took a restart. Accepted: the document comes from the issuer over `https`, as at start, and
