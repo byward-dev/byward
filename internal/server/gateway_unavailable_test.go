@@ -60,6 +60,40 @@ func TestACallToAnUnavailableUpstreamIsAuditedAsAFailure(t *testing.T) {
 	}
 }
 
+// A call its upstream answers with a JSON-RPC error and HTTP 400, as MCP 2026-07-28 has it send some
+// errors, is audited as a failure for that status, with no reason: the upstream is not unavailable
+// (#1366). The client gets the error as the upstream sent it. A 400 with anything else is an outage.
+func TestAnUpstreamsErrorWithHTTP400IsNotAuditedAsItsUnavailability(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		status     int
+		reason     any
+		told       string
+	}{
+		{"a JSON-RPC error", `{"jsonrpc":"2.0","id":1,"error":{"code":-32021,"message":"needs elicitation"}}`, http.StatusBadRequest, nil, `"code":-32021,"message":"needs elicitation"`},
+		{"no JSON-RPC answer", `bad request`, http.StatusOK, "upstream_unavailable", "The upstream b is temporarily unavailable"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := severalServerWith(t, severalOptions{gateway: true})
+			access, _ := e.tokenFor(gatewayResource)
+			readAnswer(t, e.modern(access, "tools/list", ""))
+			e.ups[resourceB].Handler = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(c.body))
+			}
+			w := e.modern(access, "tools/call", "b_y")
+			if w.Code != c.status || !strings.Contains(w.Body.String(), c.told) {
+				t.Errorf("answered %d %s, want %d and %s", w.Code, w.Body, c.status, c.told)
+			}
+			recs := auditRecords(t, e.logs.String(), audit.MCPRequestHandled)
+			if last := recs[len(recs)-1]; last["outcome"] != audit.Failure || last["reason"] != c.reason || last["status"] != float64(c.status) || last["upstream"] != "b" || last["mcp_tool"] != "y" {
+				t.Errorf("record %v, want b's y, a failure with reason %v and status %d", last, c.reason, c.status)
+			}
+		})
+	}
+}
+
 // A call that its client, or the proxy's shutdown, ends while its upstream works on it is no failure
 // of the upstream's: its record is a success with no reason, as any request so ended is
 // (auditRequests).

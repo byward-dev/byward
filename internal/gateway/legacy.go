@@ -320,13 +320,30 @@ var modernOnly = []string{"resultType", "ttlMs", "cacheScope"}
 
 // legacyAnswer writes the core's answer to method, held in w, in 2025-11-25 terms: a result loses
 // modernOnly's keys, and a result that asks the client for input, which a 2025-11-25 client cannot
-// give through the gateway yet, becomes an error result.
+// give through the gateway yet, becomes an error result. A 2026-07-28 upstream's error sent with an
+// HTTP status (refusal) goes out with 200, since 404 would end this client's session; one the client
+// can do nothing about becomes an error result too (#1366).
 func legacyAnswer(out http.ResponseWriter, w *capture, method string, id json.RawMessage) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
 	var m map[string]json.RawMessage
-	if json.Unmarshal(w.body.Bytes(), &m) != nil || m["result"] == nil {
+	if json.Unmarshal(w.body.Bytes(), &m) == nil && m["error"] != nil && w.status != http.StatusOK {
+		var msg string
+		switch code := errorCode(m["error"]); {
+		case w.status != http.StatusBadRequest:
+		case code == codeMissingCapability:
+			msg = "The tool asked for input this client cannot give through the gateway"
+		case code == mcpmessage.CodeHeaderMismatch: // coreRequest drops this client's Mcp-Param-*
+			msg = "The tool needs request headers this client cannot send through the gateway"
+		}
+		w.status = http.StatusOK
+		if msg != "" {
+			writeJSON(out, w.status, answer.JSONRPC(method, id, msg+"; use a client that speaks MCP "+Version+".", nil))
+			return
+		}
+	}
+	if m["result"] == nil {
 		writeJSON(out, w.status, w.body.Bytes()) // an error, or an HTTP error the core wrote: as it is
 		return
 	}

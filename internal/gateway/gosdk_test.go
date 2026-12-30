@@ -488,3 +488,71 @@ func TestAGoSDKUpstreamsRequestForInputReachesTheClientAndItsRetryTheUpstream(t 
 		t.Errorf("the client was asked %d times and the upstream got requestStates %q; want one question, then the upstream's own state back", asked, states)
 	}
 }
+
+// #1366: a real 2026-07-28 client recovers from an upstream's -32020 through the gateway: go-sdk's
+// lists the tools again and resends the call once. That list is fetched from the upstream, never the
+// one kept for calls, so a client whose definition is stale gets the new one. A call the upstream
+// refuses each time is sent twice, not in a loop.
+func TestTheGoSDKClientRecoversFromAHeaderMismatchThroughTheGateway(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		listed string // the header the tool declares when the client lists it, "" for a client that never lists
+		sent   []string
+		always bool // the upstream refuses every call
+	}{
+		{name: "called before it was listed", sent: []string{"", "eu"}},
+		{name: "listed with another header", listed: "Zone", sent: []string{"", "eu"}},
+		{name: "refused each time", sent: []string{"", "eu"}, always: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := mcp.NewServer(&mcp.Implementation{Name: "a", Version: "1"}, nil)
+			declare := func(header string) {
+				s.AddTool(&mcp.Tool{Name: "x", InputSchema: json.RawMessage(`{"type":"object","properties":{"region":{"type":"string","x-mcp-header":"` + header + `"}}}`)},
+					func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+						return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil
+					})
+			}
+			sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+			var mu sync.Mutex
+			var sent []string // each call's Mcp-Param-Region
+			up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Mcp-Method") == "tools/call" {
+					mu.Lock()
+					sent = append(sent, r.Header.Get("Mcp-Param-Region"))
+					mu.Unlock()
+					if c.always {
+						rpcError(w, http.StatusBadRequest, json.RawMessage(subID), -32020, "Header mismatch")
+						return
+					}
+				}
+				sdk.ServeHTTP(w, r)
+			})
+			g := New(Config{Upstreams: []Upstream{{Name: "a", Handler: up}},
+				ListTimeout: 5 * time.Second, CacheFor: time.Minute, MaxListBytes: 1 << 20, MaxCallBytes: 1 << 20, MaxListItems: 100})
+			srv := sdkServer(t, g)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+			if err != nil {
+				t.Fatalf("connecting: %v", err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+			if c.listed != "" {
+				declare(c.listed)
+				if _, err := cs.ListTools(ctx, nil); err != nil {
+					t.Fatalf("tools/list: %v", err)
+				}
+			}
+			declare("Region")
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "a_x", Arguments: map[string]any{"region": "eu"}})
+			if refused := err != nil && strings.Contains(err.Error(), "Header mismatch"); refused != c.always || !c.always && (err != nil || res.IsError) {
+				t.Errorf("the call gave %+v, %v; want it refused: %v", res, err, c.always)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(sent, c.sent) {
+				t.Errorf("the upstream got calls with Mcp-Param-Region %q, want %q", sent, c.sent)
+			}
+		})
+	}
+}
