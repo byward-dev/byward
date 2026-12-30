@@ -143,11 +143,12 @@ func otlpEndpoint(getenv func(string) string) (name string, endpoint *url.URL) {
 	return name, endpoint
 }
 
-// collectorHost is the host[:port] otlptracehttp sends to: the endpoint's, "" for one without a host (unix://), or
+// collectorHost is the host[:port] otlptracehttp sends to: the endpoint's, without an empty port, as net/http writes
+// it; "" for one without a host, such as localhost:4318, which lacks its scheme; or
 // its default (otlpconfig options.go, v1.48.0).
 func collectorHost(getenv func(string) string) string {
 	if _, u := otlpEndpoint(getenv); u != nil {
-		return u.Host
+		return strings.TrimSuffix(u.Host, ":")
 	}
 	return "localhost:4318"
 }

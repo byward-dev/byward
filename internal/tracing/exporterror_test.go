@@ -53,6 +53,8 @@ func TestAFailedTraceExportIsLoggedWithoutTheEndpointsPathOrTheAnswer(t *testing
 		{"the collector refuses", "http/protobuf", forbidden, "", "the trace export to " + forbidden + " failed: the answer was HTTP 403", "20000"},
 		{"the collector speaks plain HTTP", "http/protobuf", plain, "", "the trace export to " + plain + " failed: the endpoint is https, but the answer was plain HTTP", "20000"},
 		{"the collector redirects", "http/protobuf", moved, "", "the trace export failed: the answer redirected it to an address that is not shown", "20000"},
+		{"the endpoint lacks its scheme", "http/protobuf", "localhost:4318", "", "the trace export failed: the OTLP endpoint has no host: write it as http://host:port or https://host:port", "20000"},
+		{"gRPC, to an HTTP port", "grpc", forbidden, "", "the trace export failed: gRPC code Unavailable: the answer was HTTP/1: is it an HTTP port?", "2400"},
 		{"the collector never answers", "http/protobuf", silent, "", "the trace export to " + silent + " failed: it did not end in time", "1000"},
 		{"the collector is busy", "http/protobuf", busy, "", "the trace export failed: the answer was HTTP 429, 502, 503 or 504", "2400"},
 		{"a proxy refuses, over HTTP", "http/protobuf", "https://collector.example:4318", refusing(), "the trace export to https://collector.example:4318 failed: " + hidden, "20000"},
@@ -103,7 +105,17 @@ func TestATracingErrorIsShownByItsCause(t *testing.T) {
 		"a redirect to a scheme":                     {fmt.Errorf("traces export: %w", &url.Error{Op: "Post", URL: "canary://collector.example:4318/x", Err: errors.New("unsupported")}), "the trace export failed: the answer redirected it to an address that is not shown"},
 		"a gRPC port, over HTTP":                     {post(errors.New(`net/http: HTTP/1.x transport connection broken: malformed HTTP response "canary"`)), failed + "the answer was not HTTP/1: is it a gRPC port?"},
 		"a stalled answer":                           {errors.New("traces export: processor export timeout"), "the trace export failed: it did not end in time"},
-		"a limit during the TLS handshake":           {errors.New("traces export: exporter export timeout: net/http: TLS handshake timeout"), "the trace export failed: it did not end in time"},
+		"a limit during the TLS handshake":           {fmt.Errorf("traces export: exporter export timeout: retry-able request failure: %w", &url.Error{Op: "Post", URL: target, Err: handshakeTimeout{}}), failed + "it did not end in time"},
+		"https to a port that speaks no TLS":         {post(tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}), failed + "the endpoint is https, but the answer was not TLS"},
+		"an endpoint without a host":                 {fmt.Errorf("traces export: %w", &url.Error{Op: "Post", URL: "http:///canary", Err: errors.New("http: no Host in request URL")}), "the trace export failed: the OTLP endpoint has no host: write it as http://host:port or https://host:port"},
+		"a limit alone":                              {fmt.Errorf("traces export: %w", context.DeadlineExceeded), "the trace export failed: it did not end in time"},
+		"an end alone":                               {fmt.Errorf("traces export: %w", context.Canceled), "the trace export failed: it did not end in time"},
+		"a busy answer, at the deadline":             {errors.New("traces export: context deadline exceeded: retry-able request failure: body: canary"), "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
+		"a busy answer, cancelled":                   {errors.New("traces export: context canceled: retry-able request failure: body: canary"), "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
+		"a busy answer, out of retries":              {errors.New("traces export: max retry time elapsed: retry-able request failure: body: canary"), "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
+		"gRPC, an unknown host":                      {errors.New("traces export: rpc error: code = Unavailable desc = name resolver error: produced zero addresses"), "the trace export failed: gRPC code Unavailable: no such host"},
+		"gRPC, to an HTTP port":                      {errors.New("traces export: rpc error: code = Unavailable desc = connection error: desc = \"error reading server preface: http2: failed reading the frame payload: canary, note that the frame header looked like an HTTP/1.1 header\""), "the trace export failed: gRPC code Unavailable: the answer was HTTP/1: is it an HTTP port?"},
+		"gRPC, a refusal over two lines":             {errors.New("traces export: rpc error: code = PermissionDenied desc = canary\ncanary"), "the trace export failed: gRPC code PermissionDenied"},
 		"a busy answer, at a limit":                  {errors.New("traces export: exporter export timeout: retry-able request failure: body: rpc error: code = Unknown desc = canary"), "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
 		"a busy answer, retries over":                {errors.New("traces export: max retry time would elapse: retry-able request failure: body: canary"), "the trace export failed: the answer was HTTP 429, 502, 503 or 504"},
 		"gRPC, a refusal that quotes one":            {errors.New("traces export: rpc error: code = PermissionDenied desc = rpc error: code = Canceled desc = connection error: desc = \"transport: Error while dialing: dial tcp 192.0.2.1:99: connection refused"), "the trace export failed: gRPC code PermissionDenied"},
@@ -119,7 +131,7 @@ func TestATracingErrorIsShownByItsCause(t *testing.T) {
 	}
 }
 
-// Without a host to compare, as for a unix:// endpoint, a request's error names neither a host nor a cause: a
+// Without a host to compare, as for an endpoint written without its scheme, a request's error names neither a host nor a cause: a
 // redirect could have chosen both.
 func TestAnExportErrorNamesNoHostWithoutOneConfigured(t *testing.T) {
 	err := fmt.Errorf("traces export: %w", &url.Error{Op: "Post", URL: "http://canary.example/x", Err: io.EOF})
@@ -140,10 +152,17 @@ func TestTheCollectorsHostIsTheOneTheExporterSendsTo(t *testing.T) {
 		"neither":         {nil, "localhost:4318"},
 		"the general one": {map[string]string{general: "https://a.example:4318/x"}, "a.example:4318"},
 		"both":            {map[string]string{general: "https://a.example", traces: "http://b.example"}, "b.example"},
-		"a unix socket":   {map[string]string{general: "unix:///run/otel.sock"}, ""},
+		"no scheme":       {map[string]string{general: "localhost:4318"}, ""},
+		"an empty port":   {map[string]string{general: "http://a.example:"}, "a.example"},
 	} {
 		if got := collectorHost(func(k string) string { return tc.env[k] }); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
 	}
 }
+
+// handshakeTimeout is net/http's error for a TLS handshake over its own limit, whose type it doesn't export.
+type handshakeTimeout struct{}
+
+func (handshakeTimeout) Error() string { return "net/http: TLS handshake timeout" }
+func (handshakeTimeout) Timeout() bool { return true }

@@ -36,7 +36,7 @@ var (
 	// grpcAnswer finds the code and the description in gRPC's error.
 	grpcAnswer = regexp.MustCompile("(?s)^" + exportFailed + retriesEnded + "rpc error: code = ([A-Za-z]+) desc = (.*)$")
 	// notConnected finds the reason in the description gRPC itself gives when it has no connection.
-	notConnected = regexp.MustCompile(`(?s)^connection error: desc = "transport: (.*)$`)
+	notConnected = regexp.MustCompile(`(?s)^connection error: desc = "(?:transport|error reading server preface): (.*)$`)
 	// dialled finds the address in a notConnected reason that could not be dialled.
 	dialled = regexp.MustCompile(`^Error while dialing: dial tcp (\S+): `)
 )
@@ -72,7 +72,10 @@ func shownError(err error, collector string) string {
 		return "the trace export" + to(m[1]) + " failed: the answer was HTTP " + m[2]
 	}
 	if ue := (*url.Error)(nil); errors.As(err, &ue) {
-		if collector == "" { // a unix:// endpoint: a redirect can't be told
+		if ue.Err.Error() == "http: no Host in request URL" {
+			return "the trace export failed: the OTLP endpoint has no host: write it as http://host:port or https://host:port"
+		}
+		if collector == "" { // an endpoint written without a scheme: a redirect can't be told
 			return "the trace export failed: " + notShown
 		}
 		if u, err := url.Parse(ue.URL); err != nil || u.Host != collector || u.Scheme != "http" && u.Scheme != "https" {
@@ -102,8 +105,10 @@ func httpCause(ue *url.Error) string {
 		return logging.BodyError(crt).Error()
 	case errors.As(ue, &op): // dialling, reading or writing names addresses only, but a proxy's certificate names more
 		return logging.BodyError(op).Error()
-	case slices.Contains(timedOut, said), errors.Is(ue, context.DeadlineExceeded), errors.Is(ue, context.Canceled):
+	case slices.Contains(timedOut, said), ue.Timeout(), errors.Is(ue, context.Canceled):
 		return "it did not end in time"
+	case errors.As(ue, new(tls.RecordHeaderError)):
+		return "the endpoint is https, but the answer was not TLS"
 	case errors.Is(ue, http.ErrSchemeMismatch):
 		return "the endpoint is https, but the answer was plain HTTP"
 	case strings.HasPrefix(said, "net/http: HTTP/1.x transport connection broken: malformed HTTP response"):
@@ -117,9 +122,15 @@ func httpCause(ue *url.Error) string {
 // grpcCause is what gRPC's description says of a connection it could not make, after the code, and "" for any
 // other: that is the collector's.
 func grpcCause(description string) string {
+	if description == "name resolver error: produced zero addresses" {
+		return ": no such host"
+	}
 	m := notConnected.FindStringSubmatch(description)
 	if m == nil {
 		return ""
+	}
+	if strings.Contains(m[1], "looked like an HTTP/1.1 header") {
+		return ": the answer was HTTP/1: is it an HTTP port?"
 	}
 	why := ""
 	if d := dialled.FindStringSubmatch(m[1]); d != nil {
