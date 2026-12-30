@@ -84,8 +84,8 @@ func matchesOnly(t *testing.T, listed string, match, refuse []string) {
 
 // A Host header may leave out a default port (:443 or :80) or carry one, either way round from the
 // listed entry, as browsers leave it out and a proxy behind a TLS-terminating load balancer may add
-// :80; only one, once, so a doubled port is another host.
-func TestOneDefaultPortIsIgnoredOnce(t *testing.T) {
+// :80; only when it is the one port, so a doubled port is another host.
+func TestADefaultPortIsIgnoredWhenItIsTheOnlyPort(t *testing.T) {
 	for _, tc := range []struct {
 		listed        string
 		match, refuse []string

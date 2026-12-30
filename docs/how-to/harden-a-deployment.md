@@ -110,8 +110,8 @@ yours to configure:
 
 Both checks run before authentication ([ADR-0018](../adr/0018-hardening.md) §1–2).
 
-- [ ] **Host:** the public URL's host is always accepted, and one default port (`:443` or `:80`)
-      is ignored when comparing, as a proxy may add `:80`. If the ingress sends a different
+- [ ] **Host:** the public URL's host is always accepted, and a default port (`:443` or `:80`)
+      is ignored when comparing, unless another port comes before it, as a proxy may add `:80`. If the ingress sends a different
       `Host`, such as an internal service name, add it to `BYWARD_ALLOWED_HOSTS`, written as
       browsers write it: a name of letters, digits, `-`, `.` and `_`, and an IPv4 address in dotted
       decimal. `127.1`, `010.0.0.1` (which browsers read as `8.0.0.1`) and a name ending in a

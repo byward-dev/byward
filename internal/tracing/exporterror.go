@@ -26,7 +26,7 @@ const retriesEnded = "(?:(?:exporter export timeout|processor export timeout|con
 const notShown = "the reason is not shown, since it can quote what the collector or an environment proxy answered"
 
 // Every text below is looked for where the exporter, the SDK or gRPC writes it, never anywhere in the error: what
-// a peer answered comes after it, and could hold the same words.
+// a peer answered comes after it, and could hold the same words. Only gRPC's description can be a peer's from its start.
 var (
 	// httpAnswer finds the status of the answer in otlptracehttp's error (client.go), which goes on with the status
 	// text and the whole answer.
@@ -35,7 +35,8 @@ var (
 	retried = regexp.MustCompile("^" + exportFailed + retriesEnded + "retry-able request failure: body: ")
 	// grpcAnswer finds the code and the description in gRPC's error.
 	grpcAnswer = regexp.MustCompile("(?s)^" + exportFailed + retriesEnded + "rpc error: code = ([A-Za-z]+) desc = (.*)$")
-	// notConnected finds the reason in the description gRPC itself gives when it has no connection.
+	// notConnected finds the reason in the description gRPC gives when it has no connection. A collector can send the
+	// same words: only an address and fixed texts are taken from them.
 	notConnected = regexp.MustCompile(`(?s)^connection error: desc = "(?:transport|error reading server preface): (.*)$`)
 	// dialled finds the address in a notConnected reason that could not be dialled.
 	dialled = regexp.MustCompile(`^Error while dialing: dial tcp (\S+): `)
@@ -84,7 +85,11 @@ func shownError(err error, collector string) string {
 		return "the trace export" + to(ue.URL) + " failed: " + httpCause(ue)
 	}
 	if m := grpcAnswer.FindStringSubmatch(said); m != nil && slices.Contains(grpcCodes, m[1]) {
-		return "the trace export failed: gRPC code " + m[1] + grpcCause(m[2])
+		why := ""
+		if m[1] == "Unavailable" { // gRPC's own code for a connection it could not make
+			why = grpcCause(m[2])
+		}
+		return "the trace export failed: gRPC code " + m[1] + why
 	}
 	if slices.ContainsFunc(timedOut, func(t string) bool { return strings.HasPrefix(said, exportFailed+t) }) ||
 		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
