@@ -88,6 +88,7 @@ Back up the store in any case: v0.10 migrates its schema.
 | pasted a client ID, claim, audience or resource name into a setting | [invisible characters](#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup) |
 | sign users in with Google and set `BYWARD_GATE_EMAIL_DOMAINS` | [hosted domains for a company](#v010-google-use-hosted-domains-for-a-company) |
 | set `BYWARD_CLIENT_DENYLIST` | [non-ASCII hosts](#v010-a-client-denylist-entry-with-a-non-ascii-host-stops-startup) |
+| have clients that register themselves with keys | [the size of a registration's keys](#v010-a-client-registering-with-large-keys-is-refused) |
 | run byward under a seccomp profile of your own | [the child subreaper](#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper) |
 | script the consent page | [the confirmation box](#v010-allow-needs-the-consent-pages-confirmation-box) |
 | alert on byward's records | [alerts and log searches](#v010-alerts-and-log-searches-to-check) |
@@ -343,6 +344,11 @@ So does a client ID entry whose host holds a character no host name has, such as
 only a client ID with that literal `*`, which byward now refuses anyway. Remove it, or list the hosts it was meant for as host entries (`app.example.com`), which
 deny every app that returns to them.
 
+## v0.10: a client registering with large keys is refused
+
+`/register` answers 400 to a new client whose `jwks_uri` is longer than 512 characters, or whose `jwks` is larger
+than 16 KiB or holds more than 10 keys. Existing registrations keep working (#1302).
+
 ## v0.10: Allow needs the consent page's confirmation box
 
 Allow on the consent page needs the box "I want to allow … as me" ticked first (#1178). Users
@@ -460,6 +466,9 @@ from ([observability](../reference/observability.md)):
   page is shown again, so a user who then ticks it still signs in (#1178).
 - **`grant_revoked` with reason `grant_cap`,** and `byward_grants_evicted_total`, now also count sign-ins nobody
   redeemed, ended by their cap of 20 (#1179).
+- **`client_registered` with reason `full`,** and `byward_dcr_registrations_total` with outcome `full`, now appear only when all
+  10,000 registrations have been used. At the cap, a new registration replaces the oldest unused one, and nothing
+  records that yet (#1302, #1343).
 - **`tool_hidden`, `tool_name_long`, `prompt_hidden` and `resource_hidden`** stop after the first 1000
   names of a gateway resource on each replica, and one more (#1169).
 - **`app_token_rejected`** and `byward_app_tokens_total` have the new reason `too_old`: an app-only token issued

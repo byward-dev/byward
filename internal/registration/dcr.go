@@ -45,7 +45,7 @@ var (
 	// ErrInvalidClientMetadata: the metadata breaks a rule; the client gets invalid_client_metadata.
 	// A refusal caused by the redirect URIs wraps ErrInvalidRedirectURI instead.
 	ErrInvalidClientMetadata = errors.New("invalid client metadata")
-	// ErrRegistrationsFull: the cap on live registrations is reached, and all of them are in use (503).
+	// ErrRegistrationsFull: the cap on live registrations is reached, and all of them are marked used (503).
 	ErrRegistrationsFull = errors.New("registration: too many client registrations")
 )
 
@@ -167,7 +167,8 @@ func checkKeySize(d metadataDocument) error {
 	var set struct {
 		Keys []json.RawMessage `json:"keys"`
 	}
-	// Every key sent counts, also one parseClientJWKS would skip: it is stored too. A jwks that does not
+	// A key parseClientJWKS would skip counts too, as it is stored. Of a keys member given twice, only the
+	// last list counts, the one a lookup reads; MaxJWKSLen bounds what is stored. A jwks that does not
 	// read is parseClientJWKS's to refuse.
 	if json.Unmarshal(d.JWKS, &set) == nil && len(set.Keys) > MaxJWKSKeys {
 		return fmt.Errorf("jwks: more than %d keys", MaxJWKSKeys)

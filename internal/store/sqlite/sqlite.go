@@ -1054,9 +1054,10 @@ func ensureFile(path string) error {
 	return nil
 }
 
-// deleteUnusedSQL makes room for a new client. It walks clients_expires and stops at the rows it
-// deletes: the times come after metadata in a row, so a scan would read clients' whole metadata, up
-// to 28 KiB each, while it holds the one writer.
+// deleteUnusedSQL makes room for a new client. It walks clients_expires and stops at the last row
+// it deletes, reading only the rows up to it, used ones included: used_at comes after metadata in a row,
+// so a scan would read every client's whole metadata, up to 28 KiB each, while it holds the one writer.
+// postgres's CreateClient has its twin.
 const deleteUnusedSQL = `DELETE FROM clients WHERE id IN (SELECT id FROM clients INDEXED BY clients_expires
 	WHERE used_at IS NULL AND expires_at > ? ORDER BY expires_at, id LIMIT ?)`
 

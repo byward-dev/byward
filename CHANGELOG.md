@@ -469,6 +469,13 @@ What changed in each byward release, for the operators who run it. The format fo
   neither the IdP nor whatever answers at the public URL can reorder or hide part of the report.
   A 401 that names another `resource_metadata` URL is shown without its query, fragment or path
   parameters, marked as left out.
+- **Unused client registrations no longer keep new clients out, and one registration has a maximum size** ([#1335](https://github.com/byward-dev/byward/pull/1335), [#1302](https://github.com/byward-dev/byward/issues/1302)).
+  `/register` is open to anyone who can reach byward. Once 10,000 registrations were stored, new clients got 503
+  even when most had never been used. The oldest registration never used now makes room for a new one; one
+  marked used is never dropped, and 503 is left for a table in which all are. A new registration's
+  `jwks_uri` is limited to 512 characters and its `jwks` to 16 KiB and 10 keys; a larger one is refused with 400.
+  One registration stores at most 28 KiB, down from about 390 KB. Registrations made before the upgrade keep
+  working. See [DCR](docs/how-to/dcr.md#limits-and-lifetime).
 
 ## [0.9.1] - 2026-12-26
 

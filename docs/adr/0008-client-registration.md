@@ -51,9 +51,10 @@ domain; nobody offers operator-trusted hosts.
    grouped by /64); global cap 10,000 (503). Unknown or expired clients get exactly
    `invalid_client`.
    _Amended 2026-12-30 (#1302):_ at the cap, the oldest registration never used makes room for the new
-   one, in the same transaction; 503 is left for a table whose every registration is in use, and one in
-   use is never dropped for this. "Used" is what the 24 h rule already means: the client redeemed a
-   code. A new registration is at most 28 KiB: `jwks_uri` 512 characters, `jwks` 16 KiB and 10 keys,
+   one, in the same transaction; 503 is left for a table whose every registration is marked used, and one
+   marked used is never dropped for this. "Used" is what the 24 h rule already means: the client redeemed a
+   code. The mark is the last step of that redemption, so a registration dropped while its first code is
+   being redeemed gets its tokens, and its next refresh is refused as `invalid_client`. A new registration is at most 28 KiB: `jwks_uri` 512 characters, `jwks` 16 KiB and 10 keys,
    beside the existing limits on the name (100 bytes) and redirect URIs (10 of 512, ADR-0009 §7). The
    limits hold when registering, not at a lookup, so a larger registration made before them still works.
 4. **CIMD:** §3 URL rules; the SSRF guard (`code.dny.dev/ssrf`, pinned) covers the document,
