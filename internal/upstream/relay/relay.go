@@ -410,8 +410,8 @@ func redirectHint(res *http.Response) string {
 const noUsableLocation = "the upstream sent no usable Location; check BYWARD_UPSTREAM_URL"
 
 // proxyErrorLog takes ReverseProxy's own error lines (a failed read during a body copy) into the
-// structured log, with the context of the request they are about, and without a trailer line the
-// transport refused, which such a line quotes (logging.BodyError, #1304). A line about the upstream's body
+// structured log, with the context of the request they are about, and without what the transport's error
+// quotes of the answer (logging.BodyError, #1304). A line about the upstream's body
 // through a misread proxy quotes no address: the transport has already redacted the error to
 // envproxy.Cause, or left it one of the bare errors that quote nothing (envproxy's redactedBody).
 // Once the request's context is done, no line is logged: the read failed because the request ended.

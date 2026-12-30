@@ -385,6 +385,7 @@ What changed in each byward release, for the operators who run it. The format fo
   [upgrading](docs/how-to/upgrade.md#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers).
 - **An HTTP upstream's own text no longer reaches byward's log** ([#1304](https://github.com/byward-dev/byward/issues/1304)).
 - **byward's log no longer quotes what an HTTP upstream answers in place of an MCP answer** ([#1304](https://github.com/byward-dev/byward/issues/1304), [#1333](https://github.com/byward-dev/byward/pull/1333)).
+- **byward's log no longer quotes an HTTP upstream's unexpected answers** ([#1304](https://github.com/byward-dev/byward/issues/1304), [#1333](https://github.com/byward-dev/byward/pull/1333)).
   An upstream gets the credential you set for it, and some log lines quoted what it answered, so an upstream that
   repeats its request could put that credential in the log. This was so for a gateway upstream's error to a
   `subscriptions/listen`, an answer Go can't read as HTTP, one whose trailer line Go refuses, and what a server

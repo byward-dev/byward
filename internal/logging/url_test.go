@@ -168,7 +168,7 @@ func TestARealTransportsErrorNeverQuotesTheAnswer(t *testing.T) {
 		"two lengths":                   {http1("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: SECRET\r\n\r\n"), broken + "http: message cannot contain multiple Content-Length headers; got [" + hidden},
 		"a transfer encoding":           {http1("HTTP/1.1 200 OK\r\nTransfer-Encoding: SECRET\r\n\r\n"), broken + "unsupported transfer encoding: " + hidden},
 		"two transfer encodings":        {http1("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: SECRET\r\n\r\n"), broken + "too many transfer encodings: [" + hidden},
-		"a field name over HTTP/2":      {http2Answer(t, hpack.HeaderField{Name: "SECRET", Value: "x"}), "a malformed header or trailer line"}, // upper case, which HTTP/2 refuses
+		"a trailer's name over HTTP/2":  {http2Answer(t, hpack.HeaderField{Name: "SECRET", Value: "x"}), "a malformed header or trailer line"}, // upper case, which HTTP/2 refuses
 		"a pseudo-header over HTTP/2":   {http2Answer(t, hpack.HeaderField{Name: ":SECRET", Value: "x"}), "a malformed header or trailer line"},
 		"a closing reason, over HTTP/2": {http2Answer(t), "http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=" + hidden},
 	} {
@@ -262,17 +262,17 @@ func TestARealServersRefusedRequestTrailerIsNotQuoted(t *testing.T) {
 }
 
 // Go's client keeps only the text of an error that ends in its Client.Timeout, while awaiting the
-// answer (URLError shows it) or reading its body (BodyError does). A refused line in that text is not
-// quoted, and the timeout is kept.
-func TestARefusedLineAtAClientTimeoutIsNotQuoted(t *testing.T) {
+// answer (URLError shows it) or reading its body (BodyError does). What that text quotes of the answer is not
+// shown, and the timeout is kept.
+func TestAnAnswerQuotedAtAClientTimeoutIsNotShown(t *testing.T) {
 	refused := textproto.ProtocolError(`malformed MIME header line: "Set-Cookie: sid=SECRET\x01"`)
 	// Each fails once the client has cancelled the request for its timeout: for a transport of its own,
 	// the client marks the timeout before it closes Cancel, so it then reports the failure as one.
 	// The body row waits in RoundTrip too, so its body fails on the first read.
-	atTimeout := func(r *http.Request) error {
+	atTimeout := func(r *http.Request, failure error) error {
 		select {
 		case <-r.Cancel: //nolint:staticcheck // Cancel is what the client closes after marking the timeout
-			return refused
+			return failure
 		case <-time.After(10 * time.Second):
 			return errors.New("the client never cancelled the request")
 		}
@@ -283,9 +283,12 @@ func TestARefusedLineAtAClientTimeoutIsNotQuoted(t *testing.T) {
 		show func(error) error
 		want string
 	}{
-		"awaiting the answer": {func(r *http.Request) (*http.Response, error) { return nil, atTimeout(r) }, "awaiting headers", URLError, `Get "http://idp.example/keys": a malformed header or trailer line`},
+		"awaiting the answer": {func(r *http.Request) (*http.Response, error) { return nil, atTimeout(r, refused) }, "awaiting headers", URLError, `Get "http://idp.example/keys": a malformed header or trailer line`},
+		"awaiting the answer, and it is none": {func(r *http.Request) (*http.Response, error) {
+			return nil, atTimeout(r, errors.New(`malformed HTTP response "SECRET"`))
+		}, "awaiting headers", URLError, `Get "http://idp.example/keys": malformed HTTP response … (not shown: it quotes what was received)`},
 		"reading the body": {func(r *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(atTimeout(r))), Request: r}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(atTimeout(r, refused))), Request: r}, nil
 		}, "reading body", BodyError, "a malformed header or trailer line"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -295,7 +298,7 @@ func TestARefusedLineAtAClientTimeoutIsNotQuoted(t *testing.T) {
 				_ = res.Body.Close()
 			}
 			if err == nil || !strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), tc.path) {
-				t.Fatalf("err = %v, want the client's timeout %s, quoting the refused line", err, tc.path)
+				t.Fatalf("err = %v, want the client's timeout %s, quoting the answer", err, tc.path)
 			}
 			got := tc.show(err)
 			var ne net.Error
@@ -319,9 +322,9 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 // BodyError replaces an error that holds a refused line, by its type or, once Go's client kept only
 // its text, by any of textproto's wordings, with one that names the failure without the line and is a
-// timeout only if the error was one. It returns any other error, nil included, as it is: callers
-// match those with errors.Is.
-func TestABodyErrorIsReplacedOnlyForARefusedLine(t *testing.T) {
+// timeout only if the error was one. An error that quotes nothing of the answer, nil included, is returned as it
+// is: callers match those with errors.Is. TestARealTransportsErrorNeverQuotesTheAnswer has those that quote more.
+func TestABodyErrorIsReplacedOnlyWhenItQuotesTheAnswer(t *testing.T) {
 	refused := textproto.ProtocolError(`malformed MIME header line: "X-Sid: SECRET\x01"`)
 	for name, tc := range map[string]struct {
 		err      error

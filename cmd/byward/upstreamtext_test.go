@@ -135,7 +135,7 @@ func (u *talkingUpstream) logs(owner *testing.T, gateway bool, method, msg strin
 // An HTTP upstream gets the operator's credential, and can send it back. Whatever it says to a refused
 // listen, in a trailer line Go refuses, in place of an HTTP answer, or on an idle connection, the whole program logs what
 // happened and none of the upstream's text (invariant 2, #1304). The value has no shape the redaction knows.
-func TestAnUpstreamsTextNeverReachesTheLog(t *testing.T) {
+func TestAnHTTPUpstreamsTextNeverReachesTheLog(t *testing.T) {
 	const credential = "canary-op-key-7f3a91c2"
 	for _, s := range upstreamTexts(t) {
 		t.Run(s.name, func(t *testing.T) {
