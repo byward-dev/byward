@@ -37,6 +37,10 @@ type Identity struct {
 	// process's ask on its token socket, which carries no expiry; no list is answered from that one.
 	// Never sent to the upstream.
 	ExpiresAt time.Time
+	// RefusedFrom is when new requests with that token start to be refused for its age, as its
+	// validator decides it: exp and the leeway it allows. From then byward stops acting for the token too
+	// (Ended). Zero: ExpiresAt. Never sent to the upstream.
+	RefusedFrom time.Time
 	// IssuedAt is the iat of that token, which the deny list judges it by: a gateway's background
 	// retry asks again whether byward still acts for the identity (#965). Zero in the identity
 	// rebuilt for a stdio upstream process's ask. Never sent to the upstream.

@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/health"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpmessage"
+	"github.com/byward-dev/byward/internal/mcpstream"
 	"github.com/byward-dev/byward/internal/metrics"
 	"github.com/byward-dev/byward/internal/origin"
 	"github.com/byward-dev/byward/internal/resource"
@@ -203,6 +204,16 @@ func named(name string, next http.Handler) http.Handler {
 	})
 }
 
+// streamTokenCheck is how often a quiet stream of a direct resource has its token checked, as a
+// gateway's has at each keep-alive; tests shorten it.
+var streamTokenCheck = mcpstream.KeepAliveInterval
+
+// directStreamEnd is when a direct resource's streams end: once revoked says so. Their token is not
+// validated again, which would end them at its expiry.
+func directStreamEnd(revoked func(resource.Identity) bool) *resource.TokenEnd {
+	return &resource.TokenEnd{Revoked: revoked, Now: time.Now, Every: streamTokenCheck, OutlivesExpiry: true}
+}
+
 // startupResolveTimeout bounds the lookup of the upstream's host for the plain-http warning, so a
 // slow resolver delays the start this long at most.
 const startupResolveTimeout = 2 * time.Second
@@ -323,9 +334,13 @@ func buildMounts(ctx context.Context, cfg *config.Config, units []*unit, events 
 		if u != nil {
 			m.validator, m.sessions, presents, revoked = u.validator, u.sessions, u.upstreams, u.revoked
 		}
+		var ends *resource.TokenEnd // nil for a gateway, which ends its clients' streams itself, at expiry too
+		if u != nil && !r.IsGateway() {
+			ends = directStreamEnd(revoked)
+		}
 		handlers := make([]http.Handler, len(rus))
 		for j, ru := range rus {
-			up, err := newUpstream(cfg, ru, pool, log, o, presents[j].minter, presents[j].downstream)
+			up, err := newUpstream(cfg, ru, pool, log, o, presents[j].minter, presents[j].downstream, ends)
 			if err != nil {
 				return nil, upstream{}, nil, err
 			}

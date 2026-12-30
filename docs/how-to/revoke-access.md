@@ -14,6 +14,27 @@ commands are in the [commands reference](../reference/commands.md); the token mo
 - **The revocation list** is held in memory and rebuilt from the store every 5 seconds. A proxy
   whose list is more than 30 seconds old refuses every token until it syncs again.
 
+### How fast a revocation takes effect
+
+After `revoke-user`, `revoke-all`, or anything else that revokes a grant, on every replica that uses
+the same store:
+
+| What the client has | Ends |
+|---|---|
+| Refresh tokens | with the revocation |
+| New requests with an access token | at the next revocation-list sync, within about 5 seconds |
+| An open stream: a `GET` stream or a `subscriptions/listen` | within about 20 seconds: the sync, then a check of each open stream every 15 seconds. That holds too for a stream whose token has expired by then |
+| A call already running, a streamed answer included | when the call finishes. byward does not cut it off, and nothing limits how long an answer may stream once it has started. The exception: at a direct resource's HTTP upstream, a call whose body byward can't read as one for certain, such as one over 64 KiB, ends as an open stream does |
+
+To end running calls too, restart byward (every replica), or stop the upstream.
+
+An open stream of a direct resource does not end when its token expires, only when it is revoked or
+closed ([known gaps](../security-posture.md#known-gaps)). A gateway resource ends its clients' streams at expiry
+as well.
+
+If a proxy can't read its store for more than 30 seconds, it can't tell who is revoked: it refuses every
+request and ends every open stream within the next 15 seconds. Clients connect again once the store is back.
+
 ## One user
 
 **Block them at the IdP or in the gate.** Disable the user, remove their app assignment, or take
@@ -21,7 +42,10 @@ them out of the group or role your gate requires. byward notices at their next r
 hour: if the IdP refuses the refresh, or the user no longer passes the gate, the grant is revoked
 and the user has to sign in again, which then fails. Until that refresh, their access token keeps
 working. To narrow that window, lower `BYWARD_ACCESS_TOKEN_LIFETIME` (down to 5 minutes);
-`byward revoke-user` closes it at once.
+`byward revoke-user` closes it within seconds ([how fast](#how-fast-a-revocation-takes-effect)).
+
+A client that holds an open stream and never refreshes is not noticed this way: on a direct resource
+its stream goes on until `revoke-user`, though it can send nothing once its token has expired.
 
 **The IdP doesn't tell byward.** No IdP signal reaches byward when a user is disabled.
 - Entra offers third-party resources neither Continuous Access Evaluation nor back-channel logout.
@@ -32,7 +56,7 @@ So make `byward revoke-user` a step of your own offboarding automation, right af
 disabled, and keep the access-token lifetime short. Each refresh asks the IdP again
 ([#901 findings](https://github.com/byward-dev/byward/issues/901#issuecomment-7677265152)).
 
-**To cut them off at once,** also run, with the proxy's settings:
+**To cut them off within seconds,** also run, with the proxy's settings:
 
 ```sh
 byward revoke-user <user key>
@@ -45,7 +69,8 @@ store is refused with exit code 2, and nothing is created.
 
 It deletes the user's grants and remembered consents and records a cut-off. Their refresh tokens
 stop at once; their access tokens are refused by every proxy using the same store at its next
-revocation-list sync, within seconds. The user key is the `user_key` of the audit stream: with
+revocation-list sync, and their open streams end [within about 20 seconds](#how-fast-a-revocation-takes-effect).
+The user key is the `user_key` of the audit stream: with
 Entra, `tid:oid`; with an OIDC IdP, the value of its subject claim
 ([`byward revoke-user`](../reference/commands.md#byward-revoke-user)).
 
@@ -68,7 +93,8 @@ byward revoke-all --yes
 ```
 
 The same as `revoke-user` for every user at once, for incident response: every grant and remembered
-consent goes, and every token issued before it is refused within seconds. Everyone signs in again.
+consent goes, every token issued before it is refused within seconds, and open streams end
+[within about 20 seconds](#how-fast-a-revocation-takes-effect). Everyone signs in again.
 `--yes` is required; without it the command exits 2. It also runs while the proxy runs
 ([`byward revoke-all`](../reference/commands.md#byward-revoke-all)).
 
@@ -124,7 +150,7 @@ refuses its code and revokes the grant behind it.
     at most an hour, unless the app refreshes first. Checking the host would need the app's
     registration on every request.
 
-To cut an app denied by host off at once, also revoke its users with `revoke-user`, or everyone
+To cut an app denied by host off within seconds, also revoke its users with `revoke-user`, or everyone
 with `revoke-all`. The audit stream's `login` and `token_issued` records carry both `client_id` and
 `user_key`.
 

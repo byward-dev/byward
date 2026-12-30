@@ -434,7 +434,7 @@ func openStream(t *testing.T, client *http.Client, bearer, sid string) *http.Res
 
 // toolsListen is a 2026-07-28 subscriptions/listen with id 7 for tools list changes.
 var toolsListen = `{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` +
-	gateway.Version + `"},"notifications":{"toolsListChanged":true}}}`
+	gateway.Version + `","io.modelcontextprotocol/clientCapabilities":{}},"notifications":{"toolsListChanged":true}}}`
 
 // openListen opens a 2026-07-28 subscriptions/listen for tools list changes at the gateway resource
 // with client, as listenData in gateway_replicas_integration_test.go does for every kind; the caller

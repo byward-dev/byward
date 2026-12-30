@@ -238,7 +238,7 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 	}
 }
 
-// acting is the newest identity among l's streams' that byward still acts for (ended), and ok when
+// acting is the newest identity among l's streams' that byward still acts for (resource.Ended), and ok when
 // there is one: two clients of one user hold one listen, and one's revoked grant does not end the
 // other's. A token whose request byward answered itself (errProxyAnswered: it can get no downstream
 // token for it, the upstream answered 401 or 403, or not in time) is passed over for retryMax: a
@@ -261,7 +261,7 @@ func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed
 		return id, false, true
 	}
 	for _, i := range ids {
-		if (!ok || i.ExpiresAt.After(id.ExpiresAt)) && !ended(i, now, st.revoked) {
+		if (!ok || i.ExpiresAt.After(id.ExpiresAt)) && !resource.Ended(i, now, st.revoked) {
 			id, ok = i, true
 		}
 	}
@@ -270,7 +270,7 @@ func (st *upstreamState) acting(l *upstreamListen) (id resource.Identity, authed
 
 // listenOnce holds one subscriptions/listen to the upstream for req's caller, whose request carries
 // id when authed (from acting), and hands heard the kind of each list change the upstream sends on
-// it, until it ends, req's context ends, or byward no longer acts for id (ended). refused is the
+// it, until it ends, req's context ends, or byward no longer acts for id (resource.Ended). refused is the
 // upstream refusing listens: HTTP 404 or 405, or a JSON-RPC "Method not found". An answer byward
 // wrote itself is no refusal of the upstream's, but errProxyAnswered.
 func (st *upstreamState) listenOnce(req request, id resource.Identity, authed bool) (refused bool, err error) {
@@ -301,7 +301,7 @@ func (st *upstreamState) listenOnce(req request, id resource.Identity, authed bo
 				case <-watch:
 					return
 				case <-t.C:
-					if authed && ended(id, st.now(), st.revoked) { // the next listen carries another stream's, if any
+					if authed && resource.Ended(id, st.now(), st.revoked) { // the next listen carries another stream's, if any
 						cancel()
 						return
 					}

@@ -17,18 +17,26 @@ import (
 	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
-// tokenSubject validates a bearer token as the identity of the user it names, expiring after ttl.
-type tokenSubject struct{ ttl time.Duration }
+// tokenSubject validates a bearer token as the identity of the user it names, expiring after ttl and
+// refused leeway later.
+type tokenSubject struct{ ttl, leeway time.Duration }
 
 func (v tokenSubject) Validate(_ context.Context, tok string) (resource.Identity, error) {
-	return resource.Identity{Subject: tok, PrincipalType: "user", ExpiresAt: time.Now().Add(v.ttl)}, nil
+	exp := time.Now().Add(v.ttl)
+	return resource.Identity{Subject: tok, PrincipalType: "user", ExpiresAt: exp, RefusedFrom: exp.Add(v.leeway)}, nil
 }
 
 // streamServer serves g over HTTP, each request as the user its bearer token names, so a GET stream
 // is read as it is written.
 func streamServer(t *testing.T, g http.Handler, ttl time.Duration) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(guarded(g, ttl))
+	return serveAs(t, g, tokenSubject{ttl: ttl})
+}
+
+// serveAs is streamServer with v validating the tokens.
+func serveAs(t *testing.T, g http.Handler, v tokenSubject) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(guardedBy(g, v))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -36,7 +44,12 @@ func streamServer(t *testing.T, g http.Handler, ttl time.Duration) *httptest.Ser
 // guarded is g behind authentication, each request as the user its bearer token names, whose token
 // lives for ttl.
 func guarded(g http.Handler, ttl time.Duration) http.Handler {
-	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, tokenSubject{ttl}, nil, typed(g))
+	return guardedBy(g, tokenSubject{ttl: ttl})
+}
+
+// guardedBy is guarded with v validating the tokens.
+func guardedBy(g http.Handler, v tokenSubject) http.Handler {
+	return resource.Guard(resource.Metadata{Resource: &url.URL{Scheme: "https", Host: "mcp.example.com", Path: "/mcp"}}, v, nil, typed(g))
 }
 
 // get sends a GET for subject with session sid ("" for none).
@@ -196,6 +209,22 @@ func TestAStreamEndsWhenItsCallersTokenExpires(t *testing.T) {
 		t.Fatalf("event %s, want the stream to end", d)
 	}
 	waitFor(t, func() bool { return g.c.Changes.subscribers() == 0 })
+}
+
+// A stream outlives its caller's token's expiry until new requests with the token are refused: ended sooner,
+// its client would open another with the same token, and lose that one at once too.
+func TestAStreamEndsWhenItsCallersTokenIsRefusedNotAtItsExpiry(t *testing.T) {
+	const leeway = 1500 * time.Millisecond
+	g, _ := legacyGateway(t, legacyRing(t), time.Now)
+	g.c.Changes = NewHub()
+	sid, start := initialized(t, g, "alice"), time.Now()
+	data := openStream(t, serveAs(t, g, tokenSubject{leeway: leeway}), "alice", sid)
+	if d := next(t, data); d != "" {
+		t.Fatalf("event %s, want the stream to end", d)
+	}
+	if lasted := time.Since(start); lasted < leeway {
+		t.Errorf("the stream ended after %v, while its token was accepted for %v", lasted, leeway)
+	}
 }
 
 // A stream ends once the caller's token is revoked, at its next event, which it does not get.

@@ -92,6 +92,7 @@ Back up the store in any case: v0.10 migrates its schema.
 | have clients that register themselves with keys | [the size of a registration's keys](#v010-a-client-registering-with-large-keys-is-refused) |
 | run byward under a seccomp profile of your own | [the child subreaper](#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper); with a stdio upstream, [the `seccomp` call](#v010-an-isolated-stdio-process-cannot-change-file-metadata) |
 | script the consent page | [the confirmation box](#v010-allow-needs-the-consent-pages-confirmation-box) |
+| have clients that hold streams open | [streams end on a revocation](#v010-open-streams-end-when-their-token-is-revoked) |
 | alert on byward's records | [alerts and log searches](#v010-alerts-and-log-searches-to-check) |
 
 ## v0.10: schema migration; with PostgreSQL, stop every v0.9 replica first
@@ -505,6 +506,21 @@ from ([observability](../reference/observability.md)):
   29 hours ago or more that has not expired (#1295).
 - **`stdio upstream processes are isolated with Landlock (ABI N)`**, the start line, goes on to name
   the seccomp filter and what it refuses (#1183, #1298).
+
+## v0.10: open streams end when their token is revoked
+
+Nothing to do, but clients can notice (#1301):
+
+- **Direct resources:** an open `GET` stream or `subscriptions/listen` now ends within about 20 seconds of its
+  token's revocation. The client's next request gets 401, and it signs in again if it may. Before, the
+  stream went on until it closed.
+- **A store outage of more than 30 seconds now ends direct resources' open streams too.** byward can then no
+  longer tell who is revoked, and already refused every new request. A gateway resource did this before.
+- **Gateway resources:** a client's stream now ends when byward starts to refuse its token, 30 seconds
+  after the expiry, not at the expiry. A client then gets 401 and refreshes once, where some opened the
+  stream again every second for those 30 seconds.
+
+How fast each kind of access ends is in [revoke access](revoke-access.md#how-fast-a-revocation-takes-effect).
 
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 

@@ -20,7 +20,7 @@ const maxListenBytes = 1 << 20
 // listen starts s's GET listener, for caller, unless one runs, the upstream offers no GET stream, is
 // stdio, or Close began (ADR-0036 §3 as amended: the core holds one GET listener per legacy upstream session,
 // to hear its list_changed, §10). end and forget stop it; it stops by itself once s is idle, its
-// caller's token has expired or is revoked, or the upstream ended s, and the session's next request
+// caller's token is now refused, or the upstream ended s, and the session's next request
 // starts it again. A stdio upstream (no URL) gets none: its GET would lease the process as a stream,
 // which the process caps could not evict while the session lasts (§14), so its list changes reach
 // clients when their lists expire.
@@ -124,7 +124,7 @@ func (st *upstreamState) listening(ctx context.Context, s *legacySession, key, c
 // listenable reports whether s's listener goes on, with the identity its next GET carries and when
 // it checks again: not once s is no longer st's session under key, nor once s is idle past idleFor,
 // which ends s (as expire ends an idle session, legacyup.go; this is the 2nd copy), nor once the
-// newest identity of its caller has ended (ended). Revocation is asked before each GET: a GET held
+// newest identity of its caller has ended (resource.Ended). Revocation is asked before each GET: a GET held
 // open meanwhile ends at the next check.
 func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Identity, time.Time, bool) {
 	st.mu.Lock()
@@ -142,12 +142,12 @@ func (st *upstreamState) listenable(s *legacySession, key string) (*resource.Ide
 	}
 	id := s.identity
 	st.mu.Unlock()
-	if id != nil && ended(*id, now, st.revoked) {
+	if id != nil && resource.Ended(*id, now, st.revoked) {
 		return nil, time.Time{}, false
 	}
 	next := idleAt
-	if id != nil && !id.ExpiresAt.IsZero() && id.ExpiresAt.Before(next) {
-		next = id.ExpiresAt
+	if id != nil && !id.End().IsZero() && id.End().Before(next) {
+		next = id.End()
 	}
 	if !next.After(now) { // in use past its idle time: checked again one idle time on
 		next = now.Add(st.idleFor)

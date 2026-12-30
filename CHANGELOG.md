@@ -411,6 +411,17 @@ What changed in each byward release, for the operators who run it. The format fo
   also covers a list's `cursor` and a resumed call's `requestState` and `inputResponses` in another case,
   and the form elicitation capability. Direct resources were not affected: byward has no tool permissions there,
   and filters none of an upstream's requests.
+- **A direct resource's open streams end when their token is revoked** ([#1334](https://github.com/byward-dev/byward/pull/1334), [#1301](https://github.com/byward-dev/byward/issues/1301)).
+  A `GET` stream or a `subscriptions/listen` was checked only as it was opened, so after `revoke-user`,
+  `revoke-all` or a grant's revocation a client that kept it open went on receiving what the upstream
+  sent, though its new requests were refused. byward now ends both within about 20 seconds, for HTTP and
+  stdio upstreams and on every replica, also when the token has expired by then. A call already running
+  finishes, unless it goes to an HTTP upstream and byward can't read its body as a call for certain, as with one
+  over 64 KiB. A deny list too stale to trust, as in a store outage of more than 30 seconds, ends them too.
+  A gateway resource did this already; its streams now end when byward starts to refuse the token, not
+  30 seconds earlier. What stays open is under
+  [known gaps](docs/security-posture.md#known-gaps), and what clients notice under
+  [upgrading](docs/how-to/upgrade.md#v010-open-streams-end-when-their-token-is-revoked).
 - **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
   When the access gate could not decide during a refresh, byward stored the IdP's new access token all
   the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new

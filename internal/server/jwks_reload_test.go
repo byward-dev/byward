@@ -54,9 +54,7 @@ func appTokenReload(t *testing.T) keyReloadCase {
 
 func idJAGReload(t *testing.T) keyReloadCase {
 	t.Helper()
-	orig := idpHTTPClient
-	idpHTTPClient = &http.Client{Transport: oneShot{http.DefaultTransport}}
-	t.Cleanup(func() { idpHTTPClient = orig })
+	useIdPClient(t, &http.Client{Transport: oneShot{http.DefaultTransport}})
 	e := newIDJAGEnv(t)
 	return keyReloadCase{fake: e.fake, refused: http.StatusBadRequest, unavailable: http.StatusServiceUnavailable, record: "temporarily_unavailable", logs: e.logs, discovered: true,
 		mint: func() string {

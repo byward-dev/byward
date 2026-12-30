@@ -59,7 +59,8 @@ func (v *Validator) Validate(_ context.Context, tok string) (resource.Identity, 
 	if c.IssuedAt.After(now.Add(Leeway)) {
 		return resource.Identity{}, resource.ErrInvalid
 	}
-	if now.After(c.ExpiresAt.Add(Leeway)) {
+	refusedFrom := c.ExpiresAt.Add(Leeway + time.Nanosecond) // at exp + Leeway itself it still passes
+	if !now.Before(refusedFrom) {
 		return resource.Identity{}, resource.ErrExpired
 	}
 	denied, err := v.deny.Denied(c.GrantID, c.Subject, c.IssuedAt)
@@ -72,5 +73,5 @@ func (v *Validator) Validate(_ context.Context, tok string) (resource.Identity, 
 	if v.clientDeny != nil && v.clientDeny.DeniesClient(c.ClientID) {
 		return resource.Identity{}, resource.ErrInvalid
 	}
-	return resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims, ExpiresAt: c.ExpiresAt, IssuedAt: c.IssuedAt}, nil
+	return resource.Identity{Subject: c.Subject, ClientID: c.ClientID, PrincipalType: resource.PrincipalUser, GrantID: c.GrantID, Claims: c.Claims, ExpiresAt: c.ExpiresAt, RefusedFrom: refusedFrom, IssuedAt: c.IssuedAt}, nil
 }

@@ -57,8 +57,8 @@ type unit struct {
 	// upstreams are what each of the resource's upstreams presents, in Resource.Upstreams' order.
 	upstreams []upstreamUnit
 	// revoked reports whether an identity's token is revoked by now, by the deny list's own check
-	// on the token's issue time, as the validator makes it: a gateway's retry then stops acting
-	// for it (ADR-0036 §5).
+	// on the token's issue time, as the validator makes it: the resource's streams then end, and a
+	// gateway's retry stops acting for it (ADR-0036 §5).
 	revoked func(id resource.Identity) bool
 }
 

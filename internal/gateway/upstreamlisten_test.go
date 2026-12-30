@@ -165,9 +165,14 @@ func opened(t *testing.T, srv *httptest.Server, subject string) (data <-chan str
 // subject whose token lives for exp, until release or the end of the test.
 func holdAs(t *testing.T, g *Gateway, subject string, exp time.Duration) (release func()) {
 	t.Helper()
+	return holdID(t, g, resource.Identity{Subject: subject, PrincipalType: "user", ExpiresAt: time.Now().Add(exp)})
+}
+
+// holdID is holdAs for the identity id.
+func holdID(t *testing.T, g *Gateway, id resource.Identity) (release func()) {
+	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	r = r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: subject, PrincipalType: "user", ExpiresAt: time.Now().Add(exp)}))
-	return holdFor(t, g, r, "user\x00alice")
+	return holdFor(t, g, r.WithContext(resource.WithIdentity(r.Context(), id)), "user\x00alice")
 }
 
 // holdFor holds caller's listen to g's upstream a with no client stream, for r, until release or the
@@ -557,6 +562,19 @@ func TestNoUpstreamListenIsOpenPastItsCallersTokenExpiry(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if subjects, _ := f.state(); len(subjects) != 1 {
 		t.Errorf("listens of %v, want none after the expiry", subjects)
+	}
+}
+
+// A caller whose token has expired, but whose requests byward still accepts, has its upstream listen.
+func TestAnUpstreamListenOutlivesItsCallersTokensExpiryWhileTheTokenIsAccepted(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
+	now := time.Now()
+	holdID(t, g, resource.Identity{Subject: "alice", PrincipalType: "user", ExpiresAt: now.Add(-time.Second), RefusedFrom: now.Add(time.Hour)})
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	time.Sleep(50 * time.Millisecond) // five keepAlives
+	if subjects, open := f.state(); open != 1 || len(subjects) != 1 {
+		t.Errorf("listens of %v, %d open; want the first one still open", subjects, open)
 	}
 }
 
@@ -1007,9 +1025,7 @@ func TestATokenBywardRefusesIsTriedOnceHoweverManyStreamsCarryIt(t *testing.T) {
 	g, _ := listenedGateway(t, refusing(&listenedUpstream{}, "alice", "subscriptions/listen", &asked), time.Hour, func(c *Config) { c.RetryMax = time.Hour })
 	id := resource.Identity{Subject: "alice", PrincipalType: "user", GrantID: "g1", ExpiresAt: time.Now().Add(time.Hour)}
 	for range 20 {
-		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-		r = r.WithContext(resource.WithIdentity(r.Context(), id))
-		holdFor(t, g, r, "user\x00alice")
+		holdID(t, g, id)
 	}
 	waitFor(t, func() bool { return asked.Load() >= 1 })
 	time.Sleep(100 * time.Millisecond)
@@ -1054,8 +1070,7 @@ func TestATokenBywardRefusesHoldsBackNoOther(t *testing.T) {
 			g, _ := listenedGateway(t, refusing(f, "alice-bad", "subscriptions/listen", &asked), time.Hour, func(cf *Config) { cf.RetryMax = time.Hour })
 			hold := func(subject string, id resource.Identity) {
 				id.Subject, id.PrincipalType = subject, "user"
-				r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-				holdFor(t, g, r.WithContext(resource.WithIdentity(r.Context(), id)), "user\x00alice")
+				holdID(t, g, id)
 			}
 			hold("alice-bad", resource.Identity{GrantID: "g1", IssuedAt: issued, ExpiresAt: exp})
 			waitFor(t, func() bool { return asked.Load() == 1 })

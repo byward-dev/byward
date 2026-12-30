@@ -43,17 +43,12 @@ func (g *Gateway) serveStream(w *clientWriter, r *http.Request) bool {
 
 // streamChanges writes the events of each change on changes to s, and a keep-alive every keepAlive, until the
 // stream ends; the caller's token is checked against the deny list at each. It reports whether byward
-// ended it (the caller's token expired or was revoked, or byward is shutting down) rather than its
+// ended it (it now refuses the caller's token, or byward is shutting down) rather than its
 // client, who went away, or whose stream could not be written: a write that fails records the stream
 // as cut off (#533).
 func (g *Gateway) streamChanges(r *http.Request, s mcpstream.Writer, changes <-chan ListChange, events func(ListChange) [][]byte) bool {
-	id, authed := resource.IdentityFrom(r.Context())
-	var expired <-chan time.Time // wakes the stream when the caller's token expires (ended)
-	if authed && !id.ExpiresAt.IsZero() {
-		t := time.NewTimer(id.ExpiresAt.Sub(g.c.Now()))
-		defer t.Stop()
-		expired = t.C
-	}
+	tok := (&resource.TokenEnd{Revoked: g.c.Revoked, Now: g.c.Now, Every: g.c.keepAlive}).Stream(r.Context())
+	defer tok.Stop()
 	quiet := time.NewTicker(g.c.keepAlive)
 	defer quiet.Stop()
 	for {
@@ -65,14 +60,17 @@ func (g *Gateway) streamChanges(r *http.Request, s mcpstream.Writer, changes <-c
 			}
 			logging.StreamEnded(r.Context())
 			return false
-		case <-expired:
-			return true
+		case <-tok.Due():
+			if tok.Ended() {
+				return true
+			}
+			continue
 		case c := <-changes: // the hub never closes it: only cancel does (hub.go)
 			out = events(c)
 		case <-quiet.C:
 			out = nil
 		}
-		if authed && ended(id, g.c.Now(), g.c.Revoked) {
+		if tok.Ended() {
 			return true // a change ready at the same moment as the expiry is not told: the token has ended
 		}
 		if len(out) == 0 {

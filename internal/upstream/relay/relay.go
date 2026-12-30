@@ -21,6 +21,7 @@ import (
 	"github.com/byward-dev/byward/internal/envproxy"
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/mcpheader"
+	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/shutdown"
 	"github.com/byward-dev/byward/internal/upstream/answer"
 )
@@ -65,7 +66,8 @@ type options struct {
 	headerTimeout    time.Duration
 	proxy            func(*http.Request) (*url.URL, error) // Proxy; tests give their own
 	refusalObservers []func(status int)
-	tls              *tls.Config // nil: Go's defaults, the system roots and no client certificate
+	tokenEnd         *resource.TokenEnd // nil: no stream ends with its token
+	tls              *tls.Config        // nil: Go's defaults, the system roots and no client certificate
 }
 
 // WithInject adds a function that sets headers on every upstream request, after the inbound
@@ -169,6 +171,7 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 					"reason", redirectHint(res))
 				return errUpstreamRedirect
 			}
+			endWithToken(res, o.tokenEnd)
 			dropTrailers(res)
 			dropOwnSetCookies(res.Header, o.cookies)
 			for k := range res.Header {
@@ -254,7 +257,8 @@ func New(log *slog.Logger, target *url.URL, opts ...Option) http.Handler {
 		if r.Body != nil && r.Body != http.NoBody {
 			r.Body = teeBody{io.TeeReader(r.Body, c), r.Body}
 		}
-		ctx := traceWrite(context.WithValue(r.Context(), captureKey{}, c))
+		ctx, cancel := cancellable(traceWrite(context.WithValue(r.Context(), captureKey{}, c)))
+		defer cancel(nil)
 		keepBodyFlowing(w, r, log)
 		// ReverseProxy's own error lines get no request, so each request has its own copy whose
 		// ErrorLog logs with the request's context, request ID included (#387): a body that breaks

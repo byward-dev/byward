@@ -53,9 +53,7 @@ func newAppGateway(t *testing.T) *appGateway {
 	g.fake = fakeidp.New(t, fakeidp.Entra, fakeidp.WithTenantID(fixtureTenant),
 		fakeidp.WithClient(fakeidp.Client{ID: fixtureClientID, Secrets: []string{fixtureSecret}, RedirectURIs: []string{severalPublic + "/callback/entra"}}),
 		fakeidp.WithClient(g.ci), fakeidp.WithClient(g.bot), fakeidp.WithClient(g.plain), fakeidp.WithClient(g.stranger))
-	orig := idpHTTPClient
-	idpHTTPClient = g.fake.HTTPClient()
-	t.Cleanup(func() { idpHTTPClient = orig })
+	useIdPClient(t, g.fake.HTTPClient())
 	up := func(h http.HandlerFunc) *fakeupstream.Server {
 		s := fakeupstream.New()
 		s.Handler = h
