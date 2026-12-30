@@ -10,8 +10,9 @@ import (
 	"github.com/byward-dev/byward/internal/resource"
 )
 
-// WithTokenEnd ends a GET stream and a subscriptions/listen once end says its token has ended; any other answer finishes. Without it none ends: a gateway resource ends its clients' streams
-// itself, and without authentication there is no token.
+// WithTokenEnd ends a GET stream and a subscriptions/listen once end says its token has ended; any other
+// answer finishes. Without it none ends: a gateway resource ends its clients' streams itself, and without
+// authentication there is no token.
 func WithTokenEnd(end *resource.TokenEnd) Option {
 	return func(o *options) { o.tokenEnd = end }
 }
@@ -42,23 +43,20 @@ func endWithToken(res *http.Response, end *resource.TokenEnd) {
 	res.Body = tokenBody{res.Body, ctx}
 	go func() {
 		defer tok.Stop()
-		for {
+		for !tok.Ended() { // the first time at once: the upstream may have sent its headers long after the request
 			select {
 			case <-ctx.Done(): // the relay is done with the answer
 				return
 			case <-tok.Due():
-				if tok.Ended() {
-					cancel(errTokenEnded)
-					return
-				}
 			}
 		}
+		cancel(errTokenEnded)
 	}()
 }
 
 // longLived reports whether r's answer is a stream held open for as long as the client listens: a GET's,
 // or a subscriptions/listen's, by its body or by the header that mirrors it: a client that leaves out
-// the header does not keep its stream.
+// the header does not keep its stream. The server's admit, the first copy, needs only the header.
 func longLived(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == mcpmessage.MethodListen {
 		return true

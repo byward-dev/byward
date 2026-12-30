@@ -98,7 +98,7 @@ func (g *Gateway) stale(k *Kind, u string, l *upstreamList) bool {
 
 // retry is u's retry loop for lists of k: it lists u after RetryFirst, then after twice as long each time, up to
 // RetryMax, until u answers, the gateway's lifetime ends, no caller has found u out for CacheFor,
-// or the caller it lists for has a token that has expired or was revoked. p is the loop's own entry:
+// or the caller it lists for has a token byward now refuses, for its age or as revoked. p is the loop's own entry:
 // once u answers and a caller then finds it out again, a new loop owns u, and this one ends. It
 // never audits or counts an omission: no client was served the list.
 func (g *Gateway) retry(k *Kind, u Upstream, p *retrying) {
@@ -156,8 +156,8 @@ func (g *Gateway) recovered(retried, upstream string, k *Kind) {
 }
 
 // retryFor is the request the next retry of loop p lists for, or false when p ends: its upstream
-// answered meanwhile, no caller has found it out for CacheFor, or that caller's token has expired
-// or is revoked by now, so byward no longer acts for it.
+// answered meanwhile, no caller has found it out for CacheFor, or byward now refuses that
+// caller's token, for its age or as revoked, so it no longer acts for it.
 func (g *Gateway) retryFor(key retryKey, p *retrying) (request, bool) {
 	g.retries.mu.Lock()
 	defer g.retries.mu.Unlock()

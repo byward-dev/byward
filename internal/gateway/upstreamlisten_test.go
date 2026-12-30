@@ -560,6 +560,21 @@ func TestNoUpstreamListenIsOpenPastItsCallersTokenExpiry(t *testing.T) {
 	}
 }
 
+// A caller whose token has expired, but whose requests byward still accepts, has its upstream listen.
+func TestAnUpstreamListenGoesOnUntilItsCallersTokenIsRefused(t *testing.T) {
+	f := &listenedUpstream{}
+	g, _ := listenedGateway(t, f, time.Hour, func(c *Config) { c.keepAlive = 10 * time.Millisecond })
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	now := time.Now()
+	id := resource.Identity{Subject: "alice", PrincipalType: "user", ExpiresAt: now.Add(-time.Second), RefusedFrom: now.Add(time.Hour)}
+	holdFor(t, g, r.WithContext(resource.WithIdentity(r.Context(), id)), "user\x00alice")
+	waitFor(t, func() bool { _, open := f.state(); return open == 1 })
+	time.Sleep(50 * time.Millisecond) // five keepAlives
+	if subjects, open := f.state(); open != 1 || len(subjects) != 1 {
+		t.Errorf("listens of %v, %d open; want the first one still open", subjects, open)
+	}
+}
+
 // A caller's newer token keeps its upstream listen past the first token's expiry: the listen, which
 // carried the first identity, is opened again as the newer one (holdListen with no client stream, as
 // each stream holds it).

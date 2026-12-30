@@ -133,7 +133,7 @@ func TestIntegrationTwoReplicasShareThePostgreSQLStore(t *testing.T) {
 		front := httptest.NewServer(a.s.Public.Handler)
 		t.Cleanup(front.Close)
 		p := streamProxy{runningProxy{s: a.s, addr: front.Listener.Addr().String()}, a.wired, cfg}
-		p.offboarded(t, b.s)
+		p.refusedRefreshEndsStreams(t, b.s)
 	})
 
 	t.Run("revoke-all through the operator command reaches every replica", func(t *testing.T) {

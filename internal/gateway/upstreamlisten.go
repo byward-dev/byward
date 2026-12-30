@@ -238,7 +238,7 @@ func (st *upstreamState) listenUpstream(ctx context.Context, req request, l *ups
 	}
 }
 
-// acting is the newest identity among l's streams' that byward still acts for (ended), and ok when
+// acting is the newest identity among l's streams' that byward still acts for (resource.Ended), and ok when
 // there is one: two clients of one user hold one listen, and one's revoked grant does not end the
 // other's. A token whose request byward answered itself (errProxyAnswered: it can get no downstream
 // token for it, the upstream answered 401 or 403, or not in time) is passed over for retryMax: a

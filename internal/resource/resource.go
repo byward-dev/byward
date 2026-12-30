@@ -38,7 +38,7 @@ type Identity struct {
 	// Never sent to the upstream.
 	ExpiresAt time.Time
 	// RefusedFrom is when new requests with that token start to be refused for its age, as its
-	// validator decides it: exp and the leeway it allows. Byward stops acting for the token then too
+	// validator decides it: exp and the leeway it allows. From then byward stops acting for the token too
 	// (Ended). Zero: ExpiresAt. Never sent to the upstream.
 	RefusedFrom time.Time
 	// IssuedAt is the iat of that token, which the deny list judges it by: a gateway's background

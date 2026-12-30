@@ -154,7 +154,7 @@ func resourcesReference() string {
 	b.WriteString("rule may also allow the upstream's `toolsets`. Once an upstream has any rule, every tool, prompt and resource of it that\n")
 	b.WriteString("no rule allows the caller is hidden: missing from lists, and a call to it answers as an unknown name. The rules need\n")
 	b.WriteString("authentication. Access tokens carry the roles and groups the caller sets name, so a change at the IdP, an addition or a\n")
-	b.WriteString("removal, takes effect at the user's next refresh, within one access-token lifetime; `byward revoke-user` ends it at once.\n\n")
+	b.WriteString("removal, takes effect at the user's next refresh, within one access-token lifetime; `byward revoke-user` ends it within seconds.\n\n")
 	b.WriteString("App-only callers (ADR-0036 §7, with the `app-tokens` setting `entra`): a caller set of `app-roles`, narrowed by\n")
 	b.WriteString("`app-client-ids` if given, names app-only callers; `app-roles` is required. A gateway resource admits the sets its\n")
 	b.WriteString("`gate-app-callers` names, and its rules may name them too; every other resource answers an app-only token 403. An\n")

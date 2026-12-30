@@ -54,8 +54,8 @@ func (e *TokenEnd) Stream(ctx context.Context) *TokenStream {
 	return s
 }
 
-// TokenStream is one stream's token. Its reader calls Ended before each message it passes on and
-// each time Due is ready, and Stop once the stream is over. It is not safe for concurrent use.
+// TokenStream is one stream's token. Its owner calls Ended each time Due is ready, and before each
+// message where byward writes the stream itself, and Stop once the stream is over. It is not safe for concurrent use.
 type TokenStream struct {
 	end TokenEnd
 	id  Identity

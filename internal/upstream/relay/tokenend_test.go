@@ -14,6 +14,7 @@ import (
 	"github.com/byward-dev/byward/internal/logging"
 	"github.com/byward-dev/byward/internal/resource"
 	"github.com/byward-dev/byward/internal/testutil/fakeupstream"
+	"github.com/byward-dev/byward/internal/testutil/poll"
 	"github.com/byward-dev/byward/internal/testutil/ssedata"
 )
 
@@ -129,4 +130,84 @@ func TestAStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A token revoked while the upstream withholds its headers ends the stream as they arrive, not one check
+// later.
+func TestAStreamRevokedBeforeItsHeadersEndsAsTheyArrive(t *testing.T) {
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	asked, headers := make(chan struct{}), make(chan struct{})
+	up.Handler = func(w http.ResponseWriter, r *http.Request) {
+		close(asked)
+		select {
+		case <-headers:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}
+	var revoked atomic.Bool
+	h := relayTo(t, up, "/mcp", WithTokenEnd(&resource.TokenEnd{Now: time.Now, Every: time.Hour, Revoked: func(resource.Identity) bool { return revoked.Load() }}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})))
+	}))
+	t.Cleanup(srv.Close)
+	go func() {
+		<-asked
+		revoked.Store(true)
+		close(headers)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if _, err := io.ReadAll(res.Body); err != nil {
+		t.Errorf("the stream broke with %v, want a clean end", err)
+	}
+}
+
+// A stream's token is no longer checked once its client has left: a direct stream has no expiry to end the
+// checks, so they would go on for each stream ever opened.
+func TestAStreamsTokenIsNotCheckedOnceItsClientLeft(t *testing.T) {
+	up := fakeupstream.New()
+	t.Cleanup(up.Close)
+	up.Handler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}
+	var checks atomic.Int64
+	h := relayTo(t, up, "/mcp", WithTokenEnd(&resource.TokenEnd{Now: time.Now, Every: 5 * time.Millisecond, Revoked: func(resource.Identity) bool { checks.Add(1); return false }}))
+	left := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(left)
+		h.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice"})))
+	}))
+	t.Cleanup(srv.Close)
+	res, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll.Until(t, "three checks", 10*time.Second, time.Millisecond, func() bool { return checks.Load() >= 3 })
+	_ = res.Body.Close()
+	select {
+	case <-left:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay still serves the stream")
+	}
+	poll.Until(t, "the checks to stop", 10*time.Second, time.Millisecond, func() bool {
+		n := checks.Load()
+		time.Sleep(100 * time.Millisecond) // 20 checks
+		return checks.Load() == n
+	})
 }

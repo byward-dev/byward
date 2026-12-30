@@ -116,7 +116,7 @@ from the Azure CLI's own sign-in, not from such a variable.
 `az login --identity` (`--client-id <id>` for a user-assigned one), then runs the same helper.
 Role changes for a managed identity can take **several hours** to show in its tokens, because Azure
 caches them ([Microsoft](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/managed-identity-best-practice-recommendations)).
-To cut an identity off at once, use `revoke-user` (below).
+To cut an identity off within seconds, use `revoke-user` (below).
 
 **GitHub Actions** signs in to Entra with OIDC, with no secret in the repository: give an app
 registration a federated credential for the repository

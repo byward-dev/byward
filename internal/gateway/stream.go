@@ -43,7 +43,7 @@ func (g *Gateway) serveStream(w *clientWriter, r *http.Request) bool {
 
 // streamChanges writes the events of each change on changes to s, and a keep-alive every keepAlive, until the
 // stream ends; the caller's token is checked against the deny list at each. It reports whether byward
-// ended it (the caller's token expired or was revoked, or byward is shutting down) rather than its
+// ended it (it now refuses the caller's token, or byward is shutting down) rather than its
 // client, who went away, or whose stream could not be written: a write that fails records the stream
 // as cut off (#533).
 func (g *Gateway) streamChanges(r *http.Request, s mcpstream.Writer, changes <-chan ListChange, events func(ListChange) [][]byte) bool {

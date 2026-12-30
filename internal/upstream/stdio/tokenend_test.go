@@ -62,6 +62,25 @@ func TestAGETStreamEndsWithItsTokenAndACallFinishes(t *testing.T) {
 	}
 }
 
+// An upstream's request that finds the GET stream's token ended is not passed on, and is answered with an
+// error, so the upstream does not wait for an answer.
+func TestAnUpstreamsRequestAtTheEndOfAStreamsTokenIsAnsweredWithAnError(t *testing.T) {
+	b := newBridge(t, nil)
+	revoke := b.endsWithToken(t, never)
+	s := b.initialize(t, "alice")
+	stream := b.listen(t, context.Background(), s)
+	revoke()
+	readEvents(t, b.post(t, "alice", s, `{"jsonrpc":"2.0","id":1,"method":"asklater"}`))
+	if got := stream.all(); len(got) != 0 || stream.err != nil {
+		t.Fatalf("the stream got %q, error %v; want a clean end", got, stream.err)
+	}
+	var got string
+	eventually(t, "the upstream to receive the error", func() bool { got = b.last(t, s); return got != "null" })
+	if !strings.Contains(got, `"id":"srv-later"`) || !strings.Contains(got, `"code":-32603`) {
+		t.Fatalf("upstream got %s, want a -32603 error for srv-later", got)
+	}
+}
+
 // A 2026-07-28 listen ends with its completion result once its token has, and is cancelled on the
 // upstream; a call in flight finishes.
 func TestAListenEndsWithItsTokenAndACallFinishes(t *testing.T) {

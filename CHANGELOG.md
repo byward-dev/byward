@@ -403,7 +403,7 @@ What changed in each byward release, for the operators who run it. The format fo
   also covers a list's `cursor` and a resumed call's `requestState` and `inputResponses` in another case,
   and the form elicitation capability. Direct resources were not affected: byward has no tool permissions there,
   and filters none of an upstream's requests.
-- **A direct resource's open streams end when their token is revoked** ([#1301](https://github.com/byward-dev/byward/issues/1301)).
+- **A direct resource's open streams end when their token is revoked** ([#1334](https://github.com/byward-dev/byward/pull/1334), [#1301](https://github.com/byward-dev/byward/issues/1301)).
   A `GET` stream or a `subscriptions/listen` was checked only as it was opened, so after `revoke-user`,
   `revoke-all` or a grant's revocation a client that kept it open went on receiving what the upstream
   sent, though its new requests were refused. byward now ends both within about 20 seconds, for HTTP and

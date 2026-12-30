@@ -421,6 +421,30 @@ func TestAListenerEndsWithItsSessionOrItsCallersToken(t *testing.T) {
 	}
 }
 
+// A listener outlives its caller's token's expiry until new requests with the token are refused, and ends
+// then.
+func TestAListenerEndsWhenItsCallersTokenIsRefusedNotAtItsExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakelegacy.Upstream{Notices: make(chan string)}
+		g := legacyUpGateway(t, fakeclock.New(time.Now()), l, func(cf *Config) {
+			cf.Now, cf.SessionIdle, cf.Changes = time.Now, time.Minute, NewHub()
+		})
+		defer func() { _ = g.Close(context.Background()) }()
+		start := time.Now()
+		postID(g, resource.Identity{Subject: "u1", PrincipalType: "user", ExpiresAt: start.Add(20 * time.Second), RefusedFrom: start.Add(50 * time.Second)}, "tools/call", `"name":"l_x"`)
+		for _, c := range []struct {
+			at   time.Duration
+			open int
+		}{{21 * time.Second, 1}, {49 * time.Second, 1}, {51 * time.Second, 0}} {
+			time.Sleep(time.Until(start.Add(c.at)))
+			synctest.Wait()
+			if _, _, open := getState(l); open != c.open {
+				t.Errorf("after %v: %d GET streams open, want %d", c.at, open, c.open)
+			}
+		}
+	})
+}
+
 // A listener asks before each GET whether its caller is revoked, as a retry does: once the caller
 // is, a GET that ends is not opened again, and the session is left for its next request.
 func TestAListenerOpensNoGetForARevokedCaller(t *testing.T) {
