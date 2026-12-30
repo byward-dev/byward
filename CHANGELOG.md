@@ -358,7 +358,7 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
-- **byward warns when a reverse proxy in front of it is not trusted** ([#NNNN](https://github.com/byward-dev/byward/pull/NNNN), [#1303](https://github.com/byward-dev/byward/issues/1303)).
+- **byward warns when a reverse proxy in front of it is not trusted** ([#1342](https://github.com/byward-dev/byward/pull/1342), [#1303](https://github.com/byward-dev/byward/issues/1303)).
   Behind a reverse proxy with `BYWARD_TRUSTED_PROXIES` unset, all users share the proxy's address, and so one rate
   limit: one sender can keep everyone from signing in. byward said nothing. It now logs one warning per start, at the
   first request with a forwarding header from an address that isn't trusted, and `byward doctor` and the Helm chart's
