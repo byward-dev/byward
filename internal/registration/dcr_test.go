@@ -94,6 +94,7 @@ func TestRegistrationsThatBreakTheRulesAreRefused(t *testing.T) {
 		// The SSRF guard fetches only an https URL with a host, on port 443, so such a client could never
 		// authenticate.
 		"a jwks_uri with a port and no host": {`{` + ok + `,"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://:443/jwks"}`, ErrInvalidClientMetadata, "jwks_uri: must be an https URL with a host, on port 443, without user information or a fragment"}, // #625
+		"a jwks that is not an object":       {`{` + ok + `,"token_endpoint_auth_method":"private_key_jwt","jwks":[]}`, ErrInvalidClientMetadata, "jwks: idp: JWKS"},
 		"a jwks_uri on another port":         {`{` + ok + `,"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://app.example:8443/jwks"}`, ErrInvalidClientMetadata, "jwks_uri: must be an https URL with a host, on port 443, without user information or a fragment"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -217,14 +218,13 @@ func TestARegistrationsKeysAreBounded(t *testing.T) {
 		keys string
 		want string // the refusal; empty when accepted
 	}{
-		"a jwks_uri at the limit":                 {keys: uri(512)},
-		"a jwks_uri over it":                      {keys: uri(513), want: "jwks_uri: longer than 512 characters"},
-		"a jwks at the limit":                     {keys: jwksOf(t, 1, 16<<10)},
-		"a jwks over it":                          {keys: jwksOf(t, 1, 16<<10+1), want: "jwks: larger than 16384 bytes"},
-		"as many keys as allowed":                 {keys: jwksOf(t, 10, 0)},
-		"one key more":                            {keys: jwksOf(t, 11, 0), want: "jwks: more than 10 keys"},
-		"one key more, ten of an unknown type":    {keys: unread, want: "jwks: more than 10 keys"},
-		"a jwks that is not an object is refused": {keys: `"jwks":[]`, want: "jwks: "},
+		"a jwks_uri at the limit":              {keys: uri(512)},
+		"a jwks_uri over it":                   {keys: uri(513), want: "jwks_uri: longer than 512 characters"},
+		"a jwks at the limit":                  {keys: jwksOf(t, 1, 16<<10)},
+		"a jwks over it":                       {keys: jwksOf(t, 1, 16<<10+1), want: "jwks: larger than 16384 bytes"},
+		"as many keys as allowed":              {keys: jwksOf(t, 10, 0)},
+		"one key more":                         {keys: jwksOf(t, 11, 0), want: "jwks: more than 10 keys"},
+		"one key more, ten of an unknown type": {keys: unread, want: "jwks: more than 10 keys"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := newDCR(memory.New(), newClock().Now, 0).Register(context.Background(), keyedRegistration(tc.keys))
@@ -241,16 +241,22 @@ func TestARegistrationsKeysAreBounded(t *testing.T) {
 	}
 }
 
-// The limits hold for new registrations only: one stored before them, in use, still resolves.
+// The limits hold for new registrations only: one stored before them still resolves.
 func TestAStoredRegistrationOverTheKeyLimitsStillResolves(t *testing.T) {
-	c, st := newClock(), memory.New()
-	rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: keyedRegistration(jwksOf(t, MaxJWKSKeys+1, MaxJWKSLen+1)),
-		CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
-	if err := st.CreateClient(context.Background(), rec, 10); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := newDCR(st, c.Now, 0).Client(context.Background(), rec.ID); err != nil {
-		t.Fatal(err)
+	for name, keys := range map[string]string{
+		"a jwks":     jwksOf(t, MaxJWKSKeys+1, MaxRegistrationLen+1),
+		"a jwks_uri": `"jwks_uri":"https://app.example/` + strings.Repeat("k", MaxJWKSURILen) + `"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, st := newClock(), memory.New()
+			rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: keyedRegistration(keys), CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
+			if err := st.CreateClient(context.Background(), rec, 10); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := newDCR(st, c.Now, 0).Client(context.Background(), rec.ID); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -297,8 +303,8 @@ func TestTheLargestRegistrationIsWithinItsStatedSize(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%d bytes stored", len(reg.Response))
-			if len(reg.Dropped) > 0 || len(reg.Response) > MaxRegistrationLen {
-				t.Fatalf("a registration stores %d bytes, %d redirect URIs dropped; want at most MaxRegistrationLen (%d) and none", len(reg.Response), len(reg.Dropped), MaxRegistrationLen)
+			if len(reg.Dropped) > 0 || len(reg.Response) < 20000 || len(reg.Response) > MaxRegistrationLen {
+				t.Fatalf("a registration stores %d bytes, %d redirect URIs dropped; want at least 20000, at most MaxRegistrationLen (%d), and none", len(reg.Response), len(reg.Dropped), MaxRegistrationLen)
 			}
 		})
 	}
@@ -542,8 +548,8 @@ func TestTheDefaultCapIsMaxDCRClients(t *testing.T) {
 	if _, err := newDCR(spy, newClock().Now, 0).Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if spy.max != MaxDCRClients {
-		t.Fatalf("cap passed to the store = %d, want %d", spy.max, MaxDCRClients)
+	if spy.max != 10000 { // the cap the docs state
+		t.Fatalf("cap passed to the store = %d, want 10000", spy.max)
 	}
 }
 

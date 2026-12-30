@@ -49,6 +49,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"RevocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant", revocationRacingCreateGrantAcrossReplicasLeavesNoCoveredGrant},
 		{"CreateGrantsRacingAtTheCapAcrossReplicasNeverExceedIt", createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt},
 		{"RedemptionsRacingAtTheCapAcrossReplicasNeverExceedIt", redemptionsRacingAtTheCapAcrossReplicasNeverExceedIt},
+		{"AClientMarkedUsedWhileARegistrationWaitsToDropItStays", aClientMarkedUsedWhileARegistrationWaitsToDropItStays},
 		{"SizeOfEachRow", sizeOfEachRow},
 		{"AConcurrentInsertOfTheSameIDIsErrExists", aConcurrentInsertOfTheSameIDIsErrExists},
 		{"MigrationsRunOneAtATime", migrationsRunOneAtATime},
@@ -240,6 +241,37 @@ func createGrantsRacingAtTheCapAcrossReplicasNeverExceedIt(t *testing.T, srv *se
 	}
 	if live != limit {
 		t.Fatalf("%d of alice's grants live, want %d", live, limit)
+	}
+}
+
+// A client's first use racing with the registration that would drop it, made to happen: the
+// registration has chosen the client and waits to delete it (its use, not yet committed, holds the
+// row). SERIALIZABLE aborts the deletion once the use commits, and the retry finds every client used
+// (store.Clients.CreateClient).
+func aClientMarkedUsedWhileARegistrationWaitsToDropItStays(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := func(id string) store.Client {
+		return store.Client{ID: id, Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
+	}
+	must(t, s.CreateClient(ctx, c("old"), 1))
+	user, watch := srv.conn(t, db), srv.conn(t, db)
+	tx, err := user.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "UPDATE clients SET used_at = $1 WHERE id = 'old'", t0)
+	must(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- s.CreateClient(ctx, c("new"), 1) }()
+	waitFor(t, watch, "the deletion to wait", `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM clients%')`)
+	must(t, tx.Commit(ctx))
+
+	if err := <-done; !errors.Is(err, store.ErrFull) {
+		t.Fatalf("the registration: %v, want ErrFull", err)
+	}
+	if got, err := s.Client(ctx, "old"); err != nil || got.UsedAt.IsZero() {
+		t.Fatalf("the used client: %+v, %v; want it stored and used", got, err)
 	}
 }
 

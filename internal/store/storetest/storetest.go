@@ -1250,6 +1250,8 @@ func storedClients(t *testing.T, s store.Store, ids ...string) []string {
 // At the cap, the oldest live client never used makes room for a new one; a used client never does
 // (#1302). Each case registers its clients without a cap, marks some used, and then registers dcr-new.
 func createClientAtTheCapDeletesTheOldestUnused(t *testing.T, s store.Store) {
+	longer := clientAt("dcr-a", 0)
+	longer.ExpiresAt = longer.ExpiresAt.Add(time.Hour)
 	for name, tc := range map[string]struct {
 		stored []store.Client
 		used   []string
@@ -1257,12 +1259,13 @@ func createClientAtTheCapDeletesTheOldestUnused(t *testing.T, s store.Store) {
 		want   error
 		gone   []string
 	}{
-		"below the cap":                    {stored: []store.Client{clientAt("dcr-a", 0)}, max: 2},
-		"the oldest, not the first by ID":  {stored: []store.Client{clientAt("dcr-a", 2), clientAt("dcr-b", 1), clientAt("dcr-c", 3)}, max: 3, gone: []string{"dcr-b"}},
-		"of the same age, the first by ID": {stored: []store.Client{clientAt("dcr-b", 1), clientAt("dcr-a", 1)}, max: 2, gone: []string{"dcr-a"}},
-		"a used one stays, though older":   {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, used: []string{"dcr-a"}, max: 2, gone: []string{"dcr-b"}},
-		"all used":                         {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, used: []string{"dcr-a", "dcr-b"}, max: 2, want: store.ErrFull},
-		"over the cap":                     {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1), clientAt("dcr-c", 2)}, max: 2, gone: []string{"dcr-a", "dcr-b"}},
+		"below the cap":                       {stored: []store.Client{clientAt("dcr-a", 0)}, max: 2},
+		"the oldest, not the first by ID":     {stored: []store.Client{clientAt("dcr-a", 2), clientAt("dcr-b", 1), clientAt("dcr-c", 3)}, max: 3, gone: []string{"dcr-b"}},
+		"the first to expire, though younger": {stored: []store.Client{longer, clientAt("dcr-b", 1)}, max: 2, gone: []string{"dcr-b"}},
+		"of the same age, the first by ID":    {stored: []store.Client{clientAt("dcr-b", 1), clientAt("dcr-a", 1)}, max: 2, gone: []string{"dcr-a"}},
+		"a used one stays, though older":      {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, used: []string{"dcr-a"}, max: 2, gone: []string{"dcr-b"}},
+		"all used":                            {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, used: []string{"dcr-a", "dcr-b"}, max: 2, want: store.ErrFull},
+		"over the cap":                        {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1), clientAt("dcr-c", 2)}, max: 2, gone: []string{"dcr-a", "dcr-b"}},
 		"over the cap, too few unused": {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1), clientAt("dcr-c", 2)}, used: []string{"dcr-b", "dcr-c"},
 			max: 2, want: store.ErrFull},
 		"no cap": {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, max: 0},
@@ -1308,7 +1311,7 @@ func createClientCountsOnlyLiveClientsTowardsTheCap(t *testing.T, s store.Store)
 	}
 	must(t, s.CreateClient(ctx, client("dcr-c"), 2))
 	if got, want := storedClients(t, s, all...), []string{"dcr-old", "dcr-b", "dcr-c"}; !slices.Equal(got, want) {
-		t.Fatalf("stored %v, want %v: the oldest live client makes room", got, want)
+		t.Fatalf("stored %v, want %v: a live client makes room, not the expired one", got, want)
 	}
 }
 
@@ -1350,8 +1353,16 @@ func aClientMarkedUsedIsNotDeletedByAConcurrentRegistration(t *testing.T, s stor
 		var useErr, createErr error
 		start := make(chan struct{})
 		var wg sync.WaitGroup
-		wg.Go(func() { <-start; useErr = s.UseClient(ctx, old.ID, next.CreatedAt, old.ExpiresAt, 0) })
-		wg.Go(func() { <-start; createErr = s.CreateClient(ctx, next, i+1) }) // i used clients are left from the rounds before
+		calls := []func(){
+			func() { <-start; useErr = s.UseClient(ctx, old.ID, next.CreatedAt, old.ExpiresAt, 0) },
+			func() { <-start; createErr = s.CreateClient(ctx, next, i+1) }, // i used clients are left from the rounds before
+		}
+		if i%2 == 1 {
+			slices.Reverse(calls) // the one started last tends to run first
+		}
+		for _, call := range calls {
+			wg.Go(call)
+		}
 		close(start)
 		wg.Wait()
 		got := storedClients(t, s, old.ID, next.ID)

@@ -1,7 +1,6 @@
 package registration
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/logging"
+	"github.com/byward-dev/byward/internal/plainjson"
 	"github.com/byward-dev/byward/internal/store"
 )
 
@@ -134,7 +134,7 @@ func (r *DCRRegistry) Register(ctx context.Context, body []byte) (*Registered, e
 	doc := registeredDocument{ClientID: id, ClientIDIssuedAt: now.Unix(), ClientName: m.name, RedirectURIs: m.redirects,
 		GrantTypes: m.grants, ResponseTypes: []string{"code"}, TokenEndpointAuthMethod: string(m.methods[0]),
 		JWKS: m.jwksRaw, JWKSURI: m.jwksURI, Scope: r.supported(d.Scope)}
-	stored, err := encodeRegistration(doc)
+	stored, err := plainjson.Encode(doc) // HTML escaping would store each & of a URL as six bytes
 	if err != nil {
 		return nil, err
 	}
@@ -173,18 +173,6 @@ func checkKeySize(d metadataDocument) error {
 		return fmt.Errorf("jwks: more than %d keys", MaxJWKSKeys)
 	}
 	return nil
-}
-
-// encodeRegistration is doc as JSON without json.Marshal's HTML escaping, which would store each & of
-// a URL as six bytes.
-func encodeRegistration(doc registeredDocument) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(doc); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // supported keeps the requested scopes the broker offers, in order and once each.

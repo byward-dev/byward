@@ -32,7 +32,8 @@ access token keeps working until it expires, at most an hour ([one app](revoke-a
   one is refused.
 - **Sizes:** a name of at most 100 bytes, at most 10 redirect URIs of 512 characters, a `jwks_uri` of
   at most 512 characters, and a `jwks` of at most 16 KiB and 10 keys. The stored registration is at
-  most 28 KiB. Anything larger is refused with 400, naming the field.
+  most 28 KiB. A longer redirect URI is dropped, as any that fails the policy; anything else larger is
+  refused with 400, naming the field.
 - **Grants:** `authorization_code`, optionally `refresh_token`; `response_type` `code`. Scopes
   other than the proxy's scope and `offline_access` are dropped.
 - **No management endpoint** (RFC 7592): an app cannot read, change or delete its registration.

@@ -366,10 +366,10 @@ type Clients interface {
 	// (ExpiresAt after c.CreatedAt) at max, c included: while max or more are stored, it deletes the
 	// never used (UsedAt zero) that expires first (by ExpiresAt, then ID), so registrations nobody uses
 	// never keep a new client out (#1302). That is the oldest one, as every registration gets the same
-	// lifetime and only a use extends it; the expiry is what the stores index. A used client is never deleted for this: when too few unused ones are
-	// left to make room, it is ErrFull and nothing changes. The count, the deletion and the insert are
-	// one atomic step, so concurrent registrations never exceed max, nor delete a client a UseClient
-	// has marked used. max <= 0 is no cap.
+	// lifetime and only a use extends it; the expiry is what the stores index. A used client is never
+	// deleted for this: when too few unused ones are left to make room, it is ErrFull and nothing
+	// changes. The count, the deletion and the insert are one atomic step, so concurrent registrations
+	// never exceed max, nor delete a client a UseClient has marked used. max <= 0 is no cap.
 	CreateClient(ctx context.Context, c Client, max int) error
 	// Client returns the client, or ErrNotFound. It does not check ExpiresAt.
 	Client(ctx context.Context, id string) (Client, error)
