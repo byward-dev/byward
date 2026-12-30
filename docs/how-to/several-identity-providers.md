@@ -99,6 +99,9 @@ with `BYWARD_GATE_EMAIL_DOMAINS=partner.example`:
 
 So:
 
+- **A verified address doesn't prove membership of a company.** With Google as a source, a personal Google
+  Account can have a verified address at any domain ([why](google.md#3-who-may-sign-in)), and byward, which sees only
+  the broker's ID token, can't warn of it. Gate on a role or group you assign in the broker.
 - **Turn Trust Email on only for a source that verifies emails and says so** in `email_verified`.
   When the source leaves the claim out, Keycloak treats the address as verified
   ([Keycloak: Trust Email](https://www.keycloak.org/docs/latest/server_admin/index.html#_general-idp-config)),

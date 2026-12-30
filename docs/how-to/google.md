@@ -6,7 +6,8 @@ The data directory, the keys and starting the proxy are in [run byward](run-bywa
 
 > Verified on 2026-11-28 with a build of `main` at 394659d (after v0.4.1) and a personal Gmail account:
 > sign-in, refresh, revoke, and the email-domain gate (allowed, then refused for the same account). The
-> Workspace domain gate (`BYWARD_GATE_HOSTED_DOMAINS`) was not tested: it needs a Workspace account.
+> Workspace domain gate (`BYWARD_GATE_HOSTED_DOMAINS`) is tested against a simulated Google only, a refresh
+> included: a real run needs a Workspace account. [Try it with one account first](upgrade.md#v010-google-use-hosted-domains-for-a-company).
 > Use the image `ghcr.io/byward-dev/byward:v0.9.1` or a later release.
 
 ## 1. The OAuth client
@@ -62,7 +63,19 @@ byward warns at every start, and `byward check` and `byward doctor` report it, w
 than `gmail.com` and no hosted domains are set. It still starts. It warns with `BYWARD_IDP=oidc` and Google's
 issuer too, where hosted domains can't be set: [switch to `google`](upgrade.md#from-byward_idpoidc-with-googles-issuer).
 
-- **Both lists set:** a user must pass both, so one gate can't admit a Workspace's users and Gmail users.
+- **A Workspace's users and Gmail users:** a user must pass both lists, and Gmail users have no `hd`, so one gate
+  can't admit both. Give each audience its own resource in a
+  [resources file](several-resources.md), or its own byward. Both resources may front the same MCP server:
+
+  ```json
+  {"resources": [
+    {"name": "company", "path": "/mcp", "upstream-url": "http://files:9000/mcp", "gate-hosted-domains": ["example.com"]},
+    {"name": "gmail", "path": "/gmail", "upstream-url": "http://files:9000/mcp", "gate-email-domains": ["gmail.com"]}
+  ]}
+  ```
+
+  `BYWARD_GATE_EMAIL_DOMAINS=gmail.com,example.com` stays as the proxy's own gate. Each audience connects to its
+  own URL.
 - **No Google Workspace:** there is no `hd` to check. Use an identity provider the company controls.
 - **An Internal app** (step 1) is limited to your organisation by Google already. Set the hosted domains all the
   same: byward can't see that setting, and the gate then holds if it changes.

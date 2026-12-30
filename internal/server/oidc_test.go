@@ -140,6 +140,70 @@ func TestGoogleRefusesAUserOutsideTheHostedDomainsAtTheGate(t *testing.T) {
 	}
 }
 
+// With Google, the gate reads hd again in the ID token of every refresh. A user whose token still names
+// the hosted domain stays signed in; one whose token names another, or none, is refused, the grant is
+// revoked, and the audit has access_denied with hosted_domain and the grant's ID right after a login
+// the same gate let in: how an IdP that left hd out of its refreshed tokens would show (#1297).
+func TestGoogleHostedDomainsAreCheckedAgainAtARefresh(t *testing.T) {
+	const public = "https://mcp.example.com"
+	for name, tc := range map[string]struct {
+		hd   string // in the refreshed ID token
+		stay bool
+	}{
+		"the same hosted domain": {"contoso.example", true},
+		"another hosted domain":  {"other.example", false},
+		"no hosted domain":       {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := fakeidp.Client{ID: fakeidp.NewGUID(), Secrets: []string{"s3cret"}, RedirectURIs: []string{public + "/callback/google"}}
+			user := fakeidp.User{Subject: "alex-sub", Email: "alex@contoso.example", EmailVerified: true, HostedDomain: "contoso.example"}
+			s := &oidcSession{fake: fakeidp.New(t, fakeidp.Generic, fakeidp.WithClient(app), fakeidp.WithUser(user))}
+			s.cfg = loadOIDC(t, "google", s.fake.Issuer(), app.ID, "BYWARD_GATE_HOSTED_DOMAINS=contoso.example",
+				"BYWARD_OIDC_SCOPES=offline_access") // the fake gives a refresh token for it; Google goes by access_type=offline
+			var logs logsink.Buffer
+			var err error
+			if s.srv, err = New(context.Background(), s.cfg, slog.New(slog.NewJSONHandler(&logs, nil))); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.srv.closeStore() })
+			s.h = httptest.NewServer(s.srv.Public.Handler)
+			t.Cleanup(s.h.Close)
+			s.b = newTestBrowser(t, s.h.URL, public)
+			done, _ := url.Parse(s.b.signIn(s.fake, url.Values{"scope": {"mcp offline_access"}}).Header.Get("Location"))
+			s.tokens(t, url.Values{"grant_type": {"authorization_code"}, "code": {done.Query().Get("code")}, "client_id": {"test-app"},
+				"redirect_uri": {"http://127.0.0.1/callback"}, "code_verifier": {testVerifier}})
+
+			user = s.fake.User() // with the OID the fake gave it, by which it reissues the current claims
+			user.HostedDomain = tc.hd
+			s.fake.Set(fakeidp.WithUser(user))
+			if tc.stay {
+				s.refresh(t)
+				if denied := auditRecords(t, logs.String(), audit.AccessDenied); len(denied) != 0 {
+					t.Errorf("access_denied events %v, want none", denied)
+				}
+				return
+			}
+			res := s.b.send(http.MethodPost, "/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.renewal}, "client_id": {"test-app"}}, nil)
+			var body struct{ Error string }
+			if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != http.StatusBadRequest || body.Error != "invalid_grant" {
+				t.Errorf("refresh: %d %q (%v), want 400 invalid_grant", res.StatusCode, body.Error, err)
+			}
+			login := auditRecords(t, logs.String(), audit.Login)
+			if len(login) != 1 || login[0]["outcome"] != "success" || login[0]["grant_id"] == nil {
+				t.Fatalf("login events %v, want one success with its grant_id", login)
+			}
+			denied := auditRecords(t, logs.String(), audit.AccessDenied)
+			if len(denied) != 1 || denied[0]["reason"] != "hosted_domain" || denied[0]["user_key"] != "alex-sub" || denied[0]["idp"] != "google" || denied[0]["grant_id"] != login[0]["grant_id"] {
+				t.Errorf("access_denied events %v, want one naming hosted_domain, the user, google and the login's grant", denied)
+			}
+			revoked := auditRecords(t, logs.String(), audit.GrantRevoked)
+			if len(revoked) != 1 || revoked[0]["grant_id"] != login[0]["grant_id"] || revoked[0]["reason"] != "the access gate refused the user on refresh; grant revoked" {
+				t.Errorf("grant_revoked events %v, want the login's grant, refused by the gate", revoked)
+			}
+		})
+	}
+}
+
 // Outside development mode an http issuer refuses to start, naming the settings family.
 func TestAnHTTPIssuerNeedsDevelopmentMode(t *testing.T) {
 	cfg, _, err := config.Load(nil, append(oidcEnv(t, "oidc", "http://127.0.0.1:9000", "c", "s3cret"),

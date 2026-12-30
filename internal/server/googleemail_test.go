@@ -30,6 +30,8 @@ func TestGoogleEmailDomainsAloneAreWarnedOf(t *testing.T) {
 		preset    = "register the redirect URI https://mcp.example.com/callback/google at Google, then switch to BYWARD_IDP=google and "
 	)
 	flat := Warning{googleEmailWarning, "BYWARD_GATE_EMAIL_DOMAINS", "set BYWARD_GATE_HOSTED_DOMAINS" + to}
+	const mixedFix = "give the company and the Gmail users a resource or a byward each, and set only the company's hosted domains, to its Google Workspace domain: they would refuse every Gmail user (docs/how-to/google.md)"
+	mixed := Warning{googleEmailWarning, flat.Setting, mixedFix}
 	flatPlain := Warning{googleEmailWarning, flat.Setting, preset + flat.Fix}
 	resource := func(name, before string) Warning {
 		return Warning{googleEmailWarning, "BYWARD_RESOURCES_FILE: resource " + name + ": gate-email-domains",
@@ -42,7 +44,11 @@ func TestGoogleEmailDomainsAloneAreWarnedOf(t *testing.T) {
 		want        []Warning
 	}{
 		"a company domain":                                   {"google", google, []string{email}, nil, []Warning{flat}},
-		"a company domain beside gmail.com":                  {"google", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=gmail.com,corp.example"}, nil, []Warning{flat}},
+		"a company domain beside gmail.com":                  {"google", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=corp.example,GMail.com"}, nil, []Warning{mixed}},
+		"a resource's company domain beside gmail.com":       {"google", google, nil, []string{`"gate-email-domains":["gmail.com","corp.example"]`}, []Warning{{googleEmailWarning, resource("a", "").Setting, mixedFix}}},
+		"a company domain beside gmail.com, plain oidc":      {"oidc", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=gmail.com,corp.example"}, nil, []Warning{{googleEmailWarning, flat.Setting, preset + mixedFix}}},
+		"both, a resource for each audience":                 {"google", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=gmail.com,corp.example"}, []string{hostedKey, `"gate-email-domains":["gmail.com"]`}, nil},
+		"both, one resource open to both audiences":          {"google", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=gmail.com,corp.example"}, []string{`"gate-email-domains":["gmail.com"]`, `"scope":"b"`}, []Warning{mixed}},
 		"gmail.com, in any case":                             {"google", google, []string{"BYWARD_GATE_EMAIL_DOMAINS=GMail.com"}, nil, nil},
 		"hosted domains beside it":                           {"google", google, []string{email, hosted}, nil, nil},
 		"hosted domains alone":                               {"google", google, []string{hosted}, nil, nil},
@@ -108,7 +114,7 @@ func TestStartupAndDoctorWarnOfGoogleEmailDomains(t *testing.T) {
 	}
 
 	nowhere := &http.Client{Transport: refuse{}}
-	rep, err := Doctor(context.Background(), load(), DoctorOptions{IdP: &http.Client{Transport: viaHandler{http.NotFoundHandler()}}, Proxy: nowhere, Internal: nowhere})
+	rep, err := Doctor(context.Background(), load(), DoctorOptions{IdP: &http.Client{Transport: notFound{}}, Proxy: nowhere, Internal: nowhere})
 	if err != nil {
 		t.Fatal(err)
 	}
