@@ -100,9 +100,9 @@ Decisions 1 and 5 as "v0.2".
     rate-limited unauthenticated path.
   - It does not clear the cache: errors are never cached, so the next request simply retries, and an
     unauthenticated flush would let anyone force exchanges for every user.
-    _Amended 2026-12-30 (#1227):_ the cost of that is one exchange at the IdP, one error log line and one
-    audit record for each request of a user whose exchange is refused, one exchange at a time per user. MCP
-    requests are not rate-limited, so a user who keeps calling keeps causing them. Accepted: a pause after a refusal
+    _Amended 2026-12-30 (#1227):_ the cost of that, for each request of a user whose exchange is refused, is an
+    error log line, an audit record and up to one exchange at the IdP: concurrent requests share one, so a user has
+    one at a time per upstream and replica. MCP requests are not rate-limited, so a user who keeps calling keeps causing them. Accepted: a pause after a refusal
     would delay the first request after the administrator consents.
   - The `tenant` it returns is never used.
   - The `/callback/entra` rate limit covers it.

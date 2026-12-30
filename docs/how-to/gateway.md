@@ -351,9 +351,9 @@ access resource tools, upstream weather at http://weather:9000/mcp, resources: e
   notifications ([#1331](https://github.com/byward-dev/byward/issues/1331)). A direct resource
   doesn't end streams at expiry.
 - **byward doesn't compare `Mcp-Param-*` headers with the call's arguments.** A 2026-07-28 client copies some
-  arguments of a call into these headers. byward passes them to a 2026-07-28 upstream as the client sent them, here and at a
-  direct resource: MCP has a server in between forward one it doesn't recognize and otherwise
-  ignore it. The upstream server compares them and refuses a mismatch. If something between byward and
+  arguments of a call into these headers. byward passes them to a 2026-07-28 upstream as the client sent them, and at a
+  direct resource to any HTTP upstream: MCP has a server in between forward one it doesn't recognize and otherwise
+  ignore it. MCP requires the upstream server to compare those its tool declares and to refuse a mismatch. If something between byward and
   the upstream routes or limits by such a header, remember that a signed-in user can set it to anything.
 - **Over 16 upstreams, a 2025-11-25 client's session ID may be too long for a proxy in front.** It
   carries a session ID for each 2025-11-25 upstream, up to 256 characters each, and may pass the

@@ -129,8 +129,8 @@ variable, never its value, unsets the variable once read, and starts no process 
 environment; `doctor` suggests the file form (ADR-0036 §2). Unsetting removes the variable only from
 byward's own environment: the value stays in the container's configuration (`docker inspect`), in
 the orchestrator's API (a Kubernetes pod spec holds a literal `value:` itself; a `secretKeyRef`
-holds only the Secret's name and key) and, on Linux, in `/proc/<pid>/environ` for byward's own user
-and root. That is why the file form is preferred. A PEM key and the stdio upstream's
+holds only the Secret's name and key) and, on Linux, in `/proc/<pid>/environ` for root and, where an
+init or script runs above byward, in that program's, which byward's own user can read. That is why the file form is preferred. A PEM key and the stdio upstream's
 environment file are files only: given inline they refuse to start unless `--dev` is set. A secret
 given both ways refuses even with `--dev`: byward would not know which you mean.
 A variable set to nothing (`BYWARD_ENTRA_CLIENT_SECRET=`) is as if unset, so an env template that

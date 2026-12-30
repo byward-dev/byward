@@ -99,8 +99,9 @@ byward ... -- /usr/local/bin/memory-server --file "{session_dir}/memory.json"
 
 Browser servers need `--isolated` or `--user-data-dir={session_dir}`.
 
-**One user's 2026-07-28 clients share a process.** A 2025-11-25 MCP session has a process of its own; 2026-07-28
-clients have no session, so all of one user's go to one process. Its log messages don't say which request
+**One user's 2026-07-28 clients share a process.** At a direct resource, a 2025-11-25 MCP session has a process of
+its own; 2026-07-28 clients have no session, so all of one user's go to one process. In a gateway resource, all of one
+user's clients share that user's processes, whichever version they speak. A 2026-07-28 server's log messages don't say which request
 they belong to: byward passes them on only while exactly one request in flight asked for them, so a message caused by
 one client's call can appear in another client of the same user. They never reach another user.
 
@@ -145,11 +146,12 @@ per-user one; watch `byward_stdio_processes` and the log line above. Size the li
 server is 120–240 MB per process, about 40 % of it the `npx`/`uvx` launcher. Install the server in
 the image and run it directly; under isolation, an install at each start fails ([§7](#7-isolate-processes-from-each-other-and-from-byward)).
 
-**byward sets no memory, CPU, process or disk limit on an upstream process.** One that uses up the memory, the
-process IDs or the temporary directory can stop byward, and with it every user's server. Limit the container or
-service: Docker's `--memory` and `--pids-limit`, systemd's `MemoryMax=` and `TasksMax=`, a memory limit in
-Kubernetes. That protects the rest of the machine, but byward is inside the same limit, so run a server you
-don't trust in a byward deployment of its own, or in its own container as an HTTP upstream.
+**byward does not limit the memory, CPU, disk or child processes of an upstream process.** One that uses up the memory,
+the process IDs or the temporary directory can stop byward, and with it every user's server. Limit memory and
+process IDs for the container or service: Docker's `--memory` and `--pids-limit`, systemd's `MemoryMax=` and
+`TasksMax=`, in Kubernetes a memory limit and the kubelet's `podPidsLimit`. Give `TMPDIR` a volume with a size limit. That protects
+the rest of the machine, but byward is inside the same limits, so run a server you don't trust in a byward
+deployment of its own, or in its own container as an HTTP upstream.
 
 Some clients start a new session for almost every tool call (claude.ai chat) and few ever end one,
 so per-user processes pile up until the idle timeout or the per-user limit reclaims them.

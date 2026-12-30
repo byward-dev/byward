@@ -58,7 +58,7 @@ Raise a budget with `BYWARD_OAUTH_RATE_LIMITS`, for example `authorize=120,callb
 - **Shared addresses:** an office or VPN behind one public address shares one budget, so 30 sign-ins a minute by
   default. If many users there sign in at the same time (Monday morning), raise `authorize` and `callback`. A hostile
   web page that someone there has open can spend that budget too: sign-ins and token refreshes from that address are
-  then refused for a while, until the page is closed.
+  then refused for a while, until shortly after the page is closed.
 - **Several replicas:** with the PostgreSQL store, every replica draws on one budget per endpoint and address
   ([several replicas](#several-replicas)). With SQLite there is one replica, and its memory holds the budgets.
 - **Memory:** each endpoint tracks up to 100,000 addresses. Idle ones are dropped. When that many are active, new
