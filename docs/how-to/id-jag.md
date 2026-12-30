@@ -18,7 +18,8 @@ ID-JAG; byward still runs its own checks and the access gate at every redemption
   [access gate](access-gate.md) stops them, and two of them with the same `sub` are one user to byward.
   byward refuses an ID-JAG with a `tenant` claim, which the ID-JAG draft requires of such an issuer.
   **It cannot detect a shared issuer that sends no `tenant`**: check this at the IdP. With Descope the
-  issuer is the project, for all its tenants: use a project whose tenants are all yours.
+  issuer is the project, for all its tenants: use a project whose tenants are all yours. The `google`
+  preset can't meet this: every Google organization shares one issuer.
 - **The IdP's `sub` for a user must be the same for every client**, a public subject identifier,
   not a pairwise one. With pairwise `sub`s, the agent's client at the IdP and byward's own app see
   different `sub`s for one user: the ID-JAG's user is then a different user to byward, with no
@@ -85,7 +86,8 @@ new ID-JAG when the token expires. The `token_issued` audit record has `grant_or
 
 | What went wrong | `/token` answers |
 |---|---|
-| The client is unknown, denylisted, or presents no credential or a wrong one | `invalid_client` |
+| The client is unknown, its ID is on the denylist, or it presents no credential or a wrong one | `invalid_client` |
+| The client's redirect host is on the denylist, or it is not registered for the jwt-bearer grant | `access_denied` |
 | A check on the ID-JAG fails, or it was redeemed before | `invalid_grant` |
 | The access gate refuses the user, or the resource needs a sign-in (below) | `access_denied` |
 | The ID-JAG names two resources | `invalid_grant` |
@@ -93,7 +95,7 @@ new ID-JAG when the token expires. The `token_issued` audit record has `grant_or
 
 An `invalid_grant` is audited as `token_rejected`, with that code as its `reason`, at most 10 a minute per source
 ([rate-limited records](../reference/observability.md#audit-stream)). When a check on the ID-JAG
-itself fails (the first item above), the log line `an ID-JAG was refused` says which, with the same `request_id`.
+itself fails (the first item of the list above), the log line `an ID-JAG was refused` says which, with the same `request_id`.
 For an ID-JAG of another client, two resources, a resource byward does not serve or a second use, the
 `error_description` of `/token`'s answer says so.
 

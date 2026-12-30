@@ -70,6 +70,7 @@ func TestAnIDJAGOfTheIssuerGivesItsUser(t *testing.T) {
 		"no iat":                    {claims: with(good, "iat", nil), exp: exp},
 		"iat within the leeway":     {claims: with(good, "iat", now().Add(idp.Leeway).Unix()), exp: exp},
 		"an aud_tenant, ignored":    {claims: with(good, "aud_tenant", "tenant-1"), exp: exp},
+		"a null tenant, as absent":  {claims: with(good, "tenant", json.RawMessage("null")), exp: exp},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id, j, err := e.p.VerifyIDJAG(context.Background(), e.fake.MintWithHeader("RS256", TypIDJAG, tc.claims), broker)

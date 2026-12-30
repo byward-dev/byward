@@ -92,7 +92,8 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
      `organizations` too. The OIDC adapter has one issuer, so the -06 tenant rule (D3) does not arise. A `tenant`
      claim is not used for trust.
 
-   _Amended 2026-12-30 (#1353):_ an ID-JAG with a `tenant` claim is refused with `invalid_grant`. One configured
+   _Amended 2026-12-30 (#1353):_ an ID-JAG with a `tenant` claim is refused with `invalid_grant`; a `null` one counts
+   as absent, as `cnf` does. One configured
    issuer can still be multi-tenant, so D3 does arise: such an issuer MUST send `tenant` [4, §6.1], its `sub` is
    unique only within the tenant [4, §3.1], and byward trusts no tenant [4, §4.4.1]. `aud_tenant` is ignored: it
    names a tenant of the resource authorization server, and byward has none. An issuer that several organizations
@@ -219,7 +220,7 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
   `grant_origin: "id-jag"`, and a gate denial is the gate's own audit record, as at sign-in. A refused
   ID-JAG is logged at Info with the client ID and the reason, never the ID-JAG itself; there is no audit
   record or metric for it yet. _(Corrected 2026-12-30, #1353: it is also audited as `token_rejected`, with the OAuth
-  error code as the reason.)_
+  error code as the reason, and counted with the other audit events.)_
 - **A fourth assertion:** "assertion" alone already means three things (CONTEXT.md, flagged ambiguities). The
   ID-JAG becomes a fourth, and CONTEXT.md gains an **ID-JAG** entry when this is built.
 - The MCP spec still cites -04. A later spec revision citing -06 or an RFC needs a re-read of the table above.
@@ -235,8 +236,9 @@ Cursor and Goose are not. The matrix is "maintained by the community", and its n
   expects [4, §4.4.4], and leaves a stolen ID-JAG a single redemption.
 - **Accept public clients:** rejected without sender-constraining [4, §4.4, §9.1].
 - **A separately configured ID-JAG issuer URL:** rejected. The issuer is derived from the IdP config (invariant 3).
-- **A setting for the tenant to trust at a multi-tenant issuer** (2026-12-30, #1353): not now. No IdP that the
-  MCP docs' table [1] lists as issuing ID-JAGs shows a `tenant` claim in its documented example or claim list;
+- **A setting for the tenant to trust at a multi-tenant issuer** (2026-12-30, #1353): not now. In the docs
+  read for the IdPs that the MCP docs' table [1] lists as issuing ID-JAGs, none shows a `tenant` claim. Not every
+  one of them shows an example or a claim list (Athenz has neither), so this doesn't prove that none sends it.
   ThunderID's unreleased docs only reserve the name [11]. It can be added later without breaking the refusal (§2).
 
 ## Sources
