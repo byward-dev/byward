@@ -1099,7 +1099,7 @@ func TestAReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.
 }
 
 // A registration at the cap whose deletion or insert fails reports that failure, not a full table, and
-// no client as evicted: the deletion is rolled back (#1343).
+// no client as evicted: the old client stays (#1343).
 func TestARegistrationThatFailsAtTheCapEvictsAndReportsNothing(t *testing.T) {
 	for _, op := range []string{"DELETE", "INSERT"} {
 		t.Run(op, func(t *testing.T) {

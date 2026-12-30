@@ -108,6 +108,7 @@ func TestNilMetricsIsSafeToCall(t *testing.T) {
 	m.RateLimited("authorize")
 	m.RateLimitDegraded("token")
 	m.CIMDFetch("ok")
+	m.SeedDCRRegistrations([]string{"full"})
 	m.DCRRegistration("registered")
 	m.ClientEvicted()
 	m.GrantEvicted()

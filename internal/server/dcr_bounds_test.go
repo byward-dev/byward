@@ -19,7 +19,7 @@ import (
 
 // A full table of registrations nobody has used does not keep a new client out: through the wired
 // server, on its SQLite store and at its default cap, the oldest unused one makes room, and one in use
-// stays though it is older. The metric, exported at 0 before, and an audit record say which one went
+// stays though it is older. The metric, exported at 0 before, counts it and an audit record names it
 // (#1343). Once every one is in use, /register answers 503 (#1302).
 func TestUnusedRegistrationsNeverKeepANewClientOut(t *testing.T) {
 	cfg := loadConfig(t, "https://m.example/mcp")

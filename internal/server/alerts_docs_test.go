@@ -146,10 +146,9 @@ func knownLabels(t *testing.T) map[string]map[string][]string {
 		"byward_idp_alerts_total":        {"idp": idps, "operation": append(slices.Clone(broker.IdPOperations), opOnBehalfOf), "reason": reasons},
 		"byward_audit_events_total":      {"event": events, "outcome": {audit.Success, audit.Failure}},
 		"byward_upstream_refusals_total": {"status": statuses},
-		"byward_dcr_registrations_total": {"outcome": {broker.RegistrationOK, broker.RegistrationBadRedirect, broker.RegistrationBadMetadata,
-			broker.RegistrationFull, broker.RegistrationUnavailable, broker.RegistrationRateLimited}},
-		"byward_upstream_busy_total": {"kind": kinds},
-		"byward_upstream_in_flight":  {"kind": kinds},
+		"byward_dcr_registrations_total": {"outcome": broker.RegistrationOutcomes},
+		"byward_upstream_busy_total":     {"kind": kinds},
+		"byward_upstream_in_flight":      {"kind": kinds},
 	}
 }
 

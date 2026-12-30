@@ -330,6 +330,17 @@ func (m *Metrics) Consent(trust, outcome string) {
 	m.consent.WithLabelValues(trust, outcome).Inc()
 }
 
+// SeedDCRRegistrations exports each outcome of /register at 0, so an alert rule on increase() sees the
+// first one after a start, as SeedIdPAlerts does.
+func (m *Metrics) SeedDCRRegistrations(outcomes []string) {
+	if m == nil {
+		return
+	}
+	for _, o := range outcomes {
+		m.dcr.WithLabelValues(o)
+	}
+}
+
 // DCRRegistration counts a /register outcome; it has the signature of broker.Config.ObserveRegistration.
 func (m *Metrics) DCRRegistration(outcome string) {
 	if m == nil {

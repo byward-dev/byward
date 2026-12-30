@@ -278,8 +278,9 @@ in use keep their registration.
 **What to do.**
 
 1. Group the [`client_registered`](../reference/observability.md#events-and-ocsf-mapping) records by `remote_ip`, an IPv6
-   one by its /64. They are rate-limited, so add each record's `suppressed`. `client_evicted` records name
-   the deleted registrations and the address that pushed each one out.
+   one by its /64. They are rate-limited, so add each record's `suppressed`. A `client_evicted` record names
+   a deleted registration and the address that pushed it out. Those are rate-limited too: past 10 a minute
+   from one address, deletions are only counted, in `suppressed` and in the metric.
 2. Block addresses you do not know in front of the proxy.
 3. If none of your clients needs dynamic registration, turn it off with `BYWARD_DCR=false`. Clients that
    registered with it are unknown from then on ([DCR](dcr.md)).

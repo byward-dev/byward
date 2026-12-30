@@ -166,6 +166,9 @@ func TestRegistrationRefusalsAreAnsweredAuditedAndCounted(t *testing.T) {
 			if got := counted.list(); !slices.Equal(got, []string{tc.outcome}) {
 				t.Fatalf("counted %v, want [%s]", got, tc.outcome)
 			}
+			if !slices.Contains(RegistrationOutcomes, tc.outcome) {
+				t.Fatalf("RegistrationOutcomes does not list %q, so it is not exported from the start", tc.outcome)
+			}
 		})
 	}
 }

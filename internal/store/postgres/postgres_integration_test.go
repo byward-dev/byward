@@ -51,6 +51,7 @@ func TestIntegrationPostgres(t *testing.T) {
 		{"RedemptionsRacingAtTheCapAcrossReplicasNeverExceedIt", redemptionsRacingAtTheCapAcrossReplicasNeverExceedIt},
 		{"AClientMarkedUsedWhileARegistrationWaitsToDropItStays", aClientMarkedUsedWhileARegistrationWaitsToDropItStays},
 		{"ARetriedRegistrationReportsOnlyWhatItsLastAttemptEvicted", aRetriedRegistrationReportsOnlyWhatItsLastAttemptEvicted},
+		{"ARegistrationThatFailsAtTheCapEvictsAndReportsNothing", aRegistrationThatFailsAtTheCapEvictsAndReportsNothing},
 		{"SizeOfEachRow", sizeOfEachRow},
 		{"AConcurrentInsertOfTheSameIDIsErrExists", aConcurrentInsertOfTheSameIDIsErrExists},
 		{"MigrationsRunOneAtATime", migrationsRunOneAtATime},
@@ -328,6 +329,28 @@ func aRetriedRegistrationReportsOnlyWhatItsLastAttemptEvicted(t *testing.T, srv 
 	}
 	if _, err := s.Client(ctx, "old"); err != nil {
 		t.Errorf("old: %v, want it stored", err)
+	}
+}
+
+// A registration at the cap whose insert fails after the deletion reports that failure and no client as
+// evicted, and the old client stays, as TestARegistrationThatFailsAtTheCapEvictsAndReportsNothing in
+// internal/store/sqlite (#1343).
+func aRegistrationThatFailsAtTheCapEvictsAndReportsNothing(t *testing.T, srv *server) {
+	s, db := srv.open(t)
+	c := func(id string) store.Client {
+		return store.Client{ID: id, Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
+	}
+	_, err := s.CreateClient(ctx, c("old"), 1)
+	must(t, err)
+	_, err = srv.conn(t, db).Exec(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+		CREATE TRIGGER refuse BEFORE INSERT ON clients FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	must(t, err)
+	evicted, err := s.CreateClient(ctx, c("new"), 1)
+	if evicted != nil || err == nil || errors.Is(err, store.ErrFull) || !strings.Contains(err.Error(), "refused by the test") {
+		t.Fatalf("evicted %v, err %v; want none and the trigger's refusal", evicted, err)
+	}
+	if _, err := s.Client(ctx, "old"); err != nil {
+		t.Fatalf("old: %v, want it kept", err)
 	}
 }
 

@@ -49,6 +49,13 @@ func TestRegisterIssuesUsableClientsOnlyWhenDCRIsOn(t *testing.T) {
 	const body = `{"client_name":"App","redirect_uris":["https://app.example/cb"]}`
 	t.Run("on by default", func(t *testing.T) {
 		srv, got := newWired(t)
+		// Every outcome is exported at 0 before any, so an increase() rule sees the first (#1343).
+		before := internalMetrics(t, srv.Internal.Handler)
+		for _, o := range broker.RegistrationOutcomes {
+			if s := `byward_dcr_registrations_total{outcome="` + o + `"} 0`; !strings.Contains(before, s) {
+				t.Errorf("%s is not exported before any registration", s)
+			}
+		}
 		rec := registerAt(srv, body)
 		var reg map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &reg)
@@ -70,6 +77,9 @@ func TestRegisterIssuesUsableClientsOnlyWhenDCRIsOn(t *testing.T) {
 		srv, _ := newWired(t, "BYWARD_DCR=false")
 		if rec := registerAt(srv, body); rec.Code != http.StatusNotFound {
 			t.Fatalf("/register with DCR off: %d, want 404", rec.Code)
+		}
+		if m := internalMetrics(t, srv.Internal.Handler); strings.Contains(m, "byward_dcr_registrations_total{") {
+			t.Fatal("registration outcomes are exported with DCR off")
 		}
 	})
 }
