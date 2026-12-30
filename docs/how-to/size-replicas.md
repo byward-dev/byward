@@ -16,7 +16,7 @@ order of magnitude, and measure on your own hardware before you set tight limits
 | Memory under load | At most 1.8 MiB more, up to 1,000 requests a second: close to noise | requests in flight |
 | A stdio upstream | 136 KiB of byward's memory per upstream process, plus the MCP server's own | upstream processes (at most `BYWARD_STDIO_MAX_PROCESSES`, default 64) |
 | A refresh at `/token` | 1.3 ms of CPU, 9 ms at the median (SQLite) | active clients: one per access-token lifetime |
-| The deny list's rebuild, every 5 s | 9.6 ms of CPU for 11,000 revocations: 0.2 % of a core | revocations in the last 61 minutes |
+| The deny list's rebuild, every 5 s | 9.6 ms of CPU for 11,000 revocations: 0.2 % of a core | grants revoked in the last 61 minutes, and `revoke-user` runs in the last 29 hours |
 | The OAuth endpoints' rate limit | 49–53 ns a request; a 1.3 ms sweep of a full table at most once a second per endpoint | addresses seen |
 | The in-flight cap | 64 MCP requests at once per replica: the ceiling when the upstream is slow ([below](#the-in-flight-cap)) | the upstream's latency |
 | The PostgreSQL database | About 115 KiB per active user, with three clients each refreshing 8 times a day ([below](#postgresql-size)) | users, clients and refreshes |
@@ -141,11 +141,26 @@ refuses to start with a stdio upstream and PostgreSQL ([deploy](deploy.md#1-choo
 ## The deny list
 
 Every replica rebuilds its deny list from the store every 5 s. The rebuild reads every revocation
-from the last 61 minutes. With 10,000 revoked grants and 1,000 user cut-offs on the SQLite store, it
+it keeps: a revoked grant's for 61 minutes, and the cut-off each `revoke-user` or `revoke-all` run records for 29 hours
+and 1 minute. With 10,000 revoked grants and 1,000 user cut-offs on the SQLite store, it
 cost 9.6 ms of CPU and took 7.0 ms: 0.2 % of one core, whatever the request rate. It grows with the
-revocations of the last hour, not with traffic. Checking a token against the list costs 12–21 ns
+revocations kept, not with traffic. Checking a token against the list costs 12–21 ns
 (`BenchmarkDenied`, in the [benchmarks' baseline](../maintainers/benchmarks.md#baseline) of
 2026-12-05).
+
+Cut-offs add up when automation runs `revoke-user`: every run adds a row, also for a user already cut off.
+The CPU is scaled from the row above (about 0.9 µs a revocation), not measured. The memory of the 290,000 is
+measured on the list alone, about 215 bytes a cut-off; that of the 1,200 is scaled from it:
+
+| `revoke-user` runs | Cut-offs kept, and read from the store every 5 s | CPU per rebuild | Memory held |
+|---|---|---|---|
+| 1,000 a day | about 1,200 | about 1 ms | under 1 MiB |
+| 10,000 an hour, such as every disabled user again each hour | about 290,000 | about 250 ms, 5 % of a core | about 60 MiB |
+
+Every replica pays this. Each rebuild of the 290,000 also allocates about 50 MiB for a moment, before what the
+store's driver needs.
+
+So revoke a user once, when they are disabled, not on every run of a sync job.
 
 ## PostgreSQL size
 
@@ -160,7 +175,7 @@ each row takes, table and indexes together (`pg_total_relation_size`), measured 
 | `refresh_tokens` | 286 | one per refresh, rotated ones included | their idle expiry (14 days by default), kept to detect reuse |
 | `consents` | 876 | one per user, client, redirect and resource | 30 days after the Allow |
 | `clients` | 434 | one per registered client | 90 days after its last use; at most 10,000 |
-| `revocations` | 159 | one per revoked grant | 61 minutes |
+| `revocations` | 159 | one per revoked grant; one per `revoke-user` or `revoke-all` run | 61 minutes for a grant; 29 hours and 1 minute for a run |
 | `gateway_events` | 221 | one per list change at a gateway resource | 10 minutes |
 
 A sign-in's grant holds its user's IdP tokens, sealed. Their size depends on your IdP and its

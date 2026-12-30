@@ -558,7 +558,7 @@ func cutOffRefusesLaterCreatedEarlierGrants(t *testing.T, s store.Store) {
 	mustCreate(t, s, grant("other-user", "tid:bob"))
 
 	// Once Collect drops the cut-off it no longer refuses: only retained cut-offs count.
-	must(t, s.Collect(ctx, before.Add(store.RevocationRetention)))
+	must(t, s.Collect(ctx, before.Add(store.CutOffRetention)))
 	late := grant("late", "tid:alice")
 	late.CreatedAt, late.ExpiresAt = before.Add(-time.Minute), before.Add(48*time.Hour)
 	mustCreate(t, s, late)
@@ -733,21 +733,39 @@ func collectRemovesExpiredRowsOnly(t *testing.T, s store.Store) {
 	}
 }
 
+// A grant's revocation and a cut-off each go once their own retention has passed, at the boundary too:
+// a cut-off also covers app-only tokens, which outlive byward's own.
 func collectRemovesOldRevocations(t *testing.T, s store.Store) {
-	now := t0.Add(2 * time.Hour)
-	for id, at := range map[string]time.Time{
-		"old":      now.Add(-store.RevocationRetention - time.Second),
-		"boundary": now.Add(-store.RevocationRetention),
-		"recent":   now.Add(-time.Minute),
-	} {
-		mustCreate(t, s, grant(id, "tid:alice"))
-		must(t, s.RevokeGrant(ctx, id, at))
+	now := t0.Add(2 * store.CutOffRetention)
+	grantRow := func(at time.Time) {
+		mustCreate(t, s, grant("g", "tid:carol"))
+		must(t, s.RevokeGrant(ctx, "g", at))
 	}
-	must(t, s.Collect(ctx, now))
-	revs, err := s.Revocations(ctx)
-	must(t, err)
-	if len(revs) != 1 || revs[0].GrantID != "recent" {
-		t.Fatalf("revocations after Collect = %+v, want only the one within RevocationRetention", revs)
+	userRow := func(at time.Time) { must(t, s.RevokeSubject(ctx, "tid:alice", at, at)) }
+	allRow := func(at time.Time) { must(t, s.RevokeAll(ctx, at, at)) }
+	for _, tc := range []struct {
+		name string
+		add  func(at time.Time)
+		age  time.Duration
+		kept bool
+	}{
+		{"a grant's within its retention", grantRow, store.GrantRevocationRetention - tick, true},
+		{"a grant's at its retention", grantRow, store.GrantRevocationRetention, false},
+		{"a user's past a grant's retention", userRow, store.GrantRevocationRetention + time.Second, true},
+		{"a user's within its retention", userRow, store.CutOffRetention - tick, true},
+		{"a user's at its retention", userRow, store.CutOffRetention, false},
+		{"every user's past a grant's retention", allRow, store.GrantRevocationRetention + time.Second, true},
+		{"every user's within its retention", allRow, store.CutOffRetention - tick, true},
+		{"every user's at its retention", allRow, store.CutOffRetention, false},
+	} {
+		tc.add(now.Add(-tc.age))
+		must(t, s.Collect(ctx, now))
+		revs, err := s.Revocations(ctx)
+		must(t, err)
+		if kept := len(revs) == 1; kept != tc.kept || len(revs) > 1 {
+			t.Fatalf("%s: revocations after Collect = %+v, want kept %v", tc.name, revs, tc.kept)
+		}
+		must(t, s.Collect(ctx, now.Add(store.CutOffRetention))) // empty for the next row
 	}
 }
 

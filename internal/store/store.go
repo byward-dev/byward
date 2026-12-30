@@ -48,14 +48,28 @@ var (
 // kept (ADR-0008 §3): Collect deletes it after this, whatever its ExpiresAt.
 const UnusedClientLifetime = 24 * time.Hour
 
-// RevocationRetention is how long revocations are kept (ADR-0006 §3, §5). After it, every token a
-// revocation covers has expired anyway. It must exceed the longest access-token lifetime plus the
-// clock leeway the validator allows on `exp` (30 s): an hour and a minute leaves 30 s of margin
-// for clock skew between replicas.
+// How long Collect keeps a revocation (ADR-0006 §3, §5): until every token it covers has expired or is
+// refused for its age.
 //
 // Adapters may keep times at microsecond precision (PostgreSQL timestamptz); callers must not
 // rely on finer differences.
-const RevocationRetention = time.Hour + time.Minute
+const (
+	// GrantRevocationRetention is a grant's: only byward's own access tokens carry a grant. It must
+	// exceed their longest lifetime plus the clock leeway the validator allows on `exp` (30 s): an
+	// hour and a minute leaves 30 s of margin for clock skew between replicas.
+	GrantRevocationRetention = time.Hour + time.Minute
+
+	// AppTokenMaxAge is how long after its issue an app-only token is still accepted, whatever its
+	// exp (apptoken): the IdP sets that token's lifetime, and Microsoft states no maximum for an
+	// app-only one, so this is what bounds the tokens a cut-off covers. It leaves an hour above the
+	// 28 h Microsoft gives for its longest-lived access tokens of any kind (ADR-0022, #1295).
+	AppTokenMaxAge = 29 * time.Hour
+
+	// CutOffRetention is a subject's or every subject's (revoke-user, revoke-all), which cover app-only
+	// tokens as well as byward's own. The minute above AppTokenMaxAge is the margin for clock skew
+	// between replicas.
+	CutOffRetention = AppTokenMaxAge + time.Minute
+)
 
 // Store is everything the broker keeps, and the gateway's events (ADR-0036 §10).
 //
@@ -81,14 +95,15 @@ type Store interface {
 // Collector removes expired rows (ADR-0007 §1).
 type Collector interface {
 	// Collect deletes codes (pending or consumed) with ExpiresAt <= now, refresh tokens with
-	// IdleExpiresAt <= now, grants with ExpiresAt <= now together with their codes and refresh
-	// tokens, revocations with At <= now - RevocationRetention, clients with ExpiresAt <= now or
-	// never used and CreatedAt <= now - UnusedClientLifetime, consents with ExpiresAt <= now, spent
-	// logins, spent client assertions and consent answers with expiresAt <= now, events with At
-	// <= now - EventRetention, and, in a store with a Relay, its rounds with Expires <= now. An expired spent login, assertion or answer already counts as absent,
-	// so the shared suite cannot see it collected: each adapter tests that with its own row count. A
-	// store shared by several replicas may return nil having deleted nothing while another replica
-	// collects; the rows go at a later call.
+	// IdleExpiresAt <= now, grants with ExpiresAt <= now together with their codes and refresh tokens,
+	// grant revocations with At <= now - GrantRevocationRetention, cut-offs with At <= now -
+	// CutOffRetention, clients with ExpiresAt <= now or never used and CreatedAt <= now -
+	// UnusedClientLifetime, consents with ExpiresAt <= now, spent logins, spent client assertions and
+	// consent answers with expiresAt <= now, events with At <= now - EventRetention, and, in a store
+	// with a Relay, its rounds with Expires <= now. An expired spent login, assertion or answer
+	// already counts as absent, so the shared suite cannot see it collected: each adapter tests that
+	// with its own row count. A store shared by several replicas may return nil having deleted nothing
+	// while another replica collects; the rows go at a later call.
 	Collect(ctx context.Context, now time.Time) error
 }
 

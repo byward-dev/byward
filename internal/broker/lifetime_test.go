@@ -165,7 +165,7 @@ func TestARevokedTokenStaysRefusedAfterARestartThatShortensTheLifetime(t *testin
 	e.restartWith(t, 5*time.Minute, 0, time.Hour)
 	for _, at := range []time.Duration{7 * time.Minute, 30 * time.Minute, time.Hour + token.Leeway} {
 		e.now = t0.Add(at)
-		// The proxy's collector drops revocations older than store.RevocationRetention.
+		// The proxy's collector drops revocations older than store.GrantRevocationRetention.
 		if err := e.st.Collect(context.Background(), e.now); err != nil {
 			t.Fatal(err)
 		}

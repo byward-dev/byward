@@ -487,8 +487,13 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			delete(s.tokens, h)
 		}
 	}
-	cutoff := now.Add(-store.RevocationRetention)
-	s.revs = slices.DeleteFunc(s.revs, func(r store.Revocation) bool { return !r.At.After(cutoff) })
+	oldGrant, oldCutOff := now.Add(-store.GrantRevocationRetention), now.Add(-store.CutOffRetention)
+	s.revs = slices.DeleteFunc(s.revs, func(r store.Revocation) bool {
+		if r.GrantID != "" {
+			return !r.At.After(oldGrant)
+		}
+		return !r.At.After(oldCutOff)
+	})
 	for k, c := range s.consents {
 		if !now.Before(c.ExpiresAt) {
 			delete(s.consents, k)

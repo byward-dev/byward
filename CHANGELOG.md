@@ -358,6 +358,13 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
+- **A revoked Entra app-only token stays refused until it expires** ([#1296](https://github.com/byward-dev/byward/pull/1296), [#1295](https://github.com/byward-dev/byward/issues/1295)).
+  With `BYWARD_APP_TOKENS=entra`, byward forgot a `revoke-user` or `revoke-all` after 61 minutes, though an
+  app-only token can live longer: it was then accepted again until it expired. byward now keeps the revocation for
+  29 hours and 1 minute. It also refuses any app-only token 29 hours after its issue, even one that has not
+  expired, as Microsoft states no maximum lifetime for them; the audit reason is `too_old`. Repeat
+  recent revocations after the upgrade: see
+  [upgrading](docs/how-to/upgrade.md#v010-repeat-recent-revocations-of-app-only-callers).
 - **On-Behalf-Of no longer uses an IdP access token the access gate has not let in** ([#1281](https://github.com/byward-dev/byward/pull/1281), [#1247](https://github.com/byward-dev/byward/issues/1247)).
   When the access gate could not decide during a refresh, byward stored the IdP's new access token all
   the same, and On-Behalf-Of or a token exchange could present it. byward now keeps only the IdP's new

@@ -32,9 +32,10 @@ type Identity struct {
 	// roles.
 	Claims
 	// ExpiresAt is the exp of the token the identity was validated from (the proxy token, or the
-	// app-only token): in gateway mode, a list's ttlMs will be capped at it (ADR-0036 §12, #907).
-	// Zero in the identity rebuilt for a stdio upstream process's ask on its token socket, which
-	// carries no expiry; no list is answered from that one. Never sent to the upstream.
+	// app-only token, whose age bound counts when it comes first): in gateway mode, a list's ttlMs
+	// will be capped at it (ADR-0036 §12, #907). Zero in the identity rebuilt for a stdio upstream
+	// process's ask on its token socket, which carries no expiry; no list is answered from that one.
+	// Never sent to the upstream.
 	ExpiresAt time.Time
 	// IssuedAt is the iat of that token, which the deny list judges it by: a gateway's background
 	// retry asks again whether byward still acts for the identity (#965). Zero in the identity

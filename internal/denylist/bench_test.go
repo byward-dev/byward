@@ -9,7 +9,7 @@ import (
 )
 
 // BenchmarkDenied is the deny-list check every MCP request pays (ADR-0024 §10), on an empty list
-// and on a large one (list=large): 10,000 revoked grants and 1,000 subject cut-offs, all retained (one hour).
+// and on a large one (list=large): 10,000 revoked grants and 1,000 subject cut-offs, all retained.
 // Each size checks a token not revoked, one whose grant is revoked, and one issued before its
 // subject's cut-off.
 func BenchmarkDenied(b *testing.B) {

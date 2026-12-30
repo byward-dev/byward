@@ -589,8 +589,8 @@ func onlyCommittedWritesAdvanceTheWriteSequence(t *testing.T, srv *server) {
 	before := writes()
 	passes, err := s.collect(ctx, t0.Add(time.Hour), 2)
 	must(t, err)
-	if got := writes(); passes != 14 || got != before {
-		t.Fatalf("a collection's %d passes took %d store_writes values, want 14 passes and none", passes, got-before)
+	if got := writes(); passes != 15 || got != before {
+		t.Fatalf("a collection's %d passes took %d store_writes values, want 15 passes and none", passes, got-before)
 	}
 }
 
@@ -685,14 +685,14 @@ func aCollectionCutShortKeepsWhatItDeleted(t *testing.T, srv *server) {
 	must(t, tx.Rollback(ctx))
 	passes, err := s.collect(ctx, t0.Add(time.Hour), 2)
 	must(t, err)
-	if passes != 12 {
-		t.Fatalf("%d passes, want one for each of the 12 statements, none with a full batch left", passes)
+	if passes != 13 {
+		t.Fatalf("%d passes, want one for each of the 13 statements, none with a full batch left", passes)
 	}
 	for i := range 5 {
 		must(t, s.SpendLogin(ctx, sha256.Sum256([]byte(fmt.Sprint("m", i))), t0, t0.Add(time.Minute)))
 	}
-	if passes, err := s.collect(ctx, t0.Add(time.Hour), 2); err != nil || passes != 14 || count(t, c, "spent_logins") != 0 {
-		t.Fatalf("%d passes, %v; want 14 (spent_logins in 2, 2, then 1 row) and no spent login left", passes, err)
+	if passes, err := s.collect(ctx, t0.Add(time.Hour), 2); err != nil || passes != 15 || count(t, c, "spent_logins") != 0 {
+		t.Fatalf("%d passes, %v; want 15 (spent_logins in 2, 2, then 1 row) and no spent login left", passes, err)
 	}
 	if collectBatch != 10000 {
 		t.Fatalf("collectBatch %d; want 10000 rows a pass", collectBatch)

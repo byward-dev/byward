@@ -131,7 +131,7 @@ func (l *List) Sync(ctx context.Context) error {
 	l.mu.Lock()
 	for id, at := range l.local {
 		// Once retention has passed, every access token of that grant has expired anyway.
-		if grants[id] || started.Sub(at) > store.RevocationRetention {
+		if grants[id] || started.Sub(at) > store.GrantRevocationRetention {
 			delete(l.local, id)
 		}
 	}
@@ -152,13 +152,13 @@ func (l *List) Sync(ctx context.Context) error {
 // the window, so what it remembers stays bounded. l.mu is held.
 func (l *List) newOperatorRevocations(revs []store.Revocation, started time.Time) []store.Revocation {
 	for k, at := range l.reported {
-		if started.Sub(at) > store.RevocationRetention {
+		if started.Sub(at) > store.CutOffRetention {
 			delete(l.reported, k)
 		}
 	}
 	var fresh []store.Revocation
 	for _, r := range revs {
-		if r.GrantID != "" || (r.Subject == "" && !r.All) || !r.At.After(l.created) || started.Sub(r.At) > store.RevocationRetention {
+		if r.GrantID != "" || (r.Subject == "" && !r.All) || !r.At.After(l.created) || started.Sub(r.At) > store.CutOffRetention {
 			continue
 		}
 		k := operatorRevocationKey{subject: r.Subject, all: r.All, before: r.Before.UnixNano(), at: r.At.UnixNano()}

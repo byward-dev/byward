@@ -13,7 +13,7 @@ import (
 const (
 	DefaultAccessLifetime = time.Hour
 	MinAccessLifetime     = 5 * time.Minute
-	// MaxAccessLifetime is the longest access token. store.RevocationRetention outlives it whatever
+	// MaxAccessLifetime is the longest access token. store.GrantRevocationRetention outlives it whatever
 	// is configured, so a token minted before a restart that lowered the lifetime stays refused
 	// until its own exp.
 	MaxAccessLifetime = time.Hour

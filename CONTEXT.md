@@ -199,7 +199,7 @@ A key from `BYWARD_KEYS_DIR` from which byward derives one AES-256-GCM key per p
 _Avoid_: signing key, secret
 
 **Deny list**:
-The in-memory list of revoked **grants** and subject cut-offs that each replica rebuilds from the **store** every 5 s; a **proxy token** it covers is refused, and every token once the list is too stale (ADR-0006 §3).
+The in-memory list of revoked **grants** and subject cut-offs that each replica rebuilds from the **store** every 5 s; a **proxy token** or **app-only token** it covers is refused, and every token once the list is too stale (ADR-0006 §3).
 _Avoid_: blocklist, revocation cache
 
 **Relaxation**:

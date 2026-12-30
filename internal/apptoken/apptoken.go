@@ -13,6 +13,7 @@ import (
 	"github.com/byward-dev/byward/internal/gate"
 	"github.com/byward-dev/byward/internal/idp"
 	"github.com/byward-dev/byward/internal/resource"
+	"github.com/byward-dev/byward/internal/store"
 	"github.com/byward-dev/byward/internal/token"
 )
 
@@ -33,8 +34,10 @@ const (
 	Invalid         = "invalid"
 	Delegated       = "delegated"
 	KeysUnavailable = "keys_unavailable"
-	Revoked         = "revoked"
-	DenyListStale   = "deny_list_stale"
+	// TooOld is a token past store.AppTokenMaxAge that has not expired.
+	TooOld        = "too_old"
+	Revoked       = "revoked"
+	DenyListStale = "deny_list_stale"
 	// The gate's refusals are "denied_" and the rule: denied_role, denied_client, denied_tenant.
 	deniedPrefix = "denied_"
 )
@@ -84,7 +87,9 @@ func New(cfg Config) (*Validator, error) {
 }
 
 // Validate implements resource.Validator. Refusals are *resource.Rejection with an
-// app_token_rejected record: ErrExpired, ErrInvalid, or ErrForbidden when the gate refuses.
+// app_token_rejected record: ErrExpired, ErrInvalid, or ErrForbidden when the gate refuses. A token
+// is good until its exp or store.AppTokenMaxAge after its iat, whichever is first, so no token
+// outlives the cut-off that covers it; the identity's ExpiresAt is that end.
 func (v *Validator) Validate(ctx context.Context, raw string) (resource.Identity, error) {
 	app, err := v.cfg.Verifier.VerifyApp(ctx, raw)
 	if err != nil {
@@ -97,6 +102,13 @@ func (v *Validator) Validate(ctx context.Context, raw string) (resource.Identity
 			return v.reject(resource.ErrInvalid, KeysUnavailable, nil)
 		}
 		return v.reject(resource.ErrInvalid, Invalid, nil)
+	}
+	end := app.IssuedAt.Add(store.AppTokenMaxAge)
+	if !v.cfg.Now().Before(end) {
+		return v.reject(resource.ErrInvalid, TooOld, &app)
+	}
+	if app.Expiry.After(end) {
+		app.Expiry = end
 	}
 	if err := v.cfg.Gate.Allow(app); err != nil {
 		rule := "unknown"

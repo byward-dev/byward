@@ -727,7 +727,8 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 			{"DELETE FROM grants WHERE expires_at <= ?", n}, // cascades to codes and refresh tokens
 			{"DELETE FROM codes WHERE expires_at <= ?", n},
 			{"DELETE FROM refresh_tokens WHERE idle_expires_at <= ?", n},
-			{"DELETE FROM revocations WHERE at <= ?", micros(now.Add(-store.RevocationRetention))},
+			{"DELETE FROM revocations WHERE at <= ? AND grant_id <> ''", micros(now.Add(-store.GrantRevocationRetention))},
+			{"DELETE FROM revocations WHERE at <= ? AND grant_id = ''", micros(now.Add(-store.CutOffRetention))},
 			{"DELETE FROM consents WHERE expires_at <= ?", n},
 			{"DELETE FROM spent_logins WHERE expires_at <= ?", n},
 			{"DELETE FROM spent_assertions WHERE expires_at <= ?", n},
