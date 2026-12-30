@@ -758,8 +758,9 @@ func (s *Store) Consent(ctx context.Context, k store.ConsentKey) (store.Consent,
 	return c, nil
 }
 
-// CreateClient implements store.Clients. SERIALIZABLE makes the count and the insert one step, so
-// concurrent registrations on any replica never exceed max.
+// CreateClient implements store.Clients. SERIALIZABLE makes the count, the deletion and the insert one
+// step, so concurrent registrations on any replica never exceed max, and a client another replica marks
+// used meanwhile is not deleted: the deletion fails to serialize, and its retry sees the use.
 func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error {
 	if err := c.CheckNew(); err != nil {
 		return err
@@ -773,8 +774,15 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 			if err := tx.QueryRow(ctx, "SELECT count(*) FROM clients WHERE expires_at > $1", ts(c.CreatedAt)).Scan(&n); err != nil {
 				return err
 			}
-			if n >= max {
-				return store.ErrFull
+			if over := n - max + 1; over > 0 {
+				tag, err := tx.Exec(ctx, `DELETE FROM clients WHERE id IN (SELECT id FROM clients
+					WHERE used_at IS NULL AND expires_at > $1 ORDER BY created_at, id LIMIT $2)`, ts(c.CreatedAt), over)
+				if err != nil {
+					return err
+				}
+				if tag.RowsAffected() < int64(over) {
+					return store.ErrFull // rolls the deletion back
+				}
 			}
 		}
 		_, err := tx.Exec(ctx, "INSERT INTO clients (id, metadata, created_at, expires_at) VALUES ($1, $2, $3, $4)",

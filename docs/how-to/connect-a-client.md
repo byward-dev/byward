@@ -143,7 +143,7 @@ The run confirmed the sign-in, but the menu path to those settings was not recor
 - **Questions from the server:** it showed a form, and the answer reached the server. It can't show a
   link to open: Cursor doesn't declare support for that.
 - **For the operator:** DCR, so `BYWARD_DCR` must stay on. Cursor registered twice in the run and used
-  the second registration; byward deletes an unused one after 24 hours. Older versions can fail
+  the second registration; byward deletes an unused one after 24 hours at the latest. Older versions can fail
   ([Cursor and DCR](dcr.md#cursor)). This version was run against byward on the same machine, over
   `http://localhost`, not over `https`.
 

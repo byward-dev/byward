@@ -1068,8 +1068,17 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM clients WHERE expires_at > ?", micros(c.CreatedAt)).Scan(&n); err != nil {
 				return err
 			}
-			if n >= max {
-				return store.ErrFull
+			if over := n - max + 1; over > 0 {
+				res, err := tx.ExecContext(ctx, `DELETE FROM clients WHERE id IN (SELECT id FROM clients
+					WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at, id LIMIT ?)`, micros(c.CreatedAt), over)
+				if err != nil {
+					return err
+				}
+				if gone, err := res.RowsAffected(); err != nil {
+					return err
+				} else if gone < int64(over) {
+					return store.ErrFull // rolls the deletion back
+				}
 			}
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO clients (id, metadata, created_at, expires_at) VALUES (?, ?, ?, ?)",

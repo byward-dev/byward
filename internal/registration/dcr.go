@@ -1,6 +1,7 @@
 package registration
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -26,6 +27,14 @@ const (
 	DCRRenewal = 24 * time.Hour
 	// MaxDCRClients is the default cap on live registrations (ADR-0008 §3).
 	MaxDCRClients = 10000
+	// MaxJWKSURILen, MaxJWKSLen and MaxJWKSKeys bound the keys a registration gives (#1302), as
+	// MaxClientNameLen, MaxRedirectURIs and MaxRedirectURILen bound its other fields.
+	MaxJWKSURILen = 512
+	MaxJWKSLen    = 16 << 10 // bytes, as sent
+	MaxJWKSKeys   = 10
+	// MaxRegistrationLen is the most bytes one registration stores. Its other limits keep it below that,
+	// except a jwks of characters that JSON escapes.
+	MaxRegistrationLen = 28 << 10
 	// DCRIDPrefix starts every dynamically issued client ID, so the registry chain can tell it from a
 	// static or CIMD client ID without a store lookup.
 	DCRIDPrefix = "dcr-"
@@ -36,7 +45,7 @@ var (
 	// ErrInvalidClientMetadata: the metadata breaks a rule; the client gets invalid_client_metadata.
 	// A refusal caused by the redirect URIs wraps ErrInvalidRedirectURI instead.
 	ErrInvalidClientMetadata = errors.New("invalid client metadata")
-	// ErrRegistrationsFull: the cap on live registrations is reached (503).
+	// ErrRegistrationsFull: the cap on live registrations is reached, and all of them are in use (503).
 	ErrRegistrationsFull = errors.New("registration: too many client registrations")
 )
 
@@ -105,6 +114,9 @@ func (r *DCRRegistry) Register(ctx context.Context, body []byte) (*Registered, e
 	}
 	// A client_id in the request is ignored: the broker issues one (registeredDocument).
 	d.TokenEndpointAuthMethods = nil // an OIDC/CIMD field: RFC 7591 registers one method
+	if err := checkKeySize(d); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidClientMetadata, err)
+	}
 	m, dropped, err := validateMetadata(d, passingRedirects, grantTypes)
 	switch {
 	case errors.Is(err, ErrInvalidRedirectURI):
@@ -122,9 +134,12 @@ func (r *DCRRegistry) Register(ctx context.Context, body []byte) (*Registered, e
 	doc := registeredDocument{ClientID: id, ClientIDIssuedAt: now.Unix(), ClientName: m.name, RedirectURIs: m.redirects,
 		GrantTypes: m.grants, ResponseTypes: []string{"code"}, TokenEndpointAuthMethod: string(m.methods[0]),
 		JWKS: m.jwksRaw, JWKSURI: m.jwksURI, Scope: r.supported(d.Scope)}
-	stored, err := json.Marshal(doc)
+	stored, err := encodeRegistration(doc)
 	if err != nil {
 		return nil, err
+	}
+	if len(stored) > MaxRegistrationLen {
+		return nil, fmt.Errorf("%w: jwks: the registration takes more than %d bytes with it", ErrInvalidClientMetadata, MaxRegistrationLen)
 	}
 	err = r.cfg.Store.CreateClient(ctx, store.Client{ID: id, Metadata: stored, CreatedAt: now, ExpiresAt: now.Add(DCRLifetime)}, r.cfg.Max)
 	switch {
@@ -137,6 +152,39 @@ func (r *DCRRegistry) Register(ctx context.Context, body []byte) (*Registered, e
 		dropped[i] = logging.URL(u)
 	}
 	return &Registered{ClientID: id, Response: stored, Dropped: dropped}, nil
+}
+
+// checkKeySize bounds the jwks_uri or jwks of a new registration, which anyone can store. It is not one
+// of the shared metadata rules: those apply again at every lookup, where a limit on size would end
+// the registration of a client in use, and a CIMD document is 5 KB at most.
+func checkKeySize(d metadataDocument) error {
+	if len(d.JWKSURI) > MaxJWKSURILen {
+		return fmt.Errorf("jwks_uri: longer than %d characters", MaxJWKSURILen)
+	}
+	if len(d.JWKS) > MaxJWKSLen {
+		return fmt.Errorf("jwks: larger than %d bytes", MaxJWKSLen)
+	}
+	var set struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	// Every key sent counts, also one parseClientJWKS would skip: it is stored too. A jwks that does not
+	// read is parseClientJWKS's to refuse.
+	if json.Unmarshal(d.JWKS, &set) == nil && len(set.Keys) > MaxJWKSKeys {
+		return fmt.Errorf("jwks: more than %d keys", MaxJWKSKeys)
+	}
+	return nil
+}
+
+// encodeRegistration is doc as JSON without json.Marshal's HTML escaping, which would store each & of
+// a URL as six bytes.
+func encodeRegistration(doc registeredDocument) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // supported keeps the requested scopes the broker offers, in order and once each.

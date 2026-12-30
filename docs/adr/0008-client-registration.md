@@ -1,6 +1,6 @@
 # ADR-0008: Client registration — static, CIMD and DCR, strictly validated
 
-- Status: Accepted; amended 2026-11-14 (#338), 2026-12-13 (#804, §1, §5) and 2026-12-14 (#997, §6); amended by ADR-0032 (§4, §8–9)
+- Status: Accepted; amended 2026-11-14 (#338), 2026-12-13 (#804, §1, §5), 2026-12-14 (#997, §6) and 2026-12-30 (#1302, §3); amended by ADR-0032 (§4, §8–9)
 - Date: 2026-11-05
 - Issue: #7 (F6)
 
@@ -50,6 +50,12 @@ domain; nobody offers operator-trusted hosts.
    update; never-used registrations deleted after 24 h; per-IP limit 30/min with burst 10 (IPv6
    grouped by /64); global cap 10,000 (503). Unknown or expired clients get exactly
    `invalid_client`.
+   _Amended 2026-12-30 (#1302):_ at the cap, the oldest registration never used makes room for the new
+   one, in the same transaction; 503 is left for a table whose every registration is in use, and one in
+   use is never dropped for this. "Used" is what the 24 h rule already means: the client redeemed a
+   code. A new registration is at most 28 KiB: `jwks_uri` 512 characters, `jwks` 16 KiB and 10 keys,
+   beside the existing limits on the name (100 bytes) and redirect URIs (10 of 512, ADR-0009 §7). The
+   limits hold when registering, not at a lookup, so a larger registration made before them still works.
 4. **CIMD:** §3 URL rules; the SSRF guard (`code.dny.dev/ssrf`, pinned) covers the document,
    `jwks_uri` and `logo_uri` — https only, no redirects, 5 KB, 5 s; cache per HTTP headers clamped
    to 60 s–24 h; errors never cached, fetches rate-limited per URL; optional host allowlist, off by

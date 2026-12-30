@@ -10,8 +10,9 @@ Expired rows are deleted at startup and every 5 minutes while the proxy runs: co
 and grants past their expiry (a grant takes its codes and refresh tokens with it), and revocations
 once no token they cover is accepted any more: a grant's after 61 minutes (1 h access-token lifetime, 30 s
 clock leeway), and a `revoke-user` or `revoke-all` cut-off after 29 hours and 1 minute, since it also covers
-[app-only tokens](app-tokens.md#cut-a-caller-off), accepted for at most 29 hours. Client registrations go when they expire, or 24 h after registering if never used
-([DCR](dcr.md)); a remembered consent goes 30 days after its Allow. The database stays the size of the live state.
+[app-only tokens](app-tokens.md#cut-a-caller-off), accepted for at most 29 hours. Client registrations go when
+they expire, or 24 h after registering if never used, earlier when 10,000 are stored ([DCR](dcr.md)); a
+remembered consent goes 30 days after its Allow. The database stays the size of the live state.
 
 ## Settings
 
