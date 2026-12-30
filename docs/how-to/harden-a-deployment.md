@@ -272,7 +272,9 @@ For Google, Okta, Keycloak, Auth0 or another OpenID Connect IdP ([OIDC how-to](o
 `/metrics`, `/livez` and `/readyz` are served only on the internal listener
 (`BYWARD_INTERNAL_LISTEN`, default `127.0.0.1:9090`). They have no authentication. The `Host`
 check there accepts any IP address and `localhost`, which is what the kubelet and Prometheus send,
-plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops DNS rebinding.
+plus the names in `BYWARD_ALLOWED_HOSTS`; any other name gets `421`, which stops DNS rebinding. With a gateway
+resource, `/doctor/hidden-names` and `/doctor/unserved-names` there also show names of tools, prompts and resources
+to anyone who reaches the port, stdio upstream processes on the same host included.
 
 - [ ] Keep it on loopback, or in Kubernetes on `:9090` with that port left out of the Service that
       fronts the proxy. Restrict it with a NetworkPolicy to the kubelet and Prometheus.
@@ -419,6 +421,9 @@ holds the user's downstream token, so byward warns at startup and in `doctor` wh
       `doctor`'s `stdio isolation` check must pass: it fails where Landlock is unavailable, where
       `auto` had to allow a command's directory, or where one of byward's own files sits under
       `/etc`, `/opt` or `/usr`. Its warnings name the gaps of an old kernel (Landlock ABI below 9).
+- [ ] On a host without Landlock, give every secret as a file, never as an environment variable. An init
+      program (`docker run --init`) or entrypoint script that stays running keeps a copy of the variables, which an
+      unconfined upstream process can read.
 - [ ] Keep byward's keys, secret files, store and `TMPDIR` out of `/etc`, `/opt` and `/usr`, which
       every isolated process can read. Mount secrets under a path such as `/run/secrets/byward/`.
 - [ ] Leave `BYWARD_STDIO_ISOLATION_FILE_METADATA` at `refuse`. A server that needs `allow` can change the

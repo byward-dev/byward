@@ -44,6 +44,9 @@ it. This file serves `tickets` at `https://mcp.example.com/mcp` and `finance` at
 - **Give each resource its own `scope`.** A client that sends no `resource` parameter is matched to
   the one resource whose scope it asks for; when two resources share a scope, that client gets
   `invalid_target` (`internal/broker/resources.go`, `requestedResource`). The default scope is `mcp`.
+- **The URLs are not secret.** A client that asks for a resource byward doesn't serve gets an error that lists the
+  URL of every resource, without a sign-in. Each resource still needs one, but don't put anything in
+  a `path` that others shouldn't read.
 - **Every key is a resource's own.** A key the resource leaves out takes the setting's default, never
   the value of a flag, a variable or another resource. The keys are in the
   [settings reference](../reference/settings.md#resources-file), and a JSON Schema is in

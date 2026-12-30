@@ -241,6 +241,10 @@ standard variables, e.g. `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOI
   sent can hold a secret, so `http.request.method_original` is not set. It records `http.response.status_code`, and
   its status is `Error` for a 5xx. A response
   [cut off after its headers](#a-stream-cut-off-after-its-headers) also records why as `error.type`.
+- A client's `traceparent` sets the trace ID of its request's span and, by default, whether the span is recorded: the
+  SDK's default sampler (`parentbased_always_on`) follows the caller's choice. Set `OTEL_TRACES_SAMPLER=always_on` to
+  record every request whatever the client sends; `traceidratio` decides by the trace ID, which is still the client's.
+  Traces are not a security record: the [audit stream](#audit-stream) does not depend on them.
 - `traceparent` toward the upstream is our span's; with tracing off an inbound `traceparent` passes through unchanged.
 - The MCP body, including `params._meta`, is never read or changed. A client that puts trace context only in `_meta`
   joins the upstream's trace, not ours.
