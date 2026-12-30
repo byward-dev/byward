@@ -144,7 +144,7 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 	}
 	switch a.Value.Kind() {
 	case slog.KindString:
-		if LooksSecret(a.Value.String()) {
+		if HiddenAs(a.Key, a.Value.String()) {
 			return slog.String(a.Key, redacted)
 		}
 	case slog.KindAny, slog.KindLogValuer:
@@ -159,7 +159,7 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 		default:
 			return slog.Attr{}
 		}
-		if LooksSecret(s) {
+		if HiddenAs(a.Key, s) {
 			s = redacted
 		}
 		return slog.String(a.Key, s)
@@ -224,20 +224,49 @@ func LooksSecret(s string) bool {
 	return authScheme.MatchString(s) || jwtShape.MatchString(s) || catalogueRefuses(s)
 }
 
+// The most a value a client or an upstream chooses is read of, by its attribute key (#1306): the
+// access log reads a request's path and methods before any authentication or rate limit, so what one
+// request costs must be small whatever it holds. Each is far above what a real value needs: the
+// longest method byward sends has 40 characters, and a host name at most 253.
+const (
+	maxMethod = 128
+	maxHost   = 512
+	maxPath   = 1 << 10
+	maxName   = 2 << 10
+	// maxParts is how many commas such a value may hold: each entry is read again on its own.
+	maxParts = 64
+)
+
+// readAtMost is each such key's limit. Every other key has LooksSecret's own: a stderr line or an
+// upstream's error may be long, and an operator needs it.
+var readAtMost = map[string]int{
+	"method": maxMethod, "mcp_method": maxMethod, "host": maxHost, "origin": maxHost, "path": maxPath,
+	"mcp_name": maxName, "mcp_tool": maxName, "mcp_prompt": maxName, "mcp_resource": maxName,
+}
+
+// HiddenAs reports whether value is redacted when it is logged under key: when it looks like a
+// secret (LooksSecret), or, unread, when it is over key's limit (readAtMost). The limit is on the
+// value as it would be shown: one that is not printable is read quoted too, up to four times longer.
+func HiddenAs(key, value string) bool {
+	if most, ok := readAtMost[key]; ok && (len(value) > most || strings.Count(value, ",") > maxParts || len(AsGiven(value)) > most) {
+		return true
+	}
+	return LooksSecret(value)
+}
+
 // MaxReread is the longest string LooksSecret reads more than once: one config would show quoted, or
 // with a %, \ or , that the catalogue reads again decoded or as a list's entries (rereads). Each
 // reading is another pass of the catalogue, so a longer such string is redacted unread, which only
-// ever hides more: a request's path, which the access log reads unauthenticated, costs at most about
-// 4 times main's worst (#657, #828). It is at least a stdio upstream's MaxStderrLine, so no stderr line is
-// redacted unread for its length (TestNoStderrLineIsRedactedUnreadForItsLength).
+// ever hides more (#657, #828). A key in readAtMost has a lower limit. It is at least a
+// stdio upstream's MaxStderrLine, so no stderr line is redacted unread for its length
+// (TestNoStderrLineIsRedactedUnreadForItsLength).
 const MaxReread = 8 << 10
 
 // rereads reports whether catalogueRefuses reads s more than once.
 func rereads(s string) bool { return strings.ContainsAny(s, "%\\,") || AsGiven(s) != s }
 
 // lookedAtMax is the longest string LooksSecret reads; a longer one is redacted unread, which only
-// ever hides more, so a request's path or an attribute an unauthenticated client controls is read at
-// most 16 KiB long (#657), and one it would read more than once at most MaxReread. Config's
+// ever hides more (#657); one it would read more than once is read up to MaxReread. Config's
 // refusal reads every value whole: only the redact grade is capped.
 const lookedAtMax = 16 << 10
 

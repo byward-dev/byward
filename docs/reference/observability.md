@@ -262,6 +262,19 @@ whole: a Bearer or Basic credential, a JWT, a GitHub or Slack token, one of bywa
 authorization codes or refresh tokens, or a connection string with a password. The names of
 byward's cookies and its MCP session IDs (`byw_ms_`) are not credentials and are shown.
 
+A value longer than its key's limit is also redacted as a whole, without being read. This keeps the cost of a log line small whatever a request holds:
+
+| Key | Longest value shown |
+|---|---|
+| `method`, `mcp_method` | 128 bytes |
+| `host`, `origin` | 512 bytes |
+| `path` | 1 KiB |
+| `mcp_name`, `mcp_tool`, `mcp_prompt`, `mcp_resource` | 2 KiB |
+| Any other, such as an upstream's `line` or an `error` | 16 KiB; 8 KiB when it holds a comma, `%`, `\` or a character that is not printable |
+
+For the keys in the first four rows, a value with more than 64 commas is redacted too, and one that is not printable is
+measured with its escapes, as a resource URI is with its percent-escapes. The limits hold in the audit stream too.
+
 A [gateway resource](../adr/0036-resource-modes.md) is a narrow exception to "bodies are never logged" (ADR-0036 §15,
 amending ADR-0021 §1 and §3): the gateway reads a request's JSON-RPC method and its tool, prompt or resource name from the
 body, and logs and the audit take only these two from it. Nothing else of a body, arguments and results included,

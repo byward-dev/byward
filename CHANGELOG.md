@@ -358,6 +358,12 @@ What changed in each byward release, for the operators who run it. The format fo
 
 ### Security
 
+- **The access log does a fixed amount of work for one request at most** ([#1341](https://github.com/byward-dev/byward/pull/1341), [#1306](https://github.com/byward-dev/byward/issues/1306)).
+  The check that keeps secrets out of the logs read a request's whole path and `Mcp-Method`, before any
+  authentication or rate limit, so one long request could cost byward over 10 ms of CPU. Such a value is now
+  shown as `[REDACTED]`, unread, when it is longer than real ones are (a path over 1 KiB, a method over 128
+  bytes) or holds more than 64 commas. The same goes for the host, origin and MCP names in the audit
+  stream: see [the limits](docs/reference/observability.md#logs).
 - **byward warns when a reverse proxy in front of it is not trusted** ([#1342](https://github.com/byward-dev/byward/pull/1342), [#1303](https://github.com/byward-dev/byward/issues/1303)).
   Behind a reverse proxy with `BYWARD_TRUSTED_PROXIES` unset, all users share the proxy's address, and so one rate
   limit: one sender can keep everyone from signing in. byward said nothing. It now logs one warning per start, at the
