@@ -18,6 +18,7 @@ import (
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/mcpsession"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/landlockhost"
 )
 
 // stdioSession is one MCP session of a stdio resource of severalOptions.stdio: its resource URL,
@@ -145,12 +146,8 @@ func TestAStdioProcessReachesOnlyItsOwnResourcesSecretsAndDownstreamToken(t *tes
 	if runtime.GOOS != "linux" {
 		return // the files below are Landlock's (ADR-0003 as amended for #182), Linux only
 	}
-	if _, err := isolation.ABI(); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Landlock is unavailable on this CI runner (%v); invariant 24 needs it", err)
-		}
-		t.Skipf("Landlock is unavailable here: %v", err)
-	}
+	_, err := isolation.ABI()
+	landlockhost.Require(t, err)
 	dirA, dirB := filepath.Dir(envA["HOME"]), filepath.Dir(envB["HOME"]) // isolation sets HOME inside the session directory
 	envFileB := filepath.Join(filepath.Dir(e.cfg.ResourcesFile), "b.env")
 	if _, err := os.Stat(envFileB); err != nil { // byward reads it: the probe below must name it
@@ -179,12 +176,8 @@ func TestALinkOneUpstreamPlantsCannotMoveAnotherUpstreamsCommandDirectory(t *tes
 	if runtime.GOOS != "linux" {
 		t.Skip("Landlock is Linux only")
 	}
-	if _, err := isolation.ABI(); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Landlock is unavailable on this CI runner (%v); invariant 24 needs it", err)
-		}
-		t.Skipf("Landlock is unavailable here: %v", err)
-	}
+	_, err := isolation.ABI()
+	landlockhost.Require(t, err)
 	shared, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -234,12 +227,8 @@ func TestOnlyTheUpstreamAllowedToChangesFileMetadata(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Landlock is Linux only")
 	}
-	if _, err := isolation.ABI(); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Landlock is unavailable on this CI runner (%v); the isolation tests need it", err)
-		}
-		t.Skipf("Landlock is unavailable here: %v", err)
-	}
+	_, err := isolation.ABI()
+	landlockhost.Require(t, err)
 	e := severalServerWith(t, severalOptions{stdio: true, keys: map[string]map[string]any{"a": {"stdio-isolation-file-metadata": "allow"}}})
 	a, b := e.openStdio(resourceA), e.openStdio(resourceB)
 	dirB := filepath.Dir(e.environ(b)["HOME"])

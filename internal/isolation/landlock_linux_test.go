@@ -10,6 +10,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/byward-dev/byward/internal/testutil/landlockhost"
 )
 
 func TestTheRulesetHandlesEveryFilesystemRightOfTheRunningABI(t *testing.T) {
@@ -66,12 +68,7 @@ func TestEachAccessAllowsOnlyItsRightsWithinTheHandledOnes(t *testing.T) {
 // The ruleset is created as restrictAndExec creates it, without the scopes addRule does not use.
 func TestRulesOnFilesGetFileRightsMissingPathsAreSkippedAndAFailingRuleIsReportedByIndex(t *testing.T) {
 	abi, err := ABI()
-	if err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Landlock is unavailable on this CI runner: %v", err)
-		}
-		t.Skipf("Landlock is unavailable here: %v", err)
-	}
+	landlockhost.Require(t, err)
 	attr := rulesetAttr{handledFS: handledFS(abi)}
 	rfd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0) //nolint:gosec // G103: the syscall's struct
 	if e != 0 {

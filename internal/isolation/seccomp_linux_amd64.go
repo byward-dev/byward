@@ -10,10 +10,10 @@ const filterArch = unix.AUDIT_ARCH_X86_64
 // filterX32 has the filter kill x32 calls, which share x86-64's arch.
 const filterX32 = true
 
-// refusedCalls are the metadata calls the filter refuses on x86-64: every call that changes a
+// metadataCalls are the metadata calls the filter refuses on x86-64: every call that changes a
 // file's mode, owner, times or extended attributes, by path or by descriptor, and io_uring_setup,
 // as io_uring sets extended attributes without a system call the filter sees.
-var refusedCalls = []uint32{
+var metadataCalls = []uint32{
 	unix.SYS_CHMOD, unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
 	unix.SYS_CHOWN, unix.SYS_FCHOWN, unix.SYS_FCHOWNAT, unix.SYS_LCHOWN,
 	unix.SYS_UTIME, unix.SYS_UTIMES, unix.SYS_UTIMENSAT, unix.SYS_FUTIMESAT,

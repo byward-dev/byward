@@ -10,11 +10,11 @@ const filterArch = unix.AUDIT_ARCH_AARCH64
 // filterX32 is x86-64's alone.
 const filterX32 = false
 
-// refusedCalls are the metadata calls the filter refuses on arm64, whose table has only the *at
+// metadataCalls are the metadata calls the filter refuses on arm64, whose table has only the *at
 // and descriptor forms: every call that changes a file's mode, owner, times or extended
 // attributes, and io_uring_setup, as io_uring sets extended attributes without a system call the
 // filter sees.
-var refusedCalls = []uint32{
+var metadataCalls = []uint32{
 	unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2,
 	unix.SYS_FCHOWN, unix.SYS_FCHOWNAT,
 	unix.SYS_UTIMENSAT,
