@@ -52,6 +52,41 @@ func TestLocateRefusesWhatItCannotPlaceWithCertainty(t *testing.T) {
 	}
 }
 
+// Unambiguous is Locate's rule for a value of any kind: a key on the way to a path, or at it, given
+// twice or in another case is ambiguous, wherever it stands; what the value itself holds is not
+// looked at, unless another path goes on through it.
+func TestUnambiguousRefusesOnlyAKeyOnThePathsGivenTwoWays(t *testing.T) {
+	paths := []Path{{"params", "name"}, {"params", "caps"}, {"params", "caps", "form"}, {"result"}}
+	for _, c := range []struct {
+		name, msg string
+		want      bool
+	}{
+		{"every key once", `{"params":{"name":"x","caps":{"form":{}}},"result":[{"a":1}]}`, true},
+		{"no path present", `{"id":1}`, true},
+		{"a value of another kind on the way", `{"params":["name","name"]}`, true},
+		{"keys off the paths", `{"id":1,"ID":2,"params":{"arguments":{"name":1,"Name":2},"x":1,"X":2,"x":3}}`, true},
+		{"keys inside a targeted value", `{"result":{"a":1,"A":2,"a":3}}`, true},
+		{"the last key twice", `{"params":{"name":"x","name":"x"}}`, false},
+		{"the last key in another case after it", `{"params":{"name":"x","Name":"y"}}`, false},
+		{"the last key in another case before it", `{"params":{"NAME":"y","name":"x"}}`, false},
+		{"the last key only in another case", `{"params":{"Name":"x"}}`, false},
+		{"a key equal only under Unicode folding", `{"re\u017fult":{}}`, false},
+		{"an escaped spelling of the same key", `{"params":{"name":"x","n\u0061me":"y"}}`, false},
+		{"a key on the way twice", `{"params":{"name":"x"},"params":{}}`, false},
+		{"a key on the way in another case", `{"params":{},"Params":{"name":"x"}}`, false},
+		{"a key below another path's value", `{"params":{"caps":{"form":{},"Form":{}}}}`, false},
+		{"a targeted object twice", `{"result":{},"result":{}}`, false},
+		{"not an object", `[]`, false},
+		{"cut short", `{"params":{"name":"x"}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Unambiguous([]byte(c.msg), paths...); got != c.want {
+				t.Errorf("Unambiguous(%s) = %v, want %v", c.msg, got, c.want)
+			}
+		})
+	}
+}
+
 func TestDuplicateKeysOffTheTargetedPathsAreLeftToTheUpstream(t *testing.T) {
 	msg := []byte(`{"id":1,"params":{"arguments":{"a":1,"a":2}}}`)
 	if _, err := Locate(msg, rewritePaths...); err != nil {

@@ -719,6 +719,10 @@ type event struct {
 // of parked calls, past which the elicitation is refused.
 func (x *exchange) read(mayPark bool) {
 	res, err := readAnswer(x.sw.header.Get("Content-Type"), x.sw, x.id, func(msg []byte) {
+		if !mcpmessage.Unambiguous(msg, askPaths...) { // the client could read another request than byward decided on
+			x.st.refuse(x.c, withinCall(x.ctx), x.s, x.r, msg, AskAmbiguous)
+			return
+		}
 		var m struct {
 			Method string `json:"method"`
 			Params struct {
@@ -846,7 +850,8 @@ func (x *exchange) close(err error) {
 // response"). An elicitation/create byward does not park gets -32602, as 2025-11-25 tells a client to
 // answer one (§3 as amended), for why: one the session's declared capabilities do not cover (none,
 // or not its mode, AskNotDeclared), one past its caller's cap of parked calls (AskParkCap), or one on
-// the GET stream, tied to no call (AskNoCall). Any other request gets -32601. Each refusal is told to
+// the GET stream, tied to no call (AskNoCall). One the client could read otherwise gets -32600
+// (AskAmbiguous). Any other request gets -32601. Each refusal is told to
 // Config.AskRefused (audited and counted), with r, the request the call is bound to, or the GET, before
 // the answer is posted. Each refusal on the GET stream is also logged at WARN, by the method recorded.
 func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r *http.Request, msg []byte, why string) {
@@ -857,11 +862,14 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 	_ = json.Unmarshal(msg, &m)
 	var body []byte
 	method, reason := "", AskUnsupported // the method recorded is one of the spec's, never the upstream's text
-	switch m.Method {
-	case "ping":
+	switch {
+	case why == AskAmbiguous: // its method too may be one of two, so none is recorded
+		reason = why
+		body = answer.Error(m.ID, mcpmessage.CodeInvalidRequest, "Invalid Request: ambiguous message")
+	case m.Method == "ping":
 		method, reason = m.Method, ""
 		body = answer.Pong(m.ID)
-	case "elicitation/create":
+	case m.Method == "elicitation/create":
 		method, reason = m.Method, why
 		switch why {
 		case AskParkCap:
@@ -872,7 +880,7 @@ func (st *upstreamState) refuse(c conn, ctx context.Context, s *legacySession, r
 		default: // AskNotDeclared: every elicitation refused gets an answer
 			body = answer.Error(m.ID, mcpmessage.CodeInvalidParams, "Invalid params: the client declared no elicitation capability for this request")
 		}
-	case "sampling/createMessage", "roots/list":
+	case m.Method == "sampling/createMessage" || m.Method == "roots/list":
 		method = m.Method
 		body = answer.Error(m.ID, mcpmessage.CodeMethodNotFound, "Method not found")
 	default:
@@ -894,6 +902,7 @@ const (
 	AskNotDeclared = "not_declared" // an elicitation the session's declared capabilities do not cover
 	AskParkCap     = "park_cap"     // an elicitation past its caller's cap of parked calls (Parks.PerCaller)
 	AskNoCall      = "no_call"      // an elicitation on a session's GET stream, which no call waits on
+	AskAmbiguous   = "ambiguous"    // a request during a call that another reader could read as another: a key byward decides on is repeated, or in another case (askPaths)
 	AskUnsupported = "unsupported"  // sampling, roots, or a method byward does not know
 )
 

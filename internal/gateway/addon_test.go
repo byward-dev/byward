@@ -204,14 +204,14 @@ func TestToolsAreScopedOnlyForARequestThatOptsIntoAnAddOnTheResourceServes(t *te
 		{"the groups extension, groups not served", plain, optedIn(GroupsExtension), flat},
 		{"extensions given twice", g, caps(`"extensions":{},"extensions":{"io.modelcontextprotocol/groups":{}}`), nil},
 		{"extensions in another case beside them", g, caps(`"Extensions":{"io.modelcontextprotocol/groups":{}},"extensions":{}`), nil},
+		{"the groups key in another case beside it", g, caps(`"extensions":{"io.modelcontextprotocol/groups":{},"io.modelcontextprotocol/Groups":null}`), nil},
+		{"a second add-on's key in another case beside it", g, caps(`"extensions":{"com.example/test-tools":{},"com.example/Test-Tools":null}`), nil},
 		{"the groups key given twice", g, caps(`"extensions":{"io.modelcontextprotocol/groups":{},"io.modelcontextprotocol/groups":null}`), nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := postMeta(c.g, alice, c.meta, "tools/list", "")
 			if c.want == nil {
-				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "ambiguous message") {
-					t.Errorf("%d %s, want 400 ambiguous", w.Code, w.Body)
-				}
+				wantAmbiguous(t, w, "7")
 				return
 			}
 			if got := listedRaw(t, Tools, w); strings.Join(got, ",") != strings.Join(c.want, ",") { // an empty list and none alike

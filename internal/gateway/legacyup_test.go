@@ -1164,10 +1164,8 @@ func TestARequestTheUpstreamSendsDuringACallIsAnsweredOrRefused(t *testing.T) {
 			if got := ev.recorded(&ev.refused); !slices.Equal(got, c.recorded) {
 				t.Errorf("refusals told %q, want %q", got, c.recorded)
 			}
-			l.Lock()
-			defer l.Unlock()
-			if l.Outside != 0 { // each travels on its call's own in-flight slot
-				t.Errorf("%d answers outside their call's slot, want none", l.Outside)
+			if n := l.SentOutside(); n != 0 { // each travels on its call's own in-flight slot
+				t.Errorf("%d answers outside their call's slot, want none", n)
 			}
 		})
 	}

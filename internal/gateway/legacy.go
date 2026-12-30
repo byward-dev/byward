@@ -89,6 +89,7 @@ func (g *Gateway) legacy(w *clientWriter, r *http.Request, env mcpmessage.Envelo
 			http.Error(w, "initialize opens a session: send it without "+mcpsession.Header, http.StatusBadRequest)
 		case env.Kind() != mcpmessage.KindRequest:
 			writeJSON(w, http.StatusBadRequest, answer.Error(nil, mcpmessage.CodeInvalidRequest, "Invalid Request: initialize is a request"))
+		case refusedAmbiguous(w, env, msg):
 		default:
 			g.initialize(w, r, env.ID, msg)
 		}
@@ -115,7 +116,9 @@ func (g *Gateway) legacy(w *clientWriter, r *http.Request, env mcpmessage.Envelo
 		w.WriteHeader(http.StatusAccepted)
 		return
 	case mcpmessage.KindResponse: // to an upstream's request relayed on one of its POST streams
-		g.answerUpstream(w, r, st, env.ID, msg)
+		if !refusedAmbiguous(w, env, msg) {
+			g.answerUpstream(w, r, st, env.ID, msg)
+		}
 		return
 	}
 	var p struct {
@@ -124,6 +127,9 @@ func (g *Gateway) legacy(w *clientWriter, r *http.Request, env mcpmessage.Envelo
 	_ = json.Unmarshal(msg, &p) // Parse has read it
 	if g.c.Read != nil {
 		g.c.Read(r, env.Method, bodyName(env.Method, p.Params))
+	}
+	if refusedAmbiguous(w, env, msg) {
+		return
 	}
 	if env.Method == "server/discover" || env.Method == mcpmessage.MethodListen { // 2026-07-28 methods: this client's initialize discovered, its GET stream listens
 		writeJSON(w, http.StatusOK, answer.Error(env.ID, mcpmessage.CodeMethodNotFound, "Method not found"))
