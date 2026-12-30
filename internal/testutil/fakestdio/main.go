@@ -8,7 +8,8 @@
 //	closestdin    close stdin, print "closed", then hang: a write to the process then fails
 //	child         start a grandchild in the same process group, print its PID
 //	detach        start a grandchild in its own session (outside the group), print its PID
-//	rawsyscall N  make system call N with every argument invalid (all bits set), print its errno
+//	rawsyscall N [ARG...]  make system call N, print its errno. An ARG is an integer, or @W,W,... for
+//	              a pointer to those words; an argument not given is invalid (all bits set)
 //	detachtree    start a grandchild in its own session that starts a great-grandchild in another,
 //	              print both PIDs
 //	block         print "blocking", then never read stdin again
@@ -66,12 +67,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func main() {
@@ -245,15 +248,8 @@ func main() {
 			reply(askTokenAt(arg))
 		case "nonewprivs":
 			reply(noNewPrivs())
-		case "rawsyscall": // the call numbered arg, every argument invalid; answers its errno
-			nr, err := strconv.ParseUint(arg, 0, 32) // every call number, x32's included, fits 32 bits
-			if err != nil {
-				reply("error " + err.Error())
-				continue
-			}
-			const bad = ^uintptr(0)
-			_, _, e := syscall.Syscall6(uintptr(nr), bad, bad, bad, bad, bad, bad)
-			reply(strconv.Itoa(int(e)))
+		case "rawsyscall":
+			reply(rawSyscall(strings.Fields(arg)))
 		case "kill":
 			pid, err := strconv.Atoi(arg)
 			if err == nil {
@@ -274,6 +270,35 @@ func main() {
 		reply("stdin closed")
 		hang()
 	}
+}
+
+// rawSyscall makes the system call the "rawsyscall" command describes and answers its errno.
+func rawSyscall(fields []string) string {
+	const bad = ^uintptr(0)
+	a := [7]uintptr{bad, bad, bad, bad, bad, bad, bad} // the number, then the arguments
+	if len(fields) == 0 || len(fields) > len(a) {
+		return "error want a call number and up to six arguments"
+	}
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	for i, f := range fields {
+		list, isPointer := strings.CutPrefix(f, "@")
+		var words []uintptr
+		for _, w := range strings.Split(list, ",") {
+			v, err := strconv.ParseUint(w, 0, strconv.IntSize)
+			if err != nil {
+				return "error " + err.Error()
+			}
+			words = append(words, uintptr(v))
+		}
+		a[i] = words[0]
+		if isPointer {
+			pin.Pin(&words[0])
+			a[i] = uintptr(unsafe.Pointer(&words[0])) //nolint:gosec // G103: the call reads the words, which stay pinned
+		}
+	}
+	_, _, e := syscall.Syscall6(a[0], a[1], a[2], a[3], a[4], a[5], a[6])
+	return strconv.Itoa(int(e))
 }
 
 // readN serves -readn: it waits for SIGUSR1, reads exactly n bytes of stdin, says so on stderr,

@@ -85,10 +85,18 @@ What changed in each byward release, for the operators who run it. The format fo
   `uvx`. A server that runs `git init`, `git clone` or `python -m venv`, or copies files with their
   modes or times, gets the same error, and a 32-bit or x32 program is killed. Where the container's seccomp
   profile refuses the `seccomp` system call, `BYWARD_STDIO_ISOLATION=on` now stops startup, and under
-  `auto` no process can start. The start line `stdio upstream processes are isolated with Landlock
+  `auto` no process can start, whatever the setting below is. The start line `stdio upstream processes are isolated with Landlock
   (ABI N)` goes on to name the filter, so a log search for the whole old line no longer matches. The way out, per upstream, is
-  `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, which turns off only this filter, with a warning at
-  every start. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
+  `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, which turns off only the metadata part of the filter, with a
+  warning at every start. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-process-cannot-change-file-metadata).
+- **An isolated stdio process can no longer change another process's limits or priority, so a server that binds its threads to CPUs can fail to start** ([#1332](https://github.com/byward-dev/byward/pull/1332), [#1298](https://github.com/byward-dev/byward/issues/1298)).
+  Isolation stopped signals, but a process could still change the resource limits, priority, scheduling, CPU
+  affinity and I/O priority of byward and of other users' processes, which could slow or end them. The isolation
+  launcher's seccomp filter now refuses that with `EPERM`, also where file metadata changes are allowed. A
+  process may still change its own, as process 0. One that names its own PID, such as `renice -p $$`, or its
+  threads is refused: with OpenMP and `OMP_PROC_BIND`, `OMP_PLACES` or `GOMP_CPU_AFFINITY` set, a server can
+  exit with `libgomp: Thread creation failed`. The way out, per upstream, is to unset them, or to turn its
+  isolation off. See [upgrading](docs/how-to/upgrade.md#v010-an-isolated-stdio-server-that-binds-its-threads-to-cpus-can-fail-to-start).
 - **A control or formatting character in a name or an identifier stops startup** ([#1275](https://github.com/byward-dev/byward/pull/1275), [#1259](https://github.com/byward-dev/byward/issues/1259)).
   `BYWARD_RESOURCE_NAME` (and a resource's `resource-name`), `BYWARD_OIDC_CLIENT_ID`,
   `BYWARD_OIDC_CLIENT_KEY_ID`, `BYWARD_OIDC_AUDIENCE`, the subject, roles and groups claim settings,

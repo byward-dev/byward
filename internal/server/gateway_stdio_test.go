@@ -15,6 +15,7 @@ import (
 	"github.com/byward-dev/byward/internal/gateway"
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/testutil/fakeidp"
+	"github.com/byward-dev/byward/internal/testutil/landlockhost"
 	"github.com/byward-dev/byward/internal/testutil/logsink"
 	"github.com/byward-dev/byward/internal/token"
 )
@@ -105,12 +106,8 @@ func TestAGatewayStdioUpstreamReachesOnlyItsOwnSecretsAndDownstreamToken(t *test
 	if runtime.GOOS != "linux" {
 		return // the files below are Landlock's (ADR-0003 as amended for #182), Linux only
 	}
-	if _, err := isolation.ABI(); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Landlock is unavailable on this CI runner (%v); invariant 24 needs it", err)
-		}
-		t.Skipf("Landlock is unavailable here: %v", err)
-	}
+	_, err := isolation.ABI()
+	landlockhost.Require(t, err)
 	dirA, dirB := filepath.Dir(envA["HOME"]), filepath.Dir(envB["HOME"]) // isolation sets HOME inside the session directory
 	envFileB := filepath.Join(filepath.Dir(e.cfg.ResourcesFile), "b.env")
 	if _, err := os.Stat(envFileB); err != nil { // byward reads it: the probe below must name it

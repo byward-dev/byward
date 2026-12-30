@@ -222,9 +222,11 @@ seccomp profile. A confined process reaches only:
 | each path in `BYWARD_STDIO_ISOLATION_PATHS` | read and execute; with `:rw`, also write |
 
 Everything else is denied, so the process cannot read another process's `{session_dir}`,
-environment, file descriptors or memory, nor byward's keys, store and secret files. A seccomp filter
+environment, file descriptors or memory (System V shared memory excepted, below), nor byward's keys,
+store and secret files. A seccomp filter
 refuses every change to a file's mode, owner, times and extended attributes with "operation not
-permitted" (`EPERM`), the process's own files included (#1183). The network is not restricted. Every
+permitted" (`EPERM`), the process's own files included (#1183). It also refuses changing another
+process's limits, priority, scheduling, CPU affinity or I/O priority, byward's included (#1298). The network is not restricted. Every
 process gets a `{session_dir}`, with `HOME` and `TMPDIR` inside it, so the env file may not set
 `HOME` or `TMPDIR`.
 
@@ -250,11 +252,24 @@ runs, in `{session_dir}` too:
 | Node's `fs.copyFile`, `fs.cp`, `fs.utimes`, `fs.chmod` | `fs.writeFile` with a `mode`, `fs.rename`, `fs.mkdtemp` |
 | `cp -p`, `cp -a`, `tar -x`, `touch` of an existing file, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
 
+A process changes its own limits and priority only when it names itself as process 0, as `nice`, `ionice`,
+`taskset`, `ulimit` and Python's `os.nice` do. By its own PID it is refused: `renice -p $$`,
+`psutil.Process().nice(5)`, `os.setpriority(os.PRIO_PROCESS, os.getpid(), 5)`. The same goes for a child
+named by its PID, and for a thread named by its ID: `pthread_setschedparam`, or starting a thread with its own
+scheduling policy. `prlimit --pid $$ --nofile` and psutil's `rlimit` fail even when they only read a limit.
+
+A server that binds its threads to CPUs names each thread by its ID, so that is refused too, with file
+metadata allowed as well. With OpenMP (scikit-learn, for example) and `OMP_PROC_BIND`, `OMP_PLACES` or
+`GOMP_CPU_AFFINITY` set, it can exit with `libgomp: Thread creation failed: Operation not permitted`: unset
+them for that upstream. If it must bind its threads, the only way is `stdio-isolation` `off` for that upstream,
+which gives up all of the isolation. onnxruntime works, but logs `pthread_setaffinity_np failed` for each
+thread unless you set its `intra_op_num_threads`.
+
 A 32-bit or x32 program is killed at its first system call. Fix the server first where you can: build
 the venv or the clone in the image. If it must change file metadata while it runs, set
 `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, or `"stdio-isolation-file-metadata": "allow"` for that one
-resource or gateway upstream in the resources file. All of the above then works, and the process still
-opens only the paths above. But it can change the mode and times of files it cannot open:
+resource or gateway upstream in the resources file. Everything in the table's left column then works, and the process still
+opens only the paths above and changes no other process's limits or priority. But it can change the mode and times of files it cannot open:
 
 - byward's keys and secret files: readable to other users of the machine, or unreadable to byward, whose
   next start then fails;
@@ -267,11 +282,19 @@ system". Where byward cannot write to the directory above the keys either, set
 nothing.
 
 The filter needs the `seccomp` system call, which Docker's default profile allows. Where a container's
-profile refuses it, no process can start, except with file metadata allowed: startup warns, `doctor`
+profile refuses it, no process can start, with file metadata allowed too: startup warns, `doctor`
 fails, and `on` refuses to start.
 
+**Shared memory and other IPC stay open.** Isolation does not cover System V shared memory, semaphores and
+message queues, removing POSIX message queues, or kernel keyrings (#1340). A process can read and change another process's
+System V shared memory, another user's included, and remove the rest. Docker's default seccomp profile refuses
+the keyring calls. byward uses none of these. If a server does, give that upstream a container or a system
+user of its own, with its own byward or as an HTTP upstream. That separates it from other upstreams, not
+its own users from each other: don't let it keep one user's data there.
+
 **Descendants outside the process group.** byward stops a process's group, so a descendant that
-starts its own session (`setsid`) or group outlives the stop of its process. On Linux byward is a
+starts its own session (`setsid`) or group outlives the stop of its process. So does a process that joins
+byward's own group (#1327). On Linux byward is a
 child subreaper: such a descendant becomes byward's child when its parent ends, and byward's
 shutdown kills it (#1183). Until the shutdown it keeps running. At the shutdown's deadline, or on a
 second stop signal, byward tries for 100 ms and can miss one. A descendant that keeps starting a child

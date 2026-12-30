@@ -304,6 +304,7 @@ in the issue's Evidence section.
 | byward's fds | READ; ATTACH | **closed** | **closed** | `pidfd_getfd` only |
 | byward's memory | ATTACH | **closed** | **closed** | **closed** (byward is the parent, not a descendant) |
 | Writing outside its own `{session_dir}` (and the `:rw` extra paths) | filesystem | **closed** for contents; `truncate(2)` only from ABI 3; metadata by the seccomp filter (amendment 2026-12-28) | no | no |
+| Changing another process's limits, priority, scheduling, CPUs or I/O priority, byward's included | same uid | **closed** by the seccomp filter, not Landlock (amendment 2026-12-30) | no | no |
 | Another process's token socket | `connect(2)`, then the descendant check | refused from ABI 9; the descendant check refuses on every host | no | no |
 | Signals to byward or another process | `kill_ok_by_cred` | **closed** from ABI 6 | no | no |
 
@@ -322,6 +323,16 @@ Left open by every layer:
   ioctls need the file open, so byward's keys and another user's `{session_dir}` stay out of reach;
   `file_setattr(2)` (Linux 6.17), which sets the same flags by path, is refused. The immutable and
   append-only flags need `CAP_LINUX_IMMUTABLE`.
+- **System V IPC, POSIX message queues and kernel keyrings of the same uid.** Landlock has no rule for
+  them (it does refuse opening a POSIX message queue), and the seccomp filter does not refuse their
+  calls. Measured under the launcher as uid 65532 (2026-12-30): a process reads and writes another
+  process's System V shared memory segment, and removes its segments, semaphores and message queues,
+  System V and POSIX. Without Docker's default seccomp profile, which refuses the keyring calls, it also
+  revokes the uid's user keyring and the session keyring; reading a key was not tested. byward uses none
+  of these; a server that does shares them with other processes of byward's uid. Ref #1340.
+- **A process that joins byward's own process group**, which byward's stop of it then misses. The
+  filter allows `setpgid`, as a shell with job control puts its jobs in groups with it, and the filter
+  can't tell those from byward's. Ref #1327.
 - **A descendant that leaves its process group** (`setsid`, `setpgid`), until byward shuts down.
   byward kills process groups (`kill(-pid)`), so the idle stop and every other stop of its process
   leave it running, outside the process caps. It stays in its process's Landlock domain, so it reads
@@ -476,11 +487,11 @@ amendment closes the first and, at shutdown, the second.
 
    So the refusal is a default with a way out, per upstream: `stdio-isolation-file-metadata`, `refuse`
    or `allow`. Without it, the only way to run such a server would be `stdio-isolation` `off`, which
-   gives up Landlock too. `allow` installs no filter at all, as nothing in the rest of it does
-   anything on its own: `io_uring_setup` is refused only because io_uring sets extended attributes,
-   and another ABI's calls kill the process only because their numbers would pass the refusals.
-   io_uring's file opens go through Landlock either way. Such an upstream also starts where a
-   container's profile refuses `seccomp(2)`. Landlock, `no_new_privs` and the reaper stay the same.
+   gives up Landlock too. Until the amendment of 2026-12-30, `allow` installed no filter at all, and such an
+   upstream also started where a container's profile refuses `seccomp(2)`. Nothing in the rest of the filter
+   did anything on its own: `io_uring_setup` was refused only because io_uring sets extended attributes,
+   and another ABI's calls killed the process only because their numbers would pass the refusals.
+   io_uring's file opens go through Landlock either way. Landlock, `no_new_privs` and the reaper stay the same.
    The cost: its processes can change the mode and times of every file of byward's uid they can name,
    without being able to open it. They can make byward's keys and secret files readable to other users
    of the machine, or unreadable to byward, whose next start then fails; and they can do the same to
@@ -575,3 +586,35 @@ Of two silent calls the second is still timed out, as before.
 - **The gateway keeps reading a waiting call's stream and answers pings only** — rejected: more state per
   waiting call, and it leaves the ping with nothing in flight.
 - **byward answers every ping in direct mode too** — rejected: the client would no longer see them.
+
+## Amendment 2026-12-30 (calls that change another process, #1298)
+
+Isolation was said to keep a process from disturbing byward or another user's process. It covered
+signals only (Landlock ABI 6). The kernel lets a process change the resource limits, priority, scheduling
+policy, CPU affinity and I/O priority of any process of its uid, and Landlock has no hook there.
+
+1. **The seccomp filter refuses those calls on another process**, with `EPERM`: `prlimit64`,
+   `sched_setscheduler`, `sched_setparam`, `sched_setattr`, `sched_setaffinity`, `setpriority` and
+   `ioprio_set`. They pass only with PID 0, which is the caller itself. `setpriority` and `ioprio_set` also
+   take a process group or a user, which is refused, as either can hold other processes. Reading another
+   process's limits with `prlimit64` is refused too.
+2. **A process that names itself by its own PID is refused.** A filter sees numbers, not whose they are.
+   It could allow the launcher's PID, but a descendant that outlives the process keeps the filter, and the
+   PID can by then be another process's. So `renice -p $$`, Python's `os.setpriority` with `os.getpid()`,
+   `psutil.Process().nice(5)` and a thread's change by its thread ID (`pthread_setaffinity_np`) fail. glibc
+   also uses the thread ID to start a thread with a CPU affinity, so that start fails: a program that
+   binds its OpenMP threads (`OMP_PROC_BIND`, `OMP_PLACES`, `GOMP_CPU_AFFINITY`) ends with "Thread
+   creation failed". Unset, the same program works. Answering such a call with success without doing it was rejected: a
+   program would then rely on a setting it does not have. `nice`,
+   `ionice`, `taskset`, `chrt` and `prlimit` in front of a command, `ulimit`, `os.nice`,
+   `os.sched_setaffinity(0, …)` and Node's `os.setPriority(5)` work.
+3. **It holds with `stdio-isolation-file-metadata` `allow` too.** That setting is about files. The filter
+   then leaves out the metadata calls and `io_uring_setup`, and keeps the rest: a call of another ABI
+   still kills the process. So such an upstream also needs `seccomp(2)`, and where a container's profile
+   refuses it, no process can start under `auto` and `on` refuses to start, as for any other upstream.
+
+The other calls that act on a process by PID or pidfd were checked in Linux 6.18's source and, where the
+test kernel has them, by calling them: `kill` and its variants are Landlock's signal scope; `ptrace`,
+`process_vm_writev`, `process_madvise`, `move_pages`, `migrate_pages`, `pidfd_getfd`, `kcmp` and core
+scheduling (`PR_SCHED_CORE`) pass a ptrace check, which Landlock refuses; and `/proc` is read-only to the
+process. `setpgid` stays allowed (above).

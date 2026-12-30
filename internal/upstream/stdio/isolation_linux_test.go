@@ -4,6 +4,7 @@ package stdio
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,21 +14,19 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/byward-dev/byward/internal/isolation"
 	"github.com/byward-dev/byward/internal/testutil/faketokensocket"
+	"github.com/byward-dev/byward/internal/testutil/landlockhost"
 	"github.com/byward-dev/byward/internal/tokensocket"
 )
 
-// requireLandlock skips without Landlock, except on CI, whose runner has it: there the isolation
-// tests must run, not pass by skipping.
+// requireLandlock ends a test on a host without Landlock, as landlockhost.Require says.
 func requireLandlock(t *testing.T) {
 	t.Helper()
-	if _, err := isolation.ABI(); err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Landlock is unavailable on this CI runner (%v); the isolation tests need it", err)
-		}
-		t.Skipf("Landlock is unavailable here: %v", err)
-	}
+	_, err := isolation.ABI()
+	landlockhost.Require(t, err)
 }
 
 // fakeRule lets an isolated process run the fake upstream, which is built outside the default
@@ -214,6 +213,92 @@ func TestTheFilterRefusesEachMetadataCallWithEPERM(t *testing.T) {
 	}
 	if got := call(t, p, "rawsyscall "+strconv.Itoa(syscall.SYS_GETPID)); got != "0" { // an allowed call still runs
 		t.Errorf("getpid under isolation: errno %s, want 0", got)
+	}
+}
+
+// processCalls are the calls that change a process's limits, priority, scheduling, CPUs or I/O priority
+// (#1298), as rawsyscall lines with its PID for %d. Each sets a value any process may move to, whatever
+// it starts with: nice 19, a limit of 0.
+var processCalls = map[string]string{
+	"prlimit64":          fmt.Sprintf("%d %%d %d @0,0 0", unix.SYS_PRLIMIT64, unix.RLIMIT_MSGQUEUE),
+	"setpriority":        fmt.Sprintf("%d %d %%d 19", unix.SYS_SETPRIORITY, unix.PRIO_PROCESS),
+	"sched_setscheduler": fmt.Sprintf("%d %%d %d @0", unix.SYS_SCHED_SETSCHEDULER, unix.SCHED_BATCH),
+	"sched_setparam":     fmt.Sprintf("%d %%d @0", unix.SYS_SCHED_SETPARAM),
+	"sched_setattr":      fmt.Sprintf("%d %%d @%d,0,19,0,0,0 0", unix.SYS_SCHED_SETATTR, 48|unix.SCHED_BATCH<<32), // size and policy, flags, nice
+	"sched_setaffinity":  fmt.Sprintf("%d %%d 8 @%d", unix.SYS_SCHED_SETAFFINITY, uint64(1<<64-1)),
+	"ioprio_set":         fmt.Sprintf("%d 1 %%d %d", unix.SYS_IOPRIO_SET, 2<<13|7), // one process, best effort, lowest
+}
+
+// An isolated process changes its own limits, priority, scheduling, CPUs and I/O priority as process 0,
+// and by no PID, its own included: not another user's process, not byward, not its process group's or
+// its user's (#1298). So too where its upstream may change file metadata. The control: without isolation
+// the same calls change another user's process.
+func TestAnIsolatedProcessChangesNoOtherProcesssLimitsOrPriority(t *testing.T) {
+	limitAndNice := func(t *testing.T, pid int) string {
+		t.Helper()
+		var lim unix.Rlimit
+		if err := unix.Prlimit(pid, unix.RLIMIT_MSGQUEUE, nil, &lim); err != nil {
+			t.Fatal(err)
+		}
+		prio, err := unix.Getpriority(unix.PRIO_PROCESS, pid) // 20 - nice
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("limit %d nice %d", lim.Cur, 20-prio)
+	}
+	on := func(call string, pid int) string { return "rawsyscall " + fmt.Sprintf(call, pid) }
+	eperm := strconv.Itoa(int(syscall.EPERM))
+
+	plain := newHarness(t, nil)
+	a, b := plain.get(t, "a1", alice), plain.get(t, "b1", bob)
+	for name, c := range processCalls {
+		if got := call(t, a, on(c, b.PID())); got != "0" {
+			t.Fatalf("without isolation, %s on bob's process: errno %s; the probe proves nothing", name, got)
+		}
+	}
+	if got := limitAndNice(t, b.PID()); got != "limit 0 nice 19" {
+		t.Fatalf("without isolation, bob's process has %q; the probe proves nothing", got)
+	}
+
+	for _, metadata := range []bool{false, true} {
+		t.Run(fmt.Sprintf("file metadata allowed %v", metadata), func(t *testing.T) {
+			h := isolatedHarness(t, func(c *Config) { c.Isolation.AllowFileMetadata = metadata })
+			a, b := h.get(t, "a1", alice), h.get(t, "b1", bob)
+			before := map[string]string{"bob's process": limitAndNice(t, b.PID()), "byward": limitAndNice(t, os.Getpid())}
+			pids := map[string]int{"bob's process": b.PID(), "byward": os.Getpid()}
+			for name, c := range processCalls {
+				for whose, pid := range pids {
+					if got := call(t, a, on(c, pid)); got != eperm {
+						t.Errorf("%s on %s: errno %s, want EPERM", name, whose, got)
+					}
+				}
+				if got := call(t, a, on(c, 0)); got != "0" {
+					t.Errorf("%s on itself: errno %s, want it allowed", name, got)
+				}
+				// The filter cannot tell the caller's own PID from another's.
+				if got := call(t, a, on(c, a.PID())); got != eperm {
+					t.Errorf("%s on its own PID: errno %s, want EPERM", name, got)
+				}
+			}
+			for whose, pid := range pids {
+				if got := limitAndNice(t, pid); got != before[whose] {
+					t.Errorf("%s changed from %s to %s", whose, before[whose], got)
+				}
+			}
+			if got := limitAndNice(t, a.PID()); !strings.HasPrefix(got, "limit 0 ") { // its nice is per thread
+				t.Errorf("the process's own %s, want limit 0", got)
+			}
+			for name, c := range map[string]string{ // each names more than the caller
+				"setpriority of its group": fmt.Sprintf("%d %d 0 0", unix.SYS_SETPRIORITY, unix.PRIO_PGRP),
+				"setpriority of its user":  fmt.Sprintf("%d %d 0 0", unix.SYS_SETPRIORITY, unix.PRIO_USER),
+				"ioprio_set of its group":  fmt.Sprintf("%d 2 0 %d", unix.SYS_IOPRIO_SET, 2<<13|4),
+				"ioprio_set of its user":   fmt.Sprintf("%d 3 %d %d", unix.SYS_IOPRIO_SET, os.Getuid(), 2<<13|4),
+			} {
+				if got := call(t, a, "rawsyscall "+c); got != eperm {
+					t.Errorf("%s: errno %s, want EPERM", name, got)
+				}
+			}
+		})
 	}
 }
 

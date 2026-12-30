@@ -82,7 +82,7 @@ Back up the store in any case: v0.10 migrates its schema.
 | set `BYWARD_APP_TOKENS=entra` | [repeat recent revocations](#v010-repeat-recent-revocations-of-app-only-callers) |
 | use an OIDC IdP or a preset | [when the IdP moves its keys](#v010-restart-byward-when-an-oidc-idp-moves-its-signing-keys) |
 | have an HTTP upstream | [X-Real-IP and similar headers](#v010-the-upstream-no-longer-gets-x-real-ip-and-similar-headers), [a query in its URL](#v010-a-query-or-fragment-in-the-upstream-url-stops-startup) |
-| have a stdio upstream | [file metadata](#v010-an-isolated-stdio-process-cannot-change-file-metadata) (`npx`, `uvx`), [nested](#v010-an-extra-path-inside-a-rw-extra-path-stops-startup) and [code](#v010-a-stdio-command-or-script-inside-a-rw-isolation-path-stops-startup) paths under `:rw` |
+| have a stdio upstream | [file metadata](#v010-an-isolated-stdio-process-cannot-change-file-metadata) (`npx`, `uvx`), [threads bound to CPUs](#v010-an-isolated-stdio-server-that-binds-its-threads-to-cpus-can-fail-to-start), [nested](#v010-an-extra-path-inside-a-rw-extra-path-stops-startup) and [code](#v010-a-stdio-command-or-script-inside-a-rw-isolation-path-stops-startup) paths under `:rw` |
 | use gateway mode | [the version probe](#v010-a-gateway-upstream-that-answers-the-version-probe-with-401-or-403-is-unavailable) |
 | set `BYWARD_OIDC_SUBJECT_CLAIM` | [the refused claims](#v010-a-subject-claim-that-does-not-name-one-user-stops-startup) |
 | have an unusual path in `BYWARD_PUBLIC_URL` | [the public URL's path](#v010-a-public-url-whose-path-no-resource-can-have-stops-startup) |
@@ -90,7 +90,7 @@ Back up the store in any case: v0.10 migrates its schema.
 | sign users in with Google and set `BYWARD_GATE_EMAIL_DOMAINS` | [hosted domains for a company](#v010-google-use-hosted-domains-for-a-company) |
 | set `BYWARD_CLIENT_DENYLIST` | [non-ASCII hosts](#v010-a-client-denylist-entry-with-a-non-ascii-host-stops-startup) |
 | have clients that register themselves with keys | [the size of a registration's keys](#v010-a-client-registering-with-large-keys-is-refused) |
-| run byward under a seccomp profile of your own | [the child subreaper](#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper) |
+| run byward under a seccomp profile of your own | [the child subreaper](#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper); with a stdio upstream, [the `seccomp` call](#v010-an-isolated-stdio-process-cannot-change-file-metadata) |
 | script the consent page | [the confirmation box](#v010-allow-needs-the-consent-pages-confirmation-box) |
 | alert on byward's records | [alerts and log searches](#v010-alerts-and-log-searches-to-check) |
 
@@ -195,16 +195,33 @@ its own files while it runs, or uses io_uring, gets the same error, in `{session
 | `cp -p`, `cp -a`, `tar -x`, `touch` of an existing file, `chmod` | `cp`, `mkdir`, `mv`, `sed -i`, writes |
 
 Try your server with v0.10 before you upgrade. A 32-bit or x32 program is killed at its first system
-call. If the container's seccomp profile refuses the `seccomp` system call and the setting below is not
-`allow`, `BYWARD_STDIO_ISOLATION=on` stops startup, and under `auto` byward starts but no upstream process
-can: startup warns and `doctor` fails. Docker's default profile allows the call.
+call. If the container's seccomp profile refuses the `seccomp` system call,
+`BYWARD_STDIO_ISOLATION=on` stops startup, and under `auto` byward starts but no upstream process
+can: startup warns and `doctor` fails. An upstream with
+`BYWARD_STDIO_ISOLATION_FILE_METADATA=allow` (below) needs a profile that allows the call too. Docker's
+default profile does.
 
 Build what the server needs, such as a venv or a clone, into the image. Where it must change file
 metadata while it runs, set `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow`, per resource or gateway upstream
 in a resources file (with isolation `off` it stops startup, as there is nothing to allow). Its processes stay
-isolated by Landlock, but can then change the mode and times of
+isolated by Landlock and cannot change other processes, but can then change the mode and times of
 byward's key and secret files and of other users' session directories
 ([what that means](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward)).
+
+## v0.10: an isolated stdio server that binds its threads to CPUs can fail to start
+
+Under stdio isolation (`BYWARD_STDIO_ISOLATION` `auto` with Landlock, or `on`), the seccomp filter also
+refuses changing another process's limits, priority, scheduling, CPU affinity or I/O priority, with
+"operation not permitted" (#1298). It does so with `BYWARD_STDIO_ISOLATION_FILE_METADATA=allow` too. A server
+may still change its own, as process 0, but one that names itself by a PID or thread ID is refused, as the
+filter cannot tell whose it is:
+
+- A server that binds its threads to CPUs, as OpenMP does with `OMP_PROC_BIND`, `OMP_PLACES` or
+  `GOMP_CPU_AFFINITY` set, can exit with `libgomp: Thread creation failed`. Unset them for that upstream, or
+  turn its isolation off.
+- `renice -p $$` and `psutil.Process().nice(5)` fail; `nice`, `taskset` and `ulimit` work.
+
+[More on what the filter refuses](stdio-upstream.md#7-isolate-processes-from-each-other-and-from-byward).
 
 ## v0.10: an extra path inside a `:rw` extra path stops startup
 
@@ -487,7 +504,7 @@ from ([observability](../reference/observability.md)):
 - **`app_token_rejected`** and `byward_app_tokens_total` have the new reason `too_old`: an app-only token issued
   29 hours ago or more that has not expired (#1295).
 - **`stdio upstream processes are isolated with Landlock (ABI N)`**, the start line, goes on to name
-  the seccomp filter (#1183).
+  the seccomp filter and what it refuses (#1183, #1298).
 
 ## v0.9.1: an http:// OTLP endpoint that asks for TLS stops startup
 

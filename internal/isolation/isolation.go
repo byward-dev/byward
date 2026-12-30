@@ -2,10 +2,11 @@
 // for #182). byward starts its own binary again as a launcher (LaunchArg): the launcher restricts
 // itself to the process's rules and then execs the upstream command, so the restriction is in place
 // before any of the command's code runs. After Landlock it installs a seccomp filter that refuses
-// changes to file mode, owner, times and extended attributes (#1183), unless told not to. The PID stays the same through
-// the exec. NonDumpable keeps those processes, and any other of byward's uid, out of byward's own
-// environment and memory (#786); ChildSubreaper makes byward the parent of the descendants they
-// leave behind (#1183).
+// changes to another process's limits, priority, scheduling and CPUs (#1298) and, unless told not to,
+// to file mode, owner, times and extended attributes (#1183). The PID stays the same through the exec.
+// NonDumpable keeps those processes, and any other of byward's uid, out of byward's own environment
+// and memory (#786); ChildSubreaper makes byward the parent of the descendants they leave behind
+// (#1183).
 package isolation
 
 import (
@@ -71,8 +72,8 @@ func DefaultRules() []Rule {
 	return rules
 }
 
-// allowMetadata, among the rules in Args, has the launcher install no seccomp filter. Without it the
-// launcher refuses metadata changes, so an argument lost on the way fails closed.
+// allowMetadata, among the rules in Args, has the launcher's seccomp filter let metadata changes
+// through. Without it the filter refuses them, so an argument lost on the way fails closed.
 const allowMetadata = "allow-file-metadata"
 
 // Args is the launcher's argument vector after its own program name: LaunchArg, the descriptor the
@@ -97,7 +98,7 @@ func Args(errFD int, metadata bool, rules []Rule, path string, argv []string) []
 // launch is a parsed launcher argument vector (Args, without LaunchArg).
 type launch struct {
 	errFD    int
-	metadata bool // the command may change file metadata: no seccomp filter
+	metadata bool // the command may change file metadata
 	rules    []Rule
 	path     string
 	argv     []string
@@ -185,7 +186,7 @@ const (
 	StepRule     = "rule"    // opening a rule's path, or landlock_add_rule
 	StepNoNew    = "nonewprivs"
 	StepRestrict = "restrict" // landlock_restrict_self
-	StepSeccomp  = "seccomp"  // installing the metadata filter (#1183)
+	StepSeccomp  = "seccomp"  // installing the seccomp filter (#1183, #1298)
 	StepExec     = "exec"     // execve of the command
 )
 

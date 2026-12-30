@@ -21,18 +21,21 @@ var metadataCalls = map[string]uint32{
 }
 
 // An x32 call carries x86-64's arch with bit 30 set in its number; the filter names only the 64-bit
-// numbers, so it kills the process rather than let one through (#1183).
+// numbers, so it kills the process rather than let one through (#1183), where file metadata may change
+// too (#1298).
 func TestTheFilterKillsAProcessThatMakesAnX32Call(t *testing.T) {
-	p := isolatedHarness(t, nil).get(t, "a1", alice)
-	if err := p.Send(context.Background(), []byte("rawsyscall "+strconv.Itoa(0x40000000|syscall.SYS_GETPID))); err != nil {
-		t.Fatal(err)
-	}
-	waitDone(t, p)
-	var ee *exec.ExitError
-	if !errors.As(p.Err(), &ee) {
-		t.Fatalf("the process ended with %v, want killed by SIGSYS", p.Err())
-	}
-	if ws, ok := ee.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGSYS {
-		t.Fatalf("the process ended with %v, want killed by SIGSYS", p.Err())
+	for _, metadata := range []bool{false, true} {
+		p := isolatedHarness(t, func(c *Config) { c.Isolation.AllowFileMetadata = metadata }).get(t, "a1", alice)
+		if err := p.Send(context.Background(), []byte("rawsyscall "+strconv.Itoa(0x40000000|syscall.SYS_GETPID))); err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, p)
+		var ee *exec.ExitError
+		if !errors.As(p.Err(), &ee) {
+			t.Fatalf("file metadata allowed %v: the process ended with %v, want killed by SIGSYS", metadata, p.Err())
+		}
+		if ws, ok := ee.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGSYS {
+			t.Fatalf("file metadata allowed %v: the process ended with %v, want killed by SIGSYS", metadata, p.Err())
+		}
 	}
 }

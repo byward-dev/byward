@@ -71,10 +71,13 @@ func isolationResults(findings []isolationFinding) []doctor.Result {
 	return out
 }
 
-// metadataFilter ends the pass line: Landlock handles no metadata rights at any ABI, so the
-// launcher's seccomp filter refuses changes to mode, owner, times and extended attributes (#1183),
-// and the line that says processes are isolated names it.
-const metadataFilter = "and a seccomp filter refuses changes to file mode, owner, times and extended attributes"
+// The end of the pass line, which names what the launcher's seccomp filter refuses, as Landlock covers
+// it at no ABI: changes to other processes (#1298) and, unless the upstream may make them, to file
+// metadata (#1183).
+const (
+	processFilter  = ", and a seccomp filter refuses changes to other processes' limits and priority"
+	metadataFilter = " and to file mode, owner, times and extended attributes"
+)
 
 // The ABI gaps of decision 8, each reported at every start where the running ABI leaves it open.
 var abiGaps = []struct {
@@ -141,11 +144,11 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			fix:     "run byward on a Linux kernel with Landlock (5.13 or later, with landlock in its LSM list), or set it to off to accept running without isolation (docs/how-to/stdio-upstream.md)"}}, nil
 	}
 	allowsMetadata := u.StdioIsolationFileMetadata == "allow"
-	var filterErr error
-	if !allowsMetadata {
-		filterErr = h.filter()
+	filterErr := h.filter()
+	fix := filterFix + ", or set " + modeName + " to off to accept running without isolation"
+	if allowsMetadata { // off refuses it
+		fix += ", and remove " + cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-file-metadata")
 	}
-	fix := filterFix + ", or set " + cfg.ValuesOfUpstream(u).NameAsGiven("stdio-isolation-file-metadata") + " to allow, which needs no filter"
 	if filterErr != nil && u.StdioIsolation == "on" {
 		return nil, nil, fmt.Errorf("%s is on, but %s: %s", modeName, filterRefused(filterErr), fix)
 	}
@@ -194,9 +197,9 @@ func planIsolation(cfg *config.Config, u *config.Upstream, h isolationHost) (*st
 			findings = append(findings, underDefault(o, d.Path, modeName))
 		}
 	}
-	first := isolationFinding{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + ")"}
+	first := isolationFinding{status: doctor.Pass, message: "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(abi) + ")" + processFilter}
 	if !allowsMetadata {
-		first.message += ", " + metadataFilter
+		first.message += metadataFilter
 	}
 	if filterErr != nil { // the launcher never runs a command without the filter
 		first = isolationFinding{status: doctor.Fail, setting: modeName, fix: fix + " (docs/how-to/stdio-upstream.md)",

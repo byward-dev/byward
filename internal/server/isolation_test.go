@@ -140,7 +140,7 @@ func TestTheRunningABIIsReportedWithEachGapItLeavesOpen(t *testing.T) {
 		if err != nil || iso == nil {
 			t.Fatalf("ABI %d: %v", c.abi, err)
 		}
-		pass := "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(c.abi) + "), and a seccomp filter refuses changes to file mode, owner, times and extended attributes"
+		pass := "stdio upstream processes are isolated with Landlock (ABI " + strconv.Itoa(c.abi) + "), and a seccomp filter refuses changes to other processes' limits and priority and to file mode, owner, times and extended attributes"
 		if findings[0].status != doctor.Pass || findings[0].message != pass {
 			t.Errorf("ABI %d: first finding %+v, want a pass naming the ABI and the seccomp filter", c.abi, findings[0])
 		}
@@ -782,7 +782,7 @@ func TestACommandOutsideTheRulesIsAddedUnderAutoAndRefusedUnderOn(t *testing.T) 
 }
 
 // Where seccomp(2) is refused the launcher starts nothing, as it never runs a command without its
-// filter (#1183): startup says so instead of the pass, and on refuses to start.
+// filter (#1183, #1298): startup says so instead of the pass, and on refuses to start.
 func TestARefusedSeccompFilterFailsThePlanNamingTheContainersProfile(t *testing.T) {
 	h := testHost(t, 9)
 	h.filter = func() error { return syscall.EPERM }
@@ -792,7 +792,7 @@ func TestARefusedSeccompFilterFailsThePlanNamingTheContainersProfile(t *testing.
 		t.Fatalf("auto: isolation %v, error %v; want a start that stays isolated", iso, err)
 	}
 	if f := findings[0]; f.status != doctor.Fail || f.setting != "BYWARD_STDIO_ISOLATION" || !strings.HasPrefix(f.message, "no stdio upstream process can start: ") ||
-		!strings.Contains(f.message, why) || !strings.Contains(f.fix, "allow the seccomp system call") || !strings.Contains(f.fix, "set BYWARD_STDIO_ISOLATION_FILE_METADATA to allow") {
+		!strings.Contains(f.message, why) || !strings.Contains(f.fix, "allow the seccomp system call") || !strings.Contains(f.fix, "set BYWARD_STDIO_ISOLATION to off") {
 		t.Errorf("auto: first finding %+v, want a failure naming the profile and the fix", f)
 	}
 	for _, f := range findings {
@@ -801,18 +801,19 @@ func TestARefusedSeccompFilterFailsThePlanNamingTheContainersProfile(t *testing.
 		}
 	}
 	if _, _, err := planIsolationFor(t, "on", h); err == nil || !strings.HasPrefix(err.Error(), "BYWARD_STDIO_ISOLATION is on, but ") || !strings.Contains(err.Error(), why) ||
-		!strings.Contains(err.Error(), "set BYWARD_STDIO_ISOLATION_FILE_METADATA to allow") {
-		t.Errorf("on: %v, want a refusal naming the profile and the setting that needs no filter", err)
+		!strings.Contains(err.Error(), "set BYWARD_STDIO_ISOLATION to off") {
+		t.Errorf("on: %v, want a refusal naming the profile and the way out, isolation off", err)
 	}
 	if _, findings, err := planIsolationFor(t, "off", h); err != nil || len(findings) != 1 || findings[0].status != doctor.Warn {
 		t.Errorf("off: %+v, %v; want only the off warning", findings, err)
 	}
 }
 
-// An upstream allowed to change file metadata has no seccomp filter (#1183): the plan warns, naming the
-// upstream, its setting and what it can do, claims no filter, and needs none, so a container that
-// refuses seccomp(2) does not stop it. Without Landlock there is no isolation for it to loosen.
-func TestAllowingFileMetadataIsAWarningNamingTheUpstreamAndNeedsNoFilter(t *testing.T) {
+// An upstream allowed to change file metadata (#1183): the plan warns, naming the upstream, its setting
+// and what it can do. Its processes still have the filter for changes to other processes (#1298), so the
+// pass names that part alone, and a container that refuses seccomp(2) stops them as it stops any
+// other's. Without Landlock there is no isolation for it to loosen.
+func TestAllowingFileMetadataIsAWarningNamingTheUpstreamAndKeepsTheRestOfTheFilter(t *testing.T) {
 	const can = "may change file metadata: its processes can make byward's key and secret files readable, or unreadable, to other users of this machine"
 	for _, mode := range []string{"auto", "on"} {
 		for _, allow := range []bool{true, false} {
@@ -824,15 +825,12 @@ func TestAllowingFileMetadataIsAWarningNamingTheUpstreamAndNeedsNoFilter(t *test
 			cmd := executable(t, "npx") // it installs at start: a warning only where the filter breaks that
 			u.Command, u.StdioIsolationPaths = []string{cmd}, []config.IsolationPath{{Path: filepath.Dir(cmd)}}
 			h := testHost(t, 9)
-			if allow {
-				h.filter = func() error { return syscall.EPERM }
-			}
 			iso, findings, err := planIsolation(cfg, u, h)
 			if err != nil || iso.AllowFileMetadata != allow {
 				t.Fatalf("%s, allow %v: isolation %+v, error %v", mode, allow, iso, err)
 			}
-			if findings[0].status != doctor.Pass || strings.Contains(findings[0].message, "seccomp") == allow {
-				t.Errorf("%s, allow %v: first finding %+v, want a pass that names the filter only where there is one", mode, allow, findings[0])
+			if f := findings[0]; f.status != doctor.Pass || !strings.Contains(f.message, "a seccomp filter refuses changes to other processes' limits and priority") || strings.Contains(f.message, "file mode") == allow {
+				t.Errorf("%s, allow %v: first finding %+v, want a pass that names what the filter refuses", mode, allow, f)
 			}
 			if len(findings) != 2 {
 				t.Fatalf("%s, allow %v: findings %+v, want the pass and one warning", mode, allow, findings)
@@ -840,6 +838,15 @@ func TestAllowingFileMetadataIsAWarningNamingTheUpstreamAndNeedsNoFilter(t *test
 			w := findings[1]
 			if named := w.setting == "BYWARD_STDIO_ISOLATION_FILE_METADATA" && strings.HasPrefix(w.message, "stdio upstream npx "+can); w.status != doctor.Warn || named != allow {
 				t.Errorf("%s, allow %v: warning %+v", mode, allow, w)
+			}
+			h.filter = func() error { return syscall.EPERM }
+			// The way out is off, which refuses to start beside allow: the fix names both.
+			const remove = ", and remove BYWARD_STDIO_ISOLATION_FILE_METADATA"
+			switch iso, findings, err := planIsolation(cfg, u, h); {
+			case mode == "on" && (err == nil || !strings.Contains(err.Error(), "the seccomp filter for upstream processes cannot be installed") || strings.Contains(err.Error(), remove) != allow):
+				t.Errorf("on, allow %v, without seccomp(2): %v, want a refusal", allow, err)
+			case mode == "auto" && (err != nil || iso == nil || findings[0].status != doctor.Fail || !strings.HasPrefix(findings[0].message, "no stdio upstream process can start: ") || strings.Contains(findings[0].fix, remove) != allow):
+				t.Errorf("auto, allow %v, without seccomp(2): isolation %+v, %+v, %v; want a failure that stays isolated", allow, iso, findings, err)
 			}
 		}
 	}
