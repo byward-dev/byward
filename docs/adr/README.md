@@ -25,7 +25,7 @@ ADR itself, with its issue. The last column lists both.
 | [0015](0015-access-gate.md) | Authorization: an access gate at login and refresh, no per-request denials | F12 | 2026-11-06 (slice 1.5); 2026-11-07 (#126); ADR-0014 (#64); ADR-0011 (#286); ADR-0035 (§1); ADR-0036 (Context, §1, §6) |
 | [0016](0016-identity-propagation.md) | Identity propagation: an RFC 9068 assertion for the upstream, strip then inject | F13 | 2026-11-07 (#151, #64); 2026-11-08 (#187, #207); 2026-11-14 (#330) |
 | [0017](0017-delegation-obo.md) | Delegation: proxy-side Entra On-Behalf-Of (v0.2, amended) | F14 | ADR-0029; ADR-0033; 2026-11-06 (release); 2026-11-07 (slice 4.2); 2026-11-08 (#195, #141) |
-| [0018](0018-hardening.md) | Hardening: Origin and Host checks, bounded HTTP, Rewrite-only proxying | F17 | ADR-0032 (§1–2); 2026-11-06 (OAuth rate limits; #102, #103, #105); 2026-11-07 (#167); 2026-11-14 (§13, invariants list moved); 2026-12-29 (#1203) |
+| [0018](0018-hardening.md) | Hardening: Origin and Host checks, bounded HTTP, Rewrite-only proxying | F17 | ADR-0032 (§1–2); 2026-11-06 (OAuth rate limits; #102, #103, #105); 2026-11-07 (#167); 2026-11-14 (§13, invariants list moved); 2026-12-29 (#1203); 2026-12-30 (#1305) |
 | [0019](0019-packaging.md) | Packaging: a signed container image and Linux binaries for servers | F19 | 2026-11-13 (#183, TLS) |
 | [0020](0020-configuration.md) | Configuration: flags and env, secrets from files, one registry | F18 | 2026-11-17 (#458, §6); ADR-0031 (§4, §6); ADR-0032 (§4); ADR-0035 (§3); ADR-0036 (§2, §3) |
 | [0021](0021-observability.md) | Observability: redacted logs, an audit stream, one request ID, telemetry off by default | F20 | 2026-11-06; ADR-0036 (§15) |

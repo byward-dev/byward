@@ -337,3 +337,28 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
 - The relay drops these headers on successful, failed and streamed answers; the wired gateway test
   pins the client-facing answer too. The body, status, content type and unrelated response headers
   remain relayed as before.
+
+## Amendment 2026-12-30 (upstream headers that steer a proxy in front of byward, #1305)
+
+- **§6 reverse proxy, outbound:** a reverse proxy, a CDN or a cache in front of byward takes some response
+  headers as instructions from byward, whoever wrote them. An upstream's are dropped, on every answer and
+  stream of a direct resource:
+
+  | Header | What a front proxy does with it | Source |
+  |---|---|---|
+  | any name ending in `-Cache-Control` | Obeys it before `Cache-Control`. RFC 9213 gives `CDN-Cache-Control` to all CDNs and lets each cache have a field of its own, so the ending is the rule, not a list of vendors: `Cloudflare-CDN-Cache-Control`, `Vercel-CDN-Cache-Control`, `Netlify-CDN-Cache-Control`, `Akamai-Cache-Control`, `X-LiteSpeed-Cache-Control` | [RFC 9213 §2](https://www.rfc-editor.org/rfc/rfc9213#section-2); [Cloudflare](https://developers.cloudflare.com/cache/concepts/cdn-cache-control/), [Vercel](https://vercel.com/docs/caching/cache-control-headers), [Netlify](https://docs.netlify.com/build/caching/caching-overview/), [Akamai](https://www.akamai.com/blog/news/targeted-cache-control) |
+  | `X-Accel-*`, but for `X-Accel-Buffering` | nginx: caching time (`-Expires`), an internal redirect (`-Redirect`), the send rate (`-Limit-Rate`), the charset (`-Charset`) | [nginx, `proxy_ignore_headers`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ignore_headers) |
+  | `X-Sendfile`, `X-Sendfile2`, `X-LIGHTTPD-*` | Apache's mod_xsendfile and lighttpd: serve a file instead of the answer; lighttpd: the send rate | [mod_xsendfile](https://tn123.org/mod_xsendfile/), [lighttpd](https://redmine.lighttpd.net/projects/lighttpd/wiki/X-LIGHTTPD-send-file), [its source](https://github.com/lighttpd/lighttpd1.4/blob/master/src/http-header-glue.c) |
+  | `X-Reproxy-*` | H2O and Perlbal: serve another URL or a file instead | [H2O](https://h2o.examp1e.net/configure/reproxy_directives.html), [Perlbal](https://metacpan.org/dist/Perlbal/view/doc/reproxying.txt) |
+  | `X-LiteSpeed-*` | LiteSpeed: serve another URI (`-Location`), purge, tag or vary its cache | [cache](https://docs.litespeedtech.com/lscache/devguide/controls/), [redirect](https://docs.litespeedtech.com/lsws/redirect/) |
+  | `Edge-Control`, `Cf-Edge-Cache` | Akamai, and Cloudflare's APO: whether and how long to cache | [Akamai](https://techdocs.akamai.com/property-mgr/docs/know-caching), [Cloudflare](https://developers.cloudflare.com/automatic-platform-optimization/get-started/verify-apo-works/) |
+  | `Surrogate-Key`, `Cache-Tag`, `Edge-Cache-Tag`, `Netlify-Cache-Tag`, `Netlify-Cache-ID`, `Vercel-Cache-Tag`, `xkey`; `Netlify-Vary` | Which purges reach the stored answer; what the cache key holds | [Fastly](https://www.fastly.com/documentation/reference/http/http-headers/Surrogate-Key/), [Cloudflare](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-tags/), [Google](https://cloud.google.com/cdn/docs/invalidating-cached-content), [Akamai](https://techdocs.akamai.com/property-mgr/docs/cache-tag), [Netlify](https://docs.netlify.com/build/caching/caching-overview/), [Vercel](https://vercel.com/docs/caching/cdn-cache/purge), [Varnish](https://github.com/varnish/varnish-modules/blob/main/src/vmod_xkey.vcc) |
+  | `X-Envoy-Immediate-Health-Check-Fail`, `-Ratelimited`, `-Upstream-Canary`, `-Decorator-Operation` | Envoy: takes byward out of load balancing, stops retrying, changes its statistics and its spans' names | [Envoy, headers consumed from upstream](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/router_filter) |
+  | `Refresh` | A browser goes to another URL, as with the redirects the relay already refuses | [MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Refresh) |
+
+- **`X-Accel-Buffering` still passes:** a streaming server turns nginx's buffering off with it, and it changes
+  nothing beyond its own answer. So does `Vary`, a standard field that stores nothing beside byward's `no-store`.
+- **A 1xx and a trailer never carried them:** the relay lets only `Link` and the sealed `Mcp-Session-Id` through on
+  a 1xx, and no trailer. A gateway resource writes its answers' headers itself.
+- **A header name the operator chose in the front proxy** can't be known here. nginx and Envoy can be told to
+  ignore or remove headers, and that stays the operator's to do for such a name.
