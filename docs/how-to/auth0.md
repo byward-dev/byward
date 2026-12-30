@@ -96,7 +96,9 @@ An empty access gate refuses to start with an OIDC IdP, so set at least one of:
   and `X-Byward-Roles` carry the same roles. Without `BYWARD_OIDC_ROLES_CLAIM`, byward reads the
   top-level `roles` claim, which Auth0 never sends, so every sign-in and every refresh is refused.
 - `BYWARD_GATE_EMAIL_DOMAINS`: verified email domains. A user whose email Auth0 has not verified is
-  refused with `reason` `email_domain`.
+  refused with `reason` `email_domain`. A verified address doesn't prove membership of a company, for
+  example when users sign in through Auth0's Google connection ([why](google.md#3-who-may-sign-in)):
+  gate on a role you assign for that.
 
 `BYWARD_OIDC_GROUPS_CLAIM` does the same for a groups claim an Action sets; that was not tested with
 Auth0. The gate lists are explained in [the access gate](access-gate.md).

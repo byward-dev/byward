@@ -191,7 +191,9 @@ startup log also lists every effective setting, with secrets shown as `<redacted
 | `BYWARD_GATE_ALLOW_EMPTY` | Allows an empty gate for an OIDC IdP, where anyone with an account could sign in. It has **no effect with Entra**. | Logged as a warning at every start |
 
 An empty access gate with single-tenant Entra is allowed: every user of the tenant can sign in. It
-is logged as a warning at every start.
+is logged as a warning at every start. So is a list of email domains alone with Google, unless it holds only
+`gmail.com`: a personal Google Account can have a verified address at a company's domain, and only the
+hosted domains (`hd`) limit sign-in to its Workspace ([Google](how-to/google.md#3-who-may-sign-in)).
 
 ## Ways to authenticate
 

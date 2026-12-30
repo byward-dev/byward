@@ -86,6 +86,7 @@ Back up the store in any case: v0.10 migrates its schema.
 | set `BYWARD_OIDC_SUBJECT_CLAIM` | [the refused claims](#v010-a-subject-claim-that-does-not-name-one-user-stops-startup) |
 | have an unusual path in `BYWARD_PUBLIC_URL` | [the public URL's path](#v010-a-public-url-whose-path-no-resource-can-have-stops-startup) |
 | pasted a client ID, claim, audience or resource name into a setting | [invisible characters](#v010-an-invisible-character-in-a-name-or-an-empty-query-in-a-url-stops-startup) |
+| sign users in with Google and set `BYWARD_GATE_EMAIL_DOMAINS` | [hosted domains for a company](#v010-google-use-hosted-domains-for-a-company) |
 | set `BYWARD_CLIENT_DENYLIST` | [non-ASCII hosts](#v010-a-client-denylist-entry-with-a-non-ascii-host-stops-startup) |
 | run byward under a seccomp profile of your own | [the child subreaper](#v010-a-seccomp-profile-must-let-byward-become-a-child-subreaper) |
 | script the consent page | [the confirmation box](#v010-allow-needs-the-consent-pages-confirmation-box) |
@@ -370,6 +371,73 @@ refuses tokens issued since the first run.
 
 **If you roll back to v0.9,** a revocation lasts only 61 minutes again. For a caller that must stay out, set
 `BYWARD_APP_TOKENS=off`, or list the other callers in `BYWARD_APP_CLIENT_IDS`, until its tokens have expired.
+
+## v0.10: Google: use hosted domains for a company
+
+Nothing stops, but the Google guide's old example was wrong for a company. With `BYWARD_IDP=google`,
+`BYWARD_GATE_EMAIL_DOMAINS=example.com` also admits a personal Google Account with a verified address at
+`example.com`, such as a former employee's ([why](google.md#3-who-may-sign-in)). byward now warns of it at
+every start (#1297). If your company uses Google Workspace:
+
+1. Add `BYWARD_GATE_HOSTED_DOMAINS=example.com`, your Workspace domain, and keep the old setting: a user must
+   then pass both. In a resources file, add `gate-hosted-domains` beside `gate-email-domains`. v0.9 has both
+   settings too, so you can do this before the upgrade. If your list also holds `gmail.com`, don't add it there: give
+   the company and the Gmail users [a resource each](google.md#3-who-may-sign-in).
+2. Restart byward and sign in with one Workspace account. If it is refused with `reason` `hosted_domain`, the
+   account's `hd` is another domain than the one you set.
+3. Everyone else stays signed in if they pass the new gate. A user who doesn't is refused at their next refresh,
+   and has to sign in again, where the gate refuses them too. The audit stream has `access_denied` with `reason`
+   `hosted_domain`; one with a `grant_id` is a refresh, so that user had access before.
+
+**Google's side is not tested with a Workspace account; byward's side is.** The gate reads `hd` again at every
+refresh, and byward's tests cover a refreshed ID token with the same `hd`, another one and none. The open question is
+whether Google puts `hd` in the ID token of a refresh:
+
+- Google's documentation says that a token refresh can return an ID token, but doesn't mention `hd` there
+  ([ID token payload](https://developers.google.com/identity/openid-connect/openid-connect#an-id-tokens-payload)).
+- In byward's run against Google with a Gmail account, the refreshed ID token carried `email` and `email_verified`,
+  since the email-domain gate let that refresh through. That it carries `hd` too is inferred from this, not seen.
+
+**Try it with one account first,** and keep it signed in for longer than an access token lives (1 hour by default).
+If `hd` were missing, every Workspace user would have to sign in again at each refresh. The audit stream would show
+a successful `login`, then `access_denied` with `reason` `hosted_domain` and the same `grant_id` at the first refresh.
+If you see that for users who are in your Workspace:
+
+1. Please [report it](https://github.com/byward-dev/byward/issues).
+2. Until it is fixed, remove `BYWARD_GATE_HOSTED_DOMAINS` and keep, or set, `BYWARD_GATE_EMAIL_DOMAINS`. For a resource,
+   do the same with its `gate-hosted-domains` and `gate-email-domains`: a company resource left with neither admits
+   everyone the proxy's own gate does, Gmail users included. **The risk:** personal
+   Google Accounts with an address at your domain are let in again, former employees' included. An app whose Audience
+   is **Internal** ([step 1](google.md#1-the-oauth-client)) limits sign-in to your organisation at Google meanwhile.
+
+`BYWARD_GATE_EMAIL_DOMAINS=gmail.com`, for Gmail users, needs no change.
+
+If you later remove the old email list, `byward check --offline --diff … --no-new-access` fails, since it can't
+know that the hosted domains admit fewer users: review the change, then save a new baseline
+([commands](../reference/commands.md#effective-access)). Adding the hosted domains passes.
+
+### From `BYWARD_IDP=oidc` with Google's issuer
+
+The hosted domains need `BYWARD_IDP=google`. Keep the same Google client:
+
+1. In the Google Cloud console, add the redirect URI `https://<public host>/callback/google` to the client,
+   beside `/callback/oidc`. Without it, every new sign-in fails at Google.
+2. Set `BYWARD_IDP=google`, add `BYWARD_GATE_HOSTED_DOMAINS` as above, and remove `BYWARD_OIDC_SCOPES` if you
+   set it only for Google. `BYWARD_OIDC_ISSUER` may stay.
+3. If your pipeline runs `byward check --offline --diff … --no-new-access`, it fails here, since another IdP counts
+   as new access: review the change, then save a new baseline.
+4. Restart byward, sign in once, then remove the old redirect URI.
+
+**What stays:** user keys (Google's `sub`) and remembered consents. **What changes:**
+
+- Users sign in again once, when their access token expires. Google gives a refresh token only for
+  `access_type=offline`, which plain `oidc` doesn't send, so those grants could never refresh. After the switch
+  they can.
+- Users see Google's own consent screen at every sign-in ([why](google.md#4-what-users-see)), and byward's names the
+  provider `Google` instead of `accounts.google.com`, unless `BYWARD_OIDC_NAME` is set.
+- `idp` is `google` instead of `oidc` in the audit stream and on the metrics: change alerts and dashboards that
+  select it.
+- A sign-in under way during the restart has to be started again.
 
 ## v0.10: alerts and log searches to check
 

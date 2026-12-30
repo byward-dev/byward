@@ -63,7 +63,7 @@ at the first sign-in and `byward doctor` checks it on demand.
 | `okta` | `https://<domain>/oauth2/<server>` | `profile email offline_access` | Only a custom authorization server issues tokens for the proxy; the org server (`https://<domain>`) is refused. With `private_key_jwt`, use `BYWARD_OIDC_CLIENT_KEY_ALG=RS256` or an EC key: Okta refuses PS256. Step by step: [okta.md](okta.md). |
 | `auth0` | `https://<tenant>.auth0.com/` | `profile email offline_access` | The issuer ends with a slash. Auth0 drops custom `roles` and `groups` claims: send roles under a namespaced claim and name it in `BYWARD_OIDC_ROLES_CLAIM`. Step by step: [auth0.md](auth0.md). |
 | `keycloak` | `https://<host>/realms/<realm>` | `profile email` | Enable "Client authentication" on the client. Step by step: [keycloak.md](keycloak.md). |
-| `oidc` | any | `profile email offline_access` | No quirks. |
+| `oidc` | any | `profile email offline_access` | No quirks. For Google, use `google`: only it can check the Workspace domain and get refresh tokens. `oidc` also asks for `offline_access`, which Google's discovery document doesn't list, so Google may refuse the sign-in. |
 
 **Google shows its consent screen at every sign-in.** Google returns a refresh token only on the
 first code exchange for a user and the proxy's app; without one, a grant cannot refresh, and the user
@@ -101,7 +101,9 @@ reuse. From each IdP's documentation, read on 2026-12-28:
 An OIDC IdP usually lets anyone with an account sign in, so an empty
 [access gate](access-gate.md) refuses to start unless `BYWARD_GATE_ALLOW_EMPTY=true`. Useful lists:
 
-- `BYWARD_GATE_EMAIL_DOMAINS`: verified email domains.
+- `BYWARD_GATE_EMAIL_DOMAINS`: verified email domains. The IdP decides what "verified" means, and an
+  address can outlive its owner's job. With `google`, use the next list for a company
+  ([why](google.md#3-who-may-sign-in)).
 - `BYWARD_GATE_HOSTED_DOMAINS` (`google` only): Google Workspace domains (`hd`). With exactly one
   domain the proxy also asks Google to show only that Workspace's accounts.
 - `BYWARD_GATE_ROLES` and `BYWARD_GATE_GROUPS`: they read the top-level `roles` and `groups` claims

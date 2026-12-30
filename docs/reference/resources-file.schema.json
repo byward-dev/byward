@@ -92,7 +92,7 @@
                 "type": "boolean"
               },
               "gate-email-domains": {
-                "description": "access gate: comma-separated domains of a verified email; oidc IdPs only, never Entra (docs/how-to/access-gate.md)",
+                "description": "access gate: comma-separated domains of a verified email; oidc IdPs only, never Entra; for a company on Google Workspace use BYWARD_GATE_HOSTED_DOMAINS, since a personal Google Account can have an address at any domain (docs/how-to/access-gate.md)",
                 "items": {
                   "minLength": 1,
                   "type": "string"
@@ -307,7 +307,7 @@
                 "type": "array"
               },
               "gate-email-domains": {
-                "description": "access gate: comma-separated domains of a verified email; oidc IdPs only, never Entra (docs/how-to/access-gate.md)",
+                "description": "access gate: comma-separated domains of a verified email; oidc IdPs only, never Entra; for a company on Google Workspace use BYWARD_GATE_HOSTED_DOMAINS, since a personal Google Account can have an address at any domain (docs/how-to/access-gate.md)",
                 "items": {
                   "minLength": 1,
                   "type": "string"

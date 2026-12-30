@@ -255,7 +255,8 @@ For Google, Okta, Keycloak, Auth0 or another OpenID Connect IdP ([OIDC how-to](o
       apply to both.
 - [ ] **A gate.** With an empty gate anyone with an account at the IdP could sign in, so the proxy
       refuses to start unless `BYWARD_GATE_ALLOW_EMPTY=true`. Gate on roles, groups, a verified email
-      domain or a Google Workspace domain ([access gate](access-gate.md)).
+      domain or a Google Workspace domain ([access gate](access-gate.md)). For a company, don't rely on
+      the email domain alone: with Google, use the Workspace domain ([why](google.md#3-who-may-sign-in)).
 - [ ] **A stable subject.** Keep `BYWARD_OIDC_SUBJECT_CLAIM` at `sub`. A claim users can change
       (`email`, `preferred_username`, `upn`, `name`) logs a warning at every start: someone could take
       over another user's grants by changing it.
