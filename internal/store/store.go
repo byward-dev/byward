@@ -33,7 +33,8 @@ var (
 	// the immediate predecessor of the current one. The store has already revoked the grant
 	// (ADR-0006 §4).
 	ErrReused = errors.New("store: refresh token reused")
-	// ErrFull: CreateClient found the cap of live client registrations reached (ADR-0008 §3).
+	// ErrFull: CreateClient found the cap of live client registrations reached, and too few of them
+	// never used to make room (ADR-0008 §3).
 	ErrFull = errors.New("store: client registrations full")
 	// ErrNoStore: an Open that must find an existing store (an operator command's) found none at the
 	// configured place, or one without byward's schema, and created, migrated and wrote nothing.
@@ -361,9 +362,14 @@ func (c Client) CheckNew() error {
 // Clients are dynamic client registrations, with a sliding expiry (ADR-0008 §3).
 type Clients interface {
 	// CreateClient stores c. An existing ID is ErrExists; an empty ID or Metadata, a non-zero
-	// UsedAt, or an ExpiresAt not after CreatedAt is ErrInvalid. When max > 0 and max clients with
-	// ExpiresAt after c.CreatedAt are already stored, it is ErrFull; the count and the insert are one
-	// atomic step, so concurrent registrations never exceed max.
+	// UsedAt, or an ExpiresAt not after CreatedAt is ErrInvalid. With max > 0 it caps the live clients
+	// (ExpiresAt after c.CreatedAt) at max, c included: while max or more are stored, it deletes the
+	// never used (UsedAt zero) that expires first (by ExpiresAt, then ID), so registrations nobody uses
+	// never keep a new client out (#1302). That is the oldest one, as every registration gets the same
+	// lifetime and only a use extends it; the expiry is what the stores index. A client marked used (UseClient) is never
+	// deleted for this: when too few unused ones are left to make room, it is ErrFull and nothing
+	// changes. The count, the deletion and the insert are one atomic step, so concurrent registrations
+	// never exceed max, nor delete a client a UseClient has marked used. max <= 0 is no cap.
 	CreateClient(ctx context.Context, c Client, max int) error
 	// Client returns the client, or ErrNotFound. It does not check ExpiresAt.
 	Client(ctx context.Context, id string) (Client, error)

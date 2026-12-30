@@ -30,6 +30,10 @@ access token keeps working until it expires, at most an hour ([one app](revoke-a
 - **Authentication:** `none` (the default) or `private_key_jwt` with `jwks` or `jwks_uri`, which
   is fetched through the SSRF guard. A client secret is never issued, and a registration asking for
   one is refused.
+- **Sizes:** a name of at most 100 bytes, at most 10 redirect URIs of 512 characters, a `jwks_uri` of
+  at most 512 characters, and a `jwks` of at most 16 KiB and 10 keys. The stored registration is at
+  most 28 KiB. A longer redirect URI is dropped, as any that fails the policy; anything else larger is
+  refused with 400, naming the field.
 - **Grants:** `authorization_code`, optionally `refresh_token`; `response_type` `code`. Scopes
   other than the proxy's scope and `offline_access` are dropped.
 - **No management endpoint** (RFC 7592): an app cannot read, change or delete its registration.
@@ -60,8 +64,8 @@ were observed against real Entra on 2026-11-06.
 | Control | Value |
 |---|---|
 | Rate limit | 30 registrations per minute per client address, at most 10 at once (IPv6 grouped by /64); over it, 429 with `Retry-After` ([rate limits](../reference/rate-limits.md)) |
-| Cap | 10,000 live registrations; over it, 503 `temporarily_unavailable` with `Retry-After: 60` |
-| Never used | deleted 24 h after registering if the app never redeemed a code |
+| Cap | 10,000 live registrations. At the cap, a new registration replaces the oldest one never used; when every one has been used, the answer is 503 `temporarily_unavailable` with `Retry-After: 60` |
+| Never used | deleted 24 h after registering if the app never redeemed a code, or earlier at the cap |
 | Lifetime | 90 days after the last use: every code redemption or refresh renews it, at most once a day |
 
 An expired or deleted registration is unknown: the sign-in page says the app is not registered,

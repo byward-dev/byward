@@ -1096,3 +1096,24 @@ func TestAReuseWhoseRevocationFailsReportsTheFailureAndKeepsTheGrant(t *testing.
 		t.Fatalf("consent after the failed reuse: %v, want it kept", err)
 	}
 }
+
+// Making room for a client at the cap reads the clients in order of expiry from their index, never
+// the whole table with its metadata (#1302).
+func TestMakingRoomForAClientReadsTheExpiryIndexInOrder(t *testing.T) {
+	s := openTemp(t)
+	rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+deleteUnusedSQL, 0, 1)
+	must(t, err)
+	defer func() { _ = rows.Close() }()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var step string
+		must(t, rows.Scan(&id, &parent, &unused, &step))
+		plan = append(plan, step)
+	}
+	must(t, rows.Err())
+	got := strings.Join(plan, "; ")
+	if !strings.Contains(got, "SEARCH clients USING INDEX clients_expires (expires_at>?)") || strings.Contains(got, "SCAN clients") || strings.Contains(got, "TEMP B-TREE FOR ORDER BY") {
+		t.Fatalf("query plan: %s", got)
+	}
+}

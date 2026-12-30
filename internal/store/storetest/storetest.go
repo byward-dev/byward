@@ -85,7 +85,9 @@ var runCases = []struct {
 	{"ConcurrentUseIsSafe", concurrentUseIsSafe},
 	{"ClientRoundTripsAsACopy", clientRoundTripsAsACopy},
 	{"ClientIDsAreUniqueAndIncompleteClientsInvalid", clientIDsAreUniqueAndIncompleteClientsInvalid},
-	{"CreateClientEnforcesTheCapOnLiveClients", createClientEnforcesTheCapOnLiveClients},
+	{"CreateClientAtTheCapDeletesTheOldestUnused", createClientAtTheCapDeletesTheOldestUnused},
+	{"CreateClientCountsOnlyLiveClientsTowardsTheCap", createClientCountsOnlyLiveClientsTowardsTheCap},
+	{"AClientMarkedUsedIsNotDeletedByAConcurrentRegistration", aClientMarkedUsedIsNotDeletedByAConcurrentRegistration},
 	{"ConcurrentCreateClientNeverExceedsTheCap", concurrentCreateClientNeverExceedsTheCap},
 	{"CreateGrantEvictsTheSubjectsOldestUnredeemedGrantPastTheCap", createGrantEvictsTheSubjectsOldestUnredeemedGrantPastTheCap},
 	{"CreateGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst", createGrantCountsLiveUnredeemedGrantsAndEvictsOldestFirst},
@@ -1221,41 +1223,156 @@ func clientIDsAreUniqueAndIncompleteClientsInvalid(t *testing.T, s store.Store) 
 	wantErr(t, "the refused client", err, store.ErrNotFound)
 }
 
-// Only clients that are still live at the new client's CreatedAt count towards the cap.
-func createClientEnforcesTheCapOnLiveClients(t *testing.T, s store.Store) {
-	old := client("dcr-old")
-	old.CreatedAt, old.ExpiresAt = t0.Add(-2*time.Hour), t0 // expired exactly at t0: not live
-	must(t, s.CreateClient(ctx, old, 2))
-	must(t, s.CreateClient(ctx, client("dcr-a"), 2))
-	must(t, s.CreateClient(ctx, client("dcr-b"), 2))
-	wantErr(t, "a third live client", s.CreateClient(ctx, client("dcr-c"), 2), store.ErrFull)
-	must(t, s.CreateClient(ctx, client("dcr-d"), 0)) // max 0: no cap
+// clientAt is client(id) registered n seconds after t0, for the same lifetime.
+func clientAt(id string, n int) store.Client {
+	c := client(id)
+	c.CreatedAt = c.CreatedAt.Add(time.Duration(n) * time.Second)
+	c.ExpiresAt = c.ExpiresAt.Add(time.Duration(n) * time.Second)
+	return c
 }
 
+// storedClients are those of ids the store still holds.
+func storedClients(t *testing.T, s store.Store, ids ...string) []string {
+	t.Helper()
+	var kept []string
+	for _, id := range ids {
+		_, err := s.Client(ctx, id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if err == nil {
+			kept = append(kept, id)
+		}
+	}
+	return kept
+}
+
+// At the cap, the oldest live client never used makes room for a new one; a used client never does
+// (#1302). Each case registers its clients without a cap, marks some used, and then registers dcr-new.
+func createClientAtTheCapDeletesTheOldestUnused(t *testing.T, s store.Store) {
+	longer := clientAt("dcr-a", 0)
+	longer.ExpiresAt = longer.ExpiresAt.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		stored []store.Client
+		used   []string
+		max    int
+		want   error
+		gone   []string
+	}{
+		"below the cap":                       {stored: []store.Client{clientAt("dcr-a", 0)}, max: 2},
+		"the oldest, not the first by ID":     {stored: []store.Client{clientAt("dcr-a", 2), clientAt("dcr-b", 1), clientAt("dcr-c", 3)}, max: 3, gone: []string{"dcr-b"}},
+		"the first to expire, though younger": {stored: []store.Client{longer, clientAt("dcr-b", 1)}, max: 2, gone: []string{"dcr-b"}},
+		"of the same age, the first by ID":    {stored: []store.Client{clientAt("dcr-b", 1), clientAt("dcr-a", 1)}, max: 2, gone: []string{"dcr-a"}},
+		"a used one stays, though older":      {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, used: []string{"dcr-a"}, max: 2, gone: []string{"dcr-b"}},
+		"all used":                            {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, used: []string{"dcr-a", "dcr-b"}, max: 2, want: store.ErrFull},
+		"over the cap":                        {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1), clientAt("dcr-c", 2)}, max: 2, gone: []string{"dcr-a", "dcr-b"}},
+		"over the cap, too few unused": {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1), clientAt("dcr-c", 2)}, used: []string{"dcr-b", "dcr-c"},
+			max: 2, want: store.ErrFull},
+		"no cap": {stored: []store.Client{clientAt("dcr-a", 0), clientAt("dcr-b", 1)}, max: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			must(t, s.Collect(ctx, t0.Add(365*24*time.Hour))) // the case before's clients expired
+			var want, ids []string
+			for _, c := range tc.stored {
+				must(t, s.CreateClient(ctx, c, 0))
+				ids = append(ids, c.ID)
+				if !slices.Contains(tc.gone, c.ID) {
+					want = append(want, c.ID)
+				}
+			}
+			for _, id := range tc.used {
+				must(t, s.UseClient(ctx, id, t0.Add(time.Minute), t0, 0))
+			}
+			err := s.CreateClient(ctx, clientAt("dcr-new", 60), tc.max)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err %v, want %v", err, tc.want)
+			}
+			if err == nil {
+				want = append(want, "dcr-new")
+			}
+			if got := storedClients(t, s, append(ids, "dcr-new")...); !slices.Equal(got, want) {
+				t.Fatalf("stored %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Only clients that are still live at the new client's CreatedAt count towards the cap, and an
+// expired one makes no room.
+func createClientCountsOnlyLiveClientsTowardsTheCap(t *testing.T, s store.Store) {
+	old := client("dcr-old")
+	old.CreatedAt, old.ExpiresAt = t0.Add(-2*time.Hour), t0 // expired exactly at t0: not live
+	must(t, s.CreateClient(ctx, old, 0))
+	must(t, s.CreateClient(ctx, client("dcr-a"), 2))
+	must(t, s.CreateClient(ctx, client("dcr-b"), 2))
+	all := []string{"dcr-old", "dcr-a", "dcr-b", "dcr-c"}
+	if got := storedClients(t, s, all...); !slices.Equal(got, all[:3]) {
+		t.Fatalf("stored %v, want %v: an expired client counts towards the cap", got, all[:3])
+	}
+	must(t, s.CreateClient(ctx, client("dcr-c"), 2))
+	if got, want := storedClients(t, s, all...), []string{"dcr-old", "dcr-b", "dcr-c"}; !slices.Equal(got, want) {
+		t.Fatalf("stored %v, want %v: a live client makes room, not the expired one", got, want)
+	}
+}
+
+// Concurrent registrations over a cap that used clients partly fill: every one succeeds, exactly max
+// clients are left, and the used ones are among them.
 func concurrentCreateClientNeverExceedsTheCap(t *testing.T, s store.Store) {
-	const n, max = 32, 5
+	const n, max, used = 32, 5, 2
+	var ids []string
+	for i := range used {
+		c := clientAt(fmt.Sprintf("dcr-used-%d", i), -60)
+		must(t, s.CreateClient(ctx, c, max))
+		must(t, s.UseClient(ctx, c.ID, t0, t0, 0))
+		ids = append(ids, c.ID)
+	}
 	errs := make([]error, n)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range n {
+		id := fmt.Sprintf("dcr-%d", i)
+		ids = append(ids, id)
 		wg.Go(func() {
 			<-start
-			errs[i] = s.CreateClient(ctx, client(fmt.Sprintf("dcr-%d", i)), max)
+			errs[i] = s.CreateClient(ctx, client(id), max)
 		})
 	}
 	close(start)
 	wg.Wait()
-	ok := 0
-	for _, err := range errs {
-		switch {
-		case err == nil:
-			ok++
-		case !errors.Is(err, store.ErrFull):
-			t.Fatalf("a registration failed with %v, want ErrFull", err)
-		}
+	must(t, errors.Join(errs...))
+	if got := storedClients(t, s, ids...); len(got) != max || !slices.Equal(got[:used], ids[:used]) {
+		t.Fatalf("stored %v, want exactly %d, %v among them", got, max, ids[:used])
 	}
-	if ok != max {
-		t.Fatalf("%d registrations stored, want exactly %d", ok, max)
+}
+
+// A use racing with the registration that would delete the client: a use that succeeds keeps it.
+func aClientMarkedUsedIsNotDeletedByAConcurrentRegistration(t *testing.T, s store.Store) {
+	for i := range 20 {
+		old, next := clientAt(fmt.Sprintf("dcr-%d-old", i), 2*i), clientAt(fmt.Sprintf("dcr-%d-new", i), 2*i+1)
+		must(t, s.CreateClient(ctx, old, 0))
+		var useErr, createErr error
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		calls := []func(){
+			func() { <-start; useErr = s.UseClient(ctx, old.ID, next.CreatedAt, old.ExpiresAt, 0) },
+			func() { <-start; createErr = s.CreateClient(ctx, next, i+1) }, // i used clients are left from the rounds before
+		}
+		if i%2 == 1 {
+			slices.Reverse(calls) // the one started last tends to run first
+		}
+		for _, call := range calls {
+			wg.Go(call)
+		}
+		close(start)
+		wg.Wait()
+		got := storedClients(t, s, old.ID, next.ID)
+		switch {
+		case useErr == nil && errors.Is(createErr, store.ErrFull) && slices.Equal(got, []string{old.ID}):
+		case errors.Is(useErr, store.ErrNotFound) && createErr == nil && slices.Equal(got, []string{next.ID}):
+			must(t, s.UseClient(ctx, next.ID, next.CreatedAt, next.ExpiresAt, 0))
+		default:
+			t.Fatalf("round %d: use %v, registration %v, stored %v", i, useErr, createErr, got)
+		}
 	}
 }
 

@@ -94,6 +94,7 @@ func TestRegistrationsThatBreakTheRulesAreRefused(t *testing.T) {
 		// The SSRF guard fetches only an https URL with a host, on port 443, so such a client could never
 		// authenticate.
 		"a jwks_uri with a port and no host": {`{` + ok + `,"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://:443/jwks"}`, ErrInvalidClientMetadata, "jwks_uri: must be an https URL with a host, on port 443, without user information or a fragment"}, // #625
+		"a jwks that is not an object":       {`{` + ok + `,"token_endpoint_auth_method":"private_key_jwt","jwks":[]}`, ErrInvalidClientMetadata, "jwks: idp: JWKS"},
 		"a jwks_uri on another port":         {`{` + ok + `,"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://app.example:8443/jwks"}`, ErrInvalidClientMetadata, "jwks_uri: must be an https URL with a host, on port 443, without user information or a fragment"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -159,14 +160,153 @@ func TestARegisteredClientNeverGetsTheJWTBearerGrant(t *testing.T) {
 	}
 }
 
+// At the cap, a registration never used makes room for a new one; once every one is in use, a new one
+// is refused as full (#1302).
 func TestRegistrationsAreCapped(t *testing.T) {
-	r := newDCR(memory.New(), newClock().Now, 1)
+	c := newClock()
+	st := memory.New()
+	r := newDCR(st, c.Now, 1)
 	body := []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`)
-	if _, err := r.Register(context.Background(), body); err != nil {
+	unused, err := r.Register(context.Background(), body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, err := r.Register(context.Background(), body)
+	if err != nil {
+		t.Fatalf("a registration while an unused one holds the last place: %v", err)
+	}
+	if _, err := r.Client(context.Background(), unused.ClientID); !errors.Is(err, ErrUnknownClient) {
+		t.Fatalf("the unused registration: err = %v, want ErrUnknownClient", err)
+	}
+	if err := st.UseClient(context.Background(), used.ClientID, c.Now(), c.Now(), 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Register(context.Background(), body); !errors.Is(err, ErrRegistrationsFull) {
-		t.Fatalf("err = %v, want ErrRegistrationsFull", err)
+		t.Fatalf("a registration while one in use holds the last place: err = %v, want ErrRegistrationsFull", err)
+	}
+	if _, err := r.Client(context.Background(), used.ClientID); err != nil {
+		t.Fatalf("the registration in use: %v", err)
+	}
+}
+
+// keyedRegistration is a private_key_jwt registration with the given member for its keys.
+func keyedRegistration(keys string) []byte {
+	return []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"],"token_endpoint_auth_method":"private_key_jwt",` + keys + `}`)
+}
+
+// jwksOf is a jwks member of n copies of a public key, padded to size bytes when that is not 0.
+func jwksOf(t *testing.T, n, size int) string {
+	t.Helper()
+	one := publicJWKS(t, newAuthEnv(t).cert)
+	key := strings.TrimSuffix(strings.TrimPrefix(one, `{"keys":[`), `]}`)
+	set := `{"keys":[` + strings.TrimSuffix(strings.Repeat(key+",", n), ",") + `]`
+	if size > 0 {
+		set += `,"pad":"` + strings.Repeat("x", size-len(set)-len(`,"pad":""}`)) + `"`
+	}
+	return `"jwks":` + set + "}"
+}
+
+// A new registration's keys are bounded, as its other fields are (#1302): at the limit it is stored,
+// one past it is refused with the field and the limit.
+func TestARegistrationsKeysAreBounded(t *testing.T) {
+	uri := func(n int) string {
+		const head = "https://app.example/"
+		return `"jwks_uri":"` + head + strings.Repeat("k", n-len(head)) + `"`
+	}
+	unread := `"jwks":{"keys":[` + strings.Repeat(`{"kty":"new"},`, MaxJWKSKeys) + strings.TrimPrefix(jwksOf(t, 1, 0), `"jwks":{"keys":[`)
+	for name, tc := range map[string]struct {
+		keys string
+		want string // the refusal; empty when accepted
+	}{
+		"a jwks_uri at the limit":              {keys: uri(512)},
+		"a jwks_uri over it":                   {keys: uri(513), want: "jwks_uri: longer than 512 characters"},
+		"a jwks at the limit":                  {keys: jwksOf(t, 1, 16<<10)},
+		"a jwks over it":                       {keys: jwksOf(t, 1, 16<<10+1), want: "jwks: larger than 16384 bytes"},
+		"as many keys as allowed":              {keys: jwksOf(t, 10, 0)},
+		"one key more":                         {keys: jwksOf(t, 11, 0), want: "jwks: more than 10 keys"},
+		"one key more, ten of an unknown type": {keys: unread, want: "jwks: more than 10 keys"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newDCR(memory.New(), newClock().Now, 0).Register(context.Background(), keyedRegistration(tc.keys))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidClientMetadata) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want ErrInvalidClientMetadata with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The limits hold for new registrations only: one stored before them still resolves.
+func TestAStoredRegistrationOverTheKeyLimitsStillResolves(t *testing.T) {
+	for name, keys := range map[string]string{
+		"a jwks":     jwksOf(t, MaxJWKSKeys+1, MaxRegistrationLen+1),
+		"a jwks_uri": `"jwks_uri":"https://app.example/` + strings.Repeat("k", MaxJWKSURILen) + `"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, st := newClock(), memory.New()
+			rec := store.Client{ID: DCRIDPrefix + "stored", Metadata: keyedRegistration(keys), CreatedAt: c.Now().Add(-time.Hour), ExpiresAt: c.Now().Add(time.Hour)}
+			if err := st.CreateClient(context.Background(), rec, 10); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := newDCR(st, c.Now, 0).Client(context.Background(), rec.ID); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Every field at its limit, filled with characters that take more bytes in JSON, stores at most
+// MaxRegistrationLen, the maximum the docs state. A jwks that would take it past that is refused.
+func TestTheLargestRegistrationIsWithinItsStatedSize(t *testing.T) {
+	for name, fill := range map[string]struct {
+		text, inJWKS string // inJWKS as the jwks sent has it, in a JSON string
+		refused      bool
+	}{
+		"&":                        {text: "&", inJWKS: "&"},
+		"quotes":                   {text: `"`, inJWKS: `\"`},
+		"line separators":          {text: "&", inJWKS: "\u2028", refused: true}, // each takes twice its bytes
+		"bytes that are not UTF-8": {text: "\ufffd", inJWKS: "\xff"},             // text of such bytes is decoded to U+FFFD before its length counts
+	} {
+		t.Run(name, func(t *testing.T) {
+			full := func(head string, n int) string {
+				return head + strings.Repeat(fill.text, (n-len(head)-1)/len(fill.text)) + "z"
+			}
+			quote := func(v any) string {
+				b, err := json.Marshal(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			var uris []string
+			for i := range MaxRedirectURIs {
+				uris = append(uris, full(fmt.Sprintf("https://app.example/?%d", i), MaxRedirectURILen))
+			}
+			jwks := jwksOf(t, 1, 0)
+			jwks = jwks[:len(jwks)-1] + `,"pad":"`
+			jwks += strings.Repeat(fill.inJWKS, (MaxJWKSLen+len(`"jwks":`)-len(jwks)-len(`"}`))/len(fill.inJWKS)) + `"}`
+			body := `{"client_name":` + quote(full("A", MaxClientNameLen)) + `,"redirect_uris":` + quote(uris) +
+				`,"grant_types":["authorization_code","refresh_token"],"scope":"mcp offline_access","token_endpoint_auth_method":"private_key_jwt",` + jwks + `}`
+			reg, err := newDCR(memory.New(), newClock().Now, 0).Register(context.Background(), []byte(body))
+			if fill.refused {
+				if !errors.Is(err, ErrInvalidClientMetadata) || !strings.Contains(err.Error(), "jwks: the registration takes more than 28672 bytes") {
+					t.Fatalf("err = %v, want the registration refused for its size", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%d bytes stored", len(reg.Response))
+			if len(reg.Dropped) > 0 || len(reg.Response) < 20000 || len(reg.Response) > MaxRegistrationLen {
+				t.Fatalf("a registration stores %d bytes, %d redirect URIs dropped; want at least 20000, at most MaxRegistrationLen (%d), and none", len(reg.Response), len(reg.Dropped), MaxRegistrationLen)
+			}
+		})
 	}
 }
 
@@ -408,8 +548,8 @@ func TestTheDefaultCapIsMaxDCRClients(t *testing.T) {
 	if _, err := newDCR(spy, newClock().Now, 0).Register(context.Background(), []byte(`{"client_name":"App","redirect_uris":["https://app.example/cb"]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if spy.max != MaxDCRClients {
-		t.Fatalf("cap passed to the store = %d, want %d", spy.max, MaxDCRClients)
+	if spy.max != 10000 { // the cap the docs state
+		t.Fatalf("cap passed to the store = %d, want 10000", spy.max)
 	}
 }
 

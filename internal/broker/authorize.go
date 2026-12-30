@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/byward-dev/byward/internal/audit"
 	"github.com/byward-dev/byward/internal/idp"
+	"github.com/byward-dev/byward/internal/plainjson"
 	"github.com/byward-dev/byward/internal/ratelimit"
 	"github.com/byward-dev/byward/internal/registration"
 	"github.com/byward-dev/byward/internal/resource"
@@ -332,13 +332,10 @@ var errLoginTooLarge = errors.New("broker: login too large for its cookie")
 // encodeLogin encodes l for the login cookie, without HTML escaping (which would grow each <, >
 // and & to six bytes), and refuses a login over maxLoginJSON.
 func encodeLogin(l login) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(l); err != nil {
+	plain, err := plainjson.Encode(l)
+	if err != nil {
 		return nil, err
 	}
-	plain := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	if len(plain) > maxLoginJSON {
 		return nil, errLoginTooLarge
 	}

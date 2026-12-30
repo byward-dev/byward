@@ -70,6 +70,11 @@ func sizeOfEachRow(t *testing.T, srv *server) {
 				`"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","software_id":"%d"}`, i)
 			return s.CreateClient(ctx, store.Client{ID: fmt.Sprintf("dcr-%032x", i), Metadata: []byte(meta), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, 0)
 		}},
+		{"clients, each the largest registration", "clients", 30597, func(s *Store, i int) error {
+			meta := make([]byte, 28<<10) // registration.MaxRegistrationLen; random, so it does not compress
+			_, _ = rand.Read(meta)
+			return s.CreateClient(ctx, store.Client{ID: fmt.Sprintf("dcr-%032x", i), Metadata: meta, CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, 0)
+		}},
 		{"gateway_events", "gateway_events", 221, func(s *Store, i int) error {
 			_, err := s.PublishEvent(ctx, store.Event{Resource: "g", Caller: "user\x00" + user(i), Upstream: "u", Kind: "tools", Replica: replica, At: t0})
 			return err

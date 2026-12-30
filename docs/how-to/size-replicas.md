@@ -174,7 +174,7 @@ each row takes, table and indexes together (`pg_total_relation_size`), measured 
 | `grants` | 6,164 for a sign-in, with a 4 KiB sealed IdP token set; 614 for an ID-JAG exchange, which holds none | one per sign-in, at most 100 redeemed and 20 unredeemed live per user; one per ID-JAG exchange | the refresh-token lifetime (30 days by default) for a sign-in; one access lifetime (1 h) for an ID-JAG exchange |
 | `refresh_tokens` | 286 | one per refresh, rotated ones included | their idle expiry (14 days by default), kept to detect reuse |
 | `consents` | 876 | one per user, client, redirect and resource | 30 days after the Allow |
-| `clients` | 434 | one per registered client | 90 days after its last use; at most 10,000 |
+| `clients` | 434; 30,597 for the largest registration byward takes (28 KiB) | one per registered client | 90 days after its last use; at most 10,000 |
 | `revocations` | 159 | one per revoked grant; one per `revoke-user` or `revoke-all` run | 61 minutes for a grant; 29 hours and 1 minute for a run |
 | `gateway_events` | 221 | one per list change at a gateway resource | 10 minutes |
 
@@ -203,7 +203,8 @@ For example, with three clients per user, each signed in once a month and refres
 | 1,000 | 3,000 | 336,000 | 112 MiB |
 | 10,000 | 30,000 | 3,360,000 | 1.1 GiB |
 
-Add up to 4.1 MiB for 10,000 registered clients. A user who refreshes all day, 24 times, triples
+Add up to 4.1 MiB for 10,000 registered clients. Anyone who can reach `/register` can fill that table with
+registrations of the largest size, about 292 MiB, so leave room for it. A user who refreshes all day, 24 times, triples
 their refresh-token rows. A user who scripts sign-ins holds at most 100 sign-in grants, about 600 KB.
 
 **Keep autovacuum on.** `Collect` deletes rows; PostgreSQL reclaims their space only when it

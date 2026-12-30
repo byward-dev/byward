@@ -3,6 +3,7 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"slices"
@@ -537,14 +538,26 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 		return store.ErrExists
 	}
 	if max > 0 {
-		live := 0
+		live, unused := 0, []store.Client(nil)
 		for _, o := range s.clients {
-			if o.ExpiresAt.After(c.CreatedAt) {
-				live++
+			if !o.ExpiresAt.After(c.CreatedAt) {
+				continue
+			}
+			live++
+			if o.UsedAt.IsZero() {
+				unused = append(unused, o)
 			}
 		}
-		if live >= max {
-			return store.ErrFull
+		if over := live - max + 1; over > 0 {
+			if len(unused) < over {
+				return store.ErrFull
+			}
+			slices.SortFunc(unused, func(a, b store.Client) int {
+				return cmp.Or(a.ExpiresAt.Compare(b.ExpiresAt), strings.Compare(a.ID, b.ID))
+			})
+			for _, o := range unused[:over] {
+				delete(s.clients, o.ID)
+			}
 		}
 	}
 	c.Metadata = slices.Clone(c.Metadata)

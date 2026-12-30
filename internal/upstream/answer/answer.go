@@ -6,11 +6,12 @@
 package answer
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"sync/atomic"
+
+	"github.com/byward-dev/byward/internal/plainjson"
 )
 
 // TimeoutMessage is the message of an upstream that did not answer in time (ADR-0018 §7).
@@ -49,13 +50,11 @@ func ErrorWithData(id json.RawMessage, code int, msg string, data any) []byte {
 // Encode writes v as one line of JSON. No HTML escaping: the id must come back byte for byte, and
 // `<`, `>`, `&` are valid in it; a gateway resource's tool definitions too, as the upstream wrote them.
 func Encode(v any) []byte {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	b, err := plainjson.Encode(v)
+	if err != nil {
 		panic(err) // only maps of strings, numbers, bools and raw JSON already parsed
 	}
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+	return b
 }
 
 // Timeout answers the request with method and id whose upstream did not answer in time

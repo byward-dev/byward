@@ -1054,6 +1054,13 @@ func ensureFile(path string) error {
 	return nil
 }
 
+// deleteUnusedSQL makes room for a new client. It walks clients_expires and stops at the last row
+// it deletes, reading only the rows up to it, used ones included: used_at comes after metadata in a row,
+// so a scan would read every client's whole metadata, up to 28 KiB each, while it holds the one writer.
+// postgres's CreateClient has its twin.
+const deleteUnusedSQL = `DELETE FROM clients WHERE id IN (SELECT id FROM clients INDEXED BY clients_expires
+	WHERE used_at IS NULL AND expires_at > ? ORDER BY expires_at, id LIMIT ?)`
+
 // CreateClient implements store.Clients.
 func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error {
 	if err := c.CheckNew(); err != nil {
@@ -1068,8 +1075,16 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM clients WHERE expires_at > ?", micros(c.CreatedAt)).Scan(&n); err != nil {
 				return err
 			}
-			if n >= max {
-				return store.ErrFull
+			if over := n - max + 1; over > 0 {
+				res, err := tx.ExecContext(ctx, deleteUnusedSQL, micros(c.CreatedAt), over)
+				if err != nil {
+					return err
+				}
+				if gone, err := res.RowsAffected(); err != nil {
+					return err
+				} else if gone < int64(over) {
+					return store.ErrFull // rolls the deletion back
+				}
 			}
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO clients (id, metadata, created_at, expires_at) VALUES (?, ?, ?, ?)",
