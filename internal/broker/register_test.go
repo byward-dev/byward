@@ -170,6 +170,41 @@ func TestRegistrationRefusalsAreAnsweredAuditedAndCounted(t *testing.T) {
 	}
 }
 
+// evictingRegistrar answers every registration with one that made room by deleting evicted.
+type evictingRegistrar struct{ evicted []string }
+
+func (r evictingRegistrar) Register(context.Context, []byte) (*registration.Registered, error) {
+	return &registration.Registered{ClientID: "dcr-new", Response: []byte("{}"), Evicted: r.evicted}, nil
+}
+
+// Each registration deleted to make room for a new one is audited with its own client ID and the
+// address of the request that pushed it out, and counted (#1343).
+func TestEachRegistrationDeletedToMakeRoomIsAuditedAndCounted(t *testing.T) {
+	for name, evicted := range map[string][]string{"none": nil, "one": {"dcr-a"}, "two, over the cap": {"dcr-a", "dcr-b"}} {
+		t.Run(name, func(t *testing.T) {
+			counted := 0
+			e := newEnv(t, func(c *Config) {
+				c.Registrar = evictingRegistrar{evicted}
+				c.ObserveClientEviction = func() { counted++ }
+			})
+			if res, body := e.register(t, "{}"); res.StatusCode != http.StatusCreated {
+				t.Fatalf("register: %d %v", res.StatusCode, body)
+			}
+			var got []string
+			for _, rec := range e.auditEvents(t, "client_evicted") {
+				if rec["outcome"] != "success" || rec["remote_ip"] == nil || rec["reason"] != nil {
+					t.Errorf("record %v, want a success with remote_ip and no reason", rec)
+				}
+				got = append(got, rec["client_id"].(string))
+			}
+			if !slices.Equal(got, evicted) || counted != len(evicted) {
+				t.Fatalf("audited %v and counted %d, want %v and %d", got, counted, evicted, len(evicted))
+			}
+			e.oneAuditEvent(t, "client_registered", map[string]any{"outcome": "success", "reason": "dcr", "client_id": "dcr-new", "remote_ip": "*"})
+		})
+	}
+}
+
 // withStore wires the DCR registry to st (registrations only; the broker keeps its own store).
 func withStore(st store.Clients) func(*Config) {
 	return func(c *Config) {

@@ -1047,7 +1047,8 @@ func TestARenewalTooSmallToMatterIsNotWritten(t *testing.T) {
 	s := open(t, t.TempDir(), counter)
 	ctx := bounded(t)
 	t0 := time.Unix(1_800_000_000, 0)
-	must(t, s.CreateClient(ctx, store.Client{ID: "dcr-a", Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, 10))
+	_, err := s.CreateClient(ctx, store.Client{ID: "dcr-a", Metadata: []byte("{}"), CreatedAt: t0, ExpiresAt: t0.Add(90 * 24 * time.Hour)}, 10)
+	must(t, err)
 	must(t, s.UseClient(ctx, "dcr-a", t0, t0.Add(90*24*time.Hour), 24*time.Hour)) // first use: written
 	read := func() string {
 		b, err := os.ReadFile(counter) //nolint:gosec // G304: the test's own temp file

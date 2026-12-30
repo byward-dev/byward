@@ -525,18 +525,19 @@ func (s *Store) Collect(ctx context.Context, now time.Time) error {
 }
 
 // CreateClient implements store.Clients.
-func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error {
+func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) ([]string, error) {
 	if err := ctx.Err(); err != nil { // as a SQL store, which takes no connection for an ended context
-		return err
+		return nil, err
 	}
 	if err := c.CheckNew(); err != nil {
-		return err
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.clients[c.ID]; ok {
-		return store.ErrExists
+		return nil, store.ErrExists
 	}
+	var evicted []string
 	if max > 0 {
 		live, unused := 0, []store.Client(nil)
 		for _, o := range s.clients {
@@ -550,19 +551,20 @@ func (s *Store) CreateClient(ctx context.Context, c store.Client, max int) error
 		}
 		if over := live - max + 1; over > 0 {
 			if len(unused) < over {
-				return store.ErrFull
+				return nil, store.ErrFull
 			}
 			slices.SortFunc(unused, func(a, b store.Client) int {
 				return cmp.Or(a.ExpiresAt.Compare(b.ExpiresAt), strings.Compare(a.ID, b.ID))
 			})
 			for _, o := range unused[:over] {
 				delete(s.clients, o.ID)
+				evicted = append(evicted, o.ID)
 			}
 		}
 	}
 	c.Metadata = slices.Clone(c.Metadata)
 	s.clients[c.ID] = c
-	return nil
+	return evicted, nil
 }
 
 // Client implements store.Clients.

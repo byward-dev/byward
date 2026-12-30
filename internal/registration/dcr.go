@@ -78,13 +78,14 @@ func NewDCRRegistry(c DCRConfig) *DCRRegistry {
 	return &DCRRegistry{cfg: c, keys: &dcrKeySets{client: c.KeysClient, now: c.Now}}
 }
 
-// Registered is a new registration: the response body (RFC 7591 §3.2.1) and the redirect URIs that
+// Registered is a new registration: the response body (RFC 7591 §3.2.1), the redirect URIs that
 // were dropped because they fail the redirect policy, as logs may show them (logging.URL,
-// ADR-0009 §8).
+// ADR-0009 §8), and the client IDs of the unused registrations deleted at the cap to make room for it.
 type Registered struct {
 	ClientID string
 	Response []byte
 	Dropped  []string
+	Evicted  []string
 }
 
 // registeredDocument is what a registration stores and returns: every registered field
@@ -141,7 +142,7 @@ func (r *DCRRegistry) Register(ctx context.Context, body []byte) (*Registered, e
 	if len(stored) > MaxRegistrationLen {
 		return nil, fmt.Errorf("%w: jwks: the registration takes more than %d bytes with it", ErrInvalidClientMetadata, MaxRegistrationLen)
 	}
-	err = r.cfg.Store.CreateClient(ctx, store.Client{ID: id, Metadata: stored, CreatedAt: now, ExpiresAt: now.Add(DCRLifetime)}, r.cfg.Max)
+	evicted, err := r.cfg.Store.CreateClient(ctx, store.Client{ID: id, Metadata: stored, CreatedAt: now, ExpiresAt: now.Add(DCRLifetime)}, r.cfg.Max)
 	switch {
 	case errors.Is(err, store.ErrFull):
 		return nil, ErrRegistrationsFull
@@ -151,7 +152,7 @@ func (r *DCRRegistry) Register(ctx context.Context, body []byte) (*Registered, e
 	for i, u := range dropped {
 		dropped[i] = logging.URL(u)
 	}
-	return &Registered{ClientID: id, Response: stored, Dropped: dropped}, nil
+	return &Registered{ClientID: id, Response: stored, Dropped: dropped, Evicted: evicted}, nil
 }
 
 // checkKeySize bounds the jwks_uri or jwks of a new registration, which anyone can store. It is not one

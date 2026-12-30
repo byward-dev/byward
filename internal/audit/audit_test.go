@@ -35,6 +35,7 @@ var samples = []Event{
 	{Name: AccessTokenRejected, Outcome: Failure, Reason: "invalid_token"},
 	{Name: GrantRevoked, Outcome: Success, Reason: "authorization code reused", ClientID: "client-1", GrantID: "grant-1"},
 	{Name: ClientRegistered, Outcome: Success, Reason: "static", ClientID: "client-1"},
+	{Name: ClientEvicted, Outcome: Success, ClientID: "client-1"},
 	{Name: KeyLoaded, Outcome: Success, Reason: "signing", KeyID: "k1"},
 	{Name: HostRejected, Outcome: Failure, Host: "evil.example"},
 	{Name: OriginRejected, Outcome: Failure, Origin: "https://evil.example"},
@@ -83,7 +84,7 @@ func render(t *testing.T) string {
 	for _, e := range samples {
 		r := from("192.0.2.7:1234")
 		switch e.Name {
-		case AccessTokenRejected, AppTokenRejected, HostRejected, OriginRejected, TokenRejected, ConsentShown, ConsentGranted, ConsentDenied, RateLimited, AuthorizationRefused:
+		case AccessTokenRejected, AppTokenRejected, ClientEvicted, HostRejected, OriginRejected, TokenRejected, ConsentShown, ConsentGranted, ConsentDenied, RateLimited, AuthorizationRefused:
 			l.RecordUnauthenticated(r, e)
 		case ClientRegistered, KeyLoaded, StoreRestored, RateLimitDegraded, ProcessEvicted:
 			l.Record(nil, e) // startup, or no request of the user's

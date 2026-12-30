@@ -123,7 +123,7 @@ func (b bounded) RotateRefreshToken(ctx context.Context, r RotateRequest) error 
 	return b.Store.RotateRefreshToken(ctx, r)
 }
 
-func (b bounded) CreateClient(ctx context.Context, c Client, max int) error {
+func (b bounded) CreateClient(ctx context.Context, c Client, max int) ([]string, error) {
 	ctx, cancel := b.bound(ctx)
 	defer cancel()
 	return b.Store.CreateClient(ctx, c, max)

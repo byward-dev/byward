@@ -137,7 +137,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, log *slog.Logger, o Obse
 	o.Metrics.SeedIdPAlerts(ip.name, ops, alertReasons())
 	jwksURI, jwksAlgs := assertionJWKSURI(cfg, parts)
 	b, err := newBroker(broker.Config{Issuer: cfg.Issuer(), Origin: cfg.Origin(), Resources: w.resources,
-		IdPName: ip.name, IdPLabel: ip.label, IdPScopes: ip.scope, IdP: ip.adapter, Clients: clients, CIMD: cfg.CIMD, StaticSecrets: parts.static.HasSecretClient(), Registrar: registrar, ObserveRegistration: o.Metrics.DCRRegistration, ObserveEviction: o.Metrics.GrantEvicted,
+		IdPName: ip.name, IdPLabel: ip.label, IdPScopes: ip.scope, IdP: ip.adapter, Clients: clients, CIMD: cfg.CIMD, StaticSecrets: parts.static.HasSecretClient(), Registrar: registrar, ObserveRegistration: o.Metrics.DCRRegistration, ObserveClientEviction: o.Metrics.ClientEvicted, ObserveEviction: o.Metrics.GrantEvicted,
 		Store: oauthStore, LoginBox: parts.loginBox, IdPTokenBox: parts.idpBox, ConsentBox: parts.consentBox, ConsentHintBox: parts.hintBox, ObserveConsent: o.Metrics.Consent, ObserveAssertionAud: o.Metrics.ClientAssertionAud, Gate: g,
 		OperatorName:  cfg.OperatorName,
 		SecureCookies: cfg.PublicURL.Scheme == "https", Log: log,

@@ -603,7 +603,7 @@
       "type": "timeseries",
       "title": "Dynamic client registration",
       "id": 14,
-      "description": "/register answers by outcome (byward_dcr_registrations_total).",
+      "description": "/register answers by outcome (byward_dcr_registrations_total), and unused registrations deleted at the cap to make room (byward_dcr_registrations_evicted_total).",
       "datasource": {
         "type": "prometheus",
         "uid": "${prometheus}"
@@ -633,6 +633,15 @@
           "refId": "A",
           "expr": "sum by (outcome) (rate(byward_dcr_registrations_total{job=~\"$job\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(byward_dcr_registrations_evicted_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "evicted to make room",
           "datasource": {
             "type": "prometheus",
             "uid": "${prometheus}"
