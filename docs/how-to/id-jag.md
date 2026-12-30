@@ -79,7 +79,8 @@ it. Doctor also warns for each resource that refuses ID-JAGs (below).
   tell an issuer's organizations apart), `scope` a string.
 - The client: it authenticates with its own secret or key, and its ID is the ID-JAG's `client_id`.
 - Each ID-JAG is redeemed once, by its issuer and `jti`, until it expires.
-- The access gate and the client denylist, as at a sign-in.
+- The access gate and the client denylist, as at a sign-in. The denylist never applies to a
+  static client.
 
 It issues one access token for one resource, and no refresh token: the agent asks the IdP for a
 new ID-JAG when the token expires. The `token_issued` audit record has `grant_origin: id-jag`.
@@ -87,7 +88,7 @@ new ID-JAG when the token expires. The `token_issued` audit record has `grant_or
 | What went wrong | `/token` answers |
 |---|---|
 | The client is unknown, its ID is on the denylist, or it presents no credential or a wrong one | `invalid_client` |
-| The client's redirect host is on the denylist, or it is not registered for the jwt-bearer grant | `access_denied` |
+| A CIMD client's redirect host is on the denylist, or the client is not registered for the jwt-bearer grant | `access_denied` |
 | A check on the ID-JAG fails, or it was redeemed before | `invalid_grant` |
 | The access gate refuses the user, or the resource needs a sign-in (below) | `access_denied` |
 | The ID-JAG names two resources | `invalid_grant` |
