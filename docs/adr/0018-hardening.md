@@ -156,7 +156,7 @@ Clients (runtime, 2026-11-06): Node `fetch` and MCP Inspector CLI 2.14.0 (TypeSc
     last, once both listeners and the processes are done, so a callback or revocation finishing detached
     has it. `broker.CallbackTimeout` (20 s) and three `broker.DetachedTimeout` (15 s) stay below Run's 23 s;
     tests pin each bound and the order.
-  - At the deadline, every stdio process group still there is killed (SIGKILL), so none outlives byward on
+  - At the deadline, every stdio process still there is killed with its group (SIGKILL), so none outlives byward on
     a host.
 - **A second signal** ends the process at once, by its default action: after the first, byward stops
   handling SIGINT and SIGTERM.

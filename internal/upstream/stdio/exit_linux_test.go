@@ -25,7 +25,10 @@ func TestAnExitSeenOnlyAfterTheReapIsWarnedOfAndSignalsNothing(t *testing.T) {
 	if got := h.log.with("cannot wait for the upstream process's exit before reaping it"); len(got) != 1 {
 		t.Errorf("%d warnings of the failed wait, want 1: %v", len(got), h.log.warnings())
 	}
-	if got := sent.with(syscall.SIGKILL); len(got) != 0 {
+	h.clk.Advance(h.m.cfg.IdleTimeout) // the exit is recorded, so no idle stop follows
+	h.clk.Advance(DefaultKillGrace)
+	h.clk.Advance(DefaultKillGrace)
+	if got := append(sent.with(syscall.SIGTERM), sent.with(syscall.SIGKILL)...); len(got) != 0 {
 		t.Errorf("sent %+v after the reap, want nothing", got)
 	}
 }

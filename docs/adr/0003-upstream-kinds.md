@@ -330,11 +330,8 @@ Left open by every layer:
   System V and POSIX. Without Docker's default seccomp profile, which refuses the keyring calls, it also
   revokes the uid's user keyring and the session keyring; reading a key was not tested. byward uses none
   of these; a server that does shares them with other processes of byward's uid. Ref #1340.
-- **A process that joins byward's own process group**, which byward's stop of it then misses. The
-  filter allows `setpgid`, as a shell with job control puts its jobs in groups with it, and the filter
-  can't tell those from byward's. Ref #1327.
 - **A descendant that leaves its process group** (`setsid`, `setpgid`), until byward shuts down.
-  byward kills process groups (`kill(-pid)`), so the idle stop and every other stop of its process
+  byward signals the process and its group (`kill(-pid)`), so the idle stop and every other stop of its process
   leave it running, outside the process caps. It stays in its process's Landlock domain, so it reads
   nothing more than its process could. On Linux, byward's shutdown ends it (amendment
   2026-12-28). When the shutdown's deadline passes, or a second stop signal ends byward at once,
@@ -353,7 +350,7 @@ Left open by every layer:
 
 - **The PID is unchanged.** `execve` replaces the launcher's program but keeps its process, so
   `cmd.Process.Pid` is the upstream process's PID. Everything keyed on it works as it does today:
-  - `Setpgid` and the process group kill;
+  - `Setpgid`, and the signals to the process and its group;
   - the reaper that closes the socket;
   - the descendant check's root.
 - **The descendant check runs in byward, which is not confined.** It reads the peer's uid and PID
@@ -617,4 +614,5 @@ The other calls that act on a process by PID or pidfd were checked in Linux 6.18
 test kernel has them, by calling them: `kill` and its variants are Landlock's signal scope; `ptrace`,
 `process_vm_writev`, `process_madvise`, `move_pages`, `migrate_pages`, `pidfd_getfd`, `kcmp` and core
 scheduling (`PR_SCHED_CORE`) pass a ptrace check, which Landlock refuses; and `/proc` is read-only to the
-process. `setpgid` stays allowed (above).
+process. `setpgid` stays allowed, as a shell with job control puts its jobs in groups with it. A process can
+so leave the group byward started it in, which is why a stop signals the process too (#1327).

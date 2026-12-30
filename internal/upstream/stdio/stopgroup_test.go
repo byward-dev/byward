@@ -89,7 +89,7 @@ func TestAFailedStartEndsAProcessThatJoinedBywardsGroup(t *testing.T) {
 	started, joined := make(chan int, 1), make(chan struct{})
 	endStart := sync.OnceFunc(func() { close(joined) })
 	t.Cleanup(endStart)
-	h.m.start = func(c *exec.Cmd) error {
+	h.m.start = func(c *exec.Cmd) error { // held as in TestKillEndsAProcessStillSpawningAndRefusesNewOnes
 		err := c.Start()
 		if err == nil {
 			started <- c.Process.Pid
@@ -150,6 +150,7 @@ func recordSignals(t *testing.T) *signals {
 	return r
 }
 
+// with returns the signals sig, by the PID or group they name: a group's come first.
 func (r *signals) with(sig syscall.Signal) []sentSignal {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -159,6 +160,7 @@ func (r *signals) with(sig syscall.Signal) []sentSignal {
 			out = append(out, s)
 		}
 	}
+	slices.SortFunc(out, func(a, b sentSignal) int { return a.pid - b.pid })
 	return out
 }
 
@@ -192,7 +194,6 @@ func TestAStopSendsAProcessSIGTERMOnce(t *testing.T) {
 			h.m.Stop("s1")
 			h.clk.Advance(DefaultKillGrace)
 			got := sent.with(syscall.SIGTERM)
-			slices.SortFunc(got, func(a, b sentSignal) int { return a.pid - b.pid }) // the group's first, as in want
 			if !slices.Equal(got, want) {
 				t.Errorf("sent %+v, want %+v", got, want)
 			}

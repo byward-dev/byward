@@ -127,15 +127,15 @@ func startProcess(cmd *exec.Cmd, stdin, stdout, stderr *os.File, sessionDir stri
 	return p
 }
 
-// PID is the upstream process ID, which is also its process group ID.
+// PID is the upstream process ID, which is also the ID of the process group byward started it in.
 func (p *Process) PID() int { return p.pid }
 
 // Messages delivers each stdout line, without its line ending, exactly as the upstream wrote it.
 // It is closed when stdout is closed.
 func (p *Process) Messages() <-chan []byte { return p.messages }
 
-// Done is closed after the process has exited, its process group is killed, its pipes are closed
-// and its session directory is removed.
+// Done is closed after the process has exited, its process group is killed (unless its exit could not be
+// waited for: wait), its pipes are closed and its session directory is removed.
 func (p *Process) Done() <-chan struct{} { return p.done }
 
 // Err is the exit error from the process once Done is closed.
@@ -344,7 +344,8 @@ func countsAsTraffic(msg []byte) bool {
 }
 
 // signalLocked signals the process and its group. It does nothing once the process has exited, which
-// wait records before it reaps it, so a reused PID is never signalled. Callers hold p.mu.
+// wait records before it reaps it, so a reused PID is not signalled. Only where the wait for the exit fails is
+// it recorded after the reap, and a stop in between can still signal one. Callers hold p.mu.
 func (p *Process) signalLocked(sig syscall.Signal) {
 	if !p.exited {
 		signalProcess(p.pid, sig)

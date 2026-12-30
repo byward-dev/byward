@@ -644,7 +644,7 @@ func (m *Manager) entriesLocked() []*entry {
 // Shutdown stops every process and waits for them, or for ctx. Get fails afterwards. With a
 // Reaper, it then kills the descendants that left their process group and waits for them (#1183):
 // each became byward's child when its parent ended, before Done. When ctx ends first, every process
-// group still there is killed (SIGKILL), and with a Reaper every child of byward (killAllNow), so none
+// still there is killed with its group (SIGKILL), and with a Reaper every child of byward (killAllNow), so none
 // outlives the proxy on a host but what that misses; their exits are not waited for.
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
