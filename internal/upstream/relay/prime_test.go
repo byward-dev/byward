@@ -118,11 +118,7 @@ func TestOnlyA20251125GETsEventStreamIsPrimedAndEndsAtItsExpiry(t *testing.T) {
 func TestAQuietStreamIsPrimedAtOnceAndEndsWhenItsTokenIsRevoked(t *testing.T) {
 	up := fakeupstream.New()
 	t.Cleanup(up.Close)
-	up.Handler = func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
-	}
+	up.Handler = quietStream
 	var revoked atomic.Bool
 	end := &resource.TokenEnd{Now: time.Now, Every: 10 * time.Millisecond, OutlivesExpiry: true, Revoked: func(resource.Identity) bool { return revoked.Load() }}
 	srv := httptest.NewServer(expiring(relayTo(t, up, "/mcp", WithTokenEnd(end)), time.Hour))
@@ -137,9 +133,7 @@ func TestAQuietStreamIsPrimedAtOnceAndEndsWhenItsTokenIsRevoked(t *testing.T) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	data := ssedata.Read(res.Body)
-	if d, ok := ssedata.Next(t, data, "priming event", 10*time.Second); !ok || d != "" {
-		t.Fatalf("first event %q, %v; want a priming event", d, ok)
-	}
+	ssedata.Primed(t, data, 10*time.Second)
 	revoked.Store(true)
 	if d, ok := ssedata.Next(t, data, "end of the stream", 10*time.Second); ok {
 		t.Errorf("event %q after the revocation, want the stream's end", d)
@@ -155,9 +149,7 @@ func TestAStreamWhoseTokenEndedBeforeItsHeadersStillGetsItsEventID(t *testing.T)
 	t.Cleanup(up.Close)
 	up.Handler = func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(2 * ttl)
-		w.Header().Set("Content-Type", "text/event-stream")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
+		quietStream(w, r)
 	}
 	srv := httptest.NewServer(expiring(relayTo(t, up, "/mcp", directEnd()), ttl))
 	t.Cleanup(srv.Close)

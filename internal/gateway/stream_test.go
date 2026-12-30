@@ -84,9 +84,7 @@ func openStream(t *testing.T, srv *httptest.Server, subject, sid string) <-chan 
 		t.Fatalf("GET: %d %v", resp.StatusCode, resp.Header)
 	}
 	data := ssedata.Read(resp.Body)
-	if d, ok := ssedata.Next(t, data, "priming event", 5*time.Second); !ok || d != "" {
-		t.Fatalf("first event %q, %v; want a priming event", d, ok)
-	}
+	ssedata.Primed(t, data, 5*time.Second)
 	return data
 }
 

@@ -29,3 +29,13 @@ func TestReadGivesEachDataLineAndNextTellsTheEndOrFails(t *testing.T) {
 		t.Errorf("reported %+v, want one fatal naming what was waited for", rep)
 	}
 }
+
+// Only an event with empty data is a priming event: a message, or the stream's end, in its place fails the test.
+func TestPrimedTakesOnlyAnEmptyFirstEvent(t *testing.T) {
+	for stream, fatals := range map[string]int{"id: 1\ndata: \n\n": 0, "data: x\n\n": 1, "": 1} {
+		rep := recordtb.Run(t, func(tb testing.TB) { Primed(tb, Read(strings.NewReader(stream)), time.Second) })
+		if len(rep.Fatals) != fatals {
+			t.Errorf("%q reported %+v, want %d fatals", stream, rep, fatals)
+		}
+	}
+}

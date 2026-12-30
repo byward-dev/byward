@@ -289,9 +289,7 @@ func sseData(t *testing.T, h http.Handler, target, bearer, sid string) <-chan st
 	r.Header.Set(mcpsession.Header, sid)
 	r.Header.Set("MCP-Protocol-Version", gateway.LegacyVersion)
 	data := streamOf(t, h, r, bearer)
-	if d, ok := ssedata.Next(t, data, "priming event", 10*time.Second); !ok || d != "" {
-		t.Fatalf("first event %q, %v; want a priming event", d, ok)
-	}
+	ssedata.Primed(t, data, 10*time.Second)
 	return data
 }
 

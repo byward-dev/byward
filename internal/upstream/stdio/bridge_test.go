@@ -439,9 +439,9 @@ func TestUpstreamRequestWithNoClientStreamIsAnsweredWithAnErrorAndLogged(t *test
 	}
 }
 
-func (b *bridgeHarness) listen(t *testing.T, ctx context.Context, session string) *events {
+func (b *bridgeHarness) listen(t *testing.T, ctx context.Context, session string, header ...string) *events {
 	t.Helper()
-	res := b.do(t, ctx, http.MethodGet, "alice", session, "")
+	res := b.do(t, ctx, http.MethodGet, "alice", session, "", header...)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("GET: status %d", res.StatusCode)
 	}

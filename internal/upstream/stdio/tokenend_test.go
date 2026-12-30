@@ -76,14 +76,11 @@ func TestOnlyAPrimedGETStreamEndsAtItsTokensExpiry(t *testing.T) {
 			b := newBridge(t, nil)
 			b.bridge.c.TokenEnd = &resource.TokenEnd{Now: time.Now, Every: often, OutlivesExpiry: true}
 			b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet && version != "" {
-					r.Header.Set("MCP-Protocol-Version", version)
-				}
 				b.bridge.ServeHTTP(w, r.WithContext(resource.WithIdentity(r.Context(), resource.Identity{Subject: "alice", ExpiresAt: time.Now().Add(200 * time.Millisecond)})))
 			}))
 			t.Cleanup(b.srv.Close)
 			s := b.initialize(t, "alice")
-			stream := b.listen(t, context.Background(), s)
+			stream := b.listen(t, context.Background(), s, "MCP-Protocol-Version", version)
 			if version != "" {
 				if got := stream.all(); len(got) != 1 || got[0] != "" || stream.err != nil {
 					t.Fatalf("the stream got %q, error %v; want a priming event and a clean end", got, stream.err)
@@ -104,15 +101,7 @@ func TestOnlyAPrimedGETStreamEndsAtItsTokensExpiry(t *testing.T) {
 func TestAQuietGETStreamIsPrimedAtOnceAndEndsWhenItsTokenIsRevoked(t *testing.T) {
 	b := newBridge(t, nil)
 	revoke := b.endsWithToken(t, often)
-	h := b.srv.Config.Handler
-	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			r.Header.Set("MCP-Protocol-Version", "2025-11-25")
-		}
-		h.ServeHTTP(w, r)
-	}))
-	t.Cleanup(b.srv.Close)
-	stream := b.listen(t, context.Background(), b.initialize(t, "alice"))
+	stream := b.listen(t, context.Background(), b.initialize(t, "alice"), "MCP-Protocol-Version", "2025-11-25")
 	if got, ok := stream.next(); !ok || got != "" {
 		t.Fatalf("first event %q, %v; want a priming event", got, ok)
 	}
