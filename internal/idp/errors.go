@@ -90,7 +90,8 @@ func (e *Error) Unwrap() error { return e.Err }
 
 // ShownOAuth is e.OAuth as a log, doctor or a hint may show it: as it is when it has the form of every
 // registered OAuth error code, lower-case letters and _, at most 64 of them, else a fixed text, since the
-// IdP gets byward's credential and could answer with it (invariant 2, #1304).
+// IdP gets byward's credential and could answer with it (invariant 2, #1304). internal/broker's
+// oauthErrorCode is the same rule for the browser's query.
 func (e *Error) ShownOAuth() string {
 	if len(e.OAuth) > 64 || strings.Trim(e.OAuth, "abcdefghijklmnopqrstuvwxyz_") != "" {
 		return "(not shown: no OAuth error code)"

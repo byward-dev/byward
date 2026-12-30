@@ -57,12 +57,12 @@ func SettingMisread() bool {
 // resets), except io.EOF, io.ErrUnexpectedEOF and the bare context errors, which quote nothing; and
 // any failed close of it (redactedBody). A request body over its http.MaxBytesReader limit stays
 // the bare *http.MaxBytesError, which quotes no address, so a server can still answer 413. Every
-// error and response through any other proxy passes through unchanged. An http.Client cancels a
+// error and response through any other proxy passes through unchanged, a refused CONNECT aside. An http.Client cancels a
 // transport it does not know, as this one is, through the request's Cancel channel, so a client
 // timeout reads "request canceled (Client.Timeout …)" instead of "context deadline exceeded (…)",
 // while still answering Timeout and DeadlineExceeded.
 //
-// A proxy that refuses CONNECT is reported by its status alone: Go gives its reason as bare text, which
+// A proxy that refuses CONNECT is reported by its status alone, through a hook set on t: Go gives its reason as bare text, which
 // says nothing of a proxy and is that proxy's own (#1304).
 func Redact(t *http.Transport) http.RoundTripper {
 	t.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {

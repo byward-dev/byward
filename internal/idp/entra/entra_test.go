@@ -364,7 +364,10 @@ func TestARefusedRefreshIsReportedWithoutTheAnswersOwnText(t *testing.T) {
 	e.p.fetch.Client = &http.Client{Transport: refusal(`{"error":"canary-key","error_codes":[70008],"trace_id":"canary-key","correlation_id":"canary-key"}`)}
 	_, _, err = e.p.Refresh(context.Background(), tok.RefreshToken)
 	var ie *idp.Error
-	if !errors.As(err, &ie) || !strings.Contains(err.Error(), "error=(not shown: no OAuth error code) code=70008 status=400") || strings.Contains(fmt.Sprint(err, ie.LogAttrs()), "canary") {
+	if !errors.As(err, &ie) {
+		t.Fatalf("err = %v, want an *idp.Error", err)
+	}
+	if !strings.Contains(err.Error(), "error=(not shown: no OAuth error code) code=70008 status=400") || strings.Contains(fmt.Sprint(err, ie.LogAttrs()), "canary") {
 		t.Fatalf("err = %v, attributes %v; want Entra's number and none of the answer's own text", err, ie.LogAttrs())
 	}
 }

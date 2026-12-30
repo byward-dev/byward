@@ -3,9 +3,6 @@ package logging
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -13,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +24,7 @@ import (
 	"golang.org/x/net/http2/hpack"
 
 	"github.com/byward-dev/byward/internal/testutil/rawanswer"
+	"github.com/byward-dev/byward/internal/testutil/testcert"
 )
 
 // A URL is logged as its scheme, host and path: user information, the query, the fragment and path
@@ -204,59 +201,45 @@ func TestARealTransportsErrorNeverQuotesTheAnswer(t *testing.T) {
 // the names in it, which the server chose (#1304). Go's own verification runs over a real connection; macOS's,
 // which words some errors itself, is made here.
 func TestAnErrorAboutACertificateShowsNoneOfItsNames(t *testing.T) {
-	issue := func(name string, ca *x509.Certificate, signer *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
-		t.Helper()
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-			IsCA: ca == nil, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
-		if ca == nil {
-			ca, signer = c, key
-		} else {
-			c.DNSNames = []string{name}
-		}
-		der, err := x509.CreateCertificate(rand.Reader, c, ca, &key.PublicKey, signer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c, err = x509.ParseCertificate(der); err != nil {
-			t.Fatal(err)
-		}
-		return c, key
-	}
-	ca, caKey := issue("SECRET", nil, nil)
-	sameName, _ := issue("SECRET", nil, nil) // another CA of that name, which did not sign
-	leaf, leafKey := issue("SECRET.example", ca, caKey)
-	dial := func(root *x509.Certificate, host string) error {
+	cert := testcert.Issue(t, testcert.Options{Hosts: []string{"secret.example"}, Leaf: testcert.Valid(time.Now(), 1)})
+	pair, otherRoot := cert.Pair(t), x509.NewCertPool() // another root of the same name, which did not sign
+	otherRoot.AppendCertsFromPEM(testcert.Root(t))
+	dial := func(roots *x509.CertPool, host string) error {
 		srv := httptest.NewUnstartedServer(nil)
-		srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, PrivateKey: leafKey}}}
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
 		srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the refused handshake
 		srv.StartTLS()
 		defer srv.Close()
-		pool := x509.NewCertPool()
-		pool.AddCert(root)
-		_, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: host}}}).Get(srv.URL) //nolint:bodyclose // it fails
-		return errors.Unwrap(err)                                                                                                        // of the *url.Error
+		_, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: host}}}).Get(srv.URL) //nolint:bodyclose // it fails
+		return errors.Unwrap(err)                                                                                                         // of the *url.Error
 	}
 	for name, tc := range map[string]struct {
-		err  error
-		want string
+		err         error
+		names, want string // what of the certificate Go's error names, and what is shown
 	}{
-		"another host's":         {dial(ca, "upstream.example"), "the server's certificate is not valid for upstream.example"},
-		"an unknown authority's": {dial(sameName, "secret.example"), "tls: failed to verify certificate: x509: certificate signed by unknown authority (possibly because of … (not shown: it quotes what was received)"},
-		"expired, on macOS": {&tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Cert: leaf, Reason: x509.Expired, Detail: "“SECRET.example” certificate is expired"}},
+		"another host's": {dial(cert.Roots, "upstream.example"), "secret.example", "the server's certificate is not valid for upstream.example"},
+		"an unknown authority's": {dial(otherRoot, "secret.example"), "Test Root",
+			"tls: failed to verify certificate: x509: certificate signed by unknown authority (possibly because of … (not shown: it quotes what was received)"},
+		"expired, on macOS": {&tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Cert: pair.Leaf, Reason: x509.Expired, Detail: "“secret.example” certificate is expired"}}, "secret.example",
 			"tls: failed to verify certificate: x509: certificate has expired or is not yet valid: … (not shown: it quotes what was received)"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.err == nil || !strings.Contains(tc.err.Error(), "SECRET") {
-				t.Fatalf("the client's error = %v, want one naming what the certificate holds", tc.err)
+			if tc.err == nil || !strings.Contains(tc.err.Error(), tc.names) {
+				t.Fatalf("the client's error = %v, want one naming %s", tc.err, tc.names)
 			}
 			if got := BodyError(tc.err).Error(); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A certificate that gives its host only as its Common Name is reported as that: its owner has to reissue it.
+func TestACertificateWithOnlyACommonNameIsReportedAsSuch(t *testing.T) {
+	err := &tls.CertificateVerificationError{Err: x509.HostnameError{Host: "upstream.example", Certificate: &x509.Certificate{Subject: pkix.Name{CommonName: "upstream.example"}}}}
+	const want = "tls: failed to verify certificate: x509: certificate relies on legacy Common Name field, use SANs instead"
+	if got := BodyError(err).Error(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
@@ -390,7 +373,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 // BodyError replaces an error that holds a refused line, by its type or, once Go's client kept only
 // its text, by any of textproto's wordings, with one that names the failure without the line and is a
 // timeout only if the error was one. An error that quotes nothing of the answer, nil included, is returned as it
-// is: callers match those with errors.Is. TestARealTransportsErrorNeverQuotesTheAnswer has those that quote more.
+// is, a certificate's aside: callers match those with errors.Is. TestARealTransportsErrorNeverQuotesTheAnswer has those that quote more.
 func TestABodyErrorIsReplacedOnlyWhenItQuotesTheAnswer(t *testing.T) {
 	refused := textproto.ProtocolError(`malformed MIME header line: "X-Sid: SECRET\x01"`)
 	for name, tc := range map[string]struct {

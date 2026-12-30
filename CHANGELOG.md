@@ -395,8 +395,8 @@ What changed in each byward release, for the operators who run it. The format fo
     outside byward's log.
 
   The last three hold for an IdP too, and in `doctor`. An IdP's `error` value is shown only when it has the form
-  of an OAuth code, and Entra's `trace_id` and `correlation_id` only as GUIDs. An outbound proxy that refuses
-  CONNECT is named by its HTTP status. If an upstream or IdP may have repeated a credential, look for it in your
+  of an OAuth code, and Entra's `trace_id` and `correlation_id` only as GUIDs. On a request to
+  either, an environment proxy that refuses CONNECT is named by its HTTP status. If an upstream or IdP may have repeated a credential, look for it in your
   stored logs.
 - **The stdio token socket no longer takes a reused process ID for one of the asker's ancestors** ([#1270](https://github.com/byward-dev/byward/pull/1270), [#1176](https://github.com/byward-dev/byward/issues/1176)).
   With On-Behalf-Of, byward gives an upstream's token only to that upstream's process and its descendants.

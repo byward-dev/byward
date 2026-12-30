@@ -92,7 +92,9 @@ func BodyError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if h := (x509.HostnameError{}); errors.As(err, &h) { // it lists the certificate's names, unquoted
+	// It lists the certificate's names, unquoted, unless the certificate has only a Common Name, which the
+	// operator has to know.
+	if h := (x509.HostnameError{}); errors.As(err, &h) && !strings.HasPrefix(h.Error(), "x509: certificate relies on legacy Common Name") {
 		return errors.New("the server's certificate is not valid for " + h.Host)
 	}
 	said, shown := err.Error(), errBadHeader
