@@ -324,7 +324,7 @@ type slowIdP struct {
 	document, keys time.Duration     // how long each answer takes
 	panics         bool              // reading the document panics
 	jwksPath       string            // where the document says the keys are, "" for /keys
-	sets           map[string]string // the JWKS at each path; no keys when it has none
+	sets           map[string]string // the JWKS at each path, query included; no keys where it has none
 
 	mu    sync.Mutex
 	reads int // of the document
@@ -334,6 +334,9 @@ type slowIdP struct {
 const slowIssuer = "https://idp.example"
 
 func (s *slowIdP) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host == "" {
+		return nil, fmt.Errorf("no host in %q", r.URL)
+	}
 	d := s.keys
 	if strings.HasSuffix(r.URL.Path, "/openid-configuration") {
 		d = s.document
@@ -353,7 +356,7 @@ func (s *slowIdP) RoundTrip(r *http.Request) (*http.Response, error) {
 		s.mu.Lock()
 		s.loads++
 		s.mu.Unlock()
-		return jsonResponse(r, cmp.Or(s.sets[r.URL.Path], `{"keys":[]}`)), nil
+		return jsonResponse(r, cmp.Or(s.sets[r.URL.RequestURI()], `{"keys":[]}`)), nil
 	}
 	return jsonResponse(r, `{"issuer":"`+slowIssuer+`","authorization_endpoint":"`+slowIssuer+`/a","token_endpoint":"`+slowIssuer+`/t","jwks_uri":"`+slowIssuer+cmp.Or(s.jwksPath, "/keys")+`"}`), nil
 }
@@ -514,30 +517,41 @@ func setOf(t *testing.T, kid string) string {
 
 // The document can fail just before the hourly load of the keys, which then takes the old URL. A
 // withdrawn key is refused all the same once a document with the new URL is taken, not an hour later.
+// The new URL is loaded once then, and not again each minute.
 func TestAMoveMissedByTheHourlyLoadIsFollowedOnceTheDocumentIsTaken(t *testing.T) {
-	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
-		s.sets = map[string]string{"/keys": setOf(t, "old"), "/moved": setOf(t, "new")}
-		key := func(kid string) error { _, err := p.doc.keys.Key(t.Context(), kid); return err }
-		if err := key("old"); err != nil {
-			t.Fatalf("setup: %v", err)
-		}
-		s.jwksPath, s.document = "/moved", time.Hour
-		time.Sleep(time.Hour)
-		waited(t, t.Context(), p) // the document's one try fails
-		if err := key("old"); err != nil {
-			t.Fatalf("the hourly load from the old URL: %v", err)
-		}
-		s.document = 0
-		time.Sleep(time.Minute)
-		waited(t, t.Context(), p) // the next one is taken, in the background
-		synctest.Wait()
-		if err := key("old"); !errors.Is(err, idp.ErrUnknownKey) {
-			t.Errorf("the withdrawn key, a minute after the hour: %v, want it unknown", err)
-		}
-		if err := key("new"); err != nil {
-			t.Errorf("the new key: %v", err)
-		}
-	})
+	for name, moved := range map[string]string{"another path": "/moved", "another query, which logs don't show": "/keys?v=2"} {
+		t.Run(name, func(t *testing.T) {
+			inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
+				s.sets = map[string]string{"/keys": setOf(t, "old"), moved: setOf(t, "new")}
+				key := func(kid string) error { _, err := p.doc.keys.Key(t.Context(), kid); return err }
+				if err := key("old"); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+				s.jwksPath, s.document = moved, time.Hour
+				time.Sleep(time.Hour)
+				waited(t, t.Context(), p) // the document's one try fails
+				if err := key("old"); err != nil {
+					t.Fatalf("the hourly load from the old URL: %v", err)
+				}
+				s.document = 0
+				time.Sleep(time.Minute)
+				waited(t, t.Context(), p) // the next one is taken, in the background
+				synctest.Wait()
+				if err := key("old"); !errors.Is(err, idp.ErrUnknownKey) {
+					t.Errorf("the withdrawn key, a minute after the hour: %v, want it unknown", err)
+				}
+				for range 5 {
+					if err := key("new"); err != nil {
+						t.Errorf("the new key: %v", err)
+					}
+					time.Sleep(2 * time.Minute)
+				}
+				if n := s.keyLoads(); n != 3 {
+					t.Errorf("%d loads of the keys, want 3: the first, the hourly one and one from the new URL", n)
+				}
+			})
+		})
+	}
 }
 
 // An unchanged document read again on its own, after a failed read, brings no load of the keys.
@@ -573,22 +587,24 @@ func TestAnUnchangedDocumentLeavesTheKeysAsTheyAre(t *testing.T) {
 // reads it.
 func TestTheFirstLoadOfTheKeysNeedsOneReadOfTheDocument(t *testing.T) {
 	inSlowIdP(t, func(t *testing.T, p *Provider, s *slowIdP) {
-		if _, err := p.doc.keys.Key(t.Context(), "k"); !errors.Is(err, idp.ErrUnknownKey) || s.documentReads() != 1 {
-			t.Errorf("after a sign-in's read: %v, %d reads in all, want the keys loaded and 1", err, s.documentReads())
+		s.sets = map[string]string{"/keys": setOf(t, "k")}
+		key := func(p *Provider) error { _, err := p.doc.keys.Key(t.Context(), "k"); return err }
+		fresh := func() *Provider {
+			p, err := New(p.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
 		}
-		fresh, err := New(p.cfg)
-		if err != nil {
-			t.Fatal(err)
+		if err := key(p); err != nil || s.documentReads() != 1 {
+			t.Errorf("after a sign-in's read: %v, %d reads in all, want the key and 1", err, s.documentReads())
 		}
-		if _, err := fresh.doc.keys.Key(t.Context(), "k"); !errors.Is(err, idp.ErrUnknownKey) || s.documentReads() != 2 {
-			t.Errorf("before any other read: %v, %d reads in all, want the keys loaded and 2", err, s.documentReads())
+		if err := key(fresh()); err != nil || s.documentReads() != 2 {
+			t.Errorf("before any other read: %v, %d reads in all, want the key and 2", err, s.documentReads())
 		}
-		s.panics = true
-		if fresh, err = New(p.cfg); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := fresh.doc.keys.Key(t.Context(), "k"); !errors.Is(err, idp.ErrKeysUnavailable) {
-			t.Errorf("when that read panics: %v, want the keys unavailable", err)
+		s.document = time.Hour
+		if err := key(fresh()); !errors.Is(err, idp.ErrKeysUnavailable) {
+			t.Errorf("when that read fails: %v, want the keys unavailable", err)
 		}
 	})
 }

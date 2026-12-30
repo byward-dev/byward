@@ -388,6 +388,24 @@ func TestAMovedSetIsReloadedAtItsNextUse(t *testing.T) {
 	})
 }
 
+// A set that moved more than once, back included, is fresh once loaded from the last URL.
+func TestASetMovedTwiceIsLoadedOnceFromEachURL(t *testing.T) {
+	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
+		for i, at := range []string{"https://idp.example/moved", "https://idp.example/keys"} {
+			ks.locate = func(context.Context) string { return at }
+			ks.MovedTo(at)
+			time.Sleep(time.Minute)
+			for range 3 {
+				keyState(ks, "a")
+				time.Sleep(10 * time.Minute)
+			}
+			if u.fetches() != 2+i {
+				t.Errorf("after move %d: %d fetches, want %d", i+1, u.fetches(), 2+i)
+			}
+		}
+	})
+}
+
 // A set already due, whose reload has just failed, is no more due for a move: callers have had their wait.
 func TestAMoveAfterAFailedReloadBringsNoSecondWait(t *testing.T) {
 	inKeySet(t, func(t *testing.T, ks *KeySet, u *jwksTransport) {
